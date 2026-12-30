@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 use std::process::Command;
 
 /// How many characters of a sha the log lines name a commit by.
-const SHA_LEN: usize = 10;
+const SHA_LEN: usize = 10; // mechanism: the log lines' sha width, which tests read back
 
 /// One cut's dispatch: the cut workflow, the tests workflow's title, the tag, the green sha, the
 /// version's cuts mark, and why the window cuts.
