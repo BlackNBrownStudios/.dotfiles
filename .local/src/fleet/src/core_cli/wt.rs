@@ -166,7 +166,6 @@ fn state_verb(a: &[&str]) -> Option<i32> {
 
 /// The `wt/rows.rs`, `slots.rs`, `recycle.rs` and `pane.rs` verbs (P7c). None for any other verb.
 fn rows_verb(a: &[&str]) -> Option<i32> {
-    use std::path::Path;
     Some(match a {
         ["list"] => print_lines(rows::list()),
         ["preview", p] => print_lines(rows::preview(p)),
@@ -176,29 +175,6 @@ fn rows_verb(a: &[&str]) -> Option<i32> {
                 .into_iter()
                 .map(|(p, b)| format!("{p}\t{b}")),
         ),
-        ["lock", p] => yes(slots::lock(Path::new(p))),
-        ["unlock", p] => {
-            slots::unlock(Path::new(p));
-            0
-        }
-        ["repo-lock", r] => yes(slots::lock(&slots::repo_lock_path(r))),
-        ["repo-unlock", r] => {
-            slots::unlock(&slots::repo_lock_path(r));
-            0
-        }
-        ["slot-take", n] => yes(slots::slot_take(n)),
-        ["slot-claim", n, r] => {
-            let taken = slots::slot_take(n);
-            if taken {
-                slots::unlock(&slots::repo_lock_path(r));
-            }
-            yes(taken)
-        }
-        ["slot-drop", n] => {
-            slots::unlock(&slots::claim_path(n));
-            0
-        }
-        ["slot-claimed", n] => yes(slots::slot_claimed(n)),
         ["slot-candidates", r, m] => {
             print_lines(slots::candidates(r, m).into_iter().map(|n| n.to_string()))
         }
@@ -240,6 +216,37 @@ fn rows_verb(a: &[&str]) -> Option<i32> {
             }
         }
         ["run", f] => pane::run_file(f),
+        _ => return lock_verb(a),
+    })
+}
+
+/// The lock and claim verbs of `wt new`.
+fn lock_verb(a: &[&str]) -> Option<i32> {
+    use std::path::Path;
+    Some(match a {
+        ["lock", p] => yes(slots::lock(Path::new(p))),
+        ["unlock", p] => {
+            slots::unlock(Path::new(p));
+            0
+        }
+        ["repo-lock", r] => yes(slots::lock(&slots::repo_lock_path(r))),
+        ["repo-unlock", r] => {
+            slots::unlock(&slots::repo_lock_path(r));
+            0
+        }
+        ["slot-take", n] => yes(slots::slot_take(n)),
+        ["slot-claim", n, r] => {
+            let taken = slots::slot_take(n);
+            if taken {
+                slots::unlock(&slots::repo_lock_path(r));
+            }
+            yes(taken)
+        }
+        ["slot-drop", n] => {
+            slots::unlock(&slots::claim_path(n));
+            0
+        }
+        ["slot-claimed", n] => yes(slots::slot_claimed(n)),
         _ => return None,
     })
 }

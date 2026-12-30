@@ -237,3 +237,26 @@ pub fn next_slot(repo: &str, main: &str, cands: &[u64]) -> (u64, bool) {
         n += 1;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlock_drops_only_its_own_link() {
+        let d = std::env::temp_dir().join(format!("wt-slots-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let theirs = d.join("theirs.lock");
+        // pid 1 is alive and is not this run.
+        std::os::unix::fs::symlink("1", &theirs).unwrap();
+        unlock(&theirs);
+        assert!(theirs.symlink_metadata().is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lock_names_are_per_repo_and_per_slot() {
+        assert!(repo_lock_path("platform").ends_with("new-platform.lock"));
+        assert!(claim_path("platform-agent-2").ends_with("slot-platform-agent-2.claim"));
+    }
+}

@@ -106,6 +106,22 @@ pub fn recycle(path: &str, n: &str, base: &str) -> Result<(), String> {
     if !git_loud(path, &["switch", "--quiet", "-c", &branch, base], &[]) {
         return Err(String::new());
     }
+    let empty = sync_submodules(path, base, &main);
+    if !old.is_empty() && !super::git_ok(&main, &["branch", "-d", &old]) {
+        warn(&format!("kept branch {old}: git will not safely delete it"));
+    }
+    if empty.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{path} has empty submodules: {} (see any git error above)",
+            empty.join(", ")
+        ))
+    }
+}
+
+/// Bring the submodules of `path` to what `base` records; the ones still empty after it.
+fn sync_submodules(path: &str, base: &str, main: &str) -> Vec<String> {
     // Bring the already-initialised submodules to what `base` records; `dirty-count` waved through a
     // stale one as idle, so this is where it stops being stale. A failure that leaves a checkout behind
     // (offline, commit not fetchable) leaves the tree usable, so it warns. One that leaves a submodule
@@ -132,7 +148,7 @@ pub fn recycle(path: &str, n: &str, base: &str) -> Result<(), String> {
     .lines()
     .map(str::to_string)
     .collect();
-    foreach(FROM_MAIN, &[("WT_MAIN", &main)]);
+    foreach(FROM_MAIN, &[("WT_MAIN", main)]);
     let updated = git_loud(
         path,
         &["submodule", "update", "--recursive", "--quiet"],
@@ -148,15 +164,5 @@ pub fn recycle(path: &str, n: &str, base: &str) -> Result<(), String> {
     if crate::which("git-lfs").is_some() {
         foreach(LFS_CHANGED, &[("WT_SUB_HEADS", &heads.join("\n"))]);
     }
-    if !old.is_empty() && !super::git_ok(&main, &["branch", "-d", &old]) {
-        warn(&format!("kept branch {old}: git will not safely delete it"));
-    }
-    if empty.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "{path} has empty submodules: {} (see any git error above)",
-            empty.join(", ")
-        ))
-    }
+    empty
 }

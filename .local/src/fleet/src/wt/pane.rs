@@ -42,7 +42,7 @@ pub fn focus(session: &str) -> i32 {
         return crate::tmx::land::goto(&server.unwrap_or_default(), session);
     }
     let verb = if in_tmux { "switch-client" } else { "attach" };
-    crate::status(&mut state::tmux(None).args([verb, "-t", session])).map_or(1, crate::rc_of)
+    crate::status(state::tmux(None).args([verb, "-t", session])).map_or(1, crate::rc_of)
 }
 
 /// Stage `cmd` in a file only this user can read and return `(run, file)`: the short command a new pane
