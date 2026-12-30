@@ -271,7 +271,7 @@ fn stage_rows() -> Vec<String> {
         .collect()
 }
 
-fn hold_bin() -> String {
+pub(crate) fn hold_bin() -> String {
     std::env::var("STAGE_HOLD_BIN")
         .ok()
         .filter(|b| !b.is_empty())
