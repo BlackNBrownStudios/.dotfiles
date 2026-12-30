@@ -1,0 +1,6 @@
+agent-panel:.local/src/agent-panel
+agent-web:.local/src/agent-web
+hub:.local/src/hub-tui
+hub-cases:.local/src/hub-core
+kblab:.local/src/kblab
+timebox:.local/src/timebox

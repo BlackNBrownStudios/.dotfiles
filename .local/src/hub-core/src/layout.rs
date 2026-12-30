@@ -91,7 +91,7 @@ const FLOW_SECTIONS: &[&str] = &[
 ];
 const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
 
-pub const TABS: [Tab; 15] = [
+pub const TABS: [Tab; 16] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
     // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
@@ -362,6 +362,19 @@ pub const TABS: [Tab; 15] = [
             },
         ],
     },
+    // The scorecard described once (`scorecard::page`): the vitals, every other KPI past its
+    // limit, bottlenecks, the queue and the model lanes. `hub scorecard --md` prints the same page
+    // for the briefing. The bash scorecard's other sections (ETA accuracy, rule numbers, release
+    // windows, where the time went, agent depth, session time) are still `fleet-bench scorecard`.
+    Tab {
+        id: "scorecard",
+        site: "agents",
+        group: "Record",
+        title: "Scorecard",
+        question: "Is the fleet meeting its bars, and where is it held up?",
+        sections: &["front", "past", "bottlenecks", "queue", "models"],
+        inner: &[],
+    },
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
@@ -530,9 +543,8 @@ pub const TABS: [Tab; 15] = [
     },
 ];
 
-/// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and the TUI's
-/// folded Log sections before "+N older". agent-web's `LOG_ROWS` (static/ui.js) is this number;
-/// its assets test checks.
+/// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and a folded Log
+/// section's rows on both hubs before "+N older" (`changes::feed`).
 pub const FOLD_ROWS: usize = 50;
 
 /// The sections whose page size comes from their data, read with `page_rows`; every other section
@@ -1043,9 +1055,10 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and
-/// Tasks, every project's rows, which Tab steps onto.
-pub const OFF_BAR: [&str; 2] = ["daily", "tasks"];
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, Tasks,
+/// every project's rows, and Scorecard, a daily read whose digit would push Alerts off 0; Tab
+/// steps onto the last two.
+pub const OFF_BAR: [&str; 3] = ["daily", "tasks", "scorecard"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
 /// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.

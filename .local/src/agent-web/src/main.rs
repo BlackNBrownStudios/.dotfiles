@@ -57,6 +57,7 @@ mod reports;
 mod reqlog;
 mod restarts;
 mod schedules;
+mod scorecard;
 mod sessions;
 mod settings;
 mod setup;
@@ -361,6 +362,7 @@ fn log_routes() -> Router<Shared> {
         .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
+        .route("/api/log/changes", get(log_changes))
         .route("/api/outbox/handled", get(outbox::handled))
 }
 
@@ -391,7 +393,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .merge(flow_lanes::routes().merge(agent_lanes::routes()))
+        .merge(flow_lanes::routes().merge(agent_lanes::routes().merge(scorecard::routes())))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -892,6 +894,29 @@ async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>
 }
 
 #[derive(Deserialize)]
+struct ChangesQuery {
+    #[serde(default)]
+    noisy: String,
+}
+
+/// Log's Changes: `hub_core::changes::feed` over watch.log's last lines, as `page`.
+async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json::Value>> {
+    let noisy = q.noisy == "1";
+    tokio::task::spawn_blocking(move || {
+        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
+        let now = chrono::Local::now().naive_local();
+        let kept = hub_core::changes::kept(&all, noisy, now);
+        let today = now.date().to_string();
+        let vocab = hub_core::vocab::Vocab::read();
+        let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
+        serde_json::json!({ "page": [sec] })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+#[derive(Deserialize)]
 struct HistoryQuery {
     days: Option<usize>,
 }
@@ -1121,9 +1146,14 @@ async fn briefing_night(State(s): State<Shared>) -> Response {
 }
 
 async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
+    // The CI runs that failed in 24h, the CI section's warn line: the same count Runs shows.
+    let failed = async {
+        let b = builds::current(s.queue.items().await).await.ok()?;
+        Some(b.counts.recent_red)
+    };
     (
         [(header::CONTENT_TYPE, "application/json")],
-        s.infra.get(q).await,
+        s.infra.get(q, failed).await,
     )
         .into_response()
 }
@@ -1131,7 +1161,7 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
-    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::MACHINE_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }
@@ -1162,7 +1192,7 @@ async fn releases_app(
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
-    /// Its tables' view keys (`infra::POOL_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::POOL_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }

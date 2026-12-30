@@ -8,8 +8,8 @@ impl App {
         self.scroll = 0;
         self.infra_open = None;
         self.log_days = false;
-        self.log_actions = false;
-        self.log_work = false;
+        self.log.actions = false;
+        self.log.work = false;
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
@@ -413,10 +413,10 @@ impl App {
             }
             return self.history_key(k);
         }
-        if self.log_work && self.work_key(k) {
+        if self.log.work && self.work_key(k) {
             return true;
         }
-        if self.log_actions && self.actions_key(k) {
+        if self.log.actions && self.actions_key(k) {
             return true;
         }
         match k.code {
@@ -427,25 +427,19 @@ impl App {
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
             KeyCode::Char('W') => {
                 self.log_go("work");
-                self.log_work = true;
+                self.log.work = true;
             }
             KeyCode::Char('A') => {
                 self.log_go("actions");
-                self.log_actions = true;
-            }
-            // Enter and `/` are the table of the inner tab shown, Work's or Actions'.
-            KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("work") =>
-            {
-                self.log_work = true;
-                return k.code == KeyCode::Enter || self.work_key(k);
+                self.log.actions = true;
             }
             KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("actions") =>
+                if self.log_shows("work") || self.log_shows("actions") =>
             {
-                self.log_actions = true;
-                return k.code == KeyCode::Enter || self.actions_key(k);
+                return self.log_enter(k)
             }
+            // `s` is the Changes switch: sync- and tree-only changes shown or hidden.
+            KeyCode::Char('s') if self.log_shows("changes") => self.log.noisy = !self.log.noisy,
             KeyCode::Char('h') => {
                 self.log_go("day");
                 self.log_days = true;
@@ -467,17 +461,35 @@ impl App {
         true
     }
 
+    /// Enter and `/` are the table of the inner tab shown, Work's or Actions' (a table that has
+    /// the keys passed them on, so they are the day's).
+    fn log_enter(&mut self, k: KeyEvent) -> bool {
+        if self.log.work || self.log.actions {
+            return self.today_key(k);
+        }
+        if self.log_shows("work") {
+            self.log.work = true;
+            return k.code == KeyCode::Enter || self.work_key(k);
+        }
+        self.log.actions = true;
+        k.code == KeyCode::Enter || self.actions_key(k)
+    }
+
     pub(super) fn actions_key(&mut self, k: KeyEvent) -> bool {
         log_table_key::<hub_core::actions::Action>(
             &mut self.actions_table,
-            &mut self.log_actions,
+            &mut self.log.actions,
             k,
         )
     }
 
     /// The Work table's keys, and `d` to step its window. A past day in the stepper is the
-    /// window while it is picked, so the first `d` goes back to the window it replaced.
+    /// window while it is picked, so the first `d` goes back to the window it replaced. Work has
+    /// no state chips, as on the web (`status:failed` is a query), so `f` picks none.
     pub(super) fn work_key(&mut self, k: KeyEvent) -> bool {
+        if self.work_table.typing.is_none() && k.code == KeyCode::Char('f') {
+            return true;
+        }
         if self.work_table.typing.is_none() && k.code == KeyCode::Char('d') {
             if self.day.is_some() {
                 self.open_day(None);
@@ -486,7 +498,7 @@ impl App {
             }
             return true;
         }
-        log_table_key::<hub_core::worklog::Work>(&mut self.work_table, &mut self.log_work, k)
+        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log.work, k)
     }
 
     /// The day's keys on Log: `[` and `]` step a day, n and N jump between sections.

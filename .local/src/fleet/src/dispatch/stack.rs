@@ -2,8 +2,8 @@
 //! the checkout of that PR's repo, and whether a fleet worker's kit can take the start.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! stack-base --cwd D [--host H] SLUG PROJECT < item   `<sha>\x1f<cwd>` a stacked item's worktree is cut from, or nothing; exit 1 its head is unreadable, 2 no checkout here holds the PR's repo (start.sh start_fresh)
-//! start-host-checks --host H --harness X --cwd D --hjson J --harnesses F --codex-sessions DIR [--lacks 1] SLUG < item   exit 2, said, when the worker cannot take the start (start.sh start_fresh)
+//! stack-base --cwd D [--host H] SLUG PROJECT < item   `<sha>\x1f<cwd>` a stacked item's worktree is cut from, or nothing; exit 1 its head is unreadable, 2 no checkout here holds the PR's repo (startfresh.rs)
+//! start-host-checks --host H --harness X --cwd D --hjson J --harnesses F --codex-sessions DIR [--lacks 1] SLUG < item   exit 2, said, when the worker cannot take the start (startfresh.rs)
 
 use super::op::{item, json_of, text_out, Ops};
 use super::routing::last_thread;
@@ -65,15 +65,15 @@ pub(crate) const OPS: &Ops = &[
     ),
 ];
 
-fn said(why: &str) {
+pub(super) fn said(why: &str) {
     say(TOOL, &format!("start: {why}"));
 }
 
 /// A stacked item's base, and what is said of it.
-struct Base {
-    sha: String,
-    cwd: String,
-    why: String,
+pub(super) struct Base {
+    pub sha: String,
+    pub cwd: String,
+    pub why: String,
 }
 
 /// The head commit of the open PR a validate item reviews (`stacked_on`, agent-queue's review_stack in
@@ -83,7 +83,7 @@ struct Base {
 /// cannot be read, and 2 when no checkout here holds that PR's repo, which a run pass holds before a
 /// start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on home-config#1666, was
 /// cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
-fn stack_base(
+pub(super) fn stack_base(
     slug: &str,
     project: &str,
     it: &Value,
@@ -183,7 +183,7 @@ fn repo_key(dir: &str) -> Option<String> {
 /// Why the worker's kit cannot take this start: a harness its fleet_harnesses does not list, a codex
 /// thread that lives on this machine (its resume runs here), a repo it has no clone of (`lacks`: the
 /// probe found no checkout where its roster lists one).
-fn host_why(
+pub(super) fn host_why(
     host: &str,
     harness: &str,
     cwd: &str,

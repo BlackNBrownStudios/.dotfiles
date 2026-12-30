@@ -203,7 +203,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/context-budget-guard.sh"
+            "command": "~/.local/bin/agent-core context-guard"
           }
         ]
       },
@@ -344,7 +344,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm"
+            "command": "~/.dotfiles/.local/bin/wind-down disarm"
           },
           {
             "type": "command",
@@ -367,7 +367,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.config/shared-hooks/compact-prep.sh precompact"
+            "command": "~/.local/bin/agent-core compact precompact"
           }
         ]
       }

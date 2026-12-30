@@ -14,7 +14,9 @@ const el = () => new Proxy({}, {
   set: (t, k, v) => { t[k] = v; return true; },
 });
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
-const boxes = { "log-day": box };
+// Changes' box keeps its click listener, so a test can press the switch.
+const clicks = {};
+const boxes = { "log-day": box, "log-changes": Object.assign(el(), { innerHTML: "", addEventListener: (k, f) => (clicks.changes = f) }) };
 const doc = { getElementById: (id) => (boxes[id] ||= el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el() };
 // Every URL the page asked for, so a test can say which inner tab read.
 const fetched = [];
@@ -23,11 +25,11 @@ const ctx = vm.createContext({
   document: doc,
   window: { addEventListener() {} },
   URLSearchParams,
-  fetch: async (u) => (fetched.push(String(u)), { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
+  fetch: async (u) => (fetched.push(String(u)), { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (String(u).startsWith("/api/log/changes") ? { page: [] } : []) }),
 });
 // watch.js loads before log.js in the page; its target helper is all the Sessions table uses.
 vm.runInContext('const shortTarget = (t) => String(t).split("/").pop();', ctx);
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "page.js", "work.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const pr = (repo, project, number, at, o = {}) => ({ repo, project, number, title: `t${number}`, url: `https://x/${number}`, merged_at: at, area: "hub", group: "web", ...o });
 // Six projects merged, so two of them share Other; dotfiles has ten rows, so two fold.
@@ -244,4 +246,18 @@ test("the day's sessions are read for the day shown, beside its record", () => {
     assert.ok(fetched.some((u) => u.startsWith("/api/log/bench?") && u.includes("date=2026-11-04")), fetched.join(" "));
     vm.runInContext(`lst.day = null`, ctx);
   });
+});
+
+test("Changes' switch reads the sync and tree lines too, and back", async () => {
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); };
+  const press = (vv) => clicks.changes({ target: { closest: (q) => (q === "[data-vk]" ? { dataset: { vk: "noisy", vv } } : null) } });
+  vm.runInContext(`showUrl = () => {}; st.tab = "log"; innerGo("log", "changes")`, ctx);
+  await settle();
+  fetched.length = 0;
+  press("1");
+  await settle();
+  assert.deepEqual(fetched.filter((u) => u.startsWith("/api/log/changes")), ["/api/log/changes?noisy=1"]);
+  press("");
+  await settle();
+  assert.deepEqual(fetched.filter((u) => u.startsWith("/api/log/changes")), ["/api/log/changes?noisy=1", "/api/log/changes"]);
 });

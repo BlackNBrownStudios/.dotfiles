@@ -85,19 +85,19 @@ CLAUDE_CODE_EXTRA_BODY            # arbitrary JSON merged into every request; no
 # Kept deliberately. Each line says why, because an unexplained exclusion is how
 # a real redirect gets parked here later and nobody re-reads it.
 CLAUDE_CODE_SESSION_ID            # identity of the session, no routing effect
-CLAUDE_CODE_SESSION_KIND          # bg for a claude daemon session (wind-down.sh finds one by CLAUDE_JOB_DIR, not this), no routing effect
+CLAUDE_CODE_SESSION_KIND          # bg for a claude daemon session (wind-down finds one by CLAUDE_JOB_DIR, not this), no routing effect
 CLAUDE_CODE_SESSION_ATTENDED      # 1 when a human is attached; agent-ask reads it, no routing effect
-CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; claude_launch_env (claude-telemetry.sh) drops it on launch, no routing effect
-CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; claude_launch_env (claude-telemetry.sh) drops it on launch, no routing effect
-CLAUDE_CODE_MESSAGING_SOCKET      # the local inter-session message socket, not a model endpoint; claude_launch_env drops it
-CLAUDE_CODE_MESSAGING_TOKEN       # auth for that local socket only, not a model credential; claude_launch_env drops it
+CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; the launch-line prefix (core_cli/telemetry.rs) drops it on launch, no routing effect
+CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; the launch-line prefix (core_cli/telemetry.rs) drops it on launch, no routing effect
+CLAUDE_CODE_MESSAGING_SOCKET      # the local inter-session message socket, not a model endpoint; the launch-line prefix drops it
+CLAUDE_CODE_MESSAGING_TOKEN       # auth for that local socket only, not a model credential; the launch-line prefix drops it
 CLAUDE_CODE_ENTRYPOINT            # how claude was started (cli, sdk); caller.rs tells a headless run by it, no routing effect
 CLAUDE_CODE_EXECPATH              # the running claude binary, no routing effect
 CLAUDE_CODE_ENABLE_TELEMETRY      # observability only
 CLAUDE_CODE_ENHANCED_TELEMETRY_BETA
 CLAUDE_CODE_ARTIFACT              # Artifact tool on/off (claude-telemetry.sh defaults it to 0); a tool toggle, no routing effect
 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY
-CLAUDE_CODE_DISABLE_CLAUDE_MDS    # 1 skips loading CLAUDE.md files; a CALL_CONTEXT=lean agent call sets it (harnesses/claude.sh), no routing effect
+CLAUDE_CODE_DISABLE_CLAUDE_MDS    # 1 skips loading CLAUDE.md files; a CALL_CONTEXT=lean agent call sets it (run/harness/claude.rs), no routing effect
 CLAUDE_CODE_TMPDIR                # where claude writes temp files; fleet-dispatch points it at a run's tmp inside the srt sandbox (ocfree), no routing effect
 CLAUDE_CODE_AUTO_COMPACT_WINDOW   # tokens at which claude auto-compacts; no fleet code sets it: a session runs on the autoCompactWindow setting, a hand start (claude-acct run) on hand-settings.json
 OPENCODE_DISABLE_CLAUDE_CODE      # 1 stops OpenCode reading ~/.claude rules and skills; fleet-dispatch sets it for a public-only harness (ocfree), no routing effect

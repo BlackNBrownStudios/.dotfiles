@@ -276,7 +276,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "a path with glob characters matches itself and no other tree" {
   fake_proc 600 "$SANDBOX/a[1]/x" /bin/true 2000
   fake_proc 601 "$SANDBOX/a1/x" /bin/true 2000
-  run wt_pids_inside "$SANDBOX/a[1]"
+  run agent-core wt pids-inside "$SANDBOX/a[1]"
   assert_output 600
 }
 
@@ -297,7 +297,8 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   # The daemon's parent is systemd even while its editor runs, so the editor check is what
   # protects it.
   orphan_tree
-  wt_editor_open() { [ "$1" = "$T" ]; }
+  # the editor check is agent-core's; this stands in for an editor open on $T
+  agent-core() { if [ "$1 $2" = "wt editor-open" ]; then [ "$3" = "$T" ]; else command agent-core "$@"; fi; }
   run cmd_gc
   assert_output --partial 'a Unity editor has it open'
   [ -d "$T" ]
@@ -359,7 +360,8 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "orphans leaves a server alone while its editor is open" {
   orphan_project
-  wt_editor_open() { [ "$1" = "$P" ]; }
+  # the editor check is agent-core's; this stands in for an editor open on $P
+  agent-core() { if [ "$1 $2" = "wt editor-open" ]; then [ "$3" = "$P" ]; else command agent-core "$@"; fi; }
   run cmd_orphans
   assert_success
   assert_output --partial 'no orphans'
@@ -501,7 +503,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   TMUX=/tmp/tmux-1000/hub,1,0 run cmd_done repo-agent-1
   assert_success
   run cat "$NOTES_FIXTURE/tmux.jobs"
-  assert_output --partial "close.sh -L 'lab' session 'repo-agent-1'"
+  assert_output --partial "tmux-close -L 'lab' session 'repo-agent-1'"
 }
 
 @test "done from a Claude session arms the wind-down for its Stop hook, no timed kill" {

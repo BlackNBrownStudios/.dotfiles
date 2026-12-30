@@ -124,6 +124,15 @@ esac'
   ! held dispatch || fail "the hold was left up"
 }
 
+@test "a marker down cannot write lifts the holds it took" {
+  mkdir -p "$SANDBOX/ro" && chmod a-w "$SANDBOX/ro"
+  AGENT_MAINTENANCE="$SANDBOX/ro/maintenance" run "$SNAP" down
+  assert_failure 1
+  assert_output --partial "nothing left set"
+  ! held dispatch || fail "dispatch left held with no marker to undo it"
+  ! held "$H" || fail "runners left held with no marker to undo it"
+}
+
 @test "down waits on another down or up holding the lock, and sets nothing when it times out" {
   exec 8>"$SESSION_SNAPSHOT_LOCK"
   flock 8

@@ -20,14 +20,12 @@ pub fn is_id(s: &str) -> bool {
 }
 
 /// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
-/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
+/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]` or `ask:<id>[=...]`.
 pub fn item_asks(i: &Value) -> Vec<String> {
-    let tags = i
+    let mut v: Vec<String> = i
         .str_at("tags")
         .split(' ')
-        .filter_map(|t| t.strip_prefix("ask:"));
-    let mut v: Vec<String> = tags
-        .map(|t| t.split('=').next().unwrap_or("").into())
+        .filter_map(super::gatetag::ask_id)
         .collect();
     v.extend(
         i.str_at("merge_ask")

@@ -4,7 +4,7 @@
 # and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
 # EVERY SERVER, not just this one. Agents run in `lab` while you sit in `hub`
-# (servers.sh), so asking only the server the key was pressed on saw a worktree with a Claude
+# (tmx), so asking only the server the key was pressed on saw a worktree with a Claude
 # working in it as idle: Prefix+F from hub would recycle it and `gc` would reap it, both
 # under a live agent. wt_tmux_all runs one tmux query on the current server, then on each
 # other live one, and concatenates the answers.
@@ -56,25 +56,15 @@ wt_pane_inside() {
     awk -v p="$1" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }'
 }
 
-# wt_pids_inside <path> [exe] -- pids whose working directory (or, with `exe`, whose
-# executable) is <path> or below. A process of another user cannot be read, and is not ours
-# to keep the tree for.
-wt_pids_inside() {
-  local path
-  path=$(printf '%s' "$1" | sed 's/[][*?\\]/\\&/g') # -lname takes a glob; the path is literal
-  find "${WT_PROC_ROOT:-/proc}"/[0-9]*/"${2:-cwd}" -maxdepth 0 \( -lname "$path" -o -lname "$path/*" \) -print 2>/dev/null |
-    awk -F/ '{ print $(NF - 1) }'
-}
-
 # wt_orphans_inside <path> -- daemons nobody owns: the binary is under <path>/Library, and the
 # parent is init or the user manager. Unity's gamedev-mcp-server is the case: it outlives its
 # editor, and from #652 to 2026-11-02 its cwd pinned merged clean trees until 11 were killed by
 # hand. Its parent is systemd from the start, so this does not prove the editor is gone:
-# wt_occupied_reason asks wt_editor_open first. Library/ is Unity's regenerable cache, so a
+# wt_occupied_reason asks agent-core wt editor-open first. Library/ is Unity's regenerable cache, so a
 # server someone left running from a build directory is never matched.
 wt_orphans_inside() {
   local proc="${WT_PROC_ROOT:-/proc}" pid ppid
-  for pid in $(wt_pids_inside "$1/Library" exe); do
+  for pid in $(agent-core wt pids-inside "$1/Library" exe); do
     ppid=$(awk '$1 == "PPid:" { print $2 }' "$proc/$pid/status" 2>/dev/null)
     if [ "$ppid" = 1 ] || [ "$(cat "$proc/$ppid/comm" 2>/dev/null)" = systemd ]; then
       printf '%s\n' "$pid"
@@ -103,12 +93,12 @@ wt_end_orphans() {
 }
 
 # wt_end_leftovers <path> -- clear what dead runs left in <path>, once reap or recycle has
-# judged it free: its orphan processes (wt_end_orphans), then srt placeholders (wt_srt_unmask),
-# which wt_dirty_count does not count as work and git would refuse as untracked files. Never
+# judged it free: its orphan processes (wt_end_orphans), then srt placeholders (agent-core wt srt-unmask),
+# which agent-core wt dirty-count does not count as work and git would refuse as untracked files. Never
 # on a tree anyone is in, so a live sandbox's mount point is never touched.
 wt_end_leftovers() {
   wt_end_orphans "$1" || return 1
-  wt_srt_unmask "$1"
+  agent-core wt srt-unmask "$1"
 }
 
 # wt_process_inside <path> -- true when any process but an orphan has its working directory
@@ -116,7 +106,7 @@ wt_end_leftovers() {
 # deleted under one fails it halfway.
 wt_process_inside() {
   local pids
-  pids=$(wt_pids_inside "$1")
+  pids=$(agent-core wt pids-inside "$1")
   [ -n "$pids" ] || return 1
   [ -n "$(grep -vxFf <(wt_orphans_inside "$1") <<<"$pids")" ]
 }
@@ -141,16 +131,16 @@ wt_work_reason() {
     return 2
   }
   if [ ! -e "$path/.git" ]; then
-    wt_is_husk "$path" && return 0
+    agent-core wt is-husk "$path" && return 0
     printf 'no git, and it holds more than tool caches\n'
     return 2
   fi
-  wt_is_linked "$path" || {
+  is_linked_checkout "$path" || {
     printf 'a main checkout, not a worktree\n'
     return 2
   }
 
-  dirty=$(wt_dirty_count "$path") || {
+  dirty=$(agent-core wt dirty-count "$path") || {
     printf 'git status fails: %s\n' "$dirty"
     return 1
   }
@@ -159,26 +149,26 @@ wt_work_reason() {
     return 1
   }
 
-  main=$(wt_main_repo "$path") || {
+  main=$(main_checkout "$path") || {
     printf 'cannot resolve its repo\n'
     return 1
   }
-  def=$(wt_default_branch "$main") || {
+  def=$(agent-core wt default-branch "$main") || {
     printf 'cannot resolve the default branch\n'
     return 1
   }
-  base=$(wt_base_ref "$main" "$def") || {
+  base=$(agent-core wt base-ref "$main" "$def") || {
     printf 'no %s to compare against\n' "$def"
     return 1
   }
 
   local nested
-  if nested=$(wt_submodule_worktrees "$path"); then
+  if nested=$(agent-core wt submodule-worktrees "$path"); then
     printf 'a submodule worktree lives off it: %s\n' "$nested"
     return 1
   fi
 
-  if ! wt_landed "$path" "$base"; then
+  if ! agent-core wt landed "$path" "$base"; then
     if up=$(git -C "$path" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) && [ -n "$up" ]; then
       printf 'unpushed commits (ahead of %s)\n' "$up"
     else
@@ -231,7 +221,7 @@ wt_occupied_reason() {
     printf 'a tmux pane is open inside it\n'
     return 1
   fi
-  if wt_editor_open "$1"; then
+  if agent-core wt editor-open "$1"; then
     printf 'a Unity editor has it open\n'
     return 1
   fi
@@ -291,7 +281,7 @@ wt_idle_prompt() {
 wt_close_idle() {
   local path="$1" srv="$2"
   shift 2
-  "${SELF%/*}/close.sh" -L "$srv" session "$(panel_session_name "$path")" || return 1
+  "${SELF%/*}/../../bin/tmux-close" -L "$srv" session "$(panel_session_name "$path")" || return 1
   [ $# -eq 0 ] || wt_await_exit "$@"
 }
 
@@ -360,7 +350,7 @@ wt_pr_claim() {
   branch=$(git -C "$1" symbolic-ref --short -q HEAD) || branch=''
   up=$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) || up=''
   up=${up#*/}
-  if [ -n "$up" ] && main=$(wt_main_repo "$1") && [ "$up" = "$(wt_default_branch "$main")" ]; then up=''; fi
+  if [ -n "$up" ] && main=$(main_checkout "$1") && [ "$up" = "$(agent-core wt default-branch "$main")" ]; then up=''; fi
   key=$(so_checkout_store_key "$1" 2>/dev/null) || rc=$?
   [ "$rc" -ne 1 ] || return 1 # no forge repo, so no PR
   if [ "$rc" -eq 0 ]; then
@@ -432,7 +422,7 @@ wt_state() {
     printf 'claimed\t%s\n' "${work:-$occ}"
   elif [ "$rc" -ne 0 ]; then
     printf 'held\t%s\n' "$work"
-  elif wt_is_husk "$1"; then
+  elif agent-core wt is-husk "$1"; then
     printf 'husk\t\n'
   else
     printf 'landed\t\n'

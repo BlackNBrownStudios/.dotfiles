@@ -177,7 +177,7 @@ Two "isolation" mechanisms that **do not work** - verified on tmux 3.7b, do not 
 
 Only an explicit `-S <path>` / `-L <name>` **flag** isolates a tmux server. That is why the harness installs a PATH shim pinning `-S` (`tmux_shim`) - it covers the *subject's* bare `tmux` calls too, which is the only way to test a script that must keep calling `tmux` plainly.
 
-Exception, and the only one: a subject whose whole job is managing several servers (`servers.sh`) must keep calling `tmux -L` itself. Use `tmux_passthrough_shim`; isolation is then `TMUX_TMPDIR` **plus** the container, which is sound there because the container has no `$TMUX` and nothing to lose. Never on a real machine.
+Exception, and the only one: a subject whose whole job is managing several servers (`tmx`, the Rust front) must keep calling `tmux -L` itself. Use `tmux_passthrough_shim`; isolation is then `TMUX_TMPDIR` **plus** the container, which is sound there because the container has no `$TMUX` and nothing to lose. Never on a real machine.
 
 **Never execute a destructive command to verify the guard that prevents it.** Assert on the guard's *decision* (make it print what it would do), not the outcome of doing it. Running `tmux kill-server` to check whether it was safe to run `tmux kill-server` is what caused the second outage.
 
@@ -256,8 +256,8 @@ Then update the durable layer, which is not optional either: a lesson in `~/.age
 
 Coverage that ignores blast radius is theatre. Rank by what a bug *does*:
 
-1. Scripts that **delete** things (`wind-down.sh`, and any future reaper) and whatever they consult to decide what to spare. A detector that finds dead windows should only REPORT, printing the `kill-window` command instead of running it, because a false positive there costs a scrollback nobody can recover.
-2. Scripts whose purpose **is** a safety property (`servers.sh` - the socket split bounds a kill's blast radius; assert it, do not leave it as a comment).
+1. Scripts that **delete** things (`wind-down`, and any future reaper) and whatever they consult to decide what to spare. A detector that finds dead windows should only REPORT, printing the `kill-window` command instead of running it, because a false positive there costs a scrollback nobody can recover.
+2. Scripts whose purpose **is** a safety property (`tmx` - the socket split bounds a kill's blast radius; assert it, do not leave it as a comment).
 3. Everything the user touches daily.
 4. The rest.
 

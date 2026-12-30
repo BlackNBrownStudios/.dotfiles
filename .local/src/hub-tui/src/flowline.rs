@@ -370,24 +370,6 @@ fn narrow(
     }
 }
 
-/// What the flow verdict says, each line under the entry it names: that entry's label first, a
-/// line about the verdict itself (it could not be read) with none.
-fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
-    let named = r.walk().into_iter().flat_map(|e| {
-        let (label, said) = match e {
-            Pick::Node(n) => (n.label.full(), &n.said),
-            Pick::Link(l) => (l.label.full(), &l.said),
-        };
-        said.iter().map(move |s| (Some(label), s))
-    });
-    for (who, s) in r.unplaced.iter().map(|s| (None, s)).chain(named) {
-        let text = who.map_or(s.line.full().to_string(), |w| {
-            format!("{w}: {}", s.line.full())
-        });
-        out.push(Line::styled(text, p.hue(s.tone)));
-    }
-}
-
 /// `grid` is today's merges by hour, drawn in done's detail when done is open.
 pub fn lines(
     r: &Rail,
@@ -425,10 +407,9 @@ pub fn lines(
             narrow(r, at, v, grid, p, w, &mut out);
         }
     }
-    said(r, p, &mut out);
-    if let Some(n) = &r.moves_note {
-        out.push(Line::styled(n.full().to_string(), p.dim()));
-    }
+    // The verdict lines and the moves note, described once (hub-core flow/stats.rs `verdict`); their
+    // Run now control is the web's, and pagedraw draws no control.
+    out.extend(crate::pagedraw::Draw::plain(p, w).parts_lines(&hub_core::flow::stats::verdict(r)));
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
 

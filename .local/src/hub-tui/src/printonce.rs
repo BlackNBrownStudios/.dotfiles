@@ -145,6 +145,7 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
         (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),
         (Some(Tab::Schedules), _) => once_schedules(a, w, out),
+        (Some(Tab::Scorecard), _) => once_scorecard(a, w, out),
         _ => return None,
     };
     Some(code)
@@ -191,6 +192,16 @@ fn once_costs(a: &mut App, section: Option<String>) {
     a.open_query(section);
 }
 
+/// Prints the scorecard page as the tab draws it; 1 when a source could not be read.
+fn once_scorecard(a: &App, w: usize, out: &mut impl Write) -> i32 {
+    let c = hub_core::scorecard::read();
+    let (lines, _) = crate::pagedraw::Draw::plain(a.p, w).page(&hub_core::scorecard::page(&c));
+    for l in &lines {
+        let _ = writeln!(out, "{}", plain(l));
+    }
+    i32::from(!c.errors().is_empty())
+}
+
 /// Prints the CI runs status and table; 1 when a source could not be read.
 fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let now = hub_core::jobs::now();
@@ -198,11 +209,8 @@ fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let b = read_runs(a, &items, now);
     let mut errors = b.errors.clone();
     errors.extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
-    for l in
-        a.ci.status("Runs", &b, a.p, now)
-            .iter()
-            .chain(&a.ci.table(&b, a.p, w, false, now))
-    {
+    let page = a.ci.drawn("Runs", &b, a.p, w, false, now);
+    for l in page.top.iter().chain(&page.list) {
         let _ = writeln!(out, "{}", plain(l));
     }
     i32::from(!errors.is_empty())

@@ -24,7 +24,7 @@ Pain is the stall the element can show when it is working; "none" marks a remova
 
 ### Inner tabs: Work and Stats
 
-The tab has two inner tabs (`hub-core/src/layout.rs TABS`), each under the rail, since picking a node or link is how either moves between stages. Work (`#flow`, `#flow/work`) is the picked entry's panel head, `agent-web/static/flow.js railPanel` (title, state pill, question, controls), then the stage table or the panel that replaces it, and the sections below. Stats (`#flow/stats`, `agent-web/static/queue.js qStats`) holds what Work used to show over the table: the head line and the verdict lines (`agent-web/static/flow.js railStats`), the stages table, the picked entry's snapshot figures (`agent-web/static/flow.js railFigures`) and the lanes fold. The stages and the lanes are read only while Stats shows. The Stats button carries a count of the red and amber lines it holds, red when any is red (`agent-web/static/flow.js railFlagged`), so a held dispatch still shows on Work. A section link (`#flow/candidates`) opens Work and scrolls there; an item link (`#flow/<slug>`) opens the item on Work.
+The tab has two inner tabs (`hub-core/src/layout.rs TABS`), each under the rail, since picking a node or link is how either moves between stages. Work (`#flow`, `#flow/work`) is the picked entry's panel head, `agent-web/static/flow.js railPanel` (title, state pill, question, controls), then the stage table or the panel that replaces it, and the sections below. Stats (`#flow/stats`, `agent-web/static/queue.js qStats`) holds what Work used to show over the table: the head line and the verdict lines (`agent-web/static/flow.js railStats`), the stages table, the picked entry's snapshot figures (`agent-web/static/flow.js railFigures`) and the lanes fold. The verdict lines, the stages table and the lanes fold are described once in hub-core (`hub-core/src/flow/stats.rs`, `hub-core/src/flow/lanes.rs`); agent-web draws them with `agent-web/static/page.js viewParts` and the TUI queue page with `hub-tui/src/pagedraw.rs`, under a STATS heading. The stages and the lanes are read only while Stats shows. The Stats button carries a count of the red and amber lines it holds, red when any is red (`agent-web/static/flow.js railFlagged`), so a held dispatch still shows on Work. A section link (`#flow/candidates`) opens Work and scrolls there; an item link (`#flow/<slug>`) opens the item on Work.
 
 ### Header and head line
 
@@ -47,7 +47,7 @@ A node is a pipeline state with a `chip`: inbox, backlog, up next (`queued`), ru
 | On a PR count | Which items wait for their PR to merge, and why do they fail to land? | `stage_counts`; the sublines in its panel name the land failures by cause and link the oldest PR | 60 s | 20 waiting PRs with 19 fast-tier land failures now read as "failed checks: fast tier 19" |
 | Done count | What finished today, and how did each one end? | the queue's done today | 60 s | Output falling, if you know the usual |
 | Sublines | Is this stage past its bound, and what holds it? | Drawn in the picked state's figures on Stats, never on the rail node (one number and one word); a subline with a place of its own is a link in Work's panel control row. `hub-core/src/flow.rs subs`: "past bound, +N in 24h", up next "N held" and its held causes, running "N stuck", on a PR its land failures by cause (`hub-core/src/flow.rs land_failed_subs`, top `CAUSE_SUBS`, "failed checks: fast tier 19") and its oldest item by its PR, linked, or by its slug with "no PR" (`hub-core/src/flow.rs oldest_pr`, `Sub.href`); drawn by both hubs (`hub-core/src/flow/figures.rs subs`), and in Work's panel as links | 60 s over the snapshot's `score` and the queue | A stage over its p90 bound; why PRs fail to land. The up next count is every item that can start, which is more than one pass has room for |
-| Stages table | What moved through each stage in 24h? | A row per node on Stats, under the verdict lines, on the shared table (sortable, `f` view keys): in and out in 24h, wait p50 and p90, work held and its share of the in-flight work, and the top reason work stops there, whole. `hub-core/src/flow/strip.rs stats` via `agent-web/src/flow_lanes.rs get_stats`, drawn by `agent-web/static/queue.js stg`. A land failure is not a reason here: on a PR says it in its sublines (`hub-core/src/flow.rs land_cause`). A figure the snapshot lacks is a blank cell, never a 0. Written by the `*_step` functions in `fleet/src/bench/pipeline/steps.rs` | 10 min (the snapshot), read while Stats shows | In against out shows a pile; a sort by wait p90 puts the slowest stage first |
+| Stages table | What moved through each stage in 24h? | A row per node on Stats, under the verdict lines, on the shared table (sortable, `f` view keys): in and out in 24h, wait p50 and p90, work held and its share of the in-flight work, and the top reason work stops there, whole. `hub-core/src/flow/stats.rs stages` via `agent-web/src/flow_lanes.rs get_stats`, drawn by `agent-web/static/queue.js stg`. An unread snapshot is one line saying why, never a table. A land failure is not a reason here: on a PR says it in its sublines (`hub-core/src/flow.rs land_cause`). A figure the snapshot lacks is a blank cell, never a 0. Written by the `*_step` functions in `fleet/src/bench/pipeline/steps.rs` | 10 min (the snapshot), read while Stats shows | In against out shows a pile; a sort by wait p90 puts the slowest stage first |
 | Tone | Is this stage stopped or past its bound? | `Node.hot` (the snapshot's `score` past its bound) draws it hot with a "past bound" subline; `hub-core/src/flow.rs node_head` makes a stopped runner the head. Each entry's tone and state word are `hub-core/src/flow/mark.rs Pick::tone` and `Pick::word`, sent on every node and link, so `agent-web/static/flow.js` draws them and works neither out | 60 s | A stopped runner, a stage past its bound |
 
 ### Links (arrows)
@@ -65,7 +65,7 @@ A link is a pipeline arrow: intake, promote, dispatch, land. Built by `hub-core/
 
 ### Verdict lines
 
-Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs query`, and judged by `hub-core/src/queue_verdict.rs from_series`. Placed on their node or link by `hub-core/src/flow.rs seat_said`, drawn on Stats by `agent-web/static/flow.js saidRow`, each named by its node or link.
+Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs query`, and judged by `hub-core/src/queue_verdict.rs from_series`. Placed on their node or link by `hub-core/src/flow.rs seat_said`, described by `hub-core/src/flow/stats.rs verdict` (unplaced lines first, each named by its node or link, its cause linked, with its runner's Run now control) and drawn on Stats by `agent-web/static/flow.js railStats` and in the TUI by `hub-tui/src/flowline.rs`.
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
@@ -78,6 +78,8 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 ### Inbox controls
 
+Hub-core `hub-core/src/flow/inbox.rs` describes the waiting panel: runner state, project switches, partial read errors, columns and triage control markers. `GET /api/tasks/inbox` sends those parts with the filtered task rows and their `detail`. The web draws them through `page.js`; the TUI draws the same parts through `pagedraw.rs`. Each hub retains its approvals and action-table execution.
+
 The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
 
 `GET /api/intake/dropped` reads `notes outbox dropped --json`, `notes inbox dropped --json` (the captures) and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
@@ -86,6 +88,7 @@ Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox
 
 | Symptom | Check | Action |
 |---|---|---|
+| Waiting rows and controls disagree | Check the shared inbox description and the task rows in the same response | Reload; control targets must index that filtered page |
 | Edit or Restore says no line matches | Another writer changed or restored the displayed line | Reload the view and choose the current line |
 | Dropped lists a source error | The named CLI could not read that store | Run the shown command, fix its reported error, then reload |
 
@@ -102,7 +105,7 @@ Picking a node or link opens its panel head on Work (`agent-web/static/flow.js r
 | Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs problems`, 4 shown (`hub-core/src/flow/figures.rs problem_fold`, drawn by both hubs) | 10 min | Failures by item |
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
 | Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
-| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs hours` via `agent-web/src/intake.rs hours`; drawn by `agent-web/static/flow-intake.js intakeHours` | 60 s cache | Intake refusing or not starting work |
+| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs hours` via `agent-web/src/intake.rs hours`; described by `hub-core/src/flow/gates.rs hours`, drawn by `agent-web/static/intake.js intakeHours` and the hub TUI | 60 s cache | Intake refusing or not starting work |
 | Intake trace (`#flow/intake`, was Log's Intake) | Which steps did each line that came in take? | `hub-core/src/intake_trace.rs read` via `agent-web/src/intake.rs get`; drawn by `agent-web/static/intake.js intakeTrace` under the intake panel | kept per window until an `outbox` event or 60 s | A line the gate refused or left for you, and where a line stopped |
 
 ### Below the rail
@@ -110,8 +113,8 @@ Picking a node or link opens its panel head on Work (`agent-web/static/flow.js r
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
 | Stage table | Which items sit in this stage? | `/api/tasks/<stage>`, the same list the count comes from | 60 s | Each item, sortable by age |
-| Lanes fold | How long has each item sat? | On Stats, under the figures: `hub-core/src/flow/lanes.rs lanes` via `agent-web/src/flow_lanes.rs get_lanes`, read only while Stats shows | 60 s | The oldest items per stage |
-| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write` | 1 h cache | none for stalls; a planning view |
+| Lanes fold | How long has each item sat? | On Stats, under the figures: `hub-core/src/flow/lanes.rs section` (the fold, its count, its note and the `l` table) via `agent-web/src/flow_lanes.rs get_lanes`, read only while Stats shows | 60 s | The oldest items per stage |
+| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write`, described once by `hub-core/src/flow/backlog.rs section` and drawn by both hubs: agent-web over the board-joined rows (`agent-web/src/tasks.rs staged`), the hub TUI over the snapshot's own (`hub-core/src/tasks/join.rs candidate_row`) | 1 h cache | none for stalls; a planning view |
 
 ## Reading a stall: 2026-12-17
 

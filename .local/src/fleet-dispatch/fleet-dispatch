@@ -50,7 +50,7 @@
 #   fleet-dispatch start --project P [--profile X] [--agent] [--model M] [--harness H]
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--queue-only] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
-#       [--host W]                   start ONE session the way every agent must: see cmd_start
+#       [--host W]                   start ONE session the way every agent must: see src/dispatch/startrun.rs
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker, then this machine while it holds the fleet lease, from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, the slice's tmpfs, then each dispatched session's memory and age (probe_hosts asks it on each worker, and on the holder; holder_room here)
@@ -61,8 +61,6 @@
 #   fleet-dispatch run-result SLUG      one line on what a headless run left (patch files and lines, else PR, note or state), for its replay's agent-panel row
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch run-oomed SLUG SINCE  a sandboxed run's pane asks before its tail: exit 0 when an OOM kill ended the run, so the tail judges nothing and reap requeues it
-#   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason
-#   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote
 #   (run, kick, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard; reap there runs on the holder, holder_hop)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record; page when a world's server died (native: src/fleet/src/dispatch/record.rs)
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
@@ -108,8 +106,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/trainee.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/start.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/restore.sh"
 # shellcheck source=/dev/null
@@ -357,11 +353,6 @@ declare -gA REAP_HOST=()
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
-# The one canary predicate: `from: canary`, the field a canary item carries and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
-# items agree with the tag it also writes, 2026-11-29). is_canary and host_takers use it.
-# shellcheck disable=SC2016
-CANARY_JQ='def canary_item: (.from // "") == "canary";'
-
 # shellcheck source=../lib/run-types.sh
 . "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
 
@@ -373,8 +364,8 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 
 # --- judgment ------------------------------------------------------------------------
 
-# worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
-# then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
+# A hand start (startfresh.rs worker_pull) pushes the start of each item (store_push) and has <host>'s store pull them,
+# then checks that store reads each running. A pass's round runs the two halves itself
 # (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
 # a start, each waiting on the sync lock behind the others, held a round about 30 s a start (2026-12-07, ar-8066;
 # 2026-12-08, ar-8363). A worker's session closes its item in the worker's own store
@@ -421,7 +412,7 @@ FLOOR_SHUT=10
 
 # --- mode: job items: an agentctl runner run with no model session (QUEUE.md "Job items") ---
 # A job item's `run:` is "<runner> [args]". It keeps every hold a queued item has (at:, night, after:, hold:),
-# because runnable's `.hold` is what start_jobs reads; a start takes no run unit and no pace, since no
+# because runnable's `.hold` is what start-jobs (jobs.rs) reads; a start takes no run unit and no pace, since no
 # session runs. The start is `agentctl start <runner> --no-block -- <args>`; the runner's own ledger line
 # (agentctl's runs.jsonl, written when the run stops) closes the item, in reap_jobs: WORKED and NOOP close it
 # ok, any other word failed. No process watches the run, so a dispatch restart orphans nothing.

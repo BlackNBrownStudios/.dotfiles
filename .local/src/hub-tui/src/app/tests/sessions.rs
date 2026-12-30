@@ -660,8 +660,12 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     let pages: [(&str, &[&str], &str); 4] = [
         ("[Work]", &["WORK ("], "HISTORY ("),
         ("[Day]", &["HISTORY (0)  h lists the days"], "WORK ("),
-        ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES ("),
-        ("[Changes]", &["CHANGES ("], "ACTIONS"),
+        ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
+        (
+            "[Changes]",
+            &["CHANGES", "show: [stage changes]"],
+            "ACTIONS",
+        ),
     ];
     for (open, heads, not) in pages {
         let s = screen(&mut a, 160, 200);
@@ -740,7 +744,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     a.runner = Arc::new(Fake::default());
     a.handle(key('A'));
     assert!(
-        a.log_inner == "actions" && a.log_actions,
+        a.log_inner == "actions" && a.log.actions,
         "A opens Actions and gives it the keys"
     );
     a.handle(key('f'));
@@ -759,7 +763,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     assert_eq!(a.log_inner, "changes", "the keys went back to Log");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert!(
-        a.log_inner == "changes" && !a.log_actions && !a.log_work,
+        a.log_inner == "changes" && !a.log.actions && !a.log.work,
         "Enter on Changes is no table's"
     );
     a.handle(key('A'));
@@ -784,16 +788,16 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     assert_eq!(a.log_inner, "changes", "leaving the tab left the table");
     a.handle(key('a'));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
-    assert!(a.log_actions, "Enter on Actions gives its table the keys");
+    assert!(a.log.actions, "Enter on Actions gives its table the keys");
 }
 
 #[test]
 fn work_keeps_its_keys_and_d_leaves_a_past_day() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
-    a.log_work = true;
+    a.log.work = true;
     a.log_key(KeyEvent::from(KeyCode::Enter));
-    assert!(a.log_work && !a.log_actions, "Enter stays in Work");
+    assert!(a.log.work && !a.log.actions, "Enter stays in Work");
     a.day = Some("2026-11-01".into());
     a.log_key(KeyEvent::from(KeyCode::Char('d')));
     assert_eq!((a.day.as_deref(), a.work_window), (None, 0));
@@ -808,25 +812,20 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     a.runner = Arc::new(Fake::default());
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
     let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
-    let row = |state: &'static str, what: &str, when: String| hub_core::worklog::Work {
-        state: state.into(),
-        when: Some(when),
-        project: "notes".into(),
-        what: hub_core::display::Shown::name(what),
-        plan: None,
-        kind: None,
-        ci: None,
-        pr: None,
-        url: None,
-        cost: None,
-        slug: None,
-        unproven: false,
+    let row = |status: &str, what: &str, when: String| hub_core::tasks::Row {
+        stage: "done".into(),
+        state: "done".into(),
+        status: Some(status.into()),
+        finished: Some(when),
+        project: Some("notes".into()),
+        title: hub_core::display::Shown::name(what),
+        ..Default::default()
     };
     a.handle(Msg::Work(Box::new(hub_core::worklog::Gathered {
         rows: vec![
             row("failed", "row broke", today.clone()),
-            row("done", "row shipped", today),
-            row("done", "row ancient", "2020-01-02T09:30".into()),
+            row("ok", "row shipped", today),
+            row("ok", "row ancient", "2020-01-02T09:30".into()),
         ],
         ..Default::default()
     })));
@@ -838,9 +837,14 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
         "Work leads the tab, under the strip, on a page of its own: {s}"
     );
     a.handle(key('W'));
+    for c in "/status:ok".chars() {
+        a.handle(key(c));
+    }
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
+    assert_eq!(a.log_inner, "work", "/ is the table's query");
+    assert_eq!(a.work_table.view.q, "status:ok");
     a.handle(key('f'));
-    assert_eq!(a.log_inner, "work", "f is the table's chip");
-    assert_eq!(a.work_table.view.state, "done");
+    assert_eq!(a.work_table.view.state, "", "Work has no state chips");
     a.handle(key('d'));
     a.handle(key('d'));
     a.handle(key('d'));

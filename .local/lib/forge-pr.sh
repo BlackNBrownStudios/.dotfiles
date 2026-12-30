@@ -3,7 +3,7 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo and so_pr_dir, project-name.sh.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
@@ -99,12 +99,12 @@ so_ref_forgejo() {
 }
 
 # so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
-# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# project-name.sh, which this function sources when the caller has not) has that `forgejo` slug exactly, on its forges.forgejo
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map out hosts
-  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  declare -F project_map_file >/dev/null || . "${PROJECT_NAME_LIB:-$_FORGE_PR_LIB/../../.config/shared-hooks/project-name.sh}" 2>/dev/null || return 1   # alone, a lib has no map: gh read the mirror's PR (ar-12289)
+  local map out hosts; map=$(project_map_file) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
   hosts=$(so_forgejo_hosts) || return 3

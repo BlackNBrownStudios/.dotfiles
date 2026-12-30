@@ -123,18 +123,19 @@ impl Item {
         names_row(&self.row, id) || words(&self.takes).iter().any(|t| names_row(t, id))
     }
 
-    /// A canary replays a landed phase's task word for word and owns no phase.
+    /// A canary (a done item of the run type ar-12044 deleted, kept in the queue's history, which the
+    /// epics join reads) replayed a landed phase's task word for word and owns no phase.
     pub fn replay(&self) -> bool {
         self.from == "canary"
     }
 
-    /// PLAN_ITEMS_JQ `names_plan`: its `plan:` is a file of that name, or (a canary aside) its task
+    /// Its `plan:` is a file of that name, or (a canary aside) its task
     /// names the file.
     pub fn names_plan(&self, plan: &str) -> bool {
         self.names_base(base(plan))
     }
 
-    /// PLAN_ITEMS_JQ `names_base`: names_plan for a plan file's name, which a caller that tests many
+    /// names_plan for a plan file's name, which a caller that tests many
     /// plans against many items has cut once (bench/epics.rs, ar-8853).
     pub fn names_base(&self, b: &str) -> bool {
         base(&self.plan) == b || (!self.replay() && self.task.contains(&format!("/{b}")))
@@ -240,10 +241,13 @@ impl Item {
     /// The asker's own item, which owns nothing for it: its `session:` is `me`, or `reads_sessions`
     /// and its `sessions:` lists `sid`.
     pub fn of_session(&self, me: &str, sid: &str) -> bool {
-        (!me.is_empty() && self.session == me)
-            || (self.reads_sessions(me)
-                && !sid.is_empty()
-                && self.sessions.split(' ').any(|x| x == sid))
+        (!me.is_empty() && self.session == me) || (self.reads_sessions(me) && self.builds_for(sid))
+    }
+
+    /// The session `sid` works this item: its `sessions:` lists it (bare ids, as the plan ledger writes
+    /// them). False for no id.
+    pub fn builds_for(&self, sid: &str) -> bool {
+        !sid.is_empty() && self.sessions.split(' ').any(|x| x == sid)
     }
 
     /// `of_session` reads its `sessions:`: its `session:` is not `me` but is empty or `me` past
@@ -256,7 +260,7 @@ impl Item {
         !(self.session == me && !me.is_empty()) && (self.session.is_empty() || self.session == bare)
     }
 
-    /// PLAN_ITEMS_JQ `holds_plan`: it holds phases of `plan` for a session reading its own plan's
+    /// It holds phases of `plan` for a session reading its own plan's
     /// open phases: its `plan:` is a file of that name, or (a canary aside) its task says
     /// `Phase N of <path>` with the file's name in that path, before any `: `, `; ` or `.md ` (a
     /// later path is cited, not held). A task that only cites the path holds none (ar-288).
@@ -272,7 +276,7 @@ impl Item {
                 }))
     }
 
-    /// PLAN_ITEMS_JQ `holds_any_plan`: true of every item `holds_plan` is true of for some plan, so
+    /// True of every item `holds_plan` is true of for some plan, so
     /// fleet-sessions keeps only those once a pass and tests each row's plan on them alone (ar-8333).
     pub fn holds_any_plan(&self) -> bool {
         !self.plan.is_empty() || (!self.replay() && !phase_refs(&self.task).is_empty())
@@ -336,7 +340,7 @@ fn phase_ref(s: &str) -> Option<usize> {
     r.starts_with(['~', '/']).then(|| s.len() - r.len())
 }
 
-/// Every PLAN_ITEMS_JQ phase reference in `task`, as its global match finds them (each at a word
+/// Every phase reference in `task`, as its global match finds them (each at a word
 /// boundary, the next search from the end of the last): the text from the path's `~` or `/` to the
 /// end of its line.
 fn phase_refs(task: &str) -> Vec<&str> {

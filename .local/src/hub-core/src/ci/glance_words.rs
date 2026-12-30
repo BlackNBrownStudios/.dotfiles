@@ -1,5 +1,5 @@
-//! The glance's words, each built once from its counts: the head, the one-row line agent-web
-//! draws, the drain ETA, and the line of pods waiting for a node.
+//! The glance's words, each built once from its counts: the head with its drain ETA, and the line
+//! of pods waiting for a node.
 
 use super::*;
 
@@ -8,8 +8,6 @@ impl Glance {
     pub(super) fn word(&mut self) {
         let dur = |s: i64| agent_core::fmt::dur_secs(s as f64);
         self.head = Shown::note(&self.head(dur));
-        self.line = Shown::note(&self.line(dur));
-        self.drain_line = self.drain_line(dur).map(|l| Shown::note(&l));
         self.pending_line = self.pending_line().map(|l| Shown::note(&l));
     }
 
@@ -41,18 +39,6 @@ impl Glance {
             return "-/-".into();
         }
         format!("{}/{}", self.up, self.expected)
-    }
-
-    /// `73 running, 145 waiting (oldest 3m), 19/19 runners up`: jobs and runners, what agent-web
-    /// draws over the CI POOL block and the tables that hold the rest of `head`.
-    pub fn line(&self, dur: impl Fn(i64) -> String) -> String {
-        format!(
-            "{} running, {} waiting{}, {} runners up",
-            self.busy,
-            self.queued,
-            self.oldest_clause(&dur),
-            self.up_line()
-        )
     }
 
     /// ` (oldest 3m)` while a job waits, else nothing.

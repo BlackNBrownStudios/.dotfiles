@@ -11,11 +11,13 @@ use std::collections::{BTreeMap, HashMap};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{Line, Review};
 use hub_core::layout;
 use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow};
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Sources};
+use hub_core::view::{Part, Section};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -107,7 +109,7 @@ struct Got {
     blank: Feed,
     items: Vec<Item>,
     inbox: std::sync::Arc<Review>,
-    cands: Option<std::sync::Arc<Candidates>>,
+    cands: Result<std::sync::Arc<Candidates>, String>,
     actions: BTreeMap<String, Vec<String>>,
     errors: Vec<String>,
 }
@@ -138,9 +140,10 @@ impl Got {
         if let Err(e) = feed.as_ref() {
             errors.push(format!("board: {e}"));
         }
-        let cands = cands
-            .map_err(|(_, e)| errors.push(format!("candidates: {e}")))
-            .ok();
+        let cands = cands.map_err(|(_, e)| {
+            errors.push(format!("candidates: {e}"));
+            e
+        });
         let actions = if with_actions {
             actions().await.unwrap_or_else(|e| {
                 errors.push(e);
@@ -235,7 +238,9 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
                 (e.key().to_string(), serde_json::json!(parts))
             })
             .collect();
-        serde_json::json!({ "line": line, "figures": figures, "grafana": hub_core::infra::grafana() })
+        // Stats' verdict lines with their Run now, described once (`flow::stats::verdict`).
+        let said = hub_core::flow::stats::verdict(&line);
+        serde_json::json!({ "line": line, "said": said, "figures": figures, "grafana": hub_core::infra::grafana() })
     })
     .await
     .map(Json)
@@ -265,12 +270,14 @@ fn prefix(stage: &str) -> &'static str {
 /// search typed over it, sorted in the stage's own order (`in_order`) unless a column is picked,
 /// narrowed by `only` (`narrow`) and paged (`paged`). `sel` is an item a link opens: its stage is
 /// served. `all` and `stuck` count the tiles under the search; `needs_you` counts every queued item
-/// an ask holds (`QueueRow::needs`), for the tab's badge.
+/// an ask holds (`QueueRow::needs`), for the tab's badge. The backlog is sent as the page
+/// `flow::backlog` describes over its rows and `cands`, the snapshot's head facts.
 fn staged(
     r: &Read,
     queue: &[QueueRow],
     asked: &str,
     q: &HashMap<String, String>,
+    cands: Result<&Candidates, &str>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<Value> {
     let arg = |k: &str| q.get(k).map_or("", String::as_str);
@@ -300,19 +307,103 @@ fn staged(
     let sel = sel_row.map(|x| x.item.slug.as_str()).unwrap_or_default();
     paged(&mut kept, &mut table, &keys, stage, sel);
     let needs_you = queue.iter().filter(|x| x.needs()).count();
-    Some(json!({
+    let mut v = json!({
         "stage": stage,
         "preset": base,
         "today": today,
         "errors": r.errors,
-        "table": table,
-        "rows": rows_out(r, &kept, &by_slug, now),
         "all": all,
         "stuck": stuck,
         "only": only,
         "needs_you": needs_you,
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
-    }))
+    });
+    if stage == "inbox" {
+        v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
+    } else if !put_table(&mut v, stage, &kept, table, only, cands, now) {
+        return Some(v);
+    }
+    v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
+    Some(v)
+}
+
+/// Puts the backlog or a queue state's shared description on its answer. Queue states also
+/// carry each item's view for the opened row and its actions.
+fn put_table(
+    v: &mut Value,
+    stage: &str,
+    kept: &[&Row],
+    table: table::Summary,
+    only: &str,
+    cands: Result<&Candidates, &str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    match stage {
+        "backlog" => {
+            let local = now.with_timezone(&chrono::Local);
+            v["page"] = json!([backlog::section(kept, Some(table), cands, local)]);
+            false
+        }
+        _ => {
+            let parts = vec![Part::table(items::table(kept, stage, Some(table), only))];
+            v["page"] = json!([Section {
+                id: "state",
+                head: None,
+                parts
+            }]);
+            true
+        }
+    }
+}
+
+fn inbox_section(r: &Read, kept: &[&Row], view: table::Summary, now: i64) -> Section {
+    let lines = inbox_rows(r, kept);
+    Section {
+        id: "inbox",
+        head: None,
+        parts: vec![Part::table(hub_core::flow::inbox::table(
+            &lines,
+            Some(view),
+            &Default::default(),
+            now,
+        ))],
+    }
+}
+
+type InboxAt<'a> = (&'a str, &'a str, Option<&'a str>, &'a str);
+
+fn inbox_index<'a>(r: &'a Read) -> HashMap<InboxAt<'a>, &'a Line> {
+    r.inbox
+        .iter()
+        .map(|l| {
+            (
+                (
+                    l.profile.as_str(),
+                    l.from.as_str(),
+                    l.owner.as_deref(),
+                    l.raw_line.as_str(),
+                ),
+                l,
+            )
+        })
+        .collect()
+}
+
+/// The waiting lines in the filtered task view, including their profile and sheet owner.
+fn inbox_rows<'a>(r: &'a Read, kept: &[&Row]) -> Vec<&'a Line> {
+    let lines = inbox_index(r);
+    kept.iter()
+        .filter_map(|t| {
+            lines
+                .get(&(
+                    t.profile.as_str(),
+                    t.project.as_deref().unwrap_or("outbox"),
+                    t.owner.as_deref(),
+                    t.raw_line.as_str(),
+                ))
+                .copied()
+        })
+        .collect()
 }
 
 /// The queue's rows by item slug, with each one's place in the queue.
@@ -375,19 +466,7 @@ fn rows_out(
     by_slug: &Slugs,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
-    let lines: HashMap<_, _> = (r.inbox.iter())
-        .map(|l| {
-            (
-                (
-                    l.profile.as_str(),
-                    l.from.as_str(),
-                    l.owner.as_deref(),
-                    l.raw_line.as_str(),
-                ),
-                l,
-            )
-        })
-        .collect();
+    let lines = inbox_index(r);
     (kept.iter())
         .map(|t| {
             let mut v = row_json(r, t);
@@ -433,7 +512,7 @@ fn reads_prs(asked: &str) -> bool {
 
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
 /// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
-/// head facts, the inbox the triage panel's: its runner switch, the projects a line moves to, each
+/// rows ranked, the inbox the triage panel's: its runner switch, the projects a line moves to, each
 /// project inbox's switch and the kept answers still live.
 pub async fn stage(
     State(s): State<Shared>,
@@ -469,28 +548,22 @@ pub async fn stage(
     if let Err(e) = prs {
         r.errors.push(format!("PR store: {e}"));
     }
-    let mut v = staged(&r, &qrows, &asked, &q, now)
+    let cands = got.cands.as_deref().map_err(String::as_str);
+    let mut v = staged(&r, &qrows, &asked, &q, cands, now)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("no stage {asked}")))?;
-    match v["stage"].as_str() {
-        Some("backlog") => {
-            if let Some(c) = &got.cands {
-                v["auto"] = json!(c.auto);
-                v["urgent_blocked"] = json!(c.urgent_blocked);
-                v["uncovered"] = json!(c.uncovered);
-                v["as_of"] = json!(c.as_of(chrono::Local::now()));
-            }
-        }
-        Some("inbox") => {
-            let i = &got.inbox;
-            let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
-                .filter_map(|l| l.hash.as_deref())
-                .collect();
-            v["live"] = json!(live);
-            v["runner_on"] = json!(i.runner_on);
-            v["projects"] = json!(i.projects);
-            v["inboxes"] = json!(i.inboxes);
-        }
-        _ => {}
+    if v["stage"] == "inbox" {
+        let i = &got.inbox;
+        let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
+            .filter_map(|l| l.hash.as_deref())
+            .collect();
+        let mut lead = json!(hub_core::flow::inbox::lead(i));
+        let parts = v["page"][0]["parts"].as_array_mut().expect("inbox page");
+        lead.as_array_mut().expect("parts").append(parts);
+        v["page"][0]["parts"] = lead;
+        v["live"] = json!(live);
+        v["runner_on"] = json!(i.runner_on);
+        v["projects"] = json!(i.projects);
+        v["inboxes"] = json!(i.inboxes);
     }
     Ok(Json(v))
 }
@@ -626,7 +699,15 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        assert_eq!(errors(json!({"sorted": {}})), json!([]));
+        let sorted = json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+        assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
+        assert_eq!(
+            errors(json!({"sorted": {"working": 1}}))
+                .as_array()
+                .map(Vec::len),
+            Some(1),
+            "another build's groups are not counted"
+        );
     }
 
     #[test]
@@ -779,7 +860,7 @@ mod tests {
         let q: HashMap<String, String> = (query.iter())
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        staged(&r, &qrows, asked, &q, now).expect("a stage")
+        staged(&r, &qrows, asked, &q, Err("unread"), now).expect("a stage")
     }
 
     fn items(v: &Value) -> Vec<&str> {
@@ -813,6 +894,44 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+    }
+
+    #[test]
+    fn a_queue_state_sends_its_table_described_once_with_each_rows_item() {
+        // flow::items describes it: up next leads with its start order and its rows drag; the
+        // rows still carry each item's view for the opened row's detail.
+        let qt = |v: &Value| v["page"][0]["parts"][0].clone();
+        let up = staged_answer("queued", &[]);
+        let t = qt(&up);
+        assert_eq!(
+            (t["kind"].as_str(), t["id"].as_str()),
+            (Some("table"), Some("qt")),
+            "{up}"
+        );
+        assert_eq!(t["cols"][0]["key"], "order");
+        assert_eq!(t["rows"][0]["key"], "q1");
+        assert_eq!(t["rows"][0]["drag"], true, "{t}");
+        assert_eq!(
+            (&t["view"]["total"], &t["view"]["shown"]),
+            (&json!(8), &json!(1)),
+            "the table's view is the bar's: every task row, one shown under up next"
+        );
+        assert!(
+            up.get("table").is_none(),
+            "the view is the table's, not a second copy"
+        );
+        assert_eq!(up["rows"][0]["detail"]["slug"], "q1");
+        let run = qt(&staged_answer("running", &[]));
+        assert!(
+            run["rows"][0].get("drag").is_none(),
+            "only up next drags: {run}"
+        );
+        let inbox = staged_answer("inbox", &[]);
+        assert_eq!(inbox["page"][0]["parts"][0]["id"], "qi");
+        assert!(
+            inbox.get("table").is_none(),
+            "the description owns the table"
+        );
     }
 
     #[test]
@@ -874,7 +993,7 @@ mod tests {
             errors: vec![],
             midnight: 0,
         };
-        assert!(staged(&r, &[], "nope", &HashMap::new(), now).is_none());
+        assert!(staged(&r, &[], "nope", &HashMap::new(), Err("unread"), now).is_none());
     }
 
     #[test]
@@ -917,21 +1036,25 @@ mod tests {
 
     #[test]
     fn the_backlog_and_inbox_read_their_own_keys_and_rows() {
+        // The backlog is the page flow::backlog describes: its table's rows, each start cell
+        // carrying the board row its verbs write.
+        let table = |v: &Value| {
+            let parts = v["page"][0]["parts"].as_array().unwrap().clone();
+            parts.into_iter().find(|p| p["kind"] == "table").unwrap()
+        };
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:working");
+        assert_eq!(b["preset"], "stage:backlog owner:agent -state:started");
         assert!(
-            b["rows"].as_array().unwrap().is_empty(),
+            table(&b)["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"
         );
         let b = staged_answer("backlog", &[("q", "ar-2")]);
-        assert_eq!(
-            b["rows"].as_array().unwrap().len(),
-            1,
-            "a plain q is the state table's"
-        );
-        assert_eq!(b["rows"][0]["id"], "ar-1");
+        let rows = table(&b)["rows"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 1, "a plain q is the state table's");
+        assert_eq!(rows[0]["cells"][2]["v"], "ar-1");
+        assert_eq!(rows[0]["cells"][4]["ctl"]["board"]["raw"], "- [ ] ar-1");
         let i = staged_answer("inbox", &[("iq", "thought")]);
-        assert_eq!(i["table"]["q"], "thought");
+        assert_eq!(i["page"][0]["parts"][0]["view"]["q"], "thought");
         assert_eq!(
             i["rows"][0]["detail"]["hash"], "h1",
             "the line, its kept answer with it"

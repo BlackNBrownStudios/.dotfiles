@@ -412,7 +412,7 @@ impl Shared<'_> {
                 }
                 if let Some(o) = self.class_owner(cls) {
                     self.fold(&o, cls, reason);
-                    let _ = sys::append(&self.items, &format!("{fact}\t{o}\n"));
+                    let _ = sys::append(&self.items, format!("{fact}\t{o}\n"));
                     return;
                 }
                 self.file(test, reason)
@@ -420,7 +420,7 @@ impl Shared<'_> {
         };
         match owner {
             Ok(o) => {
-                let _ = sys::append(&self.items, &format!("{fact}\t{o}\n"));
+                let _ = sys::append(&self.items, format!("{fact}\t{o}\n"));
                 note(
                     ctx,
                     &format!("shared red: {reason}; owned by {}", owner_name(&o)),

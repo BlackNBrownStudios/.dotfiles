@@ -1,6 +1,6 @@
 # tmux worlds
 
-A world is a tmux server on its own socket. The `.conf` files here are the only routing table: `tmux-world` (`.local/src/tmux/worlds.sh`) reads them, and every opener asks it. A script that needs a server name calls `tmux-world`, it never writes one down.
+A world is a tmux server on its own socket. The `.conf` files here are the only routing table: `tmux-world` (`.local/src/fleet/src/tmx/worlds.rs`) reads them, and every opener asks it. A script that needs a server name calls `tmux-world`, it never writes one down.
 
 ## Which world gets what
 
@@ -37,7 +37,7 @@ The line format is at the top of `hub.conf`. A world listed in `hidden` on this 
 
 | Opener | How it routes |
 |---|---|
-| Prefix+f, `sessionizer.sh <dir>` | `world_route` |
+| Prefix+f, `sessionizer.sh <dir>` | `tmux-world route` |
 | Prefix+F, `wt new`, `wt pick` | `@agents` (lab), inside tmux or out; a session already live on another server stays there; `--server` overrides |
 | `tmx ensure <world> <session>`, `tmx goto <world> <session>` | the world that declares the session, whichever was named |
 | `fleet-dispatch start` | `@agents` (lab); `--server` is for `--resume` only, to put a session back where it was |

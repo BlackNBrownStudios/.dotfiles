@@ -7,7 +7,7 @@ use super::addops::die;
 use super::hold::Eval;
 use super::moveverbs::world;
 use super::setverbs::find;
-use super::{board, cli, store};
+use super::{board, cli, gatetag, store};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,11 +74,11 @@ fn row_holds(b: &board::Board, id: &str) -> Vec<String> {
     out
 }
 
-/// ask-holds' line for each ask: tag of an item: `<slug>\t<ask id>\t<options>`, the options as the
-/// tag writes them after its `=`.
+/// ask-holds' line for each ask gate of an item (either spelling): `<slug>\t<ask id>\t<options>`,
+/// the options `+`-joined as the colon spelling writes them after its `=`.
 fn item_holds(slug: &str, tags: &str, id: &str) -> Vec<String> {
     tags.split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
+        .filter_map(gatetag::ask_spec)
         .filter_map(|rest| {
             let mut a = rest.split('=');
             let ask = a.next().unwrap_or("");

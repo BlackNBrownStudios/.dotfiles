@@ -170,18 +170,32 @@ fn plan_phase(p: &Profile, from: &str) -> bool {
     )
 }
 
+/// [`rows_of`] the record of `p`.
+pub(crate) fn rows_worked(p: &Profile, from: &str) -> Vec<String> {
+    let item = format!("\"item\":\"{from}\"");
+    let events = ingest::matching(p, |l| l.contains(&item));
+    rows_of(&events, from).into_iter().map(Into::into).collect()
+}
+
+/// The rows a `#from/` names: `from` itself, and each row an `item-added` or `item-set` event ties to
+/// it as its item. A third of the items get their row only by a later `item-set` (razer's record of
+/// 2026-12-29); a `started` or `done` event also carries the ids of follow-ups, so neither counts.
+pub(crate) fn rows_of<'a>(events: &'a [Event], from: &'a str) -> Vec<&'a str> {
+    let is = |i: Option<&str>| i.is_some_and(|i| i.eq_ignore_ascii_case(from));
+    events
+        .iter()
+        .filter(|e| matches!(e.action.as_str(), "item-added" | "item-set") && is(e.item.as_deref()))
+        .filter_map(|e| e.id.as_deref())
+        .chain([from])
+        .collect()
+}
+
 /// Whether `events` hold the `added` or `filed` event with origin `plan` of row `from`, or of a row
-/// whose `item-added` event names `from` as its item. An `add --plan` item's slug is
+/// the record ties to `from` as its item ([`rows_of`]). An `add --plan` item's slug is
 /// `<plan>-p<N>`, never its row's id, and a session's `#from/` is that slug: read as a row id alone,
 /// no phase item's follow-up was ever a plan phase's, and its timed remainder was dropped (ar-11894).
 fn phase_of(events: &[Event], from: &str) -> bool {
-    let is = |i: Option<&str>| i.is_some_and(|i| i.eq_ignore_ascii_case(from));
-    let rows: Vec<&str> = events
-        .iter()
-        .filter(|e| e.action == "item-added" && is(e.item.as_deref()))
-        .filter_map(|e| e.id.as_deref())
-        .chain([from])
-        .collect();
+    let rows = rows_of(events, from);
     events.iter().any(|e| {
         (e.action == "added" || e.action == "filed")
             && e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
@@ -573,6 +587,9 @@ mod tests {
             ),
             ev("added", "hc-9", Some("x"), None),
             ev("item-added", "hc-9", Some("some-item"), None),
+            // An item linked to its row after it was queued, and one whose start names the plan's row.
+            ev("item-set", "hc-2406", Some("linked-later"), None),
+            ev("started", "hc-2406", Some("started-only"), None),
         ]
     }
 
@@ -584,6 +601,8 @@ mod tests {
         let events = item_record();
         assert!(phase_of(&events, "pi5-master-cut-ci-api-load-p1"));
         assert!(phase_of(&events, "hc-2406"), "the row id still ties");
+        assert!(phase_of(&events, "linked-later"), "so does a later link");
+        assert!(!phase_of(&events, "started-only"), "a start links nothing");
         // NEGATIVE CONTROLS: the item of a row no plan filed, the adder's own item, an unknown slug.
         for from in [
             "some-item",

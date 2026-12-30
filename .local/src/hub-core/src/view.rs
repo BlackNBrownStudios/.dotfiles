@@ -1,13 +1,15 @@
 //! A page described once: sections of lines, tiles, switches, tables, charts and folds. Each hub
-//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`), so a
-//! figure, a word or a column is written here and nowhere else. Costs is the first page built on it
-//! (`costs::page`).
+//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`, and
+//! `markdown` for a file such as the briefing's), so a figure, a word or a column is written here
+//! and nowhere else. Costs is the first page built on it (`costs::page`).
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
 
 use crate::display::Shown;
 use crate::table::Summary;
+
+pub mod markdown;
 
 /// One section of a page: its layout id (`layout.rs`), its head, and what is under it.
 #[derive(Serialize, Debug, Default)]
@@ -31,6 +33,19 @@ pub struct Head {
     pub says: Option<Shown>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fold: Option<Fold>,
+}
+
+impl Head {
+    /// A head with its name, tone and line (an empty line is none), uncounted and with no fold.
+    pub fn new(name: &str, tone: Tone, says: Option<&str>) -> Head {
+        Head {
+            name: Shown::title(name),
+            count: None,
+            tone,
+            says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
+            fold: None,
+        }
+    }
 }
 
 /// A fold's key (the web keeps its state under it), the terminal key that opens or shuts it (a
@@ -137,6 +152,37 @@ pub enum Part {
     },
     /// A control the web tab wires itself; the terminal has keys and draws none.
     Ctl(Ctl),
+    /// What each mark of a swimlane means: the terminal draws its character, the web its hue.
+    Legend {
+        marks: &'static [Mark],
+    },
+    Lanes(Box<Lanes>),
+}
+
+/// A key a swimlane segment carries, as each hub draws it: its words in a legend, its web hue,
+/// and its terminal character and tone.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub hue: &'static str,
+    pub ch: char,
+    pub tone: Tone,
+}
+
+/// Swimlanes over `[t0, t1]` (unix seconds) under their name and lane count, each segment in its
+/// key's mark; the terminal words the axis's ends `from` and `to` (the web ticks it itself), and
+/// `empty` says why there is no lane.
+#[derive(Serialize, Debug)]
+pub struct Lanes {
+    pub name: Shown,
+    pub t0: i64,
+    pub t1: i64,
+    pub from: String,
+    pub to: String,
+    pub marks: &'static [Mark],
+    pub lanes: Vec<crate::lanes::Lane>,
+    pub empty: Shown,
 }
 
 /// Where a tab's own button or form goes: its kind (the web tab's `VIEW_CTL` entry) and what it
@@ -154,6 +200,49 @@ pub struct Ctl {
     /// A watch's pause and quarantine, which pick its buttons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<WatchHold>,
+    /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardAt>,
+    /// Drawn before the cell's value: a row's tick box, so the boxes line up.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
+    /// The inbox line's triage verbs, worded and enabled by its shared description.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub intake: Vec<IntakeVerb>,
+    /// A flag's switch: the value a click commits, and whether it asks first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip: Option<Flip>,
+}
+
+/// A triage control; the hubs supply its form and action-table execution.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct IntakeVerb {
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Why it cannot run now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off: Option<Shown>,
+}
+
+/// A flag switch's value to commit (`to`), and whether the flag guards auth or compliance, so the
+/// click asks to be confirmed (`app_flags::Item::confirm`).
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flip {
+    pub to: bool,
+    pub confirm: bool,
+}
+
+/// A board row as a board write finds it (profile, project, owner and its line), with the id a
+/// pending button is keyed by, its priority, and whether its `#at/` gate holds it from Start.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct BoardAt {
+    pub profile: String,
+    pub project: String,
+    pub owner: String,
+    pub raw: String,
+    pub id: String,
+    pub priority: String,
+    pub held: bool,
 }
 
 /// What a watch holds now: paused, quarantined, and whether it may be quarantined.
@@ -172,6 +261,10 @@ impl Ctl {
             pr: None,
             count: None,
             hold: None,
+            board: None,
+            lead: false,
+            intake: vec![],
+            flip: None,
         }
     }
 }
@@ -282,7 +375,9 @@ pub struct Table {
 /// (0: none) and the cap it grows to by half of each column a wider terminal adds (0: fixed),
 /// the least width it keeps when it takes the room the others leave (0: it does not), and when it
 /// drops as the terminal narrows (lower stays longer; 0 never drops). The web wraps a column that
-/// takes the room left, so it is sent; the widths are the terminal's alone.
+/// takes the room left, so it is sent; the widths are the terminal's alone. A named column is
+/// worded with its header on a phone card ("failed 2"), where a bare count would not say what it
+/// counts.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
 pub struct Col {
     pub key: &'static str,
@@ -297,6 +392,11 @@ pub struct Col {
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
+    /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pill: bool,
 }
 
 impl Col {
@@ -317,6 +417,19 @@ impl Col {
     /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
     pub fn grows(self, cap: usize, grow: usize) -> Col {
         Col { cap, grow, ..self }
+    }
+
+    /// Worded with its header on a phone card.
+    pub fn named(self) -> Col {
+        Col {
+            named: true,
+            ..self
+        }
+    }
+
+    /// A state word, drawn as a pill on the web.
+    pub fn pill(self) -> Col {
+        Col { pill: true, ..self }
     }
 
     /// Takes the room the other columns leave, never under `least`.
@@ -353,6 +466,12 @@ pub struct Row {
     /// Whether it opens rows under it: Some(open) for one that does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opens: Option<bool>,
+    /// The record it stands for (a queue item's slug), which the tab's own click and keys act on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// It moves in the table's drag order, between the other rows that do.
+    #[serde(skip_serializing_if = "is_default")]
+    pub drag: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -442,10 +561,11 @@ pub struct Meter {
 
 /// Columns over days, each bar its parts stacked (`segs`): a click on one sets the view key `go`
 /// to its key and scrolls to the section `seek`. `sel` is the bar picked, `every` how many bars
-/// share one label on the web.
+/// share one label on the web, `unit` what the axis figure counts, `phone` how many of the newest
+/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest.
 #[derive(Serialize, Debug)]
 pub struct Chart {
-    pub id: &'static str,
+    pub id: String,
     pub go: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seek: Option<&'static str>,
@@ -455,6 +575,20 @@ pub struct Chart {
     pub every: usize,
     pub bars: Vec<Bar>,
     pub legend: Vec<Swatch>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub unit: Unit,
+    #[serde(skip_serializing_if = "is_default")]
+    pub phone: usize,
+}
+
+/// What a chart's figures count, as its axis prints them; `None` prints no axis figure.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    #[default]
+    Usd,
+    Ms,
+    None,
 }
 
 #[derive(Serialize, Debug)]
@@ -466,6 +600,10 @@ pub struct Bar {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub none: bool,
     pub segs: Vec<Seg>,
+    /// A bar whose colour is a verdict (a day of checks): the terminal draws it in this tone with a
+    /// mark that reads without colour (`x` warn or bad, `.` dim), the web in its segs' hue.
+    #[serde(skip_serializing_if = "is_default")]
+    pub tone: Tone,
 }
 
 #[derive(Serialize, Debug, Clone, Copy)]

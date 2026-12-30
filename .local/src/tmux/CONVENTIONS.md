@@ -168,7 +168,7 @@ esac
 ```
 
 `panel_usage` prints the header block with no hardcoded line range - unlike
-`servers.sh:436`'s `sed -n '2,40p'`, which silently truncates once the header outgrows it. So
+the old servers.sh's `sed -n '2,40p'`, which silently truncates once the header outgrows it. So
 write the header as the help text.
 
 ## The test seam stays copy-pasted
