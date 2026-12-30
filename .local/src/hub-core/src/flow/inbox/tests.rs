@@ -101,6 +101,8 @@ fn unkept_off_and_agent_sheet_lines_say_why_they_cannot_change_answers() {
             "agent sheet: no sweep reads it",
         ]
     );
+    let tones: Vec<_> = t.rows.iter().map(|r| r.cells[0].tone).collect();
+    assert_eq!(tones, [Tone::Plain, Tone::Dim, Tone::Dim]);
     assert_eq!(t.rows[1].cells[4].value, "inbox off");
     assert_eq!(t.rows[2].cells[4].value, "agent sheet");
     assert!(
@@ -109,7 +111,7 @@ fn unkept_off_and_agent_sheet_lines_say_why_they_cannot_change_answers() {
     );
     off.held = None;
     assert_eq!(
-        unkept(&off).as_deref(),
+        unkept(&off).as_ref().map(Shown::full),
         Some("inbox off: no sweep reads it")
     );
 }
@@ -133,12 +135,14 @@ fn ages_are_unknown_without_a_timestamp_and_never_negative() {
 fn the_lead_keeps_runner_switches_controls_and_partial_read_errors() {
     let r = Review {
         runner_on: Some(false),
-        inboxes: vec![Inbox {
-            profile: "home".into(),
-            project: "lab".into(),
-            lines: 1,
-            off: true,
-        }],
+        inboxes: [("lab", true), ("game", true), ("site", false)]
+            .map(|(p, off)| Inbox {
+                profile: "home".into(),
+                project: p.into(),
+                lines: 1,
+                off,
+            })
+            .into(),
         errors: vec![Shown::note("kept answers unread")],
         ..Review::default()
     };
@@ -150,7 +154,9 @@ fn the_lead_keeps_runner_switches_controls_and_partial_read_errors() {
             _ => None,
         })
         .collect();
-    assert_eq!(controls, [("inbox-review", ""), ("inbox-switch", "0")]);
+    assert_eq!(controls, [("inbox-review", ""), ("inbox-switches", "")]);
+    let off = parts.iter().filter(|p| matches!(p, Part::Line { runs } if runs[0].text.full() == "#inbox/off:" && runs[1].text.full() == "lab, game" && runs[1].tone == Tone::Warn));
+    assert_eq!(off.count(), 1, "one line names every project that is off");
     let Part::Line { runs } = &parts[0] else {
         panic!("runner line")
     };
@@ -184,20 +190,17 @@ fn the_section_counts_waiting_kept_and_approved_lines() {
 }
 
 #[test]
-fn an_empty_review_has_no_waiting_table_or_row_controls() {
+fn an_empty_review_has_a_table_that_says_nothing_waits() {
     let s = section(&Review::default(), &BTreeSet::new(), 0);
-    assert!(!s.parts.iter().any(|p| matches!(p, Part::Table(_))));
-    let controls: Vec<_> = s
-        .parts
-        .iter()
-        .filter_map(|p| match p {
-            Part::Ctl(c) => Some(c.ctl),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(controls, ["inbox-review"]);
-    assert!(s.parts.iter().any(|p| matches!(p, Part::Line { runs }
-        if runs.iter().any(|r| r.text.full() == "Nothing waits in the outbox or a project's inbox."))));
+    let Some(Part::Table(t)) = s.parts.last() else {
+        panic!("the table");
+    };
+    assert!(t.rows.is_empty());
+    let says = t.empty.as_ref().map(Shown::full);
+    assert_eq!(
+        says,
+        Some("Nothing waits in the outbox or a project's inbox.")
+    );
 }
 
 #[test]
@@ -227,7 +230,7 @@ fn missing_answers_disable_changes_and_off_disables_move_but_not_edit_or_drop() 
     let bare_verbs = controls(&bare);
     for v in &bare_verbs[..4] {
         assert_eq!(
-            v.off.as_deref(),
+            v.off.as_ref().map(Shown::full),
             Some("no kept answer yet: Propose keeps one")
         );
     }
@@ -237,7 +240,10 @@ fn missing_answers_disable_changes_and_off_disables_move_but_not_edit_or_drop() 
     off.held = Some(Shown::note("inbox off"));
     let off_verbs = controls(&off);
     for v in &off_verbs[..5] {
-        assert_eq!(v.off.as_deref(), Some("inbox off: no sweep reads it"));
+        assert_eq!(
+            v.off.as_ref().map(Shown::full),
+            Some("inbox off: no sweep reads it")
+        );
     }
     assert!(off_verbs[5..].iter().all(|v| v.off.is_none()));
     let mut agent = waiting("lab", Some("agent"));
@@ -245,7 +251,10 @@ fn missing_answers_disable_changes_and_off_disables_move_but_not_edit_or_drop() 
     agent.held = Some(Shown::note("agent sheet"));
     let agent_verbs = controls(&agent);
     for v in &agent_verbs[..4] {
-        assert_eq!(v.off.as_deref(), Some("agent sheet: no sweep reads it"));
+        assert_eq!(
+            v.off.as_ref().map(Shown::full),
+            Some("agent sheet: no sweep reads it")
+        );
     }
     assert!(agent_verbs[4..].iter().all(|v| v.off.is_none()));
 }

@@ -169,8 +169,9 @@ pub struct Ctl {
 pub struct IntakeVerb {
     pub key: &'static str,
     pub label: &'static str,
+    /// Why it cannot run now.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub off: Option<String>,
+    pub off: Option<Shown>,
 }
 
 /// A board row as a board write finds it (profile, project, owner and its line), with the id a

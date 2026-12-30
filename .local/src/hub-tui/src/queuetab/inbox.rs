@@ -12,7 +12,7 @@ pub(super) fn fold(
     p: Palette,
     w: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    if !v.inbox_open || v.inbox.is_none() {
+    let Some(r) = v.inbox.as_ref().filter(|_| v.inbox_open) else {
         let (mark, hint) = if v.inbox_open {
             ("-", "reading")
         } else {
@@ -25,12 +25,9 @@ pub(super) fn fold(
             )],
             None,
         );
-    }
-    let mut section = hub_core::flow::inbox::section(
-        v.inbox.as_ref().unwrap(),
-        &v.approved,
-        chrono::Utc::now().timestamp(),
-    );
+    };
+    let mut section =
+        hub_core::flow::inbox::section(r, &v.approved, chrono::Utc::now().timestamp());
     for part in &mut section.parts {
         if let hub_core::view::Part::Table(t) = part {
             for row in &mut t.rows {

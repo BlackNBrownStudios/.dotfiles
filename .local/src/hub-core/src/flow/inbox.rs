@@ -13,19 +13,18 @@ pub const ID: &str = "qi";
 pub const HINT: &str = "search, or project:dotfiles source:red -owner:agent";
 
 /// Why changing a kept answer is unavailable. Edit and Drop remain available on these lines.
-pub fn unkept(l: &Line) -> Option<String> {
+pub fn unkept(l: &Line) -> Option<Shown> {
     if l.off {
-        return Some(format!(
-            "{}: no sweep reads it",
-            l.held.as_ref().map_or("inbox off", |h| h.full())
-        ));
+        let why = l.held.as_ref().map_or("inbox off", |h| h.full());
+        return Some(Shown::note(&format!("{why}: no sweep reads it")));
     }
     l.hash
         .is_none()
-        .then(|| "no kept answer yet: Propose keeps one".into())
+        .then(|| Shown::note_kept("no kept answer yet: Propose keeps one"))
 }
 
-/// The panel's lead: runner state, review verbs, project switches and partial read errors.
+/// The panel's lead: runner state, review verbs, which projects' inboxes are off with their
+/// switches (one control for them all), and partial read errors.
 pub fn lead(r: &Review) -> Vec<Part> {
     let runner = r
         .runner_on
@@ -43,26 +42,25 @@ pub fn lead(r: &Review) -> Vec<Part> {
         },
         Part::Ctl(Ctl::new("inbox-review", "")),
     ];
-    for (i, b) in r.inboxes.iter().enumerate() {
+    if !r.inboxes.is_empty() {
+        let off: Vec<&str> = (r.inboxes.iter().filter(|b| b.off))
+            .map(|b| b.project.as_str())
+            .collect();
+        let (names, tone) = match off.is_empty() {
+            true => ("none".into(), Tone::Dim),
+            false => (off.join(", "), Tone::Warn),
+        };
         parts.push(Part::Line {
             runs: vec![
                 Run::new("#inbox/off:", Tone::Dim),
-                Run::link(&b.project, Link::to(Kind::Project, &b.project).href()),
-                Run::new(
-                    if b.off { "off" } else { "on" },
-                    Tone::warn_if(b.off, Tone::Dim),
+                Run::new(&names, tone),
+                Run::link(
+                    "every project in Flow, intake",
+                    Link::to(Kind::Section, "flow/gates").href(),
                 ),
             ],
         });
-        parts.push(Part::Ctl(Ctl::new("inbox-switch", &i.to_string())));
-    }
-    if !r.inboxes.is_empty() {
-        parts.push(Part::Line {
-            runs: vec![Run::link(
-                "every project in Flow, intake",
-                Link::to(Kind::Section, "flow/gates").href(),
-            )],
-        });
+        parts.push(Part::Ctl(Ctl::new("inbox-switches", "")));
     }
     parts.extend(r.errors.iter().map(|e| {
         Part::line(
@@ -106,7 +104,8 @@ pub fn table(
 }
 
 fn cells(l: &Line, i: usize, approved: &BTreeSet<String>, now: i64) -> Vec<Cell> {
-    let mut title = Cell::new(l.text.full());
+    // No sweep reads a switched-off line, so it stands back from the ones that wait.
+    let mut title = Cell::tone(l.text.full(), if l.off { Tone::Dim } else { Tone::Plain });
     let mut ctl = Ctl::new("inbox-approve", &i.to_string());
     ctl.count = Some(usize::from(
         l.hash.as_ref().is_some_and(|h| approved.contains(h)),
@@ -118,13 +117,11 @@ fn cells(l: &Line, i: usize, approved: &BTreeSet<String>, now: i64) -> Vec<Cell>
     } else {
         from.tone = Tone::Dim;
     }
-    let says = unkept(l).unwrap_or_else(|| {
-        l.says
-            .as_ref()
-            .map_or("no kept answer", |s| s.full())
-            .to_string()
-    });
-    let mut answer = Cell::tone(&says, Tone::Dim);
+    let says = unkept(l).or_else(|| l.says.clone());
+    let mut answer = Cell::tone(
+        says.as_ref().map_or("no kept answer", |s| s.full()),
+        Tone::Dim,
+    );
     let mut ctl = Ctl::new("inbox-actions", &i.to_string());
     ctl.intake = controls(l);
     answer.ctl = Some(ctl);
@@ -147,19 +144,12 @@ pub fn section(r: &Review, approved: &BTreeSet<String>, now: i64) -> Section {
     parts.push(Part::Keys {
         keys: "I folds, m approves, a acts",
     });
-    if r.lines.is_empty() {
-        parts.push(Part::line(
-            "Nothing waits in the outbox or a project's inbox.",
-            Tone::Dim,
-        ));
-    } else {
-        parts.push(Part::table(table(
-            &r.lines.iter().collect::<Vec<_>>(),
-            None,
-            approved,
-            now,
-        )));
-    }
+    parts.push(Part::table(table(
+        &r.lines.iter().collect::<Vec<_>>(),
+        None,
+        approved,
+        now,
+    )));
     Section {
         id: "inbox",
         head: Some(Head {
@@ -197,7 +187,7 @@ pub fn controls(l: &Line) -> Vec<IntakeVerb> {
         out.push(IntakeVerb {
             key: "move",
             label: "Move to...",
-            off: l.off.then(|| unkept(l).unwrap_or_default()),
+            off: unkept(l).filter(|_| l.off),
         });
     }
     out.extend(

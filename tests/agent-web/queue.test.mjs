@@ -859,7 +859,8 @@ test("the inbox's panel is the waiting lines with their triage, and no queue tab
     const line = { from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false };
     run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ stage: "inbox", runner_on: true, projects: [], errors: [], inboxes: [], live: [],
       rows: [{ key: "l1", stage: "inbox", title: { role: "title", text: "a want" }, source: "human", detail: line }],
-      table: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: QCOLS.map((k) => col(k)) } })}`);
+      page: [{ id: "inbox", parts: [{ kind: "table", pre: "i", id: "qi", hint: "search", cols: [{ key: "title", name: "line" }, { key: "source", name: "source" }], rows: [{ cells: [{ v: "a want" }, { v: "human" }] }],
+        view: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: ["title", "source"].map((k) => col(k)) } }] }] })}`);
     const h = draw();
     assert.match(h, /<h3 class="sec">inbox <span class="n">1<\/span><\/h3>/);
     assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the inbox");

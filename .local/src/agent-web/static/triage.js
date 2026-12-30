@@ -112,11 +112,10 @@ VIEW_CTL["inbox-review"] = () => {
   const n = tri.approved.size;
   return `<div class="cline"><button type="button" class="btn" data-t="propose"${triPend("propose")}>Propose</button> <button type="button" class="btn" data-t="apply"${triPend("apply", !n)}>Apply ${n} approved</button></div>`;
 };
-VIEW_CTL["inbox-switch"] = (c) => {
-  const b = tri.data.inboxes[Number(c.target)];
+VIEW_CTL["inbox-switches"] = () => `<div class="cline">${tri.data.inboxes.map((b) => {
   const key = `${b.profile}/${b.project}`, to = b.off ? "on" : "off";
   return `<button type="button" class="btn sm" data-t="inbox" data-p="${esc(key)}" data-v="${to}" title="${esc(b.project)} inbox ${b.off ? "off" : "on"}: click for ${to}"${triPend(`inbox:${key}`)}>${esc(b.project)} ${b.off ? `<span class="warn">off</span>` : "on"}</button>`;
-};
+}).join(" ")}</div>`;
 
 // The panel's html: queue.js puts it under the rail, and triRender repaints it in place.
 function triHtml() {

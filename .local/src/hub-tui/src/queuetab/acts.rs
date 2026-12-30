@@ -246,7 +246,7 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
         .filter_map(|v| {
             let mut e = line_entry(r, l, v.key)?;
             e.label = v.label.into();
-            e.off = v.off;
+            e.off = v.off.map(|w| w.full().to_string());
             Some(e)
         })
         .collect()

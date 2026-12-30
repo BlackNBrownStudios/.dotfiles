@@ -76,8 +76,8 @@ const fixtureTable = () => ({ kind: "table", pre: "i", id: "qi", hint: "search, 
 REVIEW.page = [{ id: "inbox", parts: [
   { kind: "line", runs: [{ text: { text: "runner" }, tone: "dim" }, { text: { text: "inbox-triage" }, href: "#sessions/runners/inbox-triage" }, { text: { text: ": on" }, tone: "dim" }] },
   { kind: "ctl", ctl: "inbox-review", target: "" },
-  ...REVIEW.inboxes.map((b, i) => ({ kind: "ctl", ctl: "inbox-switch", target: String(i) })),
-  { kind: "line", runs: [{ text: { text: "every project in Flow, intake" }, href: "#flow/gates" }] },
+  { kind: "line", runs: [{ text: { text: "#inbox/off:" }, tone: "dim" }, { text: { text: "game" }, tone: "warn" }, { text: { text: "every project in Flow, intake" }, href: "#flow/gates" }] },
+  { kind: "ctl", ctl: "inbox-switches", target: "" },
   fixtureTable(),
 ] }];
 
