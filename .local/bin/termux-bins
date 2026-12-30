@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
+# Its one \$HOME/.dotfiles is the build host's clone, expanded by that host's shell over ssh, so it cannot source lib/dotfiles-repos.sh for it: the phone's value is not the host's (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 # termux-bins - put the dotfiles' Rust binaries on the phone, built for it by a fleet machine over the tailnet.
 #
 #   termux-bins [<bin>...]   each bin (default: every one in BINS_FILE) is built by the first host on the phone's list
