@@ -11,8 +11,8 @@
 //!
 //! The kinds, in the order they are decided:
 //! - a claude ancestor decides first. With a queue item (`AGENT_QUEUE_ITEM` in claude's own
-//!   environ) it is a `session`, unless the item's origin is `hand` or `resume` (a session the
-//!   human opened) and claude is interactive, which is `human`. With no item it is `human` when
+//!   environ) it is a `session`, unless the item's origin is `hand` (a session the human
+//!   opened; a resume of a fleet item records `resume` and stays a session) and claude is interactive, which is `human`. With no item it is `human` when
 //!   interactive and `machine` when headless (`CLAUDE_CODE_ENTRYPOINT` `sdk-*`: `claude -p`).
 //! - another agent CLI ([`HARNESSES`]: Codex, opencode, agy) decides the same way, and always as
 //!   headless: it keeps no record that a human sits at it, so it is never `human`.
@@ -103,7 +103,7 @@ pub struct Caller {
     /// The systemd service unit the caller runs in, empty outside one.
     #[serde(default)]
     pub unit: String,
-    /// The item's origin (`hand`, `resume`, `dispatch`, ...) when it was read.
+    /// The item's origin (`hand`, `resume`, `run`, ...) when it was read.
     #[serde(default)]
     pub origin: String,
 }
@@ -311,7 +311,7 @@ fn agent_kind(c: &mut Caller, proc_root: &Path, (pid, name): (u32, &str), home: 
         };
     }
     c.origin = item_origin(&crate::store::under(home, "queue"), &c.item);
-    if !c.headless && matches!(c.origin.as_str(), "hand" | "resume") {
+    if !c.headless && c.origin == "hand" {
         Kind::Human
     } else {
         Kind::Session
@@ -564,6 +564,22 @@ mod tests {
         g.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
         g.item("running", "h-1", "hand");
         assert_eq!(g.run(7).kind, Kind::Session);
+    }
+
+    #[test]
+    fn a_resumed_fleet_item_is_a_session_even_when_interactive() {
+        let f = Fx::new("resume-origin");
+        f.add(
+            5,
+            "claude",
+            1,
+            &["claude"],
+            SCOPE,
+            &["AGENT_QUEUE_ITEM=h-1", "CLAUDE_CODE_ENTRYPOINT=cli"],
+        );
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        f.item("running", "h-1", "resume");
+        assert_eq!(f.run(7).kind, Kind::Session);
     }
 
     #[test]
