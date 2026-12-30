@@ -872,7 +872,7 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     a.handle(Msg::Actions(Box::default()));
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("ACTIONS (0)  Enter filters"), "{s}");
-    assert!(s.contains("nothing in the last 24h"), "{s}");
+    assert!(s.contains("Nothing recorded in the last 24h."), "{s}");
     // A retired day-list name opens the list itself, on Day.
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));

@@ -50,11 +50,12 @@ with_roster() {
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the classifier its
 # harness map entry or run type names (fleet src/dispatch/runend.rs); nothing when there is none or no record is found.
 # The paths are passed, so a caller's (a test's) shell value is the one read.
-item_end() {
-  dispatch_store item-end --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
+item_end() { end_store item-end <<<"$1"; }
+# end_store <op> [args] -- a store op that reads runs' ends by item_end's classifiers, given the record paths item_end reads.
+end_store() {
+  dispatch_store "$@" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
     --codex-sessions "$CODEX_SESSIONS" --codex-jq "$CODEX_ROLLOUT_JQ" --oc-db "$OC_DB" --oc-jq "$OC_SESSION_JQ" \
-    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
-}
+    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}"; }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
@@ -102,9 +103,6 @@ pr_fj() {
   case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
 }
 
-# plan_land_args <item json> -> ` --plan <file> --phase '<line>'` for an item holding one open phase of a plan (agent-land
-# ticks that box when it lands), else nothing: the land brief and reap's landing name it (fleet src/dispatch/validate.rs).
-plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (the pipeline), promote's from promote.rs. An event naming a

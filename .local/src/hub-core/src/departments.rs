@@ -340,6 +340,7 @@ impl Row for Product {
     const FACETS: &'static [&'static str] = &["type", "stage"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage", "legal", "money"];
+    const STATUS: &'static str = "stage";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         (
             "ok",

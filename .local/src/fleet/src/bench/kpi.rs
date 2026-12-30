@@ -8,9 +8,10 @@
 //! $t; older outcome lines have no runner field, and `_runner` is where headless runs are filed. The
 //! token KPIs are sums over the nightly token-usage snapshots of the whole days in the window, all
 //! sessions (start_context_median is the median of those days' first-turn medians, a
-//! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
-//! improve and effect verdicts as a process one. A canary session is an eval, not work: an outcome
-//! row whose items hold a canary slug leaves the human KPIs (it read canary.jsonl until ar-12044).
+//! hand_*_to_compact one median over every session they list, hand_compacted_share the compacted
+//! over all their hand sessions), so a token lever gets the same kpi, improve and effect verdicts
+//! as a process one. A canary session is an eval, not work: an outcome row whose items hold a
+//! canary slug leaves the human KPIs (it read canary.jsonl until ar-12044).
 //! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
 //! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
@@ -22,7 +23,7 @@ use super::tokens;
 use super::vals::{cnt, kv_text};
 use crate::clock;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, put_key as put, Value};
 use crate::sessions::conf::CANARY_SLUG_RE;
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -35,7 +36,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 22] = [
+const BETTER: [(&str, i8); 23] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -56,19 +57,12 @@ const BETTER: [(&str, i8); 22] = [
     ("compactions_per_session", -1),
     ("hand_prompts_to_compact", 1),
     ("hand_responses_to_compact", 0),
+    ("hand_compacted_share", -1),
     ("rework_candidate_7d", -1),
     ("rework_verified_30d", -1),
 ];
 
 pub(super) type Obj = Vec<(String, Value)>;
-
-/// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
-    match o.iter_mut().find(|(x, _)| x == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_string(), v)),
-    }
-}
 
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {
