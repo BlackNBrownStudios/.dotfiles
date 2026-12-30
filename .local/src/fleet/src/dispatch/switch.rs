@@ -70,6 +70,8 @@ pub struct Pass {
     pub host_taken: HashMap<String, i64>,
     /// The pace settings and the pass state lib/pace.sh kept in globals (P237, kickcycle.rs).
     pub pace: super::kickcycle::Pace,
+    /// lib/pass.sh's pass state: its outcome, step marks and room line (P238, `pass::Run`).
+    pub run: super::pass::Run,
 }
 
 stub! {
