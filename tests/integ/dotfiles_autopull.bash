@@ -17,6 +17,9 @@ setup() {
   echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
   # The agent_cpus drop-ins build-scope.sh reads (build_cpus): a fixture dir, never the runner's /etc/systemd/user.
   export FLEET_CAP_DROPIN_DIR="$SANDBOX/systemd-user"
+  # The attach, relink and restart steps (`agent-core autopull`): the sandbox's built front, never the checkout's link,
+  # which a sandbox checkout has no build for.
+  export DOTFILES_AGENT_CORE="$SANDBOX/bin/agent-core"
   pair pub "$PUB"
   pair priv "$PRIV"
 }
