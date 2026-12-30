@@ -25,7 +25,8 @@ on:
           where the skill-drift binary comes from. registry (the default): the LAN registry fleet-bin fills,
           keyed on the public checkout, so the caller passes `secrets: inherit` (CI_REGISTRY_PASSWORD, with
           the var CI_REGISTRY) and a runner that reaches it. artifact: this run's fleet-bin artifact, for
-          tests.yml here, whose skills job needs queue-bin.
+          tests.yml here, whose skills job needs queue-bin. build: a cold dev build on the runner, for a
+          GitHub-hosted caller that reaches no LAN registry and holds no registry secret (game-engine).
         type: string
         default: registry
       runs-on:
@@ -50,7 +51,9 @@ jobs:
   skills:
     name: skill lint
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
-    timeout-minutes: 5
+    # build adds a cold dev build of skill-drift. measured: 73 s at 4 jobs plus a 4 s crate fetch on hp-victus
+    # (2026-12-30, at 167651ff); a hosted 4-vCPU runner is slower and installs the pinned toolchain first, so 10.
+    timeout-minutes: ${{ inputs.fronts == 'build' && 10 || 5 }}
     steps:
       # Before the sparse checkout: on a Unity slot it sets the warm tree's untracked state aside and the
       # job hook puts it back. GitHub-hosted runners start empty and have no such script.
@@ -114,9 +117,9 @@ jobs:
             .local/src/docs
             .github/actions
       # skill-drift is a Rust front: .local/bin/skill-drift links to .local/src/target/release, where
-      # these put the binary. A build would not fit the 5 minutes, so it comes prebuilt: from this run's
-      # queue-bin (the caller's root checkout is this repo, so its .github/actions has queue-bin), or
-      # from the LAN registry keyed on the public checkout's HEAD (fleet-bin.sh, ar-9054).
+      # these put the binary. On a self-hosted runner it comes prebuilt: from this run's queue-bin (the
+      # caller's root checkout is this repo, so its .github/actions has queue-bin), or from the LAN registry
+      # keyed on the public checkout's HEAD (fleet-bin.sh, ar-9054). A hosted runner builds it (build).
       - name: skill-drift (this run's queue-bin build)
         if: inputs.fronts == 'artifact'
         uses: ./.github/actions/queue-bin
@@ -130,6 +133,27 @@ jobs:
           fronts: skill-drift
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # fleet's build reads files across the tree (build.rs, include_str!), so the sparse checkout is lifted
+      # whole rather than listing them. The dev profile: a release build of the fleet lib is several times longer.
+      - name: skill-drift (built on the runner)
+        if: inputs.fronts == 'build'
+        working-directory: .skill-lint
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: |
+          git sparse-checkout disable
+          toolchain=$(cat tests/rust-toolchain)
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo "+$toolchain" build --locked --manifest-path .local/src/fleet/Cargo.toml --bin skill-drift
+          mkdir -p .local/src/target/release
+          cp .local/src/target/debug/skill-drift .local/src/target/release/skill-drift
+      - name: Say an unknown fronts value
+        if: inputs.fronts != 'registry' && inputs.fronts != 'artifact' && inputs.fronts != 'build'
+        env:
+          FRONTS: ${{ inputs.fronts }}
+        run: |
+          echo "::error::skill-lint: fronts '$FRONTS' is none of registry, artifact, build"
+          exit 1
       # Exits 2 if it finds nothing at all, so a path change that silently empties the
       # input list fails the job instead of reporting success. allow-empty is the one exception.
       - name: Lint skills, commands and agents

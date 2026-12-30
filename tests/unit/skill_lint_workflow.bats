@@ -64,3 +64,26 @@ PY
   assert_success
   assert_output "ok"
 }
+
+# A GitHub-hosted caller (game-engine) reaches no LAN registry and holds no registry secret, so the
+# registry default failed it at fleet-bin (review of #7554). Each fronts mode gets skill-drift by one
+# step, build among them, and a value that is none of them fails the job by name instead of linting
+# with no binary.
+@test "the skill lint gets skill-drift by one step per fronts mode, build included, and names an unknown one" {
+  run python3 - "$WF" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["skills"]["steps"]
+modes = ("registry", "artifact", "build")
+for m in modes:
+    n = sum(1 for s in steps if s.get("if") == f"inputs.fronts == '{m}'")
+    assert n == 1, f"fronts {m}: want one step, got {n}"
+guard = [s for s in steps if "::error::" in s.get("run", "") and all(f"inputs.fronts != '{m}'" in s.get("if", "") for m in modes)]
+assert len(guard) == 1, "no step fails an unknown fronts value"
+build = next(s for s in steps if s.get("if") == "inputs.fronts == 'build'")
+assert "sparse-checkout disable" in build["run"], "build runs on the sparse checkout, which lacks fleet's build inputs"
+assert "target/release/skill-drift" in build["run"], "build leaves no binary where .local/bin/skill-drift links"
+print("ok")
+PY
+  assert_success
+  assert_output "ok"
+}
