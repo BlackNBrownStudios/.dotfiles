@@ -31,8 +31,10 @@ use std::process::{Command, Stdio};
 
 /// The runner's name: its conf, budget, chain events and last outcome.
 const NAME: &str = "inbox-triage";
-/// `agentctl-run`'s exit when a call stopped at its per-call cap (`calls.rs`, exit-codes.sh EX_CAPPED).
-const CALLS_RC_CAPPED: i32 = 76; // mechanism: the exit agentctl-run documents
+/// `agentctl-run`'s exit when a call stopped at its per-call cap, read from exit-codes.sh through agent-core's shlib.
+fn capped() -> i32 {
+    agent_core::shlib::exit_code("EX_CAPPED")
+}
 /// A batch function's return when a read of its own did not parse; only the asked-again retry keeps it.
 /// The notes CLI the sweep writes through (a test puts its own first on PATH).
 const NOTES: &str = "notes"; // mechanism: the binary's name on PATH
@@ -549,7 +551,7 @@ impl Pass {
             let size = fleet::budget::batch(&self.env, NAME, self.max).max(1) as usize;
             let end = (off + size).min(rows.len());
             let r = f(self, &rows[off..end]).err().unwrap_or(0);
-            if r == CALLS_RC_CAPPED && size > 1 {
+            if r == capped() && size > 1 {
                 continue;
             }
             if r == fleet::EX_TEMPFAIL {

@@ -1,4 +1,4 @@
-//! The queue and settings write rows: item-add, item-bump, setting-set, setting-end, project-switch, machine-mode, flag-set.
+//! The queue and settings write rows: item-add, build-queue, item-bump, setting-set, setting-end, project-switch, machine-mode, flag-set.
 
 use super::hold_rows::ran;
 use super::*;
@@ -81,6 +81,36 @@ fn a_task_from_the_human_is_queued_with_no_confirm_and_its_text_may_run_lines() 
         ["agent-queue add --from human --project lab --mode job --priority high --after a-1 --run lab-sync all"]
     );
     assert_eq!(audit_action(&find("item-add").unwrap()), "item.added");
+}
+
+#[test]
+fn a_build_is_queued_as_the_games_job_and_a_form_not_ready_runs_nothing() {
+    let (r, said) = ran(
+        "build-queue",
+        &[("action", "cut"), ("version", "0.5.6"), ("when", "night")],
+        false,
+    );
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        said,
+        ["agent-queue add --from human --project unity-core-playground --mode job --priority normal --run game-build cut 0.5.6 --tags night hold:unity"]
+    );
+    assert_eq!(audit_action(&find("build-queue").unwrap()), "build.queued");
+    // negative control: a version that is not one is refused in the form's words, and nothing runs
+    let (r, said) = ran(
+        "build-queue",
+        &[("action", "cut"), ("version", "0.5")],
+        false,
+    );
+    assert!(r.unwrap_err().contains("X.Y.Z"));
+    assert!(said.is_empty());
+    // a value the table's word check would refuse in generic words is the form's too
+    let (r, _) = ran(
+        "build-queue",
+        &[("action", "cut"), ("version", "1.2.3 x")],
+        false,
+    );
+    assert!(r.unwrap_err().contains("X.Y.Z"));
 }
 
 #[test]
