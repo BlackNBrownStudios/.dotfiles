@@ -71,6 +71,7 @@ pub fn page(s: &Releases, o: &Opts) -> Vec<Section> {
         pre: "",
         id: "rel",
         hint: HINT,
+        head: None,
         view: Some(summary),
         cols: cols(),
         rows: rows.iter().map(|a| row(a)).collect(),

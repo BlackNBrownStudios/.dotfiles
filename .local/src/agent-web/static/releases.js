@@ -264,7 +264,7 @@ function releaseDetail(r, n) {
 function releasesHead(d) {
   const s = viewSplit(d), h = d?.page?.find((x) => x.id === "table")?.head;
   if (!h) return viewParts(s.lead, REL_OPEN);
-  let html = pageHead("releases", shownFull(h.name), h.count, dialogButton(REL_DLG, "Queue build"), viewLevel(h) || "") + viewSays(h);
+  let html = pageHead("releases", "Apps", h.count, dialogButton(REL_DLG, "Queue build"), viewLevel(h) || "") + viewSays(h);
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   return html + viewParts(s.lead, REL_OPEN);
 }
