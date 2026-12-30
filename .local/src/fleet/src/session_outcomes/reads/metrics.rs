@@ -7,7 +7,7 @@
 //! - `entrypoint`: the first one a record carries; "sdk-cli" is a headless `claude -p`.
 //! - `corrections.lessons_written`: the rule is "after ANY correction, update lessons". Most land as
 //!   `cat >>` through Bash, not an edit tool, so both count.
-//! - `plan_gate`: ExitPlanMode calls, and how many of them plan-standard.sh denied; the human rejecting a
+//! - `plan_gate`: ExitPlanMode calls, and how many of them agent-queue plan-standard denied; the human rejecting a
 //!   plan is `hard_errors.denied`.
 //! - `guards`: each hook denial by the hook's name. A hook whose reason starts with `<name>: ` is counted
 //!   and one that does not is invisible.

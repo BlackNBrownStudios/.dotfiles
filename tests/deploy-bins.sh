@@ -22,11 +22,8 @@ build_half() {
     pkgs+=(-p "$pkg")
   done < <(sed -n 's/^ *"\([^"]*\)",$/\1/p' .local/src/Cargo.toml)
   cargo build --release --locked --bins --manifest-path .local/src/Cargo.toml "${pkgs[@]}"
-  [ "$half" != rest ] || cargo build --release --locked --bins --manifest-path .local/src/timebox/Cargo.toml
   mkdir -p "$out"
-  for m in .local/src/target/release .local/src/timebox/target/release; do
-    [ ! -d "$m" ] || find "$m" -maxdepth 1 -type f -perm -u+x ! -name '*.so' -exec cp -t "$out" {} +
-  done
+  find .local/src/target/release -maxdepth 1 -type f -perm -u+x ! -name '*.so' -exec cp -t "$out" {} +
 }
 
 # A tool this build lacks would keep its old binary on a machine that compiles nothing.
