@@ -295,7 +295,7 @@ impl Row for AppRelease {
             "state" => Val::word(&self.state),
             "reached" => Val::word(self.reached_text.full()),
             "fixing" => Val::word(&self.fixers),
-            "cuts" => Val::Num(self.page.as_ref().map_or(0, |p| p.cuts.len()) as f64),
+            "cuts" => Val::Num(self.cuts as f64),
             _ => Val::None,
         }
     }

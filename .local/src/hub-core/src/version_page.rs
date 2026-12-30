@@ -13,17 +13,15 @@
 //! `/api/releases/version` and the hub TUI's Releases pane.
 
 use crate::display::Shown;
-use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::builds::{Paths, Run, RunKey};
+use crate::builds::{Paths, Run};
 use crate::links::{Kind, Link};
 use crate::queue::{Item, State};
 use crate::release_graph::{self, pr_ref, repo_key, Pr, Shipment};
 use crate::release_page::{self, core, cuts_of, runs_of, worst};
 use crate::releases::{App, Level, Releases};
-use crate::run_detail::Record;
 use crate::session_actions::Runner;
 
 /// The version page's link: `#releases/versions/<project>/<version>`.
@@ -106,13 +104,6 @@ pub fn parse_feed(json: &str) -> Result<Feed, String> {
     serde_json::from_str(json).map_err(|e| format!("notes board --version: {e}"))
 }
 
-/// The run ids every app's cuts of `version` can draw: what the caller reads from the archive.
-pub fn run_keys(apps: &[&App], runs: &[Run], version: &str) -> Vec<RunKey> {
-    apps.iter()
-        .flat_map(|a| release_page::run_keys(a, runs, version))
-        .collect()
-}
-
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PrCell {
     /// `#12` for the project's repo, else `owner/repo#12`.
@@ -150,8 +141,8 @@ pub struct Bar {
     pub dropped: usize,
 }
 
-/// One app's cut of the version: how its shown cut went, who fixes it when red, and its
-/// release page (None when the app has no cut of the version).
+/// One app's cut of the version: how its shown cut went, who fixes it when red, and how many
+/// cuts its release page lists (0 when the app has no cut of the version).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct AppRelease {
     pub app: String,
@@ -164,7 +155,7 @@ pub struct AppRelease {
     /// none is owned.
     pub fixers: String,
     pub href: String,
-    pub page: Option<release_page::Page>,
+    pub cuts: usize,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -281,25 +272,12 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
 }
 
 /// Each app's release of `version`, its page drawn when it has one.
-fn app_releases(
-    apps: &[&App],
-    runs: &[Run],
-    records: &HashMap<RunKey, Record>,
-    version: &str,
-) -> Vec<AppRelease> {
-    apps.iter()
-        .map(|a| app_release(a, runs, records, version))
-        .collect()
+fn app_releases(apps: &[&App], runs: &[Run], version: &str) -> Vec<AppRelease> {
+    apps.iter().map(|a| app_release(a, runs, version)).collect()
 }
 
-fn app_release(
-    a: &App,
-    runs: &[Run],
-    records: &HashMap<RunKey, Record>,
-    version: &str,
-) -> AppRelease {
-    let page = release_page::build(a, runs, records, version);
-    let Some(p) = page else {
+fn app_release(a: &App, runs: &[Run], version: &str) -> AppRelease {
+    let Some((want, tag, cuts)) = release_page::shown_cut(a, runs, version) else {
         return AppRelease {
             app: a.project.clone(),
             state: "no cut".into(),
@@ -307,7 +285,7 @@ fn app_release(
             ..Default::default()
         };
     };
-    let rs = runs_of(runs, &a.project, &p.tag);
+    let rs = runs_of(runs, &a.project, &tag);
     let (state, level) = worst(&rs);
     let mut fixing: Vec<&str> = vec![];
     for r in rs
@@ -318,16 +296,16 @@ fn app_release(
             fixing.push(&r.owner);
         }
     }
-    let shown = a.history.iter().find(|s| s.tag == p.tag);
+    let shown = a.history.iter().find(|s| s.tag == tag);
     AppRelease {
         app: a.project.clone(),
         state,
         level,
-        tag: p.tag.clone(),
         reached_text: shown.map(|s| s.reached_text.clone()).unwrap_or_default(),
+        tag,
         fixers: fixing.join(", "),
-        href: release_page::link(&a.project, &p.version).href(),
-        page: Some(p),
+        href: release_page::link(&a.project, &want).href(),
+        cuts,
     }
 }
 
@@ -406,7 +384,6 @@ pub struct Inputs<'a> {
     /// The version's lab mark ([`mark_of`]).
     pub mark: Option<&'a str>,
     pub runs: &'a [Run],
-    pub records: &'a HashMap<RunKey, Record>,
     pub feed: Result<Feed, String>,
     pub items: &'a [Item],
     pub prs: &'a [Pr],
@@ -436,9 +413,9 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         .collect();
     rows.sort_by_key(|r| state_rank(&r.state));
     let cuts: Vec<_> = i.apps.iter().flat_map(|a| cuts_of(a, &want).1).collect();
-    let apps = app_releases(i.apps, i.runs, i.records, &want);
+    let apps = app_releases(i.apps, i.runs, &want);
     // A failed cut made no tag, but its app draws a page for it.
-    let drawn = apps.iter().any(|a| a.page.is_some());
+    let drawn = apps.iter().any(|a| a.cuts > 0);
     if cuts.is_empty() && rows.is_empty() && i.mark.is_none() && !drawn {
         return None;
     }
@@ -510,7 +487,6 @@ pub fn read(
         Some(argv) => runner.run(&argv).and_then(|j| parse_feed(&j)),
         None => Ok(Feed::default()),
     };
-    let records = release_page::records(&paths.jobs, &run_keys(&apps, runs, version));
     let (prs, pr_errors) = release_graph::read_prs(&paths.prs);
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let mut page = build(
@@ -522,7 +498,6 @@ pub fn read(
             own: &own,
             mark: mark_of(rel, &own, version),
             runs,
-            records: &records,
             feed,
             items,
             prs: &prs,
@@ -623,7 +598,6 @@ mod tests {
             Inputs {
                 apps,
                 runs,
-                records: &HashMap::new(),
                 feed: f,
                 items,
                 prs,
@@ -648,7 +622,6 @@ mod tests {
                 Inputs {
                     apps,
                     runs,
-                    records: &HashMap::new(),
                     feed: Ok(Feed::default()),
                     items: &[],
                     prs: &[],
@@ -664,7 +637,7 @@ mod tests {
             ..red_run("ucp", "v0.0.1", "")
         };
         let p = at(&[&unlined], &[failed], None).expect("a failed cut has a page");
-        assert_eq!(p.apps[0].page.as_ref().unwrap().cuts[0].state, "red");
+        assert_eq!(p.apps[0].state, "red");
         // NEGATIVE CONTROL: unmarked, uncut and unaimed, nothing names it.
         assert!(at(&[&unlined], &[], None).is_none());
     }

@@ -348,17 +348,8 @@ fn the_cuts_table_takes_its_own_view_keys() {
     assert_eq!(t.head.as_ref().unwrap().count.as_deref(), Some("1 of 2"));
 }
 
-/// Version 0.5.4 of game: one done row, game's app red with its release, tool with one cut.
+/// Version 0.5.4 of game: one done row with a merged PR, game red with two cuts, tool with one.
 fn version_sample() -> version_page::Page {
-    let rel = release_sample();
-    let other = release_page::Page {
-        project: "tool".into(),
-        cuts: vec![Cut {
-            tag: "v0.5.4".into(),
-            ..Cut::default()
-        }],
-        ..Default::default()
-    };
     version_page::Page {
         project: "game".into(),
         version: "0.5.4".into(),
@@ -377,7 +368,8 @@ fn version_sample() -> version_page::Page {
             state: "done".into(),
             prs: vec![version_page::PrCell {
                 pr_ref: "#12".into(),
-                ..Default::default()
+                state: "merged".into(),
+                url: "https://github.com/o/game/pull/12".into(),
             }],
             ..Default::default()
         }],
@@ -387,12 +379,12 @@ fn version_sample() -> version_page::Page {
                 tag: "v0.5.4-game2".into(),
                 state: "red".into(),
                 level: Level::Bad,
-                page: Some(rel),
+                cuts: 2,
                 ..Default::default()
             },
             AppRelease {
                 app: "tool".into(),
-                page: Some(other),
+                cuts: 1,
                 ..Default::default()
             },
         ],
@@ -417,7 +409,13 @@ fn a_version_page_says_its_rows_and_apps() {
         .any(|x| matches!(x, Part::Field { label: "Rows", runs } if runs[0].text.full().starts_with("1 done"))));
     assert_eq!(texts(&p[0]), ["feed unreadable"]);
     assert_eq!(cells(table(&p[1]), 0)[..2], ["game-1", "ship menu"]);
-    assert_eq!(cells(table(&p[1]), 0)[5], "#12");
+    let pr = &table(&p[1]).rows[0].cells[5].more[0];
+    assert_eq!(pr.text.full(), "#12 merged");
+    assert_eq!(
+        pr.href.as_deref(),
+        Some("https://github.com/o/game/pull/12"),
+        "each PR links to itself"
+    );
     assert_eq!(cells(table(&p[2]), 0)[..3], ["game", "v0.5.4-game2", "red"]);
     assert_eq!(cells(table(&p[2]), 1)[5], "1", "each app counts its cuts");
 }
@@ -504,6 +502,21 @@ fn app_sample() -> App {
     a
 }
 
+/// Every link a part list's Fields and Lines carry, folds opened.
+fn hrefs(parts: &[Part]) -> Vec<&str> {
+    let mut out = vec![];
+    for p in parts {
+        match p {
+            Part::Line { runs } | Part::Field { runs, .. } => {
+                out.extend(runs.iter().filter_map(|r| r.href.as_deref()))
+            }
+            Part::Fold { parts, .. } => out.extend(hrefs(parts)),
+            _ => {}
+        }
+    }
+    out
+}
+
 #[test]
 fn an_app_page_says_its_channels_sides_deploys_watches_releases_and_builds() {
     let a = app_sample();
@@ -515,11 +528,15 @@ fn an_app_page_says_its_channels_sides_deploys_watches_releases_and_builds() {
     for fact in [
         "drift since",
         "Prev v1",
-        "v3 fail https://forge.test/run/7",
+        "v3 fail run",
         "Watch pmp-probe TRIP",
     ] {
         assert!(said.contains(fact), "{fact}: {said}");
     }
+    assert!(
+        hrefs(&p[1].parts).contains(&"https://forge.test/run/7"),
+        "a deploy links its run"
+    );
     assert_eq!(
         table(&p[1]).rows[0].cells[2].tone,
         Tone::Bad,

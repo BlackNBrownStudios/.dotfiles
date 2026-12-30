@@ -280,6 +280,23 @@ fn field(label: &'static str, text: &str, tone: Tone) -> Option<Part> {
     (!text.is_empty()).then_some(Part::Field { label, runs })
 }
 
+/// `url` when it is an https one, the only kind drawn as a link, else empty.
+fn https(url: &str) -> &str {
+    if url.starts_with("https:") {
+        url
+    } else {
+        ""
+    }
+}
+
+/// Words in `tone` that link to `href`, plain where it has none.
+fn run_to(text: &str, href: &str, tone: Tone) -> Run {
+    Run {
+        href: Some(href.to_string()).filter(|h| !h.is_empty()),
+        ..Run::new(text, tone)
+    }
+}
+
 /// A cell that links to `href`, plain where it has none.
 fn link(text: &str, href: &str) -> Cell {
     let href = Some(href.to_string()).filter(|h| !h.is_empty());
@@ -415,10 +432,8 @@ fn builds(a: &App, q: &HashMap<String, String>) -> Section {
         Col::new("ended", "finished", false, 4).capped(12),
     ];
     let row = |b: &AppBuild| {
-        // Only an https run is a link.
-        let run = Some(b.url.as_str()).filter(|u| u.starts_with("https:"));
         Row::of(vec![
-            link(&b.tag, run.unwrap_or("")),
+            link(&b.tag, https(&b.url)),
             Cell::new(&b.workflow),
             Cell::tone(b.state_text.full(), verdict(b.level)),
             Cell::new(b.started_text.full()),
@@ -504,10 +519,14 @@ fn channel(r: &Release, now: i64) -> Vec<Part> {
         out.extend(field("Deploys", &text, Tone::Warn));
     }
     for d in &r.deploys.history {
-        let mut text = format!("{} {} {}", clock(d.at, now), d.version, d.state);
-        text.extend(d.url.as_deref().map(|u| format!(" {u}")));
-        let tone = Tone::warn_if(d.failed(), Tone::Plain);
-        out.extend(field("Deploy", &text, tone));
+        let text = format!("{} {} {}", clock(d.at, now), d.version, d.state);
+        let mut runs = vec![Run::new(&text, Tone::warn_if(d.failed(), Tone::Plain))];
+        let url = https(d.url.as_deref().unwrap_or(""));
+        runs.extend((!url.is_empty()).then(|| run_to("run", url, Tone::Plain)));
+        out.push(Part::Field {
+            label: "Deploy",
+            runs,
+        });
     }
     for w in &r.telemetry {
         let since = w
@@ -750,11 +769,24 @@ fn rows_table(p: &version_page::Page, q: &HashMap<String, String>) -> Section {
         Col::new("prs", "prs", false, 4).capped(24),
     ];
     let row = |r: &version_page::Row| {
-        let prs: Vec<String> = r
+        let prs: Vec<Run> = r
             .prs
             .iter()
-            .map(|c| format!("{} {}", c.pr_ref, c.state))
+            .map(|c| {
+                run_to(
+                    &format!("{} {}", c.pr_ref, c.state),
+                    https(&c.url),
+                    Tone::Plain,
+                )
+            })
             .collect();
+        let prs = match prs.is_empty() {
+            true => Cell::tone("-", Tone::Dim),
+            false => Cell {
+                more: prs,
+                ..Cell::default()
+            },
+        };
         let who = match r.assignee.as_str() {
             "" => Cell::tone("-", Tone::Dim),
             who => {
@@ -771,7 +803,7 @@ fn rows_table(p: &version_page::Page, q: &HashMap<String, String>) -> Section {
             Cell::tone(&r.state, verdict(r.level)),
             Cell::new(&r.priority),
             who,
-            said(prs.join(", ").trim(), Tone::Plain),
+            prs,
         ])
     };
     let hint = "search, or state:open assignee:agent-3";
@@ -802,7 +834,7 @@ fn apps_table(apps: &[AppRelease], q: &HashMap<String, String>) -> Section {
             Cell::tone(&a.state, verdict(a.level)),
             said(a.reached_text.full(), Tone::Dim),
             said(&a.fixers, Tone::Plain),
-            Cell::new(&a.page.as_ref().map_or(0, |p| p.cuts.len()).to_string()),
+            Cell::new(&a.cuts.to_string()),
         ])
     };
     let it = (

@@ -295,6 +295,23 @@ fn cuts_drawn<'a>(
     (want, gap.iter().chain(tagged).collect())
 }
 
+/// The cut a page of `version` shows: the version's own tag, else the newest drawn.
+fn shown_of<'a>(cuts: &[&'a Shipment], version: &str) -> Option<&'a Shipment> {
+    let own = cuts
+        .iter()
+        .find(|s| s.tag == version || s.tag == format!("v{version}"));
+    own.or(cuts.first()).copied()
+}
+
+/// What the version page says of an app's release page without building it: the version it
+/// draws, the tag it shows and how many cuts it lists (None when it draws none).
+pub fn shown_cut(app: &App, runs: &[Run], version: &str) -> Option<(String, String, usize)> {
+    let mut gap = None;
+    let (want, cuts) = cuts_drawn(app, runs, version, &mut gap);
+    let tag = shown_of(&cuts, version)?.tag.clone();
+    Some((want, tag, cuts.len()))
+}
+
 /// The run ids a page of `version` can draw: what the caller reads from the job archive.
 pub fn run_keys(app: &App, runs: &[Run], version: &str) -> Vec<RunKey> {
     let mut gap = None;
@@ -606,10 +623,7 @@ pub fn build(
 ) -> Option<Page> {
     let mut gap = None;
     let (want, cuts) = cuts_drawn(app, runs, version, &mut gap);
-    let shown = cuts
-        .iter()
-        .find(|s| s.tag == version || s.tag == format!("v{version}"))
-        .or(cuts.first())?;
+    let shown = shown_of(&cuts, version)?;
     let by_cut: Vec<Vec<&Run>> = cuts
         .iter()
         .map(|s| runs_of(runs, &app.project, &s.tag))

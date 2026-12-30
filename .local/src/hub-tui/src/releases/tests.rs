@@ -446,13 +446,8 @@ fn the_picker_walks_older_and_newer_and_stops_at_the_ends() {
 /// A version's page with a long row title and a long app name, as the pane draws it at `w`.
 fn version_page(w: usize) -> String {
     use hub_core::display::Shown;
-    use hub_core::{release_page, version_page as vp};
+    use hub_core::version_page as vp;
     let long = "a-title-that-runs-on-and-on-".repeat(6);
-    let cut = release_page::Cut {
-        tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
-        state: "green".into(),
-        ..Default::default()
-    };
     let v = vp::Page {
         project: "game".into(),
         version: "0.5.4".into(),
@@ -464,13 +459,9 @@ fn version_page(w: usize) -> String {
         }],
         apps: vec![vp::AppRelease {
             app: "an-app-with-a-rather-long-name".into(),
-            tag: cut.tag.clone(),
+            tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
             state: "green".into(),
-            page: Some(release_page::Page {
-                tag: cut.tag.clone(),
-                cuts: vec![cut],
-                ..Default::default()
-            }),
+            cuts: 1,
             ..Default::default()
         }],
         ..Default::default()
