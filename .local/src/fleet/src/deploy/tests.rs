@@ -175,6 +175,7 @@ fn stow_writes_the_link_up_to_the_common_prefix_then_down() {
 #[test]
 fn a_crate_link_is_one_level_up_into_a_release_dir() {
     assert!(crate_target("../src/target/release/day-log"));
+    assert!(crate_target("../src/timebox/target/release/timebox"));
     assert!(!crate_target("../../src/target/release/day-log"));
     assert!(!crate_target("/abs/target/release/day-log"));
     assert!(!crate_target("../lib/plain.sh"));
