@@ -164,31 +164,24 @@ wt_gc_all_trees() {
   [ "${#later[@]}" -eq 0 ] || printf '%s\n' "${later[@]}"
 }
 
-# wt_close_idle <path> <server> [pid]... -- close the session `agent-core wt idle-prompt` named and
-# wait for its shells to go, so the tree is judged with nobody in it. tmux-close refuses a world session.
-wt_close_idle() {
-  local path="$1" srv="$2"
-  shift 2
-  "${SELF%/*}/../../bin/tmux-close" -L "$srv" session "$(panel_session_name "$path")" || return 1
-  [ $# -eq 0 ] || agent-core wt await-exit "$@"
-}
-
 # wt_gc_idle <path> <reason> <dry> -- for a claimed tree whose session is only an idle prompt, close
 # the session and print the tree's new `<state><TAB><action><TAB><reason>`: landed work is then
 # reaped, unlanded work is held like any other. rc 1, printing nothing, when somebody is there.
 wt_gc_idle() {
-  local idle out line why
-  local -a words
+  local idle out line why words
   idle=$(agent-core wt idle-prompt "$1") || return 1
   if [ "$3" -eq 1 ]; then
     printf 'claimed\twould close\tan idle prompt, then %s\n' "${2/#its tmux session is live/reaped if nothing else is in it}"
     return 0
   fi
+  # idle is `<server> [pid]...`: close the session (tmux-close refuses a world session), then wait for its
+  # shells to go, so the tree is judged with nobody in it.
   read -ra words <<<"$idle"
-  if ! out=$(wt_close_idle "$1" "${words[@]}" 2>&1); then
+  if ! out=$("${SELF%/*}/../../bin/tmux-close" -L "${words[0]}" session "$(panel_session_name "$1")" 2>&1); then
     printf 'claimed\tkept\t%s\n' "${out//$'\n'/ }"
     return 0
   fi
+  [ "${#words[@]}" -le 1 ] || agent-core wt await-exit "${words[@]:1}"
   line=$(agent-core wt state "$1") why=${line#*$'\t'}
   printf '%s\tkept\t%s(idle prompt closed)\n' "${line%%$'\t'*}" "${why:+$why }"
 }

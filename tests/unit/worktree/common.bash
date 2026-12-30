@@ -133,7 +133,7 @@ wt_answer() {
 #!/bin/sh
 if [ "\$1" = wt ]; then
   case "\$2" in
-    $1) [ -z "$3" ] || printf '%s\n' "\$3" >> "$3"; exit $2 ;;
+    $1) [ -z "${3:-}" ] || printf '%s\n' "\$3" >> "${3:-}"; exit $2 ;;
   esac
 fi
 exec "$real" "\$@"

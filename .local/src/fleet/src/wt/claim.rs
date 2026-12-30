@@ -137,7 +137,12 @@ fn open_prs(key: &str, head: &str, branch: &str, up: &str) -> Result<Option<Vec<
         Some(3) => return Ok(None),
         _ => return Err(()),
     }
-    let rows = crate::json::parse(&String::from_utf8_lossy(&out.stdout)).ok_or(())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // An answer with no rows at all holds no open PR, as `[]` does.
+    if text.trim().is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let rows = crate::json::parse(&text).ok_or(())?;
     Ok(Some(select_open(&rows, head, branch, up)))
 }
 

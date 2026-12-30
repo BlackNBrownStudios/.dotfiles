@@ -122,14 +122,16 @@ EOF
     fi
   }
   # The kernel's side of cgroup.kill: by the wait after the write, every process in that scope is gone.
-  waitpid() {
-    [ -e "$SANDBOX/kill.ignored" ] && return 0
-    local k
-    for k in "$WT_CGROUP_ROOT"/s/*/cgroup.kill; do
-      [ "$(cat "$k" 2>/dev/null)" = 1 ] && : > "${k%/*}/cgroup.procs"
-    done
-    return 0
-  }
+  # On PATH, where `agent-core wt await-exit` runs it.
+  cat > "$SANDBOX/bin/waitpid" <<SH
+#!/bin/bash
+[ -e "$SANDBOX/kill.ignored" ] && exit 0
+for k in "$WT_CGROUP_ROOT"/s/*/cgroup.kill; do
+  [ "\$(cat "\$k" 2>/dev/null)" = 1 ] && : > "\${k%/*}/cgroup.procs"
+done
+exit 0
+SH
+  chmod +x "$SANDBOX/bin/waitpid"
 }
 
 # -- done: kill, then reap, on the server --
