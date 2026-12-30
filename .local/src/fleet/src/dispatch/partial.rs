@@ -5,7 +5,6 @@
 //! partial-said [rest]             "<landed> merged as a partial", with `rest` the PRs still to land (adopt.sh partial_said)
 //! partial-rest-merged --since S   the PRs the final landing waits on once every one merged after S; exit 1 otherwise (adopt.sh partial_rest_merged)
 //! partial-rest-void               the PRs the final landing waits on when every one closed with no change left; exit 1 otherwise (adopt.sh partial_rest_void)
-//! pr-live-line --fields F REF PROJECT        the PR_STATE line of one PR read live; exit 1 when the forge does not answer (adopt.sh pr_live_line)
 //! pr-snap --jobs N --fields F                a queue list on stdin: "<ref>\t<PR_STATE line>" for each open PR a review item lists, N reads at once (adopt.sh reap_prs)
 
 use super::brief::{partial_landed, partial_left};
@@ -35,13 +34,6 @@ pub(crate) const OPS: &Ops = &[
         Ok(match rest_void(&item(c)?) {
             Some(refs) => text_out(&refs),
             None => 1,
-        })
-    }),
-    ("pr-live-line", &["--fields"], 2, |c| {
-        let (pr, project) = (c.word(0, "the PR")?, c.word(1, "the project")?);
-        Ok(match pr_line(pr, project, need(c, "--fields")?, ".") {
-            Ok(l) => text_out(&l),
-            Err(rc) => rc,
         })
     }),
     ("pr-snap", &["--jobs", "--fields"], 0, |c| {
