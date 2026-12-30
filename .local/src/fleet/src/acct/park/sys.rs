@@ -443,10 +443,12 @@ pub fn exited(
 }
 
 /// Step the folder trust prompt: true when one is showing, after its next key (Enter on the
-/// selected Yes, else Down to it).
+/// selected Yes, else Down to it). The Yes line ends in the place's kind: "folder", or
+/// "repository" for a worktree whose main checkout was never trusted, which matched no prompt and
+/// left two worker starts on it for 15 hours (ar-12281).
 pub fn trust_step(env: &Env, server: &str, pane: &str) -> bool {
     let screen = capture(server, pane);
-    const YES: &str = "Yes, I trust this folder";
+    const YES: &str = "Yes, I trust this ";
     if !screen.contains(YES) {
         return false;
     }
