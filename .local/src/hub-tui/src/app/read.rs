@@ -65,6 +65,9 @@ impl App {
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
                 self.read_settings()
             }
+            Tab::Scorecard if !tick || self.polls.scorecard.due(SCORECARD_REFRESH) => {
+                self.read_scorecard()
+            }
             _ => {}
         }
     }
@@ -78,6 +81,23 @@ impl App {
                 let _ = tx.send(Msg::Settings(Box::new(crate::settingstab::read(
                     runner.as_ref(),
                 ))));
+            });
+        }
+    }
+
+    /// The Scorecard tab reads on entering, on `r`, and on the tick while it is shown once
+    /// `SCORECARD_REFRESH` has passed: fleet-bench writes no file to watch.
+    pub fn read_scorecard(&mut self) {
+        if self.polls.scorecard.read.want() {
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            std::thread::spawn(move || {
+                let s = hub_core::scorecard::of(
+                    runner.as_ref(),
+                    hub_core::vitals::bench(),
+                    hub_core::kept::read::<hub_core::agent_lanes::Lanes>(),
+                    jobs::now(),
+                );
+                let _ = tx.send(Msg::Scorecard(Box::new(s)));
             });
         }
     }
@@ -624,6 +644,11 @@ impl App {
         }
     }
 
+    /// Work read in line, for `hub --once`, which prints once and has no worker to wait for.
+    pub fn read_work_now(&mut self) {
+        self.work = Some(hub_core::worklog::read(self.runner.as_ref()));
+    }
+
     /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
     /// come with the board files).
     pub(super) fn read_log_tab(&mut self) {
@@ -649,9 +674,8 @@ impl App {
             self.scroll = 0;
         }
         self.log_inner = id;
-        self.log_work = false;
-        self.log_actions = false;
-        self.log_days = false;
+        self.log.work = false;
+        self.log.actions = false;
         self.read_log_tab();
     }
 

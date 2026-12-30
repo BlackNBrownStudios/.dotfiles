@@ -28,11 +28,11 @@
 #
 # table key   kind         geometry path                                  argv
 root    f     script       WIDE     .local/src/tmux/sessionizer.sh        -
-root    P     bin-symlink  WIDE     .local/src/tmux/servers.sh            pick
-root    A     script       FULL     .local/src/tmux/scratch.sh            open #{q:pane_current_path}
+root    P     rust-bin     WIDE     .local/src/fleet                      pick
+root    A     rust-bin     FULL     .local/src/fleet                      scratch open #{q:pane_current_path}
 root    g     rust-bin     FULL     .local/src/agent-panel                -
-root    C-g   script       FULL     .local/src/tmux/fleet.sh              -
-root    p     script       FULL     .local/src/tmux/projects.sh           -
+root    C-g   rust-bin     FULL     .local/src/fleet                      -
+root    p     rust-bin     FULL     .local/src/fleet                      -
 root    y     rust-bin     FULL     .local/src/fleet                      -
 tags    l     bin-symlink  SMALL    .local/src/tmux/tags.sh               ls
 root    K     script       FULL     .local/bin/keys                       -

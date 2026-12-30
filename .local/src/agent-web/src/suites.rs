@@ -1,7 +1,7 @@
 //! Infra's CI Tests section: one block (lane) per declared test workflow (`testWorkflows` in the
 //! registry) of one repo, each with the suites of one finished run from hub-core's `junit`, and
-//! the Quarantine table, one row per quarantined test of every repo, from hub-core's
-//! `quarantine`. A lane's run is its default (`junit::lanes`: the latest nightly, else its newest
+//! the Quarantine section, one row per quarantined test of every repo, from hub-core's
+//! `quarantine`, described in `hub_core::infra::page::quarantine` as hub-tui draws it. A lane's run is its default (`junit::lanes`: the latest nightly, else its newest
 //! finished run) unless `trun` names one of its runs; `trun` is a comma list of run ids, one per
 //! lane at most, so a pick in one lane leaves the others on their defaults. The repo is the one
 //! the page names (`trepo`), else the repo of a run `trun` names, else the repo of the newest
@@ -12,8 +12,8 @@
 //! quarantine counts as quarantined, applied on each read so a quarantine change shows without a
 //! re-fetch. The suites are filtered and sorted here by `hub_core::table`, so the page only
 //! draws, a page at a time: one view (`tq`, `ts`, `tsort`, `tdir`, `tpg`) applies to every lane,
-//! the top `table` is the bar's summary over all of them and each lane's `table` its own columns,
-//! counts and pager. The Quarantine's keys carry a `q` (`qq`, `qs`, `qsort`, `qdir`, `qpg`). An
+//! the top `table` is the bar's summary over all of them and each lane's `table` its suites as
+//! `hub_core::infra::page::suites` describes them, with its own counts and pager. The Quarantine's keys carry a `q` (`qq`, `qs`, `qsort`, `qdir`, `qpg`). An
 //! opened suite reads its tests from `/api/tests/cases`, which uses the same kept read; their view
 //! keys carry a `c` (`cq`, `cs`, `csort`, `cdir`, `cpg`). The quarantine rides the builds read, so
 //! its file's change pushes the `builds` event the section already listens to.
@@ -37,6 +37,8 @@ use axum::http::StatusCode;
 use hub_core::builds::{Builds, STALE_SECS};
 use hub_core::flake::flake_json;
 use hub_core::flake_read::{self, Reading};
+use hub_core::infra::page::quarantine as page_quarantine;
+use hub_core::infra::page::suites::lane_table;
 use hub_core::jobs;
 use hub_core::junit::{self, Case, Loaded, PickRun, Suite, Totals};
 use hub_core::layout;
@@ -46,6 +48,7 @@ use hub_core::releases::Level;
 use hub_core::run_page::applied;
 use hub_core::session_actions::System;
 use hub_core::table::{self, Summary, View};
+use hub_core::view::{Section, Table};
 use serde::{Deserialize, Serialize};
 
 use crate::builds;
@@ -108,7 +111,8 @@ struct Shown<'a> {
     /// The view over every lane's suites: the bar's chips, facets and search; each lane's own
     /// `table` carries its columns, counts and pager.
     table: Summary,
-    quarantine: Held<'a>,
+    /// hub-core's described Quarantine section, none while no repo has a quarantine.
+    quarantine: Option<Section>,
     flake: Flake<'a>,
 }
 
@@ -122,34 +126,12 @@ struct LaneShown<'a> {
     pinned: bool,
     /// The lane's finished runs, newest first, for its picker.
     runs: &'a [&'a PickRun],
-    /// `totals` in words, hub-core's `Totals::says`.
-    says: String,
-    totals: Totals,
-    rows: Vec<&'a Suite>,
     fold: Option<String>,
-    /// Why there is nothing to list when that is not a fault: no finished run, no artifacts.
+    /// Why a run left nothing to list when that is not a fault (no artifacts).
     note: Option<String>,
     errors: Vec<String>,
-    table: Summary,
-}
-
-/// The Quarantine table: each lane's line over one row per quarantined test.
-#[derive(Serialize)]
-struct Held<'a> {
-    lanes: Vec<HeldLane<'a>>,
-    rows: Vec<&'a Entry>,
-    /// Why quarantine.json did not parse: the table's red line.
-    error: Option<&'a hub_core::display::Shown>,
-    table: Summary,
-}
-
-#[derive(Serialize)]
-struct HeldLane<'a> {
-    repo: String,
-    says: String,
-    level: Level,
-    /// The nightly the counts came from.
-    url: Option<&'a str>,
+    /// hub-core's described table of the lane: its head, columns, rows and view.
+    table: Table,
 }
 
 /// The Flake table: the page repo's cases from `flake.json`, worst first.
@@ -182,9 +164,11 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
     let scored = repo.and_then(|n| file?.repo(n));
     let cases: &[flake_read::Entry] = scored.map_or(&[], |s| &s.cases);
     let view = View::new::<flake_read::Entry>(&q.fq, &q.fs, &q.fsort, &q.fdir);
-    let (mut rows, mut table) = view.summary(cases);
-    let page = q.fpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("quarantine"));
+    let (rows, table) = view.shown_page(
+        cases,
+        q.fpg.parse().unwrap_or(1),
+        layout::page_rows("quarantine"),
+    );
     Flake {
         repo: repo
             .and_then(|n| file?.repos.keys().find(|k| k.eq_ignore_ascii_case(n)))
@@ -202,26 +186,16 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
     }
 }
 
-fn held<'a>(b: &'a Builds, entries: &'a [Entry], q: &Query) -> Held<'a> {
+/// The Quarantine section of every repo, paged under its `q` keys.
+fn held(b: &Builds, q: &Query) -> Option<Section> {
+    let entries = quarantine::entries(&b.quarantine);
     let view = View::new::<Entry>(&q.qq, &q.qs, &q.qsort, &q.qdir);
-    let (mut rows, mut table) = view.summary(entries);
-    let page = q.qpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("quarantine"));
-    Held {
-        lanes: b
-            .quarantine
-            .iter()
-            .map(|l| HeldLane {
-                repo: project_map::canonical(&l.repo),
-                says: l.says(),
-                level: l.level(),
-                url: l.url(),
-            })
-            .collect(),
-        rows,
-        error: b.quarantine_error.as_ref(),
-        table,
-    }
+    let (rows, table) = view.shown_page(
+        &entries,
+        q.qpg.parse().unwrap_or(1),
+        layout::page_rows("quarantine"),
+    );
+    page_quarantine::section(&b.quarantine, b.quarantine_error.as_ref(), &rows, table)
 }
 
 /// One lane and what reading its run produced.
@@ -262,6 +236,7 @@ fn render(r: &Read, q: &Query) -> String {
     let page = q.tpg.parse().unwrap_or(1);
     let mut union: Vec<Suite> = vec![];
     let mut lanes = vec![];
+    let among = r.lanes.len() > 1;
     for l in &r.lanes {
         let applied = match (l.run, &l.loaded) {
             (Some(run), Some(ld)) => Some(applied(r.builds, &run.repo, ld)),
@@ -277,18 +252,20 @@ fn render(r: &Read, q: &Query) -> String {
         // the bar draws the facets once, over every lane
         table.facets.clear();
         let errors = lane_errors(l);
-        let note = match (l.run, &l.loaded) {
-            (None, _) => Some(format!("{}: no finished run in the ledger", l.workflow)),
-            (_, loaded) => loaded.as_ref().and_then(|a| a.note_words()),
-        };
+        let note = l.loaded.as_ref().and_then(|a| a.note_words());
+        let table = lane_table(
+            l.workflow,
+            l.run.map(|p| p.id),
+            &rows,
+            table,
+            &totals,
+            among,
+        );
         let shown = LaneShown {
             workflow: l.workflow,
             run: l.run,
             pinned: l.pinned,
             runs: l.runs,
-            says: totals.says(),
-            totals,
-            rows,
             fold,
             note,
             errors,
@@ -297,7 +274,6 @@ fn render(r: &Read, q: &Query) -> String {
         lanes.push(serde_json::to_value(&shown).unwrap_or_default());
     }
     let (_, table) = view.summary(&union);
-    let entries = quarantine::entries(&r.builds.quarantine);
     let out = Shown {
         at: r.at,
         stale_after: STALE_SECS,
@@ -307,7 +283,7 @@ fn render(r: &Read, q: &Query) -> String {
         lanes,
         errors: r.errors.clone(),
         table,
-        quarantine: held(r.builds, &entries, q),
+        quarantine: held(r.builds, q),
         flake: flake(r.flake, r.repo, jobs::now(), q),
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["lanes", "repos"], e.to_string()))

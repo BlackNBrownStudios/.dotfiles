@@ -9,8 +9,8 @@
 use hub_core::pipelines::{self, Pipeline, Pipelines, Sources};
 use hub_core::queue::Item;
 use hub_core::session_actions::System;
-use hub_core::table::{Summary, View};
-use serde::{Deserialize, Serialize};
+use hub_core::table::View;
+use serde::Deserialize;
 
 use crate::builds;
 use crate::cache::{failed, off, ReadCache};
@@ -38,27 +38,10 @@ pub struct DetailQuery {
     pub file: String,
 }
 
-#[derive(Serialize)]
-struct Shown<'a> {
-    at: i64,
-    red: usize,
-    rows: Vec<&'a Pipeline>,
-    errors: &'a [hub_core::display::Shown],
-    table: Summary,
-}
-
 fn rows_json(p: &Pipelines, q: &Query) -> String {
     let view = View::new::<Pipeline>(&q.lq, &q.ls, &q.lsort, &q.ldir);
-    let (rows, mut table) = view.summary(&p.rows);
-    table.links = hub_core::table::links(&rows);
-    let out = Shown {
-        at: p.at,
-        red: p.red,
-        rows,
-        errors: &p.errors,
-        table,
-    };
-    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
+    serde_json::json!({ "at": p.at, "red": p.red, "page": [pipelines::page::list(p, &view)] })
+        .to_string()
 }
 
 async fn sources() -> Result<std::sync::Arc<Sources>, String> {
@@ -78,10 +61,7 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
         .map_or_else(|e| failed(&["rows"], e), |p| rows_json(&p, &q))
 }
 
-/// The pipeline `q` names, opened, with its last runs cut to `view`: `runs` is the page of rows,
-/// `runs_table` the controls that drew them with each row's run page in `links`. At most
-/// `DETAIL_RUNS` come, so the page size (the default) never cuts them. The error is a request that
-/// names none.
+/// The opened pipeline's described fields and Last runs table, under the `lr` view keys.
 pub async fn detail(
     q: DetailQuery,
     view: View,
@@ -92,13 +72,16 @@ pub async fn detail(
     let s = sources().await?;
     let d = pipelines::detail(&s, &b.rows, &q.repo, &q.file)
         .ok_or_else(|| format!("{} has no pipeline {}", q.repo, q.file))?;
-    let per = hub_core::layout::page_rows("pipelines");
-    hub_core::table::detail_json(&d, &d.runs, "runs", &view, page, per)
+    Ok(detail_json(&d, &view, page, s.at))
+}
+
+fn detail_json(d: &pipelines::Detail, view: &View, page: usize, now: i64) -> String {
+    serde_json::json!({"page": [pipelines::page::detail(d, view, page, now)]}).to_string()
 }
 
 /// The view keys' prefix of an opened pipeline's Last runs (`lrq`, `lrs`, `lrsort`, `lrdir`, `lrpg`):
 /// under Pipelines' `l`, since Infra's runners hold `r`.
-pub const RUNS_PRE: &str = "lr";
+pub const RUNS_PRE: &str = pipelines::page::RUNS_PRE;
 
 #[cfg(test)]
 mod tests {
@@ -113,6 +96,11 @@ mod tests {
         r.file = format!(".github/workflows/{name}.yml");
         r.on = trigger.into();
         r.last_id = Some(7);
+        r.last = Some(100);
+        r.last_result = "failure".into();
+        r.pass = Some(60);
+        r.running = 2;
+        r.usual = Some(1500);
         r
     }
 
@@ -138,27 +126,35 @@ mod tests {
     #[test]
     fn the_body_is_the_rows_the_view_keeps_with_its_controls_and_links() {
         let v = body(Query::default());
-        assert_eq!(v["rows"].as_array().unwrap().len(), 2);
+        let t = &v["page"][0]["parts"][0];
+        assert_eq!(t["rows"].as_array().unwrap().len(), 2);
         assert_eq!(v["red"], 1);
-        assert_eq!(v["table"]["total"], 2);
-        assert_eq!(v["table"]["links"][0]["last"], "#infra/runs/app%2F7");
-        assert_eq!(v["table"]["links"][0]["repo"], "#projects/app");
+        assert_eq!(t["rows"][0]["cells"][0]["tone"], "bad");
+        assert_eq!(
+            t["rows"][0]["cells"][0]["more"][0]["text"]["text"],
+            "2 running"
+        );
+        assert_eq!(t["rows"][0]["cells"][7]["href"], "#infra/runs/app%2F7");
+        assert_eq!(t["rows"][0]["cells"][8]["tone"], "bad");
+        assert_eq!(t["rows"][0]["cells"][10]["v"], "25m");
+        assert_eq!(t["view"]["total"], 2);
+        assert_eq!(t["view"]["links"][0]["last"], "#infra/runs/app%2F7");
+        assert_eq!(t["view"]["links"][0]["repo"], "#projects/app");
         let v = body(Query {
             lq: "trigger:cron".into(),
             ..Default::default()
         });
-        let names: Vec<&str> = v["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["pipeline"]["text"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["tests"], "one word of a joined trigger finds it");
+        let rows = v["page"][0]["parts"][0]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0]["cells"][2]["v"], "tests",
+            "one word of a joined trigger finds it"
+        );
         let v = body(Query {
             ls: "ok".into(),
             ..Default::default()
         });
-        assert_eq!(v["rows"][0]["pipeline"]["text"], "lint");
+        assert_eq!(v["page"][0]["parts"][0]["rows"][0]["cells"][2]["v"], "lint");
     }
 
     #[test]
@@ -195,29 +191,17 @@ mod tests {
             axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(&uri)
                 .unwrap();
         let k = hub_core::table::Keys::of(&q, RUNS_PRE);
-        let v: serde_json::Value = serde_json::from_str(
-            &hub_core::table::detail_json(
-                &d,
-                &d.runs,
-                "runs",
-                &k.view::<pipelines::DetailRun>(),
-                k.page(),
-                hub_core::layout::page_rows("pipelines"),
-            )
-            .unwrap(),
-        )
+        let v: serde_json::Value = serde_json::from_str(&detail_json(
+            &d,
+            &k.view::<pipelines::DetailRun>(),
+            k.page(),
+            300,
+        ))
         .unwrap();
-        let runs = v["runs"].as_array().unwrap();
-        assert_eq!(
-            runs.len(),
-            1,
-            "a facet term and a chip keep only their rows"
-        );
-        assert_eq!(runs[0]["id"], 3);
-        assert_eq!(v["runs_table"]["total"], 3);
-        assert_eq!(
-            v["runs_table"]["links"][0]["started"],
-            "#infra/runs/app%2F3"
-        );
+        let t = v["page"][0]["parts"].as_array().unwrap().last().unwrap();
+        assert_eq!(t["rows"][0]["cells"][0]["href"], "#infra/runs/app%2F3");
+        assert_eq!(t["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(t["view"]["total"], 3);
+        assert_eq!(t["view"]["links"][0]["started"], "#infra/runs/app%2F3");
     }
 }

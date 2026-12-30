@@ -37,8 +37,6 @@ impl App {
             self.draw_releases(f, body);
         } else if self.tab == Tab::Home && self.prv.open {
             self.draw_proposals(f, body);
-        } else if self.tab == Tab::Log && self.log_days && self.boards.is_some() {
-            self.draw_history(f, body);
         } else {
             let (lines, sections) = self.body(
                 body.width as usize,
@@ -155,6 +153,19 @@ impl App {
 
     /// The Projects tab's hint line: the focused inner tab's keys, else the open project's; on
     /// Tasks the row keys.
+    /// Alerts' keys: a query being typed, Firing's table, or the other inner tabs' pages.
+    fn alerts_hint(&self, tabs: &str) -> String {
+        if self.av.table.typing.is_some() {
+            return QUERY_HINT.into();
+        }
+        if self.av.on() == "firing" {
+            return format!(
+                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
+            );
+        }
+        format!("<-/-> view  j/k PgUp/PgDn scroll  w watches  r refresh  {tabs} tabs  q quit")
+    }
+
     pub(super) fn projects_hint(&self) -> String {
         let tabs = "0-9";
         match () {
@@ -262,13 +273,7 @@ impl App {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
         match self.tab {
-            Tab::Alerts if self.av.table.typing.is_some() => QUERY_HINT.into(),
-            Tab::Alerts if self.av.on() == "firing" => format!(
-                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
-            ),
-            Tab::Alerts => format!(
-                "<-/-> view  j/k PgUp/PgDn scroll  w watches  r refresh  {tabs} tabs  q quit"
-            ),
+            Tab::Alerts => self.alerts_hint(tabs),
             Tab::Infra if self.infra_page.is_some() && self.infra_open != Some(Opened::Jobs) => format!(
                 "Esc {}  o Grafana  <-/-> view  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
                 self.infra_page.as_ref().map_or(String::new(), InfraPage::back)
@@ -306,15 +311,15 @@ impl App {
             ),
             Tab::Infra if self.jv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Log
-                if (self.log_actions && self.actions_table.typing.is_some())
-                    || (self.log_work && self.work_table.typing.is_some()) =>
+                if (self.log.actions && self.actions_table.typing.is_some())
+                    || (self.log.work && self.work_table.typing.is_some()) =>
             {
                 QUERY_HINT.into()
             }
-            Tab::Log if self.log_work => format!(
+            Tab::Log if self.log.work => format!(
                 "/ query  f state  s sort  S asc/desc  x clear  d window  Esc back  j/k PgUp/PgDn ^d/^u scroll  {tabs} tabs  q quit"
             ),
-            Tab::Log if self.log_actions => format!(
+            Tab::Log if self.log.actions => format!(
                 "/ query  f state  s sort  S asc/desc  x clear  Esc back  j/k PgUp/PgDn ^d/^u scroll  {tabs} tabs  q quit"
             ),
             Tab::Infra if self.jv.log.is_some() => {
@@ -344,6 +349,9 @@ impl App {
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
+            Tab::Scorecard => format!(
+                "n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  {tabs} tabs  q quit"
+            ),
             Tab::Reports => format!("<-/-> Today/Archive/Rundowns  j/k scroll  r refresh  {tabs} tabs  q quit"),
             Tab::Daily if self.daily_outbox => {
                 "Enter edit in $EDITOR  o/Esc the note  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  q quit".into()
@@ -352,13 +360,10 @@ impl App {
                 "[ ] day  {}o outbox  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  q quit",
                 if self.focus_day.is_some() { "t today  " } else { "" }
             ),
-            Tab::Log if self.log_days => {
-                format!("j/k pick a day  Enter open it  Esc back  {tabs} tabs  q quit")
-            }
             // Each inner tab's own keys only where they act: the day's on Day, a table's on
             // Work and Actions.
             Tab::Log => format!(
-                "<-/-> view  {}h days  {}W work  A actions  a c go to  n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
+                "<-/-> view  {}{}W work  A actions  a c go to  n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
                 match (self.log_shows("day"), self.day.is_some()) {
                     (true, true) => "[ ] day  t today  ",
                     (true, false) => "[ ] day  ",
@@ -394,15 +399,16 @@ impl App {
 
     /// Infra's Jobs section: the jobs line and the first rows; Enter opens the whole table.
     pub(super) fn jobs_section(&self, w: usize) -> Vec<Line<'static>> {
-        let mut out = vec![Line::styled("JOBS", self.p.head())];
         let Some(js) = &self.jobs else {
-            out.push(Line::styled("Reading jobs...", self.p.dim()));
-            return out;
+            return vec![
+                Line::styled("JOBS", self.p.head()),
+                Line::styled("Reading jobs...", self.p.dim()),
+            ];
         };
-        out.extend(self.jv.status(js, self.p));
-        let table = self.jv.table(js, self.p, w, false);
-        let rows = table.len().saturating_sub(1);
-        out.extend(table.into_iter().take(1 + JOBS_SHOWN));
+        let page = self.jv.drawn(js, self.p, w, false);
+        let rows = page.list.len().saturating_sub(1);
+        let mut out = page.top;
+        out.extend(page.list.into_iter().take(1 + JOBS_SHOWN));
         out.push(crate::fit::clip_line(
             Line::styled(
                 format!(
@@ -455,7 +461,7 @@ impl App {
             ];
         };
         let now = self.now();
-        let mut out = self.ci.status("RUNS", b, self.p, now);
+        let mut out = self.ci.drawn("RUNS", b, self.p, w, false, now).top;
         let (table, rows) = self.ci.preview(b, JOBS_SHOWN, self.p, w, now);
         out.extend(table);
         out.push(crate::fit::clip_line(
@@ -667,7 +673,7 @@ impl App {
             None => self.reading("agent-queue"),
             Some(q) => {
                 let rail = self.rail(q, now);
-                let (l, at) = queuetab::page(
+                let (mut l, at) = queuetab::page(
                     q,
                     &self.qv,
                     self.candidates.as_ref(),
@@ -681,6 +687,7 @@ impl App {
                     w,
                     win,
                 );
+                l.extend(queuetab::stats(&self.flow_stats(q, now), self.p, w));
                 (l, at.map(|a| ("", a)).into_iter().collect())
             }
         }
@@ -690,18 +697,8 @@ impl App {
     /// named before them.
     fn reads_body(&self, now: i64, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         match (self.tab, &self.boards, &self.infra) {
-            // Every operator-tunable value and where it came from (settingstab.rs, the same read
-            // agent-web draws).
-            (Tab::Settings, ..) => (
-                crate::settingstab::lines(
-                    self.polls.settings.data.as_ref(),
-                    self.on.settings,
-                    &self.on.tables,
-                    self.p,
-                    w,
-                ),
-                vec![],
-            ),
+            (Tab::Settings, ..) => (self.settings_page(w), vec![]),
+            (Tab::Scorecard, ..) => self.scorecard_page(w),
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
@@ -721,9 +718,6 @@ impl App {
                 Some(Ok(v)) => (focustab::page(v, self.p, w), vec![]),
             },
             (Tab::Log, None, _) => self.reading("the board files"),
-            (Tab::Log, Some(b), _) if self.log_days => {
-                (day::history(&b.hist, self.hist_sel, self.p, w), vec![])
-            }
             (Tab::Log, Some(b), _) => self.log_page(b, now, w),
             // A failed Prometheus read is the join's own error line, so only the first read waits.
             (Tab::Alerts, _, _) => match &self.alerts {
@@ -740,6 +734,21 @@ impl App {
             // between them.
             (_, _, None) => self.infra_reading(w),
             (_, _, Some(i)) => self.infra_body(i, now, w),
+        }
+    }
+
+    /// Every operator-tunable value and where it came from (settingstab.rs, the same read
+    /// agent-web draws).
+    fn settings_page(&self, w: usize) -> Vec<Line<'static>> {
+        let s = self.polls.settings.data.as_ref();
+        crate::settingstab::lines(s, self.on.settings, &self.on.tables, self.p, w)
+    }
+
+    /// The scorecard, hub_core::scorecard's page as both hubs and the briefing draw it.
+    fn scorecard_page(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        match &self.polls.scorecard.data {
+            None => self.reading("the scorecard"),
+            Some(c) => crate::pagedraw::Draw::plain(self.p, w).page(&hub_core::scorecard::page(c)),
         }
     }
 
@@ -873,7 +882,7 @@ impl App {
             .day
             .as_deref()
             .unwrap_or(logtab::WORK_WINDOWS[self.work_window]);
-        let keys = if self.log_work {
+        let keys = if self.log.work {
             "d window, Esc back"
         } else {
             "W filters it"
@@ -892,7 +901,7 @@ impl App {
             .unwrap_or_default()
             .with_timezone(&chrono::Local)
             .date_naive();
-        let cap = if self.log_work {
+        let cap = if self.log.work {
             WORK_FOCUSED_ROWS
         } else {
             hub_core::layout::FOLD_ROWS
@@ -946,7 +955,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let head = |t: String| crate::fit::clip_line(Line::styled(t, self.p.head()), w);
+        let d = crate::pagedraw::Draw::plain(self.p, w);
         let mut l = vec![innertabs::strip(
             innertabs::of("log"),
             self.log_inner,
@@ -963,19 +972,22 @@ impl App {
                 "work" => l.extend(self.work_lines(w)),
                 "day" => {
                     let base = l.len();
-                    let pg = day::today(b.rec.as_ref(), self.p, now, w);
-                    at.extend(
-                        pg.sections
-                            .into_iter()
-                            .filter(|s| *s > 0)
-                            .map(|s| ("", s + base)),
+                    let grid = boards::merges_by_hour(
+                        b.rec.as_ref().unwrap_or(&serde_json::Value::Null),
+                        &chrono::Local,
                     );
-                    l.extend(pg.lines);
+                    let (lines, secs) = d.page(&hub_core::day::day(b.rec.as_ref(), &grid, now));
+                    at.extend(secs.into_iter().skip(1).map(|(_, s)| ("", s + base)));
+                    l.extend(lines);
                 }
-                "history" => l.push(head(format!(
-                    "HISTORY ({})  h lists the days",
-                    b.hist.len()
-                ))),
+                "history" => {
+                    let sel = b
+                        .rec
+                        .as_ref()
+                        .and_then(|r| r["date"].as_str())
+                        .unwrap_or("");
+                    l.extend(d.page(hub_core::day::history(&b.hist, sel).as_slice()).0);
+                }
                 _ => l.extend(self.log_fold(name, b, now, w)),
             }
         }
@@ -995,7 +1007,6 @@ impl App {
         };
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
-            "changes" => Some(b.watch.transitions.len()),
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));
@@ -1013,7 +1024,7 @@ impl App {
                 None => reading("the actions"),
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
-            "changes" => fleet::changes(&b.watch, self.p, now, w),
+            "changes" => logtab::changes(&b.watch, self.log.noisy, self.p, now, w),
             _ => vec![],
         });
         l
@@ -1021,22 +1032,6 @@ impl App {
 
     pub fn page_lines(&self, w: usize) -> Vec<Line<'static>> {
         self.body(w, None).0
-    }
-
-    /// The day list keeps its header and scrolls its rows to keep the selection in view.
-    pub(super) fn draw_history(&mut self, f: &mut Frame, area: Rect) {
-        let lines = self.page_lines(area.width as usize);
-        let h = (area.height as usize).saturating_sub(1).max(1);
-        let n = lines.len().saturating_sub(1);
-        self.hist_sel = self.hist_sel.min(n.saturating_sub(1));
-        if self.hist_sel < self.scroll {
-            self.scroll = self.hist_sel;
-        } else if self.hist_sel >= self.scroll + h {
-            self.scroll = self.hist_sel + 1 - h;
-        }
-        let mut out: Vec<Line> = lines.iter().take(1).cloned().collect();
-        out.extend(lines.into_iter().skip(1 + self.scroll).take(h));
-        f.render_widget(Paragraph::new(out), area);
     }
 
     pub(super) fn draw_schedules(&mut self, f: &mut Frame, area: Rect) {
@@ -1083,7 +1078,7 @@ impl App {
         let flagged = releases::flagged(s);
         let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
-            let lines = releases::flags_page(strip, self.p, w);
+            let lines = [vec![strip], releases::flags_page(self.p, w)].concat();
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
@@ -1094,7 +1089,7 @@ impl App {
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
-        // The strip, then the apps, with the app's pane under them when it is open.
+        // The strip, then the apps (`h` rows under the table's header), the app's pane under them when it is open.
         let (list, pane) = if self.rv.open {
             let [a, b] = Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .areas(area);
@@ -1103,16 +1098,16 @@ impl App {
             (area, None)
         };
         let mut lines = vec![strip];
-        let head = self.rv.status(s, self.p, now);
-        let table = self.rv.table(s, self.p, w, true);
-        // The rows under the table's header line.
+        let [top, grid, under] = self
+            .rv
+            .apps(s, self.builds.as_ref(), self.p, (w, now, true));
         let h = (list.height as usize)
-            .saturating_sub(lines.len() + head.len() + 2)
+            .saturating_sub(lines.len() + top.len() + under.len() + 1)
             .max(1);
         self.page = h.saturating_sub(1).max(1);
-        lines.extend(head);
-        lines.extend(self.rv.table.window(table, h));
-        lines.push(releases::footer(self.builds.as_ref(), self.p));
+        lines.extend(top);
+        lines.extend(self.rv.table.window(grid, h));
+        lines.extend(under);
         f.render_widget(Paragraph::new(lines), list);
         let Some(area) = pane else { return };
         if let Some(r) = self.rv.shown(s).get(self.rv.table.sel).copied() {
@@ -1187,8 +1182,8 @@ impl App {
             (area, None)
         };
         let w = list.width as usize;
-        let head = v.status(title, b, self.p, now);
-        let table = v.table(b, self.p, w, true, now);
+        let page = v.drawn(title, b, self.p, w, true, now);
+        let (head, table) = (page.top, page.list);
         let h = (list.height as usize).saturating_sub(head.len() + 1).max(1);
         self.page = h.saturating_sub(1).max(1);
         let mut lines = head;
@@ -1199,7 +1194,7 @@ impl App {
         // The run's detail on top, as tall as it is up to all but the log's few lines.
         let mut rest = area;
         if let Some(d) = &mut v.detail {
-            let lines = bv::detail_pane(d, self.p, w, h.saturating_sub(BUILD_LOG_MIN));
+            let lines = bv::detail_pane(d, b, self.p, w, h.saturating_sub(BUILD_LOG_MIN));
             let [top, bottom] =
                 Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(0)])
                     .areas(area);
@@ -1246,13 +1241,13 @@ impl App {
         } else {
             (area, None)
         };
-        let status = self.jv.status(js, self.p);
-        let table = self.jv.table(js, self.p, list.width as usize, true);
-        let head = status.len() + 1;
-        let h = (list.height as usize).saturating_sub(head).max(1);
+        let page = self.jv.drawn(js, self.p, list.width as usize, true);
+        let h = (list.height as usize)
+            .saturating_sub(page.top.len() + 1)
+            .max(1);
         self.page = h;
-        let mut lines = status;
-        lines.extend(self.jv.table.window(table, h));
+        let mut lines = page.top;
+        lines.extend(self.jv.table.window(page.list, h));
         f.render_widget(Paragraph::new(lines), list);
         if let (Some(area), Some(l)) = (log, &mut self.jv.log) {
             let lines = log_lines(l, area.width as usize, area.height as usize, self.p);
@@ -1277,7 +1272,7 @@ fn releases_flow(
         None => lines.push(Line::styled("Reading runs...", p.dim())),
         Some(b) => {
             let flow = rv.flow(b, s, now);
-            lines.extend(releases::flow_lines(&flow, p, now, area.width as usize));
+            lines.extend(releases::flow_page(flow, p, now, area.width as usize));
         }
     }
     let h = (area.height as usize).saturating_sub(1).max(1);

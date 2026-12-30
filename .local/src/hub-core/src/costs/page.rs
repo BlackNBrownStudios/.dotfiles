@@ -10,7 +10,7 @@ use crate::links::{Kind as LinkKind, Link};
 use crate::table::{Row as _, Summary, Val};
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Meter, Opt, Part, Row, Run, Section,
-    Seg, Swatch, Switch, Table, Tile, Tone,
+    Seg, Swatch, Switch, Table, Tile, Tone, Unit, OTHER, SLOTS,
 };
 
 mod burn;
@@ -23,10 +23,6 @@ pub struct Opts {
     pub tok_day: bool,
     pub tok_open: Vec<String>,
 }
-
-/// The chart hues, by slot; a row past them, or an Other row, takes `OTHER`.
-const SLOTS: [&str; 4] = ["c1", "c2", "c3", "c4"];
-const OTHER: &str = "c-other";
 
 /// Why What Langfuse sees is empty when the snapshot names no reason.
 const NO_LANGFUSE: &str =
@@ -72,21 +68,14 @@ pub(super) type Built = (Option<Head>, Vec<Part>);
 
 fn head(name: &str, tone: Tone, says: Option<&str>, fold: Option<Fold>) -> Option<Head> {
     Some(Head {
-        name: Shown::title(name),
-        count: None,
-        tone,
-        says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
         fold,
+        ..Head::new(name, tone, says)
     })
 }
 
 fn counted(mut h: Option<Head>, t: &Summary) -> Option<Head> {
     if let Some(h) = h.as_mut() {
-        h.count = Some(if t.shown == t.total {
-            t.total.to_string()
-        } else {
-            format!("{} of {}", t.shown, t.total)
-        });
+        h.count = Some(t.count());
     }
     h
 }
@@ -249,7 +238,7 @@ fn sessions(b: &Board) -> Built {
     out.push(session_table(d, st));
     if let Some(s) = &d.series {
         out.push(Part::Chart(Chart {
-            id: "spend-series",
+            id: "spend-series".into(),
             go: "day",
             seek: None,
             name: Shown::note_kept(&format!("{}  {} in 30 days", s.session, s.total)),
@@ -258,6 +247,8 @@ fn sessions(b: &Board) -> Built {
             every: 7,
             bars: bars(&s.bars),
             legend: vec![],
+            unit: Unit::Usd,
+            phone: 0,
         }));
     }
     let f = &b.fleet_cost;
@@ -310,9 +301,9 @@ fn day_keys(d: &crate::spend_history::DayView) -> Vec<Part> {
         out.push(Part::line(d.outside.full(), Tone::Dim));
     }
     if d.has_live {
-        let mut opts = vec![opt("", "last 24h", d.live)];
+        let mut opts = vec![Opt::new("", "last 24h", d.live)];
         if !d.live {
-            opts.push(opt(&d.day, &d.day, true));
+            opts.push(Opt::new(&d.day, &d.day, true));
         }
         out.push(Part::Switch(Switch {
             label: "day",
@@ -321,7 +312,11 @@ fn day_keys(d: &crate::spend_history::DayView) -> Vec<Part> {
             hotkey: ", .",
         }));
     }
-    let opts = d.cuts.iter().map(|c| opt(c, c, *c == d.cut_id)).collect();
+    let opts = d
+        .cuts
+        .iter()
+        .map(|c| Opt::new(c, c, *c == d.cut_id))
+        .collect();
     out.push(Part::Switch(Switch {
         label: "group",
         key: "g",
@@ -411,14 +406,6 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
     })
 }
 
-fn opt(pick: &str, name: &str, on: bool) -> Opt {
-    Opt {
-        pick: pick.into(),
-        name: Shown::name(name),
-        on,
-    }
-}
-
 fn set(key: &'static str, pick: &str) -> Go {
     Go {
         key,
@@ -445,6 +432,7 @@ fn bars(v: &[crate::spend_history::Bar]) -> Vec<Bar> {
                     hue: OTHER,
                 },
             ],
+            tone: Tone::Plain,
         })
         .collect()
 }
@@ -489,7 +477,7 @@ fn spend_charts(b: &Board) -> Vec<Part> {
         },
     ];
     out.push(Part::Chart(Chart {
-        id: "spend-days",
+        id: "spend-days".into(),
         go: "day",
         seek: Some("sessions"),
         name: Shown::note_kept("$/day, last 30 days"),
@@ -498,13 +486,15 @@ fn spend_charts(b: &Board) -> Vec<Part> {
         every: 7,
         bars: bars(&h.chart),
         legend,
+        unit: Unit::Usd,
+        phone: 0,
     }));
     out.push(Part::Keys {
         keys: ", and . pick a day   v opens a session",
     });
     if !h.months.is_empty() {
         out.push(Part::Chart(Chart {
-            id: "spend-months",
+            id: "spend-months".into(),
             go: "",
             seek: None,
             name: Shown::note_kept("By month"),
@@ -513,6 +503,8 @@ fn spend_charts(b: &Board) -> Vec<Part> {
             every: 1,
             bars: bars(&h.months),
             legend: vec![],
+            unit: Unit::Usd,
+            phone: 0,
         }));
     }
     out
@@ -652,7 +644,7 @@ fn show(l: &CostLine, col: &str) -> String {
 /// The window and cut switches, the table of the cut and what is under it.
 fn table(b: &Board) -> Vec<Part> {
     let sw = |label, key, all: &[&'static str], on: &str, hotkey| {
-        let opts = all.iter().map(|x| opt(x, x, *x == on)).collect();
+        let opts = all.iter().map(|x| Opt::new(x, x, *x == on)).collect();
         Part::Switch(Switch {
             label,
             key,
@@ -998,8 +990,8 @@ fn tokens_section(b: &Board, o: &Opts) -> Built {
         label: "window",
         key: "tw",
         opts: vec![
-            opt("day", "yesterday", o.tok_day),
-            opt("", "7d", !o.tok_day),
+            Opt::new("day", "yesterday", o.tok_day),
+            Opt::new("", "7d", !o.tok_day),
         ],
         hotkey: "U",
     }));
@@ -1110,6 +1102,7 @@ fn walk(rs: &[crate::tokens::Share], open: &[String], depth: usize, pre: &str, o
             }),
             depth,
             opens: has.then_some(on),
+            ..Row::default()
         });
         if on {
             walk(&r.parts, open, depth + 1, &format!("{path}/"), out);

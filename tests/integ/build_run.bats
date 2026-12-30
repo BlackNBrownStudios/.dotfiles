@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # build-run: one command through build_run (.local/lib/build-scope.sh), whose own cases are in
-# install_rust_tools.bats. The slot and the slice are fixtures; no user bus, so no real scope.
+# install_rust_tools.bats. The build dir and the slice are fixtures; no user bus, so no real scope.
+bats_require_minimum_version 1.5.0
 
 setup() {
   load '../vendor/bats-support/load'
@@ -10,7 +11,6 @@ setup() {
   T="$BATS_TEST_TMPDIR"
   export HOME="$T" XDG_RUNTIME_DIR="$T" DOTFILES_AUTOPULL_BUILD_DIR="$T/build"
   slice_fixture "$T/cg" max 0
-  SLOT="$T/build/build.lock"
   unset CARGO_BUILD_JOBS # a Claude session sets it (ar-11107); here only build_run may
 }
 
@@ -20,18 +20,49 @@ setup() {
   assert_output --regexp '^jobs=[1-9][0-9]* a b$'
 }
 
-@test "a second build waits for the first one's slot, then runs" {
-  mkdir -p "${SLOT%/*}"
-  exec 8>"$SLOT"
-  flock 8
+@test "a build waits while running builds hold every build job, then runs (ar-12259)" {
+  command -v flock >/dev/null || skip 'no flock'
+  hold_build "$T/build"
+  sleep() { command sleep 0.1; } # the wait's poll, sped up: the held ticket goes at once
+  export -f sleep
   mkfifo "$T/err"
-  "$RUN" touch "$T/ran" 2>"$T/err" 8>&- &
+  "$RUN" touch "$T/ran" 2>"$T/err" {HELD}>&- &
   read -r line <"$T/err"
-  [[ "$line" == "waiting for the host's build slot"* ]] || fail "$line"
-  [ ! -e "$T/ran" ] || fail 'it ran beside the build that holds the slot'
-  exec 8>&-
+  [[ "$line" == "waiting for a build job: 1 running builds hold the host's "*" build jobs" ]] || fail "$line"
+  [ ! -e "$T/ran" ] || fail 'it ran beside builds that hold every job'
+  exec {HELD}>&-
   wait $!
   [ -e "$T/ran" ]
+}
+
+@test "cargo fmt and rustfmt compile nothing, so they run at once beside builds that hold every job (ar-12259)" {
+  command -v flock >/dev/null || skip 'no flock'
+  hold_build "$T/build"
+  mkdir "$T/bin"
+  printf '#!/bin/sh
+echo "$0 $* nice=$(nice)"
+' >"$T/bin/cargo"
+  cp "$T/bin/cargo" "$T/bin/rustfmt"
+  chmod +x "$T/bin/cargo" "$T/bin/rustfmt"
+  PATH="$T/bin:$PATH" run --separate-stderr "$RUN" cargo fmt -- --check
+  assert_success
+  assert_output "$T/bin/cargo fmt -- --check nice=19"
+  PATH="$T/bin:$PATH" run --separate-stderr "$RUN" cargo +nightly fmt
+  assert_success
+  assert_output "$T/bin/cargo +nightly fmt nice=19"
+  PATH="$T/bin:$PATH" run --separate-stderr "$RUN" rustfmt --check a.rs
+  assert_success
+  assert_output "$T/bin/rustfmt --check a.rs nice=19"
+  # Negative control: a cargo command that compiles takes its turn, so it waits for a job, and runs once one is free.
+  sleep() { command sleep 0.1; }
+  export -f sleep
+  mkfifo "$T/err"
+  PATH="$T/bin:$PATH" "$RUN" cargo check >"$T/out" 2>"$T/err" {HELD}>&- &
+  read -r line <"$T/err"
+  [[ "$line" == "waiting for a build job"* ]] || fail "$line"
+  exec {HELD}>&-
+  wait $!
+  grep -q "cargo check nice=19" "$T/out" || fail "$(cat "$T/out")"
 }
 
 @test "a slice with no room for a test build past the limit runs nothing and says why (hc-2417)" {

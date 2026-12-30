@@ -10,7 +10,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
   CALLS="$HOME/.local/state/agentctl/calls.jsonl"
 
   # Inline role fixtures: the real roles live in the private overlay (see agent_run_family.bats).
@@ -126,6 +127,9 @@ schema_conf() {
   run grep -Fx -A1 -- --json-schema "$SANDBOX/claude.argv"
   assert_line '{"type":"object","properties":{"call":{"type":"string"}}}'
   assert_equal "$(jq -r .raw "$CALLS")" '{"call":"human","reason":"a b"}'
+  # one line, newline included: a `read` loop over the reply sees its last line
+  run bash -c '"$1" --agent judge -p x | wc -l' _ "$RUN"
+  assert_output 1
 }
 
 @test "a schema run with no structured_output prints its prose, so the caller's parse fails (negative control)" {

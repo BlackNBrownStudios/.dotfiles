@@ -2,20 +2,14 @@
 // Sessions' fleet-state half: each session's
 // card, the folded facts card above an open transcript, and the last day's fold under the
 // table. It reads what fleet-state.timer writes, `state.json` and `watch.log`,
-// through /api/watch; nothing is judged here.
+// through /api/watch (Log's Changes reads watch.log through /api/log/changes, log.js); nothing is judged here.
 
-const WATCH_HOURS = 24;
-// Fields that move on almost every tick and drown the stage changes; the feed hides lines that
-// change only these until "all changes" is on.
-const NOISY = ["sync", "tree"];
-const wst = { data: null, err: null, allChanges: false, ended: false, open: {} };
+const wst = { data: null, err: null, ended: false, open: {} };
 
 // watch.log targets carry no tmux server ("dotfiles:2"); state.json's do ("hub/dotfiles:2").
 const shortTarget = (t) => String(t).split("/").pop();
-// watch.log times are the host's local time, as written by `date '+%Y-%m-%d %H:%M'`.
-const logTime = (ts) => new Date(ts.replace(" ", "T")).getTime();
 
-// /api/watch's answer, taken by each tab that reads it (Sessions, Log's Changes): the buckets'
+// /api/watch's answer, taken by each Sessions part that reads it: the buckets'
 // colours are the state's vocabulary. A failed re-read keeps the last answer and says why.
 function watchTake(p) {
   if (p.data !== undefined) { wst.data = p.data; setBuckets(wst.data.state && wst.data.state.vocab && wst.data.state.vocab.buckets); }
@@ -72,30 +66,6 @@ function card(s, now) {
     </div>`;
 }
 
-function feed(now) {
-  const t0 = now - WATCH_HOURS * 3600e3;
-  const rows = wst.data.transitions
-    .filter((t) => logTime(t.ts) >= t0)
-    .filter((t) => wst.allChanges || t.kind !== "change" || t.fields.some((f) => !NOISY.includes(f)))
-    .reverse();
-  if (!rows.length) return '<div class="empty">No changes in the last day.</div>';
-  return rows.slice(0, LOG_ROWS).map((t) => {
-    let what = esc(t.text);
-    if (t.kind === "change" && t.to) what = `<span class="chip sm" style="--c:${bucketColor(t.from)}">${esc(pillWord(t.from))}</span> -&gt; <span class="chip sm" style="--c:${bucketColor(t.to)}">${esc(pillWord(t.to))}</span> ${esc(t.text.replace(/stage \S+ -> \S+,? ?/, ""))}`;
-    if (t.kind === "new") what = `new <span class="chip sm" style="--c:${bucketColor(t.to)}">${esc(pillWord(t.to))}</span> ${esc(t.text.replace(/^new: \S+ ?/, ""))}`;
-    return `<div class="fr"><span class="ft">${esc(t.ts.slice(11))}</span><span class="fg" title="${esc(t.target)}">${esc(clip(t.target))}</span><span class="fw">${what}</span></div>`;
-  }).join("") + older(rows.length - LOG_ROWS);
-}
-
-// Log's Changes section: fleet-state's transitions over the last day, newest first.
-function renderLogChanges() {
-  const el = $("log-changes"), head = pageHead("", "Changes");
-  if (!wst.data) { el.innerHTML = head + readPanel(wst.err, "Loading."); return; }
-  paint(el, head + stalePanel(wst.err) + `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed whole">${feed(Date.now())}</div>`);
-}
-$("log-changes").addEventListener("change", (e) => {
-  if (e.target.matches("[data-all]")) { wst.allChanges = e.target.checked; renderLogChanges(); }
-});
 
 // The open session's fleet-state line above its transcript, with a link to the page that holds the
 // whole card (the page draws `card` itself, so the facts are drawn once).
@@ -146,6 +116,3 @@ $("scroll").addEventListener("change", (e) => {
   if (e.target.matches("[data-ended]")) wst.ended = e.target.checked;
   sst.render();
 });
-// fleet-state writes every minute: Changes reads again on its event while it shows.
-const watchLogQ = queryTab("log", { shown: () => logShows("changes"), reads: () => ["/api/watch"], got: watchTake, draw: renderLogChanges, kinds: ["watch"] });
-LOG_PARTS.push({ sec: "changes", show: watchLogQ.show, onEvent: watchLogQ.onEvent });

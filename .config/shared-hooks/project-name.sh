@@ -1,6 +1,6 @@
 #!/bin/bash
 # Resolve a canonical project name from an absolute path.
-# Sourced by session-preflight.sh, stop hooks, etc. Single source of truth.
+# Sourced by stop hooks, etc. Single source of truth.
 #
 #   . project-name.sh
 #   resolve_project_name /home/kblack0610/.dotfiles   # -> dotfiles
@@ -33,7 +33,7 @@ project_map_file() {
   printf '%s' "${PROJECT_MAP_FILE:-$HOME/.config/shared-hooks/project-map.json}"
 }
 
-# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down.sh reaps and
+# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down reaps and
 # step 5 below reads a name from. One env key, so pointing it at a fixture points every reader.
 wt_root() { printf '%s\n' "${WT_ROOT:-$HOME/.worktrees}"; }
 
@@ -537,4 +537,4 @@ project_known() {
 
 # resolve_project_name <dir> -> the project <dir> belongs to (Registry::project_for_path).
 resolve_project_name() { _pn_core for-path "$1"; }
-# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: dispatch
+# Rust or bash: Rust: the project registry lookups and checks over the sheets and the board | carried by: outbox: the project registry checks in Rust | system: dispatch

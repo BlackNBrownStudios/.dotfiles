@@ -248,8 +248,13 @@ pub fn read_fleet(shepherd: Result<Value, String>) -> Capacity {
     read(
         shepherd,
         &read_state(&crate::boards::fleet_state()).0,
-        &agent_core::store::dispatch_dir().join("headroom.json"),
+        &headroom_path(),
     )
+}
+
+/// Where the last dispatch pass writes its `headroom.json`.
+pub fn headroom_path() -> std::path::PathBuf {
+    agent_core::store::dispatch_dir().join("headroom.json")
 }
 
 #[cfg(test)]

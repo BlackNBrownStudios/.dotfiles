@@ -159,6 +159,15 @@ test("a table is stamped from its own headers, and a row of another shape is lef
   assert.equal(detail.cells[0].dataset.role, undefined);
 });
 
+test("a card whose detail is open under it shows its own hidden fields too", () => {
+  const [open, shut] = [trOf(cells(3)), trOf(cells(3))], detail = trOf(cells(1));
+  detail.classList.contains = (k) => k === "wdet";
+  open.nextElementSibling = detail;
+  ctx.subject = tableOf(["lead", "glance", ""], [open, detail, shut]);
+  run("tblStamp(subject)");
+  assert.deepEqual([open.classList.tx, shut.classList.tx], [true, undefined]);
+});
+
 test("a cell holding a control is never hidden, whatever its column", () => {
   const row = trOf(cells(3)), t = tableOf(["lead", "", ""], [row]);
   row.cells[2].querySelector = () => ({});
@@ -632,13 +641,9 @@ const KINDS = new Set(["detail", "legend", "breakdown"]);
 const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
 const LISTS_PENDING = 0;
 const OFF_TABLE_ALLOW = {
-  "ci.js": { n: 1, kind: "breakdown", why: "Cost by class is a fixed breakdown of run classes hub-core words, not a list of records" },
-  "flow-intake.js": { n: 1, kind: "breakdown", why: "the hourly table is a fixed per-hour breakdown of counts, not a list of records" },
   "fleet.js": { n: 4, kind: "breakdown+detail", why: "a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner" },
-  "flow-dispatch.js": { n: 1, kind: "breakdown", why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
-  "infra.js": { n: 1, kind: "breakdown", why: "CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records" },
   "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
-  "setrow.js": { n: 1, kind: "detail", why: "setPanel: Flow's intake and dispatch keys and Switches' mode and lease are controls with a form in each, a fixed set with no view to change; Settings' Fleet and Bars are shared tables" },
+  "setrow.js": { n: 1, kind: "detail", why: "setTable: Flow's intake and dispatch keys are controls with a form in each, a fixed set with no view to change; Settings' Fleet and Holds are shared tables" },
   "watch.js": { n: 2, kind: "detail", why: "one session's PRs and blockers, detail of its card on Sessions" },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;

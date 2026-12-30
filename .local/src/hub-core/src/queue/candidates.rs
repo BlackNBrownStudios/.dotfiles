@@ -66,19 +66,6 @@ impl Candidate {
             .collect()
     }
 
-    /// The why, then what blocks it: the WHY cell of both views.
-    pub fn why_line(&self) -> String {
-        if self.blocked.is_empty() {
-            self.why.full().to_string()
-        } else {
-            format!(
-                "{}; blocked: {}",
-                self.why.full(),
-                Shown::joined(&self.blocked, "; ")
-            )
-        }
-    }
-
     /// How it would start: auto or man, the judge's verdict once it has one, and held.
     pub fn start_label(&self) -> String {
         let mut l = vec![if self.auto { "auto" } else { "man" }];

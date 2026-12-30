@@ -137,7 +137,7 @@ kpi_setup() {
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
   export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
-  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
+  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
   BOARD="$SANDBOX/board.tsv"; NLOG="$SANDBOX/notes.log"
@@ -392,7 +392,7 @@ chain_fixture() {
   item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
-  jq -cn '{totals: {board: {open: 1, sorted: {working: 1}}}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
+  jq -cn '{totals: {board: {open: 0, sorted: {started: 1}}}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
                    {project: "game", owner: "human", state: "open", id: "g-0", type: "epic", tags: []},
                    {project: "tools", owner: "human", state: "open", id: "t-0", type: "epic", tags: []},
                    {project: "tools", owner: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
@@ -430,7 +430,7 @@ pipeline_fixture() {
   DONE="$SANDBOX/done.jsonl" BJSON="$SANDBOX/board.json" RJSON="$SANDBOX/steps.json"
   { item d1 done high human "{\"finished\":\"$(at 1800)\"}"; item d0 done high human "{\"finished\":\"$(at 90000)\"}"; } > "$DONE"
   jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{inbox: {total: 3, outbox: 3, sheets: 0, projects: [], lines: [{source: "outbox", text: "one"}, {source: "outbox", text: "two"}, {source: "outbox", text: "three"}]},
-    totals: {board: {open: 3, sorted: {working: 1}}}, rows: [
+    totals: {board: {open: 2, sorted: {started: 1}}}, rows: [
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", since: $d},
     {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", since: $d},

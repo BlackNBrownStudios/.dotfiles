@@ -19,7 +19,9 @@ const settingsPage = (error) => ({
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({
-  holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
+  holds: { error, hours: [1, 4], held: [], on_flow: [] },
+  // settings_view::switches: an unread holds store is its section's one line.
+  page: [{ id: "settings-holds", head: { name: { role: "title", text: "Holds" }, tone: "bad" }, parts: [{ kind: "line", runs: [{ text: { role: "note", text: `Holds: ${error}` }, tone: "bad" }] }] }],
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
 });
 
@@ -27,6 +29,8 @@ const live = (error) => ({
 const sessTable = (word) => ({ rows: [], errors: [word], table });
 const cap = { parts: [], unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
+// Log's Changes (hub_core::changes::feed as /api/log/changes serves it): one line holding the word.
+const changes = (word) => ({ page: [{ id: "changes", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "plain" }] }] }] });
 // The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
 const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });
 const shep = (word) => ({
@@ -44,7 +48,7 @@ const CASES = [
   { tab: "sessions", arg: "runners", shows: "ov-runners", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
   { tab: "sessions", arg: "shepherd", shows: "ov-shepherd", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
   { tab: "sessions", arg: "lanes", shows: "ov-lanes", key: "/api/lanes", kept: (word) => ({ rows: [], errors: [word], work_days: 7, table }), reads: ["/api/lanes"] },
-  { tab: "log", arg: "changes", shows: "log-changes", key: "/api/watch", kept: watch, reads: ["/api/watch"] },
+  { tab: "log", arg: "changes", shows: "log-changes", key: "/api/log/changes", kept: changes, reads: ["/api/log/changes"] },
   // Reports draws its inner tabs once its head is kept (the load's read, the test below).
   { tab: "reports", arg: "rundowns", shows: "reports", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd", "/api/reports/today", "/api/reports/archive"],
     also: { "/api/reports": { today: "2026-11-12", moved: null, unread: 0 } } },

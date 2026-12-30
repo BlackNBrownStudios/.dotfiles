@@ -399,7 +399,7 @@ impl Table {
 
     /// Why `start --host` cannot open the item on that worker: its kit lacks the
     /// harness's launcher or the lane sandbox's srt.
-    fn start_why(&self, name: &str, item: &str, harness: &str) -> Option<String> {
+    pub(super) fn start_why(&self, name: &str, item: &str, harness: &str) -> Option<String> {
         if let Some(split) = self.split_why() {
             return Some(format!("{name}: {split}; {item} stays queued"));
         }
@@ -473,7 +473,7 @@ pub(super) fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
 /// placed by `why` already, so only a hand start asks, from a probe of that one worker now, as a pass reads
 /// it. About 29 hand starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
 /// This machine's own row is the table's as given.
-fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
+pub(super) fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
     if host != t.me {
         super::probe::one(t, host);
         t.maps
@@ -490,7 +490,7 @@ fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
 /// not run or failed, and a start would die in the worker's wt ("not a directory"), leaving the item queued
 /// for the next pass to try again (razer-laptop, unity-core-playground, 2026-11-24, ar-5245). A worker the
 /// probe could not reach lacks nothing.
-fn lacks_clone(t: &Table, name: &str, dir: &str) -> bool {
+pub(super) fn lacks_clone(t: &Table, name: &str, dir: &str) -> bool {
     t.get("missing", name)
         .is_some_and(|m| m.lines().any(|l| l == dir))
 }

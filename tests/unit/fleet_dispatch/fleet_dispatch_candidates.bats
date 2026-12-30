@@ -327,7 +327,7 @@ load 'main'
   # Committed work: no judge call and no verdict, yet it is queued.
   run grep -c 'judge called' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  [[ " $(item_tags ga-1) " == *" rbw:infra/x "* ]]
+  [[ " $(item_tags ga-1) " == *" rbw/infra/x "* ]]
   run grep -c 'ptask game --owner agent tag --remove rbw/infra/x ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")" "- [/] fix(game): wire the keys $T <!-- id:ga-1 -->"
@@ -351,7 +351,7 @@ load 'main'
   assert_output 'notes ingest record --stage promote --action promoted --from game --id ga-2 --item ga-2 --to queued --by fleet-dispatch -- fix(game): the door'
 }
 
-@test "row gates: a gate's value keeps its case: #rbw/infra/Key waits on Key, not key, and its item holds rbw:infra/Key" {
+@test "row gates: a gate's value keeps its case: #rbw/infra/Key waits on Key, not key, and its item holds rbw/infra/Key" {
   # notes lower-cases .tags; read from there, every #ask/<id> gate named no ask (2026-11-18).
   project game beta "$SANDBOX/repos/game"
   gate_rbw
@@ -362,7 +362,7 @@ load 'main'
   printf 'infra\tKey\n' > "$NOTES_FIXTURE/rbw.list"
   GATES_LOADED=''; load_gates
   DRY=0 JUDGE_RC='' fill_day
-  [[ " $(item_tags ga-1) " == *" rbw:infra/Key "* ]]
+  [[ " $(item_tags ga-1) " == *" rbw/infra/Key "* ]]
   run grep -c 'ptask game --owner agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
@@ -388,8 +388,8 @@ load 'main'
   GATES_LOADED=''; load_gates
   DRY=0 JUDGE_RC='' fill_day
   # The item keeps the gate, and agent-queue reads the same grant at its start.
-  [[ " $(item_tags ga-1) " == *" hold:critical "* ]]
-  [[ " $(item_tags ga-2) " == *" hold:critical "* ]]
+  [[ " $(item_tags ga-1) " == *" hold/critical "* ]]
+  [[ " $(item_tags ga-2) " == *" hold/critical "* ]]
   run ls "$AGENT_QUEUE_DIR"/*/*-ga-3.md
   assert_failure
 }
@@ -421,7 +421,7 @@ load 'main'
   row game agent ga-7 "- [ ] feat(game): the sounds $T #normal #after/ga-1 <!-- id:ga-7 -->"
   # The human's own row is not pulled: a cleared gate commits an agent row only.
   row game human gh-9 "- [ ] feat(game): the human's row $T #high #after/ga-1 <!-- id:gh-9 -->"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "pull-after ga-1: ga-3 is low priority, so a pass starts it in its turn"
@@ -468,7 +468,7 @@ load 'main'
   at=$(date -d "@$(( $(date -d "$fin" +%s) + 2 * 86400 ))" +%Y-%m-%d/%H%M)
   started_item ga-1 x:y "" "" human done/2026-12-01
   sed -i "/^---\$/i status: ok\nfinished: $fin" "$(qitem done/2026-12-01 ga-1)"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
@@ -539,7 +539,7 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   DISPATCH_OFF_PROJECTS=game run cmd_pull_after ga-1
   assert_success
   [ ! -e "$NOTES_FIXTURE/started" ]
@@ -603,7 +603,7 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
-  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after --queue-only ga-1
   assert_success
   assert_equal "$(agent-queue list --state queued,held --json | jq -r .slug | paste -sd,)" "ga-2"
@@ -617,7 +617,7 @@ load 'main'
   row game agent ga-2 "- [ ] feat(game): then its doors $T #high #after/ga-1 <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] feat(game): the paint $T #low #after/ga-1 <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] feat(game): then its roof $T #high #after/ga-1 <!-- id:ga-4 -->"
-  cmd_start() { cat >/dev/null; echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  start_session() { cat >/dev/null; echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
   assert_equal "$(paste -sd, "$NOTES_FIXTURE/started")" "start --item ga-2,start --item ga-4"
@@ -672,7 +672,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "ga-1") | .blocked | join("; ")' <<<"$output")" 'waits on ask a1 (pending)'
   gate_ask a1 answered judge
   DRY=0 JUDGE_RC='' fill_day
-  [[ " $(item_tags ga-1) " == *" ask:a1 "* ]]
+  [[ " $(item_tags ga-1) " == *" ask/a1 "* ]]
 }
 
 @test "row gates: a gate read that fails starts no board row, and says so" {
