@@ -1,8 +1,7 @@
 //! fleet-bench models (native/models_run.rs models_json): the queue items finished in the window, the
 //! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
-//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
-//! the scorecard cuts from those rows (models_section,
-//! trainee_section). Each prints what the jq it replaced printed, byte for byte.
+//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane, and the
+//! tables cut from those rows. Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
