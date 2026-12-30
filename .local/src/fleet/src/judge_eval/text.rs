@@ -2,6 +2,7 @@
 
 use super::score::tern;
 use crate::json::{head, num, sort_by, Value};
+use agent_core::fmt::usd_places;
 
 /// `-` for null, else the value as jq's `tostring` writes it.
 fn n(v: &Value) -> String {
@@ -18,16 +19,6 @@ fn ms(v: &Value) -> String {
     v.as_f64().map_or("-".into(), |x| {
         format!("{}s", num((x / 100.0).round() / 10.0))
     })
-}
-
-/// Dollars to `d` decimals.
-fn money(v: &Value, d: u32) -> String {
-    let Some(x) = v.as_f64() else {
-        return "-".into();
-    };
-    let (m, w) = (10f64.powi(d as i32), d as usize);
-    let c = (x * m).round();
-    format!("${}.{:0>w$}", num((c / m).floor()), num(c % m))
 }
 
 /// Cut or padded on the right to `w` codepoints.
@@ -65,7 +56,7 @@ fn row(name: &str, s: &Value) -> String {
     let (kappa, p95, cost) = (
         n(s.at("kappa")),
         ms(s.at("p95_ms")),
-        money(s.at("cost_per_verdict"), 3),
+        usd_places(s.at("cost_per_verdict").as_f64(), 3),
     );
     cells(
         name,
@@ -186,7 +177,7 @@ fn lane(a: &Value, out: &mut Vec<String>) {
     let (p50, p95, cost) = (
         ms(c.at("p50_ms")),
         ms(c.at("p95_ms")),
-        money(c.at("cost_usd"), 2),
+        usd_places(c.at("cost_usd").as_f64(), 2),
     );
     let (calls, failed) = (c.at("n").text(), c.at("errors").text());
     out.push(format!(
@@ -232,11 +223,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn money_and_seconds_read_as_the_table_writes_them() {
-        assert_eq!(money(&Value::Num(0.1234), 3), "$0.123");
-        assert_eq!(money(&Value::Num(1.5), 2), "$1.50");
-        assert_eq!(money(&Value::Num(0.0), 2), "$0.00");
-        assert_eq!(money(&Value::Null, 2), "-");
+    fn seconds_read_as_the_table_writes_them() {
         assert_eq!(ms(&Value::Num(1250.0)), "1.3s");
         assert_eq!(ms(&Value::Num(20000.0)), "20s");
     }

@@ -18,6 +18,12 @@ pub fn usd_opt(c: Option<f64>) -> String {
     c.map_or("-".into(), usd)
 }
 
+/// Dollars to a fixed `places` at any size (`$0.123`, `$1234.50`), `-` for none: a table column
+/// whose width must not change with the amount. `+ 0.0` reads an empty sum's `-0` as `$0.00`.
+pub fn usd_places(c: Option<f64>, places: usize) -> String {
+    c.map_or("-".into(), |c| format!("${:.places$}", c + 0.0))
+}
+
 /// Dollars at a size that does not claim more than an estimate knows: cents only under $10,
 /// thousands separated.
 pub fn usd_est(v: f64) -> String {
@@ -160,6 +166,10 @@ mod tests {
         assert_eq!(usd_opt(None), "-");
         assert_eq!(usd_est(9.5), "$9.50");
         assert_eq!(usd_est(12_345.0), "$12,345");
+        assert_eq!(usd_places(Some(0.1234), 3), "$0.123");
+        assert_eq!(usd_places(Some(1234.5), 2), "$1234.50");
+        assert_eq!(usd_places(Some(-0.0), 2), "$0.00");
+        assert_eq!(usd_places(None, 2), "-");
     }
 
     #[test]
