@@ -4,7 +4,7 @@
 //! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`).
 
 use crate::machine_page::GIB;
-use agent_core::fmt::{dur_secs, pct};
+use agent_core::fmt::{counted, dur_secs, pct};
 
 use super::Infra;
 use crate::ci::Queued;
@@ -448,14 +448,13 @@ fn pools_table(rows: &[Pool], v: &View) -> Table {
 /// How many workflows wait and, while no filter hides one, the jobs in them: a row is a group of
 /// jobs (one workflow of a repo and kind), its `n` the jobs in it.
 fn waiting_count(rows: &[&Queued], t: &Summary) -> String {
-    let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     if t.shown != t.total {
         return format!("{} of {} workflows", t.shown, t.total);
     }
-    let groups = plural(t.total, "workflow");
+    let groups = counted(t.total, "workflow");
     match rows.iter().map(|q| q.n as usize).sum::<usize>() {
         0 => groups,
-        jobs => format!("{groups}, {}", plural(jobs, "job")),
+        jobs => format!("{groups}, {}", counted(jobs, "job")),
     }
 }
 
