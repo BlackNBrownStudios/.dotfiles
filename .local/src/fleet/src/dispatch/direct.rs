@@ -140,22 +140,46 @@ fn staged_refusal() -> Option<String> {
         return Some(why);
     }
     // After the guard, so the scan reads its token list as the base has it.
-    let top = git_out(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
-    let hook = deployed_pre_commit(hooks.as_deref(), Path::new(top.trim_end()))?;
-    if !hook.is_file() {
-        return None;
-    }
+    let hp = hooks
+        .as_deref()
+        .map(str::trim_end)
+        .filter(|h| !h.is_empty())?;
+    let read = |w: &[&str]| git_out(w).unwrap_or_default().trim_end().to_string();
+    let common = read(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let top = read(&["rev-parse", "--show-toplevel"]);
+    let hook = match deployed_pre_commit(hp, Path::new(&common), Path::new(&top)) {
+        Ok(h) if h.is_file() => h,
+        Ok(h) => {
+            return Some(format!(
+                "its hooks path names no pre-commit ({})",
+                h.display()
+            ))
+        }
+        Err(why) => return Some(why),
+    };
     let shown = hook.display().to_string();
     (sys::shown(&[&shown]) != 0)
-        .then(|| format!("the repo's pre-commit ({shown}) refused its diff"))
+        .then(|| format!("the repo's pre-commit ({shown}) refused its diff or could not run"))
 }
 
-/// The repo's own pre-commit when its core.hooksPath is outside the run's tree, the deployed checkout's (dotfiles'
-/// leak scan): None for a path in the tree, or none set, whose hooks run the run's own code.
-fn deployed_pre_commit(hooks: Option<&str>, top: &Path) -> Option<PathBuf> {
-    let hp = Path::new(hooks?.trim_end());
-    (hp.is_absolute() && !top.as_os_str().is_empty() && !hp.starts_with(top))
-        .then(|| hp.join("pre-commit"))
+/// The repo's pre-commit as the deployed main checkout has it (the parent of the common git dir, which the run never
+/// writes): a relative core.hooksPath resolves there, never in the run's tree (dotfiles' leak scan on the workers).
+/// A path that still lands in the run's tree, or a checkout that could not be read, is refused.
+fn deployed_pre_commit(hooks: &str, common: &Path, top: &Path) -> Result<PathBuf, String> {
+    let main = common
+        .parent()
+        .filter(|m| !m.as_os_str().is_empty() && !top.as_os_str().is_empty())
+        .ok_or_else(|| {
+            format!("its main checkout could not be read, so its pre-commit ({hooks}) cannot run")
+        })?;
+    let dir = main.join(hooks);
+    if dir.starts_with(top) {
+        return Err(format!(
+            "its hooks path ({}) is in the run's own tree",
+            dir.display()
+        ));
+    }
+    Ok(dir.join("pre-commit"))
 }
 
 /// The paths of the staged diff that GUARDED (or the repo's hooks path) names, the first few.
@@ -423,20 +447,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_hooks_path_outside_the_runs_tree_is_run() {
-        let top = Path::new("/w/wt");
+    fn the_pre_commit_is_the_deployed_checkouts_never_the_runs() {
+        let (common, top) = (Path::new("/home/u/.dotfiles/.git"), Path::new("/w/wt"));
+        let hook = |h| deployed_pre_commit(h, common, top);
         assert_eq!(
-            deployed_pre_commit(Some("/home/u/.dotfiles/.githooks\n"), top),
-            Some(PathBuf::from("/home/u/.dotfiles/.githooks/pre-commit"))
+            hook("/home/u/.dotfiles/.githooks"),
+            Ok(PathBuf::from("/home/u/.dotfiles/.githooks/pre-commit"))
         );
-        // NEGATIVE CONTROL: the run's own hooks (in its tree, or relative to it), none set, or no tree read
-        assert_eq!(deployed_pre_commit(Some("/w/wt/.githooks"), top), None);
-        assert_eq!(deployed_pre_commit(Some(".githooks"), top), None);
-        assert_eq!(deployed_pre_commit(None, top), None);
+        // A relative path (the workers' clones) resolves against the main checkout, never the run's tree.
         assert_eq!(
-            deployed_pre_commit(Some("/h/.githooks"), Path::new("")),
-            None
+            hook(".githooks"),
+            Ok(PathBuf::from("/home/u/.dotfiles/.githooks/pre-commit"))
         );
+        // NEGATIVE CONTROL: a path in the run's tree, or no checkout read, is refused
+        assert!(hook("/w/wt/.githooks")
+            .unwrap_err()
+            .contains("in the run's own tree"));
+        assert!(deployed_pre_commit(".githooks", Path::new(""), top)
+            .unwrap_err()
+            .contains("could not be read"));
+        assert!(deployed_pre_commit(".githooks", common, Path::new("")).is_err());
     }
 
     #[test]

@@ -695,15 +695,17 @@ trainee_killed() {
   assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
-  # The deployed pre-commit (a hooks path outside the run's tree) scans the staged diff; a planted token is refused.
-  mkdir -p "$SANDBOX/hooks"
-  printf '#!/usr/bin/env bash\n! git diff --cached -U0 | grep -q "^+.*PLANTEDTOKEN"\n' > "$SANDBOX/hooks/pre-commit"
-  printf '#!/usr/bin/env bash\nbash tests/lint.sh\n' > "$SANDBOX/hooks/pre-push"
-  chmod +x "$SANDBOX/hooks/pre-commit" "$SANDBOX/hooks/pre-push"
-  git -C "$m" config core.hooksPath "$SANDBOX/hooks"
+  # The deployed pre-commit scans the staged diff: a relative hooks path (the workers' clones) is the main checkout's,
+  # never the run's tree, and a planted token is refused.
+  mkdir -p "$m/hooks"
+  printf '#!/usr/bin/env bash\n! git diff --cached -U0 | grep -q "^+.*PLANTEDTOKEN"\n' > "$m/hooks/pre-commit"
+  printf '#!/usr/bin/env bash\nbash tests/lint.sh\n' > "$m/hooks/pre-push"
+  chmod +x "$m/hooks/pre-commit" "$m/hooks/pre-push"
+  git -C "$m" config core.hooksPath hooks
   printf 'PLANTEDTOKEN\n' > "$w/menu.txt"
   land d-leak
-  assert_success; assert_output --partial "d-leak is back in the queue, on claude: the repo's pre-commit ($SANDBOX/hooks/pre-commit) refused its diff"
+  assert_success; assert_output --partial "d-leak is back in the queue, on claude: the repo's pre-commit ("
+  assert_output --partial "/main/hooks/pre-commit) refused its diff"
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
   # A diff: committed on the worktree's branch, pushed, a PR with the item's lines, landed by agent-land.
