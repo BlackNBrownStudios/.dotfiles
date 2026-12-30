@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
-use agent_core::files::{flock_within, replace, touch, with_suffix, Mode};
+use agent_core::files::{flock_within, replace_private, touch, with_suffix, Mode};
 
 use crate::json::{self, Value};
 use crate::{env_set, var_or};
@@ -99,7 +99,7 @@ impl Figure {
     /// old answer stays. A failure stamps the back-off, a success clears it.
     fn fetch(&self) -> bool {
         let kept = read(self.kind).and_then(|v| keep(self.kind, &v));
-        let ok = kept.is_some_and(|k| replace(&self.cache, k).is_ok());
+        let ok = kept.is_some_and(|k| replace_private(&self.cache, k.as_bytes()).is_ok());
         if ok {
             let _ = fs::remove_file(&self.fail);
         } else {
