@@ -635,12 +635,19 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
             unit: Unit::None,
         }),
     ];
-    if c.latency.is_empty() {
-        out.push(Part::line("No response times in 24 hours.", Tone::Dim));
-        return out;
-    }
+    out.push(if c.latency.is_empty() {
+        Part::line("No response times in 24 hours.", Tone::Dim)
+    } else {
+        latency(&c.check_name, &c.latency, at)
+    });
+    out
+}
+
+/// A check's hourly average response time over `LATENCY_HOURS`, the last bar the hour before `at`,
+/// an hour with no result a gap.
+fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
     let mut hours = HashMap::new();
-    for &(t, ms) in &c.latency {
+    for &(t, ms) in points {
         hours.insert(t.div_euclid(3600) * 3600, ms);
     }
     let last = at.div_euclid(3600) * 3600 - 3600;
@@ -660,8 +667,8 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
             tone: Tone::Plain,
         }
     });
-    out.push(Part::Chart(Chart {
-        id: format!("rel-latency-{}", c.check_name),
+    Part::Chart(Chart {
+        id: format!("rel-latency-{name}"),
         go: "",
         seek: None,
         name: Shown::note_kept("Response time, hourly average, 24 hours"),
@@ -671,8 +678,7 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
         bars: bars.collect(),
         legend: vec![],
         unit: Unit::Ms,
-    }));
-    out
+    })
 }
 
 /// A day's bar, every one the same height: no result grey, no failure green, under 1% failed

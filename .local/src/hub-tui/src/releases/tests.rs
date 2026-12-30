@@ -268,7 +268,7 @@ fn pane(a: &App, others: bool, cl: Option<&Result<Changelog, String>>, w: usize)
 }
 
 #[test]
-fn the_pane_draws_the_apps_status_as_hub_core_describes_it() {
+fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     use hub_core::app_status::{AppStatus, Check, Day, Incident};
     let day = |ok, fail| Day {
         at: AT,
