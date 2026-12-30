@@ -22,7 +22,7 @@ use super::kickpace::{active_items, machine_why, room_sessions};
 use super::landed::{queued_merged, settle_after, settle_landed};
 use super::op::{flags, text_out, Ops};
 use super::orphans::{unstart_orphans, Limits as Orphans};
-use super::pass::pass_mark;
+use super::pass::mark;
 use super::reapepics::reconcile_epics;
 use super::reapplans::reconcile_plans;
 use super::reconcile::{
@@ -201,10 +201,6 @@ fn said(r: Result<i32, String>) {
 /// A witness's yes: exit 0. A failed check is no witness.
 fn yes(r: Result<i32, String>) -> bool {
     matches!(r, Ok(0))
-}
-
-fn mark(pass: &mut Pass, step: &str) {
-    said(pass_mark(pass, step));
 }
 
 /// cmd_reap: reap_once under $DIR/.reap, so one reap runs at a time: a pass reaps under its own lock, but the shepherd

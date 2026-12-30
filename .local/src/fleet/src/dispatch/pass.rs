@@ -362,7 +362,7 @@ fn said(r: Result<i32, String>) -> i32 {
     })
 }
 
-fn mark(pass: &mut Pass, step: &str) {
+pub(super) fn mark(pass: &mut Pass, step: &str) {
     said(pass_mark(pass, step));
 }
 
@@ -401,6 +401,41 @@ pub fn cmd_run(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
 
 /// cmd_run past its lock and its pause check: the reap, the gates, the triage and the starts.
 fn pass_body(pass: &mut Pass) -> Result<i32, String> {
+    pass_prelude(pass)?;
+    if said(super::kickwake::beside_shut(pass)) != 0 {
+        return settle_kept(pass, "NOOP", "a kick is still starting beside this pass");
+    }
+    // Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547).
+    pass.gates_loaded = false;
+    super::switch::load_gates(pass)?;
+    mark(pass, "beside");
+    if !live_read(pass)? {
+        return Ok(0);
+    }
+    said(super::kickcycle::unpark_pr_waits(pass));
+    let (room, live) = pass_room(pass)?;
+    let label = format!("room{}", room_said(pass)?);
+    mark(pass, &label);
+    if !pass.dry {
+        said(hosts_probe_write(pass));
+        mark(pass, "hosts");
+        let _ = candidates_write(pass);
+        mark(pass, "candidates");
+    }
+    // The one promote, before the queue pass reads the queue.
+    said(super::kickwake::early_promote(pass));
+    mark(pass, "promote");
+    // No trainee floor: no rung of the trainee ladder starts past a full fleet (P238b).
+    let room = room.max(0);
+    mark(pass, "floors");
+    if room <= 0 {
+        return pass_full(pass, live);
+    }
+    pass_starts(pass, room)
+}
+
+/// pass_body's steps before a kick beside it may start: the reap, the gates, the pulls, the jobs and the triage.
+fn pass_prelude(pass: &mut Pass) -> Result<(), String> {
     if !pass.dry {
         reap(pass);
         // The scan reads the runs the reap just closed.
@@ -429,13 +464,11 @@ fn pass_body(pass: &mut Pass) -> Result<i32, String> {
         triage_pass(pass);
         mark(pass, "triage");
     }
-    if said(super::kickwake::beside_shut(pass)) != 0 {
-        return settle_kept(pass, "NOOP", "a kick is still starting beside this pass");
-    }
-    // Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547).
-    pass.gates_loaded = false;
-    super::switch::load_gates(pass)?;
-    mark(pass, "beside");
+    Ok(())
+}
+
+/// The live count the room reads, said; false, the pass settled BLOCKED, when the fleet state does not read.
+fn live_read(pass: &mut Pass) -> Result<bool, String> {
     said(super::kickpace::live_total(pass));
     mark(pass, "live");
     if pass.pace.total_live.is_empty() {
@@ -446,33 +479,14 @@ fn pass_body(pass: &mut Pass) -> Result<i32, String> {
         );
         settle(pass, "BLOCKED", &why)?;
         head_skip(pass, "state", "")?;
-        return Ok(0);
+        return Ok(false);
     }
     let live_said = format!(
         "live: {} sessions, not counting {} waiting on the human",
         pass.pace.total_live, pass.pace.needs_live
     );
     say(super::sys::TOOL, &live_said);
-    said(super::kickcycle::unpark_pr_waits(pass));
-    let (room, live) = pass_room(pass)?;
-    let label = format!("room{}", room_said(pass)?);
-    mark(pass, &label);
-    if !pass.dry {
-        said(hosts_probe_write(pass));
-        mark(pass, "hosts");
-        let _ = candidates_write(pass);
-        mark(pass, "candidates");
-    }
-    // The one promote, before the queue pass reads the queue.
-    said(super::kickwake::early_promote(pass));
-    mark(pass, "promote");
-    // No trainee floor: no rung of the trainee ladder starts past a full fleet (P238b).
-    let room = room.max(0);
-    mark(pass, "floors");
-    if room <= 0 {
-        return pass_full(pass, live);
-    }
-    pass_starts(pass, room)
+    Ok(true)
 }
 
 /// The reap a real pass runs first, as `fleet-dispatch reap` would (settle.sh cmd_reap), in this process.
@@ -545,24 +559,8 @@ fn pass_starts(pass: &mut Pass, room: i64) -> Result<i32, String> {
     let Some(items) = queued(pass)? else {
         return Ok(1);
     };
-    if !items.is_empty() {
-        pass.kick.wake_loop = true;
-        pass.round.held_falls_through = true;
-        let rc = super::kickcycle::run_queue(pass, &items, room);
-        pass.kick.wake_loop = false;
-        pass.round.held_falls_through = false;
-        let rc = rc?;
-        let label = format!(
-            "queue ({} started{})",
-            pass.run.started,
-            room_reads_said(pass)?
-        );
-        mark(pass, &label);
-        pass.run.room_reads.clear();
-        let held = !pass.run.queue_held.is_empty() || !pass.run.checkout_held.is_empty();
-        if !held && (rc != 0 || pass.run.run_gated) {
-            return Ok(rc);
-        }
+    if let Some(rc) = queue_round(pass, &items, room)? {
+        return Ok(rc);
     }
     // Every gate: presence is none of them, here or away.
     let why = super::kickpace::gate(pass).unwrap_or_default();
@@ -594,10 +592,40 @@ fn pass_starts(pass: &mut Pass, room: i64) -> Result<i32, String> {
     }
     // Rows the early promote queued were in the queue pass above; a pass whose early promote queued none, or a held
     // queue pass, goes on to settle or start what is left.
-    let held = !pass.run.queue_held.is_empty() || !pass.run.checkout_held.is_empty();
-    if pass.kick.early_filled != "0" && !held {
+    if pass.kick.early_filled != "0" && !queue_held(pass) {
         return Ok(0);
     }
+    fill_starts(pass, room)
+}
+
+/// The queue pass over what is runnable; Some of the pass's rc when it ends the pass (a fault or a gate, and no
+/// hold that falls through to the fill).
+fn queue_round(pass: &mut Pass, items: &str, room: i64) -> Result<Option<i32>, String> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    pass.kick.wake_loop = true;
+    pass.round.held_falls_through = true;
+    let rc = super::kickcycle::run_queue(pass, items, room);
+    pass.kick.wake_loop = false;
+    pass.round.held_falls_through = false;
+    let rc = rc?;
+    let label = format!(
+        "queue ({} started{})",
+        pass.run.started,
+        room_reads_said(pass)?
+    );
+    mark(pass, &label);
+    pass.run.room_reads.clear();
+    Ok((!queue_held(pass) && (rc != 0 || pass.run.run_gated)).then_some(rc))
+}
+
+fn queue_held(pass: &Pass) -> bool {
+    !pass.run.queue_held.is_empty() || !pass.run.checkout_held.is_empty()
+}
+
+/// pass_starts' last step: what the fill promoted starts now, through the same start as any item.
+fn fill_starts(pass: &mut Pass, room: i64) -> Result<i32, String> {
     let Some(items) = queued(pass)? else {
         return Ok(1);
     };
@@ -609,7 +637,7 @@ fn pass_starts(pass: &mut Pass, room: i64) -> Result<i32, String> {
         );
         return settle_board(pass, "NOOP", &why, false);
     }
-    // Past the gates already: what fill promoted starts now, through the same start as any item.
+    // Past the gates already.
     pass.kick.wake_loop = true;
     let order = super::kickcycle::pass_order(pass, &crate::json::values(&items));
     let rc = super::kickcycle::start_items(pass, &order, &room.to_string());
