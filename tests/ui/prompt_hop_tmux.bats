@@ -30,8 +30,9 @@ setup() {
   t start-server \; set-option -g exit-empty off
   t source-file "$SANDBOX/hop.conf"
   t set-option -g mode-keys vi
-  # Relative paths: tmux cuts a command's name at a space, and the sandbox path has one.
-  t new-session -d -x 80 -y 12 -s one -c "$SANDBOX" 'exec bin/claude talk -'
+  # Started by its bare name, as the CLI is: tmux cuts a command's name at a space, which the sandbox
+  # path has, and keeps the directory of a relative one.
+  t new-session -d -x 80 -y 12 -s one -c "$SANDBOX" 'export PATH="$PWD/bin:$PATH"; exec claude talk -'
   wait_until 'shows "input box"'
   assert_equal "$(t display-message -p -t '=one:' '#{pane_current_command}')" claude
 }
