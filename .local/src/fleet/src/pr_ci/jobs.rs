@@ -145,9 +145,8 @@ fn pull_of(msgs: &[String], set: &Settings) -> Option<Pull> {
     let one = |f: &dyn Fn(&str) -> bool| {
         !msgs.is_empty() && msgs.iter().all(|m| !m.contains('\n') && f(m))
     };
-    Some(if one(&|m| is(&pull, m)) {
-        Pull::Cut
-    } else if msgs.iter().any(|m| is(&exec, m)) && one(&|m| is(&exec, m) || is(&hook, m)) {
+    let exec_cut = msgs.iter().any(|m| is(&exec, m)) && one(&|m| is(&exec, m) || is(&hook, m));
+    Some(if one(&|m| is(&pull, m)) || exec_cut {
         Pull::Cut
     } else if hook.is_some() && one(&|m| is(&pull, m) || is(&hook, m)) {
         Pull::Hook
