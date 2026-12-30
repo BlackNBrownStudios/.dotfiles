@@ -7,7 +7,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::fit::{self, cell, clip_line, Cell};
-use crate::fmt::{bar, older, Palette};
+use crate::fmt::{bar, Palette};
 use crate::machinetab::BLOCKS;
 
 /// The width of a field's label column, as the longest label.
@@ -27,7 +27,7 @@ const LANE_LABEL: (usize, usize) = (16, 40);
 const METER_CELLS: usize = 10;
 
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
-/// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
+/// typed into the tab's own table (pre ""), the rows a table draws before its `+N more` line
 /// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
 /// among all its rows when its table has none that clicks), and the table that holds the
 /// table keys on a page of several. The cursor's table draws every row, since the cursor reaches
@@ -168,6 +168,18 @@ impl Draw<'_> {
         }
         self.parts(&s.parts, out);
         out.push(Line::raw(""));
+    }
+
+    /// Sections drawn as one block, with no blank line after the last.
+    pub fn block(&self, sections: &[Section]) -> Vec<Line<'static>> {
+        let mut out = vec![];
+        for s in sections {
+            self.section(s, &mut out);
+        }
+        if out.last().is_some_and(|l| l.width() == 0) {
+            out.pop();
+        }
+        out
     }
 
     /// A whole page, each section's id at the line it starts on (the `n`/`N` anchors).
@@ -353,7 +365,13 @@ impl Draw<'_> {
             self.at.set(Some(out.len() + 1 + i));
         }
         out.extend(grid);
-        out.extend(older(t.rows.len(), shown, self.p));
+        // A described table keeps its own sort, so the rows past the fold are more, not older.
+        if t.rows.len() > shown {
+            out.push(self.line(vec![Span::styled(
+                format!("  +{} more", t.rows.len() - shown),
+                self.p.dim(),
+            )]));
+        }
         if let Some(m) = &t.more {
             out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
         }

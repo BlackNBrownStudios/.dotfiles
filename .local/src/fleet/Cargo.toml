@@ -188,6 +188,21 @@ path = "src/bin/notes-version-summary.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-presence"
+path = "src/bin/fleet-presence.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "session-snapshot"
+path = "src/bin/session-snapshot.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "wind-down"
+path = "src/bin/wind-down.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-sms"
 path = "src/bin/agent-sms.rs"
 required-features = ["front"]

@@ -1,5 +1,5 @@
 //! The takeover step (ar-3741). A STALLED row (`takeover_row`) whose nudge is `--takeover-min`
-//! old and which has been quiet that long has its window closed through wind-down.sh close, the one
+//! old and which has been quiet that long has its window closed through wind-down close, the one
 //! closer close_sample's WINDOW path uses, once its work is safe: a clean tree, commits on a
 //! remote, a branch off the trunk and a queue item of its own. fleet-dispatch reap then gives the
 //! step to a fresh agent (own_parked_pr, takeover_branch); the shepherd starts nothing. Only a pane
@@ -8,7 +8,7 @@
 //! STALLED row no longer escalates, that page is the only one it gets until the session works again
 //! (unpage). The tries are counted on the branch in `.takeover`, since a taker is a new session. A
 //! fleet worker's row is read and closed on its machine over the one ssh path (pane_run), by its
-//! own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
+//! own stowed wind-down as close_sample does; a worker that does not answer (ssh's 255) is
 //! neither closed nor paged, and the next check tries again.
 //! A headless run (`gateway_run`: an opencode eval, stdin /dev/null) is never nudged, since nothing
 //! reaches it, so it needs no nudge mark: quiet `--takeover-min` is enough, and it is closed with

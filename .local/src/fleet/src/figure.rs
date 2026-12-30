@@ -28,7 +28,6 @@
 //! 60), HUB_FIGURE_MAX_AGE (default 900, the stale limit of waybar's needs chip).
 
 use std::fs::{self, File};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
@@ -119,8 +118,7 @@ impl Figure {
 /// `${XDG_RUNTIME_DIR:-/tmp}/hub-figure.<uid>.json`.
 fn default_cache() -> PathBuf {
     let dir = var_or("XDG_RUNTIME_DIR", "/tmp");
-    // The process's own uid, as `id -u` prints it: /proc/self is owned by it.
-    let uid = fs::metadata("/proc/self").map_or_else(|_| "0".into(), |m| m.uid().to_string());
+    let uid = agent_core::procmap::euid();
     Path::new(&dir).join(format!("hub-figure.{uid}.json"))
 }
 
