@@ -79,6 +79,12 @@ fn def(line: &str) -> Option<String> {
     (name.len() > 2).then_some(name)
 }
 
+/// Whether NAME, a command or a file name, is one a doc writes only to mean it: a bare word (`run`, `status`,
+/// `config`) also reads as a shell word or prose in a span, while a name with a `-`, `_` or `.` does not.
+fn distinct(name: &str) -> bool {
+    name.contains(['-', '_', '.'])
+}
+
 /// A character of a name: a command, a function or a path.
 fn part(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_.-/".contains(c)
@@ -94,8 +100,11 @@ pub(super) fn named(
     gone: &Gone,
     changed: &[String],
 ) -> Gate<Vec<String>> {
+    // A bare command name counts only when it is a word no doc uses otherwise (`agentctl-inbox-triage`, not `status`);
+    // a plain one is read by its `.local/bin` path, which `gone` lists.
     let mut names: BTreeSet<String> = lost(public, private, changed)
         .into_iter()
+        .filter(|n| distinct(n))
         .map(str::to_string)
         .collect();
     names.extend(lost_files(public, private, &gone.paths)?);
@@ -139,8 +148,8 @@ pub(super) fn public(pr: &str, new: &[String]) -> Gate {
     die(format!("overlay: #{pr} deletes what a public doc still names: {}; drop or update each mention in this PR, then re-run", own.join("; ")))
 }
 
-/// Of PATHS, each that neither tree has, and its file name, when it has an extension and no file left in either tree
-/// has that name.
+/// Of PATHS, each that neither tree has, and its file name, when that is [`distinct`] and no file left in either tree
+/// has it.
 // gate: none
 fn lost_files(public: &Path, private: &Path, paths: &[String]) -> Gate<Vec<String>> {
     let lost: Vec<&String> = paths
@@ -170,8 +179,7 @@ fn lost_files(public: &Path, private: &Path, paths: &[String]) -> Gate<Vec<Strin
     for p in lost {
         out.push(p.clone());
         let file = p.rsplit('/').next().unwrap_or(p);
-        // A bare word (`run`, `config`) reads as prose in a span; a name with an extension is a file.
-        if file.contains('.') && !left.contains(file) {
+        if distinct(file) && !left.contains(file) {
             out.push(file.to_string());
         }
     }
@@ -278,6 +286,15 @@ mod tests {
         assert_eq!(def("canary_top_up()"), None);
         assert_eq!(def("// fn in a comment"), None);
         assert_eq!(def("fn go() {"), None);
+    }
+
+    #[test]
+    fn a_bare_word_is_no_name_a_doc_can_be_held_to() {
+        // Review of ar-12484: deleting .local/bin/status must not read `git status` in a doc as its mention.
+        assert!(!distinct("status"));
+        assert!(!distinct("config"));
+        assert!(distinct("agentctl-inbox-triage"));
+        assert!(distinct("canary_return.py"));
     }
 
     #[test]
