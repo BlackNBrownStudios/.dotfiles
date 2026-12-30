@@ -247,25 +247,42 @@ impl Pass<'_> {
             self.refresh(&p, &hid, &have, &text, detail, sym);
             return;
         }
+        self.file(&p, &c, &text, pri, &detail, &sym, &keys);
+    }
+
+    /// Files key `p` (cause `c`) that holds no open row: left alone when a person started it on the
+    /// human sheet, else its closed row reopened (never for an alarm below #high, as a reopen skips the
+    /// intake gate, ar-10988), else a new row.
+    #[allow(clippy::too_many_arguments)]
+    fn file(
+        &mut self,
+        p: &str,
+        c: &str,
+        text: &str,
+        pri: &str,
+        detail: &[String],
+        sym: &[String],
+        keys: &[&str],
+    ) {
         // A key a person has started on the human sheet is theirs: an agent row filed here would make
         // triage_twins drop the row they are working (ar-6265).
-        if upsert::started_on(&self.human, &c) {
+        if upsert::started_on(&self.human, c) {
             self.say(format!("{p}: started on the human sheet, left there"));
             return;
         }
-        if !(pri != "#high" && upsert::alarm(&p)) {
+        if !(pri != "#high" && upsert::alarm(p)) {
             let id = self
                 .closed
                 .iter()
                 .find(|r| r.cause == c && r.origin == WRITER)
                 .map(|r| r.id.clone());
             if let Some(id) = id {
-                if self.reopen(&p, &id, &text, &detail, &sym) {
+                if self.reopen(p, &id, text, detail, sym) {
                     return;
                 }
             }
         }
-        self.add(&p, &c, &format!("{text} {pri}"), pri, &detail, &sym, &keys);
+        self.add(p, c, &format!("{text} {pri}"), pri, detail, sym, keys);
     }
 
     /// Drops each twin after the first (`hid`, the row kept) as its dup; one being done is left for
