@@ -155,13 +155,14 @@ impl Sed {
 
     /// watch_red_key: a red line as a quarantine compares it and triage keys its cause on
     /// (routes watch_red_sig), a leading timestamp dropped, each hex id (a sha) H and each number
-    /// N. Lighter than log_norm on purpose: a unit, path or quoted name stays, so
+    /// N, a decimal included, so a KPI that moves from `2.6` to `3` is the same red (ar-12216).
+    /// Lighter than log_norm on purpose: a unit, path or quoted name stays, so
     /// `b.service failed` is not covered by a quarantine taken on `a.service failed`.
     pub fn red_key() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
             (r"\b[0-9a-f]{7,}\b", "H", true),
-            ("[0-9]+", "N", true),
+            (r"[0-9]+(\.[0-9]+)?", "N", true),
             ("[[:space:]]+", " ", true),
             (" $", "", false),
         ])
@@ -400,6 +401,11 @@ mod tests {
             k.run("RED soak on a1b2c3d run 48724962381 at 2026-12-10"),
             "RED soak on H run H at N-N-N"
         );
+        assert_eq!(
+            k.run("human_answered_per_day 2.6 (max 2)"),
+            k.run("human_answered_per_day 3 (max 2)"),
+            "a decimal and a whole number are one N (ar-12216)"
+        );
     }
 
     #[test]
@@ -448,6 +454,22 @@ mod tests {
         assert!(
             quarantined(&q, &st, "w", 100),
             "a new number is the same red"
+        );
+        write(
+            &s.0.join("q/w.quarantine.covers"),
+            "TRIP exit 1 (want 0)\nkpi 2.6 (max 2)\n",
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 1 (want 0)\nkpi 3 (max 2)\n",
+        );
+        assert!(
+            uncovered(&q, &st, "w").is_empty(),
+            "2.6 then 3 is the same red"
+        );
+        write(
+            &s.0.join("q/w.quarantine.covers"),
+            "[t] RED a.service 7 failed\n",
         );
         write(
             &s.0.join("st/w.out"),
