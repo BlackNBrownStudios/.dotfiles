@@ -12,6 +12,7 @@ use crate::call::say;
 use crate::json::Value;
 use crate::shepherd::sys::slurp;
 use crate::sms::read::last_line;
+use agent_core::files::replace;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -390,16 +391,6 @@ fn stands_for(l: &str) -> Option<&str> {
     best
 }
 
-/// Writes `text` to `path` through a temp file beside it.
-fn put(path: &Path, text: &str) -> std::io::Result<()> {
-    let tmp = PathBuf::from(format!("{}.{}", path.display(), std::process::id()));
-    std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
-}
-
 fn parent_made(p: &Path) -> bool {
     p.parent()
         .is_none_or(|d| std::fs::create_dir_all(d).is_ok())
@@ -434,8 +425,8 @@ pub(super) fn spent_write(s: &Set, spent: &str, routed: &str) {
         }
     }
     held_write(s, spent, &left);
-    if put(&s.spent, &family::spent_text(spent, routed))
-        .and_then(|()| put(&s.reds, &family::reds_text(routed)))
+    if replace(&s.spent, &family::spent_text(spent, routed))
+        .and_then(|()| replace(&s.reds, &family::reds_text(routed)))
         .is_err()
     {
         say(
@@ -457,7 +448,7 @@ fn held_write(s: &Set, spent: &str, left: &[(String, String, bool)]) {
         return;
     }
     let text = family::held_text(spent, left, &slurp(&s.held), s.now, s.now - s.window);
-    if put(&s.held, &text).is_err() {
+    if replace(&s.held, &text).is_err() {
         say(
             super::WRITER,
             &format!("triage: could not write {}", s.held.display()),

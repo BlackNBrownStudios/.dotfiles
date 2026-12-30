@@ -302,17 +302,17 @@ fn filed(p: &Pass, rows: &str) -> String {
         } else {
             items.get_or_init(|| p.items(None).ok()).as_ref()
         };
-        if route.strip_prefix("owned:").is_some_and(|o| !o.is_empty()) {
-            if trip_closed(p, items, key, cause) {
-                say(
-                    WRITER,
-                    &format!(
-                        "triage: {cause} ({key}) closed ok this trip, {} owns it: no row",
-                        &route[6..]
-                    ),
-                );
-                continue;
-            }
+        if route.strip_prefix("owned:").is_some_and(|o| !o.is_empty())
+            && trip_closed(p, items, key, cause)
+        {
+            say(
+                WRITER,
+                &format!(
+                    "triage: {cause} ({key}) closed ok this trip, {} owns it: no row",
+                    &route[6..]
+                ),
+            );
+            continue;
         }
         if route == "alert" {
             if standing.contains(cause) {

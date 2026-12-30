@@ -546,13 +546,13 @@ mod tests {
     #[test]
     fn backs_are_the_ok_closes_before_the_trip_one_a_pr() {
         let items = v(
-            r#"[{"slug":"a","tags":"cause:c","state":"done","status":"ok","finished":"@300","merged":"x","pr":"o/r#5"},
-            {"slug":"b","tags":"cause:c","state":"done","status":"ok","finished":"@200","merged":"x","pr":"o/r#5"},
-            {"slug":"c","tags":"cause:c","state":"done","status":"ok","finished":"@250"},
-            {"slug":"d","tags":"cause:c","state":"done","status":"failed","finished":"@260"},
-            {"slug":"e","tags":"cause:c","state":"done","status":"ok","finished":"@900"}]"#,
+            r#"[{"slug":"a","tags":"cause:c","state":"done","status":"ok","finished":"1970-01-01T00:05:00Z","merged":"x","pr":"o/r#5"},
+            {"slug":"b","tags":"cause:c","state":"done","status":"ok","finished":"1970-01-01T00:03:20Z","merged":"x","pr":"o/r#5"},
+            {"slug":"c","tags":"cause:c","state":"done","status":"ok","finished":"1970-01-01T00:04:10Z"},
+            {"slug":"d","tags":"cause:c","state":"done","status":"failed","finished":"1970-01-01T00:04:20Z"},
+            {"slug":"e","tags":"cause:c","state":"done","status":"ok","finished":"1970-01-01T00:15:00Z"}]"#,
         );
-        let b = backs(&items, "c", "", None, 500, 0);
+        let b = backs(&items, "c", "", None, 500, 1);
         let got: Vec<(&str, &str)> = b
             .iter()
             .map(|b| (b.slug.as_str(), b.fix.as_str()))
