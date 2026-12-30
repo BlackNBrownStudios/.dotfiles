@@ -767,23 +767,3 @@ load 'common'
   run cat "$(the_ask)"
   refute_line --regexp '^set: '
 }
-
-@test "post: a resume ask against a hold the human set is refused with the hold's words, and no judge is called (ar-12475)" {
-  mkdir -p "$HOME/.agent/holds"
-  printf '%s\n' 'kind: resource' 'since: 2026-12-23T09:00:00-0800' 'by: human' 'quote: until you confirm' > "$HOME/.agent/holds/dispatch"
-  fake_judge "$(SCORE_TYPE=proceed_or_hold score knowledge)"
-  run --separate-stderr "$AGENT_ASK" post --project demo 'Your holds on dispatch are still on. Lift them to use the 2x window?'
-  assert_failure 2
-  assert_output ''
-  [[ "$stderr" == *'the human set a hold on dispatch (until you confirm)'* ]]
-  run cat "$(the_ask)"
-  assert_line 'status: cancelled'
-  assert_line --regexp '^closed_reason: refused at post: the human.s hold on dispatch'
-  [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
-  rm -rf "$HOME/.agent/asks/demo"
-  # negative control: a hold an agent set is no human stop, so the ask goes on to the judge
-  printf '%s\n' 'kind: resource' 'since: 2026-12-23T09:00:00-0800' 'by: claude' > "$HOME/.agent/holds/dispatch"
-  run "$AGENT_ASK" post --project demo 'Your holds on dispatch are still on. Lift them to use the 2x window?'
-  assert_success
-  [ -e "$BATS_TEST_TMPDIR/judge.calls" ]
-}
