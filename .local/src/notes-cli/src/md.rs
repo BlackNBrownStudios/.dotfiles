@@ -101,6 +101,7 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
 /// continuous log permanently. Both read through `capture`, so both are fixed here rather
 /// than at each call site.
 pub use agent_core::lines::ROLLUP_START;
+use agent_core::rows::{for_each_tag, scan_start};
 
 /// The daily note's active-task section, which the focus verbs edit.
 pub const FOCUS: &str = "Focus";
@@ -532,94 +533,6 @@ pub fn find_due(line: &str, today: NaiveDate) -> Option<NaiveDate> {
     find_due_span(line).map(|(_, _, d)| d)
 }
 
-/// Scan one tag body, starting at `tag_start`: the byte just past the `#`.
-///
-/// Returns `(scan_end, text_end)`. `scan_end` is where the caller's scanner resumes;
-/// `text_end` is where the tag TEXT ends once trailing separators are dropped, so
-/// `#wedding/` and `#wedding-` both name `wedding`.
-///
-/// THE one definition of the tag charset, called by both `find_hashtags` and
-/// `split_priority`. Widening it in one and not the other would make `notes tags` and the
-/// priority lanes disagree about where a tag ends, silently.
-///
-/// `.` is in the body set so a release tag can name a version verbatim (`#v0.12.1`): one
-/// spelling of one id, the same string that runs from `Version:` to
-/// `versions/v0.12.1.md` and the git tag. It is in the trailing-trim set too,
-/// so a sentence-final `#urgent.` still names `urgent`.
-fn tag_span(bytes: &[u8], tag_start: usize) -> (usize, usize) {
-    let mut k = tag_start;
-    while k < bytes.len()
-        && (bytes[k].is_ascii_alphanumeric() || matches!(bytes[k], b'_' | b'-' | b'/' | b'.'))
-    {
-        k += 1;
-    }
-    let mut end = k;
-    while end > tag_start && matches!(bytes[end - 1], b'/' | b'-' | b'.') {
-        end -= 1;
-    }
-    (k, end)
-}
-
-/// Where tag scanning starts: past a leading `##`-style markdown heading marker, so the
-/// heading's own `#`s are not read as a tag. `0` when the line has no heading marker.
-fn scan_start(line: &str) -> usize {
-    let bytes = line.as_bytes();
-    let indent_end = line.len() - line.trim_start().len();
-    let mut j = indent_end;
-    while j < bytes.len() && bytes[j] == b'#' {
-        j += 1;
-    }
-    if j > indent_end && bytes.get(j) == Some(&b' ') {
-        j + 1
-    } else {
-        0
-    }
-}
-
-/// Walk every inline hashtag on `line`, calling `f(hash_at, tag_start, scan_end, text_end)`.
-///
-/// THE one tag walker, so the glue rule and the code-span rule have a single definition. Three
-/// readers need it (`find_hashtags`, `split_priority`, `split_version`) and a rule applied to two
-/// of them would put the third quietly out of step.
-///
-/// A backtick opens a code span only when another one closes it later on the line; an unpaired
-/// one is a literal character. Read as an open span, it hid every tag after it: ar-3263's title
-/// had one, so its `#urgent` and `#low` went past the one-priority writer and the doctor.
-/// Backticks pair left to right, as in CommonMark, so with an odd count the last one is the
-/// literal.
-fn for_each_tag(line: &str, mut f: impl FnMut(usize, usize, usize, usize)) {
-    let bytes = line.as_bytes();
-    let start = scan_start(line);
-    let mut in_code = false;
-    let mut i = start;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            if in_code || bytes[i + 1..].contains(&b'`') {
-                in_code = !in_code;
-            }
-            i += 1;
-            continue;
-        }
-        if bytes[i] == b'#' && !in_code {
-            let prev = if i > 0 { Some(bytes[i - 1]) } else { None };
-            let glued = matches!(prev, Some(p)
-                if p.is_ascii_alphanumeric() || matches!(p, b'_' | b'/' | b'.' | b'[' | b'#'));
-            let tag_start = i + 1;
-            if !glued
-                && bytes
-                    .get(tag_start)
-                    .is_some_and(|c| c.is_ascii_alphabetic())
-            {
-                let (k, end) = tag_span(bytes, tag_start);
-                f(i, tag_start, k, end);
-                i = k;
-                continue;
-            }
-        }
-        i += 1;
-    }
-}
-
 /// True when `tag` (bare, no `#`) names a version: `v` then three dot-separated numbers.
 /// This is what makes a hashtag a RELEASE tag rather than an ordinary one.
 pub fn is_version_tag(tag: &str) -> bool {
@@ -920,7 +833,7 @@ pub enum TagKind {
 pub fn tag_kind(tag: &str) -> TagKind {
     let task = PRIORITIES.iter().any(|(t, _, _)| *t == tag)
         || matches!(tag, "requested" | "agent" | "p")
-        || ["size/", "why/", crate::agent_sheet::OWNER]
+        || ["size/", "why/", agent_core::rows::OWNER]
             .iter()
             .any(|p| tag.starts_with(p))
         || looks_like_tier(tag)

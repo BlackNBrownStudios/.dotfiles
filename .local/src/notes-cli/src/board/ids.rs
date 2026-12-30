@@ -247,7 +247,7 @@ fn project_part(
         );
         let closed = if done_days.is_none() { &done } else { &sheet };
         let closed_of = (closed.iter().chain(&rolled))
-            .filter(|r| r.r#type.as_deref() != Some("epic"))
+            .filter(|r| !agent_core::rows::is_epic(r.r#type.as_deref()))
             .flat_map(|r| r.tags.iter().filter_map(|t| t.strip_prefix("of/")))
             .map(str::to_lowercase)
             .collect();
