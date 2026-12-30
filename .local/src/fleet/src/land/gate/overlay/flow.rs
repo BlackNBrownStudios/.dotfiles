@@ -463,6 +463,34 @@ fn the_same_deletion_lands_once_the_private_half_is_on_main() {
 }
 
 #[test]
+fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_first() {
+    // Review of ar-12262: the private half calls the new command, so it cannot go first onto a public main without it.
+    let mut f = Fx::new("ov-calls-both");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
+    f.head_deletes_bin("tool");
+    f.head_has(".local/bin/tool2", "#!/bin/sh\n");
+    g(&f.private, &["checkout", "-qb", "to-tool2"]);
+    put(
+        &format!("{}/{CONF}", f.private),
+        "COMMAND=\"$HOME/.local/bin/tool2 --watch\"\n",
+    );
+    g(&f.private, &["commit", "-qam", "runs tool2"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/11/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    f.private_pr(11);
+    let said = f.passed();
+    assert!(said.contains("each need the other"), "{said}");
+    assert!(
+        said.contains("agent-land 11 --repo kblack0610/.dotfiles-private"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     let mut f = Fx::new("ov-calls-private-bin");
     f.private_main("a\nb\n");

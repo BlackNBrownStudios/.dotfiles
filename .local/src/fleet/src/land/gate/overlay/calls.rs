@@ -1,26 +1,29 @@
 //! A public PR that deletes a `.local/bin` command the private repo still calls waits for the private half (ar-12262).
 //! Why: #7484 deleted agentctl-inbox-triage while the private inbox-triage.conf COMMAND and agentctl-project-index
 //! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). A crate's
-//! bin is a tracked `.local/bin` link into its target, so a name either `.local/bin` still has is never missing.
+//! bin is a tracked `.local/bin` link into its target, so a name either `.local/bin` still has is never missing. A name
+//! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
+//! and the public PR lands first, its private half next, never the private half first onto a command not yet live.
 
+use std::io::ErrorKind;
 use std::path::Path;
 
 use super::{cut, fail, git, Gate};
 
-/// The private paths read for callers: runner confs (their COMMAND lines) and every script under `.local`.
+/// The private paths read for callers: runner confs (their COMMAND lines) and the shell scripts under `.local`.
 const CONFS: &str = ".config/agentctl/";
 const SCRIPTS: &str = ".local/";
 
-/// The `.local/bin` names BASE has and HEAD does not, in the repo at DIR.
+/// The `.local/bin` names that one of BASE and HEAD has and the other does not, in the repo at DIR.
 // gate: none
-pub(super) fn gone(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
+pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
     let out = git(&[
         "-C",
         dir,
         "diff",
         "--name-only",
         "--no-renames",
-        "--diff-filter=D",
+        "--diff-filter=AD",
         base,
         head,
         "--",
@@ -30,7 +33,10 @@ pub(super) fn gone(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
     .or_else(|e| {
         fail(
             "overlay",
-            format!("reading the .local/bin names {} deletes: {e}", cut(head)),
+            format!(
+                "reading the .local/bin names {} adds or deletes: {e}",
+                cut(head)
+            ),
         )
     })?;
     Ok(out
@@ -41,42 +47,52 @@ pub(super) fn gone(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
         .collect())
 }
 
-/// One red for each file of the private checkout PRIVATE that calls a GONE name which neither it nor the public
+/// One red for each file of the private checkout PRIVATE that calls a CHANGED name which neither it nor the public
 /// checkout PUBLIC has in `.local/bin`. A red names the file and the command, so the refusal says which caller to fix.
-pub(super) fn missing(public: &Path, private: &Path, gone: &[String]) -> Vec<String> {
+/// A private tree that cannot be read refuses: a scan that saw no file would pass the deletion unchecked.
+// gate: none
+pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate<Vec<String>> {
     let has = |tree: &Path, name: &str| {
         tree.join(".local/bin")
             .join(name)
             .symlink_metadata()
             .is_ok()
     };
-    let lost: Vec<&str> = gone
+    let lost: Vec<&str> = changed
         .iter()
         .map(String::as_str)
         .filter(|n| !has(public, n) && !has(private, n))
         .collect();
     if lost.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let at = private.display().to_string();
-    let files = git(&["-C", &at, "ls-files", "--", CONFS, SCRIPTS]).unwrap_or_default();
+    // gate: none
+    let files = git(&["-C", &at, "ls-files", "--", CONFS, SCRIPTS])
+        .or_else(|e| fail("overlay", format!("listing the private callers: {e}")))?;
     let mut out = Vec::new();
     for rel in files.lines() {
         let conf = rel.starts_with(CONFS) && rel.ends_with(".conf");
         if !conf && (!rel.starts_with(SCRIPTS) || is_doc(rel)) {
             continue;
         }
-        // A binary or unreadable file runs no command by name.
-        let Ok(text) = std::fs::read_to_string(private.join(rel)) else {
-            continue;
+        let text = match std::fs::read_to_string(private.join(rel)) {
+            Ok(text) => text,
+            // A binary file or a dangling link runs no command by name.
+            Err(e) if matches!(e.kind(), ErrorKind::InvalidData | ErrorKind::NotFound) => continue,
+            // gate: none
+            Err(e) => return fail("overlay", format!("reading private {rel}: {e}")),
         };
+        if !conf && !shell(rel, &text) {
+            continue;
+        }
         for name in &lost {
             if text.lines().any(|l| calls(l, name, conf)) {
-                out.push(format!("calls: private {rel} runs .local/bin/{name}, which this PR deletes and neither repo's .local/bin has"));
+                out.push(format!("calls: private {rel} runs .local/bin/{name}, which neither repo's .local/bin has with this pair"));
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// A doc, a test or a build output under `.local`, which runs nothing on the host.
@@ -87,12 +103,29 @@ fn is_doc(rel: &str) -> bool {
             .any(|d| matches!(d, "tests" | "docs" | "target" | "node_modules"))
 }
 
-/// Whether LINE runs NAME: a word of a line that is no comment, and in a conf only its COMMAND.
+/// Whether the file REL holding TEXT is a shell script: a `.sh` or `.bash` name, or a shell on its `#!` line. A
+/// Rust, Python or data file that names a command only mentions it.
+fn shell(rel: &str, text: &str) -> bool {
+    let first = text.lines().next().unwrap_or_default();
+    rel.ends_with(".sh")
+        || rel.ends_with(".bash")
+        || first.starts_with("#!")
+            && first
+                .split(['/', ' '])
+                .any(|w| matches!(w, "sh" | "bash" | "zsh" | "dash"))
+}
+
+/// Whether LINE runs NAME: a whole word of the line before any comment, and in a conf only its COMMAND.
 fn calls(line: &str, name: &str, conf: bool) -> bool {
     let l = line.trim_start();
     if l.starts_with('#') || conf && !l.starts_with("COMMAND=") {
         return false;
     }
+    // A `#` after a blank opens a comment in shell, as in a conf.
+    let l = l
+        .match_indices('#')
+        .find(|(i, _)| l[..*i].ends_with([' ', '\t']))
+        .map_or(l, |(i, _)| &l[..i]);
     let part = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
     l.match_indices(name).any(|(i, _)| {
         !l[..i].chars().next_back().is_some_and(part)
@@ -119,6 +152,7 @@ mod tests {
         ));
         assert!(calls("agentctl-inbox-triage --link", n, false));
         assert!(!calls("# agentctl-inbox-triage --watch", n, false));
+        assert!(!calls("echo done # agentctl-inbox-triage", n, false));
         assert!(!calls(
             "DESCRIPTION='agentctl-inbox-triage files rows'",
             n,
@@ -140,10 +174,14 @@ mod tests {
     }
 
     #[test]
-    fn docs_tests_and_builds_under_local_are_no_callers() {
+    fn only_shell_scripts_outside_docs_tests_and_builds_are_callers() {
         assert!(is_doc(".local/src/x/README.md"));
         assert!(is_doc(".local/src/x/tests/a.sh"));
         assert!(is_doc(".local/src/x/target/release/x"));
         assert!(!is_doc(".local/bin/agentctl-project-index"));
+        assert!(shell(".local/bin/x", "#!/usr/bin/env bash\n"));
+        assert!(shell(".local/lib/x.sh", "f() { :; }\n"));
+        assert!(!shell(".local/src/x/main.py", "#!/usr/bin/env python3\n"));
+        assert!(!shell(".local/src/x/src/main.rs", "fn main() {}\n"));
     }
 }

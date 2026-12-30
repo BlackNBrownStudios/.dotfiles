@@ -202,8 +202,8 @@ struct Trees<'a> {
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
-    /// The `.local/bin` names the landing deletes (`calls::gone`), read for private callers at every pair.
-    gone: Vec<String>,
+    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
 
@@ -245,7 +245,7 @@ impl<'a> Trees<'a> {
         c: &'a Ctx,
         conf: &'a Conf,
         suites: BTreeSet<String>,
-        gone: Vec<String>,
+        changed: Vec<String>,
     ) -> Gate<Trees<'a>> {
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
@@ -261,7 +261,7 @@ impl<'a> Trees<'a> {
             dir,
             vendor: PathBuf::new(),
             suites,
-            gone,
+            changed,
             seen: HashMap::new(),
         };
         let clone = |from: &str, to: &str| {
@@ -409,8 +409,8 @@ impl<'a> Trees<'a> {
         reds.extend(calls::missing(
             &self.dir.join("pub"),
             &self.dir.join("priv"),
-            &self.gone,
-        ));
+            &self.changed,
+        )?);
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -789,7 +789,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
-/// main, with each private caller of a `.local/bin` command the tree deletes (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
+/// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
@@ -841,7 +841,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, suites, calls::gone(at, &base, &landed)?)?;
+    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
