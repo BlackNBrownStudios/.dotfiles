@@ -169,12 +169,7 @@ fn tick(unheld: &[Value]) {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let mut said = Vec::new();
-    crate::queue::setverbs::synced(|_| {
-        said = crate::queue::plantick::tick_taken(&plans, &Commands).unwrap_or_default();
-        0
-    });
-    for line in said {
+    for line in crate::queue::plantick::tick_synced(&plans, &Commands) {
         sys::logline(&line);
         emit(line);
     }
