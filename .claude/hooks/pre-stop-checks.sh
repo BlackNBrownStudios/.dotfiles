@@ -68,8 +68,7 @@ CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-}"
 
 note() {
   printf '%s\n' "$*" >>"$LOG" 2>/dev/null || true
-  [ "$VERBOSE" = "1" ] && printf '%s\n' "$*" >&2
-  return 0
+  [ "$VERBOSE" != "1" ] || printf '%s\n' "$*" >&2
 }
 
 emit() {
@@ -125,13 +124,8 @@ run_post() {
   [ -d "$dir" ] || return 0
   out=$(mktemp "$CACHE_DIR/post-out.XXXXXX" 2>/dev/null) || out=""
   for s in "$dir"/*; do
-    case $s in
-      *.sh) [ -e "$s" ] || continue; run=(bash "$s") ;;
-      *.cmd)
-        run=(); read -r -a run 2>/dev/null <"$s"; [ "${#run[@]}" -gt 0 ] || continue
-        command -v "${run[0]}" >/dev/null 2>&1 || { note "${s##*/}: ${run[0]} is not installed, so it did not run"; continue; } ;;
-      *) continue ;;
-    esac
+    case $s in *.sh) run=(bash "$s") ;; *.cmd) read -r -a run 2>/dev/null <"$s" || [ -n "${run[*]}" ] || continue ;; *) continue ;; esac
+    command -v "${run[0]}" >/dev/null 2>&1 || { note "${s##*/}: ${run[0]} is not installed, so it did not run"; continue; }
     if [ "${s##*/}" = 95-wind-down.sh ]; then
       [ -z "$blocked" ] || { note "wind-down held: a post script blocked this Stop"; continue; }
     else
