@@ -1,6 +1,6 @@
 //! A model's row as route files it: its `#of/` checked against the open epics, under the line's
 //! own parent when it names one, its `#why/` made a slug of the reasons list, and the line's own
-//! gates, reason and size copied on, since a model writing the row drops them all.
+//! gates and reason copied on, since a model writing the row drops them all.
 
 use super::field;
 use super::link::{epic_known, Epic};
@@ -58,10 +58,9 @@ fn line_gate(w: &str) -> bool {
 
 /// `row` with the line's `#after/`, `#at/`, `#pr/`, `#hold/` and `#needs/` gates (a row filed
 /// without its #at/ starts at once, ar-11238; without its #needs/ on a machine that cannot run it,
-/// ar-11375), its `#why/` when the row names none (with its priority, with_reason), and its `#pts/`
-/// in place of the row's own when the line files as one row (`rows` 1). A tag in a code span is
-/// quoted, not set, and one that ends a clause loses its punctuation.
-pub(super) fn line_words(row: &str, line: &str, rows: usize, list: Option<&[Reason]>) -> String {
+/// ar-11375) and its `#why/` when the row names none (with its priority, with_reason). A tag in a
+/// code span is quoted, not set, and one that ends a clause loses its punctuation.
+pub(super) fn line_words(row: &str, line: &str, list: Option<&[Reason]>) -> String {
     let mut r = row.to_string();
     let mut why = String::new();
     let line = fleet::ere::Ere::new("`[^`]*`").replace(line, " ", true);
@@ -81,16 +80,11 @@ pub(super) fn line_words(row: &str, line: &str, rows: usize, list: Option<&[Reas
             if !format!(" {r} ").contains(&format!(" {t} ")) {
                 r = format!("{r} {t}");
             }
-        } else if t.strip_prefix("#why/").is_some_and(|s| !s.is_empty()) {
-            if why.is_empty() && !format!(" {r}").contains(" #why/") {
-                why = why_checked(t, list);
-            }
-        } else if t.strip_prefix("#pts/").is_some_and(|s| !s.is_empty()) && rows == 1 {
-            let kept: Vec<&str> = r
-                .split_whitespace()
-                .filter(|w| !w.starts_with("#pts/"))
-                .collect();
-            r = format!("{} {t}", kept.join(" "));
+        } else if t.strip_prefix("#why/").is_some_and(|s| !s.is_empty())
+            && why.is_empty()
+            && !format!(" {r}").contains(" #why/")
+        {
+            why = why_checked(t, list);
         }
     }
     if why.is_empty() {
@@ -172,15 +166,15 @@ fn own_parent(line: &str, p: &str, board: &Value) -> Option<String> {
 }
 
 /// A model's row as route files it from `line`: epic_checked, then under the line's own parent
-/// when it has one, whatever epic the model picked; then line_words (`rows`: how many rows the
-/// line files as). An empty row stays empty, and an `epic(` row keeps its own parent.
+/// when it has one, whatever epic the model picked; then line_words. Each row keeps its own
+/// `#size/`; a `#pts/` the model wrote is dropped (retired, ar-12174: notes refuses it). An empty
+/// row stays empty, and an `epic(` row keeps its own parent.
 pub(super) fn row_checked(
     row: &str,
     p: &str,
     epics: &[Epic],
     line: &str,
     board: &Value,
-    rows: usize,
     list: Option<&[Reason]>,
 ) -> String {
     let mut r = why_checked(&epic_checked(row, p, epics), list);
@@ -191,10 +185,11 @@ pub(super) fn row_checked(
         }
     }
     if r.is_empty() {
-        r
-    } else {
-        why_checked(&line_words(&r, line, rows, list), list)
+        return r;
     }
+    let r = why_checked(&line_words(&r, line, list), list);
+    let kept = r.split_whitespace().filter(|w| !w.starts_with("#pts/"));
+    kept.collect::<Vec<_>>().join(" ")
 }
 
 /// Does any row name no `#of/` parent? A new epic is filed only when a row would go under it.
@@ -228,17 +223,15 @@ mod tests {
     }
 
     #[test]
-    fn line_words_copies_whole_gates_the_reason_and_the_size() {
+    fn line_words_copies_whole_gates_and_the_reason() {
         let l = list();
         let line =
             "fix(a): b #after/ar-1, #at/0930 #pr/12 #needs/gpu `#hold/x` #pts/3 #why/red-main";
-        let r = line_words("fix(a): b #normal #pts/1", line, 1, Some(&l));
+        let r = line_words("fix(a): b #normal #size/s", line, Some(&l));
         assert_eq!(
             r,
-            "fix(a): b #after/ar-1 #at/0930 #needs/gpu #pts/3 #why/red-main #high"
+            "fix(a): b #size/s #after/ar-1 #at/0930 #needs/gpu #why/red-main #high"
         );
-        let two = line_words("fix(a): b #pts/1", "x #pts/3", 2, Some(&l));
-        assert_eq!(two, "fix(a): b #pts/1");
     }
 
     #[test]
@@ -255,10 +248,11 @@ mod tests {
             &epics,
             "x #of/ar-9",
             &board,
-            1,
             None,
         );
         assert_eq!(r, "fix(a): b #of/ar-9");
+        let pts = row_checked("fix(a): b #pts/3 #size/s", "p", &[], "x", &board, None);
+        assert_eq!(pts, "fix(a): b #size/s");
         assert_eq!(
             row_checked(
                 "epic(a): b #of/ar-1",
@@ -266,7 +260,6 @@ mod tests {
                 &epics,
                 "x #of/ar-9",
                 &board,
-                1,
                 None
             ),
             "epic(a): b #of/ar-1"

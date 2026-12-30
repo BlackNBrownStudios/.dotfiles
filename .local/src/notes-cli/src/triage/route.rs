@@ -557,7 +557,6 @@ impl Pass {
                     &r.epics,
                     text,
                     &r.board,
-                    rows.len(),
                     reasons,
                 );
                 blocker_row(&c, text, &r.board, reasons)

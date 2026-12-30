@@ -61,7 +61,7 @@ fn status(s: &Sides, sha_is_tag: impl FnOnce() -> bool) -> &'static str {
 /// Whether the commit live serves is the pinned tag's (either sha a prefix of the other).
 fn sha_is_tag(run: &Run, proj: &str, t: &Value, sha: &str, tag: &str) -> bool {
     let repo = match txt(t.dig(&["pinned", "repo"])) {
-        r if r.is_empty() => scope::repo_name(&run.reg, proj),
+        r if r.is_empty() => run.reg.repo_name(proj).to_string(),
         r => r,
     };
     let dir = scope::repo_path(&run.reg, &repo);

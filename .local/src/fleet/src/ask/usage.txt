@@ -86,6 +86,10 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       exit 0 when the human typed those words in this attended
                                       session since <time> (the relay's transcript check, for
                                       agent-hold set --by human), else say what is missing, exit 1
+  agent-ask paused <id> <resource>   exit 0 and stamp paused: <resource> on the ask when the human
+                                      answered it pause, hold or stop in the last day and the caller
+                                      asked it, relayed it or is the human's shell, once per ask (for
+                                      agent-hold set --by human --pause-ask), else say why, exit 1
   agent-ask deliver <id> | --all      deliver a recorded answer: typed into its live session,
                                       else a board row, then its `resume` (via ask-resume).
                                       agent-ask-deliver.path runs --all on each answer

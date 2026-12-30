@@ -1446,7 +1446,7 @@ trainee_ready() {
   harness_sandboxed gotrain
   trainee_repo "$SANDBOX/repos/game"
   srcs go:ok:0.1 codex:ok:5
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
 }
 
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.

@@ -88,6 +88,7 @@ pub(super) fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a st
     if text.is_empty() {
         bail!("nothing to add (provide task text)");
     }
+    projects::refuse_retired_tag("", text)?;
     let mut row_details = details.to_vec();
     if !more.trim().is_empty() {
         row_details.insert(0, md::dedent(more));

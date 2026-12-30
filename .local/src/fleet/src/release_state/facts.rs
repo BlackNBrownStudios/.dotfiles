@@ -45,10 +45,7 @@ impl Projects {
 
     /// Whether `p` is an app or a game: something with releases.
     pub fn ships(&self, p: &str) -> bool {
-        matches!(
-            super::scope::field(&self.reg, p, "type").as_str(),
-            "app" | "game"
-        )
+        matches!(self.reg.field(p, "type").as_str(), "app" | "game")
     }
 }
 

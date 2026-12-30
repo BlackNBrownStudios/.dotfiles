@@ -99,31 +99,6 @@ fn typed_headers_parse_from_the_ledgers_keys() {
 }
 
 #[test]
-fn points_come_from_the_joined_board_row_and_a_missing_one_is_a_dash_column() {
-    let items = parse(
-        r#"{"slug":"a","state":"queued","size":"m","points":5,"task":"t"}
-{"slug":"b","state":"queued","size":"s","points":null,"task":"t"}
-{"slug":"c","state":"queued","task":"t"}"#,
-    );
-    let q = Queue {
-        items,
-        ..Queue::default()
-    };
-    let rows = q.rows(at("2026-11-06T12:00:00Z"));
-    let pts = |slug: &str| {
-        use crate::table::Row;
-        rows.iter()
-            .find(|r| r.item.slug == slug)
-            .map(|r| r.val("pts").shown())
-            .unwrap()
-    };
-    assert_eq!(pts("a").as_deref(), Some("5"));
-    assert_eq!(pts("b"), None);
-    assert_eq!(pts("c"), None);
-    assert_eq!(serde_json::to_value(&q.items[0]).unwrap()["points"], 5);
-}
-
-#[test]
 fn stats_reads_recent_and_an_older_agent_queue_without_it() {
     let s: Stats = serde_json::from_str(
             r#"{"since":"2026-10-30","recent":{"added_6h":80,"done_6h":84,"failed_24h":5,"shipped_today":126,"checks_today":125}}"#,

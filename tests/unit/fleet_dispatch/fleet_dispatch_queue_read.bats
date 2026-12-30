@@ -81,7 +81,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 @test "trainee floor: a queue read that fails ends the pass FAILED, never a floor with no queued row to take" {
   trainee_ready
   run_room 6
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   queue_wrap 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial "trainee floor: the queue's runnable items could not be read"
