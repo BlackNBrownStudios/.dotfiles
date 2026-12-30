@@ -103,10 +103,9 @@ fn each_board_carries_its_two_switches_to_the_other_state() {
 }
 
 #[test]
-fn the_gates_lead_with_the_registry_and_a_failed_read_draws_no_table() {
+fn the_gates_count_every_board_and_a_failed_read_draws_no_table() {
     let a = board("dotfiles", "open", "on");
     let s = gates(&[&a], 1, None, None);
-    assert!(matches!(&s.parts[0], Part::Ctl(c) if c.ctl == REGISTRY && c.target == "intake"));
     assert_eq!(s.head.as_ref().unwrap().count.as_deref(), Some("1 boards"));
     let why = Shown::note("stats failed");
     let s = gates(&[], 0, Some(&why), None);

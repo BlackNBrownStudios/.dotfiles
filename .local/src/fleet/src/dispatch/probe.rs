@@ -19,7 +19,7 @@ pub(crate) const OPS: &Ops = &[("probe-table", &[], 0, probe_op)];
 
 /// What a worker's own shell runs, `$0` the mode (`kept`, or `_` for a full probe) and `$@` the
 /// harnesses to ask about. One line in single-quote-free sh: tests/fleet-agent-smoke.sh reads it here.
-const PROBE: &str = r#"st=$(bash -c ". $HOME/.local/lib/agent-store.sh && store_root" 2>/dev/null); cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -n "$st" && test -f "$st/.sync/peer" && echo 1 || echo 0; awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}' /proc/meminfo; test -n "$st" && test -e "$st/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '/^btime/ {print $2}' /proc/stat 2>/dev/null || echo -; date +%s; echo mem; fleet-dispatch mem 2>/dev/null || :; echo kit; [ "$0" = kept ] || fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }"#;
+const PROBE: &str = r#"st=$(bash -c ". $HOME/.local/lib/agent-store.sh && store_root" 2>/dev/null); cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -n "$st" && test -f "$st/.sync/peer" && echo 1 || echo 0; awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}' /proc/meminfo; test -n "$st" && test -e "$st/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '/^btime/ {print $2}' /proc/stat 2>/dev/null || echo -; date +%s; fleet-dispatch cpu-read 2>/dev/null || echo "- -"; echo mem; fleet-dispatch mem 2>/dev/null || :; echo kit; [ "$0" = kept ] || fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }"#;
 
 /// One machine to probe.
 #[derive(Debug, PartialEq)]
@@ -254,6 +254,24 @@ mod tests {
     use super::*;
     use crate::dispatch::place::maps;
     use crate::dispatch::place::tests::table;
+
+    #[test]
+    fn every_verb_the_probe_runs_is_one_the_front_answers() {
+        // A verb not in VERBS goes to the bash entry, which has none: cpu-read once did, and the
+        // probe's busy fields stayed `- -` for good (ar-12384 /code-review).
+        let called = PROBE
+            .split("fleet-dispatch ")
+            .skip(1)
+            .map(|r| r.split([' ', ';']).next());
+        for verb in called.flatten() {
+            assert!(
+                crate::dispatch::verbs::VERBS
+                    .iter()
+                    .any(|(n, _)| *n == verb),
+                "the probe runs fleet-dispatch {verb}, which is no native verb"
+            );
+        }
+    }
     use crate::json;
     use std::collections::BTreeMap;
 

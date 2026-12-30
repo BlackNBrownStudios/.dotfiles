@@ -156,7 +156,7 @@ test-container: test-fast test-ui-inner
 lint:
 	@$(HERE)lint.sh
 
-# The Rust crates (notes-cli, agent-panel, agent-web, timebox). Same shape as `lint`: one
+# The Rust crates (the members of the .local/src workspace). Same shape as `lint`: one
 # implementation in rust.sh, shared with CI; its header says which gates block where.
 #
 # Deliberately NOT part of test-fast or test-container: a cold cargo build is minutes, and the

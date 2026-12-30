@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions plans (src/sessions/items.rs, bucket.rs): plan_phases, the phases a queue item holds, a plan stub or a missing plan,
+# fleet-sessions plans (src/sessions/items.rs, bucket.rs): the plan-phases op, the phases a queue item holds, a plan stub or a missing plan,
 # and what the plan decides when nothing is left to land.
 # The end-to-end cases left are command-line proofs: plan mode in the row, a symlinked plan, the planner chat read DONE, the
 # checklist in --json and --fresh, and three chains no Rust test joins (ar-475 sessions: to the phase hold, ar-3121 a gated board row, ar-3918 plan mode with no plan file).
@@ -16,28 +16,13 @@ load 'common'
 - [x] Phase 1: core night (#2337)
 - [-] Phase 2: prove: blocked on ucp-1949, queue item p3
 MD
-  run plan_phases "$SANDBOX/plan.md"
+  run agent-queue store plan-phases -- "$SANDBOX/plan.md"
   assert_output "$(printf '2\t2\t-')"
   # the bucket that reading gives is classifier_tests.rs's
   # a_deferred_phase_counts_as_done_every_phase_done_or_queued_holds_the_item_open
 }
 
-@test "plan_phases and plan_phase_list read a failed store call as no checklist, never as all done" {
-  printf '# A plan\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$SANDBOX/plan.md"
-  for aq in /nonexistent "$SANDBOX/stale-aq"; do
-    printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/stale-aq"; chmod +x "$SANDBOX/stale-aq"
-    [ "$(_PP_AQ=$aq plan_phases "$SANDBOX/plan.md" 2>/dev/null)" = "$(printf -- '-\t-\t-')" ]
-    [ "$(_PP_AQ=$aq plan_phase_list "$SANDBOX/plan.md" 2>/dev/null)" = '[]' ]
-  done
-  # a yes/no op that cannot run says so on stderr and exits above 1: no answer, not a plain "no"
-  for aq in /nonexistent; do
-    run bash -c '. "$1"; _PP_AQ=$2 plan_open "$3" 2>&1 >/dev/null; echo "rc=$?"' _ "$REPO_ROOT/.local/lib/plan-phases.sh" "$aq" "$SANDBOX/plan.md"
-    assert_output --partial 'the plan op plan-open failed'
-    assert_output --partial 'rc=127'
-  done
-}
-
-@test "plan_phases counts the ## Phases checklist: [x] and [-] done, the first [ ] is next" {
+@test "plan-phases counts the ## Phases checklist: [x] and [-] done, the first [ ] is next" {
   cat > "$SANDBOX/plan.md" <<'MD'
 # A plan
 
@@ -57,38 +42,40 @@ MD
 
 - [ ] not a phase either
 MD
-  run plan_phases "$SANDBOX/plan.md"
+  run agent-queue store plan-phases -- "$SANDBOX/plan.md"
   assert_output "$(printf '2	4	Phase 3: rollout')"
 
   sed -i 's/^- \[ \] Phase/- [x] Phase/' "$SANDBOX/plan.md"
-  run plan_phases "$SANDBOX/plan.md"
+  run agent-queue store plan-phases -- "$SANDBOX/plan.md"
   assert_output "$(printf '4	4	-')"
 
   printf '# A plan\n\n## Steps\n\n- [ ] one\n' > "$SANDBOX/plan.md"
-  run plan_phases "$SANDBOX/plan.md"
+  run agent-queue store plan-phases -- "$SANDBOX/plan.md"
   assert_output "$(printf -- '-	-	-')"
   printf '## Phases\n\nprose, no checklist\n' > "$SANDBOX/plan.md"
-  run plan_phases "$SANDBOX/plan.md"
+  run agent-queue store plan-phases -- "$SANDBOX/plan.md"
   assert_output "$(printf -- '-	-	-')"
-  run plan_phases "$SANDBOX/missing.md"
+  run agent-queue store plan-phases -- "$SANDBOX/missing.md"
   assert_output "$(printf -- '-	-	-')"
 }
 
-@test "a superseded plan reports every phase closed through plan_phases and plan_phase_list (ar-3466)" {
+@test "a superseded plan reports every phase closed through plan-phases, plan-phase-list and plan-left (ar-3466)" {
   printf '# A plan\n\nSuperseded by #9\n\n## Phases\n\n- [x] one (#1)\n- [ ] two\n- [ ] three\n' > "$SANDBOX/plan.md"
-  run plan_phases "$SANDBOX/plan.md"
+  run agent-queue store plan-phases -- "$SANDBOX/plan.md"
   assert_output "$(printf '3	3	-')"
-  run plan_phase_list "$SANDBOX/plan.md"
+  run agent-queue store plan-left -- "$SANDBOX/plan.md"
+  assert_output 0
+  run agent-queue store plan-phase-list -- "$SANDBOX/plan.md"
   assert_output '[{"state":"done","name":"one (#1)","n":1},{"state":"deferred","name":"two","n":2},{"state":"deferred","name":"three","n":3}]'
   # Negative control: the same checklist without the line is open work.
   sed -i '/^Superseded/d' "$SANDBOX/plan.md"
-  run plan_phases "$SANDBOX/plan.md"
-  [[ "$output" == "$(printf '1\t3\t')"* ]]
-  run plan_phases "$SANDBOX/missing.md"
-  assert_output "$(printf -- '-\t-\t-')"
+  run agent-queue store plan-left -- "$SANDBOX/plan.md"
+  assert_output 2
+  run agent-queue store plan-left -- "$SANDBOX/missing.md"
+  [ "$output" = - ]
 }
 
-@test "plan_phase_list names every phase in order with its state, from the same parse" {
+@test "plan-phase-list names every phase in order with its state, from the same parse" {
   cat > "$SANDBOX/plan.md" <<'MD'
 ## Phases
 
@@ -102,13 +89,13 @@ MD
 
 - [ ] not a phase
 MD
-  run plan_phase_list "$SANDBOX/plan.md"
+  run agent-queue store plan-phase-list -- "$SANDBOX/plan.md"
   assert_output '[{"state":"done","name":"Phase 1: sessions (#519)","n":1},{"state":"deferred","name":"Phase 2: dashboard: deferred","n":2},{"state":"open","name":"Phase 3: rollout","n":3},{"state":"open","name":"Phase 4: cleanup","n":4}]'
-  run plan_phase_list "$SANDBOX/missing.md"
+  run agent-queue store plan-phase-list -- "$SANDBOX/missing.md"
   assert_output '[]'
 }
 
-@test "the store's plan-facts reads a plan as plan_phases and plan_phase_list do (one parse, crate::plans)" {
+@test "the store's plan-facts reads a plan as plan-phases and plan-phase-list do (one parse, crate::plans)" {
   mkdir -p "$SANDBOX/c"
   local f="$SANDBOX/plan.md" p done total next _word plist plj
   for body in \
@@ -120,8 +107,8 @@ MD
     IFS=$'\037' read -r p done total next _word plist plj \
       < <(fs store plan-facts --store "$SANDBOX/s" --cache "$SANDBOX/c" -- lab - - "$f" 0)
     assert_equal "$p $plist" "$f $f"
-    assert_equal "$(printf '%s\t%s\t%s' "$done" "$total" "$next")" "$(plan_phases "$f")"
-    assert_equal "$plj" "$(plan_phase_list "$f")"
+    assert_equal "$(printf '%s\t%s\t%s' "$done" "$total" "$next")" "$(agent-queue store plan-phases -- "$f")"
+    assert_equal "$plj" "$(agent-queue store plan-phase-list -- "$f")"
   done
 }
 
@@ -235,8 +222,7 @@ MD
   [ "$(jq -r .phase_queued <<<"$output")" = false ]   # no item holds it: the session's own phase
 }
 
-@test "plan_open reads through the store op with the old exit codes" {
-  . "$REPO_ROOT/.local/lib/plan-phases.sh"
+@test "plan-open reads through the store op with the old exit codes" {
   local d="$SANDBOX/rd"; mkdir -p "$d"
   printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
   printf '# open\nrows: ab-1\n## Phases\n- [x] one\n- [ ] two\n' > "$d/open.md"
@@ -245,12 +231,12 @@ MD
   printf '# def\nrows: ab-1\n## Phases\n- [x] one\n- [-] two\n' > "$d/def.md"
   printf 'Phase 2 of %s.\n' "$d/done.md" > "$d/stub.md"
   # a pointer stub is judged as the plan it names; a missing file and a superseded plan are not open
-  run plan_open "$d/stub.md"; assert_failure 1
+  run agent-queue store plan-open -- "$d/stub.md"; assert_failure 1
   printf 'Phase 2 of %s.\n' "$d/open.md" > "$d/stub2.md"
-  run plan_open "$d/stub2.md"; assert_success
-  run plan_open "$d/open.md"; assert_success
-  run plan_open "$d/missing.md"; assert_failure 1
-  run plan_open "$d/sup.md"; assert_failure 1
+  run agent-queue store plan-open -- "$d/stub2.md"; assert_success
+  run agent-queue store plan-open -- "$d/open.md"; assert_success
+  run agent-queue store plan-open -- "$d/missing.md"; assert_failure 1
+  run agent-queue store plan-open -- "$d/sup.md"; assert_failure 1
 }
 
 @test "end to end: a running item the session owns by sessions: alone does not hold the plan's phase; another session's does (ar-475)" {

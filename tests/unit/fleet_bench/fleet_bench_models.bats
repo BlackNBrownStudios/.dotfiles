@@ -244,7 +244,7 @@ esac'
   assert_line '- points window: ? (first-sample read failed, so a short series is not marked)'
 }
 
-@test "scorecard: the KPI table marks points_per_pr when a Claude source's points cover fewer days than the window, and leaves it bare when they cover it" {
+@test "kpi: the KPI table marks points_per_pr when a Claude source's points cover fewer days than the window, and leaves it bare when they cover it" {
   kpi_setup; sources_fixture
   {
     echo '{"slug":"a","account":"main","status":"ok","pr":"o/r#1","outcome":"landed"}'
