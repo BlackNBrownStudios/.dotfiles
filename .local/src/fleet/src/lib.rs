@@ -9,6 +9,7 @@ pub mod agent_agy;
 pub mod agent_codex;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
 pub mod bench_store;
 pub mod board_keys;
@@ -24,6 +25,7 @@ pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
+pub mod docs_cleanup;
 pub mod ere;
 pub mod forge;
 pub mod hash;
@@ -45,6 +47,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod pmap;
 pub mod pr_ci;
 pub mod procs;
 pub mod prompt;
@@ -68,15 +71,14 @@ pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
-pub mod test_pick;
 pub mod text;
 pub mod timeline;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 
-/// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
-/// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
+/// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
+/// other module.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 

@@ -117,75 +117,13 @@ pages() {
   assert_failure
 }
 
-# The --backlog passes and the intake replay (ar-8507): each jq read of a batch, an answer or a cache goes through
-# jq_feed or jq_into, so a jq that does not start fails the batch (or the pass) with what did not read, never reads as no rows.
+# The intake replay (ar-8507): each jq read of an answer or a cache goes through jq_feed or jq_into, so a jq that
+# does not start fails the pass with what did not read, never reads as no rows. The --backlog passes are notes-cli's
+# (src/triage), tested there.
 
 backlog_stubs() {
-  ask() { :; }; answered() { :; }; reason_levels() { echo '{}'; }
-  systems_of() { :; }; epics_of() { :; }; link_row() { :; }
+  ask() { :; }; answered() { :; }
   INBOX_STATE="$BATS_TEST_TMPDIR/istate"; mkdir -p "$INBOX_STATE/inbox-triage"
-  OUT=$'INBOX-TRIAGE-START\n{"n": 1}\nINBOX-TRIAGE-END'
-  BATCH='[{"id": "ar-1", "line": 1, "text": "a row", "raw": "- a row", "priority": "high", "state": "open", "untriaged": false}]'
-}
-
-@test "priority_batch fails, saying what did not read, for each jq of its batch and of the model's answers" {
-  backlog_stubs
-  local part
-  for part in '.[] | .id // "line' '(if .id == null then .raw else "" end)' 'if .untriaged then "" else .priority end' '.prio_why // ""' '.[] | .state' 'to_entries[]' "$PRIORITY_JQ"; do
-    jq_fails "$part"
-    run priority_batch p agent "$BATCH"
-    assert_failure
-    assert_output --partial 'did not read'
-  done
-}
-
-@test "link_batch fails, saying what did not read, for each jq of its batch and of the model's answers" {
-  backlog_stubs
-  local part
-  for part in '.[] | .raw, "\u0000"' 'to_entries[] | "\(.key + 1). [' "$LINK_JQ"; do
-    jq_fails "$part"
-    run link_batch p agent "$BATCH" '[]' ''
-    assert_failure
-    assert_output --partial 'did not read'
-  done
-}
-
-@test "lane_batches fails, saying what did not read, for its projects and each project's rows and batch" {
-  backlog_stubs
-  batch_fn() { :; }
-  local rows='[{"project": "p", "owner": "agent", "line": 1}]' part
-  for part in 'group_by([.project, .owner])' 'sort_by(.line)' '.[$o[0]:$o[0] + $m[0]]'; do
-    jq_fails "$part"
-    run lane_batches batch_fn "$rows"
-    assert_failure
-    assert_output --partial 'did not read'
-  done
-}
-
-@test "link_pass fails, saying what did not read, for its projects and the cached answers it replays" {
-  backlog_stubs
-  read_board() { BOARD='{"projects": [], "rows": [{"project": "p", "owner": "agent", "id": "ar-1", "state": "open", "type": "fix", "tags": [], "raw": "- a row", "line": 1}]}'; }
-  epics_open() { echo '[]'; }
-  project-stage-check() { echo "sys"; }
-  agentctl() { :; }
-  printf '%s\n' '{"owner": "agent", "raw": "- a row", "system": "s", "of": "o", "epic": "e"}' >"$(link_cache p)"
-  jq_fails 'group_by(.project) | sort_by(-length)'
-  run link_pass
-  assert_failure
-  assert_output --partial "the link rows' projects did not read"
-  jq_fails 'fromjson?'
-  run link_pass
-  assert_failure
-  assert_output --partial "p's cached link answers did not read"
-  jq_fails '[.owner, .raw, .system, .of, .epic]'
-  run link_pass
-  assert_failure
-  assert_output --partial "p's cached link answers did not read"
-  # a pass that did not read counts a refusal, so answers_done keeps the answer cache
-  jq_fails '.[$o[0]:$o[0] + $m[0]]'
-  rm -f -- "$(link_cache p)"; FAILED=0; failed_before=0
-  link_pass || true
-  [ "$FAILED" -gt "$failed_before" ]
 }
 
 @test "route_ask fails when the projects it lists systems for do not read" {

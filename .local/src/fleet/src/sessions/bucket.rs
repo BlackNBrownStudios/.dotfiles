@@ -224,10 +224,10 @@ pub fn canary_open(item: &str, rule: &Rule) -> Option<String> {
         .map(str::to_string)
 }
 
-/// What an open canary does next, as its brief words it (canary-queue.sh canary_brief).
+/// What an open canary does next: nothing scores it since the canary command went (ar-12044).
 pub fn canary_step(slug: &str) -> String {
     format!(
-        "canary {slug} still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close {slug}; a canary opens no PR"
+        "canary {slug} still open: the canary command is gone (ar-12044), so its run is not scored; drop it with kblab item drop {slug} --as moot; a canary opens no PR"
     )
 }
 

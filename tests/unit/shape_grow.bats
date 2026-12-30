@@ -1017,20 +1017,20 @@ sg() {
 }
 
 @test "coupling: a line of shell code added to a fleet tool is listed; a comment, a blank line or a shrink is not" {
-  real; fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok'; a=$(commit)
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' 'echo more'; b=$(commit)
+  real; fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok'; a=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok' 'echo more'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output "fleet-dispatch fleet_bash_lines grew 4->5 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash"
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' '# why it is so' '' 'cat <<EOF' 'text' 'EOF'; c=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok' '# why it is so' '' 'cat <<EOF' 'text' 'EOF'; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$c"
   assert_failure 1
   assert_output --partial 'fleet-dispatch fleet_bash_lines grew 4->7 code lines'
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' '# why it is so' ''; d=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok' '# why it is so' ''; d=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$d"
   assert_success
   assert_output ''
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'echo ok'; e=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'echo ok'; e=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$e"
   assert_success
   assert_output ''

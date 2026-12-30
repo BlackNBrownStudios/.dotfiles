@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: the PR body and the shape gate: the happy path, the Item line, body scoring and scratch copies, tier 3 and shape-grow.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 27 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 

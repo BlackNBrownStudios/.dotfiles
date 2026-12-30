@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # release-state, continued from release_state.bats: tag and deploy provenance, pinned history, released,
 # changelog edge cases, doctor 4c and deploys. The setup, stubs and helpers are in release_state/common.bash.
-# shard-seconds: 60 (the sum of its tests' JUnit means over main runs 50000314882 to 50200703052; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 

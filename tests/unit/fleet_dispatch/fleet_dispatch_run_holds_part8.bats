@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 160 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_holds'
 
@@ -99,8 +98,8 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-# 2026-12-01: held_return sent finding-held board items back to their rows, where the fill kept them (the human: block none).
-@test "held_return returns no board item a hold keeps: it stays queued and records the hold as its outside hold" {
+# 2026-12-01: finding-held board items went back to their rows, where the fill kept them (the human: block none).
+@test "a board item a hold keeps stays queued and records the hold as its outside hold" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
   verdict game human 'fix crash on load' dispatch

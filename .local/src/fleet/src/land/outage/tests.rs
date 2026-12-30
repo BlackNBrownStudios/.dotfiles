@@ -175,7 +175,7 @@ fn worker_repos(root: &Path) -> (String, String) {
     std::fs::create_dir_all(src.join(".agent-land")).unwrap();
     std::fs::write(
         src.join(REPO_FILE),
-        "# the dotfiles steps\npick tests/pick.sh\ncopy tests/vendor\nsetup tests/bootstrap.sh\n\
+        "# the dotfiles steps\npick tests/pr-files.sh\ncopy tests/vendor\nsetup tests/bootstrap.sh\n\
          check TEST_IMAGE_KIND=lean tests/docker.sh lint\n\
          check TEST_IMAGE_KIND=lean tests/docker.sh --run tests/secret-scan.sh\n\
          files TEST_IMAGE_KIND=editors tests/docker.sh test-files\n",

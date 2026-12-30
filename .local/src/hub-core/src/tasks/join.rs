@@ -100,6 +100,7 @@ fn put_item(r: &mut Row, i: &Item) {
     r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
+    r.lands = i.lands_word(chrono::Utc::now().timestamp());
     if let Some((label, url)) = i.pr_link() {
         r.pr_ref = Some(label);
         r.pr_url = url;
@@ -292,7 +293,7 @@ const HELD: &str = "held";
 pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
-/// (`Queue::done_today`) and the inbox and the agent backlog (the board feed's two counts,
+/// (`Queue::done_today`) and the inbox and the agent board (the board feed's two counts,
 /// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
 pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 

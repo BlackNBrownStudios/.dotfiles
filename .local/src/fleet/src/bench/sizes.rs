@@ -1,4 +1,4 @@
-//! fleet-bench sizes (lib/kpi.sh gathers the done items): the size calibration and per-kind cycle
+//! fleet-bench sizes (native/verbs.rs gathers the done items): the size calibration and per-kind cycle
 //! time over the last BENCH_SIZES_DAYS, each done item (cancelled left out) joined through its
 //! `row:` to that row on its project's roadmap, which gives the size, the weight and the kind (the
 //! item's own `type:` when no row is found). A size is calibrated at `min` or more items with

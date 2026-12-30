@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 188 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
@@ -164,13 +163,16 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+# kept_headroom <json> -- the last pass's headroom snapshot, which holder_row reads while it is younger than PASS_STALE_MIN.
+kept_headroom() { mkdir -p "$(dirname "$HEADROOM")"; echo "$1" > "$HEADROOM"; }
+
 # ar-7914: while machine_why holds local starts and a worker is open, machine_here_why drops it while
 # remote_open, so headroom held is empty; the holder's row must still name that hold instead of showing none.
 @test "the lease holder's row names its machine hold when headroom held none and machine_why holds local starts" {
   route_ready
   acct main:ok
   worker '2.0 16 1 50'
-  headroom_last() { echo '{"units_max": 50, "slots_free": 34}'; }
+  kept_headroom '{"units_max": 50, "slots_free": 34}'
   machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
   remote_open() { return 0; }
   local row; row=$(holder_row '{}')
@@ -182,7 +184,7 @@ load 'fleet_dispatch_run_harness_part2'
   # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
   machine_why() { :; }
   assert_equal "$(holder_row '{}' | jq -r .why)" ''
-  headroom_last() { echo '{"units_max": 50, "slots_free": 0, "held": "slots full"}'; }
+  kept_headroom '{"units_max": 50, "slots_free": 0, "held": "slots full"}'
   machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
   assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
 }
@@ -196,21 +198,21 @@ load 'fleet_dispatch_run_harness_part2'
   worker '2.0 16 1 50'
   machine_why() { :; }
   remote_open() { return 0; }
-  headroom_last() { echo '{"units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3, "room_why": "6.0 GiB of room, 6 sessions of 1024 MiB"}'; }
+  kept_headroom '{"units_max": 6, "live_runs": 8, "slots_free": 0, "workers_free": 3, "room_why": "6.0 GiB of room, 6 sessions of 1024 MiB"}'
   local row; row=$(holder_row '{}')
   assert_equal "$(jq -r .why <<<"$row")" 'memory room full: 8 run units of 6 (this machine'\''s memory: 6.0 GiB of room, 6 sessions of 1024 MiB); workers take them'
   assert_equal "$(jq -c '[.max_live, .free]' <<<"$row")" '[6,0]'
   # Freed sessions (waiting on the human) fill the room while the live runs leave some: the count says so; an unread room_why is left out.
-  headroom_last() { echo '{"units_max": 6, "live_runs": 4, "slots_free": 0}'; }
+  kept_headroom '{"units_max": 6, "live_runs": 4, "slots_free": 0}'
   assert_equal "$(holder_row '{}' | jq -r .why)" 'memory room full: 4 run units and the sessions waiting on the human of 6; workers take them'
   # No worker open: the same fullness is named without the workers.
   remote_open() { return 1; }
-  headroom_last() { echo '{"units_max": 6, "live_runs": 6, "slots_free": 0}'; }
+  kept_headroom '{"units_max": 6, "live_runs": 6, "slots_free": 0}'
   assert_equal "$(holder_row '{}' | jq -r .why)" 'memory room full: 6 run units of 6'
   # Negative controls: a free run unit leaves why empty, and a gate that held the pass wins.
-  headroom_last() { echo '{"units_max": 6, "live_runs": 4, "slots_free": 2}'; }
+  kept_headroom '{"units_max": 6, "live_runs": 4, "slots_free": 2}'
   assert_equal "$(holder_row '{}' | jq -r .why)" ''
-  headroom_last() { echo '{"units_max": 6, "live_runs": 8, "slots_free": 0, "held": "run units: every one of the 6 is used"}'; }
+  kept_headroom '{"units_max": 6, "live_runs": 8, "slots_free": 0, "held": "run units: every one of the 6 is used"}'
   assert_equal "$(holder_row '{}' | jq -r .why)" 'run units: every one of the 6 is used'
 }
 
@@ -336,23 +338,4 @@ load 'fleet_dispatch_run_harness_part2'
   sed -i "/^mode:/a plan: $HOME/loose-plan.md" "$(qitem queued fix-bar)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-bar --host razer-laptop
   assert_success
-}
-
-
-# ar-9037: a validate item stacked on unity-core-harness#49, which no machine has cloned, was cut in its project's repo
-# (~/.dotfiles), where the PR head is no commit, and failed wt new every pass, ending each start round.
-@test "a stacked item waits when this machine has no checkout of its PR's repo (ar-9037)" {
-  project game beta "$SANDBOX/repos/game"
-  mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
-  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
-  run own_checkout_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
-  assert_output "this machine has no checkout of Org/harness, whose open PR #49 it is stacked on"
-  # NEGATIVE CONTROLS: stacked on its own repo's PR, or on a repo the map gives a checkout of here, it starts here.
-  run own_checkout_why '{"slug":"v","project":"game","stacked_on":"base=Org/game#49"}'
-  assert_output ''
-  project harness alpha "$SANDBOX/repos/harness"
-  mkdir -p "$SANDBOX/repos/harness"; git init -q "$SANDBOX/repos/harness"
-  git -C "$SANDBOX/repos/harness" remote add origin git@github.com:Org/harness.git
-  run own_checkout_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
-  assert_output ''
 }

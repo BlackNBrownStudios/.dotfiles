@@ -85,6 +85,16 @@ impl Tone {
         }
     }
 
+    /// A reader's level as the terminal hues it: ok is plain, neutral muted.
+    pub fn level(l: crate::vocab::Level) -> Tone {
+        match l {
+            crate::vocab::Level::Bad => Tone::Bad,
+            crate::vocab::Level::Warn => Tone::Warn,
+            crate::vocab::Level::Neutral => Tone::Dim,
+            crate::vocab::Level::Ok => Tone::Plain,
+        }
+    }
+
     /// Warn when `on`, else `or`.
     pub fn warn_if(on: bool, or: Tone) -> Tone {
         if on {
@@ -114,6 +124,12 @@ pub enum Part {
         fold: Fold,
         name: Shown,
         parts: Vec<Part>,
+    },
+    /// A label and its words: the terminal wraps the words under a column of labels, the web
+    /// draws a label-value line.
+    Field {
+        label: &'static str,
+        runs: Vec<Run>,
     },
     /// The terminal's keys for the section; the web clicks instead.
     Keys {
@@ -220,8 +236,10 @@ pub struct Table {
     pub more: Option<Shown>,
 }
 
-/// A column: its key, its header words, a figure (right-aligned), its width cap (0: none), and
-/// when it drops as the terminal narrows (lower stays longer; 0 never drops).
+/// A column: its key, its header words, a figure (right-aligned), its width cap at 80 columns
+/// (0: none) and the cap it grows to by half of each column a wider terminal adds (0: fixed),
+/// the least width it keeps when it takes the room the others leave (0: it does not), and when it
+/// drops as the terminal narrows (lower stays longer; 0 never drops).
 #[derive(Serialize, Debug, Clone, Copy, Default)]
 pub struct Col {
     pub key: &'static str,
@@ -230,6 +248,10 @@ pub struct Col {
     pub num: bool,
     #[serde(skip)]
     pub cap: usize,
+    #[serde(skip)]
+    pub grow: usize,
+    #[serde(skip)]
+    pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
 }
@@ -240,13 +262,26 @@ impl Col {
             key,
             name,
             num,
-            cap: 0,
             drop,
+            ..Col::default()
         }
     }
 
     pub fn capped(self, cap: usize) -> Col {
         Col { cap, ..self }
+    }
+
+    /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
+    pub fn grows(self, cap: usize, grow: usize) -> Col {
+        Col { cap, grow, ..self }
+    }
+
+    /// Takes the room the other columns leave, never under `least`.
+    pub fn flex(self, least: usize) -> Col {
+        Col {
+            flex: least,
+            ..self
+        }
     }
 }
 
@@ -316,7 +351,8 @@ pub enum How {
     Join,
 }
 
-/// One cell: its printed figure, its tone, its words on hover, and a meter drawn before it.
+/// One cell: its printed figure, its tone, its words on hover, a meter drawn before it, and the
+/// address it links to.
 #[derive(Serialize, Debug, Default)]
 pub struct Cell {
     #[serde(rename = "v")]
@@ -327,6 +363,8 @@ pub struct Cell {
     pub tip: Option<Shown>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<Meter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
 }
 
 impl Cell {
