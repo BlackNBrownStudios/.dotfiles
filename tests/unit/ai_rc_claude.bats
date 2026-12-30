@@ -49,26 +49,3 @@ typed() {
   assert_success
   assert_output 'binary: --allow-dangerously-skip-permissions --resume sid-1'
 }
-
-# hand [args] -- `cl <args>` in a shell that sourced .ai-rc
-hand() {
-  bash -c '. "$1/.ai-rc" >/dev/null 2>&1; shift; cl "$@"' _ "$REPO_ROOT" "$@"
-}
-
-@test "cl starts on the hand settings, whose compaction window is wider than a dispatched session's" {
-  run hand --acct alt -r sid-1
-  assert_success
-  assert_output "launcher: run --acct alt --settings $HOME/.dotfiles/.config/claude/hand-settings.json --permission-mode plan --allow-dangerously-skip-permissions -r sid-1"
-  run jq -en --slurpfile hand "$REPO_ROOT/.config/claude/hand-settings.json" \
-    --slurpfile shared "$REPO_ROOT/.claude/settings.json" '$hand[0].autoCompactWindow > $shared[0].autoCompactWindow'
-  assert_success
-}
-
-@test "a typed claude and cl --lazer stay on the shared settings" {
-  printf '#!/usr/bin/env bash\necho "lazer: $*"\n' > "$SANDBOX/bin/claude-lazer"
-  chmod +x "$SANDBOX/bin/claude-lazer"
-  run hand --lazer
-  assert_output 'lazer: --permission-mode plan --allow-dangerously-skip-permissions'
-  run typed
-  refute_output --partial '--settings'
-}

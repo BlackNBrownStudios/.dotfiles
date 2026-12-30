@@ -26,7 +26,7 @@ Pre-flight for context compaction - before the window is summarized, prove that 
 `~/.claude/CLAUDE.md` names a "Compact Handoff" (preserve modified files, verification results,
 key decisions, task status, next step, active plan location, recurring error patterns) and the
 Stop eval even scores it - but until now nothing *performed* it. Auto-compact fires unattended about
-33K tokens under the `autoCompactWindow` setting (`.config/claude/hand-settings.json` for a `cl` session,
+33K tokens under the `autoCompactWindow` setting (`.config/claude/hand-settings.json` for a hand session,
 `.claude/settings.json` for the rest), mid-task, with no chance to prepare.
 
 **What survives compaction automatically** (re-injected/kept by the harness): project + user
