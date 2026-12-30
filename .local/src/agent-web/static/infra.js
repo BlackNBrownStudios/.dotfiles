@@ -76,10 +76,9 @@ const RUN_CELLS = {
 };
 
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
-// `pre`, read again with `refresh`. `empty` is said when it has no row at all. `chips` draws its
-// states as the chip row, not tiles.
-const infraTab = (pre, read, refresh, labels, cells, hint, empty, chips = false) => tblTab({
-  chips, tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
+// `pre`, read again with `refresh`. `empty` is said when it has no row at all.
+const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
+  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
   refresh, render: () => renderInfra(), table: () => read()?.table,
   wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
   body: () => tableRows(read(), labels, cells, empty),

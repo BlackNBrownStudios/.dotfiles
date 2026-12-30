@@ -54,7 +54,7 @@ pub fn infra(
             ],
         )];
     }
-    let mut sections = machines(tables, inner, infra, now, p, w, failed);
+    let mut sections = page_sections(tables, inner, infra, now, p, w, failed);
     sections.push(("local", local_line(infra, p)));
     sections
         .into_iter()
@@ -65,7 +65,7 @@ pub fn infra(
 /// The sections `hub_core::infra::page` describes (Machines, Job kinds, CI runners and Waiting),
 /// each table under its own view, the one with the table keys marked with its query and its picked
 /// row. The runner rows' fold opens on `e` (`InfraTables::pods`).
-fn machines(
+fn page_sections(
     tables: &InfraTables,
     inner: &str,
     infra: &Infra,
@@ -85,7 +85,7 @@ fn machines(
         Some((_, _, true)) => "[/ f s S x, c next table]",
         _ => "[/ f s S x]",
     };
-    let open = |k: &str| k != page::PODS || tables.pods;
+    let open = pods_open(tables.pods);
     let draw = crate::pagedraw::Draw {
         p,
         w,
@@ -104,16 +104,15 @@ fn machines(
     };
     page::page_of(infra, &o, now, &page::SECTIONS)
         .iter()
-        .map(|s| {
-            let mut out = vec![];
-            draw.section(s, &mut out);
-            // The page puts its own blank line between sections.
-            if out.last().is_some_and(|l| l.width() == 0) {
-                out.pop();
-            }
-            (s.id, out)
-        })
+        // The board puts its own blank line between sections.
+        .map(|s| (s.id, draw.block(std::slice::from_ref(s))))
         .collect()
+}
+
+/// The fold rule both infra draws share: every fold is open but the runner rows, which open on
+/// `pods`.
+fn pods_open(pods: bool) -> impl Fn(&str) -> bool {
+    move |k| k != hub_core::infra::page::PODS || pods
 }
 
 /// Each of the page's tables under its own view, and the CI head's failed count.
@@ -221,19 +220,17 @@ fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
 /// opens the per-pod runner rows (`hub ci --pods`).
 pub fn ci_runners(infra: &Infra, p: Palette, w: usize, pods: bool) -> Vec<Line<'static>> {
     use hub_core::infra::page::{self, Opts};
-    let open = |k: &str| k != page::PODS || pods;
+    let open = pods_open(pods);
     let draw = crate::pagedraw::Draw {
         open: &open,
         ..crate::pagedraw::Draw::plain(p, w)
     };
-    let mut out = vec![];
-    for s in page::page_of(infra, &Opts::default(), 0, &["ci", "waiting"]) {
-        draw.section(&s, &mut out);
-    }
-    if out.last().is_some_and(|l| l.width() == 0) {
-        out.pop();
-    }
-    out
+    draw.block(&page::page_of(
+        infra,
+        &Opts::default(),
+        0,
+        &["ci", "waiting"],
+    ))
 }
 
 #[cfg(test)]

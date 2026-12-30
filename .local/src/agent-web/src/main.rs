@@ -1125,7 +1125,7 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
     // The CI runs that failed in 24h, the CI section's warn line: the same count Runs shows.
     let failed = async {
         let b = builds::current(s.queue.items().await).await.ok()?;
-        Some(b.scoped(hub_core::builds::Scope::All).counts.recent_red)
+        Some(b.counts.recent_red)
     };
     (
         [(header::CONTENT_TYPE, "application/json")],

@@ -5,7 +5,7 @@
 
 use agent_core::fmt::{counted, dur_secs, pct};
 
-use super::{head, link, pre, state_cell, table_id, Infra, Opts};
+use super::{dash, head, link, pre, state_cell, table_id, Infra, Opts};
 use crate::ci::{Ci, Slot};
 use crate::display::Shown;
 use crate::jobpods::{Units, TAKEN_BY};
@@ -19,19 +19,19 @@ pub const PODS: &str = "ci-pods";
 
 /// The section's head: the CI glance, red while a waiting job has no runner, amber after a run
 /// went red in the last day (`failed`, the runs read's `Counts::recent_red`).
-pub(super) fn ci_head(ci: &Ci, failed: Option<usize>) -> Option<Head> {
+pub(super) fn ci_head(ci: &Ci, failed: Option<usize>) -> Head {
     let tone = if !ci.red.is_empty() {
         Tone::Bad
     } else {
         Tone::warn_if(failed.is_some_and(|n| n > 0), Tone::Plain)
     };
-    Some(Head {
+    Head {
         name: Shown::title("CI runners"),
         count: None,
         tone,
         says: Some(ci.glance.head.clone()).filter(|s| !s.is_empty()),
         fold: None,
-    })
+    }
 }
 
 /// The section's parts, in draw order.
@@ -189,13 +189,6 @@ fn runners(rows: &[Slot], v: &View) -> Part {
 
 fn runners_table(shown: &[&Slot], t: Summary) -> Table {
     let secs = |v: Option<i64>| v.map_or("-".to_string(), |s| dur_secs(s as f64));
-    let dash = |s: &str| {
-        if s.is_empty() {
-            "-".to_string()
-        } else {
-            s.to_string()
-        }
-    };
     let rows = (shown.iter().enumerate())
         .map(|(i, r)| {
             Row::of(vec![

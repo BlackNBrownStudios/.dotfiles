@@ -56,7 +56,7 @@ pub fn page_of(i: &Infra, o: &Opts, now: i64, ids: &[&'static str]) -> Vec<Secti
             let (head, parts) = match *id {
                 "machines" => (None, machines(i, o, now)),
                 "pools" => (None, vec![Part::table(pools_table(&i.pools, &o.pools))]),
-                "ci" => (ci::ci_head(&i.ci, o.failed), ci::parts(i, o)),
+                "ci" => (Some(ci::ci_head(&i.ci, o.failed)), ci::parts(i, o)),
                 "waiting" => (
                     None,
                     vec![Part::table(queued_table(
@@ -96,6 +96,15 @@ pub fn pre(name: &str) -> &'static str {
 }
 
 /// Row `i`'s link in column `key` (`Summary::links`, empty when no row links anything).
+/// A cell's words, or `-` when it has none.
+fn dash(s: &str) -> String {
+    if s.is_empty() {
+        "-".into()
+    } else {
+        s.to_string()
+    }
+}
+
 fn link(t: &Summary, i: usize, key: &str) -> Option<String> {
     t.links.get(i).and_then(|l| l.get(key)).cloned()
 }
@@ -499,7 +508,6 @@ fn queued_can(q: &Queued) -> String {
 
 /// One waiting job's row; `pool_href` links its pool cell.
 fn queued_row(q: &Queued, pool_href: Option<String>) -> Row {
-    let dash = |s: String| if s.is_empty() { "-".into() } else { s };
     let tone = if q.stuck { Tone::Bad } else { Tone::Plain };
     let can = queued_can(q);
     let starts = match q.starts {
@@ -511,12 +519,12 @@ fn queued_row(q: &Queued, pool_href: Option<String>) -> Row {
         Cell::tone(&q.job, tone),
         Cell {
             href: pool_href,
-            ..Cell::new(&dash(q.pool.clone()))
+            ..Cell::new(&dash(&q.pool))
         },
-        Cell::new(&dash(q.reference())),
+        Cell::new(&dash(&q.reference())),
         Cell::new(&q.n.to_string()),
         Cell::new(&dur_secs(q.wait as f64)),
-        Cell::new(&dash(q.labels.join(", "))),
+        Cell::new(&dash(&q.labels.join(", "))),
         Cell::tone(&can, tone),
         Cell::new(&starts),
     ])
