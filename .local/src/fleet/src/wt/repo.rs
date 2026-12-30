@@ -316,11 +316,8 @@ fn srt_masks_read() -> Vec<String> {
         return masks;
     }
     if let Some(dir) = cache.parent() {
-        let tmp = cache.with_extension(format!("{}", std::process::id()));
         let body = format!("{key}\n{}\n", masks.join("\n"));
-        let _ = fs::create_dir_all(dir)
-            .and_then(|()| fs::write(&tmp, body))
-            .and_then(|()| fs::rename(&tmp, &cache));
+        let _ = fs::create_dir_all(dir).and_then(|()| agent_core::files::replace(&cache, body));
     }
     masks
 }

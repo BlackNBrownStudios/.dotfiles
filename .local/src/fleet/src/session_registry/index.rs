@@ -42,6 +42,10 @@ fn cards(recall: &str, args: &[&str], out: &Path) -> bool {
 
 /// Build the index whole (`rebuild`, or none yet), else card only what changed since its newest
 /// mtime and keep the newest row per id. `quiet` says nothing.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "commits the index the recall tool carded into the temp"
+)]
 pub(crate) fn index(env: &Env, rebuild: bool, quiet: bool) -> i32 {
     let recall = Env::recall();
     if !runs(&recall) {
@@ -108,8 +112,7 @@ fn refresh(recall: &str, old: &str, tmp: &Path, file: &Path) -> Option<usize> {
                 merged.push('\n');
             }
         }
-        std::fs::write(tmp, merged).ok()?;
-        std::fs::rename(tmp, file).ok()?;
+        agent_core::files::replace(file, merged).ok()?;
     }
     Some(n)
 }

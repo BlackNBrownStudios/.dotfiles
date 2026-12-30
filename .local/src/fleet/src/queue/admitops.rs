@@ -51,10 +51,7 @@ pub(super) fn admission_log(log: &Path, words: [&str; 5]) -> Result<i32, String>
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let tmp = log.with_extension("jsonl.tmp");
-    std::fs::write(&tmp, body)
-        .and_then(|()| std::fs::rename(&tmp, log))
-        .map_err(|e| format!("{}: {e}", log.display()))?;
+    agent_core::files::replace(log, body).map_err(|e| format!("{}: {e}", log.display()))?;
     Ok(0)
 }
 

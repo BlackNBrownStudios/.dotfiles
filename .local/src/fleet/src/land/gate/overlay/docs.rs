@@ -104,6 +104,7 @@ pub(super) fn named(
     // a plain one is read by its `.local/bin` path, which `gone` lists.
     let mut names: BTreeSet<String> = lost(public, private, changed)
         .into_iter()
+        .map(|p| p.rsplit('/').next().unwrap_or(p))
         .filter(|n| distinct(n))
         .map(str::to_string)
         .collect();
