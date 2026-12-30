@@ -381,7 +381,12 @@ const pip = tblTab({
   after: () => renderInfra(),
   got: (t) => { if (t.sel && !(pipTable()?.rows || []).some((r) => r.key === t.sel)) { t.sel = null; t.detail = null; } },
 });
-pip.block = () => (pip.data ? pip.html() : pip.err ? errPanel(pip.err, { card: true }) : secHead("pipelines", "Pipelines") + `<div class="empty">Reading...</div>`);
+// A failed first read has no table to draw, so the block says why instead.
+pip.block = () => {
+  if (pipTable()) return pip.html();
+  const why = pip.err || errText((pip.data?.errors || [])[0]);
+  return secHead("pipelines", "Pipelines") + (why ? errPanel(why, { card: true }) : `<div class="empty">Reading...</div>`);
+};
 
 const PRUN_PRE = "lr";
 const prunTable = () => viewTables(pip.detail?.d?.page || []).find((t) => t.id === "prun");

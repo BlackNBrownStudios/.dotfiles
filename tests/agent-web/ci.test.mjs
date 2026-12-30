@@ -738,6 +738,13 @@ test("the Pipelines table draws the described cells and uses the l table control
   assert.match(b, /fixture/, "cells come from the description, not the raw pipeline");
 });
 
+test("a Pipelines read that failed says why, with no table to draw", () => {
+  showPipes({ rows: [], errors: ["the runs ledger could not be read"] });
+  assert.match(pipes_.innerHTML, /Pipelines/);
+  assert.match(pipes_.innerHTML, /the runs ledger could not be read/);
+  showPipes();
+});
+
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
   showPipes();
   pdetail = { row: prow(), purpose: { role: "note", text: "Every test, nightly" }, crons: [{ role: "note", text: "0 2 * * *" }], jobs: { role: "note", text: "EditMode, PlayMode" },
