@@ -5,7 +5,7 @@
 //! sees half a write. An edit that fails leaves the file as it was. Each set, end and refused
 //! change also appends a line to the history beside it (`log`), so this file is the store's one writer.
 
-use super::{live_rows, Paths};
+use super::{live_rows, text_if_there, Paths};
 use crate::files::{flock_within, replace_private, Mode};
 use serde_json::Value;
 use std::path::Path;
@@ -167,7 +167,7 @@ pub fn write(
     let Some(_held) = held else {
         return Err(format!("{} is held by another write", lock.display()));
     };
-    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let text = text_if_there(file)?.unwrap_or_default();
     let out = live_rows(&edit(&text)?, paths.now as f64);
     replace_private(file, out.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", file.display()))
@@ -276,5 +276,27 @@ mod tests {
         // a malformed row dropped is the standing end, and the standing override stays
         let bad = kept("a||5||h\na|1|5||h\n", "a");
         assert_eq!(drop_row(&bad, "a", None, 5).unwrap(), "a|1|5||h\n");
+    }
+
+    #[test]
+    fn an_unreadable_overrides_file_is_refused_not_rewritten_without_its_rows() {
+        let d = std::env::temp_dir().join(format!("settings-write-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("overrides");
+        let paths = Paths {
+            registry: d.join("registry.json"),
+            overrides: file.clone(),
+            repo: d.clone(),
+            now: 10,
+        };
+        // missing: an empty file, and the write makes it
+        write(&paths, |t| Ok(format!("{t}a|1|5||h\n"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a|1|5||h\n");
+        // not UTF-8: the write is refused and the bytes stay
+        let bad = b"a|1|5||h\nb|\xff|5||h\n";
+        std::fs::write(&file, bad).unwrap();
+        assert!(write(&paths, |t| Ok(format!("{t}c|1|5||h\n"))).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), bad);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -14,7 +14,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
         }
     }
     let file = cx.paths.history();
-    let text = std::fs::read_to_string(&file).ok();
+    let text = agent_core::settings::text_if_there(&file).map_err(Stop::Die)?;
     // a key the history records was a setting once, so its past is read even after the registry
     // dropped it, as end and stale read its override; a key it never recorded must be a setting now.
     // A line that is not JSON is skipped here, so the read that prints the history reports it

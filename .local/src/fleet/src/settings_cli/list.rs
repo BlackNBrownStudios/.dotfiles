@@ -41,7 +41,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
         )));
     }
     let rows: Vec<Vec<String>> = cx
-        .live()
+        .live()?
         .lines()
         .filter(|l| !l.is_empty())
         .map(|l| l.splitn(5, '|').map(str::to_string).collect::<Vec<_>>())
@@ -91,7 +91,7 @@ fn text_view(cx: &Cx, lines: &[String], mut rows: Vec<Vec<String>>) {
     println!();
     println!("schedule ({}):", cx.paths.overrides.display());
     for r in &rows {
-        let (k, v, f, u, by) = (crate::nth(r, 0), crate::nth(r, 1), crate::nth(r, 2), crate::nth(r, 3), crate::nth(r, 4));
+        let [k, v, f, u, by]: [&str; 5] = std::array::from_fn(|i| crate::nth(r, i));
         if u.is_empty() {
             println!("  {k} {v} standing, since {}, by {by}", at(f));
         } else {

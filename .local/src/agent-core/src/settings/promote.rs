@@ -94,7 +94,6 @@ fn json_value(val: &str, ty: &str, old: &Value) -> Result<Value, String> {
     }
 }
 
-
 /// TEXT with the one `"FIELD": <value>` on the first line at or after the first holding ANCHOR that
 /// holds the field replaced by TO; the result must parse to WANT.
 fn line_edit(

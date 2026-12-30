@@ -189,7 +189,12 @@ impl<'a> Promote<'a> {
                 std::process::id(),
                 out.len()
             ));
-            let r = std::fs::copy(&f, &tmp)
+            // create_new is O_EXCL: a name already in the shared temp dir, a planted symlink too, fails here
+            let r = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .and_then(|mut to| std::io::copy(&mut std::fs::File::open(&f)?, &mut to))
                 .map_err(|e| format!("cannot copy it: {e}"))
                 .and_then(|_| edit(&tmp, op, arg, key, &self.val, &self.ty));
             let _ = std::fs::remove_file(&tmp);

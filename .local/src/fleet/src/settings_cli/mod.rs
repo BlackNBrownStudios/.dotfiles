@@ -122,10 +122,10 @@ impl Cx {
     }
 
     /// The overrides file's rows that have not ended, one `key|value|from|until|by` a line.
-    pub(crate) fn live(&self) -> String {
-        std::fs::read_to_string(&self.paths.overrides)
-            .map(|t| settings::live_rows(&t, self.now as f64))
-            .unwrap_or_default()
+    pub(crate) fn live(&self) -> Result<String, Stop> {
+        settings::text_if_there(&self.paths.overrides)
+            .map(|t| settings::live_rows(&t.unwrap_or_default(), self.now as f64))
+            .map_err(Stop::Die)
     }
 
     /// Who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the runner's
@@ -286,7 +286,7 @@ impl Cx {
             [k, f] => (*k, Some(*f)),
             _ => return Err(Stop::Usage),
         };
-        let live = self.live();
+        let live = self.live()?;
         let has_row = |k: &str| live.lines().any(|l| l.split('|').next() == Some(k));
         // an override of a key the registry dropped is read by nothing: anyone may end it, so stale
         // clears

@@ -334,6 +334,16 @@ fn glob(g: &str, s: &str) -> bool {
     true
 }
 
+/// A settings file's text, None when it is not there yet. Any other read error (unreadable, not UTF-8)
+/// is an error: read as empty, the next write would rewrite the file without its rows.
+pub fn text_if_there(file: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", file.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

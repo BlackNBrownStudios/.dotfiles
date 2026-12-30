@@ -13,7 +13,7 @@
 mod ops;
 pub mod promote;
 pub mod write;
-pub use ops::{agent_session, live_rows, stale, AGENT_ENV};
+pub use ops::{agent_session, live_rows, stale, text_if_there, AGENT_ENV};
 pub use write::log;
 
 use crate::digits;
