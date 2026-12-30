@@ -20,7 +20,7 @@ use crate::{bad, ApiResult, Shared};
 // mechanism: one read shared by reloads, as long as the sprint page's; no operator choice
 const PAGE_SECS: u64 = 15;
 /// The longest key a row id or an item slug is: one past it is no record's name.
-const KEY_MAX: usize = 200;
+const KEY_MAX: usize = 200; // limit(size): longer than any id or slug; no work waits on it
 
 /// Outdated by a queue or outbox event (watcher.rs), cleared by a write this server made.
 pub static PAGE: ReadCache<TaskPage, PAGE_SECS, String> = ReadCache::new("task-page");
