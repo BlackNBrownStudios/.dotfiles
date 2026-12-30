@@ -214,3 +214,46 @@ fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_wh
     assert_eq!((n(OPEN_ROWS), n("mine")), (2, 1));
     assert!(rows[1].held() && !rows[0].held());
 }
+
+// P8 (ar-12398): a split request says where its work went, as binks ar-3014 under bk-315 did.
+#[test]
+fn a_split_row_names_each_open_row_under_it_and_what_that_waits_on() {
+    let row = |id: &str, tags: &[&str], g: Row| Row {
+        id: Some(id.into()),
+        project: Some("binks".into()),
+        profile: "bnb".into(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..g
+    };
+    let mut f = Feed {
+        rows: vec![
+            row("ar-3014", &[], grouped(PLANNED, "child", "")),
+            row(
+                "bk-315",
+                &["of/ar-3014"],
+                grouped(ON_HUMAN, "ask", "wf0AXZ"),
+            ),
+            row("bk-316", &["of/AR-3014"], grouped(STARTED, "", "")),
+            // another profile's row with the same parent id is not under it
+            Row {
+                profile: "home".into(),
+                ..row("hm-1", &["of/ar-3014"], grouped(NEXT, "", ""))
+            },
+            // a row waiting on another row is no split, whatever hangs under it
+            row("ar-9", &[], grouped(PLANNED, "row", "ar-12")),
+            row("ar-10", &["of/ar-9"], grouped(NEXT, "", "")),
+        ],
+        ..Feed::default()
+    };
+    f.split_waits();
+    assert_eq!(
+        f.rows[0].when(),
+        "closing with child rows: bk-315 waiting on your answer: wf0AXZ; bk-316 started"
+    );
+    assert_eq!(f.rows[4].when(), "waiting on another row: ar-12");
+    assert_eq!(f.rows[4].split, None);
+    // negative control: with nothing open under it, the row says only its reason
+    f.rows.truncate(1);
+    f.split_waits();
+    assert_eq!(f.rows[0].when(), "closing with child rows");
+}

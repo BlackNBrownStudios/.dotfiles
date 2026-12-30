@@ -10,7 +10,7 @@ pub struct Notes<'a> {
     pub orphans: Option<&'a str>,
     /// the store sync probe's red line, when it ran and said one
     pub behind: &'a str,
-    /// oldest_requested's `{project, id, since, h}`
+    /// oldest_requested's `{project, id, since, h}`, and `via` for a split request
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked}`
     pub links: Option<Value>,
@@ -56,8 +56,11 @@ pub fn lines(n: &Notes) -> String {
     };
     orphans(n, &mut put);
     if let Some(r) = n.oldest.as_ref().filter(|r| matches!(r, Value::Obj(_))) {
+        let via = (r.at("via").as_str())
+            .map(|v| format!(" via its open child {v}"))
+            .unwrap_or_default();
         put(format!(
-            "requested_unstarted_h: oldest is {}:{}, open since {} ({}h)",
+            "requested_unstarted_h: oldest is {}:{}{via}, open since {} ({}h)",
             field(r, "project"),
             field(r, "id"),
             field(r, "since"),
@@ -296,6 +299,20 @@ mod tests {
         assert!(
             out.contains("oldest first: p:b1 (r 2026-12-01), p:b2 (r 2026-12-02)\n"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn a_split_request_names_the_open_child_it_ages_by() {
+        let mut n = base();
+        n.oldest =
+            j(r#"{"project":"binks","id":"ar-3014","since":"2026-12-05","h":600,"via":"bk-315"}"#);
+        assert!(
+            lines(&n).starts_with(
+                "requested_unstarted_h: oldest is binks:ar-3014 via its open child bk-315, open since 2026-12-05 (600h)\n"
+            ),
+            "{}",
+            lines(&n)
         );
     }
 

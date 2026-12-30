@@ -2,6 +2,7 @@
 //! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{landed, prkeys};
+use super::oldest_request;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -273,43 +274,13 @@ fn merged_open(l: &Links) -> Result<Option<usize>, String> {
     Ok(Some(n))
 }
 
-/// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none).
+/// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none),
+/// by the rule that names that row ([`oldest_request::oldest`]).
 fn requested_h(l: &Links) -> Result<Option<String>, String> {
     let Some(feed) = &l.feed else { return Ok(None) };
-    let dated = |s: &str| {
-        s.len() == 10
-            && s.bytes().enumerate().all(|(i, c)| {
-                if i == 4 || i == 7 {
-                    c == b'-'
-                } else {
-                    c.is_ascii_digit()
-                }
-            })
-    };
-    let oldest = feed
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|r| {
-            r.at("owner").as_str() == Some("agent")
-                && r.at("requested").truthy()
-                && r.at("state").as_str() == Some("open")
-        })
-        .filter(|r| r.at("since").as_str().is_some_and(dated))
-        .min_by(|a, b| {
-            ["since", "project", "id"]
-                .iter()
-                .map(|k| json::cmp(a.at(k), b.at(k)))
-                .find(|o| o.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-    let Some(r) = oldest else {
-        return Ok(Some("0".into()));
-    };
-    let since = r.at("since").text();
-    let e = fromdate(&format!("{since}T00:00:00Z"))
-        .ok_or(format!("chain-links: {since} is no date"))?;
-    Ok(Some(json::num(((l.t - e) as f64 / 3600.0).floor())))
+    let rows = oldest_request::oldest(std::slice::from_ref(feed), l.t)
+        .map_err(|e| format!("chain-links: {e}"))?;
+    Ok(Some(rows.first().map_or("0".into(), |r| r.at("h").text())))
 }
 
 /// A cost field as jq's `tonumber?` reads it: a number, or a string in the plain decimal form a

@@ -10,6 +10,10 @@ use crate::display::Shown;
 // mechanism: a cycle guard past the tree's depth, no operator choice
 const TREE_LINKS: usize = 8;
 
+/// The reason dispatch's record gives a row it holds back while open rows hang under it
+/// (`agent_core::board_count::says`).
+const SPLIT: &str = "child";
+
 impl Feed {
     /// Give every row its [`row_title`] (plan files under `home`), each row
     /// under an epic that epic's title, and each epic its [`Children`], counted over the open
@@ -71,6 +75,29 @@ impl Feed {
             };
         }
         self.tree_order();
+    }
+
+    /// Give each split row, one dispatch holds back as `child` (open rows hang under it), its
+    /// `split`: the open rows under it by an `of/<id>` tag in its profile, each with what it waits
+    /// on, else where it is (`bk-315 waiting on your answer: wf0AXZ; bk-316 started`), so a request
+    /// whose work moved to its children says where that work is.
+    pub fn split_waits(&mut self) {
+        let mut under: std::collections::HashMap<(String, String), Vec<String>> =
+            std::collections::HashMap::new();
+        for r in &self.rows {
+            let Some(id) = r.id.as_deref() else { continue };
+            let at = r.waits_on().unwrap_or_else(|| r.state_word().to_string());
+            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
+                let key = (r.profile.clone(), e.to_lowercase());
+                under.entry(key).or_default().push(format!("{id} {at}"));
+            }
+        }
+        for r in &mut self.rows {
+            let split = r.group.as_ref().is_some_and(|g| g.reason == SPLIT);
+            let key = (r.id.as_deref().filter(|_| split))
+                .map(|id| (r.profile.clone(), id.to_lowercase()));
+            r.split = key.and_then(|k| under.get(&k)).map(|w| w.join("; "));
+        }
     }
 
     /// Give every row its `depth` and `tree` key: per project, the epics' trees first in sheet
