@@ -16,6 +16,7 @@ use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need, say, Call};
+use crate::core_cli::telemetry::{self, Sourced};
 use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
@@ -91,28 +92,25 @@ fn token_env(dir: &str) -> String {
     }
 }
 
-/// claude-telemetry.sh, the one home of a Claude start's export env and of the tools it drops.
-fn telemetry() -> String {
+/// claude-telemetry.sh's environment, the one home of a Claude start's export env and of the tools it
+/// drops, sourced once for a start; None, said, where it is missing or fails.
+fn sourced() -> Option<Sourced> {
     let home = std::path::PathBuf::from(crate::var("HOME"));
-    crate::acct::launch::telemetry(&home).display().to_string()
+    telemetry::sourced(&home)
+        .map_err(|why| say(TOOL, &format!("{why}, so this start drops no tools, exports no telemetry and keeps the tmux server's Claude session vars")))
+        .ok()
 }
 
-/// The launch-line prefix claude-telemetry.sh gives: a parent Claude session's identity dropped, the
-/// shared launch env and (on the LAN) the OTel export, with spans labelled by the project of `cwd`,
-/// which on a placed start exists only on the worker, and by queue item. A pane runs no rc file, so
-/// only its launch line can carry these.
+/// The launch-line prefix claude-telemetry.sh's environment gives: a parent Claude session's identity
+/// dropped, the shared launch env and (on the LAN) the OTel export, with spans labelled by the project
+/// of `cwd`, which on a placed start exists only on the worker, and by queue item. A pane runs no rc
+/// file, so only its launch line can carry these.
 pub(super) fn telemetry_env(cwd: &str, slug: &str) -> String {
-    let f = telemetry();
-    let o = Opt {
-        env: &[("AGENT_QUEUE_ITEM", slug)],
-        ..Opt::default()
-    };
-    let r = run(&["bash", &f, "launch-env", cwd], &o);
-    if r.ok() {
-        return r.out.trim_end_matches('\n').into();
-    }
-    say(TOOL, &format!("no launch env from {f}, so this start exports no telemetry and keeps the tmux server's Claude session vars"));
-    String::new()
+    prefix(sourced().as_ref(), cwd, slug)
+}
+
+fn prefix(tel: Option<&Sourced>, cwd: &str, slug: &str) -> String {
+    tel.map(|t| t.prefix(cwd, slug)).unwrap_or_default()
 }
 
 /// ` --disallowedTools <list>` for a queue item's claude, the list claude-telemetry.sh's
@@ -120,20 +118,9 @@ pub(super) fn telemetry_env(cwd: &str, slug: &str) -> String {
 /// and whole word), ultracode or /loop keeps every tool. Why: matched in any case and inside words,
 /// "workflow" and "artifacts" (a CI task's words) kept them for 196 of 3690 items in a week; named
 /// exactly, 3 (ar-857).
-fn dropped_tools(it: &Value) -> String {
-    let f = telemetry();
-    if !std::path::Path::new(&f).is_file() {
-        say(
-            TOOL,
-            &format!("{f} is missing, so this start drops no tools"),
-        );
-        return String::new();
-    }
-    let r = run(
-        &["bash", &f, "exec", "printenv", "CLAUDE_AUTO_DROP_TOOLS"],
-        &Opt::default(),
-    );
-    drop_flag(r.out.trim(), &key_text(it, "task"))
+fn dropped_tools(it: &Value, tel: Option<&Sourced>) -> String {
+    let list = tel.and_then(|t| t.var("CLAUDE_AUTO_DROP_TOOLS")).unwrap_or_default();
+    drop_flag(&list, &key_text(it, "task"))
 }
 
 fn drop_flag(list: &str, task: &str) -> String {
@@ -300,12 +287,13 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     // the round pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is
     // an older run's (ar-9389).
     let mut cmd = String::new();
+    let tel = sourced();
     if !slug.is_empty() {
         cmd = format!("AGENT_QUEUE_ITEM={} AGENT_QUEUE_SID={} ", q(&slug), q(&sid));
         // Ahead of the next flag: it takes a list, so a brief after it would join it.
-        flags += &dropped_tools(it);
+        flags += &dropped_tools(it, tel.as_ref());
     }
-    cmd += &telemetry_env(cwd, &slug);
+    cmd += &prefix(tel.as_ref(), cwd, &slug);
     cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
     cmd += &token_env(&dir);
     cmd += &account_env(&dir);
