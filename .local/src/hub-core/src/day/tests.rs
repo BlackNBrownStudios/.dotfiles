@@ -57,7 +57,33 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
         values[0].contains('2') && values[2].contains('3') && values[3].contains("65"),
         "{values:?}"
     );
-    // The fleet's counts and holds are tiles, never a line of small text.
+    assert!(
+        !text.contains("since ?") && !text.contains("gathered ?"),
+        "the record's own stamps, whose offset has no colon, are read: {text}"
+    );
+    assert!(text.contains("bench 24h: 108 sessions"), "{text}");
+    // The sessions table: the main column never hides, the target loses its window.
+    let t = &p[1]["parts"][0];
+    let r = record();
+    let secs = day(Some(&r), &merges_by_hour(&r, &chrono::Utc), NOW);
+    let Part::Table(lb) = &secs[1].parts[0] else {
+        panic!("sessions is a table")
+    };
+    assert_eq!((lb.cols[0].drop, lb.cols[0].flex), (0, 16));
+    assert_eq!(t["rows"][0]["cells"][8]["v"], "dotfiles", "{t}");
+    // Newest timeline line first, the date dropped.
+    let tl = p[3]["parts"].to_string();
+    assert!(
+        tl.find("stage NEEDS").unwrap() < tl.find("new: NEEDS").unwrap(),
+        "{tl}"
+    );
+    assert!(!tl.contains("2026-11-03 12:06"), "{tl}");
+}
+
+#[test]
+fn the_fleet_counts_and_holds_are_tiles_never_a_line_of_small_text() {
+    let p = page(&record());
+    let text = p.to_string();
     let parts = p[0]["parts"].as_array().unwrap();
     let fleet = parts
         .iter()
@@ -93,27 +119,6 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
             .all(|l| !l.to_string().contains("working") && !l.to_string().contains("gpu")),
         "{text}"
     );
-    assert!(
-        !text.contains("since ?") && !text.contains("gathered ?"),
-        "the record's own stamps, whose offset has no colon, are read: {text}"
-    );
-    assert!(text.contains("bench 24h: 108 sessions"), "{text}");
-    // The sessions table: the main column never hides, the target loses its window.
-    let t = &p[1]["parts"][0];
-    let r = record();
-    let secs = day(Some(&r), &merges_by_hour(&r, &chrono::Utc), NOW);
-    let Part::Table(lb) = &secs[1].parts[0] else {
-        panic!("sessions is a table")
-    };
-    assert_eq!((lb.cols[0].drop, lb.cols[0].flex), (0, 16));
-    assert_eq!(t["rows"][0]["cells"][8]["v"], "dotfiles", "{t}");
-    // Newest timeline line first, the date dropped.
-    let tl = p[3]["parts"].to_string();
-    assert!(
-        tl.find("stage NEEDS").unwrap() < tl.find("new: NEEDS").unwrap(),
-        "{tl}"
-    );
-    assert!(!tl.contains("2026-11-03 12:06"), "{tl}");
 }
 
 #[test]
