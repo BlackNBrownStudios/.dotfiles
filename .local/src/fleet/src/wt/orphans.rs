@@ -62,11 +62,13 @@ fn procs_of(cg: &str) -> Vec<String> {
 /// [`closed_pane_scopes`] skips its scopes rather than read them as closed.
 fn live_panes() -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for srv in agent_core::tmux::servers().0 {
+    let tmux = program("WT_TMUX", "tmux");
+    // Every socket is probed under `timeout 5`: a wedged server lists none instead of hanging the sweep.
+    for srv in agent_core::tmux::sockets().unwrap_or_default() {
         let mut c = Command::new("timeout");
         c.args([
             "5",
-            "tmux",
+            &tmux,
             "-L",
             &srv,
             "list-panes",

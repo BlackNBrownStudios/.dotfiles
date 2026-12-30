@@ -72,6 +72,9 @@ fn linked_packages(top: &str) -> usize {
         .flatten()
         .flatten()
         .filter(|e| {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                return false; // the bash glob Packages/* skipped dot entries
+            }
             let p = e.path();
             fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink())
                 && p.exists()

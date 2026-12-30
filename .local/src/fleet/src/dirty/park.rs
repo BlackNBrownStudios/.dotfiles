@@ -87,7 +87,7 @@ fn stashes(repo: &str, rest: &[&str]) -> Outcome {
             .map_or(0, |d| d.as_secs()),
     )
     .unwrap_or(0)
-        - days * 86_400;
+        .saturating_sub(days.saturating_mul(86_400));
     let listing =
         git_text(repo, &["stash", "list", "--format=%H %ct %gs"], &[]).unwrap_or_default();
     let mut parked = 0;
