@@ -50,7 +50,7 @@ pub async fn opening(
     Query(q): Query<std::collections::BTreeMap<String, String>>,
 ) -> Result<Json<hub_core::opening::Page>, axum::http::StatusCode> {
     let site = q.get("site").map_or("kblab", String::as_str);
-    if !matches!(site, "kblab" | "agents" | "ops") {
+    if hub_core::layout::site(site).is_none() || site == "work" {
         return Err(axum::http::StatusCode::BAD_REQUEST);
     }
     let all = every(&s, Some(COLD_WAIT)).await;

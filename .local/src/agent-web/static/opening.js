@@ -1,7 +1,8 @@
 "use strict";
 // The three opening pages share one drawer and the cards' own figures.
 const OPENING_REFRESH_MS = 60e3;
-const openingStates = Object.fromEntries(["kblab", "agents", "ops"].map((site) => [site, { data: null, err: null, page: null, pageErr: null, open: {} }]));
+const OPENING_SITES = Object.keys(SITE_HOME).filter((site) => site !== "work");
+const openingStates = Object.fromEntries(OPENING_SITES.map((site) => [site, { data: null, err: null, page: null, pageErr: null, open: {} }]));
 
 // Where a site opens: its host when there is a site list, else its first tab on this host.
 function siteHref(site) {
@@ -101,7 +102,7 @@ function drawOpening(site) {
 }
 const renderOpening = (site) => { if (site !== "kblab" || !dirT.repaint()) drawOpening(site); };
 
-for (const site of ["kblab", "agents", "ops"]) {
+for (const site of OPENING_SITES) {
   const q = queryTab(SITE_HOME[site], {
     reads: () => [openingPath(site), site !== "ops" && "/api/vitals", site === "kblab" && dirT.path()],
     got: (p) => openingTake(site, p),
