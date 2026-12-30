@@ -537,11 +537,18 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         Ok(p) => p,
         Err(e) => return die(e),
     };
+    let sid = claude_sid(&caller, crate::env_set("CLAUDE_CODE_SESSION_ID"));
+    // A running item with no session is owned by nobody; the board's own pulls start their session after.
+    if a.running && sid.is_empty() && !caller.pull() {
+        addops::note("--running needs the calling claude's session (CLAUDE_CODE_SESSION_ID unset and no claude above this process): run it from the session that works the item");
+        return EX_NO_SESSION;
+    }
     let ctx = Ctx {
         window,
         host,
         pull_ok,
         aq_by,
+        sid,
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -794,6 +801,19 @@ struct Ctx {
     host: String,
     pull_ok: bool,
     aq_by: String,
+    /// The calling claude's session id (`claude_sid`); empty for a pull's own add.
+    sid: String,
+}
+
+/// A --running add that resolves no session exits 2, the refusal exit of `claim` (ar-12286).
+const EX_NO_SESSION: i32 = 2; // mechanism: the exit contract the item names
+
+/// The Claude session a --running add records: the environment's id, else the calling claude's, read
+/// from the process tree as claim reads it (ar-12286). Empty when none resolves.
+fn claude_sid(caller: &Caller, env: Option<String>) -> String {
+    env.filter(|e| !e.is_empty())
+        .or_else(|| Some(caller.session.clone()).filter(|s| caller.claude && !s.is_empty()))
+        .unwrap_or_default()
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
@@ -850,10 +870,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
         ),
-        (
-            "--sid",
-            crate::env_set("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
-        ),
+        ("--sid", x.sid.clone()),
         ("--aq-by", x.aq_by.clone()),
         ("--wake-lib", s.wake_lib()),
     ];
@@ -986,6 +1003,17 @@ mod tests {
         let c = call("add-run", &world_args(&s), more).unwrap();
         assert!(cli::only_world(&c, &addrun::FLAGS).is_ok());
         assert!(cli::hold_world(&c).is_ok());
+    }
+
+    #[test]
+    fn a_running_adds_session_is_the_environments_else_the_calling_claudes_ar_12286() {
+        let own = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
+        assert_eq!(claude_sid(&own, Some("e1".into())), "e1");
+        assert_eq!(claude_sid(&own, None), "c1");
+        assert_eq!(claude_sid(&own, Some(String::new())), "c1");
+        // NEGATIVE CONTROL: no claude above it and no environment id resolves nothing
+        let bare = Caller::parse(r#"{"kind":"human","session":"c1"}"#);
+        assert_eq!(claude_sid(&bare, None), "");
     }
 
     #[test]
