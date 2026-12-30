@@ -30,8 +30,8 @@ const VIEW_CTL = {};
 const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
 
 // A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed
-// the columns after it off a 1400px page: it may break after each dot.
-const dotted = (s) => esc(s).replace(/\./g, ".<wbr>");
+// the columns after it off a 1400px page: it may break after a dot inside it, never after a closing one.
+const dotted = (s) => esc(s).replace(/\.(?=\S)/g, ".<wbr>");
 
 // A pill's hue by its cell's tone: plain and dim are grey.
 const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
