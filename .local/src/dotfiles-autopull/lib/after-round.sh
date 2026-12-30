@@ -65,19 +65,23 @@ served_first() {
 }
 
 # after_turn <ref> -> succeeds when build_at builds its current crate now, after after_head: a head that moved the Rust
-# inputs first puts the served crates the round built before this one ahead of it again (served_again), unless this crate
-# or the one before it is such a build, so another crate builds between two of them and none starves.
-# shellcheck disable=SC2034 # build_at reads again and once
+# inputs (moved, kept until it is served) first puts the served crates the round built before this one ahead of it again
+# (served_again), unless this crate or the one before it is such a build, so another crate builds between two of them and
+# none starves. A move the round ends on is the next round's: the pass that pulled it asked for one (after_build).
+# shellcheck disable=SC2034 # build_at reads again, once and moved
 after_turn() {
   local was=$key
   after_head "$1"
+  [ "$key" = "$was" ] || moved=1
   if [ "$again" -gt 0 ]; then
     again=$((again - 1)) once=1
-  elif [ "$key" != "$was" ] && [ -z "$once" ] && served_again "$i"; then
-    return 1
-  else
-    once=''
+    return 0
   fi
+  if [ -n "$moved" ] && [ -z "$once" ]; then
+    moved=''
+    ! served_again "$i" || return 1
+  fi
+  once=''
 }
 
 # served_again <next> -> build_at's todo with the served crates it holds before the line at <next>-1 put again ahead of

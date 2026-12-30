@@ -392,7 +392,7 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key new crates pkgs='' synced='' i=0 again=0 once='' todo=()
+  local rev crate bins member b rel out rc left deadline how key new crates pkgs='' synced='' i=0 again=0 once='' moved='' todo=()
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
