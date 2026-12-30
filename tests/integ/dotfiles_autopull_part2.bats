@@ -68,14 +68,13 @@ load 'dotfiles_autopull'
 }
 
 @test "a tool the installer lists and this home never linked is built and linked, and a failed build links nothing (ar-10550)" {
-  # #6321's shape: kblab joined local_rust_tools, no home had a link, so no pass ever built it.
+  # #6321's shape: kblab joined local-rust-tools.list, no home had a link, so no pass ever built it.
   rust_tool agent-web agent-web 500
   local up="$SANDBOX/pub-up"
   mkdir -p "$up/.local/src/newt" "$up/.local/src/installation_scripts"
   printf '[package]\nname = "newt"\n\n[[bin]]\nname = "newt"\n' >"$up/.local/src/newt/Cargo.toml"
   printf '[workspace]\nmembers = [\n    "agent-web",\n    "newt",\n]\n' >"$up/.local/src/Cargo.toml"
-  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src/agent-web newt:.local/src/newt; }\n' \
-    >"$up/.local/src/installation_scripts/base_functions.sh"
+  printf 'agent-web:.local/src/agent-web\nnewt:.local/src/newt\n' >"$up/.local/src/installation_scripts/local-rust-tools.list"
   git -C "$up" add .local && git -C "$up" commit -qm 'newt' && git -C "$up" push -q origin HEAD:main
   git -C "$PUB" pull -q --ff-only
   printf 'newt newt\n' >>"$SANDBOX/bins"
@@ -111,8 +110,7 @@ build_fixture() {
   rust_tool hub-tui hub 500
   local up="$SANDBOX/pub-up"
   mkdir -p "$up/.local/src/installation_scripts"
-  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src/agent-web hub:.local/src/hub-tui; }\n' \
-    >"$up/.local/src/installation_scripts/base_functions.sh"
+  printf 'agent-web:.local/src/agent-web\nhub:.local/src/hub-tui\n' >"$up/.local/src/installation_scripts/local-rust-tools.list"
   git -C "$up" add .local && git -C "$up" commit -qm 'tools' && git -C "$up" push -q origin HEAD:main
   git -C "$PUB" pull -q --ff-only
   touch "$SANDBOX/cargo.builds"

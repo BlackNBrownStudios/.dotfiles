@@ -5,12 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Whether a `.local/bin` link's text points into a crate's release build (crate_target).
-pub(super) fn crate_target(t: &str) -> bool {
-    !t.starts_with("../../")
-        && t.strip_prefix("../")
-            .is_some_and(|rest| rest.contains("/target/release/"))
-}
+use crate::deploy::stow::crate_target;
 
 /// The built binary a crate link's text names under `checkout`.
 fn link_path(checkout: &Path, t: &str) -> PathBuf {
@@ -130,15 +125,6 @@ pub(super) fn in_member_target(public: &str, t: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_crate_link_points_into_a_release_build_inside_local() {
-        assert!(crate_target("../src/target/release/agent-queue"));
-        assert!(crate_target("../src/timebox/target/release/timebox"));
-        assert!(!crate_target("../../elsewhere/target/release/x"));
-        assert!(!crate_target("../lib/notes/notes"));
-        assert!(!crate_target("/abs/target/release/x"));
-    }
 
     #[test]
     fn members_and_bins_read_as_the_bash_reads_them() {
