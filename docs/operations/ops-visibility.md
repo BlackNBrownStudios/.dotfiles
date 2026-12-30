@@ -27,17 +27,17 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Space: head line (TUI only), table, notes, other's share past its bound on the web | `hub-core/src/workload.rs:173`, `:415` | `infra/machines` | `tui/board.rs:42`, `:76`; `tui/infratables.rs:440` | `web/infra.js:55` | both |
 | KPI tiles NODES, HEARTBEATS, AGENT RUNNERS (name, value) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | `tui/board.rs:111-131` | `web/infra.js:46` | both |
 | KPI sub-line and tone, the CI RUNNING tile; the CORES, MEM and DISK tiles (the TUI's Space head line) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | - | `web/infra.js:46` | web only |
-| Units head, line and rows; pending-jobs line | `hub-core/src/jobpods.rs:267-285`, `:419` | `infra/machines` | `tui/board.rs:111`, `:88` | `web/infra.js:41-55` | both |
+| Units head, line and rows (the pool block); pending-jobs line | `hub-core/src/jobpods.rs:267-285`, `:419`; `hub-core/src/infra/page/ci.rs` `pool` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Overall status pill (`cc:overall_status`) | `hub-core/src/infra.rs:284` | `infra` | `tui/app/draw.rs:124-133` (top bar, every tab) | `web/infra.js:599` (Infra tab only) | both |
 | Pool row: running, waiting, oldest, done 1h, 5h and 24h, usual, pass | `hub-core/src/machines.rs:214-241` | `infra/pools` | `tui/infratables.rs:574`, `:581` | `web/infra.js:153-168` | both |
 | Pool machines list and the off flag | `hub-core/src/machines.rs:246`, `:267` | `infra/pools` | `tui/infratables.rs:581`; the `off_line` text only here | `web/infra.js:153-168` | both |
 | Pool machine links | `hub-core/src/machines.rs:246` | `infra/pools` | - | `web/infra.js:153-168` | web only |
 | Pool page parts | `hub-core/src/pool_page.rs:57`, `:96`, `:143` | `infra/pools` | `tui/pooltab.rs` | `web/infra.js:545` | both |
-| CI MACHINES table: units, taken, real, free, mem, jobs | `hub-core/src/jobpods.rs:164-171`, `:252`, `:267-285` | `infra/ci` | `tui/infratables.rs:245`, `:269` | - | TUI only |
-| Machine slots and busy slots | `hub-core/src/machines.rs:69`, `:71` | `infra/ci` | `tui/infratables.rs:273` (CI MACHINES only) | - | TUI only |
-| Runners head (`Glance.head`) | `hub-core/src/ci.rs:629-694` | `infra/ci` | `tui/board.rs:139` | `web/infra.js:261` | both |
-| Failed in 24h | `hub-core/src/builds.rs:340` | `infra/ci` | `tui/board.rs:139` | `web/infra.js:257` | both |
-| Runners table: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:71`; `hub-core/src/ci/rows.rs:37` | `infra/ci` | `tui/infratables.rs:633`, `:638` | `web/infra.js:173-183` | both |
+| CI machines table: units, taken, real, mem, jobs, running | `hub-core/src/jobpods.rs:164-171`, `:252`; `hub-core/src/infra/page/ci.rs` `machines_table` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Machine slots and busy slots | `hub-core/src/machines.rs:69`, `:71` | `infra/ci` | `tui/pagedraw.rs` (CI machines only) | `web/page.js` (CI machines only) | both |
+| Runners head (`Glance.head`) | `hub-core/src/ci.rs:629-694`; `hub-core/src/infra/page/ci.rs` `ci_head` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Failed in 24h | `hub-core/src/builds.rs:340`; `hub-core/src/infra/page/ci.rs` `parts` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Runners table: host, slot, state, pool, ran, usual, job, ref | `hub-core/src/ci.rs:71`; `hub-core/src/infra/page/ci.rs` `runners_table` | `infra/ci` | `tui/pagedraw.rs` (the `e` fold) | `web/page.js` (a fold, shut) | both |
 | CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci.rs:201` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
 | Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-152`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
 | Waiting STARTS column | `hub-core/src/ci.rs:115-152` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
@@ -63,26 +63,25 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 
 ## Alerts
 
-Layout tab `alerts` (`layout.rs:507`): sections health, firing, fixes, watches, history. Alertmanager is read for active, unsilenced, uninhibited alerts only (`hub-core/src/alertmanager.rs:17`).
+Layout tab `alerts` (`layout.rs:507`): sections health, firing, fixes, watches, history. Alertmanager is read for active, unsilenced, uninhibited alerts only (`hub-core/src/alertmanager.rs:17`). Since ar-12048 the page is described once, `page.rs` (`hub-core/src/alerts/page.rs`), and both hubs draw that description (`tui/pagedraw.rs`, `web/page.js`); the surface columns name its builder, and `web/alerts.js` wires only the controls it marks.
 
 | Fact | hub-core source | Layout | hub TUI | agent-web | Shown |
 |---|---|---|---|---|---|
-| Alertmanager alert: name, severity, since, summary, description, runbook, labels, receivers | `hub-core/src/alertmanager.rs:26-37`; `hub-core/src/alerts.rs:663` | `alerts/firing` | `tui/alertstab.rs:293`, `:335-337` | `web/alerts.js:91`, `:131` | both |
-| Alert counts (rules and alerts) | `hub-core/src/alerts.rs:289` | `alerts/firing` | `tui/alertstab.rs:163-173` | `web/table.js:76-92` | both |
-| Health chips (`cc:domain_status`) | `hub-core/src/infra.rs:657`; `hub-core/src/alerts.rs:971` | `alerts/health` | `tui/alertstab.rs:404-433` (green folded) | `web/alerts.js:83` | both |
-| `cc:red_now` rows | `hub-core/src/alerts.rs:559`, `:895` | `alerts/firing` | `tui/alertstab.rs:293` | `web/alerts.js:91` | both |
-| Machinery reds: down runners, stuck runs, a metrics gap | `hub-core/src/alerts.rs:748`; `hub-core/src/infra.rs:525`, `:584` | `alerts/firing` | `tui/alertstab.rs:293` | `web/alerts.js:91` | both |
-| Tripped or errored watch in Firing, with its probe output | `hub-core/src/alerts.rs:621-628` | `alerts/firing` | `tui/alertstab.rs:316-362` | `web/alerts.js:123`, `:129` | both |
-| Fix owner join: owner, state, slug, PR | `hub-core/src/alerts.rs:597` | `alerts/firing` | `tui/alertstab.rs:339-342` | `web/alerts.js:93`, `:127` | both |
-| Standing holds | `hub-core/src/alerts.rs:767` | `alerts/firing` | `tui/alertstab.rs:293` | `web/alerts.js:138` | both |
-| Hold Release button | `hub-core/src/alerts.rs:767` | `alerts/firing` | - | `web/alerts.js:138` | web only |
-| Watches table | `hub-core/src/alerts.rs:222` | `alerts/watches` | `tui/alertstab.rs:228-290` | `web/alerts.js:241` | both |
-| Watch counts: watches, tripped, error | `hub-core/src/alerts.rs:289` | `alerts/watches` | `tui/alertstab.rs:233` | `web/alerts.js:252` | both |
-| Watch counts: ok and new | `hub-core/src/alerts.rs:289` | `alerts/watches` | `tui/alertstab.rs:235` | - | TUI only |
-| Fixes list: outcome, red, project, ticket, queued age | `hub-core/src/reds.rs:51`, `:177` | `alerts/fixes` | `tui/alertstab.rs:439` | `web/alerts.js:188`, `:197` | both |
-| Fix item, session and CI links | `hub-core/src/reds.rs:51` | `alerts/fixes` | - | `web/alerts.js:189-192` | web only |
-| History: Sentinel pages of the last 7 days | `hub-core/src/alerts.rs:931` | `alerts/history` | `tui/alertstab.rs:516` | `web/alerts.js:213` | both |
-| Spooled pages ntfy has not taken, with Resend | `hub-core/src/alerts.rs:348`, `:415` | `alerts/history` | - | `web/alerts.js:227`, `:232` | web only |
+| Alertmanager alert: name, severity, since, summary, description, runbook, labels, receivers | `hub-core/src/alertmanager.rs:26-37`; `hub-core/src/alerts.rs:663` | `alerts/firing` | `page.rs` `firing_cells`, `pages` | `page.rs` `firing_cells`, `pages` | both |
+| Alert counts (rules and alerts) | `hub-core/src/alerts.rs:289` | `alerts/firing` | `page.rs` `firing` | `page.rs` `firing` | both |
+| Health chips (`cc:domain_status`) | `hub-core/src/infra.rs:657`; `hub-core/src/alerts.rs:971` | `alerts/health` | `page.rs` `health` | `page.rs` `health` | both |
+| `cc:red_now` rows | `hub-core/src/alerts.rs:559`, `:895` | `alerts/firing` | `page.rs` `firing_cells` | `page.rs` `firing_cells` | both |
+| Machinery reds: down runners, stuck runs, a metrics gap | `hub-core/src/alerts.rs:748`; `hub-core/src/infra.rs:525`, `:584` | `alerts/firing` | `page.rs` `firing_cells` | `page.rs` `firing_cells` | both |
+| Tripped or errored watch in Firing, with its probe output | `hub-core/src/alerts.rs:621-628` | `alerts/firing` | `page.rs` `opened` | `page.rs` `opened` | both |
+| Fix owner join: owner, state, slug, PR | `hub-core/src/alerts.rs:597` | `alerts/firing` | `page.rs` `firing_cells`, `opened` | `page.rs` `firing_cells`, `opened` | both |
+| Standing holds | `hub-core/src/alerts.rs:767` | `alerts/firing` | `page.rs` `firing_cells` | `page.rs` `firing_cells` | both |
+| Hold Release button | `hub-core/src/alerts.rs:767` | `alerts/firing` | - | `page.rs` `opened` (`hold-release`), `web/alerts.js` `holdRelease` | web only |
+| Watches table | `hub-core/src/alerts.rs:222` | `alerts/watches` | `page.rs` `watches`, `watch_cells` | `page.rs` `watches`, `watch_cells` | both |
+| Watch counts: watches, needing a look, paused, quarantined (the ok and new counts are no longer shown) | `hub-core/src/alerts.rs:289` | `alerts/watches` | `page.rs` `watches` (head count and says line) | `page.rs` `watches` (head count and says line) | both |
+| Fixes list: outcome, red, project, ticket, queued age | `hub-core/src/reds.rs:51`, `:177` | `alerts/fixes` | `page.rs` `fix_cells` | `page.rs` `fix_cells` | both |
+| Fix item, session and CI links | `hub-core/src/reds.rs:51` | `alerts/fixes` | `page.rs` `fix_cells` (text) | `page.rs` `fix_cells` | both |
+| History: Sentinel pages of the last 7 days | `hub-core/src/alerts.rs:931` | `alerts/history` | `page.rs` `history` | `page.rs` `history` | both |
+| Spooled pages ntfy has not taken, with Resend | `hub-core/src/alerts.rs:348`, `:415` | `alerts/history` | - | `page.rs` `history` (`flush`), `web/alerts.js` | web only |
 | Alerts that name a machine, on the machine page | `hub-core/src/alerts.rs:425` | `infra/machines` | `tui/machinetab.rs:633` | `web/infra.js` (machine page) | both |
 
 ## Ops
@@ -101,20 +100,19 @@ Layout tab `ops` (`layout.rs:540`): no sections; `hub_core::cards::overview` dra
 
 ## Releases
 
-Layout tab `releases` (`layout.rs:552`): sections table, detail, swimlanes, flags. An app page is the `detail` section of one row.
+Layout tab `releases` (`layout.rs:552`): sections table, detail, swimlanes, flags. An app page is the `detail` section of one row. Since ar-12167 the Apps table is described once, `page.rs` (`hub-core/src/releases/page.rs`), and both hubs draw that description (`tui/pagedraw.rs`, `web/page.js`); since ar-12301 an app's page (`page::app`: stage, channels, history, builds), the release page and the version page are too (`page::release`, `page::version`); an app's status, changelog and flags are still drawn by each hub.
 
 | Fact | hub-core source | Layout | hub TUI | agent-web | Shown |
 |---|---|---|---|---|---|
-| App row: level, stage, released text, coverage, gaps | `hub-core/src/releases.rs:244`, `:390`, `:432`, `:703`, `:794` | `releases/table` | `tui/releases.rs:412-441` | `web/releases.js:66-76` | both |
-| Release-line summary, question line, other-releases fold | `hub-core/src/releases.rs:792`, `:353`, `:359` | `releases/table` | `tui/releases.rs:334`, `:353`, `:640` | - | TUI only |
-| Release runs count | `hub-core/src/builds.rs:474` | `releases/table` | `tui/releases.rs:152` | `web/releases.js:47` | both |
-| Channels: pin, live version, drift, tag, deps, deploy history and error, watches | `hub-core/src/releases.rs:221-271` | `releases/detail` | `tui/releases.rs:466-518` | `web/releases.js:152-158`, `:277-285` | both |
-| Side source, image and error | `hub-core/src/releases.rs:58-76` | `releases/detail` | `tui/releases.rs:444` | `web/releases.js:232-236` | both |
-| Last deploy line, deploy build and run link, side build and reason | `hub-core/src/releases.rs:114-126`, `:62`, `:70`, `:265` | `releases/detail` | - | `web/releases.js:234`, `:270-282` | web only |
-| Tag history | `hub-core/src/release_graph.rs:155-180` | `releases/detail` | `tui/releases.rs:650-686` (8 lines, no link) | `web/releases.js:197-209` | both |
-| Builds tied to a tag | `hub-core/src/releases.rs:383`, `:408-426` | `releases/detail` | `tui/releases.rs:730-745` | `web/releases.js:218-225` | both |
+| App row: level, stage, released text, coverage, gaps | `hub-core/src/releases.rs:244`, `:390`, `:432`, `:703`, `:794` | `releases/table` | `page.rs` `row`, `page` | `page.rs` `row`, `page` | both |
+| Apps summary and question line | `hub-core/src/releases.rs:792`, `:353` | `releases/table` | `page.rs` `page` | `page.rs` `page` | both |
+| Other-releases fold | `hub-core/src/releases.rs:359` | `releases/table` | `tui/releases.rs:640` | - | TUI only |
+| Release runs count | `hub-core/src/builds.rs:474` | `releases/table` | `page.rs` `page` | `page.rs` `page` | both |
+| Channels: pin, live version, drift, tag, deps, deploy history and error, watches; each side's source, image, build, reason and error | `hub-core/src/releases.rs` `Release`, `Side` | `releases/detail` | `page.rs` `app` (`channel_row`, `channel`) | `page.rs` `app` | both |
+| Tag history | `hub-core/src/release_graph.rs` `Shipment` | `releases/detail` | `page.rs` `app` | `page.rs` `app` | both |
+| Builds tied to a tag | `hub-core/src/releases.rs` `AppBuild` | `releases/detail` | `page.rs` `app` | `page.rs` `app` | both |
 | Changelog | `hub-core/src/releases.rs:1371` | `releases/detail` | `tui/releases.rs:690-723` | `web/releases.js:259` | both |
-| Release page and version page | `hub-core/src/release_page.rs:200-228`; `hub-core/src/version_page.rs:169-187` | `releases/detail` | `tui/releases.rs:520`, `:530` | `web/releases.js:604`, `:623` | both |
+| Release page and version page | `hub-core/src/release_page.rs`, `hub-core/src/version_page.rs`; described in `hub-core/src/releases/page.rs` `release`, `version` | `releases/detail` | `page.rs` `release`, `version` | `page.rs` `release`, `version` | both |
 | Flow lanes | `hub-core/src/lanes.rs:304`, `:375`, `:484` | `releases/swimlanes` | `tui/releases.rs:898` | `web/releases.js:437-455` | both |
 | Flags: files, items, rollout, switch | `hub-core/src/app_flags.rs:83`, `:146`, `:159-171`, `:260-327` | `releases/flags` | - (a pointer to agent-web only, `tui/releases.rs:750`, `:867`) | `web/releases.js:467-520`, `:526` | web only |
 | Flag counts on a project page | `hub-core/src/app_flags.rs:311-327` | `releases/flags` | - | `web/projects.js:396-402` | web only |
@@ -165,7 +163,7 @@ The last row's unread kinds are unread by the code; whether any such schedule ex
 
 The Shown column marks them. By section:
 
-- Infra, TUI only: the CI MACHINES table and the machine slot columns (`tui/infratables.rs:245`), the Waiting STARTS column, the 30-day run counts line (`tui/builds.rs:70`), the pipelines summary line. Web only: the machine split tooltip and core_busy strip, KPI sub-lines and tones, CI day tiles, the run forge, event, title, PRs and per-job steps, the pipeline running count, the whole Tests suites block and the Flake table, the Jobs CI count line, provider links.
+- Infra, TUI only: the Waiting STARTS column, the 30-day run counts line (`tui/builds.rs:70`), the pipelines summary line. Web only: the machine split tooltip and core_busy strip, KPI sub-lines and tones, CI day tiles, the run forge, event, title, PRs and per-job steps, the pipeline running count, the whole Tests suites block and the Flake table, the Jobs CI count line, provider links.
 - Alerts, TUI only: the ok and new watch counts. Web only: the hold Release button, fix links, spooled pages with Resend, and the watch and fix chips and search.
 - Ops, web only: the card "counted" tooltip and "+N more" link.
 - Releases, TUI only: the release summary, question line and others fold. Web only: all flag data, the last deploy line, deploy and side build detail, Gatus latency bars, check group and monitor link.

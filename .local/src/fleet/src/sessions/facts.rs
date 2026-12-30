@@ -7,6 +7,7 @@
 use crate::acct::park::sys::tmux_read;
 pub(super) use crate::json::values;
 use crate::json::Value;
+use crate::text::records;
 use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -14,14 +15,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-/// The lines of `text` as awk reads them: a last line with no newline counts, an empty text has none.
-pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .filter(move |_| !text.is_empty())
-}
 
 fn joined(set: BTreeSet<String>) -> String {
     set.into_iter().map(|s| s + "\n").collect()
@@ -62,7 +55,7 @@ pub fn asks_for(pending: &str, sid: &str) -> String {
     if sid.is_empty() {
         return String::new();
     }
-    lines(pending)
+    records(pending)
         .filter_map(|l| {
             let mut c = l.split('\t');
             (c.next() == Some(sid)).then(|| format!("{}\n", c.next().unwrap_or("")))
@@ -77,7 +70,7 @@ pub fn parked_of(pending: &str, ids: &str) -> usize {
     }
     let want = format!(",{ids},");
     let mut seen = HashSet::new();
-    lines(pending)
+    records(pending)
         .filter(|l| {
             let c: Vec<&str> = l.split('\t').collect();
             let (id, until) = (
@@ -98,7 +91,7 @@ pub fn parked_of(pending: &str, ids: &str) -> usize {
 pub fn handed_asks(pending: &str, qheld: &str, me: &str) -> String {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut joiner = HashSet::new();
-    for l in lines(pending) {
+    for l in records(pending) {
         let mut c = l.split('\t');
         let (owner, id) = (c.next().unwrap_or(""), c.next().unwrap_or(""));
         if id.is_empty() {
@@ -111,7 +104,7 @@ pub fn handed_asks(pending: &str, qheld: &str, me: &str) -> String {
         }
     }
     let mut out = BTreeSet::new();
-    for l in lines(qheld) {
+    for l in records(qheld) {
         let mut c = l.split('\t');
         let (id, sessions) = (c.next().unwrap_or(""), c.next().unwrap_or(""));
         let ran = sessions.split_whitespace().any(|s| s == me);
@@ -148,7 +141,7 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     let Some(own) = own_list(rel, &["own"]) else {
         return String::new();
     };
-    let open: HashSet<&str> = lines(pending)
+    let open: HashSet<&str> = records(pending)
         .filter_map(|l| l.split('\t').nth(1).filter(|id| !id.is_empty()))
         .collect();
     let items = values(items);
@@ -156,10 +149,10 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     for item in owned(&items, &own) {
         let tags = item.at("tags").as_str().unwrap_or("");
         for tag in tags.split_whitespace() {
-            let Some(id) = tag.strip_prefix("ask:") else {
+            let Some(id) = crate::queue::gatetag::ask_id(tag) else {
                 continue;
             };
-            let id = id.split('=').next().unwrap_or("");
+            let id = id.as_str();
             if open.contains(id) {
                 out.insert(id.to_string());
             }
@@ -213,7 +206,7 @@ pub fn asks_waited(pending: &str, items: &str, rel: &str, ids: &[String]) -> Vec
     };
     // (id, poster, task), the poster being an ask's first owner line.
     let mut seen = HashSet::new();
-    let asks: Vec<(&str, &str, &str)> = lines(pending)
+    let asks: Vec<(&str, &str, &str)> = records(pending)
         .filter_map(|l| {
             let c: Vec<&str> = l.split('\t').collect();
             let id = c.get(1).copied().filter(|id| seen.insert(*id))?;
@@ -300,7 +293,7 @@ pub fn restored_panes(panel: &str) -> String {
             "-F",
             "#{pane_id} #{@fleet_restored}",
         ];
-        for l in lines(&tmux_read(&srv, &fmt).unwrap_or_default()) {
+        for l in records(&tmux_read(&srv, &fmt).unwrap_or_default()) {
             out.push_str(&format!("{srv}/{l}\n"));
         }
     }
@@ -317,7 +310,7 @@ pub fn quiet_before(restored: &str, host: &str, pane: &str, since: &str) -> Stri
         return "-".into();
     }
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    lines(restored)
+    records(restored)
         .map(|l| l.split_whitespace())
         .filter_map(|mut f| Some((f.next()?, f.next()?)))
         .find(|(p, at)| *p == pane && digits(at))
@@ -352,7 +345,7 @@ fn pane_gone_in(list: &str, pane: &str, parked: u64) -> bool {
     if list.is_empty() {
         return false;
     }
-    let mut rows = lines(list).map(|l| l.split_whitespace());
+    let mut rows = records(list).map(|l| l.split_whitespace());
     match rows.find_map(|mut f| (f.next() == Some(pane)).then(|| f.next())) {
         Some(Some(created)) => parked::made_after(created, parked),
         _ => true,

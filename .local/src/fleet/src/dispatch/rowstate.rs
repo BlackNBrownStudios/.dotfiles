@@ -16,12 +16,11 @@
 use super::op::Ops;
 use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
-use super::suggest::word;
 use super::{status, sys, verbs};
 use crate::call::{emit, say};
 use crate::clock;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::queue::itemevent::chain_event;
 use crate::var;
 use agent_core::files;
@@ -64,7 +63,7 @@ fn text(report: &Value) -> String {
         rows.len()
     )];
     out.extend(rows.iter().map(|r| {
-        let f = |k| word(r, k);
+        let f = |k| field(r, k);
         let (key, project, state, owner) = (f("key"), f("project"), f("state"), f("owner"));
         let why = match f("why") {
             "" => String::new(),
@@ -79,7 +78,7 @@ fn text(report: &Value) -> String {
             n if n > 0.0 => format!(" ({n} unowned)"),
             _ => String::new(),
         };
-        let (state, owner) = (word(c, "state"), word(c, "owner"));
+        let (state, owner) = (field(c, "state"), field(c, "owner"));
         format!("  {state}, {owner}: {}{unowned}", c.at("rows").text())
     }));
     out.push(format!("board_unowned_rows={unowned}"));
@@ -92,7 +91,7 @@ fn live(row: &Value) -> bool {
 
 /// A path the bash entry exports.
 fn path(name: &str) -> Result<PathBuf, String> {
-    let p = sys::var(name).map(PathBuf::from);
+    let p = crate::env_set(name).map(PathBuf::from);
     p.ok_or_else(|| format!("{name} is not set"))
 }
 
@@ -215,7 +214,7 @@ fn skip_gate(row: &Value) -> Option<&'static str> {
     if row.at("judge_rule").truthy() {
         return state_gate("skipped");
     }
-    state_gate(word(row, "state"))
+    state_gate(field(row, "state"))
 }
 
 /// The rows of `now` with a gate whose gate or judge rule `was` does not have: a row held pass after
@@ -247,22 +246,22 @@ fn skip_events(was: &Value, now: &Value) {
         .filter_map(|l| l.split('\t').next())
         .collect();
     for (r, gate) in skips(was, now) {
-        let key = word(r, "key");
+        let key = field(r, "key");
         if !known.contains(&gate) {
             let why = format!("skipped: gate {gate} is not in {file}, no event for {key}");
             say(sys::TOOL, &why);
             continue;
         }
-        let why = match word(r, "judge_call") {
+        let why = match field(r, "judge_call") {
             "" => format!("gate={gate}"),
             call => format!("gate={gate} judge_call={call}"),
         };
-        let text = match word(r, "text") {
+        let text = match field(r, "text") {
             "" => key,
             text => text,
         };
         let flags = [("--id", key), ("--why", why.as_str()), ("--by", sys::TOOL)];
-        chain_event("dispatch", "skipped", word(r, "project"), text, &flags);
+        chain_event("dispatch", "skipped", field(r, "project"), text, &flags);
     }
 }
 
@@ -311,7 +310,7 @@ pub(super) fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    files::append(file, &format!("{line}\n"))?;
+    files::append(file, format!("{line}\n"))?;
     let text = std::fs::read_to_string(file)?;
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= keep * 2 {

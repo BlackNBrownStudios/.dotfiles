@@ -19,7 +19,10 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::links::Link;
-use crate::release_lists;
+
+mod phone;
+pub(crate) use phone::phone_table;
+pub use phone::{phone_tables, role_of, PhoneTable};
 
 /// A row's value in one column: what `key:value` matches and what the sort orders.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,8 +128,11 @@ pub trait Row {
     const PIN: &'static str = "";
     /// The column a phone row leads with, full width and wrapping. Empty keeps the plain table.
     const LEAD: &'static str = "";
-    /// The few columns under the lead on a phone; the rest wait for a tap.
+    /// The few columns a phone card shows under its title; the rest wait for a tap.
     const GLANCE: &'static [&'static str] = &[];
+    /// The `GLANCE` column that says the row's state: a phone card draws it top right on every
+    /// table, so the eye finds it in one place. Empty for a table whose rows have no state.
+    const STATUS: &'static str = "";
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
@@ -141,6 +147,14 @@ pub trait Row {
     fn val(&self, col: &str) -> Val;
     /// Whether the row is under the chip `state`, one of `STATES` past the first.
     fn in_state(&self, state: &str) -> bool;
+    /// Whether `chip` can be counted over `rows`, the table's rows before any query: a chip whose
+    /// source was not read is left out, never drawn as 0.
+    fn counted(_rows: &[&Self], _chip: &str) -> bool
+    where
+        Self: Sized,
+    {
+        true
+    }
     /// Whether the first chip, the view the table opens on, keeps the row: every row, unless the
     /// table opens on less (Queue's `active` leaves done out, one chip away).
     fn in_default(&self) -> bool {
@@ -194,6 +208,7 @@ impl<T: Row> Row for &T {
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
     const GLANCE: &'static [&'static str] = T::GLANCE;
+    const STATUS: &'static str = T::STATUS;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
     const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
@@ -203,6 +218,9 @@ impl<T: Row> Row for &T {
     }
     fn in_state(&self, state: &str) -> bool {
         (*self).in_state(state)
+    }
+    fn counted(rows: &[&Self], chip: &str) -> bool {
+        T::counted(&rows.iter().map(|r| **r).collect::<Vec<_>>(), chip)
     }
     fn in_default(&self) -> bool {
         (*self).in_default()
@@ -414,150 +432,8 @@ pub struct Column {
     pub sort: Option<Dir>,
     pub next_sort: String,
     pub next_dir: Dir,
-    /// How a phone draws it: `lead`, `glance`, or empty for a column that waits for a tap.
+    /// How a phone card draws it: `lead`, `status`, `glance`, or empty for a column that waits for a tap.
     pub role: Cow<'static, str>,
-}
-
-/// One table's phone layout: what the render harness draws its fixtures with.
-#[derive(Serialize, Debug)]
-pub struct PhoneTable {
-    pub columns: &'static [&'static str],
-    pub lead: &'static str,
-    pub glance: &'static [&'static str],
-}
-
-/// How a phone draws the column `key` of a table with this lead and glance.
-pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
-    if key == lead {
-        "lead"
-    } else if glance.contains(&key) {
-        "glance"
-    } else {
-        ""
-    }
-}
-
-pub(crate) fn phone_table<R: Row>() -> PhoneTable {
-    PhoneTable {
-        columns: R::COLUMNS,
-        lead: R::LEAD,
-        glance: R::GLANCE,
-    }
-}
-
-/// The Costs tab's tables: its section tables, then each cut of the main one, whose first column leads.
-fn cost_tables() -> impl Iterator<Item = PhoneTable> {
-    let sections = [
-        phone_table::<crate::burn::Account>(),
-        phone_table::<crate::budget::Bill>(),
-        phone_table::<crate::spend_history::Period>(),
-        phone_table::<crate::spend_history::Tot>(),
-        phone_table::<crate::tokens::Share>(),
-        phone_table::<crate::tokens::LfTool>(),
-    ];
-    let cuts = crate::costs::CUTS.iter().map(|cut| {
-        let columns = crate::costs::columns(cut);
-        PhoneTable {
-            columns,
-            lead: columns[0],
-            glance: crate::costs::CUT_GLANCE,
-        }
-    });
-    sections.into_iter().chain(cuts)
-}
-
-/// Every table that names a phone layout, each Costs cut being one of its own.
-pub fn phone_tables() -> Vec<PhoneTable> {
-    row_tables()
-        .into_iter()
-        .chain(fleet_tables())
-        .chain(release_lists::phone_tables())
-        .chain(crate::project_lists::phone_tables())
-        .chain(cost_tables())
-        .collect()
-}
-
-/// The fleet's tables: Runners, a runner page's lists (an intake runner's intake steps included) and the judges' verdicts.
-fn fleet_tables() -> [PhoneTable; 9] {
-    use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
-    [
-        phone_table::<Watch>(),
-        phone_table::<Who>(),
-        phone_table::<AskVerdict>(),
-        phone_table::<Verdict>(),
-        phone_table::<Outcome>(),
-        phone_table::<Call>(),
-        phone_table::<Score>(),
-        phone_table::<Cell>(),
-        phone_table::<crate::outbox::Step>(),
-    ]
-}
-
-/// The phone layout of every `Row` table.
-fn row_tables() -> Vec<PhoneTable> {
-    let mut all = vec![
-        phone_table::<crate::home::Need>(),
-        phone_table::<crate::proposals::Proposal>(),
-        phone_table::<crate::proposals::StreamRow>(),
-        phone_table::<crate::boards::Ask>(),
-        phone_table::<crate::queue::QueueRow<'static>>(),
-        phone_table::<crate::tasks::Row>(),
-        phone_table::<crate::tasks::SprintRow>(),
-        phone_table::<crate::project_sprints::Past>(),
-        phone_table::<crate::project_sprints::LastScore>(),
-        phone_table::<crate::sprint_page::AreaLine>(),
-        phone_table::<crate::sprint_page::AcrossLine>(),
-        phone_table::<crate::projects::Card>(),
-        phone_table::<crate::deliverables::Deliverable>(),
-        phone_table::<crate::stages::Project>(),
-        phone_table::<crate::stages::Requirement>(),
-        phone_table::<crate::departments::Product>(),
-        phone_table::<crate::session_table::SessionRow>(),
-        phone_table::<crate::agent_lanes::Lane>(),
-        phone_table::<crate::jobs::Job>(),
-        phone_table::<crate::actions::Action>(),
-        phone_table::<crate::alerts::Alert>(),
-        phone_table::<crate::alerts::Pending>(),
-        phone_table::<crate::reds::Red>(),
-        phone_table::<crate::sites::DirHost>(),
-        phone_table::<crate::schedules::Schedule>(),
-        phone_table::<crate::flow::lanes::LaneRow>(),
-        phone_table::<crate::flow::StageRow>(),
-        phone_table::<crate::releases::App>(),
-        phone_table::<crate::builds::Run>(),
-        phone_table::<crate::pipelines::Pipeline>(),
-        phone_table::<crate::pipelines::DetailRun>(),
-        phone_table::<crate::run_detail::JobRow>(),
-        phone_table::<crate::junit::Suite>(),
-        phone_table::<crate::junit::Case>(),
-        phone_table::<crate::quarantine::Entry>(),
-        phone_table::<crate::flake_read::Entry>(),
-        phone_table::<crate::sections::Section>(),
-        phone_table::<crate::spend_history::SessRow>(),
-        phone_table::<crate::worklog::Work>(),
-        phone_table::<crate::log_bench::BenchSession>(),
-        phone_table::<crate::reports::Row>(),
-        phone_table::<crate::intake_trace::Line>(),
-        phone_table::<crate::intake_dropped::Line>(),
-        phone_table::<crate::machines::Machine>(),
-        phone_table::<crate::machines::Pool>(),
-        phone_table::<crate::ci::Slot>(),
-        phone_table::<crate::ci::Queued>(),
-        phone_table::<crate::providers::Provider>(),
-    ];
-    all.extend(settings_tables());
-    all
-}
-
-/// The Settings tab's tables, and Flow's project switch tables served from the same read.
-fn settings_tables() -> Vec<PhoneTable> {
-    vec![
-        phone_table::<crate::settings_rows::SettingRow>(),
-        phone_table::<crate::settings_live::HoldRow>(),
-        phone_table::<crate::settings_rows::IntakeSwitches>(),
-        phone_table::<crate::settings_rows::DispatchSwitches>(),
-        phone_table::<crate::settings_page::Event>(),
-    ]
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
@@ -613,6 +489,16 @@ pub struct Summary {
     /// Which page of the view's rows were sent ([`page`]); absent when every row was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pager: Option<Pager>,
+}
+
+impl Summary {
+    /// A table head's count: all its rows, or how many of them its view keeps (`3 of 12`).
+    pub fn count(&self) -> String {
+        match self.shown == self.total {
+            true => self.total.to_string(),
+            false => format!("{} of {}", self.shown, self.total),
+        }
+    }
 }
 
 /// A paged table's place: page `page` (from 1) of `pages`, `per` rows a page. The web draws one
@@ -755,19 +641,22 @@ impl<'a> Keys<'a> {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
     }
 
-    /// The page of `rows` these keys ask for, `per` a page, with its summary: the cut a board
-    /// holding a second table makes of a list it already has.
+    /// The page of `rows` these keys ask for, `per` a page, with its summary: the rows a described
+    /// table draws and the view it carries.
+    pub fn shown_page<'r, R: Row>(&self, rows: &'r [R], per: usize) -> (Vec<&'r R>, Summary) {
+        self.view::<R>().shown_page(rows, self.page(), per)
+    }
+
+    /// [`Keys::shown_page`] owned: the cut a board holding a second table makes of a list it already has.
     pub fn cut<R: Row + Clone>(&self, rows: &[R], per: usize) -> (Vec<R>, Summary) {
-        let (mut kept, mut table) = self.view::<R>().summary(rows);
-        page(&mut kept, &mut table, self.page(), per);
+        let (kept, table) = self.shown_page(rows, per);
         (kept.into_iter().cloned().collect(), table)
     }
 
-    /// The page of `rows` these keys ask for, `per` a page, as a surface answers it: the rows it
-    /// keeps and the controls that drew them, `{rows, table}`.
+    /// [`Keys::shown_page`] as a surface answers it: the rows it keeps and the controls that drew
+    /// them, `{rows, table}`.
     pub fn page_json<R: Row + Serialize>(&self, rows: &[R], per: usize) -> serde_json::Value {
-        let (mut kept, mut table) = self.view::<R>().summary(rows);
-        page(&mut kept, &mut table, self.page(), per);
+        let (kept, table) = self.shown_page(rows, per);
         serde_json::json!({ "rows": kept, "table": table })
     }
 }
@@ -849,6 +738,7 @@ impl View {
     pub fn states<R: Row>(&self, rows: &[R]) -> Vec<Chip> {
         let ts = terms::<R>(&self.q);
         let kept: Vec<&R> = rows.iter().filter(|r| keeps(&ts, *r)).collect();
+        let all: Vec<&R> = rows.iter().collect();
         R::STATES
             .iter()
             .enumerate()
@@ -870,6 +760,7 @@ impl View {
                         .map(|(_, m)| crate::display::Shown::note_kept(m)),
                 }
             })
+            .filter(|c| R::counted(&all, &c.state))
             .enumerate()
             .filter(|(i, c)| !R::HIDE_EMPTY || *i == 0 || c.n > 0 || c.state == self.state)
             .map(|(_, c)| c)
@@ -1004,6 +895,18 @@ impl View {
         }
     }
 
+    /// Page `pg` of the rows the view keeps, `per` a page, with the controls that drew them.
+    pub fn shown_page<'a, R: Row>(
+        &self,
+        rows: &'a [R],
+        pg: usize,
+        per: usize,
+    ) -> (Vec<&'a R>, Summary) {
+        let (mut kept, mut table) = self.summary(rows);
+        page(&mut kept, &mut table, pg, per);
+        (kept, table)
+    }
+
     /// The rows the view keeps and the controls that drew them.
     pub fn summary<'a, R: Row>(&self, rows: &'a [R]) -> (Vec<&'a R>, Summary) {
         let shown = self.apply(rows);
@@ -1016,7 +919,7 @@ impl View {
                     sort: (self.sort == *key).then_some(self.dir),
                     next_sort,
                     next_dir,
-                    role: Cow::Borrowed(role_of(key, R::LEAD, R::GLANCE)),
+                    role: Cow::Borrowed(role_of(key, R::LEAD, R::STATUS, R::GLANCE)),
                 }
             })
             .collect();
@@ -1046,17 +949,6 @@ fn next_of(list: &[&str], cur: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn phone_roles_name_real_columns() {
-        for t in super::phone_tables() {
-            assert!(t.columns.contains(&t.lead), "lead {}", t.lead);
-            assert!(t.glance.len() <= 3, "{} glances at too much", t.lead);
-            for g in t.glance {
-                assert!(t.columns.contains(g) && *g != t.lead, "glance {g}");
-            }
-        }
-    }
-
     use super::*;
 
     struct T {

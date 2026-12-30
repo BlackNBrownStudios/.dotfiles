@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue add: the defaults, the refusals, one live item per cause, PR and plan phase, a repeat add and a board row.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 16 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -139,7 +138,7 @@ load 'common'
   run "$AQ" add --project game --from robot "x"
   assert_failure; assert_output --partial "--from"
   run "$AQ" add --project game --tags "at:25:00" "x"
-  assert_failure; assert_output --partial "at:HH:MM"
+  assert_failure; assert_output --partial "at/HHMM"
   run "$AQ" add --project game --after ghost "x"
   assert_failure; assert_output --partial "no item has that slug"
   run "$AQ" add --project game < /dev/null

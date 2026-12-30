@@ -86,17 +86,28 @@ pub fn subtract(c: &Ctx) -> Gate {
 
 /// Each "After deploy:" line of the body is one shell command (body::deploy_cmds holds the rule and its why), so
 /// deploy_steps files it as a deploy-step job: a prose line went in as a session item that took a slot (ar-12004).
+/// And each dated `at:` hold is still ahead (body::past_holds): a past one holds nothing, so its step would run at the
+/// merge, before what it waits on (ar-11811).
 // gate: al-deploy-cmd-gate
 pub fn deploy_cmd(c: &Ctx) -> Gate {
-    match body::deploy_cmds(&c.body) {
-        Ok(0) => Ok(()),
-        Ok(n) => {
-            println!("deploy-cmd: {n} After deploy: step(s), each a command");
-            Ok(())
-        }
-        // gate: al-deploy-cmd-gate
-        Err(e) => fail("deploy-cmd", e),
+    // gate: al-deploy-cmd-gate
+    let n = body::deploy_cmds(&c.body).or_else(|e| fail("deploy-cmd", e))?;
+    if n == 0 {
+        return Ok(());
     }
+    let past = body::past_holds(&c.body, crate::clock::now());
+    if !past.is_empty() {
+        // gate: al-deploy-cmd-gate
+        return fail(
+            "deploy-cmd",
+            format!(
+                "an After deploy: hold is already past, so its step would run at the merge: {}. Set each at: to when the step can first run, counted from now, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+                past.join("; ")
+            ),
+        );
+    }
+    println!("deploy-cmd: {n} After deploy: step(s), each a command, no hold past");
+    Ok(())
 }
 
 /// The dotfiles repos whose docs skill-drift can score.
@@ -105,7 +116,7 @@ pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 /// A dotfiles PR (a repo AGENT_LAND_DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
 /// fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since ar-6519 was a
 /// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
-/// and the edit-time warning (context-budget-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
+/// and the edit-time warning (agent-core context-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
 /// reads each changed doc of this checkout in place of its stowed twin; a pair stops the landing only when its line on
 /// this PR's side is one the PR added, so a pair main already has never blocks an unrelated PR. A checkout skill-drift
 /// cannot swap in (a plain clone, not the stowed checkout or a worktree of it) and a scorer that cannot run (no corpus, no
@@ -330,6 +341,30 @@ mod tests {
         let ok = "After deploy: true\nAfter deploy: at:09:30 true\n```\nAfter deploy: confirm it\n```\nAfter deploy: <command>\n";
         assert_eq!(gate(ok), Ok(()));
         assert_eq!(gate("no steps\n"), Ok(()));
+    }
+
+    #[test]
+    fn deploy_cmd_refuses_a_dated_hold_already_past_and_takes_one_ahead() {
+        let gate = |body: &str| {
+            deploy_cmd(&Ctx {
+                body: body.into(),
+                ..Ctx::default()
+            })
+        };
+        let body = "After deploy: at:2020-01-01T00:00 true\nAfter deploy: at:2099-01-01T00:00 false\nAfter deploy: at:04:30 true\n";
+        match gate(body) {
+            Err(Stop::Fail("deploy-cmd", why)) => assert!(
+                why.starts_with("an After deploy: hold is already past, so its step would run at the merge: at:2020-01-01T00:00 true. Set each at:")
+                    && !why.contains("2099"),
+                "{why}"
+            ),
+            other => panic!("not a deploy-cmd failure: {other:?}"),
+        }
+        // NEGATIVE CONTROL: a dated hold ahead and a clock hold land
+        assert_eq!(
+            gate("After deploy: at:2099-01-01T00:00 true\nAfter deploy: at:04:30 true\n"),
+            Ok(())
+        );
     }
 
     /// A squash landing of PR 42 onto origin/main whose head's first-parent merges are MERGES, each rev of OFF off

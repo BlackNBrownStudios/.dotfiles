@@ -33,18 +33,15 @@ use crate::controls::{Ask, Controls};
 use crate::datatable::{DataTable, Took};
 use crate::flowline;
 use crate::fmt::{clock, Palette};
-use crate::forecast::{self, Forecast};
 use crate::infrapage::InfraPage;
-use crate::jobs::{log_lines, row_id, JobsView, LogPane};
+use crate::jobs::{log_lines, JobsView, LogPane};
 use crate::projtab::{self, ProjView};
 use crate::proptab::ProposalsView;
 use crate::queuetab::{self, QueueView};
 use crate::releases::{self, ReleasesView};
 use crate::schedules::{self, SchedulesView};
 use crate::tasktab::{self, TaskView};
-use crate::{
-    board, day, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab,
-};
+use crate::{board, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab};
 
 /// How often Prometheus is read again, and the job sources with no file to watch (CI, k8s,
 /// timers in the journal). A genuine UI cadence: Prometheus has no push, and its rules
@@ -65,6 +62,10 @@ pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
+/// The scorecard's reads (fleet-bench's gauges, its bottleneck and queue reads) move by the
+/// minute at most and no file is watched, so the tick re-reads them this often while the tab is
+/// shown; entering it and `r` read at once. agent-web keeps its read as long.
+pub const SCORECARD_REFRESH: Duration = Duration::from_secs(300);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
@@ -103,6 +104,7 @@ pub enum Tab {
     Log,
     Schedules,
     Costs,
+    Scorecard,
     Releases,
     Settings,
 }
@@ -117,7 +119,7 @@ impl Tab {
         self == Tab::Home || self.cards()
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 15] = [
+    pub const ALL: [Tab; 16] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
@@ -130,6 +132,8 @@ impl Tab {
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
+        // The scorecard, off the bar: Tab from Costs reaches it.
+        Tab::Scorecard,
         Tab::Settings,
         Tab::Alerts,
         Tab::Infra,
@@ -138,7 +142,8 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
+    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
+    /// Scorecard are left off too (`hub_core::layout::OFF_BAR`).
     pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
         Tab::Home,
@@ -169,6 +174,7 @@ impl Tab {
             Tab::Log => "Log",
             Tab::Schedules => "Schedules",
             Tab::Costs => "Costs",
+            Tab::Scorecard => "Scorecard",
             Tab::Releases => "Releases",
             Tab::Settings => "Settings",
         }
@@ -222,6 +228,7 @@ impl Tab {
             | Tab::Alerts
             | Tab::Log
             | Tab::Schedules
+            | Tab::Scorecard
             | Tab::Releases
             | Tab::Settings => None,
         }
@@ -293,7 +300,7 @@ impl BoardFiles {
             state: boards::fleet_state(),
             asks: boards::asks_dir(),
             proposals: boards::proposals_dir(),
-            sessions: boards::claude_sessions_dir(),
+            sessions: agent_core::session::sessions_dir(),
             shepherd: boards::shepherd_dir(),
             daylog: boards::daylog_dir(),
             tokens: boards::token_usage_dir(),
@@ -429,6 +436,8 @@ pub enum Msg {
     Providers(Box<hub_core::providers::Providers>),
     /// Sessions' Lanes table (`hub_core::agent_lanes`), read while it is shown.
     Lanes(Box<hub_core::agent_lanes::Lanes>),
+    /// The Scorecard tab's reads (`hub_core::scorecard`), read while it is shown.
+    Scorecard(Box<hub_core::scorecard::Scorecard>),
     Jobs(Box<Jobs>),
     Schedules(Box<Schedules>),
     Releases(Box<Releases>),
@@ -436,6 +445,8 @@ pub enum Msg {
     ReleaseFile,
     /// One project's changelog for the ask numbered first, or why it could not be read.
     Changelog(Result<Changelog, String>),
+    /// The opened project's Changelog tab: the read asked for (`App::read_proj_changelog`).
+    ProjChangelog(String, Result<Changelog, String>),
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).
@@ -452,7 +463,6 @@ pub enum Msg {
     SessionPage(Box<(String, Option<hub_core::session_page::SessionPage>)>),
     /// The history of the queue item whose detail is open, by slug.
     ItemHistory(Box<(String, Result<hub_core::item_history::History, String>)>),
-    Forecast(Box<Forecast>),
     /// `fleet-bench reds`, split for Alerts' Fixes section and its owners, or why it failed.
     Reds(Result<hub_core::reds::Reds, String>),
     /// The Alerts tab's join (hub_core::alerts) over the held Infra and reds.
@@ -532,6 +542,21 @@ pub enum Msg {
     ProjPage(Box<hub_core::page::Page>),
 }
 
+/// Log's own view state.
+#[derive(Default)]
+pub(crate) struct LogView {
+    /// The day list (`h`) is open in place of the day.
+    pub days: bool,
+    /// The day list's picked row, newest first.
+    pub day_sel: usize,
+    /// The Work table has the keys.
+    work: bool,
+    /// The Actions table has the keys: its own letters are not Log's.
+    actions: bool,
+    /// Changes lists sync- and tree-only changes too (`s`).
+    noisy: bool,
+}
+
 /// One background read: never two at once, and a request during one runs once after it.
 #[derive(Default)]
 pub(crate) struct Read {
@@ -570,6 +595,7 @@ pub struct Polls {
     /// Sessions' Lanes table: `/` query, `f` state, `s`/`S` sort, `x` clear; no row is picked.
     pub lanes_table: DataTable,
     pub trader: Polled<Vec<hub_core::money::Source>>,
+    pub scorecard: Polled<hub_core::scorecard::Scorecard>,
 }
 
 /// A read no file feeds (a tab's, Shepherd's pass card): the last result, the read in flight and
@@ -732,10 +758,6 @@ pub struct App {
     pub seams: Seams,
     /// The day Log shows; None follows the newest record.
     pub day: Option<String>,
-    /// Log's day list (`h`) is open in place of the day.
-    pub log_days: bool,
-    /// The day list's selected row, newest first.
-    pub hist_sel: usize,
     /// Log's inner tab shown (`hub_core::layout`'s Log groups): only its sections are drawn and read.
     pub log_inner: &'static str,
     /// Log's Work table; None until Log is first read.
@@ -744,14 +766,12 @@ pub struct App {
     pub work_table: DataTable,
     /// Which of `logtab::WORK_WINDOWS` the Work table keeps, when no past day is open.
     work_window: usize,
-    /// The Work table has the keys.
-    log_work: bool,
     /// Log's Actions section; None until it is first opened.
     pub actions: Option<hub_core::actions::Gathered>,
     /// The view of Log's Actions table.
     pub actions_table: DataTable,
-    /// The Actions table has the keys: its own letters are not Log's.
-    log_actions: bool,
+    /// Which Log table has the keys, and Changes' switch.
+    log: LogView,
     /// Where the page's sections start, from the last draw (n/N jump between them on Log and
     /// Infra), with the `hub_core::layout` section names.
     sections: Vec<(&'static str, usize)>,
@@ -776,7 +796,6 @@ pub struct App {
     boards_read: Read,
     /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
     boards_stale: bool,
-    forecast_read: Read,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -824,6 +843,7 @@ pub struct App {
 /// The Sessions tab's open detail, as a section `seek` goes to.
 const DETAIL: &str = "detail";
 
+mod changelog;
 mod read;
 
 mod acts;
@@ -897,6 +917,30 @@ impl App {
         hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
     }
 
+    /// Flow's Stats tables under the queue `q` at `now`: the stages and the lanes, as hub-core
+    /// describes them (flow/stats.rs, flow/lanes.rs), every row in its default order (no pager key here); none until
+    /// the snapshot answers.
+    pub fn flow_stats(&self, q: &hub_core::queue::Queue, now: i64) -> Vec<hub_core::view::Section> {
+        use hub_core::flow::{lanes, stats};
+        let Some(read) = &self.line.pipeline else {
+            return vec![];
+        };
+        let p = read.as_ref().map(Option::as_ref).map_err(String::as_str);
+        let none = std::collections::HashMap::new();
+        let rows = p
+            .map(|p| hub_core::flow::stats(p, &self.line.stages))
+            .map_err(str::to_string);
+        vec![
+            stats::stages(rows, &hub_core::table::Keys::of(&none, stats::PRE), false),
+            lanes::section(
+                lanes::read(q, p),
+                &hub_core::table::Keys::of(&none, lanes::PRE),
+                now,
+                false,
+            ),
+        ]
+    }
+
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
             tab,
@@ -965,16 +1009,13 @@ impl App {
             runner: Arc::new(actions::System),
             seams: Seams::default(),
             day: None,
-            log_days: false,
-            hist_sel: 0,
             log_inner: innertabs::first("log"),
             actions: None,
             actions_table: DataTable::default(),
             work: None,
             work_table: DataTable::default(),
             work_window: 0,
-            log_work: false,
-            log_actions: false,
+            log: LogView::default(),
             sections: vec![],
             seek: None,
             infra_open: None,
@@ -989,7 +1030,6 @@ impl App {
             feed_read: Read::default(),
             boards_read: Read::default(),
             boards_stale: false,
-            forecast_read: Read::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),

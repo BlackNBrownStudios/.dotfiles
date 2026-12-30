@@ -16,6 +16,7 @@ pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod audit;
+pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;
@@ -38,7 +39,6 @@ pub mod merge_proof;
 pub mod names;
 pub mod parked;
 pub mod paths;
-pub mod pick;
 pub mod prefixes;
 pub mod priority;
 pub mod procmap;
@@ -61,9 +61,24 @@ pub fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// The value of the first `<key>: ` line of `text`, "" when it has none: a marker or an ask file's
+/// header, `agent-ask show`'s output.
+pub fn line_value<'a>(text: &'a str, key: &str) -> &'a str {
+    let pre = format!("{key}: ");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&pre))
+        .unwrap_or("")
+}
+
 /// A whole number written as digits alone, as `^[0-9]+$` reads one.
 pub fn whole(s: &str) -> Option<u64> {
     digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// `b` without its trailing newlines, as a shell `$(...)` drops them.
+pub fn trim_newlines(b: &[u8]) -> &[u8] {
+    let end = b.iter().rposition(|&c| c != b'\n').map_or(0, |i| i + 1);
+    &b[..end]
 }
 
 /// jq's truthiness: anything but null, false or missing.
@@ -110,15 +125,40 @@ pub fn median(v: &[f64]) -> Option<f64> {
     }
 }
 
+/// The nearest-rank `pct`th percentile of `sorted`: its item at rank ceil(n * pct / 100); none of none.
+pub fn percentile<T>(sorted: &[T], pct: usize) -> Option<&T> {
+    let rank = (sorted.len() * pct).div_ceil(100);
+    sorted.get(rank.saturating_sub(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_value_is_its_first_line_and_empty_when_missing() {
+        let t = "since: 2026-12-30T09:00:00-08:00\nreason: kernel upgrade\nset: \n";
+        assert_eq!(line_value(t, "reason"), "kernel upgrade");
+        assert_eq!(line_value(t, "set"), "");
+        assert_eq!(line_value(t, "gone"), "");
+    }
 
     #[test]
     fn median_follows_jq() {
         assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
         assert_eq!(median(&[4.0, 1.0]), Some(2.5));
         assert_eq!(median(&[]), None);
+    }
+
+    #[test]
+    fn percentile_is_the_nearest_rank() {
+        let ten: Vec<i64> = (1..=10).collect();
+        assert_eq!(percentile(&ten, 50), Some(&5));
+        assert_eq!(percentile(&ten, 90), Some(&9));
+        assert_eq!(percentile(&ten, 95), Some(&10));
+        assert_eq!(percentile(&[10, 15], 90), Some(&15));
+        assert_eq!(percentile(&[7], 90), Some(&7));
+        assert_eq!(percentile::<i64>(&[], 90), None);
     }
 
     #[test]

@@ -25,6 +25,7 @@ use super::orphans;
 use crate::ask::list::COLUMNS;
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::asks::item_asks;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -111,28 +112,6 @@ fn rank(i: &Value) -> u8 {
         "queued" => 1,
         _ => 0,
     }
-}
-
-/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
-/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
-fn item_asks(i: &Value) -> Vec<String> {
-    let tags = i
-        .str_at("tags")
-        .split(' ')
-        .filter_map(|t| t.strip_prefix("ask:"));
-    let mut v: Vec<String> = tags
-        .map(|t| t.split('=').next().unwrap_or("").into())
-        .collect();
-    v.extend(
-        i.str_at("merge_ask")
-            .split_whitespace()
-            .next()
-            .map(String::from),
-    );
-    if i.at("ask").truthy() {
-        v.insert(0, i.at("ask").text());
-    }
-    v
 }
 
 /// The number an id ends in after its last `-`, 0 with none.
@@ -596,11 +575,5 @@ mod tests {
         assert_eq!(id_order("ar-8003"), 8003);
         assert_eq!(id_order("gm-12x"), 0);
         assert_eq!(id_order("plain"), 0);
-    }
-
-    #[test]
-    fn item_asks_reads_the_field_then_each_tag() {
-        let i = json::parse(r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3"}"#).unwrap();
-        assert_eq!(item_asks(&i), ["a1", "b2", "c3"]);
     }
 }

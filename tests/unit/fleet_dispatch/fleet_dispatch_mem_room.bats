@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a machine's measured memory: the `mem` verb's reading and a worker's room as `hosts` reads it; the
 # booking math is the crate's own tests (dispatch/mem.rs). One of the tests/unit/fleet_dispatch/*.bats files; the fixtures they share are in main.bash.
-# shard-seconds: 16 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -21,7 +20,8 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   echo $(( 4 * 1073741824 )) > "$slice/memory.current"; : > "$slice/memory.stat"; echo 9663676416 > "$slice/memory.max"
   echo 104857600 > "$app/agent-game-fix-1.scope/memory.current"; : > "$app/agent-game-fix-1.scope/memory.stat"
   echo 999 > "$app/other.scope/memory.current"; : > "$app/other.scope/memory.stat"
-  touch -d '10 minutes ago' "$app/agent-game-fix-1.scope"
+  # The start is systemd's (ar-12171): the fresh directory mtime is not read.
+  stub systemctl "[ \"\$*\" = '--user show agent-*.scope -p Id,ActiveEnterTimestamp --timestamp=unix' ] && printf 'Id=agent-game-fix-1.scope\\nActiveEnterTimestamp=@%s\\n' $(( $(date +%s) - 600 ))"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_success
   assert_line --index 0 'mem 67108864 62914560 2097152 9437184 4194304 0 0'

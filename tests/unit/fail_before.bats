@@ -149,7 +149,7 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 }
 
 @test "a comment changed outside every case counts no case, a bats directive counts each (ar-7879)" {
-  printf '# shard-seconds: 5\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  printf '# a note\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
   commit "a declaration only"
   run fail_before
   assert_success
@@ -221,16 +221,17 @@ print([s for s in steps if s.get("id") == "fix"][0]["run"])' "$SRC/../.github/wo
   fi
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
-  { printf '%s\n' diff --quiet 'HEAD^1' HEAD --; "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" inputs; } >"$BATS_TEST_TMPDIR/git-want"
+  { printf '%s\n' diff --quiet 'HEAD^1' HEAD --; (cd "$SRC/.." && .github/actions/fleet-bin/fleet-bin.sh inputs); } >"$BATS_TEST_TMPDIR/git-want"
   rm -f "$BATS_TEST_TMPDIR/git-args"
   # Each tree's docker.sh --image names its stage's tag: the head's is "same", the base's STUB_BASE_TAG.
   mkdir -p "$BATS_TEST_TMPDIR/base/tests"
   printf '#!/bin/sh\necho same\n' >"$w/tests/docker.sh"
   printf '#!/bin/sh\necho "${STUB_BASE_TAG:-same}"\n' >"$BATS_TEST_TMPDIR/base/tests/docker.sh"
   chmod +x "$w/tests/docker.sh" "$BATS_TEST_TMPDIR/base/tests/docker.sh"
-  # git archive -o <tar> HEAD^1 -- ... packs the base's copy; any other call must be the fronts diff.
-  printf '#!/bin/sh\nif [ "$1" = archive ] && [ "$2" = -o ] && [ "$4" = "HEAD^1" ]; then tar -cf "$3" -C "%s/base" tests; exit; fi\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
-    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/git"
+  # git archive -o <tar> HEAD^1 -- ... packs the base's copy; git show is fleet-bin.sh inputs reading the crates and
+  # tests/rust-inputs.txt, answered from this repo as git-want was; any other call must be the fronts diff.
+  printf '#!/bin/sh\nif [ "$1" = archive ] && [ "$2" = -o ] && [ "$4" = "HEAD^1" ]; then tar -cf "$3" -C "%s/base" tests; exit; fi\n[ "$1" != show ] || exec "%s" -C "%s" "$@"\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
+    "$BATS_TEST_TMPDIR" "$(command -v git)" "$SRC/.." "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/git"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/git" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_TITLE=$1 STUB_FILES=$2 \

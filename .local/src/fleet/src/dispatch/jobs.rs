@@ -3,10 +3,9 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-jobs [--dry 1]                 start every queued job item no hold stops, unless dispatch is held (pass.sh)
-//! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (start.sh cmd_start)
+//! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (startrun.rs)
 //! reap-jobs --grace S < active items    close each running job item whose runner has a finished run since its start (settle.sh)
 
-use super::gate::unit_property;
 use super::op::{int, Ops};
 use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
@@ -25,7 +24,7 @@ pub(crate) const OPS: &Ops = &[
     ("start-jobs", &["--dry"], 0, |c| {
         // The dispatch stage's hold starts nothing.
         if !verbs::held("dispatch") {
-            let queued = sys::queue_items(&["list", "--json", "--state", "queued"]);
+            let queued = sys::queue_items(&["list", "--json", "--state", "queued,held"]);
             for it in queued.unwrap_or_default() {
                 if *it.at("hold") == Value::Null && key_text(&it, "mode") == "job" {
                     start_job(&it, dry(c));
@@ -70,12 +69,10 @@ fn runner_name(s: &str) -> bool {
     sys::harness_word(s) && !s.starts_with('-')
 }
 
-/// The runner's unit is active, starting or stopping (its stop report still runs).
+/// A run of the runner is in flight: `agentctl busy`, the rule its own start with arguments waits on
+/// (active, starting, or stopping before its stop report ran; ar-12166).
 fn unit_live(name: &str) -> bool {
-    matches!(
-        unit_property(&runner_unit(name), "ActiveState").as_str(),
-        "active" | "activating" | "reloading" | "deactivating"
-    )
+    run(&["agentctl", "busy", name], &Opt::quiet()).ok()
 }
 
 /// The systemd unit agentctl runs runner `name` in.
@@ -180,7 +177,7 @@ fn claim_and_start(it: &Value, slug: &str, name: &str, args: &[String]) {
 
 /// `start --item` on a job item, the hand path of start-jobs under the same holds. A job item runs an
 /// agentctl runner, no session: no lane pick, worktree or harness, so a flag that picks one is refused.
-fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
+pub(super) fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
     let refuse = |rc: i32, why: String| {
         say(TOOL, &format!("start: {why}"));
         rc
@@ -197,7 +194,7 @@ fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
     }
     let hold = key_text(&it, "hold");
     if !hold.is_empty() {
-        // 7, as a session item's hold (start_load_item).
+        // 7, as a session item's hold (startrun.rs load_item).
         return refuse(
             7,
             format!("{slug} waits on {hold}; it starts once that clears"),

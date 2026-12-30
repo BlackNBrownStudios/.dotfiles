@@ -1,10 +1,9 @@
-//! The prompt a queue item's session starts on (plan P233): start.sh's brief builders. A start in
+//! The prompt a queue item's session starts on (plan P233): the start's brief builders. A start in
 //! plan mode gets its task as typed and a oneshot one its kind's entry skill; a trainee, a cloud
 //! session, a resumed thread and a parked PR's fix or land try each get a brief of their own.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
-//! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
-//! merge-approved --head SHA    exit 0 when the human answered approve on the merge ask the item records for SHA (adopt.sh human_merges_pr)
+//! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (startrun.rs brief)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -12,8 +11,8 @@ use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
-use super::op::{item, item_is, text_out, verdict, Ops};
-use super::routing::{is_canary, last_thread};
+use super::op::{item, text_out, verdict, Ops};
+use super::routing::last_thread;
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::{kind_or, Gate};
@@ -36,26 +35,11 @@ pub(super) const OPS: &Ops = &[
         &["--harness", "--tries", "--codex-sessions"],
         0,
         |c| {
-            let it = item(c)?;
-            let map = harness_map(&sys::harnesses());
-            let s = Start {
-                it: &it,
-                slug: key_text(&it, "slug"),
-                tags: format!(" {} ", key_text(&it, "tags")),
-                harness: need(c, "--harness")?,
-                map: &map,
-                tries: need(c, "--tries")?,
-                threads: Path::new(need(c, "--codex-sessions")?),
-            };
-            Ok(text_out(&s.brief()?.join("\n")))
+            let (h, tries) = (need(c, "--harness")?, need(c, "--tries")?);
+            let threads = Path::new(need(c, "--codex-sessions")?);
+            Ok(text_out(&item_brief(&item(c)?, h, tries, threads)?))
         },
     ),
-    ("merge-approved", &["--head"], 0, |c| {
-        let head = need(c, "--head")?;
-        Ok(verdict(item_is(c, |it| {
-            merge_approved(it, head).is_some()
-        })?))
-    }),
     ("partial-waits", &[], 0, |c| {
         let rest = partial_rest(&item(c)?);
         text_out(&rest.join(" "));
@@ -100,12 +84,10 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// The id of each ask: tag.
-fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
+/// The id of each ask gate, in either spelling.
+fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|t| t.split('=').next().unwrap_or(""))
-        .filter(|id| !id.is_empty())
+        .filter_map(crate::queue::gatetag::ask_id)
 }
 
 /// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
@@ -114,7 +96,7 @@ fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
 fn ask_decisions(tags: &str) -> Vec<String> {
     let root = agent_core::asks::root();
     tag_asks(tags)
-        .map(|id| cli::brief_decision(&root, id))
+        .map(|id| cli::brief_decision(&root, &id))
         .map(|line| line.trim_end_matches('\n').to_string())
         .filter(|line| !line.is_empty())
         .collect()
@@ -123,14 +105,14 @@ fn ask_decisions(tags: &str) -> Vec<String> {
 /// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
 fn human_decided(tags: &str) -> bool {
     let root = agent_core::asks::root();
-    tag_asks(tags).any(|id| !cli::human_decision(&root, id).is_empty())
+    tag_asks(tags).any(|id| !cli::human_decision(&root, &id).is_empty())
 }
 
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
 /// approve (or approved) and nothing else but case and closing punctuation: the word anywhere in free
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
-fn merge_approved(it: &Value, head: &str) -> Option<String> {
+pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
@@ -138,10 +120,14 @@ fn merge_approved(it: &Value, head: &str) -> Option<String> {
         return None;
     }
     let said = cli::human_answer(&agent_core::asks::root(), id)?;
-    let said = said.strip_prefix("in session: ").unwrap_or(&said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$")
-        .is_match(&said.to_lowercase())
-        .then(|| id.to_string())
+    approve_said(&said).then(|| id.to_string())
+}
+
+/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
+/// prefix of an answer typed in a session.
+pub(super) fn approve_said(said: &str) -> bool {
+    let said = said.strip_prefix("in session: ").unwrap_or(said);
+    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
@@ -504,6 +490,26 @@ struct Shape {
     human: &'static str,
 }
 
+/// A start's whole brief for the item on `harness`, its lines joined.
+pub(super) fn item_brief(
+    it: &Value,
+    harness: &str,
+    tries: &str,
+    threads: &Path,
+) -> Result<String, String> {
+    let map = harness_map(&sys::harnesses());
+    let s = Start {
+        it,
+        slug: key_text(it, "slug"),
+        tags: format!(" {} ", key_text(it, "tags")),
+        harness,
+        map: &map,
+        tries,
+        threads,
+    };
+    Ok(s.brief()?.join("\n"))
+}
+
 /// One start of an item: the item, the harness it runs on, and the settings the brief names.
 struct Start<'a> {
     it: &'a Value,
@@ -549,7 +555,7 @@ impl Start<'_> {
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if is_canary(it) || self.tagged("trainee-review") || self.tagged("validate") {
+        if self.tagged("trainee-review") || self.tagged("validate") {
             let mut out = vec![self.task()];
             if self.tagged("trainee-batch") && self.headless() {
                 out.extend(batch_headless(&self.slug));
@@ -751,7 +757,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
+        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
         reads::item_tier(self.it, &cleanup) == 3
     }
 
@@ -767,7 +773,9 @@ impl Start<'_> {
             human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let kinds = Kinds::load(Path::new(&sys::var("DISPATCH_KINDS").unwrap_or_default()))?;
+        let kinds = Kinds::load(Path::new(
+            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+        ))?;
         let mut kind = kind_or(self.it, |text| row_head(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
@@ -1075,6 +1083,35 @@ mod tests {
         // pr: and merged: out of step prove none of the pr: list
         let it = v(r#"{"partial":"yes","pr":"o/a#1 o/b#2","merged":"x"}"#);
         assert!(partial_landed(&it).is_empty());
+    }
+
+    #[test]
+    fn a_verify_item_starts_on_its_own_task_and_closes_on_proof_whatever_its_title_parses_as() {
+        let it = r#"{"slug":"verify-gm-5-3","mode":"oneshot","project":"agent-runtime","title":"check(ui): verify gm-5 ranked matches","task":"Verify epic gm-5 on game.","type":"check","tags":"verify","row":"game:gm-9","owner":"agent"}"#;
+        let out = said(it, "claude", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(out.contains("a verify row: it ends on live proof, never a PR or agent-land"));
+        assert!(out.contains(r#"agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok"#));
+        for absent in ["/one-shot", "red-fix gate", "already opened"] {
+            assert!(!out.contains(absent), "{absent}");
+        }
+        // A headless harness gets no entry skill to read either.
+        let out = said(it, "codex", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(!out.contains("SKILL.md"));
+        // NEGATIVE CONTROL: without the tag the same check item is a /one-shot that lands a PR.
+        let plain = it.replace(r#""tags":"verify","#, "");
+        assert!(said(&plain, "claude", |s| s.brief().unwrap()).starts_with("/one-shot"));
+    }
+
+    #[test]
+    fn a_cloud_brief_names_the_item_and_task_lines_and_leaves_out_local_tooling() {
+        let it = r#"{"slug":"cloud-fix","mode":"oneshot","project":"game","title":"fix(game): x","task":"fix(game): x"}"#;
+        let out = said(it, "claude-cloud", |s| s.brief().unwrap());
+        assert!(out.starts_with("fix(game): x\n"), "{out}");
+        assert!(out.contains(r#"The PR body carries the line "Item: cloud-fix""#));
+        assert!(out.contains("Never merge it"));
+        assert!(!out.contains("/one-shot") && !out.contains("agent-land <N>"));
     }
 
     #[test]

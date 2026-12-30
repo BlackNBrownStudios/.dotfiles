@@ -84,13 +84,16 @@ fn why(p: &Value) -> String {
 /// PRS_LINE's `line`: the PR, its idle hours, its item and why it is in its class.
 fn line(p: &Value) -> String {
     let owner = p.at("owner");
-    let item = match owner.truthy() {
-        true => format!(
+    let item = match (owner.truthy(), owner.at("returned")) {
+        (true, Value::Str(row)) => {
+            format!(", item {} (returned to row {row})", owner.at("slug").text())
+        }
+        (true, _) => format!(
             ", item {} ({})",
             owner.at("slug").text(),
             owner.at("state").text()
         ),
-        false => ", no item".into(),
+        (false, _) => ", no item".into(),
     };
     let why = match why(p) {
         w if w.is_empty() => w,
@@ -213,6 +216,18 @@ mod tests {
 "unread":["o/r#3"]}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_returned_owner_names_the_row_it_waits_on() {
+        let p = json::parse(
+            r#"{"ref":"o/r#5","idle_h":30,"class":"aged","checks":"SUCCESS","mergeable":"MERGEABLE","owner":{"slug":"ar-5","state":"done","returned":"agent-runtime:ar-5"},"title":"five"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            line(&p),
+            "o/r#5 idle 30h, item ar-5 (returned to row agent-runtime:ar-5): five"
+        );
     }
 
     #[test]

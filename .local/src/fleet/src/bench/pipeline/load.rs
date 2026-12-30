@@ -120,6 +120,12 @@ fn passes_at(p: Option<&Path>, t: i64) -> Option<Vec<(i64, Value)>> {
     )
 }
 
+/// The board feed's agent rows nobody has started (`BoardCount.open`); null while its groups are not known.
+fn not_worked(board: &Value) -> Value {
+    let sorted = matches!(board.at("sorted"), Value::Obj(_));
+    json::num_or_null(board.at("open").as_f64().filter(|_| sorted))
+}
+
 /// The snapshot over `src`, or why the pipeline cannot be read.
 pub fn json(src: &Sources) -> Result<Value, String> {
     let bad = |why: &str| {
@@ -152,9 +158,7 @@ pub fn json(src: &Sources) -> Result<Value, String> {
             _ => None,
         },
         inbox,
-        backlog: Some(feed.at("totals").at("backlog"))
-            .filter(|v| v.as_f64().is_some())
-            .map_or(Value::Null, Value::clone),
+        backlog: not_worked(feed.at("totals").at("board")),
         record: first_where(src.record, |v| matches!(v.at("steps"), Value::Arr(_))),
         verdicts: all(src.verdicts),
         headroom: first_where(src.headroom, |v| matches!(v, Value::Obj(_))),

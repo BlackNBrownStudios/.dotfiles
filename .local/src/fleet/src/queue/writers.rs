@@ -8,6 +8,7 @@ use super::add::Setting;
 use super::board::{self, Row, NOTES};
 use super::events::{self, Ask};
 use super::gate::{find_item, own_prs, Engine, State};
+use super::gatetag::Gate;
 use super::hold::{self, has_word, Eval, World};
 use super::{store, tags, waitpath};
 use std::path::Path;
@@ -157,16 +158,22 @@ fn tag_gate(w: &World, e: &mut Eval, p: &Pending, t: &str, attag: &str) -> Resul
     Ok(e.hold("", &tags, "", "", false).why.starts_with(t))
 }
 
-/// The board gate of each hold tag holding the item now, and the desk rank beside a held `hold/`.
+/// The board gate of each hold tag holding the item now (either spelling), and the desk rank beside a
+/// held `hold/`.
 fn tag_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
-    let attag = p
+    // Each gate judged in its colon twin, so both spellings go back to the row alike.
+    let colon: Vec<String> = p
         .tags
         .split_whitespace()
+        .map(|t| Gate::parse(t).map_or_else(|| t.to_string(), |g| g.colon()))
+        .collect();
+    let attag = colon
+        .iter()
         .rev()
         .find(|t| at_date(t))
-        .unwrap_or("");
+        .map_or("", String::as_str);
     let (mut out, mut desk) = (Vec::new(), String::new());
-    for t in p.tags.split_whitespace() {
+    for t in colon.iter().map(String::as_str) {
         if t.starts_with("desk:") && t.len() > 5 {
             // Not a gate: the rank its hold: gives it among the desk's waiters, which promote puts back.
             desk = format!("desk/{}", &t[5..]);

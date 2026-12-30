@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue move: requeue, reopen, bump, move and handoff, the end reason, and the done ok merge proof.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 30 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -112,7 +111,7 @@ load 'common'
   "$AQ" set own row=game:gm-3 pr=Org/game#5 >/dev/null
   run "$AQ" set own tags="pr:org/game#5"
   assert_failure
-  assert_output --partial "pr:org/game#5 is the PR own opened itself"
+  assert_output --partial "pr/org/game/5 is the PR own opened itself"
   # NEGATIVE CONTROL: another PR is no own PR.
   run "$AQ" set own tags="pr:Org/game#6"
   assert_success
@@ -160,6 +159,9 @@ load 'common'
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: prerequisite untriaged" --ask d1
   assert_failure
   assert_output --partial "from its own session with no --gate"
+  # `kblab item return` from the session: its runner clears the id, and the derived item says whose it is (ar-11243).
+  AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"s9","item":"blk"}' run "$AQ" return blk --why "blocked"
+  assert_failure; assert_output --partial "from its own session with no --gate"
   # An answered ask holds nothing, and a tag that is no gate holds nothing either.
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate ask/d1
   assert_failure; assert_output --partial "already clear"
@@ -241,9 +243,9 @@ load 'common'
   assert_failure 3; assert_output --partial '"state":"dead"'
 }
 
-# 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
+# 2026-12-15 (ar-9764): sessions and ask-resume closed failed with no --end, so hc-2137 and 10 more since
 # 2026-12-08 said nothing about how their run ended. Every failed close with none records failed, not stopped (ar-11268).
-@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item and a cancel are left as given" {
   "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
@@ -267,10 +269,6 @@ load 'common'
   run "$AQ" drop s5
   assert_success
   assert_equal "$(field "$(done_item s5)" end_reason)" ""
-  "$AQ" add --running --project game --from canary --slug s6 "s6" >/dev/null   # its oracle's verdict is its cause
-  run "$AQ" move s6 done --status failed
-  assert_success
-  assert_equal "$(field "$(done_item s6)" end_reason)" ""
 }
 
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
@@ -293,7 +291,7 @@ load 'common'
   assert_success
   f="$(item queued forms)"
   [ -n "$f" ] || fail "forms is not queued"
-  [ "$(field "$f" tags)" = "ui hold:mac-desktop" ]
+  [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
   # No board gate, and the model is not charged a redo.
   assert_not_called "tag --add hold/"
@@ -318,7 +316,7 @@ load 'common'
   assert_not_called "ptask level --owner agent add"
   f="$(item queued hand)"
   [ -n "$f" ] || fail "hand is not queued"
-  [ "$(field "$f" tags)" = hold:mac-desktop ]
+  [ "$(field "$f" tags)" = hold/mac-desktop ]
   [ -z "$(field "$f" row)" ] || fail "a requeue filed a row"
 }
 
@@ -341,12 +339,12 @@ load 'common'
   "$REPO_ROOT/.local/bin/agent-hold" release mac-desktop --by other >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = code ]
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind code, auth)"
   # Control: its at: is what keeps the older at-tonight behind code, up to the minute it is due.
-  AGENT_QUEUE_NOW=23:58 run "$AQ" list --state queued
+  AGENT_QUEUE_NOW=23:58 run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind code, auth)"
-  AGENT_QUEUE_NOW=23:59 run "$AQ" list --state queued
+  AGENT_QUEUE_NOW=23:59 run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind at-tonight, auth)"
   AGENT_QUEUE_NOW=23:59 run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = at-tonight ]
@@ -354,7 +352,7 @@ load 'common'
   presence away
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = signup ]
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (desk:auth waits for the human, away)"
   assert_output --partial "hold:mac-desktop (behind signup, legal)"
   # Started, the item drops its hold: and keeps its class, and the desktop stays its own until its
@@ -364,7 +362,7 @@ load 'common'
   [ "$(field "$(item running signup)" desk_start)" = mac-desktop ]
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind signup, starting)"
   # A session that never claims holds the line only AQ_DESK_START_MIN; then the next best (listing over no class) is head.
   sed -i "s/^started: .*/started: $(date -u -d '11 minutes ago' +%Y-%m-%dT%H:%M:%SZ)/" "$(item running signup)"
@@ -381,11 +379,11 @@ load 'common'
   legacy waits "after: blocker\ntags: hold:mac-desktop desk:listing" --project game --priority urgent "held by after" >/dev/null
   legacy hot "tags: hold:mac-desktop desk:listing" --project game --priority urgent "urgent" >/dev/null
   legacy late "tags: hold:mac-desktop desk:listing" --project game --priority low "low" >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind hot, listing)"
   # Control: with hot gone, the oldest heads (late waits behind it), not waits, which its after: holds.
   "$AQ" drop hot --why "test" >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind old, listing)"
   refute_output --partial "behind waits"
 }
@@ -395,10 +393,10 @@ load 'common'
   "$REPO_ROOT/.local/bin/agent-hold" set dispatch --kind resource --by fleet-dispatch "pause" >/dev/null
   legacy one "tags: tier2 hold:dispatch" --project game "ship" >/dev/null
   legacy two "tags: tier3 hold:dispatch" --project game "fix" >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:dispatch (since"
   "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by fleet-dispatch >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   refute_output --partial "hold:dispatch ("
 }
 
@@ -414,13 +412,13 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue forms --hold mac-desktop --class legal >/dev/null
   assert_not_called "tag --add hold/"
-  [ "$(field "$(item queued forms)" tags)" = "hold:mac-desktop desk:legal" ]
+  [ "$(field "$(item queued forms)" tags)" = "hold/mac-desktop desk:legal" ]
   # One class per item: a --class replaces the one it had.
   "$AQ" add --project game --running --slug legal --tags desk:legal "sign the terms" >/dev/null
   "$AQ" set legal row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue legal --hold mac-desktop --class auth >/dev/null
-  [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
+  [ "$(field "$(item queued legal)" tags)" = "hold/mac-desktop desk:auth" ]
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.

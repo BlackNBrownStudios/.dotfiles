@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of agent_land_partial_after_merge.bats (see its header), split off so no part of it nears the 175 s per-file ceiling (ar-10230).
-# shard-seconds: 88 (the mean per-test JUnit seconds of the moved tests over main runs 50063425057 to 50247754400; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -222,7 +221,7 @@ load 'common'
   assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
   assert_output --partial '(/wind-down, not auto)'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:forgejo'
+  assert_line 'tags: hold/forgejo'
   assert_line 'open_pr: me/.dotfiles-private#42'
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
   assert_failure

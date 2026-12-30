@@ -2,7 +2,6 @@
 # agent-ask post: filing an ask, the one-open-question rule per session, the project registry, and the asks refused or routed at post (credentials, rbw, physical actions).
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 13 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
@@ -697,7 +696,7 @@ load 'common'
   # the row is closed (the human ticked it): the pass answers it, once
   close_row demo
   run --separate-stderr "$AGENT_ASK" assume-due
-  [[ "$stderr" == *"$id answered done"* ]]
+  [[ "$stderr" == *"$id answered done: its sheet row of ask $id is closed"* ]]
   run cat "$f"
   assert_line 'status: answered'
   assert_line 'answered_by: hold'
@@ -711,6 +710,26 @@ load 'common'
   f="$(the_ask)"
   "$AGENT_ASK" assume-due 2>/dev/null
   grep -qx 'status: cancelled' "$f"
+  # A board wait uses the same due pass, answering its option after a done marker (ar-12069).
+  rm -rf "$HOME/.agent/asks/demo"
+  local sheet
+  id="$(SETTINGS_OVERRIDES="$(judge_off)" post demo 'Land after the deploy key is added?')"
+  f="$(ask_file "$id")"
+  printf '%s\n' 'waits_row: ar-8847' 'waits_option: land' >> "$f"
+  sheet="$HOME/.notes/lab/projects/current/demo/README.md"
+  mkdir -p "$(dirname "$sheet")"
+  printf '%s\n' '- [ ] run(deploy): add key <!-- id:ar-8847 -->' > "$sheet"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: pending' "$f"
+  printf '%s\n' '- [x] run(deploy): add key <!-- id:ar-8847 done:2026-12-22 -->' > "$sheet"
+  run --separate-stderr "$AGENT_ASK" assume-due
+  assert_success
+  [[ "$stderr" == *"$id answered land: board row ar-8847 is done"* ]]
+  run cat "$f"
+  assert_line 'status: answered'
+  assert_line 'answer: land'
+  assert_line 'answered_by: hold'
+  assert_line 'delivery: queued'
 }
 
 @test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {

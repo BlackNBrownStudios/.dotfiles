@@ -3,7 +3,7 @@
 # than a shebang (SC2148).
 #
 # md-render.sh - md_ascii, the one Unicode-to-ASCII fold for text shown in a terminal or
-# pasted into a prompt (agentctl-inbox-plan, agentctl-inbox-triage).
+# pasted into a prompt (agentctl-inbox-plan; notes inbox-triage folds the same in triage/model.rs clean).
 #
 # Usage:
 #   . "$HOME/.local/lib/md-render.sh"
@@ -11,9 +11,9 @@
 
 # md_ascii -- stdin to stdout, Unicode punctuation folded to ASCII.
 #
-# The mapping is notes-version-summary's `sanitize()`, lifted here rather than copied a third
-# time. iconv is the BACKSTOP, not the strategy: on its own it drops an em dash to NOTHING,
-# joining the two words it separated. The named substitutions must run first.
+# The mapping is the one notes-version-summary's `sanitize()` (fleet `version_notes/summary.rs`)
+# applies, the shell's one copy of it. iconv is the BACKSTOP, not the strategy: on its own it
+# drops an em dash to NOTHING, joining the two words it separated. The named substitutions must run first.
 md_ascii() {
   sed -E \
     -e 's/\xE2\x80\x94/ - /g' -e 's/\xE2\x80\x93/-/g' \

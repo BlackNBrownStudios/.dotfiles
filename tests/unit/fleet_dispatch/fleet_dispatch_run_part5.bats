@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 141 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'run'
 
@@ -33,9 +32,11 @@ load 'run'
   assert_equal "$(outcome)" WORKED
   [ -n "$(qitem queued fix-game)" ] || fail "the live item left the queue"
   # Live only after the pick: the model-lane stub runs just before the launch, and writes the conversation's record then.
+  # It renames the record into place: a round's launches run side by side, and a `>` from fix-app-2's start truncated
+  # the file while fix-game's start read it, which live.rs skips as a file being rewritten (run 52648846944, ar-12183).
   rm "$HOME/.claude/sessions/$$.json"
   agent-queue add --project app --slug fix-app-2 --priority low "fix the app again" >/dev/null
-  stub model-lane '[ "$1" = trainee ] || printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/'"$$"'.json"; echo "{}"'
+  stub model-lane '[ "$1" = trainee ] || { printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/tmp.$$" && mv "$HOME/.claude/sessions/tmp.$$" "$HOME/.claude/sessions/'"$$"'.json"; }; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
@@ -57,7 +58,7 @@ load 'run'
   stub model-lane '[ "$1" = trainee ] || agent-hold claim ar-8003-landings --by landings "land ar-8003" >/dev/null; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'start: fix-game waits on hold:ar-8003-landings'
+  assert_output --partial 'start: fix-game waits on hold/ar-8003-landings'
   assert_output --partial 'queue item fix-game waits on its hold'
   assert_output --partial 'started queue item fix-app'
   refute_output --partial 'could not start'
@@ -116,7 +117,9 @@ load 'run'
 }
 
 
-@test "a pass whose only item another start took publishes NOOP" {
+# ar-12284: a pick a hold kept from starting is no start the room read owed, so its line caps to 0 and names the hold.
+@test "a pass whose only item another start took publishes NOOP, and its room line caps to 0 held taken (ar-12284)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   two_items
   agent-queue drop fix-app >/dev/null
   stub model-lane '[ "$1" = trainee ] || agent-queue move fix-game running >/dev/null; echo "{}"'
@@ -124,6 +127,31 @@ load 'run'
   assert_success
   assert_output --partial 'another start took the 1 queue item(s) this pass picked'
   assert_equal "$(outcome)" NOOP
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"taken"]'
+}
+
+# ar-12284: razer picked ar-11699 on every read of 2026-12-29 23:07-23:31 while it was live on the host it last ran on;
+# cmd_start refused it (rc 6), the pass said another start took it, and each line owed room 1 with held null.
+@test "an item that goes live after the pick is named as live, and its room line caps to 0 held live (ar-12284)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  two_items
+  agent-queue drop fix-app >/dev/null
+  agent-queue claim fix-game --sid conv-idle >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  stub model-lane '[ "$1" = trainee ] || { printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/tmp.$$" && mv "$HOME/.claude/sessions/tmp.$$" "$HOME/.claude/sessions/'"$$"'.json"; }; echo "{}"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
+  assert_output --partial '1 queue item(s) this pass picked are still live in a run of their own'
+  refute_output --partial 'another start took'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"live"]'
+  # NEGATIVE CONTROL: with the conversation gone the same item starts, and its line keeps the room it used
+  local k; k=$(wc -l < "$f")
+  rm -f "$HOME/.claude/sessions/$$.json"
+  stub model-lane 'echo "{}"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item fix-game'
+  assert_equal "$(sed -n "$(( k + 1 ))p" "$f" | jq -c '[.runnable, .room, .held]')" '[1,1,null]'
 }
 
 

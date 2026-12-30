@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 156 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -104,7 +103,7 @@ load 'fleet_dispatch_reap_ended'
   id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
   run cmd_reap
   grep -q "queue item fix-crash queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL" || fail "the hold was not logged"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask:$id=a+b"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask/$id/a/b"
   run agent-queue next --json
   assert_failure
   run cmd_reap
@@ -169,7 +168,7 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost to a reboot)'
   refute_output --partial 'failed queue item fix-crash'
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .salvage, .lost, .oom // "-"] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a|-'   # a reboot is no mark on the host (place_host)
+  assert_equal "$(jq -r '[.state, .salvage, .lost, .oom // "-"] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a|-'   # a reboot is no mark on the host (pick_item)
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, which booted at 2026-11-03T11:00:00Z after the run started; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   # The worker answers again, so the dead run's tree is archived there, not left holding a slot (ar-10366).
   grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the rebooted run's tree on its worker"

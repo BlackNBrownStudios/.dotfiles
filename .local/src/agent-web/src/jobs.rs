@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use hub_core::jobs::{self, Job, Jobs, LogRef, Opts, Paths, Source};
 use hub_core::layout;
-use hub_core::releases::Level;
-use hub_core::table::{self, Summary, View};
+use hub_core::table::View;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{failed, off, Keep, ReadCache};
@@ -34,22 +33,14 @@ pub struct JobsQuery {
 }
 
 /// The collection with the view applied: one page of the rows it keeps (`layout`'s `jobs`
-/// size), and the controls that drew them.
+/// size), whose log and run a click opens, the title of each one's log pane
+/// (`jobs::page::log_title`), and the page hub-core describes over them
+/// (`jobs::page::jobs_page`), which the page and the terminal draw.
 #[derive(Serialize)]
 struct Shown<'a> {
-    at: i64,
-    window_secs: i64,
     jobs: Vec<&'a Job>,
-    errors: &'a [hub_core::display::Shown],
-    /// The CI runs as one line that links to Infra's Runs inner tab, which owns them.
-    ci: Option<CiLine>,
-    table: Summary,
-}
-
-#[derive(Serialize)]
-struct CiLine {
-    says: String,
-    level: Level,
+    titles: Vec<String>,
+    page: Vec<hub_core::view::Section>,
 }
 
 pub struct Cache(ReadCache<Jobs, CACHE_SECS>);
@@ -79,19 +70,17 @@ fn collect(
 
 fn render(js: &Jobs, q: &JobsQuery) -> String {
     let view = View::new::<Job>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut rows, mut table) = view.summary(&js.jobs);
-    let page = q.pg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("jobs"));
+    let (rows, table) = view.shown_page(
+        &js.jobs,
+        q.pg.parse().unwrap_or(1),
+        layout::page_rows("jobs"),
+    );
+    let name = q.name.as_deref().filter(|n| !n.is_empty());
+    let at = jobs::now();
     let out = Shown {
-        at: js.at,
-        window_secs: js.window_secs,
+        page: jobs::page::jobs_page(js, name, &rows, table),
+        titles: rows.iter().map(|j| jobs::page::log_title(j, at)).collect(),
         jobs: rows,
-        errors: &js.errors,
-        ci: js.ci.as_ref().map(|c| CiLine {
-            says: c.says(),
-            level: c.level(),
-        }),
-        table,
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["jobs"], e.to_string()))
 }
@@ -126,6 +115,16 @@ pub async fn log(raw: String) -> Result<Result<String, String>, String> {
 mod tests {
     use super::*;
     use hub_core::jobs::State;
+
+    /// The described Jobs table of a rendered body.
+    fn table_of(v: &serde_json::Value) -> &serde_json::Value {
+        v["page"][0]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "table")
+            .expect("the jobs table")
+    }
 
     #[test]
     fn the_body_is_the_rows_the_view_keeps_with_its_controls() {
@@ -163,13 +162,19 @@ mod tests {
             ["playground / Tests", "platform / e2e"],
             "no start sorts last"
         );
-        assert_eq!(v["table"]["total"], 3);
-        assert_eq!(v["table"]["dir"], "asc");
-        assert_eq!(v["table"]["states"][4]["name"], "failed");
-        assert_eq!(v["table"]["states"][4]["n"], 1);
-        assert_eq!(v["table"]["facets"][1]["key"], "source");
-        assert_eq!(v["table"]["facets"][1]["on"], serde_json::json!(["unity"]));
-        assert!(v["table"].get("pager").is_none(), "one page is unpaged");
+        let t = &table_of(&v)["view"];
+        assert_eq!(t["total"], 3);
+        assert_eq!(t["dir"], "asc");
+        assert_eq!(t["states"][4]["name"], "failed");
+        assert_eq!(t["states"][4]["n"], 1);
+        assert_eq!(t["facets"][1]["key"], "source");
+        assert_eq!(t["facets"][1]["on"], serde_json::json!(["unity"]));
+        assert!(t.get("pager").is_none(), "one page is unpaged");
+        assert_eq!(
+            table_of(&v)["rows"].as_array().unwrap().len(),
+            2,
+            "the described rows are the page's rows"
+        );
     }
 
     #[test]
@@ -187,8 +192,9 @@ mod tests {
         };
         let v: serde_json::Value = serde_json::from_str(&render(&js, &q)).unwrap();
         assert_eq!(v["jobs"].as_array().unwrap().len(), 2);
-        assert_eq!(v["table"]["pager"]["page"], 2);
-        assert_eq!(v["table"]["shown"], per + 2, "the count is every page's");
+        let t = &table_of(&v)["view"];
+        assert_eq!(t["pager"]["page"], 2);
+        assert_eq!(t["shown"], per + 2, "the count is every page's");
     }
 
     #[test]
@@ -205,16 +211,17 @@ mod tests {
         };
         let v: serde_json::Value =
             serde_json::from_str(&render(&js, &JobsQuery::default())).unwrap();
-        assert_eq!(
-            v["ci"]["says"],
-            "9 runs in 30 days: 1 running, 0 queued, 2 red"
-        );
-        assert_eq!(v["ci"]["level"], "bad");
+        let ci = &v["page"][0]["parts"][0]["runs"][1];
+        assert_eq!(ci["href"], "#infra/runs");
+        assert_eq!(ci["tone"], "bad");
+        assert!(ci["text"]
+            .to_string()
+            .contains("9 runs in 30 days: 1 running, 0 queued, 2 red"));
         assert!(v["jobs"].as_array().unwrap().is_empty());
         let v: serde_json::Value =
             serde_json::from_str(&render(&Jobs::default(), &JobsQuery::default())).unwrap();
         assert!(
-            v["ci"].is_null(),
+            !v["page"].to_string().contains("#infra/runs"),
             "a list with no ledger read draws no line"
         );
     }

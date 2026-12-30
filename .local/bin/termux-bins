@@ -1,0 +1,88 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Its one \$HOME/.dotfiles is the build host's clone, expanded by that host's shell over ssh, so it cannot source lib/dotfiles-repos.sh for it: the phone's value is not the host's (allowlisted in tests/unit/dotfiles_repos_owner.bats).
+# termux-bins - put the dotfiles' Rust binaries on the phone, built for it by a fleet machine over the tailnet.
+#
+#   termux-bins [--hosts] [<bin>...]   each bin (default: every one in BINS_FILE) is built by the first host on the
+#                            phone's list that answers, copied here, run with --version, and only then moved into BIN_DIR;
+#                            --hosts (or no list yet) first asks for the list
+#
+# The phone has no Rust toolchain and nothing is published (ask YkJmXd, phone-only): the host builds the bin for
+# TARGET, a static musl binary that Android runs, in its own ~/.dotfiles, and streams it back over ssh. rust-lld and
+# Rust's bundled musl link it, so the host needs no C cross toolchain; its rustup adds the target on first use. The
+# build lands in the host's target/TARGET, so a second fetch of an unchanged tree rebuilds nothing.
+#
+# The host list is one ssh destination a line, tried in order (the workstation, then razer); a host ssh cannot reach
+# (exit 255) is skipped. It lives here, not in termux-lease, which reads it too: it is needed before any binary is.
+#
+#   TERMUX_LEASE_HOSTS_FILE  the host list (default ~/.config/termux-lease/hosts)
+#   TERMUX_LEASE_HOSTS       the hosts to write, space separated, instead of asking
+#   TERMUX_BINS_FILE  the bins, "<crate dir under .local/src> <bin>" a line (default the clone's .config/termux-bins/bins)
+#   TERMUX_BINS_DIR   where they go (default ~/.local/bin)
+set -uo pipefail
+
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+HOSTS_FILE="${TERMUX_LEASE_HOSTS_FILE:-$HOME/.config/termux-lease/hosts}"
+# A host that does not answer in 6 s is skipped, so a sleeping laptop costs seconds; a connection that goes dead later
+# is dropped after two missed keepalives and ssh exits 255. termux-lease (fleet crate, termux_lease) passes the same.
+SSH_OPTS=(-o ConnectTimeout=6 -o ServerAliveInterval=6 -o ServerAliveCountMax=2 -o BatchMode=yes
+  -o StrictHostKeyChecking=accept-new)
+BINS_FILE="${TERMUX_BINS_FILE:-$here/../../.config/termux-bins/bins}"
+BIN_DIR="${TERMUX_BINS_DIR:-$HOME/.local/bin}"
+TARGET=aarch64-unknown-linux-musl
+# The names reach a remote shell, so only these characters pass.
+NAME_RE='^[A-Za-z0-9_-]+$'
+
+die() { printf 'termux-bins: %s\n' "$*" >&2; exit 1; }
+hosts() { awk '!/^[[:space:]]*#/ && NF {print $1}' "$HOSTS_FILE"; }
+
+# ask_hosts: write the host list from TERMUX_LEASE_HOSTS, else what is typed (the saved list on an empty line).
+ask_hosts() {
+  local saved="" list words=()
+  [ -r "$HOSTS_FILE" ] && saved=$(hosts | tr '\n' ' ')
+  list=${TERMUX_LEASE_HOSTS:-}
+  if [ -z "$list" ] && [ -t 0 ]; then
+    printf 'ssh destinations to ask, first that answers wins (workstation, then razer) [%s]: ' "${saved:-none}"
+    read -r list
+  fi
+  read -ra words <<< "${list:-$saved}"
+  [ "${#words[@]}" != 0 ] || die "no host list at $HOSTS_FILE: re-run termux-bins --hosts and name the hosts"
+  mkdir -p "${HOSTS_FILE%/*}"
+  printf '%s\n' "${words[@]}" > "$HOSTS_FILE"
+  echo "wrote $HOSTS_FILE: $(tr '\n' ' ' < "$HOSTS_FILE")"
+}
+
+if [ "${1:-}" = --hosts ]; then shift; ask_hosts; elif [ ! -r "$HOSTS_FILE" ]; then ask_hosts; fi
+[ -r "$BINS_FILE" ] || die "no bin list at $BINS_FILE"
+declare -A crate_of=()
+order=()
+while read -r crate bin; do
+  [[ "$crate" =~ $NAME_RE && "$bin" =~ $NAME_RE ]] || die "not a crate and bin in $BINS_FILE: $crate $bin"
+  crate_of[$bin]=$crate
+  order+=("$bin")
+done < <(awk '!/^[[:space:]]*#/ && NF' "$BINS_FILE")
+for bin in "$@"; do [ -n "${crate_of[$bin]-}" ] || die "not in $BINS_FILE: $bin"; done
+[ "$#" = 0 ] || order=("$@")
+mkdir -p "$BIN_DIR"
+for bin in "${order[@]}"; do
+  new="$BIN_DIR/.$bin.new"
+  trap 'rm -f "$new"' EXIT
+  # The crate is a member of the .local/src workspace, whose target dir is its parent's. Cargo's output goes to the
+  # terminal as it builds, the binary to stdout.
+  remote="cd \"\$HOME/.dotfiles/.local/src/${crate_of[$bin]}\" && export PATH=\"\$HOME/.cargo/bin:\$PATH\" && rustup target add $TARGET >&2 && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --release --locked --target $TARGET --bin $bin >&2 && cat ../target/$TARGET/release/$bin"
+  reached="" tried=()
+  while IFS= read -r h; do
+    printf 'asking %s ...\n' "$h" >&2
+    # shellcheck disable=SC2029 # remote is built above from names NAME_RE passed
+    ssh "${SSH_OPTS[@]}" "$h" "$remote" </dev/null >"$new"; rc=$?
+    [ "$rc" = 255 ] && { tried+=("$h"); continue; }
+    reached=$h
+    break
+  done < <(hosts)
+  [ -n "$reached" ] || die "no host answered (${tried[*]:-none listed in $HOSTS_FILE}): is the tailnet up on the phone?"
+  [ "$rc" = 0 ] || die "building $bin on $reached exited $rc"
+  chmod +x "$new"
+  version=$("$new" --version) || die "the $bin built for $TARGET did not run here; the old one stays"
+  mv -f "$new" "$BIN_DIR/$bin"
+  echo "installed $BIN_DIR/$bin from $reached: $version"
+done
+# Rust or bash: Bash: bootstrap, runs on the phone before any Rust binary is there and is how one gets there | carried by: stays | system: none

@@ -1,4 +1,4 @@
-//! fleet-bench queue (native/verbs.rs queue, lib/kpi.sh queue_section): `agent-queue stats`' answer for the last
+//! fleet-bench queue (native/verbs.rs queue, native/kpi_run.rs queue_part): `agent-queue stats`' answer for the last
 //! BENCH_QUEUE_DAYS days as the one line the briefing prints and as the scorecard's queue section.
 //! kpi.sh runs `agent-queue stats`; agent-queue owns the store and the formulas, this only reads
 //! them. Each prints what the jq it replaced printed, byte for byte, and an answer jq could not
@@ -24,8 +24,9 @@ fn add<'a>(vals: impl Iterator<Item = &'a Value>) -> Result<f64, String> {
     .sum()
 }
 
-/// `m($v)` of queue_line: minutes, as hours from 120, `-` for none.
-fn minutes(v: &Value) -> Result<String, String> {
+/// `m($v)` of queue_line: minutes, as hours from 120, `-` for none. The hubs' Scorecard words
+/// its queue table with it too (`hub_core::scorecard`), so the table and this line agree.
+pub fn minutes(v: &Value) -> Result<String, String> {
     if matches!(v, Value::Null) {
         return Ok("-".into());
     }

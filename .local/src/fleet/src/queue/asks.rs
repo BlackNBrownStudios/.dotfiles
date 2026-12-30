@@ -3,6 +3,7 @@
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
 //! is a pure function of the ask.
 
+use crate::json::Value;
 use agent_core::asks::{find, Ask};
 use std::path::Path;
 
@@ -16,6 +17,26 @@ pub fn is_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
+/// agent-land waits on) and each ask gate tag, `ask/<id>[/...]` or `ask:<id>[=...]`.
+pub fn item_asks(i: &Value) -> Vec<String> {
+    let mut v: Vec<String> = i
+        .str_at("tags")
+        .split(' ')
+        .filter_map(super::gatetag::ask_id)
+        .collect();
+    v.extend(
+        i.str_at("merge_ask")
+            .split_whitespace()
+            .next()
+            .map(String::from),
+    );
+    if i.at("ask").truthy() {
+        v.insert(0, i.at("ask").text());
+    }
+    v
 }
 
 /// The ask `id` (no `=option`) under `root`, or None for no such ask or an id no ask has.
@@ -157,9 +178,9 @@ fn named_want(ask: &Ask, want: &str) -> String {
     let want_l = want.to_lowercase();
     let wrapped = format!("+{want_l}+");
     let opts = options(ask);
-    // A decision sheet's line or project gate is no option, so no answer picks it: answered, it
-    // reads dead and fleet-dispatch settles it. Only on an ask whose options leave the word out.
-    if want_l == "line" || want_l == "project" {
+    // A decision sheet's line gate is no option, so no answer picks it: answered, it reads dead and
+    // fleet-dispatch settles it. Only on an ask whose options leave the word out.
+    if want_l == "line" {
         let words: Vec<String> = opts.iter().map(|o| option_word(o).to_lowercase()).collect();
         if words.iter().any(|w| !w.is_empty()) && !words.contains(&want_l) {
             return format!("answered {}, not {want}", said());
@@ -460,5 +481,14 @@ mod tests {
         assert_eq!(why(&s, "X1"), "pending");
         assert_eq!(why(&s, "X2"), "no such ask");
         assert!(read(&s.0, "../X1").is_none());
+    }
+
+    #[test]
+    fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
+        let i = crate::json::parse(
+            r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3","merge_ask":"d4 1ef8"}"#,
+        )
+        .unwrap();
+        assert_eq!(item_asks(&i), ["a1", "b2", "c3", "d4"]);
     }
 }

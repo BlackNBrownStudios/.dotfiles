@@ -138,7 +138,7 @@ pub enum Kind {
     Body,
     /// A switch: present as `1`, else absent.
     Flag,
-    /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
+    /// An intake line's kept answer, as `notes inbox-triage --report` prints it: ten
     /// lowercase hex digits.
     Hash,
     /// One or more `Hash`es, comma separated.
@@ -629,13 +629,9 @@ fn one(argv: Vec<String>) -> Vec<Step> {
     }]
 }
 
-fn strings(v: &[&str]) -> Vec<String> {
-    v.iter().map(|s| s.to_string()).collect()
-}
-
 /// `notes projects <flag> <project> --profile <profile>`, the head every project row's argv shares.
 fn notes_projects(flag: &str, args: &Args) -> Vec<String> {
-    strings(&[
+    sa::argv(&[
         "notes",
         "projects",
         flag,
@@ -699,7 +695,7 @@ fn build_release(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 }
 
 fn build_promote(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    Ok(one(strings(&["settings", "promote", &args["target"]])))
+    Ok(one(sa::argv(&["settings", "promote", &args["target"]])))
 }
 
 /// Renew (or take) the lease, then say who holds it: the status is a read, so its failure does not
@@ -707,12 +703,12 @@ fn build_promote(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(vec![
         Step {
-            argv: strings(&["fleet-lease", "renew"]),
+            argv: sa::argv(&["fleet-lease", "renew"]),
             check: true,
             ok: &[],
         },
         Step {
-            argv: strings(&["fleet-lease", "status"]),
+            argv: sa::argv(&["fleet-lease", "status"]),
             check: false,
             ok: &[],
         },
@@ -830,7 +826,7 @@ fn valid(kind: Kind, v: &str) -> bool {
     let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
     match kind {
         Kind::Target => line(VALUE_MAX),
-        Kind::Word => v.chars().count() <= VALUE_MAX && sa::is_word(v),
+        Kind::Word => v.chars().count() <= VALUE_MAX && crate::projects::safe_name(v),
         Kind::Text => line(TEXT_MAX) && !v.starts_with('-'),
         Kind::Number => hold_rows::is_amount(v),
         Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
@@ -872,8 +868,8 @@ fn is_pr(v: &str) -> bool {
         return false;
     };
     v.len() <= VALUE_MAX
-        && sa::is_word(owner)
-        && sa::is_word(name)
+        && crate::projects::safe_name(owner)
+        && crate::projects::safe_name(name)
         && !n.is_empty()
         && n.chars().all(|c| c.is_ascii_digit())
 }

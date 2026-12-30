@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# agent-land: the pre-merge gates: a red watch item, the validate review (verdict, status, tier 3 share), workflow PRs and hold scopes.
+# agent-land: the pre-merge gates: a red watch item, the validate review by the factory's land rules (verdict, status, tier 3 share, workflow PRs) and hold scopes.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 39 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -468,7 +467,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   run "$LAND" 42 --item cap
   assert_failure 5
   assert_output --partial 'the human approved it'
-  assert_output --partial 'review (critical: the diff touches .local/lib/judge.sh'
+  assert_output --partial 'review (it is critical work: the diff touches .local/lib/judge.sh'
   assert_equal "$(merges)" 0
 }
 
@@ -661,7 +660,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_failure 5
-  assert_output --partial 'review (critical: the diff touches .local/lib/judge.sh, a Judge authority name in'
+  assert_output --partial 'review (it is critical work: the diff touches .local/lib/judge.sh, a Judge authority name in'
   assert_output --partial 'queued validate-crit-01234567'
   assert_equal "$(merges)" 0
   run agent-queue show validate-crit-01234567 --json
@@ -767,7 +766,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item crit
   assert_success
-  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567 (critical: the diff touches .local/lib/judge.sh'
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567 (it is critical work: the diff touches .local/lib/judge.sh'
   assert_line 'landed #42'
   assert_equal "$(merges)" 1
 }
@@ -1260,19 +1259,19 @@ EOF
   printf '{"labels":[{"name":"docs"},{"name":"gate-change"}]}\n' >"$NOTES_FIXTURE/labels.json"
   run "$LAND" 42 --item ship
   assert_failure 5
-  assert_output --partial "#42 needs a second agent's review (the human applied gate-change, so it loosens a gate)"
+  assert_output --partial "#42 needs a second agent's review (the human's label says it loosens a gate: gate-change)"
   assert_output --partial 'queued validate-ship-01234567'
   assert_equal "$(merges)" 0
 }
 
-@test "validate: one tier-3 item in REVIEW_SHARE waits on a fresh review; the rest land on their Review: line" {
+@test "validate: one tier-3 item in the land rule's sample waits on a fresh review; the rest land on their Review: line" {
   printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   printf 'README.md\n' >"$NOTES_FIXTURE/files"
   # cksum("review:sampled") % 10 == 0, cksum("review:prune") % 10 == 8
   ITEM_PROJECT=agent-runtime item sampled 'human'
   run "$LAND" 42 --item sampled
   assert_failure 5
-  assert_output --partial "needs a second agent's review (tier 3, one item in 10 sampled for a fresh review)"
+  assert_output --partial "needs a second agent's review (a tier-3 item sampled for a fresh review, one in 10)"
   assert_equal "$(merges)" 0
   ITEM_PROJECT=agent-runtime item prune 'human'
   run "$LAND" 42 --item prune
@@ -1281,17 +1280,17 @@ EOF
   assert_equal "$(merges)" 1
 }
 
-@test "validate: AGENT_LAND_REVIEW_SHARE moves the sample, and a share that is not a whole number above 0 stops the landing" {
+@test "validate: the land rule's sample sets the share of tier-3 items sampled" {
   printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   printf 'README.md\n' >"$NOTES_FIXTURE/files"
-  # cksum("review:prune") % 10 == 8, so it is not sampled at the setting's 10 and is at 2
+  local top="$BATS_TEST_TMPDIR/agentctl"
+  cp -r "$TESTS_DIR/fixtures/factory" "$top"
+  jq '(.stages.land.to[] | select(.when.sample)).when.sample = 2' "$TESTS_DIR/fixtures/factory/factory/factory.json" >"$top/factory/factory.json"
+  # cksum("review:prune") % 10 == 8, so it is not sampled at the base's 10 and is at 2
   ITEM_PROJECT=agent-runtime item prune 'human'
-  AGENT_LAND_REVIEW_SHARE=2 run "$LAND" 42 --item prune
+  AGENT_FACTORY_DIR="$top/factory" run "$LAND" 42 --item prune
   assert_failure 5
-  assert_output --partial "tier 3, one item in 2 sampled for a fresh review"
-  AGENT_LAND_REVIEW_SHARE=0 run "$LAND" 42 --item prune
-  assert_failure 1
-  assert_output --partial "not a whole number above 0"
+  assert_output --partial "a tier-3 item sampled for a fresh review, one in 2"
   assert_equal "$(merges)" 0
 }
 
@@ -1414,7 +1413,7 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# The overlay gate can wait long for the host's build slot, so the last hold read comes after it. Its one suite here
+# The overlay gate can wait long for its turn to build, so the last hold read comes after it. Its one suite here
 # sets the hold, as the human would during that wait.
 @test "a land hold set while the overlay gate runs stops the merge (ar-11171)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds" HOLD="$REPO_ROOT/.local/bin/agent-hold"
@@ -1472,7 +1471,7 @@ EOF
   assert_output --partial 'ship is requeued behind hold land with o/r#42 in open_pr:'
   assert_output --partial '(/wind-down, not auto)'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:land'
+  assert_line 'tags: hold/land'
   assert_line 'open_pr: o/r#42'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
@@ -1495,7 +1494,7 @@ EOF
   assert_failure 6
   assert_output --partial 'ship is requeued behind hold lock with o/r#42 in open_pr:'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:lock'
+  assert_line 'tags: hold/lock'
 }
 
 @test "a scoped hold granted to the item lets it land in its own session (ar-9776)" {

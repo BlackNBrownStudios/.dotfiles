@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue add --plan: phases, chains, markers, waiting on each after: and starting each phase.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 23 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -547,7 +546,7 @@ EOF2
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after m-p3$'
   # A result named in `needs` may use a word the shared-file test reads before it (edit, conflicts); a
-  # parenthesis that is not a marker (prose) is no marker; a sub-phase line is never read for one.
+  # parenthesis that is not a marker (prose) is no marker; a sub-phase line's prose is no marker either.
   plan "Four (after 2; needs the edit-session API and the conflicts report)"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
@@ -643,7 +642,7 @@ EOF
   assert_line --index 4 --regexp '^would queue timed-p3	phases 3	after -$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent
   assert_success
-  assert_equal "$("$AQ" show timed-p2 --json | jq -r '"\(.state)|\(.tags)|\(.priority)"')" "queued|at:2099-01-01T21:00|high"
+  assert_equal "$("$AQ" show timed-p2 --json | jq -r '"\(.state)|\(.tags)|\(.priority)"')" "queued|at/2099-01-01/2100|high"
   [ -n "$("$AQ" show timed-p2 --json | jq -r '.hold // empty')" ]
   assert_not_called '#at/'
   [ "$(field "$(item queued timed-p1)" priority)" = urgent ]
@@ -668,7 +667,7 @@ EOF
   assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
   assert_success
-  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at:2099-01-01T21:00"
+  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at/2099-01-01/2100"
   [ -n "$("$AQ" show tagged-p2 --json | jq -r '.hold // empty')" ]
   # NEGATIVE CONTROL: the untagged phase carries neither.
   [ "$(field "$(item queued tagged-p1)" tags)" = "" ]
@@ -753,7 +752,10 @@ EOF
 
 @test "add --plan: a canary replaying a phase's task holds no phase of the plan, and an item by hand still does" {
   plan_fixture
-  "$AQ" add --project game --slug canary-replay --from canary "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" >/dev/null
+  # add refuses --from canary now (ar-12170), so the history item is written as the deleted canary command wrote it
+  mkdir -p "$AGENT_QUEUE_DIR/queued"
+  printf '%s\n' 'slug: canary-replay' 'project: game' 'mode: oneshot' 'priority: low' 'from: canary' 'queued: 2026-11-10T00:00:00Z' --- \
+    "Plan my-plan P2 ($SANDBOX/my-plan.md): Phase 2 of $SANDBOX/my-plan.md" > "$AGENT_QUEUE_DIR/queued/20261110-000000-canary-replay.md"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_success
   assert_line --partial "would queue my-plan-p2	phases 2	after -"
@@ -927,7 +929,7 @@ EOF
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
 }
 
-@test "a 1b sub-phase takes no place: items keep their phase numbers, and a 1b is read by its label" {
+@test "a 1b sub-phase takes no place: items keep their phase numbers, and an open 1b is an item by its label (ar-11893)" {
   plan_fixture
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_line --regexp '^would queue my-plan-p6	phases 6	after my-plan-p4$'
@@ -937,14 +939,15 @@ EOF
   # NEGATIVE CONTROL: by position this list would be [1,2,3,4,5,6,7] and p6 would read ticked.
   source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
   [ "$(plan_phase_list "$SANDBOX/my-plan.md" | jq -c 'map(.n)')" = '[1,"1b",2,3,4,5,6]' ]
-  # An open 1b is no queue item (no integer for `phases:`): it is named on stderr and skipped, and
-  # phase 2 keeps its number and its place in the chain.
-  printf '## Phases\n\n- [x] 1. One (#1)\n- [ ] 1b. Follow-up\n- [ ] 2. Two\n' > "$SANDBOX/sub.md"
+  # An open 1b is a queue item of its own (`phases: 1b`), phase 2 keeps its number, and a phase
+  # that names it waits on its item (ar-11893: hc-2407 started before its P1b ran).
+  printf '## Phases\n\n- [x] 1. One (#1)\n- [ ] 1b. Follow-up\n- [ ] 2. Two (after 1b; needs the follow-up)\n' > "$SANDBOX/sub.md"
   run "$AQ" add --plan "$SANDBOX/sub.md" --project game --slug sub --dry-run
   assert_success
-  assert_output --partial "skipped open sub-phase(s) 1b"
-  assert_line --regexp '^would queue sub-p2	phases 2	after -$'
-  refute_output --partial "sub-p1b"
+  refute_output --partial "skipped open sub-phase"
+  assert_line --regexp '^would queue sub-p1b	phases 1b	after -$'
+  assert_line --regexp '^would queue sub-p2	phases 2	after sub-p1b$'
+  assert_output --partial "Phase 1b of the plan $SANDBOX/sub.md: Follow-up. Read the plan whole"
   # A `P3a` / `P3b` label is a sub-phase too (ar-4970): by position the open P3b was 4, the same as
   # the P4 after it, and the add refused the whole plan with "two phases carry the same number".
   # NEGATIVE CONTROL: before the fix this list read [1,2,3,4,4] and the add below failed.
@@ -952,8 +955,8 @@ EOF
   [ "$(plan_phase_list "$SANDBOX/letter.md" | jq -c 'map(.n)')" = '[1,2,"3a","3b",4]' ]
   run "$AQ" add --plan "$SANDBOX/letter.md" --project game --slug letter --dry-run
   assert_success
-  assert_output --partial "skipped open sub-phase(s) 3b"
   assert_line --regexp '^would queue letter-p2	phases 2	after -$'
+  assert_line --regexp '^would queue letter-p3b	phases 3b	after -$'
   assert_line --regexp '^would queue letter-p4	phases 4	after letter-p2$'
   # Names that only look like a label are phases with a place: `P2P sync`, `3D models`, `2D. Layout`.
   printf '## Phases\n\n- [ ] P2P sync\n- [ ] 3D models\n- [ ] 2D. Layout\n' > "$SANDBOX/look.md"

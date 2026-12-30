@@ -1,24 +1,26 @@
-//! judge-eval's reads, ported from its bash entry (`.local/src/judge-eval/judge-eval`): the runner
-//! confs a lane is read from, where a lane's calls are made (its lease) and this machine's calls of
-//! some lanes, and each lane's prompt files with their includes in place and their sha. `prompts`
-//! prints what each lane is told and held to; the scoring verbs stay bash until they move.
+//! judge-eval, every verb in process (cli.rs): the runner confs a lane is read from, where a lane's
+//! calls are made (its lease) and this machine's calls of some lanes, and each lane's prompt files
+//! with their includes in place and their sha. `prompts` prints what each lane is told and held to;
+//! the scoring (collect.rs reads the truth sources, score.rs scores them, text.rs and kpi.rs print
+//! them), and the answer judge's log, cells and promote (ask.rs) over the same report.
 //! The standard, each lane's truth and the formulas: ~/.local/src/docs/judges.md.
 
+mod ask;
 pub mod cli;
+mod collect;
+mod kpi;
 mod prompts;
+mod score;
+mod text;
 
 use crate::ere::Ere;
 use crate::hosts::lease_holder;
 use crate::json::Value;
+use crate::prompt;
 use agent_core::conf::{Assigned, Conf};
-use agent_core::pick::graph::find;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
-
-/// How deep `{{> path}}` includes nest before a file is refused as a cycle (prompt-render.sh's
-/// PROMPT_INCLUDE_DEPTH, which agentctl-run renders with: the same file must expand the same here).
-const INCLUDE_DEPTH: usize = 8; // mechanism: prompt-render.sh's limit, so both read one file alike
 
 /// The runner confs: AGENTCTL_CONF_DIR, else ~/.config/agentctl/agents. A conf is read as it is
 /// sourced (agent_core::conf), a later line winning.
@@ -29,16 +31,14 @@ pub(crate) struct Confs {
 
 impl Confs {
     pub fn from_env() -> Confs {
-        let home = agent_core::session::home();
-        let set = crate::var("AGENTCTL_CONF_DIR");
-        let dir = if set.is_empty() {
-            home.join(".config/agentctl/agents")
-        } else {
-            PathBuf::from(set)
-        };
+        Confs::at(&agent_core::conf::runner_dir())
+    }
+
+    /// The confs in `dir`: hub-core's own runner dir, so its page and the scoring read one set.
+    pub fn at(dir: &Path) -> Confs {
         Confs {
-            dir,
-            home: home.to_string_lossy().into_owned(),
+            dir: dir.to_path_buf(),
+            home: agent_core::session::home().to_string_lossy().into_owned(),
         }
     }
 
@@ -112,6 +112,22 @@ impl Confs {
             _ => std::env::var(n).ok(),
         };
         agent_core::conf::read(text, &known)
+    }
+
+    /// A lane's SCORE as sourcing its conf sets it, a command line in the conf left unrun: the
+    /// registry is the lanes that name a truth source, which a command does not change.
+    pub fn score(&self, lane: &str) -> Result<String, String> {
+        let refuse = |why: String| Err(format!("SCORE in {lane}.conf cannot be read: {why}"));
+        let conf = match self.text(lane) {
+            Ok(text) => self.read(&text),
+            Err(e) => return refuse(e.to_string()),
+        };
+        match conf.set.into_iter().rev().find(|a| a.key == "SCORE") {
+            Some(Assigned {
+                unread: Some(why), ..
+            }) => refuse(why),
+            set => Ok(set.map(|a| a.value).unwrap_or_default()),
+        }
     }
 
     /// The confs' lane names in the shell's glob order.
@@ -214,7 +230,7 @@ pub(crate) fn calls_where(
 /// `calls_where` against the lease record this machine holds.
 pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
     calls_where(confs, lanes, lease_holder, &mut |m| {
-        crate::call::say(TOOL, &m)
+        crate::said::say(TOOL, &m)
     })
 }
 
@@ -275,7 +291,7 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     }
     let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
-        crate::call::say(
+        crate::said::say(
             TOOL,
             &format!(
                 "{bad} lines of {}* are not JSON objects, so they were skipped",
@@ -284,57 +300,6 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
         );
     }
     Ok(v.to_json())
-}
-
-/// A prompt file's bytes with each `{{> path}}` replaced by that file's text, relative to the file
-/// and its trailing newlines dropped (prompt-render.sh's prompt_expand, which agentctl-run renders
-/// with). Err says why: not a readable file, an unclosed include, or nesting past INCLUDE_DEPTH.
-pub(crate) fn expand(file: &Path, depth: usize) -> Result<Vec<u8>, String> {
-    let shown = file.display();
-    if !file.is_file() {
-        return Err(format!("prompt: {shown} is not a readable file"));
-    }
-    if depth > INCLUDE_DEPTH {
-        return Err(format!(
-            "prompt: {shown}: includes nest past {INCLUDE_DEPTH} (a cycle?)"
-        ));
-    }
-    let mut t: &[u8] =
-        &std::fs::read(file).map_err(|_| format!("prompt: {shown} is not a readable file"))?;
-    let owned;
-    // bash cannot hold a NUL: its read stops at the first one
-    if let Some(nul) = t.iter().position(|b| *b == 0) {
-        owned = t[..nul].to_vec();
-        t = &owned;
-    }
-    let mut out = Vec::new();
-    while let Some(at) = find(t, b"{{>") {
-        out.extend_from_slice(&t[..at]);
-        let rest = &t[at + 3..];
-        let Some(end) = find(rest, b"}}") else {
-            return Err(format!(
-                "prompt: {shown}: an include is not closed with }}}}"
-            ));
-        };
-        let inc = String::from_utf8_lossy(&rest[..end]);
-        let dir = file.parent().unwrap_or(Path::new(""));
-        let mut body = expand(&dir.join(inc.trim()), depth + 1)?;
-        while body.last() == Some(&b'\n') {
-            body.pop();
-        }
-        out.extend_from_slice(&body);
-        t = &rest[end + 2..];
-    }
-    out.extend_from_slice(t);
-    Ok(out)
-}
-
-/// The prompt version judge-eval scores a lane by (judges.md): the git blob hash of the file with
-/// its includes in place, as `git hash-object` hashes a file with none.
-pub(crate) fn blob_sha(bytes: &[u8]) -> String {
-    let mut b = format!("blob {}\0", bytes.len()).into_bytes();
-    b.extend_from_slice(bytes);
-    crate::sha1::hex(&b)
 }
 
 /// `{lane: [the sha of each file its PROMPT names now]}`, one key per lane in `lanes`: what
@@ -346,8 +311,8 @@ pub(crate) fn lane_shas(confs: &Confs, lanes: &[String]) -> Result<Value, String
         let shas = confs
             .prompt_files(a)?
             .iter()
-            .filter_map(|p| expand(Path::new(p), 0).ok())
-            .map(|b| Value::Str(blob_sha(&b)))
+            .filter_map(|p| prompt::sha(Path::new(p)).ok())
+            .map(Value::Str)
             .collect();
         out.push((a.clone(), Value::Arr(shas)));
     }
@@ -453,33 +418,6 @@ mod tests {
         );
         assert_eq!(bad, 2);
         assert_eq!(calls_of(text, &[]).0.to_json(), "[]");
-    }
-
-    #[test]
-    fn expand_puts_includes_in_place_and_hashes_as_git_does() {
-        let t = Scratch::new("je-expand");
-        write(&t.0.join("rules/one.md"), "rule one\n\n");
-        write(&t.0.join("route.md"), "head\n{{> rules/one.md }}\ntail\n");
-        let got = expand(&t.0.join("route.md"), 0).unwrap();
-        assert_eq!(got, b"head\nrule one\ntail\n");
-        // `printf 'head\nrule one\ntail\n' | git hash-object --stdin`
-        assert_eq!(blob_sha(&got), "54dd74099173031ef58ba675f873297493abb5aa");
-        assert_eq!(blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
-        assert_eq!(
-            blob_sha(b"hello\n"),
-            "ce013625030ba8dba906f756967f9e9ca394464a"
-        );
-        write(&t.0.join("open.md"), "a {{> rules/one.md");
-        assert!(expand(&t.0.join("open.md"), 0)
-            .unwrap_err()
-            .contains("not closed"));
-        write(&t.0.join("loop.md"), "{{> loop.md}}");
-        assert!(expand(&t.0.join("loop.md"), 0)
-            .unwrap_err()
-            .contains("nest past 8"));
-        assert!(expand(&t.0.join("gone.md"), 0)
-            .unwrap_err()
-            .contains("not a readable file"));
     }
 
     #[test]

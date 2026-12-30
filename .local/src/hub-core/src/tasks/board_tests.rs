@@ -1,0 +1,216 @@
+use super::*;
+
+/// A line of the shared fixture as the feed carries it.
+fn fixture_row(owner: &str, state: &str, ty: &str, gate: &str) -> Row {
+    // The feed as notes-cli writes it: an epic's section is `epics`, and a gate is labelled
+    // only on a row still open or started.
+    let section = match (ty, state) {
+        (_, "done") => "done",
+        ("epic", _) => "epics",
+        _ => "board",
+    };
+    Row {
+        owner: Some(owner.into()),
+        state: state.into(),
+        r#type: Some(ty.into()),
+        section_id: Some(section.into()),
+        held_until: (gate.starts_with("at/") && state != "done").then(|| "2099-12-31T00:00".into()),
+        parked: gate.starts_with("hold/row-") && state == "open",
+        // notes places a row its sheet marks doing with no record at all.
+        group: agent_core::board_count::place(state == "doing", "ar", "ar-1", None),
+        ..Row::default()
+    }
+}
+
+// The `open` chip is the tiers line's Open: notes-cli counts it (`board::FeedRow::on_agent_board`)
+// and this crate cannot link that one, so both suites read one table and pin their rule to it.
+#[test]
+fn the_open_chip_matches_the_shared_agent_board_fixture() {
+    use crate::table::View;
+    let mut n = 0;
+    let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+    for l in rows {
+        let [owner, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("five columns: {l}")
+        };
+        let row = fixture_row(owner, state, ty, gate);
+        let on = View::new::<Row>("", OPEN_ROWS, "", "").apply(std::slice::from_ref(&row));
+        let open = want == "1" && state != "doing";
+        assert_eq!(row.on_agent_board(), want == "1", "{l}");
+        assert_eq!(
+            on.len(),
+            usize::from(open),
+            "a row started is not open: {l}"
+        );
+        // The Board stage lists the open rows no session is on: an open row is there exactly
+        // when the chip lists it. A row being worked is running's.
+        let listed = Row {
+            stage: if state == "done" { "done" } else { "backlog" }.into(),
+            ..row.clone()
+        };
+        let q = preset("backlog", "2026-12-08").unwrap();
+        let backlog = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&listed));
+        assert_eq!(
+            backlog.len(),
+            usize::from(want == "1" && state == "open"),
+            "backlog: {l}"
+        );
+        // A session is on it and the sheet still says open: running's, not the Board stage's.
+        let begun = Row {
+            group: Some(RowGroup {
+                group: STARTED.into(),
+                ..RowGroup::default()
+            }),
+            ..listed
+        };
+        let still = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&begun));
+        assert_eq!(still.len(), 0, "working: {l}");
+        n += 1;
+    }
+    assert!(n >= 8, "the fixture lost its rows");
+}
+
+/// An open row no pass has placed.
+fn sheet_row(owner: &str) -> Row {
+    Row {
+        owner: Some(owner.into()),
+        sheet: "/lab/ar/tasks.md".into(),
+        state: "open".into(),
+        ..Row::default()
+    }
+}
+
+/// An open agent row dispatch put in `group`, for `reason` over `on`.
+fn grouped(group: &str, reason: &str, on: &str) -> Row {
+    Row {
+        group: Some(RowGroup {
+            group: group.into(),
+            reason: reason.into(),
+            on: on.into(),
+        }),
+        ..sheet_row("agent")
+    }
+}
+
+#[test]
+fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
+    use crate::table::{Row as _, Val, View};
+    let rows = vec![
+        grouped(NEXT, "", ""),
+        grouped(PLANNED, "row", "ar-12"),
+        grouped(ON_HUMAN, "ask", ""),
+        grouped(SCHEDULED, "date", "2026-12-31/0900"),
+        grouped(STARTED, "", ""),
+        // Held in its sheet's `## Waiting`: open work like the rest.
+        Row {
+            section_id: Some(WAITING.into()),
+            ..grouped(STUCK, "gate", "ask/ab12")
+        },
+        // A group on a human's row, a closed row or an epic counts nowhere, as in the total.
+        Row {
+            owner: Some("human".into()),
+            ..grouped(PLANNED, "row", "ar-12")
+        },
+        Row {
+            state: "done".into(),
+            ..grouped(NEXT, "", "")
+        },
+        Row {
+            section_id: Some("epics".into()),
+            ..grouped(NEXT, "", "")
+        },
+    ];
+    let chips = View::new::<Row>("", "", "", "").states(&rows);
+    for (chip, n) in [
+        (NEXT, 1),
+        (PLANNED, 1),
+        (ON_HUMAN, 1),
+        (STUCK, 1),
+        (SCHEDULED, 1),
+        (STARTED, 1),
+        (OPEN_ROWS, 5),
+    ] {
+        let counted = chips.iter().find(|c| c.state == chip).map(|c| c.n);
+        let listed = View::new::<Row>("", chip, "", "").apply(&rows);
+        assert_eq!((counted, listed.len()), (Some(n), n), "{chip}");
+        let says = |r: &&Row| r.val("state") == Val::Text(chip.into());
+        assert!(chip == OPEN_ROWS || listed.iter().all(says), "{chip}");
+    }
+    let when: Vec<String> = rows[..6].iter().map(Row::when).collect();
+    assert_eq!(
+        when,
+        [
+            "",
+            "waiting on another row: ar-12",
+            "waiting on your answer",
+            "starts 12-31 09:00",
+            "",
+            "on a gate that never clears: ask/ab12"
+        ]
+    );
+}
+
+#[test]
+fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows() {
+    use crate::table::View;
+    let chips = |rows: &[Row]| {
+        let all = View::new::<Row>("", "", "", "").states(rows);
+        (all.iter().map(|c| c.state.to_string()))
+            .filter(|c| GROUPS.contains(&c.as_str()))
+            .count()
+    };
+    assert_eq!(chips(&[sheet_row("agent")]), 0, "no record: never a 0");
+    assert_eq!(chips(&[grouped(STARTED, "", "")]), GROUPS.len());
+    let mixed = [grouped(NEXT, "", ""), sheet_row("agent")];
+    assert_eq!(chips(&mixed), 0, "counts that leave a row out");
+    assert_eq!(chips(&[sheet_row("human")]), GROUPS.len());
+    let no_row = Row {
+        sheet: String::new(),
+        ..sheet_row("agent")
+    };
+    let begun = grouped(STARTED, "", "");
+    assert_eq!(
+        chips(&[begun, no_row]),
+        GROUPS.len(),
+        "a queue item with no row"
+    );
+
+    let feed = |board: serde_json::Value| -> Feed {
+        serde_json::from_value(serde_json::json!({
+            "errors": ["the stats: no file"],
+            "totals": {"board": board},
+        }))
+        .unwrap()
+    };
+    let says = |f: Feed| -> Vec<String> { f.unread().iter().map(|e| e.full().into()).collect() };
+    let stats = "no forecast or queue state: the stats: no file";
+    let why = "the groups are not counted: the record is 70 minutes old";
+    assert_eq!(
+        says(feed(
+            serde_json::json!({"why": "the record is 70 minutes old"})
+        )),
+        [stats, why]
+    );
+    let sorted = serde_json::json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
+    assert_eq!(says(feed(serde_json::json!({ "sorted": sorted }))), [stats]);
+}
+
+#[test]
+fn a_row_in_waiting_is_in_open_when_an_agent_does_it_and_is_the_human_s_later_when_not() {
+    use crate::table::View;
+    let waiting = |owner: &str| Row {
+        section_id: Some(WAITING.into()),
+        ..sheet_row(owner)
+    };
+    let rows = [
+        waiting("agent"),
+        waiting("human"),
+        sheet_row("agent"),
+        sheet_row("human"),
+    ];
+    let n = |chip: &str| View::new::<Row>("", chip, "", "").apply(&rows).len();
+    assert_eq!((n(OPEN_ROWS), n("mine")), (2, 1));
+    assert!(rows[1].held() && !rows[0].held());
+}

@@ -4,8 +4,8 @@
 # speed lever 3. CI stays the authority; an agent session cannot skip it (skip-guard).
 # Each tests.yml job is run here or named CI only; tests/unit/prepush_hook.bats checks the ids.
 #   runs:    lint  rust
-# lint here also runs shape-grow over what the branch adds, with the pushed commit messages as the
-# body, so a "Dup:" or "Bash:" line in a commit message covers a copy or grown fleet bash here as the PR body does in CI.
+# lint here also runs shape-grow over what the branch adds, with CI's escape body: the open pull request's
+# body, so a "Dup:" or "Bash:" line covers a copy or grown fleet bash here exactly when it does in CI.
 #   CI only: fast image queue-bin queue-bin-save queue-bin-base ui gate notes-bin notes skills fail-before queue-guard
 # lint here needs shellcheck installed (LINT_REQUIRE_SHELLCHECK=1): a missing one refuses the push, not skips.
 # One step is no tests.yml job: the launch table check of the private repo's ledger.yml.
@@ -14,7 +14,8 @@
 # gate checks nothing: it totals the jobs. queue-guard runs on a merge queue run alone.
 # image, queue-bin, queue-bin-base and notes-bin build the test image, the fleet fronts and the notes binary (minutes cold); queue-bin-save copies the fronts to the LAN registry. ui, notes and fail-before run
 # in that image after those builds. skills: the full skill lint took 11.8 s here (2026-12-08, ar-8168).
-# A pick that says "full:" (the harness changed) is left to CI, and so is clippy while a load hold is in force, and rust while another build holds the host's build slot or the user slice has no room for one. The working tree is what gets
+# rust checks the crates whose directory, or a tests/rust-inputs.txt input of theirs, the push changes; their dependents and the
+# rust gate's own files are CI's (its rust job gates every crate). Clippy is left to CI while a load hold is in force, and rust while other builds hold the host's build jobs or the user slice has no room for one. The working tree is what gets
 # checked, so only a push of the checked-out HEAD is; another ref is left to CI and said so, and a
 # tracked file that differs from HEAD refuses the push (#6170: an uncommitted rustfmt passed here, CI failed the commit).
 # Bare slot branches (agent-N) are refused: cuts start on agent-N-<stamp> (#1702).
@@ -30,7 +31,7 @@ started=$SECONDS
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 changed=
-shape_base= shape_head=
+shape_base='' shape_head='' shape_branch=''
 if [ -n "${PREPUSH_CHANGED+x}" ]; then
   changed=$PREPUSH_CHANGED
   echo "pre-push: PREPUSH_CHANGED is set; checking that path list, not the pushed range" >&2
@@ -59,7 +60,7 @@ else
       continue
     fi
     changed+=$(git diff --name-only "$base" "$lsha")$'\n'
-    shape_base=$base shape_head=$lsha
+    shape_base=$base shape_head=$lsha shape_branch=${rref#refs/heads/}
   done
 fi
 changed=$(grep . <<<"$changed" | sort -u || true)
@@ -78,9 +79,9 @@ if [ -n "$shape_head" ]; then
   fi
 fi
 
-why=
 out=$(mktemp "${TMPDIR:-/tmp}/pre-push.XXXXXX") || exit 0
-trap 'rm -f -- "$out" "$why"' EXIT
+body=$(mktemp "${TMPDIR:-/tmp}/pre-push-body.XXXXXX") || exit 0
+trap 'rm -f -- "$out" "$body"' EXIT
 rc=0
 
 # step <name> <command...>: its output is shown only when it fails.
@@ -110,10 +111,25 @@ if [ "${#shell[@]}" -gt 0 ] || grep -qE '\.bats$|^tests/lint' <<<"$changed"; the
   step lint env LINT_REQUIRE_SHELLCHECK=1 LINT_BASE="${shape_base:-}" tests/lint.sh --only "${shell[@]}"
 fi
 
-# shape: the lint job's shape-grow step (no long function or file grows, no copy is added), offline: the
-# commit messages stand in for the PR body. Under the PREPUSH_CHANGED seam there is no range.
+# shape: the lint job's shape-grow step (no long function or file grows, no copy is added), with the escape
+# body CI reads: the open pull request's. Commit messages were the body here once, so a stale Bash: line in
+# pushed history, which no push can drop, refused every push of a branch whose PR body CI passed (#6644, ar-12207).
+# Before the PR is opened its commits are the draft body (still unpushed, so still amendable). A lookup
+# that fails leaves the step to CI. Under the PREPUSH_CHANGED seam there is no range.
 if [ -n "$shape_base" ] && [ -x .local/bin/shape-grow ]; then
-  step "copy+shape (shape-grow)" bash -c 'git log --format=%B "$1..$2" | .local/bin/shape-grow --body - "$1" "$2"' _ "$shape_base" "$shape_head"
+  # The first line "pr" marks an open PR (its body may be empty); no output means none is open. A stalled
+  # link must not hold the push: measured: 386-551 ms over 8 lookups (2026-12-29), so 15 s is a stall, left to CI.
+  if ! pr=$(timeout 15 gh pr list --head "$shape_branch" --state open --limit 1 --json body --jq '.[] | "pr", (.body // "")' 2>"$out"); then
+    printf 'pre-push: copy+shape (shape-grow) left to CI: the pull request of %s could not be read: %s\n' "$shape_branch" "$(head -c 300 "$out")" >&2
+  else
+    if [ -n "$pr" ]; then
+      pr=${pr#pr}
+      printf '%s\n' "${pr#$'\n'}" >"$body"
+    else
+      git log --format=%B "$shape_base..$shape_head" >"$body"
+    fi
+    step "copy+shape (shape-grow)" .local/bin/shape-grow --body "$body" "$shape_base" "$shape_head"
+  fi
 fi
 
 # A load hold (agent-hold list --kind load: the fleet shedding load on this machine) leaves clippy to CI:
@@ -124,41 +140,51 @@ if command -v agent-hold >/dev/null 2>&1; then
   load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
 fi
 
-why=$(mktemp "${TMPDIR:-/tmp}/pre-push-why.XXXXXX")
-if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
-  why_text=$(<"$why")
-  if [[ $why_text == *"full:"* ]]; then
-    echo "pre-push: rust left to CI ($why_text)" >&2
-  elif [ -n "$picked" ]; then
+# The rust step and the ledger's own scan build once the host has the room and a build job for them, capped at their
+# share (build_slot, .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
+# sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
+# 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says
+# nothing of the sources (build_oom).
+# shellcheck source=../.local/lib/build-scope.sh
+. .local/lib/build-scope.sh
+
+# in_slot <label> <cmd...>: <cmd> in its build turn as build_argv wraps it, its output in $out. rc 0, the
+# command's rc, or 75 with $slot_why set when it never ran or its scope's cap killed it.
+in_slot() {
+  local label=$1 r
+  shift
+  (
+    build_slot 0 || { r=$?; echo "$label: $(build_slot_why "$r")"; exit "$r"; }
+    build_argv '' "$@" && "${BUILD_ARGV[@]}" 7>&-
+  ) >"$out" 2>&1
+  r=$?
+  slot_why=
+  if [ "$r" -eq 75 ] || [ "$r" -eq 76 ]; then
+    slot_why=$(build_slot_why "$r")
+  elif [ "$r" -ne 0 ] && build_oom "$r" "$(<"$out")"; then
+    slot_why="killed at its scope's memory cap, exit $r"
+  fi
+  if [ -n "$slot_why" ]; then return 75; fi
+  return "$r"
+}
+
+if picked=$(tests/rust-changed.sh <<<"$changed"); then
+  if [ -n "$picked" ]; then
     # The workspace builds in its git-ignored target/ (.local/src/target) in this worktree, never one
     # target shared by worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
-    # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
-    # The gate builds in the host's one build slot, capped at the room the user slice has (build_slot,
-    # .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
-    # sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
-    # 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says
-    # nothing of the sources (build_oom): CI runs the same step.
-    # shellcheck source=../.local/lib/build-scope.sh
-    . .local/lib/build-scope.sh
+    # (ar-10674). An agent slot is reused across tasks, so its cache stays warm. CI runs the same step.
     mapfile -t crates <<<"$picked"
     if [ -n "$load_holds" ]; then
       echo "pre-push: rust clippy left to CI: load hold in force ($load_holds)" >&2
       step "rust fmt" env CLIPPY=0 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
     else
       t=$SECONDS
-      (
-        build_slot 0 || { r=$?; echo "rust: $(build_slot_why "$r")"; exit "$r"; }
-        build_argv '' env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}" && "${BUILD_ARGV[@]}" 7>&-
-      ) >"$out" 2>&1
-      r=$?
-      if [ "$r" -eq 0 ]; then
+      if in_slot rust env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}"; then
         printf 'pre-push: rust fmt+clippy ok (%ds)\n' $((SECONDS - t)) >&2
         grep -i "not installed" "$out" >&2 || true
-      elif [ "$r" -eq 75 ] || [ "$r" -eq 76 ]; then
-        echo "pre-push: rust left to CI ($(build_slot_why "$r"))" >&2
-      elif build_oom "$r" "$(<"$out")"; then
-        echo "pre-push: rust left to CI (killed at its scope's memory cap, exit $r)" >&2
+      elif [ -n "$slot_why" ]; then
+        echo "pre-push: rust left to CI ($slot_why)" >&2
       else
         printf 'pre-push: rust fmt+clippy FAILED (%ds)\n' $((SECONDS - t)) >&2
         cat "$out" >&2
@@ -167,23 +193,47 @@ if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
     fi
   fi
 else
-  echo "pre-push: tests/pick.sh rust failed: $(<"$why")" >&2
+  echo "pre-push: the changed crates cannot be listed (tests/rust-changed.sh)" >&2
   rc=1
 fi
 
 # ledger: a launch outside agentctl-run needs its row in the private PIPELINES.md, which public CI
 # cannot read (the private repo's ledger.yml holds it only after the merge). A launch and its row
 # land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row. The scan is
-# the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760). A work machine
-# skips it; the private ledger.yml checks it on merge.
+# the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760),
+# unless the push changes the scan itself: then the deployed one is the old scan, which refused #7396's
+# exemption of the launcher until it was deployed, so this worktree's fleet-bench is built and run (ar-12283).
+# A build that never ran (no cargo, build job, room, cap or load hold) leaves the step to the private ledger.yml on merge,
+# as a work machine does.
 # shellcheck source=../.local/lib/machine-role.sh
 . .local/lib/machine-role.sh
 priv=${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}
 if ! is_work_machine && [ -r "$priv/.config/agentctl/PIPELINES.md" ] \
   && grep -qE '^(\.local|\.config|\.claude/skills)/' <<<"$changed"; then
-  step "ledger (launch table: $priv)" env LEDGER_PIPELINES="$priv/.config/agentctl/PIPELINES.md" \
-    LEDGER_SRC="$ROOT/.local:$ROOT/.config:$ROOT/.claude/skills:$priv/.local:$priv/.config:$priv/.claude/skills" \
-    fleet-bench ledger --unlisted
+  scan=fleet-bench
+  if grep -qxE '\.local/src/fleet/src/bench/native/(launches|ledger_run)\.rs' <<<"$changed"; then
+    scan=
+    t=$SECONDS
+    if ! command -v cargo >/dev/null 2>&1; then
+      echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and this host has no cargo to build it" >&2
+    elif [ -n "$load_holds" ]; then
+      echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and a load hold ($load_holds) holds its build" >&2
+    elif in_slot "ledger build" cargo build --release --quiet --manifest-path "$ROOT/.local/src/Cargo.toml" \
+      --target-dir "$ROOT/.local/src/target" -p fleet --bin fleet-bench; then
+      scan=$ROOT/.local/src/target/release/fleet-bench
+    elif [ -n "$slot_why" ]; then
+      echo "pre-push: ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run ($slot_why)" >&2
+    else
+      printf "pre-push: ledger build of this worktree's fleet-bench FAILED (%ds)\n" $((SECONDS - t)) >&2
+      cat "$out" >&2
+      rc=1
+    fi
+  fi
+  if [ -n "$scan" ]; then
+    step "ledger (launch table: $priv)" env LEDGER_PIPELINES="$priv/.config/agentctl/PIPELINES.md" \
+      LEDGER_SRC="$ROOT/.local:$ROOT/.config:$ROOT/.claude/skills:$priv/.local:$priv/.config:$priv/.claude/skills" \
+      "$scan" ledger --unlisted
+  fi
 fi
 
 if [ "$rc" -ne 0 ]; then

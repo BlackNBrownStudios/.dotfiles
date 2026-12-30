@@ -48,32 +48,16 @@ pub fn fnv1a(s: &str) -> String {
     format!("{h:016x}")
 }
 
-/// Atomically write `contents` to `path`: stage into a sibling `.<name>.tmp` file, then
-/// `rename` it over the target. The rename is atomic on POSIX, so a concurrent reader (a
+/// Atomically write `contents` to `path` through `agent_core::files::replace`: a sibling temp
+/// of its own, then `rename` over the target. The rename is atomic on POSIX, so a concurrent reader (a
 /// daily note open in Nvim, the session preflight, another `notes` run) never observes a
 /// half-written file - it sees either the old bytes or the new ones, never a torn mix.
 ///
 /// This is the CLI half of the "don't clobber my open buffer" fix: the editor half is
 /// `autoread` + the `checktime` autocmd, which reloads the buffer once the new bytes land.
-/// The temp file is a sibling (same directory/filesystem) so the rename stays within one
-/// filesystem - a cross-device rename would fail.
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("note");
-    // PID keeps concurrent `notes` invocations from staging into the same temp file.
-    let tmp = dir.join(format!(".{stem}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, contents)
-        .with_context(|| format!("staging temp write {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| {
-        // Best-effort cleanup so a failed rename doesn't litter the vault with temp files.
-        let _ = std::fs::remove_file(&tmp);
-        format!(
-            "atomically renaming {} -> {}",
-            tmp.display(),
-            path.display()
-        )
-    })?;
-    Ok(())
+    agent_core::files::replace(path, contents)
+        .with_context(|| format!("atomically writing {}", path.display()))
 }
 
 /// An exclusive `flock` on a lock file, released when dropped (the descriptor closes).
@@ -221,7 +205,7 @@ where
     Some((joined, matched))
 }
 
-fn is_comment_only(line: &str) -> bool {
+pub fn is_comment_only(line: &str) -> bool {
     let t = line.trim();
     t.starts_with("<!--") && t.ends_with("-->")
 }
@@ -936,7 +920,7 @@ pub enum TagKind {
 pub fn tag_kind(tag: &str) -> TagKind {
     let task = PRIORITIES.iter().any(|(t, _, _)| *t == tag)
         || matches!(tag, "requested" | "agent" | "p")
-        || ["size/", "worker/", "why/", crate::agent_sheet::OWNER]
+        || ["size/", "why/", crate::agent_sheet::OWNER]
             .iter()
             .any(|p| tag.starts_with(p))
         || looks_like_tier(tag)

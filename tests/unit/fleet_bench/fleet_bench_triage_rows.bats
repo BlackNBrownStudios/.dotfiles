@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, fleet-triage rows (the native reds ops, src/fleet/src/bench/native/reds): watch, unit, runner and log rows, board keys, and how a row closes or reopens.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 39 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -532,6 +531,28 @@ EOF
   run grep -c -- 'reopen' "$NLOG"
   assert_output 0
   run grep -c -- '--owner agent add check(watch): spend tripped since' "$NLOG"
+  assert_output 1
+}
+
+# ar-12242 (2026-12-29): reds the gate turns away were sent to the outbox anyway, 996 lines a day and none filed.
+@test "triage: every add is --board-only, so a red the intake gate refuses writes nothing and one it takes is added" {
+  triage_setup
+  watch drift TRIP -25200 normal
+  watch spend TRIP -25200 high
+  export GATE_REFUSES='--why fault'
+  run "$SUBJECT_TRIAGE" triage
+  unset GATE_REFUSES
+  assert_success
+  assert_output --partial "check(watch): drift tripped since: the board refused this row (its intake gate or a pause), so nothing was sent"
+  assert_output --partial "1 refused by the board's intake gate or pause"
+  run grep -c -- '--owner agent add check(watch): drift tripped since .* --why fault .* --board-only$' "$NLOG"
+  assert_output 1
+  run grep -c 'check(watch): drift' "$BOARD"
+  assert_output 0
+  # NEGATIVE CONTROL: the high red the gate takes is added, by the same --board-only add
+  run grep -c -- '--owner agent add check(watch): spend tripped since .* --why runtime-fault .* --board-only$' "$NLOG"
+  assert_output 1
+  run grep -c 'check(watch): spend' "$BOARD"
   assert_output 1
 }
 

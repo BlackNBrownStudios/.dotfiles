@@ -8,11 +8,10 @@
 use super::candidates::{self, Input, Mode};
 use super::op::{int, lines, Ops};
 use super::rank::{rank_fields, Regs, Today};
-use super::suggest::{by_row, rank, row_id, word, Facts};
+use super::suggest::{by_row, rank, row_id, Facts};
 use crate::call::emit;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::var;
-use std::cell::OnceCell;
 
 pub(super) const OPS: &Ops = &[
     ("picks", &["--room"], 0, |c| {
@@ -40,7 +39,7 @@ pub(super) const OPS: &Ops = &[
 /// Every row of `given` picks may take and every tier-3 row, in rank order before the
 /// one-row-an-area cut, so the first of an area is the one the fill starts; exit 1 when a read failed.
 pub(super) fn day_ranked(input: Input, given: Vec<Value>) -> Result<(i32, Vec<Value>), String> {
-    let (walked, mut rows) = input.walk(&[Mode::T3], false, false, OnceCell::new())?;
+    let (walked, mut rows) = input.walk(&[Mode::T3], false)?;
     rows.extend(given.into_iter().map(|r| (Mode::Open, r)));
     let (rc, ranked) = ready(rows)?;
     Ok((i32::from(walked != 0 || rc != 0), ranked))
@@ -49,8 +48,7 @@ pub(super) fn day_ranked(input: Input, given: Vec<Value>) -> Result<(i32, Vec<Va
 /// The day picks of a pass's frame (gates, idle pools): every open row a session may take, one an
 /// area, in rank order, and the exit of a read that failed.
 pub(super) fn day_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
-    let (walked, rows) =
-        Input::parse(text).walk(&[Mode::T3, Mode::Open], false, false, OnceCell::new())?;
+    let (walked, rows) = Input::parse(text).walk(&[Mode::T3, Mode::Open], false)?;
     let (rc, ranked) = ready(rows)?;
     Ok((walked.max(rc), one_an_area(ranked)))
 }
@@ -63,15 +61,14 @@ pub(super) fn unjudged_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
         return Ok((1, Vec::new()));
     };
     let input = Input::parse(text).holding(judged);
-    let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], true, false, OnceCell::new())?;
+    let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], false)?;
     Ok((rc, once_each(rows)))
 }
 
 /// The rows a pass would pick off the board over a walk's stdin, at most `room`, as `all_open`
 /// then `picks --room` list them: no verdict holds a row out of the walk. Err when a read failed.
 pub(super) fn open_picks(text: &str, room: usize) -> Result<Vec<Value>, String> {
-    let (rc, rows) =
-        Input::parse(text).walk(&[Mode::Open], false, false, OnceCell::from(Vec::new()))?;
+    let (rc, rows) = Input::parse(text).walk(&[Mode::Open], false)?;
     if rc != 0 {
         return Err("the open rows could not be read".into());
     }
@@ -140,11 +137,11 @@ fn takes(facts: &Facts, mode: Mode, c: &Value, d: Option<&Value>, max: i64) -> b
     let tier = c.at("tier").as_f64();
     let under = mode == Mode::T3 || tier.is_some_and(|t| t <= max as f64);
     if c.at("gated") == &Value::Bool(true) {
-        return under && !d.is_some_and(|d| word(d, "verdict") == "failed" || unsigned(c, d));
+        return under && !d.is_some_and(|d| field(d, "verdict") == "failed" || unsigned(c, d));
     }
     let Some(d) = d else { return false };
-    let size = match word(c, "row_size") {
-        "" => word(d, "size"),
+    let size = match field(c, "row_size") {
+        "" => field(d, "size"),
         own => own,
     };
     // A triage red the judge skipped as unclear reads as a dispatch (Facts::verdict): its watch
@@ -154,7 +151,7 @@ fn takes(facts: &Facts, mode: Mode, c: &Value, d: Option<&Value>, max: i64) -> b
     let tiers = match mode {
         Mode::Open => matches!((read_tier, tier), (Some(d), Some(c)) if d <= c),
         Mode::T3 => {
-            word(d, "verdict") == "dispatch"
+            field(d, "verdict") == "dispatch"
                 && (read_tier == Some(3.0) || c.at("row_tier").as_f64() == Some(3.0))
         }
     };
@@ -170,7 +167,7 @@ fn takes(facts: &Facts, mode: Mode, c: &Value, d: Option<&Value>, max: i64) -> b
 /// A compliance skip of gated row `c` that no sign-off on it lifts. It holds whatever the text
 /// since: the gate's tag changed the row's line, and a gated row is never judged again (ar-10537).
 pub(super) fn unsigned(c: &Value, d: &Value) -> bool {
-    word(d, "verdict") == "skip" && unsigned_rule(c, word(d, "rule"))
+    field(d, "verdict") == "skip" && unsigned_rule(c, field(d, "rule"))
 }
 
 /// `unsigned` by the rule of a verdict known to be a skip.
@@ -185,7 +182,7 @@ fn one_an_area(ranked: Vec<Value>) -> Vec<Value> {
 
 /// The area a row holds: a free area runs one row at a time.
 pub(super) fn area_key(r: &Value) -> Value {
-    let area = match word(r, "area") {
+    let area = match field(r, "area") {
         "" => Value::Str(format!("row:{}", r.at("key").text())),
         _ => r.at("area").clone(),
     };
@@ -300,7 +297,7 @@ mod tests {
     }
 
     fn keys(rows: &[Value]) -> Vec<&str> {
-        rows.iter().map(|r| word(r, "key")).collect()
+        rows.iter().map(|r| field(r, "key")).collect()
     }
 
     #[test]

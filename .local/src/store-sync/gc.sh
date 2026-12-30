@@ -1,0 +1,26 @@
+# shellcheck shell=bash
+# store-sync gc, sourced by .local/bin/store-sync, whose g, die and STORE it uses.
+
+# git's own gc.auto default: gc --auto packs once about this many loose objects pile up. Tests lower it.
+GC_AUTO=${STORE_SYNC_GC_AUTO:-6700} # mechanism: git's default threshold, not an operator choice
+
+# cmd_gc: the clone's git gc, run by store-gc.timer in a unit of its own. git's auto gc used to start from any
+# commit, fetch or merge in the store, detached but still in its caller's cgroup. Inside agentctl@sentinel.service,
+# under its 1G memory.high, pack-objects stalled about 58% of the time for over 7 minutes, host memory PSI hit 25%
+# and fleet-assess held the fleet with 59% of RAM free (ar-12237). So this pass turns auto gc off in the clone's
+# config, which every git there reads (gc.auto=0, and maintenance.auto=false for the maintenance tasks newer git
+# runs in its place), and then runs the same gc --auto check in the foreground. g passes NO_DETACHED_EXPIRE, so
+# this gc expires no reflog and so takes no HEAD.lock outside the sync lock; the timer's sync expires the
+# reflog under that lock (tidy_git_dir). A failure fails the unit, which the systemd-user-failed watch pages.
+cmd_gc() {
+  [ $# -eq 0 ] || die "gc takes no arguments"
+  [ -d "$STORE/.git" ] || exit 0   # no clone on this machine, so nothing to gc
+  local kv
+  for kv in gc.auto=0 maintenance.auto=false; do
+    [ "$(g config --get "${kv%%=*}")" = "${kv#*=}" ] || g config "${kv%%=*}" "${kv#*=}" \
+      || { echo "store-sync: could not set ${kv%%=*} in $STORE, so auto gc stays on" >&2; exit 1; }
+  done
+  g -c gc.auto="$GC_AUTO" -c gc.autoDetach=false gc --auto --quiet \
+    || { echo "store-sync: git gc failed in $STORE" >&2; exit 1; }
+}
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

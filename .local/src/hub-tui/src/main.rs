@@ -14,7 +14,6 @@ mod controls;
 mod coststab;
 mod coveragetab;
 mod datatable;
-mod day;
 mod fit;
 mod fleet;
 mod fleettab;
@@ -22,7 +21,6 @@ mod flowgates;
 mod flowline;
 mod fmt;
 mod focustab;
-mod forecast;
 mod hometab;
 mod infrapage;
 mod infratables;
@@ -34,6 +32,7 @@ mod logtab;
 mod machinetab;
 mod outboxtab;
 mod overviewtab;
+mod pagedraw;
 mod pipetab;
 mod pooltab;
 mod printonce;
@@ -63,6 +62,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub phone --json
        hub cards --json
        hub vitals [--json]
+       hub scorecard --md | --json
        hub needs --json | --page
        hub ui-text --json
        hub conversation ID [--before N | --after N] --limit N
@@ -187,13 +187,14 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 14] = [
+const VERBS: [(&str, Verb); 15] = [
     ("actions", actions),
     ("booked", booked),
     ("cards", cards),
     ("conversation", conversation),
     ("phone", phone),
     ("vitals", vitals),
+    ("scorecard", scorecard),
     ("briefing", briefing),
     ("ci", ci),
     ("needs", needs),
@@ -903,6 +904,32 @@ fn vitals(args: Vec<String>) -> i32 {
     0
 }
 
+/// `hub scorecard`: the Scorecard tab's page (`hub_core::scorecard`) as markdown for the briefing,
+/// or as the page JSON agent-web draws; exit 1 when a source could not be read, its section
+/// saying why.
+fn scorecard(args: Vec<String>) -> i32 {
+    let md = match args.as_slice() {
+        [a] if a == "--md" => true,
+        [a] if a == "--json" => false,
+        _ => die(USAGE),
+    };
+    let c = hub_core::scorecard::read();
+    let page = hub_core::scorecard::page(&c);
+    if md {
+        let day = chrono::Local::now().format("%Y-%m-%d");
+        print!(
+            "# Scorecard, {day}\n\n{}",
+            hub_core::view::markdown::markdown(&page)
+        );
+    } else {
+        println!("{}", serde_json::to_string(&page).unwrap_or_default());
+    }
+    for e in c.errors() {
+        eprintln!("hub scorecard: {e}");
+    }
+    i32::from(!c.errors().is_empty())
+}
+
 /// The CI runs ledger, joined to the PR store, these queue items and the releases snapshot, as
 /// the live app's `read_builds` reads it.
 fn read_runs(a: &App, items: &[hub_core::queue::Item], now: i64) -> hub_core::builds::Builds {
@@ -958,18 +985,17 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     // Apps the snapshot.
     let errors = match on {
         "flags" => {
-            lines.extend(releases::flags_lines(a.p, w));
+            lines.extend(releases::flags_page(a.p, w));
             vec![]
         }
         "flow" => {
             let flow = a.rv.flow(&b, &s, now);
-            lines.extend(releases::flow_lines(&flow, a.p, now, w));
-            flow.errors
+            let errors = flow.errors.clone();
+            lines.extend(releases::flow_page(flow, a.p, now, w));
+            errors
         }
         _ => {
-            lines.extend(a.rv.status(&s, a.p, now));
-            lines.extend(a.rv.table(&s, a.p, w, false));
-            lines.push(releases::footer(Some(&b), a.p));
+            lines.extend(a.rv.apps(&s, Some(&b), a.p, (w, now, false)).concat());
             s.errors.clone()
         }
     };
@@ -1017,6 +1043,10 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
     }
     a.open_named(section);
     a.proj_page = page;
+    // `--tab 'projects NAME/changelog'` reads the changelog here, the worker's read inline.
+    if let (projtab::CHANGELOG, Some((_, name))) = (a.pv.inner, &a.tv.project) {
+        a.pv.cl.read = Some(hub_core::releases::changelog(&sys, name, None));
+    }
     // `--tab 'projects ladder'` reads the Ladder here, the worker's read inline.
     if a.ladder_shown() {
         a.ladder = Some(hub_core::stages::read(
@@ -1036,8 +1066,8 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 
 /// The pages as plain text, for tests, capture-pane and a quick look over ssh.
 fn print_once(req: Option<tabreq::Req>) -> i32 {
-    // The Queue tab draws a `pts` column; none of the verbs in main shows points (ar-7707).
-    hub_core::queue::join_points();
+    // The Queue tab draws a `size` column; none of the verbs in main shows it (ar-7707).
+    hub_core::queue::join_sizes();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -1061,12 +1091,12 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
-/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707),
+/// The interactive hub: its Queue tab draws a `size` column, so its lists join sizes (ar-7707),
 /// and every queue write wakes it, so its memo holds a list for its TTL (ar-9437).
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
     // Before any thread: every read runs on a thread of its own (app/read.rs).
     agent_core::heap::cap_arenas_or_say("hub");
-    hub_core::queue::join_points();
+    hub_core::queue::join_sizes();
     hub_core::queue::Memo::system().hold();
     run(start, popup)
 }

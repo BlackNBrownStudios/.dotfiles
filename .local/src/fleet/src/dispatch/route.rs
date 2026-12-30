@@ -1,19 +1,15 @@
-//! The machine a start of an item lands on (host_takers, place_host, route_place). Which harnesses may
+//! The machine a start of an item lands on (host_takers, pick_item, route_place). Which harnesses may
 //! take it, cheapest first, is routing.rs's; the machines are place.rs's table. Placement is one rule for every start: cost picks the harness, then
 //! the roomiest machine that runs it takes the start.
 //!
 //! Its `fleet-dispatch store` ops, each with the machine table and the item (`var item`) on stdin and
 //! the pass's settings in the environment (place_store in hosts.sh, route_store in trainee.sh):
-//! host-agent                   the harness a start of the item runs, which a worker must run; nothing when it stays here by design
 //! host-takers [--may may]       the machines provisioned for the item, a line each, in the inventory's order; with
 //!                              --may, also a placed worker the last probe could not reach (oom_ask)
-//! place-host                   the one of them with the most free room that takes it now, one whose `first`
-//!                              names a class of the item ahead of the rest; exit 1 with none
-//! own-checkout-why             why this machine cannot cut the item's worktree, or nothing
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
-//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
+//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try, 3 when no pass could place it: the op then files its ask (stuck.rs refused_ask)
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 //! room-fits --room N --before N
 //!     `<fits> <runnable>`: the queued items nothing holds (`var queue`) and the starts up to room N they make now; fits is null when
@@ -24,7 +20,7 @@ use super::lease::{Lease, Ties};
 use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{Table, UNREACHABLE};
-use super::routing::{agent, is_canary, Pass, Router};
+use super::routing::{agent, Pass, Router};
 use super::stack::stack_dir;
 use super::startrows::item_units;
 use super::{key_text, sys, worker};
@@ -42,14 +38,14 @@ const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
 
 /// Everything a placement reads.
-struct Placer {
+pub(super) struct Placer {
     router: Router,
     pass: Pass,
-    t: Table,
-    lease: Lease,
-    it: Value,
+    pub(super) t: Table,
+    pub(super) lease: Lease,
+    pub(super) it: Value,
     slug: String,
-    dir: String,
+    pub(super) dir: String,
     /// The day's verdict cached for the item, null for none, and that read by slug (lane_cached).
     cached: Value,
     lanes: Box<dyn Fn(&str) -> Value>,
@@ -57,6 +53,30 @@ struct Placer {
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
     holds_pr: HoldsPr,
+}
+
+/// Why a machine (empty: this one) cannot push the item's change: it is tagged needs:workflow-scope
+/// and the machine's gh token lacks that scope (`scope` for this one), `ghwf` in a worker's kit.
+pub(super) fn workflow_scope_why(
+    t: &Table,
+    it: &Value,
+    host: &str,
+    scope: &dyn Fn() -> bool,
+) -> Option<String> {
+    if !has_tag(it, "needs:workflow-scope") {
+        return None;
+    }
+    let holds = if host.is_empty() {
+        scope()
+    } else {
+        t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
+    };
+    let at = if host.is_empty() {
+        "this machine"
+    } else {
+        host
+    };
+    (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
 }
 
 /// route_place's answer.
@@ -105,7 +125,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
 }
 
 impl Placer {
-    fn load(c: &Call) -> Result<Placer, String> {
+    pub(super) fn load(c: &Call) -> Result<Placer, String> {
         let (router, t) = (Router::load()?, Table::load(c)?);
         let it = json::parse(t.var("item").trim()).unwrap_or(Value::Null);
         let mut p = Placer {
@@ -126,7 +146,7 @@ impl Placer {
     }
 
     /// Turn to that item.
-    fn take(&mut self, it: Value) {
+    pub(super) fn take(&mut self, it: Value) {
         self.slug = key_text(&it, "slug");
         self.dir = self.router.gate.repo_path(&project(&it));
         self.cached = (self.lanes)(&self.slug);
@@ -142,15 +162,11 @@ impl Placer {
     /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok or
     /// trainee-batch tag, a stack on an open PR (only a worktree here builds on it), a thread it
     /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
-    /// A heavy item and a plan item go to a worker too. The caller's own answer, when it read one,
-    /// comes as the variables `agent_read` and `agent`.
-    fn host_agent(&self) -> Option<String> {
-        if self.t.var("agent_read") == "1" {
-            return Some(self.t.var("agent").to_string()).filter(|a| !a.is_empty());
-        }
+    /// A heavy item and a plan item go to a worker too.
+    pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
-        if tied && self.lease.host(it).unwrap_or_default().is_empty() {
+        if tied && self.lease.host().unwrap_or_default().is_empty() {
             return None;
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
@@ -174,30 +190,15 @@ impl Placer {
     }
 
     /// Why this machine cannot cut the item's worktree: no checkout at the repo its project maps, or
-    /// none of the open PR's repo it is stacked on. A project that maps none is start_fresh's to
+    /// none of the open PR's repo it is stacked on. A project that maps none is startfresh.rs's to
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
-    fn own_checkout_why(&self) -> Option<String> {
+    pub(super) fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
-    /// Why a machine (empty: this one) cannot push the item's change: it is tagged
-    /// needs:workflow-scope and the machine's gh token lacks that scope, `ghwf` in a worker's kit.
-    fn workflow_scope_why(&self, host: &str) -> Option<String> {
-        if !has_tag(&self.it, "needs:workflow-scope") {
-            return None;
-        }
-        let holds = if host.is_empty() {
-            (self.scope)()
-        } else {
-            self.t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
-        };
-        let at = if host.is_empty() {
-            "this machine"
-        } else {
-            host
-        };
-        (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+    pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
+        workflow_scope_why(&self.t, &self.it, host, &*self.scope)
     }
 
     /// Whether the worker's probed kit says its gh token holds the workflow scope.
@@ -221,7 +222,7 @@ impl Placer {
     /// The machines provisioned for the item, in the inventory's order, this one last when the
     /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
     /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
-    /// item: its own canary, or a trainee floor start.
+    /// item: a trainee floor start.
     fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
         self.takers_with(agent, first, false)
     }
@@ -237,7 +238,7 @@ impl Placer {
         let ties = self.lease.ties(&self.it);
         let holder = match ties.causes.is_empty() {
             true => String::new(),
-            false => self.lease.host(&self.it).unwrap_or_default(),
+            false => self.lease.host().unwrap_or_default(),
         };
         let wants = |row: &Value| {
             let named = row.at("first").items();
@@ -267,11 +268,10 @@ impl Placer {
 
     /// The classes a roster row's `first` may name that the item is of.
     fn first_classes(&self) -> Vec<&'static str> {
-        let of = [
-            ("canary", is_canary(&self.it)),
-            ("trainee", self.pass.floor.is_some()),
-        ];
-        of.iter().filter(|(_, is)| *is).map(|(c, _)| *c).collect()
+        match self.pass.floor {
+            Some(_) => vec!["trainee"],
+            None => vec![],
+        }
     }
 
     /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
@@ -307,7 +307,7 @@ impl Placer {
     /// slot on (`slot_full`). A `local` machine (the workstation) ranks below every other, whichever
     /// machine holds the lease, and `first` never names it: it runs the human's sessions, and it was
     /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
-    fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
+    pub(super) fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
         let t = &self.t;
         let need = i64::from(item_units(&self.it));
         let oom = key_text(&self.it, "oom");
@@ -343,7 +343,7 @@ impl Placer {
         let routed = self.router.route(&self.it, verdict, &self.pass);
         if routed.ok.is_empty() {
             return Placed {
-                rc: if routed.claude_only { 2 } else { 1 },
+                rc: routed.rc(),
                 why: routed.why,
                 ..Placed::default()
             };
@@ -525,25 +525,10 @@ fn project(it: &Value) -> String {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("host-agent", &[], 0, |c| {
-        Ok(line(Placer::load(c)?.host_agent()))
-    }),
     ("host-takers", &["--may"], 0, |c| {
         let p = Placer::load(c)?;
         let may = c.flag("--may") == Some("may");
         lines(p.takers_with(p.host_agent().as_deref(), false, may))
-    }),
-    ("place-host", &[], 0, |c| {
-        let p = Placer::load(c)?;
-        let agent = p.host_agent();
-        let of = |first| p.place(agent.as_deref(), first);
-        let host = of(true).or_else(|| of(false));
-        let rc = i32::from(host.is_none());
-        line(host);
-        Ok(rc)
-    }),
-    ("own-checkout-why", &[], 0, |c| {
-        Ok(line(Placer::load(c)?.own_checkout_why()))
     }),
     ("workflow-scope-why", &["--host"], 0, |c| {
         let host = c.flag("--host").unwrap_or("");
@@ -554,6 +539,10 @@ pub(crate) const OPS: &Ops = &[
         let verdict = c.flag("--verdict").and_then(json::parse);
         let verdict = verdict.unwrap_or(Value::Null);
         let got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
+        if got.rc == 3 {
+            // An item no pass starts goes back to its row behind one ask; a start that cannot park it skips it as before.
+            super::stuck::refused_ask(&p.slug, &got.why);
+        }
         let Placed {
             rc,
             harness,
@@ -586,7 +575,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::place::tests::table;
     use super::*;
 
@@ -599,7 +588,7 @@ mod tests {
 
     /// A placement of `item` with place.rs's table (this machine `here` runs claude; `w1` and `w2`
     /// run codex too), its project cloned at /r/dot, on a pass with no account room.
-    fn placer(item: &str) -> Placer {
+    pub(in crate::dispatch) fn placer(item: &str) -> Placer {
         let mut t = table();
         for w in ["w1", "w2"] {
             t.set("harn", w, "codex");
@@ -617,6 +606,11 @@ mod tests {
             scope: Box::new(|| true),
             holds_pr: Box::new(|_, _, _| true),
         }
+    }
+
+    /// Maps project `project` to checkout `dir`, the repo path `take` reads.
+    pub(in crate::dispatch) fn repo_at(p: &mut Placer, dir: &str, project: &str) {
+        p.router.gate.projects = v(&format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
     }
 
     fn cands(list: &[(&str, &str, f64)]) -> Value {
@@ -643,6 +637,7 @@ mod tests {
             r#"{"tags":"trainee-batch"}"#,
             r#"{"stacked_on":"x=o/r#1"}"#,
             r#"{"title":"kubectl get pods"}"#,
+            r#"{"tags":"needs:cluster"}"#,
         ] {
             assert_eq!(agent(here), None, "{here}");
         }
@@ -653,12 +648,6 @@ mod tests {
         assert_eq!(p.takers(Some("claude"), false), ["w1"]);
         p.lease = Lease::held_by(None);
         assert_eq!(p.host_agent(), None);
-        // The caller's own answer is not asked again.
-        let mut p = placer("{}");
-        p.t.set("var", "agent_read", "1");
-        assert_eq!(p.host_agent(), None);
-        p.t.set("var", "agent", "codex");
-        assert_eq!(p.host_agent(), Some("codex".into()));
         // The cached verdict routes it.
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);
@@ -719,13 +708,11 @@ mod tests {
 
     #[test]
     fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
-        let mut p = placer(r#"{"from":"canary"}"#);
-        p.t.roster[2].put("first", v(r#"["canary"]"#));
-        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
-        p.it = v("{}");
+        let mut p = placer("{}");
+        p.t.roster[2].put("first", v(r#"["trainee"]"#));
         assert!(p.takers(Some("claude"), true).is_empty());
         p.pass.floor = Some(String::new());
-        assert!(p.takers(Some("claude"), true).is_empty());
+        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
     }
 
     #[test]
@@ -827,6 +814,46 @@ mod tests {
             .starts_with("held for the workflow scope"));
         // A project that maps no repo names none.
         assert!(p.unplaced(vec![item("")]).is_empty());
+    }
+
+    #[test]
+    fn unplaced_counts_each_project_and_reason_heavy_and_plan_items_too() {
+        let mut p = placer("{}");
+        p.router.gate.projects = v(r#"{"paths":{"/r/game":"game","/r/site":"site"}}"#);
+        for row in [1, 2] {
+            p.t.roster[row].put("repos", v(r#"["/r/game"]"#));
+        }
+        let item = |project: &str, more: &str| {
+            v(&format!(
+                r#"{{"project":"{project}","state":"queued"{more}}}"#
+            ))
+        };
+        // 2026-11-19: a worker sat idle while the work was in repos it had not cloned. A heavy and a
+        // plan item are placeable (ar-2891), so that is their gap too; the game item is no gap.
+        let queue = vec![
+            item("game", ""),
+            item("site", ""),
+            item("site", ""),
+            item("site", r#","weight":"heavy""#),
+            item("site", r#","plan":"p.md""#),
+        ];
+        assert_eq!(
+            p.unplaced(queue),
+            ["unplaceable: site, 4 queued items: no worker clones /r/site"]
+        );
+        assert_eq!(
+            p.unplaced(vec![item("game", r#","agent":"glm","model":"m""#)]),
+            ["unplaceable: game, 1 queued item: no worker runs glm ready"]
+        );
+        // ar-9058: with no worker listing ghwf, the workflow scope is named, not the harness.
+        for w in ["w1", "w2"] {
+            p.t.set("kit", w, "claude");
+        }
+        let wf = || vec![item("game", r#","tags":"needs:workflow-scope""#)];
+        assert_eq!(p.unplaced(wf()), ["unplaceable: game, 1 queued item: held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes game"]);
+        // NEGATIVE CONTROL: a worker whose kit lists ghwf takes it.
+        p.t.set("kit", "w1", "claude codex opencode srt ghwf");
+        assert!(p.unplaced(wf()).is_empty());
     }
 
     #[test]

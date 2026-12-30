@@ -57,6 +57,7 @@ mod reports;
 mod reqlog;
 mod restarts;
 mod schedules;
+mod scorecard;
 mod sessions;
 mod settings;
 mod setup;
@@ -291,8 +292,8 @@ async fn serve() -> Result<()> {
     // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
     const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
     actions::limit_children(CHILDREN_MAX);
-    // The queue table draws a `pts` column, so every list here joins the board rows' points.
-    hub_core::queue::join_points();
+    // The queue table draws a `size` column, so every list here joins the board rows' sizes.
+    hub_core::queue::join_sizes();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
@@ -361,6 +362,7 @@ fn log_routes() -> Router<Shared> {
         .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
+        .route("/api/log/changes", get(log_changes))
         .route("/api/outbox/handled", get(outbox::handled))
 }
 
@@ -380,7 +382,6 @@ fn router(state: Shared) -> Router {
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
         .route("/api/log", get(log_day))
-        .route("/api/log/history", get(log_history))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
@@ -391,7 +392,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .merge(flow_lanes::routes().merge(agent_lanes::routes()))
+        .merge(flow_lanes::routes().merge(agent_lanes::routes().merge(scorecard::routes())))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -448,7 +449,14 @@ fn router(state: Shared) -> Router {
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
         .merge(api.merge(phone_routes(&state)));
-    hosts::mount(guard_writes(app, state.oauth.base()), &state)
+    outer_layers(app, state)
+}
+
+/// The layers over every route, innermost first: the viewer refusal, the write guards, the site
+/// by Host, the audit log, the asset headers, the request log, compression.
+fn outer_layers(app: Router<Shared>, state: Shared) -> Router {
+    let app = guard_writes(reads_only(app, &state), state.oauth.base());
+    hosts::mount(app, &state)
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
         .layer(middleware::map_response(assets::headers))
         .layer(middleware::from_fn(reqlog::log))
@@ -521,7 +529,17 @@ fn cookie_header(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn signed_in(s: &AppState, headers: &HeaderMap) -> Option<String> {
-    auth::cookie(cookie_header(headers), auth::SESSION_COOKIE).and_then(|id| s.sessions.user(id))
+    session(s, headers).map(|(user, _)| user)
+}
+
+/// The signed-in user and role of the request's session cookie. The role is read from the lists
+/// now, so a login moved to `AGENT_WEB_VIEWERS` is read-only at once and one taken off both lists
+/// is signed out, its open sessions included.
+fn session(s: &AppState, headers: &HeaderMap) -> Option<(String, auth::Role)> {
+    let user = auth::cookie(cookie_header(headers), auth::SESSION_COOKIE)
+        .and_then(|id| s.sessions.user(id))?;
+    let role = s.oauth.role(&user)?;
+    Some((user, role))
 }
 
 async fn require_auth(
@@ -534,6 +552,23 @@ async fn require_auth(
         Some(_) => next.run(req).await,
         None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
     }
+}
+
+/// A viewer session (`AGENT_WEB_VIEWERS`) reads, signs out and signs in again, nothing else:
+/// any other request on any route is a 403, `/api/send` included. Over every route, so a route
+/// added later is covered. What a viewer may read: README `AGENT_WEB_VIEWERS`.
+fn reads_only(app: Router<Shared>, state: &Shared) -> Router<Shared> {
+    app.layer(middleware::from_fn_with_state(state.clone(), viewer_reads))
+}
+
+async fn viewer_reads(State(s): State<Shared>, req: Request, next: Next) -> Response {
+    let viewer = session(&s, req.headers()).is_some_and(|(_, role)| role == auth::Role::Viewer);
+    let read = [Method::GET, Method::HEAD].contains(req.method())
+        || ["/logout", "/login/key"].contains(&req.uri().path());
+    if viewer && !read {
+        return (StatusCode::FORBIDDEN, "this sign-in is read-only").into_response();
+    }
+    next.run(req).await
 }
 
 /// The write guards every route sits behind: `same_origin`, and a body limit pinned to the
@@ -843,13 +878,43 @@ struct LogQuery {
     date: Option<String>,
 }
 
+/// Log's Day: `hub_core::day`'s sections for the URL's day (or the latest) and the history
+/// charts, as `page`, with the days either side of it and the latest, so the stepper asks for
+/// nothing else.
 async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>> {
     if q.date.as_deref().is_some_and(|d| !boards::is_day(d)) {
         return Err(bad(StatusCode::BAD_REQUEST, "date is YYYY-MM-DD"));
     }
     tokio::task::spawn_blocking(move || {
-        boards::record(&boards::daylog_dir(), q.date.as_deref())
-            .map(|r| boards::log_view(r, &chrono::Local))
+        let dir = boards::daylog_dir();
+        let rec = boards::record(&dir, q.date.as_deref());
+        if q.date.is_some() && rec.is_none() {
+            return None;
+        }
+        let days = boards::days(&dir);
+        let date = rec
+            .as_ref()
+            .and_then(|r| r["date"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let at = days.iter().position(|d| *d == date);
+        let near = |i: Option<usize>| i.and_then(|i| days.get(i)).cloned();
+        let grid = boards::merges_by_hour(
+            rec.as_ref().unwrap_or(&serde_json::Value::Null),
+            &chrono::Local,
+        );
+        let mut page = hub_core::day::day(rec.as_ref(), &grid, chrono::Local::now().timestamp());
+        page.extend(hub_core::day::history(
+            &boards::history(&dir, hub_core::day::CHART_DAYS),
+            &date,
+        ));
+        Some(serde_json::json!({
+            "date": date,
+            "prev": near(at.and_then(|i| i.checked_sub(1))),
+            "next": near(at.map(|i| i + 1)),
+            "latest": days.last(),
+            "page": page,
+        }))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -858,16 +923,26 @@ async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>
 }
 
 #[derive(Deserialize)]
-struct HistoryQuery {
-    days: Option<usize>,
+struct ChangesQuery {
+    #[serde(default)]
+    noisy: String,
 }
 
-async fn log_history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<boards::DayRow>>> {
-    let n = q.days.unwrap_or(30);
-    tokio::task::spawn_blocking(move || boards::history(&boards::daylog_dir(), n))
-        .await
-        .map(Json)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+/// Log's Changes: `hub_core::changes::feed` over watch.log's last lines, as `page`.
+async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json::Value>> {
+    let noisy = q.noisy == "1";
+    tokio::task::spawn_blocking(move || {
+        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
+        let now = chrono::Local::now().naive_local();
+        let kept = hub_core::changes::kept(&all, noisy, now);
+        let today = now.date().to_string();
+        let vocab = hub_core::vocab::Vocab::read();
+        let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
+        serde_json::json!({ "page": [sec] })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// `/api/home`'s view keys, the ones the page keeps in its URL. Two tables share Home, so Needs
@@ -1087,9 +1162,14 @@ async fn briefing_night(State(s): State<Shared>) -> Response {
 }
 
 async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
+    // The CI runs that failed in 24h, the CI section's warn line: the same count Runs shows.
+    let failed = async {
+        let b = builds::current(s.queue.items().await).await.ok()?;
+        Some(b.counts.recent_red)
+    };
     (
         [(header::CONTENT_TYPE, "application/json")],
-        s.infra.get(q).await,
+        s.infra.get(q, failed).await,
     )
         .into_response()
 }
@@ -1097,7 +1177,7 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
-    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::MACHINE_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }
@@ -1128,7 +1208,7 @@ async fn releases_app(
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
-    /// Its tables' view keys (`infra::POOL_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::POOL_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }

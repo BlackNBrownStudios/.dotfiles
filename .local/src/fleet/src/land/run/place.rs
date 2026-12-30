@@ -15,7 +15,7 @@ use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
-/// What the gates read of a repo: tests/pick.sh, the workflows, its CI docs.
+/// What the gates read of a repo: tests/pr-files.sh, the workflows, its CI docs.
 const CONE: &str = ".github .agent-land config docs scripts tests";
 
 /// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
@@ -27,16 +27,6 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     std::env::set_current_dir(dir)?;
     std::env::set_var("PWD", std::env::current_dir()?);
     Ok(())
-}
-
-/// The project registry, None when it cannot be read.
-pub(super) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&map_path())
-}
-
-/// The project map's path, its variables read through `crate::var`.
-fn map_path() -> std::path::PathBuf {
-    project_map::map_path_by(crate::var)
 }
 
 /// `HOST/O/R` when a tracker of MAP has REPO as its `forgejo` slug and that forge is a listed host. Exact: case is the
@@ -242,7 +232,7 @@ impl Land {
             .forge_pr(&["dir", &format!("{repo}#{pr}")])
             .unwrap_or_default();
         if dir.is_empty() {
-            let map = std::fs::read_to_string(map_path())
+            let map = std::fs::read_to_string(crate::map_path())
                 .ok()
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null);

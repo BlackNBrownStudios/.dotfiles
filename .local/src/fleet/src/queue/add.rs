@@ -14,7 +14,7 @@ use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
-use super::{takes, writers};
+use super::{gatetag, takes, writers};
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
 use crate::store::caller::Caller;
@@ -161,10 +161,6 @@ impl Setting {
     }
 }
 
-pub(crate) fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.is_empty())
-}
-
 fn flag(b: bool) -> String {
     if b { "1" } else { "" }.into()
 }
@@ -243,7 +239,7 @@ fn set(
         "--run" => a.run = crate::store::text::oneline(&val()?),
         "--priority" => (a.priority, a.priority_given) = (val()?, true),
         "--weight" => a.weight = val()?,
-        "--tags" => a.tags = takes::word_list(&val()?).join(" "),
+        "--tags" => a.tags = gatetag::item_form(&takes::word_list(&val()?).join(" ")),
         "--after" => a.after = format!("{} {}", a.after, val()?),
         "--from" => (a.from, a.from_given) = (val()?, true),
         "--agent" => a.agent = val()?,
@@ -293,12 +289,10 @@ fn from_known(from: &str) -> bool {
         .strip_prefix("board:")
         .and_then(|r| r.split_once(':'))
         .is_some_and(|(p, k)| !p.is_empty() && !k.is_empty());
-    matches!(
-        from,
-        "human" | "session" | "shepherd" | "canary" | "trainee"
-    ) || ["research:", "auto:", "item:", "ask:"]
-        .iter()
-        .any(|p| after(p))
+    matches!(from, "human" | "session" | "shepherd" | "trainee")
+        || ["research:", "auto:", "item:", "ask:"]
+            .iter()
+            .any(|p| after(p))
         || board
 }
 
@@ -366,7 +360,7 @@ fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
 
 /// The queue's directory: AGENT_QUEUE_DIR, else the store's.
 pub(crate) fn queue_dir() -> Result<PathBuf, String> {
-    match env("AGENT_QUEUE_DIR") {
+    match crate::env_set("AGENT_QUEUE_DIR") {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
     }
@@ -376,7 +370,8 @@ pub(crate) fn queue_dir() -> Result<PathBuf, String> {
 pub(super) fn settings() -> Result<Setting, String> {
     let dir = queue_dir()?;
     let (entry, bin) = own_entry()?;
-    let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
+    let map =
+        crate::env_set("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
         entry,
@@ -389,9 +384,9 @@ pub(super) fn settings() -> Result<Setting, String> {
 /// The open-PR list cache the PR holds read (AGENT_QUEUE_PR_CACHE, else the user cache's
 /// `agent-queue/pr`).
 pub(super) fn pr_cache() -> PathBuf {
-    env("AGENT_QUEUE_PR_CACHE").map_or_else(
+    crate::env_set("AGENT_QUEUE_PR_CACHE").map_or_else(
         || {
-            env("XDG_CACHE_HOME")
+            crate::env_set("XDG_CACHE_HOME")
                 .map_or_else(|| agent_core::session::home().join(".cache"), PathBuf::from)
                 .join("agent-queue/pr")
         },
@@ -401,7 +396,7 @@ pub(super) fn pr_cache() -> PathBuf {
 
 /// Seconds a PR state and an open-PR list stay fresh (AGENT_QUEUE_PR_TTL).
 pub(super) fn pr_ttl() -> String {
-    env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
+    crate::env_set("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
 }
 
 /// The lock's flags every store op takes (`cli::COMMON`): the store, the lock wait, the miss log
@@ -412,12 +407,12 @@ pub(super) fn common_args(s: &Setting) -> Vec<String> {
         ("--dir", path(s.dir.clone())),
         (
             "--wait",
-            env("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
+            crate::env_set("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
         ),
         ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
         (
             "--proc-locks",
-            env("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
+            crate::env_set("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
         ),
         ("--cmd-pid", std::process::id().to_string()),
         (
@@ -446,7 +441,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
         ("--hold-bin", path(s.bin.join("agent-hold"))),
         (
             "--presence",
-            env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
+            crate::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
         // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
@@ -457,7 +452,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
     ];
-    if let Some(now) = env("AGENT_QUEUE_NOW") {
+    if let Some(now) = crate::env_set("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
     }
     if s.stale_pr {
@@ -513,7 +508,7 @@ pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
 
 /// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
 pub(super) fn take_by() -> String {
-    let by = env("AGENT_QUEUE_BY").unwrap_or_default();
+    let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
     std::env::remove_var("AGENT_QUEUE_BY");
     by
 }
@@ -524,6 +519,10 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
     let caller = Caller::load();
     let mut a = match parse(args, &caller, &s.entry) {
         Ok(a) => a,
+        Err(rc) => return rc,
+    };
+    let sid = match running_sid(&a, &caller) {
+        Ok(sid) => sid,
         Err(rc) => return rc,
     };
     if let Err(e) = settle_priority(&mut a, &caller, false) {
@@ -547,6 +546,7 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         host,
         pull_ok,
         aq_by,
+        sid,
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -617,7 +617,7 @@ fn starts_at_add(a: &Args, caller: &Caller, phase: &Phase, rec: &Record) -> bool
         || (caller.at_hand(&rec.from)
             && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
     !a.running
-        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
+        && crate::env_set("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
         && phase.plan.is_empty()
         && start
 }
@@ -651,7 +651,7 @@ fn check(
         a.from = caller.running_from();
     }
     if !from_known(&a.from) {
-        return no(format!("--from is human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
+        return no(format!("--from is human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
     }
     if a.agent.is_empty()
         || a.agent
@@ -664,6 +664,9 @@ fn check(
         return no(format!("--epic is a row id, <code>-<N>, not {}", a.epic));
     }
     if let Err(e) = admit::row_guard(&a.row, &format!("{}{}", a.epic, a.want), &a.from) {
+        return no(e);
+    }
+    if let Err(e) = admit::deploy_job(&a.slug, &a.mode) {
         return no(e);
     }
     let promote = row_promote(&a.row, &a.project, reg);
@@ -796,14 +799,61 @@ struct Ctx {
     host: String,
     pull_ok: bool,
     aq_by: String,
+    /// The calling claude's session id (`claude_sid`); empty for a pull's own add.
+    sid: String,
+}
+
+/// A --running add that resolves no session exits 2, the refusal exit of `claim` (ar-12286).
+const EX_NO_SESSION: i32 = 2; // mechanism: the exit contract the item names
+
+/// `session_gate` over the environment's session id and item.
+fn running_sid(a: &Args, caller: &Caller) -> Result<String, i32> {
+    let env = |k| crate::env_set(k);
+    session_gate(
+        a,
+        caller,
+        env("CLAUDE_CODE_SESSION_ID"),
+        &env("AGENT_QUEUE_ITEM").unwrap_or_default(),
+    )
+}
+
+/// The session id an add records, or the refusal (exit 2) of a --running add that has none. Only a
+/// --running add that is no board pull reads the calling claude (a pull started inside a claude would
+/// stamp that claude's session on the item it starts); a caller with no claude above it (a terminal, a script) has none to give.
+/// It runs first, so a plan's keep phase, its first write, is refused before anything is queued.
+fn session_gate(
+    a: &Args,
+    caller: &Caller,
+    env: Option<String>,
+    env_item: &str,
+) -> Result<String, i32> {
+    if !a.running || caller.pull() {
+        return Ok(env.unwrap_or_default());
+    }
+    let sid = claude_sid(caller, env);
+    // A claude that works a queue item (its own, or AGENT_QUEUE_ITEM) has an owner to record, so it is no orphan.
+    let item = caller.works(env_item);
+    if sid.is_empty() && caller.claude && item.is_empty() {
+        addops::note("--running needs the calling agent's session (CLAUDE_CODE_SESSION_ID unset and none found above this process): run it from the session that works the item");
+        return Err(EX_NO_SESSION);
+    }
+    Ok(sid)
+}
+
+/// The Claude session a --running add records: the environment's id, else the calling claude's, read
+/// from the process tree as claim reads it (ar-12286). Empty when none resolves.
+fn claude_sid(caller: &Caller, env: Option<String>) -> String {
+    env.filter(|e| !e.is_empty())
+        .or_else(|| Some(caller.session.clone()).filter(|s| caller.claude && !s.is_empty()))
+        .unwrap_or_default()
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
-/// Dispatch's own adds, a plan's phases and a validate item (held on its author's item, which has no row
-/// for a board row to wait on) may wait in queued/ on a gate; anyone else's held add goes to its board row
+/// Dispatch's own adds and a validate item (held on its author's item, which has no row for a board row
+/// to wait on) may wait in queued/ on a gate; anyone else's held add, a plan's phase included, goes to its board row
 /// (addsteps::Admit queue_holds, ar-10197).
-fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
-    caller.kind == "dispatch" || !phase.plan.is_empty() || a.from == "auto:validate"
+fn queue_holds(a: &Args, caller: &Caller) -> bool {
+    caller.kind == "dispatch" || a.from == "auto:validate"
 }
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
@@ -836,9 +886,12 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
-        ("--queue-holds", flag(queue_holds(a, caller, phase))),
+        ("--queue-holds", flag(queue_holds(a, caller))),
         ("--caller-item", caller.item.clone()),
-        ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
+        (
+            "--me",
+            crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        ),
         ("--plan", phase.plan.clone()),
         ("--phases", phase.phases.clone()),
         ("--item-takes", phase.takes.clone()),
@@ -849,7 +902,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
         ),
-        ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
+        ("--sid", x.sid.clone()),
         ("--aq-by", x.aq_by.clone()),
         ("--wake-lib", s.wake_lib()),
     ];
@@ -982,6 +1035,41 @@ mod tests {
         let c = call("add-run", &world_args(&s), more).unwrap();
         assert!(cli::only_world(&c, &addrun::FLAGS).is_ok());
         assert!(cli::hold_world(&c).is_ok());
+    }
+
+    #[test]
+    fn a_running_adds_session_is_the_environments_else_the_calling_claudes_ar_12286() {
+        let own = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
+        assert_eq!(claude_sid(&own, Some("e1".into())), "e1");
+        assert_eq!(claude_sid(&own, None), "c1");
+        assert_eq!(claude_sid(&own, Some(String::new())), "c1");
+        // NEGATIVE CONTROL: no claude above it and no environment id resolves nothing
+        let bare = Caller::parse(r#"{"kind":"human","session":"c1"}"#);
+        assert_eq!(claude_sid(&bare, None), "");
+    }
+
+    #[test]
+    fn a_running_add_with_no_session_is_refused_with_2_and_a_pull_or_terminal_is_not_ar_12286() {
+        let run = Args {
+            running: true,
+            ..Args::default()
+        };
+        let agent = Caller::parse(r#"{"kind":"session","claude":true}"#);
+        assert_eq!(session_gate(&run, &agent, None, ""), Err(2));
+        assert_eq!(
+            session_gate(&run, &Caller::parse(""), None, ""),
+            Ok(String::new())
+        );
+        let held = Caller::parse(r#"{"kind":"session","claude":true,"item":"x"}"#);
+        assert_eq!(session_gate(&run, &held, None, ""), Ok(String::new()));
+        let with = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
+        assert_eq!(session_gate(&run, &with, None, ""), Ok("c1".into()));
+        let pull = Caller::parse(r#"{"kind":"dispatch"}"#);
+        assert_eq!(session_gate(&run, &pull, None, ""), Ok(String::new()));
+        let term = Caller::parse(r#"{"kind":"human"}"#);
+        assert_eq!(session_gate(&run, &term, None, ""), Ok(String::new()));
+        let queued = Args::default();
+        assert_eq!(session_gate(&queued, &agent, None, ""), Ok(String::new()));
     }
 
     #[test]

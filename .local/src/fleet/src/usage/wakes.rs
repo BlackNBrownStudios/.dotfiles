@@ -235,21 +235,13 @@ fn transcripts(root: &Path, start: i64, project: &str) -> Vec<PathBuf> {
 }
 
 fn stat(w: &[&Wake]) -> Vec<(&'static str, Value)> {
-    let mut c: Vec<f64> = w.iter().map(|w| w.calls).collect();
-    c.sort_by(f64::total_cmp);
-    let p90 = match (c.len() as f64 * 0.9).ceil() as usize {
-        0 => Value::Null,
-        k => Value::Num(c[k - 1]),
-    };
+    let c: Vec<f64> = w.iter().map(|w| w.calls).collect();
     let cache = w.iter().fold(0.0, |a, w| a + w.cache_read);
     vec![
         ("wakes", json::count(w.len())),
         ("calls", Value::Num(c.iter().fold(0.0, |a, b| a + b))),
-        (
-            "median",
-            agent_core::median(&c).map_or(Value::Null, Value::Num),
-        ),
-        ("p90", p90),
+        ("median", json::median_of(&c)),
+        ("p90", json::pct_of(c, 90)),
         (
             "cache_read_m",
             Value::Num((cache / 10000.0).round() / 100.0),

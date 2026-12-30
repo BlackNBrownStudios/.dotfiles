@@ -5,11 +5,11 @@
 //! gate's process, so these read `ps` and /proc; a row's processes come in from
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
-use super::facts::lines;
 use super::tasks::{bash_command, open_tasks};
 use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::text::records;
 use agent_core::cmd::stdout_of;
 use std::collections::HashMap;
 use std::fs;
@@ -117,7 +117,7 @@ pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
                 format!("{}\t{}", at(0), at(2))
             })
             .collect(),
-        None if wait.is_empty() => lines(procs).map(str::to_string).collect(),
+        None if wait.is_empty() => records(procs).map(str::to_string).collect(),
         None => Vec::new(),
     };
     worker
@@ -147,7 +147,7 @@ const ARGV_START: &str = "^[[:space:]]*(([^[:space:]]*/)?(env|sh|bash|zsh|python
 /// start of an argv past the wrappers, then a boundary; so `vim x.bats` and `grep make test` are
 /// not a test run.
 fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
-    lines(conf)
+    records(conf)
         .filter_map(|l| {
             let (kind, text) = l.trim().split_once(char::is_whitespace)?;
             let text = text.trim_start();
@@ -225,7 +225,7 @@ fn pgrep_pattern(cmd: &str) -> Option<String> {
 fn ps_args() -> Vec<(String, String)> {
     let out = stdout_of(Command::new("ps").args(["-e", "-o", "pid=,args="])).unwrap_or_default();
     let me = std::process::id().to_string(); // this store call's argv holds the gate texts
-    lines(&out)
+    records(&out)
         .map(|l| {
             let l = l.trim();
             let (pid, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
@@ -323,7 +323,7 @@ pub fn self_wait(root: &str) -> Option<&'static str> {
         stdout_of(Command::new("ps").args(["-e", "-o", "pid=,ppid=,args="])).unwrap_or_default();
     let mut up = HashMap::new();
     let mut args = HashMap::new();
-    for l in lines(&out) {
+    for l in records(&out) {
         let mut w = l.split_whitespace();
         let (Some(p), Some(pp)) = (w.next(), w.next()) else {
             continue;
@@ -616,6 +616,27 @@ mod tests {
         ] {
             assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
         }
+    }
+
+    #[test]
+    fn a_build_run_waiting_on_the_host_build_lock_reads_build() {
+        // ar-12310, 2026-12-30 lab/dotfiles-agent-8: a background build-run sat in flock on the host's
+        // build slot, its cargo not yet started, and the row read "background shell is not a gate or test".
+        let waiting = [
+            "/usr/bin/bash /home/u/.local/bin/build-run cargo test -p fleet --lib",
+            "flock -E 75 5",
+            "sleep 60",
+        ];
+        assert_eq!(wait_of(&waiting, GATES, TIME_USE_CONF), Some("build"));
+        // once the slot is taken its cargo test runs below it and reads test, as any test run does
+        let running = [waiting[0], "cargo test -p fleet --lib"];
+        assert_eq!(wait_of(&running, GATES, TIME_USE_CONF), Some("test"));
+        // negative controls: the flock and sleep alone, and a read of the script, are no wait
+        assert_eq!(wait_of(&waiting[1..], GATES, TIME_USE_CONF), None);
+        assert_eq!(
+            wait_of(&["less /home/u/.local/bin/build-run"], GATES, TIME_USE_CONF),
+            None
+        );
     }
 
     #[test]

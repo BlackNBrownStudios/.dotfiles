@@ -73,7 +73,7 @@ pub(crate) fn file(
         path,
         content,
     };
-    if d.joins_twin(p, writer) || owned_elsewhere(name, &d.content, writer) {
+    if d.refused(p, writer) {
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)
@@ -88,6 +88,7 @@ pub(super) fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a st
     if text.is_empty() {
         bail!("nothing to add (provide task text)");
     }
+    projects::refuse_retired_tag("", text)?;
     let mut row_details = details.to_vec();
     if !more.trim().is_empty() {
         row_details.insert(0, md::dedent(more));
@@ -143,6 +144,35 @@ impl Draft<'_> {
     }
 }
 
+impl Draft<'_> {
+    /// Whether the add exits 3 with nothing written: the row twins an open one, files again one
+    /// the human dropped, or is owned by another live item.
+    fn refused(&self, p: &Profile, writer: &Writer) -> bool {
+        self.joins_twin(p, writer)
+            || self.refiles_human_drop(writer)
+            || owned_elsewhere(self.name, &self.content, writer)
+    }
+
+    /// Whether the row files again one the human dropped ([`human_dropped_twin`]), refused (exit 3)
+    /// unless the words are the human's: a person at a terminal, or a human `--want` channel.
+    fn refiles_human_drop(&self, writer: &Writer) -> bool {
+        if writer.person || self.want.is_some_and(crate::projects::human_channel) {
+            return false;
+        }
+        let Some((at, row)) =
+            human_dropped_twin(&self.proj_dir, &self.path, &self.content, self.text)
+        else {
+            return false;
+        };
+        eprintln!(
+            "the human dropped this row on {}: {}; only the human files it again, so nothing was added",
+            at.display(),
+            row.trim()
+        );
+        true
+    }
+}
+
 /// `d`'s row, built and held to the board's grammar: an inboxing writer's goes to the outbox, and
 /// any other meets the system list, the gate and a session's own checks before it is written.
 fn propose(
@@ -166,6 +196,9 @@ fn propose(
         bail!("{why}, so nothing was added");
     }
     note_refused(writer, inbox);
+    if let Some(rc) = board_or_nothing(p, d, &block[0], writer, inbox)? {
+        return Ok(rc);
+    }
     if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);
     }
@@ -198,6 +231,35 @@ fn propose(
         }
     }
     write_row(p, log, d, writer, block)
+}
+
+/// A `--board-only` row bound for the outbox that the intake gate refuses, judged as inbox-triage
+/// judges the line ([`crate::gate::refusal`], lifted by [`crate::gate::pass_admits`]): refused with
+/// [`crate::gate::EXIT_GATED`] and nothing written, so a red below the gate sends no outbox line
+/// (ar-12242: about 996 a day, none filed). A self-filing writer meets the gate in
+/// [`intake_refusal`] instead.
+fn board_or_nothing(
+    p: &Profile,
+    d: &Draft,
+    row: &str,
+    writer: &Writer,
+    inbox: bool,
+) -> Result<Option<i32>> {
+    if !(writer.board_only && inbox && d.lane == Lane::Agent) {
+        return Ok(None);
+    }
+    let canon = d
+        .proj_dir
+        .file_name()
+        .map_or(d.name.into(), |n| n.to_string_lossy());
+    let Some(why) = crate::gate::refusal(&canon, row, d.want)? else {
+        return Ok(None);
+    };
+    if crate::gate::pass_admits(p, writer.from.as_deref(), row) {
+        return Ok(None);
+    }
+    eprintln!("{why}; it is --board-only, so it was not sent to the outbox either");
+    Ok(Some(crate::gate::EXIT_GATED))
 }
 
 /// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and
@@ -267,11 +329,7 @@ fn inbox_block(
     }
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    let (path, held) = inbox_put(p, proj_dir, name, &block)?;
-    // A twin kept by its cause is the line the inbox holds, so it is what is printed and recorded.
-    if held != block[0].trim_end() {
-        block = vec![held];
-    }
+    let (path, _) = inbox_put(p, proj_dir, name, &block)?;
     log.info(
         "ptask",
         &format!("inboxed in {} ({name}){note}", path.display()),

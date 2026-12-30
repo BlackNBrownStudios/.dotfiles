@@ -11,14 +11,55 @@ use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub const TOOL: &str = "fleet-dispatch";
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
-/// `${VAR:-default}`: the variable when it is set and not empty.
-pub fn var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+/// `argv` set up to outlive this process: a child that can (a tmux server, a pull, a worktree's
+/// session) runs in a systemd scope of its own when this runs in a unit, whose cgroup is killed when
+/// it stops, with --collect so a scope a stop failed is not left behind (ar-6516). It keeps no
+/// TMPDIR inside the unit's RuntimeDirectory, which systemd removes with the unit (ar-8416), and
+/// nothing a start was told (START_*): a new server hands its env to every later pane. The pass's
+/// ssh bound reaches only a `--host` call, whose ssh is the one a wedged worker hangs. Rust opens
+/// every file close-on-exec, so no lock descriptor of this process goes with it.
+pub(crate) fn no_inherit(argv: &[&str]) -> Command {
+    let mut cmd = match crate::env_set("INVOCATION_ID") {
+        Some(_) => {
+            let mut c = Command::new("systemd-run");
+            c.args([
+                "--user",
+                "--scope",
+                "--expand-environment=no",
+                "--quiet",
+                "--collect",
+            ]);
+            c.args(argv);
+            c
+        }
+        None => {
+            let mut c = Command::new(argv.first().copied().unwrap_or("false"));
+            c.args(argv.iter().skip(1));
+            c
+        }
+    };
+    for name in ["START_ORIGIN", "START_VERDICT", "START_PULL"] {
+        cmd.env_remove(name);
+    }
+    if !argv.contains(&"--host") {
+        cmd.env_remove("FLEET_SSH_DEADLINE")
+            .env_remove("FLEET_SSH_WEDGED_DIR");
+    }
+    if let Some(runtime) = crate::env_set("RUNTIME_DIRECTORY") {
+        let tmp = crate::env_set("TMPDIR").unwrap_or_default();
+        let inside = |d: &str| !d.is_empty() && Path::new(&tmp).starts_with(d);
+        if runtime.split(':').any(inside) {
+            cmd.env_remove("TMPDIR");
+        }
+        cmd.env_remove("RUNTIME_DIRECTORY");
+    }
+    cmd
 }
 
 fn under_home(rel: &str) -> String {
@@ -26,7 +67,7 @@ fn under_home(rel: &str) -> String {
 }
 
 pub(super) fn or_home(name: &str, rel: &str) -> String {
-    var(name).unwrap_or_else(|| under_home(rel))
+    crate::env_set(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
@@ -74,7 +115,7 @@ pub fn harnesses() -> String {
 
 /// DISPATCH_AGY_RUNS: each agy run's log (agent-agy), srt settings and tmp.
 pub fn agy_runs() -> String {
-    var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
+    crate::env_set("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
         agent_core::store::path("agy")
             .join("runs")
             .display()
@@ -84,7 +125,7 @@ pub fn agy_runs() -> String {
 
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
 pub fn run_types() -> String {
-    var("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
+    crate::env_set("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
         crate::front::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
@@ -101,11 +142,34 @@ pub(crate) fn end_lists() -> Result<Ends, String> {
         .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
-pub use crate::dispatch_conf::dir;
+pub use agent_core::store::dispatch_dir as dir;
 
 /// TRAINEE_DIR: each trainee run's patch and base.
 pub fn trainee_dir() -> String {
     format!("{}/trainee", state())
+}
+
+/// LANE_CACHE: the lane verdict of each item no source could take, `$DIR/lane-cache` (held.rs).
+pub fn lane_cache() -> String {
+    crate::env_set("LANE_CACHE").unwrap_or_else(|| dir().join("lane-cache").display().to_string())
+}
+
+/// ITEM_SKIPS: the gate each held queue item last had a skipped event for (core.sh item_skip).
+pub fn item_skips() -> String {
+    crate::env_set("ITEM_SKIPS").unwrap_or_else(|| format!("{}/item-skips.tsv", state()))
+}
+
+/// DISPATCH_GRANT_CACHE: the forge bot's grant on each checkout, as the last probe read them
+/// (grants.rs), this machine's.
+pub fn grant_cache() -> String {
+    or_home("DISPATCH_GRANT_CACHE", ".cache/fleet-dispatch/bot-grants")
+}
+
+/// DISPATCH_TRAINEE_REPOS: the checkouts a trainee may work in, space-separated. Its provider is a
+/// free one that sees the row and the repo, so the public dotfiles checkout alone (dotfiles-repos.sh
+/// PUB: `$DOTFILES`, else `~/.dotfiles`).
+pub fn trainee_repos() -> String {
+    crate::env_set("DISPATCH_TRAINEE_REPOS").unwrap_or_else(|| or_home("DOTFILES", ".dotfiles"))
 }
 
 /// PROVIDER_ENDS: the provider-ends ledger provider_hold_scan writes.
@@ -115,7 +179,7 @@ pub fn provider_ends() -> String {
 
 /// LANE_RUNS and LANE_EVENTS: model-lane's run log and its demote events.
 pub fn lane_log(name: &str, file: &str) -> String {
-    var(name).unwrap_or_else(|| {
+    crate::env_set(name).unwrap_or_else(|| {
         agent_core::store::path("model-lane")
             .join(file)
             .display()
@@ -209,13 +273,6 @@ pub fn queue_quiet(call: Call) -> i32 {
     call.run_shown().rc
 }
 
-/// `agent-queue <args>`: its exit, what it prints shown.
-pub fn queue_shown(args: &[&str]) -> i32 {
-    let r = queue(args).run_shown();
-    print!("{}", r.out);
-    r.rc
-}
-
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
 pub fn cancel_item(slug: &str, why: &str) -> i32 {
     queue_quiet(queue(&[
@@ -238,10 +295,10 @@ pub fn show(slug: &str) -> Option<Value> {
     json::parse(&r.out)
 }
 
-/// `agent-queue show <slug> --json --points`: the item with the size and points of the board row it
+/// `agent-queue show <slug> --json --sizes`: the item with the size of the board row it
 /// works (a trainee row's may live on its board row alone), None as `show` is.
-pub fn show_points(slug: &str) -> Option<Value> {
-    let r = queue_read(&["show", slug, "--json", "--points"]);
+pub fn show_sized(slug: &str) -> Option<Value> {
+    let r = queue_read(&["show", slug, "--json", "--sizes"]);
     json::parse(&r.out).filter(|_| r.ok())
 }
 
@@ -267,11 +324,7 @@ pub fn last_line(r: &Ran) -> String {
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
 /// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
 pub fn map_path() -> PathBuf {
-    let set = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
         .or_else(|| set("PROJECT_MAP_FILE"))
         .unwrap_or_else(|| {
@@ -283,6 +336,11 @@ pub fn map_path() -> PathBuf {
 pub(crate) fn project_map() -> crate::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
     crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+}
+
+/// The project's checkout (project_repo_path), None when the map names none.
+pub(super) fn checkout(project: &str) -> Option<String> {
+    Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
@@ -336,21 +394,40 @@ pub fn harness_word(w: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-pub fn id_word(w: &str) -> bool {
-    !w.is_empty()
-        && w.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn a_start_path_is_the_environment_else_its_default() {
+        let s = crate::test_util::calls::Script::new();
+        s.env("LANE_CACHE", "/c/lanes")
+            .env("ITEM_SKIPS", "")
+            .env("FLEET_DISPATCH_STATE", "/st")
+            .env("DISPATCH_TRAINEE_REPOS", "")
+            .env("DOTFILES", "/pub");
+        assert_eq!(lane_cache(), "/c/lanes");
+        assert_eq!(item_skips(), "/st/item-skips.tsv");
+        assert_eq!(trainee_repos(), "/pub");
+        s.env("LANE_CACHE", "")
+            .env("ITEM_SKIPS", "/s/skips")
+            .env("DISPATCH_TRAINEE_REPOS", "/a /b");
+        // NEGATIVE CONTROL: an empty LANE_CACHE is unset, so the default under the dispatch dir.
+        assert!(lane_cache().ends_with("/lane-cache"));
+        assert_eq!(item_skips(), "/s/skips");
+        assert_eq!(trainee_repos(), "/a /b");
+    }
+
+    #[test]
     fn words_are_the_harness_and_session_id_shapes() {
-        assert!(harness_word("opencode-go") && id_word("ses_A-1"));
+        assert!(harness_word("opencode-go") && crate::queue::asks::is_id("ses_A-1"));
         // NEGATIVE CONTROL
-        assert!(!harness_word("Codex") && !harness_word("") && !id_word("a b") && !id_word("../x"));
+        assert!(
+            !harness_word("Codex")
+                && !harness_word("")
+                && !crate::queue::asks::is_id("a b")
+                && !crate::queue::asks::is_id("../x")
+        );
     }
 
     #[test]

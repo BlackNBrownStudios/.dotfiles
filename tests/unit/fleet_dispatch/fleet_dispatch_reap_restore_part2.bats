@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # The second part of fleet_dispatch_reap_restore.bats (see its header), split so CI shards can spread them: the whole file ran about 700 s on one core, past a pool shard's 10 min guard (PR run 47961421642, ar-8167).
 # The fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 213 (measured, PR run 47961421642 and main run 47749452614; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -178,11 +177,6 @@ claude_end_item() {
   run item_end "$(agent-queue show cl --json)"
   assert_success
   assert_output stopped
-  # and record-end writes what item-end says onto the item, the one record of why it ended
-  claude_end_item cl-rec '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 503 unavailable"}]}}'
-  run env DISPATCH_CLAUDE_PROJECTS="$CLAUDE_PROJECTS" DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fleet-dispatch" record-end cl claude cl-rec
-  assert_success
-  assert_equal "$(qfield "$(qitem running cl)" end_reason)" provider
 }
 
 @test "item_end: a harness only a profile names is classified by its profile's end_classifier, and one no profile names says nothing" {

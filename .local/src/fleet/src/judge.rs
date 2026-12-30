@@ -67,9 +67,16 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 }
 
 /// AGENT_ASK_<key> when set (empty too), else ask-judge.conf's `<key>` when not empty, else
-/// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled.
+/// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled. A held script's variable
+/// stands in for the environment's.
 pub fn conf(key: &str, default: &str) -> String {
-    let var = |k: &str| std::env::var(k).ok();
+    let var = |k: &str| {
+        #[cfg(test)]
+        if let Some(v) = crate::test_util::calls::var(k) {
+            return Some(v);
+        }
+        std::env::var(k).ok()
+    };
     conf_from(key, default, &var, &agent_core::session::home())
 }
 
@@ -116,22 +123,11 @@ fn item_asks(item: &str) -> Vec<String> {
         .strip_prefix("ask:")
         .map(str::to_string)
         .into_iter()
-        .chain(tags.split(' ').filter_map(|t| {
-            let id = t.strip_prefix("ask:")?;
-            Some(id.split('=').next().unwrap_or("").to_string())
-        }))
+        .chain(tags.split(' ').filter_map(crate::queue::gatetag::ask_id))
         .collect();
     ids.sort();
     ids.dedup();
     ids
-}
-
-/// An ask file's `<key>: ` line's value, the first such line.
-fn field(text: &str, key: &str) -> Option<String> {
-    let lead = format!("{key}: ");
-    text.lines()
-        .find_map(|l| l.strip_prefix(lead.as_str()))
-        .map(str::to_string)
 }
 
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
@@ -166,7 +162,7 @@ pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<
             if !text.lines().any(|l| l == "judge_human_only: true") {
                 continue;
             }
-            let why = field(&text, "judge_human_only_evidence").unwrap_or_default();
+            let why = agent_core::line_value(&text, "judge_human_only_evidence").to_string();
             let ev = format!("it carries out ask {id}, which the judge flagged human-only: {why}");
             return pick("critical", ev);
         }

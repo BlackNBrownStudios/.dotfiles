@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# build-run <command> [args...] - run one build the way this host's own builds run: in the host's one
-# build slot, once the user slice has room, capped at that room, nice and as the OOM killer's first pick.
+# build-run <command> [args...] - run one build the way this host's own builds run: once the host has the
+# room and a build job for it, capped at its share of that room, nice and as the OOM killer's first pick.
 #
 # For a cargo or rustc run started by hand or over ssh, which otherwise has no cap of its own: on
 # 2026-12-22 such runs filled hp-victus's 6 GiB slice and systemd-oomd killed two agent sessions.
-# remote-build-guard.py sends ssh builds here. The rules are build_run's, .local/lib/build-scope.sh.
+# remote-build-guard.py sends ssh builds here. The rules are build_run's, .local/lib/build-scope.sh. It waits for room
+# for a test build (BUILD_TEST_NEED_MB), since what it runs is often `cargo test`: in scopes held to the release need,
+# hp-victus's sessions' `cargo test --lib` runs were killed three times on 2026-12-29 (hc-2417).
+# cargo fmt and rustfmt compile nothing, so they wait for no turn and run at a build's priority alone: a session's
+# `build-run cargo fmt -- --check` waited 15 min behind other builds on razer-laptop (2026-12-29, ar-12259).
 # Exits with the command's code; 75 or 76, with the reason on stderr, when the build never started.
 set -u
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/build-scope.sh"
 
 [ $# -gt 0 ] || { echo "usage: build-run <command> [args...]" >&2; exit 2; }
+case "${1##*/} ${2-} ${3-}" in
+  'rustfmt '* | 'cargo fmt '* | 'cargo +'*' fmt') idle_argv "$@" && exec "${IDLE_ARGV[@]}" ;;
+esac
 rc=0
-build_run '' '' "$@" || rc=$?
+build_run '' '' "$BUILD_TEST_NEED_MB" "$@" || rc=$?
 case $rc in 75 | 76) echo "build-run: $(build_slot_why "$rc"), not run: $*" >&2 ;; esac
 exit "$rc"
 # Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -3,8 +3,7 @@
 //! `session_table` row; on top of that the queue item (`agent-queue show`), its board row (`notes
 //! board`), its budget (the shepherd's, `shepherd::size_of`, in process), the asks its session filed (agent-ask's store,
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
-//! card, and for a canary run its grade (`fleet-bench canary verdict <run> --json`, so the scoring
-//! stays in fleet-bench). The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
+//! card. The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
 //! and only its model and skill counts are taken here, for the Model and Skills parts, on the host
 //! that wrote it when the file is not on this disk.
 
@@ -20,7 +19,6 @@ use crate::home::str_of;
 use crate::links::{Kind, Link};
 use crate::outcomes;
 use crate::queue::{self, Item};
-use crate::reading;
 use crate::reds;
 use crate::session_actions::{argv, Runner};
 use crate::session_table::{self, SessionRow, Source};
@@ -36,10 +34,6 @@ pub const NO_CARD: &str = "No outcome card yet: the nightly run writes it.";
 const NO_ROW: &str = "no outcome row";
 /// How many skills or models a part names before it says how many more.
 const COUNTED: usize = 4;
-/// What `fleet-bench canary verdict` says, on exit 1, for a run with no score row yet.
-const NO_SCORE: [&str; 2] = ["has no score", "no run is scored yet"];
-/// How much of the oracle's reason a Canary part shows, scrubbed; the whole log is fleet-bench's.
-const CANARY_REASON_MAX: usize = 200; // mechanism: one line of the page, the log keeps the rest
 
 /// One labelled line of the page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -214,9 +208,6 @@ pub fn read(
         asks(runner, &row.session_id)
     };
     let uses = uses_of(runner, registry, &row.session_id);
-    let canary = item
-        .as_ref()
-        .and_then(|i| canary_part(runner, i, &mut fail));
     let mut parts = vec![
         item_part(&row, item.as_ref(), live),
         match project {
@@ -228,12 +219,8 @@ pub fn read(
             _ => Part::new("Board row", "no board row"),
         }),
         epic.unwrap_or_else(|| Part::new("Epic", "no epic")),
-        plan_part(live, item.as_ref()),
-        worktree_part(live, item.as_ref()),
-        pr_part(&row, live, item.as_ref()),
-        ci_part(&row, live, item.as_ref()),
     ];
-    parts.extend(canary);
+    parts.extend(work_parts(&row, live, item.as_ref()));
     parts.extend([
         spend_part(&row, budget.as_ref()),
         account_part(&row),
@@ -353,11 +340,28 @@ fn known(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty() && *s != "-")
 }
 
+/// The session's plan file: the one fleet-sessions names, else its item's.
+fn plan_file<'a>(live: Option<&'a Value>, item: Option<&'a Item>) -> Option<&'a str> {
+    live.and_then(|s| known(&s["plan_file"]))
+        .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known))
+}
+
+/// The parts of the work itself, in reading order: the plan and each open phase, the worktree, the
+/// PR and CI.
+fn work_parts(r: &SessionRow, live: Option<&Value>, item: Option<&Item>) -> Vec<Part> {
+    let mut parts = vec![plan_part(live, item)];
+    parts.extend(phase_parts(live, item));
+    parts.extend([
+        worktree_part(live, item),
+        pr_part(r, live, item),
+        ci_part(r, live, item),
+    ]);
+    parts
+}
+
 fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
     let label = "Plan";
-    let file = live
-        .and_then(|s| known(&s["plan_file"]))
-        .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known));
+    let file = plan_file(live, item);
     let mut text = file.map_or_else(
         || "no plan file".to_string(),
         |f| agent_core::paths::tilde(Path::new(f)),
@@ -372,6 +376,19 @@ fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
         }
     }
     Part::new(label, text)
+}
+
+/// A live session's open phases, one part each, read from its plan by the one checklist parser
+/// (`fleet::plans`), with no times: nothing guesses when a phase lands.
+fn phase_parts(live: Option<&Value>, item: Option<&Item>) -> Vec<Part> {
+    let Some(file) = live.and(plan_file(live, item)) else {
+        return vec![];
+    };
+    fleet_tools::plans::phases(file, true)
+        .into_iter()
+        .filter(|ph| ph.state == "open" && !ph.name.is_empty())
+        .map(|ph| Part::new("Open phase", ph.name))
+        .collect()
 }
 
 fn worktree_part(live: Option<&Value>, item: Option<&Item>) -> Part {
@@ -454,45 +471,6 @@ fn ci_part(r: &SessionRow, live: Option<&Value>, item: Option<&Item>) -> Part {
         Some(u) => part.link(Link::Url(u)),
         None => part,
     }
-}
-
-/// A canary run's grade: its task, verdict and the oracle's reason, from `fleet-bench canary
-/// verdict <run> --json` (the item's slug is the run). None for an item no canary queued.
-fn canary_part(runner: &dyn Runner, i: &Item, fail: &mut dyn FnMut(&str, String)) -> Option<Part> {
-    if i.source() != Some("canary") {
-        return None;
-    }
-    let label = "Canary";
-    let task = i.extra.get("canary").and_then(known).unwrap_or("-");
-    let out = runner.run(&argv(&[
-        "fleet-bench",
-        "canary",
-        "verdict",
-        &i.slug,
-        "--json",
-    ]));
-    let row = match out.map(|o| serde_json::from_str::<Value>(o.trim()).map_err(|e| e.to_string()))
-    {
-        Ok(Ok(v)) => v,
-        Err(e) if NO_SCORE.iter().any(|n| e.contains(n)) => {
-            return Some(Part::new(label, format!("{task}: not scored yet")))
-        }
-        Ok(Err(e)) | Err(e) => {
-            fail("fleet-bench canary", e);
-            return Some(Part::new(label, format!("{task}: could not be read")).warn(true));
-        }
-    };
-    let task = known(&row["id"]).unwrap_or(task);
-    let verdict = known(&row["verdict"]).map_or("-".into(), |v| v.replace('-', " "));
-    let text = match known(&row["reason"]) {
-        // a log line can carry a remote's token or a home path, so it is scrubbed as a failure is
-        Some(why) => format!(
-            "{task}: {verdict}, {}",
-            cap(&reading::failure(why), CANARY_REASON_MAX)
-        ),
-        None => format!("{task}: {verdict}"),
-    };
-    Some(Part::new(label, text))
 }
 
 /// The item's size and its dollars, from the shepherd, which owns the sizes and their numbers.
@@ -798,7 +776,7 @@ mod tests {
         Fake(
             vec![
                 ("agent-queue show the-item --json", Ok(item.to_string())),
-                ("notes board --json", Ok(board.to_string())),
+                ("notes board --json --waiting", Ok(board.to_string())),
                 // Only the session it keeps has a card, as the tool answers.
                 (
                     "agentctl-session-outcomes card 6f296b73",
@@ -839,9 +817,9 @@ mod tests {
         found.map_or("", |x| x.text.full())
     }
 
-    /// The shepherd over `ledger`; the page asks it for no setting.
+    /// The shepherd over `ledger`.
     fn reader(ledger: PathBuf) -> Reader {
-        Reader::new(std::env::temp_dir(), ledger)
+        Reader::new(ledger)
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
@@ -1093,101 +1071,6 @@ mod tests {
         assert!(p.errors.is_empty(), "{:?}", p.errors);
     }
 
-    /// A canary run's item, and the verdict fleet-bench gives it.
-    fn canary(verdict: Result<String, String>) -> Fake {
-        let item = json!({"slug": "canary-greet-2026w51-codex-sol", "state": "done", "priority": "low",
-            "project": "agent-runtime", "from": "canary", "canary": "greet", "task": "check(canary): greet #size/s"});
-        Fake(
-            vec![
-                (
-                    "agent-queue show canary-greet-2026w51-codex-sol --json",
-                    Ok(item.to_string()),
-                ),
-                (
-                    "fleet-bench canary verdict canary-greet-2026w51-codex-sol --json",
-                    verdict,
-                ),
-            ],
-            no_asks(),
-        )
-    }
-
-    /// A canary session's page, read through `t`.
-    fn canary_page(t: Fake) -> SessionPage {
-        let row = SessionRow {
-            slug: "canary-greet-2026w51-codex-sol".into(),
-            ..live_row()
-        };
-        read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap()
-    }
-
-    #[test]
-    fn a_canary_session_shows_its_task_grade_and_the_oracles_reason_after_ci() {
-        let fail = json!({"run": "canary-greet-2026w51-codex-sol", "id": "greet", "harness": "codex",
-            "model": "sol", "effort": null, "end_reason": null, "verdict": "fail",
-            "reason": "not ok 1 the greeting says hello"});
-        let p = canary_page(canary(Ok(fail.to_string() + "\n")));
-        assert_eq!(
-            text(&p, "Canary"),
-            "greet: fail, not ok 1 the greeting says hello"
-        );
-        let labels: Vec<&str> = p.parts.iter().map(|x| x.label).collect();
-        assert_eq!(labels[7..10], ["CI", "Canary", "Spend"]);
-        assert!(p.errors.is_empty(), "{:?}", p.errors);
-
-        // A pass has no reason; not-run reads as words.
-        let pass = json!({"id": "greet", "verdict": "pass", "reason": ""});
-        assert_eq!(
-            text(&canary_page(canary(Ok(pass.to_string()))), "Canary"),
-            "greet: pass"
-        );
-        let cut = json!({"id": "greet", "verdict": "not-run", "reason": "the session ended outside the model (limit)"});
-        assert_eq!(
-            text(&canary_page(canary(Ok(cut.to_string()))), "Canary"),
-            "greet: not run, the session ended outside the model (limit)"
-        );
-
-        // A log line that carries a remote's token shows scrubbed.
-        let leak = json!({"id": "greet", "verdict": "fail",
-            "reason": "error: failed to fetch https://bot:s3cr3t@github.com/o/r.git"});
-        let shown = text(&canary_page(canary(Ok(leak.to_string()))), "Canary").to_string();
-        assert!(shown.starts_with("greet: fail, "), "{shown}");
-        assert!(!shown.contains("s3cr3t"), "{shown}");
-    }
-
-    #[test]
-    fn a_canary_part_says_a_run_not_scored_yet_an_unreadable_verdict_and_nothing_for_other_items() {
-        // A run still going has no score yet, which is no fault.
-        let p = canary_page(canary(Err(
-            "fleet-bench: canary verdict: canary-greet-2026w51-codex-sol has no score".into(),
-        )));
-        assert_eq!(text(&p, "Canary"), "greet: not scored yet");
-        assert!(p.errors.is_empty(), "{:?}", p.errors);
-
-        // fleet-bench that cannot answer says so, amber, and names why.
-        let p = canary_page(canary(Err("fleet-bench: not found".into())));
-        let part = p.parts.iter().find(|x| x.label == "Canary").unwrap();
-        assert_eq!(
-            (part.text.full(), part.warn),
-            ("greet: could not be read", true)
-        );
-        assert!(said(&p, "fleet-bench canary: "));
-
-        // Negative control: a session whose item no canary queued has no Canary part and asks
-        // fleet-bench nothing (tools() would fail the call).
-        let p = read(
-            &tools(),
-            &no_ledger(),
-            SID,
-            &[live_row()],
-            &[],
-            &no_registry(),
-        )
-        .unwrap();
-        assert!(p.parts.iter().all(|x| x.label != "Canary"));
-        assert!(p.errors.is_empty(), "{:?}", p.errors);
-    }
-
     #[test]
     fn a_session_with_no_item_says_so_and_reads_no_item_tools() {
         let row = SessionRow {
@@ -1310,6 +1193,22 @@ mod tests {
             plan_part(Some(&s), None).text.full(),
             "no plan file  phases 1/3, next: P2"
         );
+    }
+
+    #[test]
+    fn a_live_session_lists_its_plans_open_phases_and_an_ended_one_none() {
+        let dir = std::env::temp_dir().join(format!("hub-phases-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("plan.md");
+        std::fs::write(&f, "# x\n\n## Phases\n\n- [x] P1 done\n- [ ] P2 build it\n- [-] P3 later\n- [ ] P4 ship it <!-- row:ar-1 -->\n").unwrap();
+        let s = json!({"plan_file": f.to_str().unwrap()});
+        let names: Vec<String> = phase_parts(Some(&s), None)
+            .iter()
+            .map(|p| format!("{}: {}", p.label, p.text.full()))
+            .collect();
+        assert_eq!(names, ["Open phase: P2 build it", "Open phase: P4 ship it"]);
+        assert!(phase_parts(None, None).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

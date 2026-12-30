@@ -700,7 +700,7 @@ pub fn rebrief(
 /// text in place: replace it, or add `append` to the end of it. Its place on the sheet, its
 /// checkbox state and its tags stay as they were ([`md::retext_task`]); the one exception is
 /// text-borne tags such as `#plan`, which `--text` drops when it leaves them out, while the
-/// sizing (`#size/x`, `#pts/N`) is kept unless `--text` types its own, the reason (`#why/`)
+/// sizing (`#size/x`) is kept unless `--text` types its own, the reason (`#why/`)
 /// unless `--text` types a reason or a priority, the owner (`#owner/`) unless `--text` types
 /// one, and a gate tag (`#ask/<id>`, `#after/<row>`, `#hold/<res>`) is always kept
 /// ([`carry_sizing`]).
@@ -784,7 +784,7 @@ pub fn retext(
                 return Ok(1);
             };
             // Refused here too, before the epic is filed, for the same reason.
-            projects::refuse_retired_priority(&row, t)?;
+            projects::refuse_retired(&row, t)?;
             crate::reasons::refuse_bad(&row, t)?;
             // A row that has its parent keeps it ([`md::retext_task`]), so a standing epic
             // filed for it would have no child.

@@ -219,6 +219,29 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_line 'status: answered'
 }
 
+@test "an answer whose ask gates an open board row files no second row" {
+  local a sheet="$HOME/.notes/lab/projects/current/demo/README.md"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship it?')"
+  mkdir -p "$(dirname "$sheet")"
+  printf -- '- [ ] fix(x): retry landing #size/s #ask/%s <!-- id:dm-1 -->\n' "$a" > "$sheet"
+  "$AGENT_ASK" answer "$a" now 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_not_called 'chore(ask)'
+  # negative control: a gate on another option never starts, so the answer is still filed
+  local c; c="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'third?')"
+  printf -- '- [ ] fix(x): retry landing #size/s #ask/%s/yes <!-- id:dm-3 -->\n' "$c" > "$sheet"
+  "$AGENT_ASK" answer "$c" no 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "(ask $c) #size/s"
+  # negative control: the row is closed, so the answer is filed as work again
+  printf -- '- [x] fix(x): retry landing #size/s #ask/%s <!-- id:dm-1 -->\n' "$a" > "$sheet"
+  local b; b="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'again?')"
+  printf -- '- [x] fix(x): retry landing #size/s #ask/%s <!-- id:dm-2 -->\n' "$b" >> "$sheet"
+  "$AGENT_ASK" answer "$b" now 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "ptask demo --owner agent add chore(ask): again? -> answered: now (ask $b) #size/s"
+}
+
 @test "an answer no live session takes and nothing resumes becomes one typed board row" {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship #it?')"
@@ -229,6 +252,9 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_called "ptask demo --owner agent add chore(ask): ship it? -> answered: now (ask $a) #size/s"
   # The human's answer files on the ask channel, which the daily intake cap never refuses.
   assert_called "(ask $a) #size/s --origin agent-ask --want ask"
+  # Its brief, so the agent board's door files it instead of holding it in the Inbox (ar-12244).
+  assert_called "--want ask --detail goal: the answer to ask $a is carried out"
+  assert_called "--detail check: the work the answer decides is merged or filed as its own row"
   [ "$(calls | grep -c 'ptask demo --owner agent add')" -eq 1 ]
   assert_not_called '#it'
 }

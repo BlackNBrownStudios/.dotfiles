@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::display::Shown;
 use crate::pass_health::Pass;
 use crate::queue::{Queue, Wait};
-use crate::settings_page::ProjectRow;
+use crate::settings_page::{Page, ProjectRow};
 
 /// One limit the pass judges. `now` and `cap` are its figures (`6`, `6`; `12`, `12.6`; a gate's
 /// `now` is its hold in the pass's words), `room` what is left under it when it has one, and
@@ -30,12 +30,12 @@ pub struct Limit {
 }
 
 /// The queue counted once, as the rail counts it: items ready to start, items a gate holds, and
-/// items waiting on the human's answer to an ask. `ready` and `held` are None from an agent-queue
-/// older than the stats field, so the page says `-`, never zero.
+/// of those the ones waiting on the human's answer to an ask. `ready` and `held` are None when the
+/// list was not read, so the page says `-`, never zero.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
-    pub ready: Option<u64>,
-    pub held: Option<u64>,
+    pub ready: Option<usize>,
+    pub held: Option<usize>,
     pub asks: usize,
 }
 
@@ -143,8 +143,8 @@ pub fn limits(h: &Value) -> Vec<Limit> {
 pub fn counts(q: &Queue) -> Counts {
     let queued = q.queued_counts();
     Counts {
-        ready: queued.ready,
-        held: queued.held,
+        ready: queued.map(|c| c.ready),
+        held: queued.map(|c| c.held),
         asks: q
             .items
             .iter()
@@ -199,6 +199,29 @@ pub fn build(
         Err(e) => out.counts_error = Some(Shown::note(&e)),
     }
     out
+}
+
+/// The lease holder's last pass, as the block reads it on every machine.
+pub fn read_pass(now: i64) -> Result<Option<Pass>, String> {
+    crate::pass_health::read(&crate::pass_health::path(), now)
+        .map_err(|e| format!("last pass: {e}"))
+}
+
+/// The queue as the counts' source: a read with no stats and errors is those errors.
+pub fn queue_source(q: &Queue) -> Result<&Queue, String> {
+    if q.stats.is_none() && !q.errors.is_empty() {
+        return Err(Shown::joined(&q.errors, "; "));
+    }
+    Ok(q)
+}
+
+/// The projects as the waiting list's source: the settings page's rows, the same the switch
+/// table draws, or why they were not read.
+pub fn projects_source(p: &Page) -> Result<&[ProjectRow], String> {
+    match p.error.as_ref().or(p.projects.error.as_ref()) {
+        Some(e) => Err(e.full().to_string()),
+        None => Ok(p.projects.rows.as_slice()),
+    }
 }
 
 #[cfg(test)]
@@ -331,7 +354,10 @@ mod tests {
 
     #[test]
     fn each_source_fails_alone() {
-        let q = Queue::default();
+        let q = Queue {
+            errors: vec![Shown::note(crate::queue::LIST_FAILED)],
+            ..Queue::default()
+        };
         let d = build(
             Err("no state".into()),
             Err("stale".into()),
@@ -344,7 +370,7 @@ mod tests {
         assert_eq!(
             d.counts,
             Some(Counts::default()),
-            "no stats reads as none, never zero"
+            "an unread list reads as none, never zero"
         );
     }
 }

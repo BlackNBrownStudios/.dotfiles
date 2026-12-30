@@ -1,4 +1,4 @@
-//! fleet-bench's Prometheus textfiles (lib/sample.sh publish_window): fleet_bench.prom (the
+//! fleet-bench's Prometheus textfiles (native/sample_run.rs publish_window): fleet_bench.prom (the
 //! scorecard window, the KPIs and the work chain), fleet_projects.prom (hub's project cards) and
 //! fleet_after_merge.prom (the hosts each after-merge apply item owns). Each prints what the
 //! prom-textfile.sh `gauge` jq printed: HELP, TYPE, then one line per series, a null value
@@ -74,7 +74,7 @@ pub fn vital_rows(spec: &str, k: &Value) -> Result<Value, String> {
     Ok(Value::Arr(rows.collect::<Result<_, _>>()?))
 }
 
-/// The front page (lib/kpi.sh vitals_table): the vital rows as the scorecard's first table.
+/// The front page (the scorecard and `kpi --vitals`): the vital rows as the scorecard's first table.
 pub fn vitals_table(rows: &Value) -> String {
     let mut out = String::from(
         "| Question | KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|---|\n",
@@ -242,7 +242,7 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_chain_age_ratio",
-        "Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.",
+        "Each step's age p90 over its bound (step_age_bound: inbox, running and review); past 1 is a bottleneck.",
         by(&steps, "step", "ratio"),
     );
     gauge(out, "agent_chain_score", "Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.", both("score"));

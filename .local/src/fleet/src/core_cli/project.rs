@@ -8,6 +8,9 @@
 //! - `board NAME`: the notes board NAME's rows go on; nothing when it has none
 //! - `slug NAME`: NAME's short name
 //! - `for-path PATH`: the project PATH belongs to (against a registry a relative PATH is read from the cwd)
+//! - `timeline [--days N] NAME`: one JSON object of NAME's commits, PRs, CI runs and release tags in
+//!   the last N days (1 to 30, default 7), the facts hub_core::timeline joins ([`crate::timeline`]);
+//!   schedules-sync is `$SCHEDULES_SYNC`, else the one on PATH
 //!
 //! With no registry each answers as the shell does then: canonical and for-path by the last path
 //! segment of the NAME or PATH as given, slug by [`project_map::slug_of`], the other three nothing. Every verb exits 0.
@@ -32,7 +35,7 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
 }
 
 /// The project `path` belongs to: the registry's answer, else its last path segment.
-pub(super) fn for_path(reg: Option<&Registry>, path: &str) -> String {
+pub(crate) fn for_path(reg: Option<&Registry>, path: &str) -> String {
     reg.map_or_else(
         || project_map::bare_name(path),
         |r| r.project_for_path(&absolute(path)),
@@ -53,6 +56,9 @@ pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("project: no verb");
     };
+    if verb == "timeline" {
+        return timeline(rest);
+    }
     let a: Vec<&str> = rest.iter().map(String::as_str).collect();
     let reg = project_map::cached();
     match answer(reg.as_deref(), verb, &a) {
@@ -61,6 +67,22 @@ pub fn run(args: &[String]) -> i32 {
             "project: unknown verb or wrong arguments '{verb}'"
         )),
     }
+}
+
+/// `timeline [--days N] NAME`: its facts on one line.
+fn timeline(args: &[String]) -> i32 {
+    let Some((days, name)) = crate::timeline::args(args) else {
+        return usage(
+            "project timeline [--days N] <project>: N is 1 to 30, the project a plain name",
+        );
+    };
+    let sync = match crate::var("SCHEDULES_SYNC") {
+        s if s.is_empty() => "schedules-sync".to_string(),
+        s => s,
+    };
+    let reg = crate::release_state::scope::registry();
+    let facts = crate::timeline::facts(&reg, &name, days, agent_core::now(), &sync);
+    print_lines([facts.to_json()])
 }
 
 #[cfg(test)]

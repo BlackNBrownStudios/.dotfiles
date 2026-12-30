@@ -12,10 +12,8 @@ use crate::claude_end::claude_end;
 use crate::ere;
 use crate::json;
 use crate::queue::redclose::{self, Progs};
-use agent_core::cmd::stdout_of;
 use std::io::Write;
 use std::path::Path;
-use std::process::Command;
 
 /// `read -r` of `n` fields from the first line of `s`, split on the `sep` characters as bash splits
 /// on IFS whitespace: runs of them fold, the last field takes the rest with its trailing ones
@@ -117,11 +115,6 @@ pub struct Edits<'a> {
     pub tops: &'a str,
 }
 
-/// `git -C <dir> rev-parse --show-toplevel`, None outside a work tree.
-fn toplevel(dir: &str) -> Option<String> {
-    stdout_of(Command::new("git").args(["-C", dir, "rev-parse", "--show-toplevel"]))
-}
-
 /// The toplevels of the absolute `edited` paths, sorted and unique: each path's nearest directory
 /// that still exists.
 fn edited_tops(edited: &str) -> Vec<String> {
@@ -143,7 +136,7 @@ fn edited_tops(edited: &str) -> Vec<String> {
     dirs.dedup();
     let mut tops: Vec<String> = dirs
         .iter()
-        .filter_map(|d| toplevel(&d.to_string_lossy()))
+        .filter_map(|d| crate::sessions::waits::top_of(&d.to_string_lossy()))
         .filter(|t| !t.is_empty())
         .collect();
     tops.sort_by(|a, b| ere::collate(a, b));
@@ -207,7 +200,7 @@ fn edited_with(
     if e.edited.is_empty() {
         return String::new();
     }
-    let top = toplevel(e.cwd).unwrap_or_default();
+    let top = crate::sessions::waits::top_of(e.cwd).unwrap_or_default();
     let mut kind = "WORKING";
     let mut out: Vec<String> = Vec::new();
     for dir in edited_tops(e.edited) {
@@ -285,6 +278,7 @@ pub(crate) fn watch_wait_text(
 mod tests {
     use super::*;
     use crate::claude_end::End;
+    use std::process::Command;
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("stops-{name}-{}", std::process::id()));
@@ -521,7 +515,7 @@ mod tests {
         let ok = crate::status(Command::new("git").args(["init", "-q"]).arg(dir))
             .is_ok_and(|s| s.success());
         assert!(ok, "git init {}", dir.display());
-        toplevel(&dir.to_string_lossy()).unwrap()
+        crate::sessions::waits::top_of(&dir.to_string_lossy()).unwrap()
     }
 
     fn bucket_rule() -> Rule {
@@ -530,7 +524,6 @@ mod tests {
             stale_min: 120,
             hung: "HUNG".into(),
             ended: "ENDED".into(),
-            canary: String::new(),
         }
     }
 
@@ -727,18 +720,7 @@ mod tests {
         sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
         sh(&d, &["add", "module"]);
         std::fs::write(d.join("tracked"), "x\n").unwrap();
-        let lib = s.0.join("lib");
-        std::fs::create_dir_all(&lib).unwrap();
-        let panel = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../lib/fleet-worker-panel.sh"
-        );
-        std::fs::write(
-            lib.join("fleet-worker-panel.sh"),
-            format!("HOME='{}'\n. '{panel}'\n", home.display()),
-        )
-        .unwrap();
-        (lib, d, module)
+        (home.join(".worktrees"), d, module)
     }
 
     // ar-5937: a submodule pin another writer staged in a worktree the session edited, not its
@@ -746,14 +728,14 @@ mod tests {
     #[test]
     fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
         let s = crate::test_util::Scratch::new("stops-foreign-pin");
-        let (lib, d, module) = foreign_pin_worktree(&s);
+        let (worktrees, d, module) = foreign_pin_worktree(&s);
         let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
         std::fs::create_dir_all(&pass_dir).unwrap();
         let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: lib.to_str().unwrap(),
+            worktrees: worktrees.to_str().unwrap(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         let ds = d.to_str().unwrap();

@@ -1,9 +1,30 @@
 #!/usr/bin/env bats
 # agent-queue holds: after:, at:, ask:, hold:, rbw:, pr: and nightly: tags, the gate verb, and the checks that no writer leaves a pending hold.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 34 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+
+# ar-12078: `--state queued` listed dated jobs and held reds too, so a full-looking queue started nothing.
+@test "list --state queued is only what can start; a dated job and a held red wait under held, and the job is due on its date" {
+  "$AQ" add --project game --slug live --running "a" >/dev/null
+  "$AQ" add --project game --slug free "b" >/dev/null
+  legacy dated $'mode: job\nrun: game-build all beta\norigin: board:game:g1\ntags: at:2099-01-02T09:00' --project game "c"
+  legacy stuck $'tags: red cause:abc12345\nafter: live' --project game "d"
+  slugs() { "$AQ" list --json --state "$1" | jq -r .slug | sort | xargs; }
+  assert_equal "$(slugs queued)" free
+  assert_equal "$(slugs held)" "dated stuck"
+  assert_equal "$(slugs queued,held)" "dated free stuck"
+  assert_equal "$(slugs active)" "dated free live stuck"
+  # Held, neither has left the queue though no board row knows them, and the job keeps what it runs and who asked.
+  [ -f "$(item queued dated)" ] && [ -f "$(item queued stuck)" ]
+  assert_equal "$("$AQ" show dated --json | jq -r '"\(.run)|\(.origin)"')" "game-build all beta|board:game:g1"
+  # On its date the job is one that can start, and the red is once its cause closes.
+  export AGENT_QUEUE_NOW=2099-01-02T09:00
+  assert_equal "$(slugs queued)" "dated free"
+  "$AQ" move live done --status ok >/dev/null
+  assert_equal "$(slugs queued)" "dated free stuck"
+  assert_equal "$(slugs held)" ""
+}
 
 @test "an after: successor waits in the queue on its item, uncounted, and is free once that closes ok, whatever the focus" {
   story_notes
@@ -350,11 +371,9 @@ EOF
   run "$AQ" add --project game --slug bare --tags "ask:o1" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
-  # A board gate naming no option (a decision sheet's line or project line) is the human's while the ask is
+  # A board gate naming no option (a decision sheet's line) is the human's while the ask is
   # pending (plan mighty-dawn P14); an item tag naming one is still refused (negative control).
   run "$AQ" gate --json ask/o1/line
-  assert_equal "$(jq -r .state <<<"$output")" pending
-  run "$AQ" gate --json ask/o1/project
   assert_equal "$(jq -r .state <<<"$output")" pending
   run "$AQ" gate --json ask/o1/lien
   assert_equal "$(jq -r .state <<<"$output")" dead
@@ -366,7 +385,7 @@ EOF
   ask o1 answered 'c' human
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial 'answered c, not a+b'
   ask o1 answered 'B, the other' human
   run "$AQ" next --json
@@ -381,20 +400,17 @@ EOF
   assert_equal "$(jq -r .state <<<"$output")" dead
   run "$AQ" gate --json ask/o1/a
   assert_equal "$(jq -r .state <<<"$output")" clear
-  # A sheet answer opening with the gate's own word picks no line: line and project read dead on it (mighty-dawn P14).
-  ask o1 answered 'project lab inbox' human
-  run "$AQ" gate --json ask/o1/project
-  assert_equal "$(jq -r .state <<<"$output")" dead
+  # A sheet answer opening with the gate's own word picks no line: it reads dead on it (mighty-dawn P14).
   ask o1 answered 'line 3 start' human
   run "$AQ" gate --json ask/o1/line
   assert_equal "$(jq -r .state <<<"$output")" dead
-  # Only a sheet's words: an ask that offers project, or offers no options, releases on an answer naming it.
-  printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
-  run "$AQ" gate --json ask/o2/project
+  # Only a sheet's word: an ask that offers line, or offers no options, releases on an answer naming it.
+  printf 'id: o2\nstatus: answered\nanswer: line\nanswered_by: human\noptions: Line: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/line
   assert_equal "$(jq -r .state <<<"$output")" clear
-  # Negative control: the other option it offers still reads dead for project.
-  printf 'id: o2\nstatus: answered\nanswer: skip\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
-  run "$AQ" gate --json ask/o2/project
+  # Negative control: the other option it offers still reads dead for line.
+  printf 'id: o2\nstatus: answered\nanswer: skip\nanswered_by: human\noptions: Line: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/line
   assert_equal "$(jq -r .state <<<"$output")" dead
   printf 'id: o3\nstatus: answered\nanswer: line 2 first\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/o3.md"
   run "$AQ" gate --json ask/o3/line
@@ -502,36 +518,44 @@ EOF
   assert_success
 }
 
-@test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {
-  run "$AQ" add --project game --slug bg-a --tags "at/2026-11-30/0900" "x"
-  assert_failure; assert_output --partial "use at:2026-11-30T09:00"
-  run "$AQ" add --project game --slug bg-b --tags "rbw/infra/key" "x"
-  assert_failure; assert_output --partial "use rbw:infra/key"
-  run "$AQ" add --project game --slug bg-e --tags "pr/o/r/7" "x"
-  assert_failure; assert_output --partial "use pr:o/r#7"
+@test "add and set tags= store a gate in the board spelling, refuse a row-only gate with the item tags to use, and read both spellings alike (ar-6837, ar-12176)" {
+  run "$AQ" add --project game --slug bg-a --tags "at/2099-11-30/0900,rbw/infra/key,pr/o/r/7,size/s" "x"
+  assert_success
+  run bash -c "'$AQ' show bg-a --json | jq -r .tags"
+  assert_output "at/2099-11-30/0900 rbw/infra/key pr/o/r/7 size/s"
+  # The colon spelling is still taken, and stored in the board one.
+  run "$AQ" add --project game --slug bg-b --tags "at:2099-11-30T09:00 pr:o/r#7 hold:gpu" "x"
+  assert_success
+  run bash -c "'$AQ' show bg-b --json | jq -r .tags"
+  assert_output "at/2099-11-30/0900 pr/o/r/7 hold/gpu"
   run "$AQ" add --project game --slug bg-f --tags "nightly/repo/2026-11-30" "x"
-  assert_failure; assert_output --partial "use at:2026-11-30T00:00,nightly:repo"
+  assert_failure; assert_output --partial "which an item carries as at/2026-11-30/0000,nightly/repo"
   run "$AQ" add --project game --slug bg-g --tags "ask/" "x"
   assert_failure; assert_output --partial "which an item does not read"
   run "$AQ" add --project game --slug bg-h --tags "after/some-row" "x"
   assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --slug bg-e --tags "at/2599" "x"
+  assert_failure; assert_output --partial "a time tag is at/HHMM"
   run "$AQ" add --project game --slug bg-c "x"
   assert_success
-  run "$AQ" set bg-c tags="at/0900"
-  assert_failure; assert_output --partial "use at:09:00"
-  run "$AQ" set bg-c tags="size/s"
+  run "$AQ" set bg-c tags="at:09:00 size/s"
   assert_success
-  # Negative control: an item filed before the refusal, past check_tags, is held and never starts.
-  legacy bg-d "tags: at/2026-11-30/0900" --project game "d"
+  run bash -c "'$AQ' show bg-c --json | jq -r .tags"
+  assert_output "at/0900 size/s"
+  # An item written before, in either spelling, holds on the same time.
+  legacy bg-d "tags: at:2099-11-30T09:00" --project game "d"
+  legacy bg-i "tags: at/2099-11-30/0900" --project game "i"
   run bash -c "'$AQ' show bg-d --json | jq -r .hold"
-  assert_output --partial "at/2026-11-30/0900 (not in the queue form"
+  assert_output "at:2099-11-30T09:00"
+  run bash -c "'$AQ' show bg-i --json | jq -r .hold"
+  assert_output "at/2099-11-30/0900"
 }
 
 @test "a hold: tag holds an item while agent-hold holds that resource, whoever asks (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   for t in "hold:" "hold:../x" "hold:a/b" "hold:.."; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
-    assert_failure; assert_output --partial "hold:<resource>"
+    assert_failure; assert_output --partial "hold/<resource>"
   done
   legacy forms "tags: hold:mac-desktop" --project game "fill the store forms"
   run "$AQ" next --json
@@ -540,7 +564,7 @@ EOF
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by unity-agent-6 "steam forms" >/dev/null
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (since"
   assert_output --partial "by unity-agent-6: steam forms)"
   run env TMUX=x "$AQ" next --json
@@ -552,7 +576,7 @@ EOF
   cd "$SANDBOX"
   # set tags= is checked like add.
   run "$AQ" set forms "tags=hold:a/b"
-  assert_failure; assert_output --partial "hold:<resource>"
+  assert_failure; assert_output --partial "hold/<resource>"
   "$REPO_ROOT/.local/bin/agent-hold" release mac-desktop --by unity-agent-6 >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
@@ -569,26 +593,26 @@ EOF
   printf 'trading\tkalshi-key\nother\tmanifold-key\n' > "$SANDBOX/rbw.list"
   for t in "rbw:" "rbw:trading" "rbw:trading/" "rbw:/"; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
-    assert_failure; assert_output --partial "rbw:<folder>/<name>"
+    assert_failure; assert_output --partial "rbw/<folder>/<name>"
   done
   legacy deploy-key "tags: rbw:trading/manifold-key" --project game "deploy the manifold key"
   # Same name in another folder, and a prefix of a listed name, do not release it.
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "rbw:trading/manifold-key (not in rbw yet)"
   printf 'trading\tmanifold-key-old\n' >> "$SANDBOX/rbw.list"
   run "$AQ" next --json
   assert_failure
   printf 'trading\tmanifold-key\n' >> "$SANDBOX/rbw.list"
   : > "$SANDBOX/rbw.locked"
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "rbw:trading/manifold-key (rbw locked or missing)"
   run env AGENT_QUEUE_RBW="$SANDBOX/no-such-rbw" "$AQ" next --json
   assert_failure
   rm "$SANDBOX/rbw.locked"
   mv "$SANDBOX/rbw.list" "$SANDBOX/rbw.list.ok"   # list fails while unlocked
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "rbw:trading/manifold-key (rbw list failed)"
   mv "$SANDBOX/rbw.list.ok" "$SANDBOX/rbw.list"
   run "$AQ" next --json
@@ -600,7 +624,7 @@ EOF
   "$AQ" add --project game --slug held --tags "rbw:trading/no-such-key" "held" >/dev/null
   "$AQ" add --project game --running --slug first --tags "rbw:trading/no-such-key" "first" >/dev/null
   "$AQ" move first queued >/dev/null
-  assert_equal "$("$AQ" list --state queued --json | jq -r 'select(.slug == "first") | .hold')" "rbw:trading/no-such-key (not in rbw yet)"
+  assert_equal "$("$AQ" list --state queued,held --json | jq -r 'select(.slug == "first") | .hold')" "rbw/trading/no-such-key (not in rbw yet)"
   [ -s "$SANDBOX/rbw.calls" ]
   [ ! -e "$SANDBOX/rbw.underlock" ]
   [ ! -e "$SANDBOX/rbw.lockfd" ]
@@ -671,7 +695,7 @@ EOF
   [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw:infra/y" ]
   [ "$(st at/1100)" = "clear||at:11:00" ]
   [ "$(st at/1300)" = "pending|at 13:00|at:13:00" ]
-  [[ "$(st at/2599)" == dead"|"*"a time tag is at:HH:MM"* ]]
+  [[ "$(st at/2599)" == dead"|"*"a time tag is at/HHMM"* ]]
   [ "$(st at/2026-01-02/0900)" = "clear||at:2026-01-02T09:00" ]
   [[ "$(st ask/a1/a)" == "pending|ask a1=a (pending)|ask:a1=a" ]]
   # A judge's answer releases the gate like the human's.
@@ -813,7 +837,7 @@ EOF
   "$REPO_ROOT/.local/bin/agent-hold" grant critical forms >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:critical (since"
 }
 
@@ -863,7 +887,7 @@ EOF
   gh_script 'exit 1'
   [ "$("$AQ" next --json | jq -r .slug)" = blocked ]
   run "$AQ" add --project game --tags "pr:1653" "x"
-  assert_failure; assert_output --partial "pr:<owner>/<repo>#<N>"
+  assert_failure; assert_output --partial "pr/<owner>/<repo>/<N>"
 }
 
 @test "a pr: tag holds while gh cannot read the PR" {
@@ -1067,7 +1091,7 @@ nrun() {
   AGENT_QUEUE_NOW=2026-11-06T06:50 run bash -c "'$AQ' stats --json | jq -c .sitting.held_by"
   assert_output '{"nightly":1}'
   run "$AQ" add --project game --tags "nightly:Org/game" "x"
-  assert_failure; assert_output --partial "nightly:<repo>"
+  assert_failure; assert_output --partial "nightly/<repo>"
 }
 
 # ar-1585: a nightly:unity-core-playground hold printed "drop-closed-gates.yml due HH:MM" all day.
@@ -1135,7 +1159,7 @@ nrun() {
   # Dispatch's add on the same missing item queues it held, its story row ungated and naming it.
   run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
   assert_success
-  assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw/infra/missing (not in rbw yet)"
   assert_called '--detail=item: key'
   "$AQ" add --project level --slug base "feat(menu): base" >/dev/null
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
@@ -1146,7 +1170,7 @@ nrun() {
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n- [ ] three (after 2; needs two)\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
   assert_line --regexp '^held inv-p2 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   assert_line --regexp '^held inv-p3 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   # A set that gives a queued item a hold leaves it queued, held; with a row or without one.
@@ -1159,14 +1183,14 @@ nrun() {
   assert_success
   run "$AQ" set base after=key
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw:infra/missing (not in rbw yet) base=after key other=rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw/infra/missing (not in rbw yet) base=after key other=rbw/infra/missing (not in rbw yet)"
   # A move back to queued (reap's requeue of a gone session) of an item that now waits keeps it queued, held.
   "$AQ" add --project level --slug mv "feat(menu): moved" >/dev/null
   "$AQ" move mv running >/dev/null
   "$AQ" set mv "tags=rbw:infra/missing" >/dev/null
   run "$AQ" move mv queued --if running
   assert_success
-  assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw/infra/missing (not in rbw yet)"
   # No writer but the session's add and --plan put a gate on a board row.
   assert_not_called '--add rbw/'
   assert_not_called '#rbw/'

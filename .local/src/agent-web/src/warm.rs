@@ -137,6 +137,8 @@ pub(crate) async fn rest(s: Shared) {
     });
     step!(s, "providers", infra::providers());
     step!(s, "lanes", agent_lanes::current());
+    // After the lanes, which it reads: two fleet-bench reads, about 1 s cold (2026-12-30).
+    step!(s, "scorecard", scorecard::current());
     step!(s, "board", board::joined(s.queue.reads().await));
     // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
     step!(s, "departments", departments::current());

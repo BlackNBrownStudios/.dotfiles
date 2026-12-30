@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 228 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one, 15 for the three ar-10186 ones and 25 for the five ar-11170 ones; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -222,7 +221,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 
 
 # A headless gateway run's pane opens its transcript after its tail (gateway.rs); reap closes it
-# by the record cmd_start left in $DIR/replay, since a move to queued drops the item's session.
+# by the record start_session left in $DIR/replay, since a move to queued drops the item's session.
 @test "reap closes a headless run's replay once its item leaves review, keeps it in review on its session, and settles a running item whose replay opened" {
   project game beta "$SANDBOX/repos/game"
   printf '%s\n' '{"harnesses": {"paid": {"launcher": "opencode", "sandbox": "pub"}}}' > "$SANDBOX/harnesses.json"

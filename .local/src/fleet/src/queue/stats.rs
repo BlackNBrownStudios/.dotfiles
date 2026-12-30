@@ -33,8 +33,15 @@ use agent_core::priority;
 use std::fs;
 use std::process::{Command, Stdio};
 
-/// The tags whose gate is an event, not a predecessor: such an item's ready time is not its handoff.
-const EVENT_GATES: [&str; 5] = ["ask:", "pr:", "nightly:", "rbw:", "hold:"];
+/// Whether `tag` is a gate on an event, not a predecessor (an ask, PR, nightly, rbw or hold gate in
+/// either spelling): such an item's ready time is not its handoff.
+fn event_gate(tag: &str) -> bool {
+    use crate::queue::gatetag::Gate;
+    matches!(
+        Gate::parse(tag),
+        Some(Gate::Ask(_) | Gate::Pr(_) | Gate::Nightly(_) | Gate::Rbw(_) | Gate::Hold(_))
+    )
+}
 
 /// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
 /// (fleet-dispatch lib/pass.sh) to its first clause.
@@ -171,21 +178,14 @@ fn minutes_between(a: &Value, b: &Value) -> Result<Option<i64>, String> {
     Ok(Some((ep(b)? - ep(a)?).div_euclid(60)))
 }
 
-/// `median`: the middle of the sorted list (its upper middle), null for none.
-fn median(mut v: Vec<i64>) -> Value {
-    v.sort_unstable();
-    v.get(v.len() / 2)
-        .map_or(Value::Null, |m| Value::Num(*m as f64))
+/// `agent_core::median` rounded to a whole minute, which the hub reads (`QueueStats`), null for none.
+fn median(m: &[i64]) -> Value {
+    let m: Vec<f64> = m.iter().map(|m| *m as f64).collect();
+    agent_core::median(&m).map_or(Value::Null, |x| Value::Num(x.round()))
 }
 
-/// `p90`: the sorted list's item at ceil(n * 0.9) - 1, null for none.
-fn p90(mut v: Vec<i64>) -> Value {
-    if v.is_empty() {
-        return Value::Null;
-    }
-    v.sort_unstable();
-    let at = (v.len() as f64 * 0.9).ceil() as usize - 1;
-    Value::Num(v[at] as f64)
+fn p90(m: Vec<i64>) -> Value {
+    json::pct_of(m.into_iter().map(|m| m as f64).collect(), 90)
 }
 
 /// `(.k // "")`: the value unless null or false, else "".
@@ -209,18 +209,7 @@ fn day10(v: &Value) -> Result<Value, String> {
     match v {
         Value::Null => Ok(Value::Null),
         Value::Str(s) => Ok(Value::Str(json::head(s, 10).to_string())),
-        v => Err(format!("Cannot index {} with object", kind(v))),
-    }
-}
-
-fn kind(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Num(_) | Value::Lit(..) => "number",
-        Value::Str(_) => "string",
-        Value::Arr(_) => "array",
-        Value::Obj(_) => "object",
+        v => Err(format!("Cannot index {} with object", v.kind())),
     }
 }
 
@@ -284,7 +273,7 @@ fn to_pr(items: &[&Value]) -> Result<Value, String> {
     for it in items.iter().filter(|it| has_pr(it)) {
         m.extend(minutes_between(it.at("queued"), it.at("finished"))?);
     }
-    Ok(median(m))
+    Ok(median(&m))
 }
 
 fn status_is(it: &Value, s: &str) -> bool {
@@ -300,7 +289,7 @@ fn outcomes(g: &[&Value]) -> Result<Value, String> {
         ("failed", n("failed")),
         ("cancelled", n("cancelled")),
         ("prs", json::count(g.iter().filter(|it| has_pr(it)).count())),
-        ("wait_minutes_median", median(waited(g)?)),
+        ("wait_minutes_median", median(&waited(g)?)),
         ("to_pr_minutes_median", to_pr(g)?),
     ]))
 }
@@ -486,11 +475,7 @@ fn handoffs(items: &[&Value], off: &Off) -> Result<Vec<Handoff>, String> {
             continue;
         }
         let tags = tags_of(it)?;
-        let gated = EVENT_GATES.iter().any(|g| {
-            tags.match_indices(g)
-                .any(|(i, _)| i == 0 || tags.as_bytes()[i - 1] == b' ')
-        });
-        if gated {
+        if tags.split_whitespace().any(event_gate) {
             continue;
         }
         let (ready, start) = if !set(it, "requeued") {
@@ -526,7 +511,7 @@ fn by_priority(h: &[&Handoff]) -> Value {
         let held: i64 = grp.iter().map(|x| x.held).sum();
         let mut kv = vec![
             ("n", json::count(m.len())),
-            ("p50", median(m.clone())),
+            ("p50", median(&m)),
             ("p90", p90(m)),
         ];
         if paced > 0 {
@@ -540,14 +525,15 @@ fn by_priority(h: &[&Handoff]) -> Value {
     out
 }
 
-/// `hold_kind` of a hold line: its first word before any `:`.
+/// `hold_kind` of a hold line: its first word before any `:` or `/` (a gate quoted in either spelling).
 fn hold_kind(v: &Value) -> Result<Value, String> {
     let s = match v {
         Value::Str(s) => s,
         v => return Err(format!("{} cannot be split", v.to_json())),
     };
     let w = first_part(s, ' ').ok_or("null (null) cannot be split")?;
-    Ok(first_part(w, ':').map_or(Value::Null, |k| Value::Str(k.to_string())))
+    let kind = first_part(w, ':').map(|k| k.split('/').next().unwrap_or(k));
+    Ok(kind.map_or(Value::Null, |k| Value::Str(k.to_string())))
 }
 
 /// `source`: the first part of from (human when unset).
@@ -615,11 +601,17 @@ fn recent(all: &[&Value], done: &[&Value], now: f64) -> Result<Value, String> {
     Ok(out)
 }
 
+/// Whether a queued item can start as soon as there is room: nothing of its own or of another item's holds
+/// it. The one rule `list --state queued` and the stats' runnable count both read.
+pub(super) fn starts(it: &Value) -> bool {
+    matches!(it.at("hold"), Value::Null) && !set(it, "outside_hold")
+}
+
 /// One runnable queued item: its slug, project and minutes since queued.
 fn runnable(queued: &[&Value], now: f64) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     for it in queued {
-        if !matches!(it.at("hold"), Value::Null) || set(it, "outside_hold") {
+        if !starts(it) {
             continue;
         }
         let minutes = match it.at("queued") {
@@ -680,7 +672,11 @@ fn sitting(queued: &[&Value], run: &[Value]) -> Result<Value, String> {
         ("held_by", count_by(&held, kind)?),
         (
             "runnable_age_minutes_median",
-            median(run.iter().map(|r| r.at("minutes").f() as i64).collect()),
+            median(
+                &run.iter()
+                    .map(|r| r.at("minutes").f() as i64)
+                    .collect::<Vec<_>>(),
+            ),
         ),
         (
             "oldest_runnable",
@@ -722,7 +718,7 @@ fn run_minutes(done: &[&Value]) -> Result<Value, String> {
     for it in done {
         run_m.extend(minutes_between(it.at("started"), it.at("finished"))?);
     }
-    Ok(median(run_m))
+    Ok(median(&run_m))
 }
 
 /// `by_end`: the done items with an end reason, counted by it.
@@ -769,7 +765,7 @@ fn tally(
             "done",
             count_by(&done, |it| Ok(it.or("status", &unknown).clone()))?,
         ),
-        ("wait_minutes_median", median(waited(&all)?)),
+        ("wait_minutes_median", median(&waited(&all)?)),
         ("wait_minutes_p90", p90(waited(&all)?)),
         (
             "started_at_once",
@@ -1024,17 +1020,30 @@ mod tests {
 
     const NOW: f64 = 1_793_000_000.0; // 2026-10-26T07:33:20Z
 
+    #[test]
+    fn a_hold_kind_is_the_gate_kind_in_either_spelling() {
+        let kind = |s: &str| hold_kind(&Value::Str(s.into())).unwrap();
+        for (line, k) in [
+            ("ask:A1=go (pending)", "ask"),
+            ("ask/A1/go (pending)", "ask"),
+            ("nightly/game (night set running)", "nightly"),
+            ("at/0930", "at"),
+            ("after ar-1 (open)", "after"),
+        ] {
+            assert_eq!(kind(line).as_str(), Some(k), "{line}");
+        }
+    }
+
     fn at(mins_ago: i64) -> String {
         clock::utc_z(NOW as i64 - mins_ago * 60)
     }
 
     #[test]
-    fn median_takes_the_upper_middle_and_p90_the_ceil_rank() {
-        assert_eq!(median(vec![]), Value::Null);
-        assert_eq!(median(vec![5, 1, 3, 2]), Value::Num(3.0));
-        assert_eq!(p90(vec![]), Value::Null);
-        assert_eq!(p90((1..=10).collect()), Value::Num(9.0));
-        assert_eq!(p90(vec![7]), Value::Num(7.0));
+    fn a_median_is_whole_minutes_for_the_hub() {
+        assert_eq!(median(&[]), Value::Null);
+        assert_eq!(median(&[3, 1, 2]).to_json(), "2");
+        assert_eq!(median(&[10, 20]).to_json(), "15");
+        assert_eq!(median(&[10, 15]).to_json(), "13");
     }
 
     #[test]

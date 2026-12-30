@@ -2,8 +2,8 @@
 # Sourced, never executed (SC2148).
 #
 # pr-ci.sh - the bash side of the one reading of a PR's statusCheckRollup, for every script that asks gh
-# whether a PR is red: fleet-dispatch (a parked review item's PR, own_parked_pr) and the PR board
-# (pr-viewer.sh). The rule is Rust, fleet's src/pr_ci.rs, which says what ci, red and infra mean; pr_ci
+# whether a PR is red: fleet-dispatch (a parked review item's PR, own-parked-pr through forge-pr ci-steps and ci-regate); the PR board
+# (pr-viewer) calls the Rust directly. The rule is Rust, fleet's src/pr_ci.rs, which says what ci, red and infra mean; pr_ci
 # calls it. Here are its settings, exported because it reads them from the environment (the fleet crate embeds the three
 # it reads, build.rs PR_CI, for fleet-sessions and agent-land, which run no bash), and the gh reads it needs beside the rollup.
 #
@@ -72,7 +72,7 @@ pr_ci_regate() {
 }
 # pr_ci_failures <owner/repo> <job id> -> the job's failure annotations as one JSON array of messages, less
 # the runner's own "Process completed with exit code" line; rc 1 when gh cannot read them. Every page, read
-# as one list: a job's notices can push its failures past the first page. pr_ci_regate and ci-lost-runner read it.
+# as one list: a job's notices can push its failures past the first page. pr_ci_regate reads it; ci-lost-runner (Rust) reads the same list in lost_runner.rs.
 pr_ci_failures() {
   (set -o pipefail; gh api "repos/$1/check-runs/$2/annotations?per_page=100" --paginate 2>/dev/null | jq -cs '
     [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]')

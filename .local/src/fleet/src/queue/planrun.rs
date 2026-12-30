@@ -274,7 +274,6 @@ impl<'a> Run<'a> {
             },
             &planf,
         )?;
-        Self::say_subphases(&list, &planf);
         if gs.is_empty() {
             return Err(Self::no_phases(&list, &planf));
         }
@@ -403,21 +402,6 @@ impl<'a> Run<'a> {
         match plan::at_row(&self.list, id).filter(|_| !id.is_empty()) {
             Some(now) => now.split_whitespace().all(|n| !word_in(phases, n)),
             None => false,
-        }
-    }
-
-    /// Open sub-phases are never queued by the plan add: say so.
-    fn say_subphases(list: &[plan::Phase], planf: &str) {
-        let subs: Vec<String> = list
-            .iter()
-            .filter(|p| p.state == "open" && matches!(p.n, Value::Str(_)))
-            .map(|p| plan::n_text(&p.n))
-            .collect();
-        if !subs.is_empty() {
-            eprintln!(
-                "agent-queue: skipped open sub-phase(s) {} of {planf}: queue each as an item of its own",
-                subs.join(" ")
-            );
         }
     }
 
@@ -557,7 +541,7 @@ impl<'a> Run<'a> {
     /// plan_kept_holder: say which item keeps a phase, and that it is no row to gate later ones on.
     fn kept_holder(&mut self, s: &str, by: &str, ph: &str) {
         self.row_key(s, by);
-        let me = add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        let me = crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
         if by == me {
             eprintln!("agent-queue: kept {by}, this session's own item");
         } else if by == s {
@@ -953,7 +937,7 @@ impl<'a> Run<'a> {
         if self.a.dry {
             return Ok(());
         }
-        let on = add::env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1";
+        let on = crate::env_set("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1";
         if !on || self.added.is_empty() || !self.caller.at_hand(&self.from) {
             return Ok(());
         }
@@ -1076,6 +1060,23 @@ mod tests {
             "{calls:?}"
         );
         assert!(!calls.iter().any(|c| c.contains("#size/")), "{calls:?}");
+    }
+
+    #[test]
+    fn a_prose_wait_reaches_the_filed_rows_header() {
+        let r = first_row(&[(
+            "open",
+            "P7c judge the snapshots: waits on 2027-01-06 09:00",
+            7.0,
+        )]);
+        assert_eq!(r.at, "at:2027-01-06T09:00");
+        let calls = filed_calls(&r, "judge the snapshots (P7c)");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains("-- judge the snapshots (P7c) #normal #at/2027-01-06/0900")),
+            "{calls:?}"
+        );
     }
 
     #[test]

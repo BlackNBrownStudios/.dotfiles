@@ -103,7 +103,7 @@ The founding incident: writing the tmux UI tests destroyed every live tmux sessi
                    container-only?                   (not optional)
 ```
 
-**CI is the gate, and the only place an agent session runs a suite.** The PR's CI run is the test run, and the merge queue runs every file before the merge. To iterate, a session may run one named test file here (`tests/run-bats.sh tests/unit/x.bats`, or `make -C tests test-files FILES=unit/x.bats`, unquoted) and the lint of what the branch changes (`tests/lint.sh --changed`, or `--only <file>...`); every suite-level form (`make -C tests test-pr`, `test-fast`, `test-unit`, `test-integ`, `test-rust`, `test-ui`, a bats run over a directory or a glob, `tests/docker.sh`, `tests/rust.sh`, in a dotfiles checkout a whole-tree lint (`make -C tests lint`, a bare `tests/lint.sh`, `tests/docker.sh lint`), `cargo test` with no filter, a whole `vitest`, `jest` or `pytest` run) is one of this skill's `metadata.replaces` rows, which `hand_methods.py` denies in an agent session in any repo but those with no pre-merge CI; a human's own terminal never reaches the hook. Why: on 2026-11-23 agent test runs held the workstation at load 40 on 28 cores (about 500% CPU of bats), which held dispatch, while CI already ran the same files (epic ar-4846); one file takes seconds of one core. A change that can break files it does not edit: `gh workflow run tests.yml --ref <branch>` runs them all in CI before the queue does.
+**CI is the gate, and the only place an agent session runs a suite.** The PR's CI run is the test run, and the merge queue runs every file before the merge. To iterate, a session may run one named test file here (`tests/run-bats.sh tests/unit/x.bats`, or `make -C tests test-files FILES=unit/x.bats`, unquoted) and the lint of what the branch changes (`tests/lint.sh --changed`, or `--only <file>...`); every suite-level form (`make -C tests test-fast`, `test-unit`, `test-integ`, `test-rust`, `test-ui`, a bats run over a directory or a glob, `tests/docker.sh`, `tests/rust.sh`, in a dotfiles checkout a whole-tree lint (`make -C tests lint`, a bare `tests/lint.sh`, `tests/docker.sh lint`), `cargo test` with no filter, a whole `vitest`, `jest` or `pytest` run) is one of this skill's `metadata.replaces` rows, which `hand_methods.py` denies in an agent session in any repo but those with no pre-merge CI; a human's own terminal never reaches the hook. Why: on 2026-11-23 agent test runs held the workstation at load 40 on 28 cores (about 500% CPU of bats), which held dispatch, while CI already ran the same files (epic ar-4846); one file takes seconds of one core. A change that can break files it does not edit: `gh workflow run tests.yml --ref <branch>` runs them all in CI before the queue does.
 
 ## Scope and triggers
 
@@ -163,7 +163,7 @@ Prefer the cheapest tier that can actually fail. The suite caught a real routing
 The suite's entry points, which CI calls and a human may run in their own terminal (an agent session pushes instead):
 
 ```bash
-make -C tests test-pr       # the files tests/pick.sh picks for this change
+make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main | xargs)"   # the unit files the PR CI runs for this change
 make -C tests test-fast     # unit + integ, every file: the three-hourly schedule and a manual run run it
 make -C tests test-ui       # delegates to docker.sh; never invokes tmux on the host
 tests/docker.sh test-container   # everything, in the container
@@ -177,7 +177,7 @@ Two "isolation" mechanisms that **do not work** - verified on tmux 3.7b, do not 
 
 Only an explicit `-S <path>` / `-L <name>` **flag** isolates a tmux server. That is why the harness installs a PATH shim pinning `-S` (`tmux_shim`) - it covers the *subject's* bare `tmux` calls too, which is the only way to test a script that must keep calling `tmux` plainly.
 
-Exception, and the only one: a subject whose whole job is managing several servers (`servers.sh`) must keep calling `tmux -L` itself. Use `tmux_passthrough_shim`; isolation is then `TMUX_TMPDIR` **plus** the container, which is sound there because the container has no `$TMUX` and nothing to lose. Never on a real machine.
+Exception, and the only one: a subject whose whole job is managing several servers (`tmx`, the Rust front) must keep calling `tmux -L` itself. Use `tmux_passthrough_shim`; isolation is then `TMUX_TMPDIR` **plus** the container, which is sound there because the container has no `$TMUX` and nothing to lose. Never on a real machine.
 
 **Never execute a destructive command to verify the guard that prevents it.** Assert on the guard's *decision* (make it print what it would do), not the outcome of doing it. Running `tmux kill-server` to check whether it was safe to run `tmux kill-server` is what caused the second outage.
 
@@ -232,6 +232,8 @@ The `rust` job runs `make test-rust` on every crate, on a pull request, in the m
 
 The `notes` job (the bats cases that need a real notes binary) runs every step on every run. The built binary has its own cache, keyed on notes-cli, its path dependencies, `tests/rust-toolchain` and `tests/Dockerfile`, so a run whose sources match main's skips the shared cargo restore and the build. The time budget is in the comment above `notes:` in tests.yml, and `unit/ci_gate.bats` checks the gating and the key (ar-5836).
 
+The break-the-code check, `.github/workflows/mutants.yml` running `tests/mutants.sh` (cargo-mutants, in the image's `rust` stage), is not a gate: nightly it breaks each Rust function merged to main that day, one change at a time, and the run summary lists every break no test noticed; it goes red only when a function had every break missed. By hand on a branch: `gh workflow run mutants.yml --ref <branch>` (its diff against main), `-f file='fleet/src/dispatch/**'` for a whole glob, `-f sample=100` for 1/100 of it. A port PR fixes or explains each miss on its diff; a break no test could see is named in `.local/src/.cargo/mutants.toml` (`exclude_re`) with its reason.
+
 ### Troubleshooting
 
 | Symptom | Cause and fix |
@@ -254,8 +256,8 @@ Then update the durable layer, which is not optional either: a lesson in `~/.age
 
 Coverage that ignores blast radius is theatre. Rank by what a bug *does*:
 
-1. Scripts that **delete** things (`wind-down.sh`, and any future reaper) and whatever they consult to decide what to spare. A detector that finds dead windows should only REPORT, printing the `kill-window` command instead of running it, because a false positive there costs a scrollback nobody can recover.
-2. Scripts whose purpose **is** a safety property (`servers.sh` - the socket split bounds a kill's blast radius; assert it, do not leave it as a comment).
+1. Scripts that **delete** things (`wind-down`, and any future reaper) and whatever they consult to decide what to spare. A detector that finds dead windows should only REPORT, printing the `kill-window` command instead of running it, because a false positive there costs a scrollback nobody can recover.
+2. Scripts whose purpose **is** a safety property (`tmx` - the socket split bounds a kill's blast radius; assert it, do not leave it as a comment).
 3. Everything the user touches daily.
 4. The rest.
 

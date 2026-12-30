@@ -1,11 +1,11 @@
-//! The Flow tab: agent-queue's items as one table on the shared data-table component, the
-//! Infra Jobs style, read through `hub_core::queue`, the same reader and the same `QueueRow` as
+//! The Flow tab: agent-queue's items as one table (`hub_core::flow::items`, as agent-web draws it)
+//! on the shared data-table component, the Infra Jobs style, read through `hub_core::queue`, the same reader and the same `QueueRow` as
 //! agent-web's Flow tab. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
 //! `/ f s S x` are the shared table's keys; j/k pick a row (a done one too), Enter opens its
 //! detail, where `l` marks each record it names in turn (`Item::links`: session, project, row,
 //! each PR and its CI runs) and Enter on a marked one opens it; `+`/`-` move an active item's
-//! priority one step. Below the table the Candidates fold (`hub_core::queue::candidates`, the
-//! snapshot each `fleet-dispatch run` writes, `as of` its time): `C` opens it, j/k carry on into
+//! priority one step. Below the table the Candidates fold (`hub_core::flow::backlog`, drawn by
+//! `pagedraw` over the snapshot each `fleet-dispatch run` writes, `as of` its time): `C` opens it, j/k carry on into
 //! its rows, and `p` starts the selected one through the Projects tab's Start (`fleet-dispatch
 //! promote`). Under it the Inbox fold (`hub_core::intake_review`, agent-web's `#flow/inbox`): `I`
 //! opens it, as picking the rail's inbox does, j/k carry on into its lines and `m` marks a kept
@@ -17,25 +17,25 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use hub_core::flow::Rail;
+use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{self, Review};
 use hub_core::item_history::History;
 use hub_core::links::Link;
 use hub_core::queue::{Candidate, Candidates, Item, Queue, QueueRow, State};
-use hub_core::tasks::Write;
+use hub_core::tasks::{self, given, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
 
 use crate::actmenu::{self, Menu};
 use crate::datatable::{DataTable, Took};
-use crate::fit::{cell, clip_line, Table};
+use crate::fit::clip_line;
 use crate::flowline::{self, LineView};
 use crate::fmt::{clock, heading, run_said, Palette};
+use crate::pagedraw::Draw;
 use agent_core::fmt::{counted, dur_min, usd};
 
 pub mod acts;
-mod cells;
 mod inbox;
-use cells::{row, HEADER};
 
 /// What a key on the Flow tab asks the app to do.
 #[derive(Debug, PartialEq)]
@@ -445,16 +445,16 @@ impl QueueView {
     /// `m`: tick the selected inbox line for Apply, or untick it; a line with no kept answer, or
     /// one no sweep reads, says why it cannot be.
     fn approve(&mut self, q: &Queue, c: &[Candidate], now: i64) {
-        match self.selected_line(q, c, now) {
-            Some(l) if l.off || l.hash.is_none() => {
-                self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
-            }
-            Some(l) => {
-                let h = l.hash.clone().unwrap_or_default();
+        let picked = self
+            .selected_line(q, c, now)
+            .map(|l| (acts::unkept(l), l.hash.clone()));
+        match picked {
+            Some((None, Some(h))) => {
                 if !self.approved.remove(&h) {
                     self.approved.insert(h);
                 }
             }
+            Some((why, _)) => self.said = why.map(|w| Err(w.full().to_string())),
             None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
         }
     }
@@ -521,11 +521,6 @@ fn history(
     out
 }
 
-/// A header's text, or None when it is blank.
-fn some(v: &Option<String>) -> Option<&str> {
-    v.as_deref().map(str::trim).filter(|s| !s.is_empty())
-}
-
 /// The selected row in full: every header, then the timeline queued -> ready -> started ->
 /// waiting -> finished -> merged with the minutes from the step before, then its history once
 /// read (`hist`: None not asked, Some(None) reading).
@@ -546,10 +541,10 @@ fn detail(
         w,
     )];
     let mut state_words = format!("{:?}", i.state).to_lowercase();
-    if let Some(s) = some(&i.status) {
+    if let Some(s) = given(&i.status) {
         state_words += &format!(" ({s})");
     }
-    let mode = match some(&i.weight) {
+    let mode = match given(&i.weight) {
         Some(wt) => format!("{} {wt}", i.mode),
         None => i.mode.clone(),
     };
@@ -558,18 +553,17 @@ fn detail(
         ("priority", i.priority.clone()),
         ("project", i.project.clone()),
         ("mode", mode),
-        ("kind", some(&i.kind).unwrap_or("").to_string()),
-        ("size", some(&i.size).unwrap_or("").to_string()),
-        ("points", i.points.map_or(String::new(), |n| n.to_string())),
-        ("acct", some(&i.account).unwrap_or("").to_string()),
+        ("kind", given(&i.kind).unwrap_or("").to_string()),
+        ("size", given(&i.size).unwrap_or("").to_string()),
+        ("acct", given(&i.account).unwrap_or("").to_string()),
         ("harness", i.harness_label()),
-        ("session", some(&i.session).unwrap_or("").to_string()),
+        ("session", given(&i.session).unwrap_or("").to_string()),
         ("health", r.state_why().unwrap_or_default()),
         ("tags", i.tags.clone()),
-        ("area", some(&i.area).unwrap_or("").to_string()),
-        ("from", some(&i.from).unwrap_or("").to_string()),
-        ("row", some(&i.row_id).unwrap_or("").to_string()),
-        ("after", some(&i.deps).unwrap_or("").to_string()),
+        ("area", given(&i.area).unwrap_or("").to_string()),
+        ("from", given(&i.from).unwrap_or("").to_string()),
+        ("row", given(&i.row_id).unwrap_or("").to_string()),
+        ("after", given(&i.deps).unwrap_or("").to_string()),
         ("pr", i.pr_words().unwrap_or_default()),
         ("cost", i.cost().map(usd).unwrap_or_default()),
         (
@@ -640,46 +634,39 @@ fn detail(
     out
 }
 
-/// The table's lines (header first), one per drawn row, columns dropped by priority to fit `w`:
-/// PLAN, MODE, ACCT, PTS, SIZE, KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, PR, IN; STATE, TITLE,
-/// `#`, PROJECT, PRIORITY and HOLD stay longest.
+/// The table's lines (header first), one per drawn row: `flow::items`' description of the picked
+/// chip's columns over the rows as task rows, fitted by the page drawer.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
-    Table {
-        header: HEADER.to_vec(),
-        rows: rows.iter().map(|r| row(r, p)).collect(),
-        keep: vec![
-            4, 0, 2, 3, 5, 7, 10, 19, 18, 9, 6, 11, 8, 12, 13, 14, 15, 16, 17,
-        ],
-        flex: Some(1),
-        flexmin: 20,
-        flexkeep: true,
-        right: vec![0, 7, 8, 9, 14],
-        cap: vec![
-            (2, 18),
-            (5, 18),
-            (6, 8),
-            // PR: room for `home-config#875 +2`, an item landed in several repos.
-            (10, 20),
-            (11, 10),
-            (12, 8),
-            (15, 10),
-            (17, 20),
-        ],
-        mark: v.table.mark::<QueueRow>(),
-    }
-    .fit(w, p.head())
+    let rows: Vec<tasks::Row> = rows.iter().map(tasks::queue_row).collect();
+    let rows: Vec<&tasks::Row> = rows.iter().collect();
+    let t = items::table(&rows, &v.table.view.state, None, "");
+    Draw::plain(p, w).own_grid(&t)
 }
 
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
 /// merges by hour for done's detail (None when the kept day record is not today's).
 pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
 
-/// The rail, and under it the picked link's panel (intake or dispatch).
-fn rail(flow: Flow, v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The rail, and under it the picked link's panel (intake or dispatch); `q` gives Dispatch now its counts.
+fn rail(
+    flow: Flow,
+    q: &Queue,
+    v: &QueueView,
+    p: Palette,
+    now: i64,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out = flowline::lines(flow.0, &v.line, flow.1, flow.2, p, w);
     if let Some(link) = v.gates_open {
         out.push(Line::raw(""));
-        out.extend(crate::flowgates::lines(link, v.gates.as_ref(), p, w));
+        out.extend(crate::flowgates::lines(
+            link,
+            v.gates.as_ref(),
+            Some(q),
+            now,
+            p,
+            w,
+        ));
     }
     out
 }
@@ -700,7 +687,7 @@ pub fn page(
     w: usize,
     win: Option<(usize, usize)>,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut out = rail(flow, v, p, w);
+    let mut out = rail(flow, q, v, p, now, w);
     for e in &q.errors {
         out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }
@@ -772,6 +759,23 @@ pub fn page(
     (out, menu_at.or(sel_at))
 }
 
+/// Stats' tables, drawn under the page's folds (`App::flow_stats`): the stages, then the lanes in
+/// their fold (open here, since it has no key), as hub-core describes them; nothing until the
+/// snapshot answers.
+pub fn stats(sections: &[hub_core::view::Section], p: Palette, w: usize) -> Vec<Line<'static>> {
+    if sections.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        Line::raw(""),
+        clip_line(heading("STATS", String::new(), p), w),
+    ];
+    for s in sections {
+        out.extend(Draw::plain(p, w).parts_lines(&s.parts));
+    }
+    out
+}
+
 /// An open menu stands where the status line does; its first line's index, which the page keeps
 /// in view.
 fn menu_or_status(
@@ -807,16 +811,17 @@ fn folds(
         + cands
             .and_then(|c| c.as_ref().ok())
             .map_or(0, |c| v.shown_cands(c.shown()).len());
-    out.push(Line::raw(""));
+    if !v.cands_open {
+        out.push(Line::raw(""));
+    }
     let top = out.len();
     let (lines, inbox_at) = inbox::fold(above, v, p, w);
     out.extend(lines);
     cand_at.or(inbox_at.map(|a| a + top))
 }
 
-/// The Candidates fold: its heading counts the agent backlog (`Candidates::backlog`, the Flow
-/// rail's count too) and how many a worker takes; open,
-/// it lists the first `CANDIDATES_SHOWN` in rank order and says how many more there are.
+/// The Candidates fold, `flow::backlog`'s description over the snapshot's first rows, and the
+/// selected line's index in it when the cursor is on one of them.
 fn candidates(
     above: usize,
     v: &QueueView,
@@ -824,108 +829,28 @@ fn candidates(
     p: Palette,
     w: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mark = if v.cands_open { "-" } else { "+" };
-    let hint = if v.cands_open {
-        "C folds, p promotes"
-    } else {
-        "C opens"
-    };
-    let (count, hint) = match cands {
-        None => (String::new(), "reading".to_string()),
-        Some(Err(_)) => (String::new(), String::new()),
-        Some(Ok(c)) => (
-            format!(" ({}, {} auto)", c.backlog(), c.auto),
-            match c.as_of(chrono::Local::now()).as_str() {
-                "" => hint.into(),
-                t => format!("as of {t}  {hint}"),
-            },
-        ),
-    };
-    let mut out = vec![clip_line(
-        heading(
-            &format!("{mark} CANDIDATES{count}"),
-            format!("  {hint}").trim_end(),
-            p,
-        ),
+    let cands = cands.map_or(Err(hub_core::reading::NOT_READ), |c| {
+        c.as_ref().map_err(String::as_str)
+    });
+    let rows: Vec<tasks::Row> = cands.map_or(vec![], |c| {
+        c.shown().iter().map(tasks::candidate_row).collect()
+    });
+    let shown: Vec<&tasks::Row> = rows.iter().collect();
+    let sec = backlog::section(&shown, None, cands, chrono::Local::now());
+    let cursor = v.table.sel.checked_sub(above).filter(|i| *i < rows.len());
+    let d = Draw {
+        p,
         w,
-    )];
-    let c = match cands {
-        Some(Err(e)) => {
-            out.push(clip_line(
-                Line::styled(format!("No candidates: {e}"), p.warn()),
-                w,
-            ));
-            return (out, None);
-        }
-        Some(Ok(c)) if v.cands_open => c,
-        _ => return (out, None),
+        open: &|_| v.cands_open,
+        typing: None,
+        fold: usize::MAX,
+        cursor: cursor.map(|i| (backlog::ID, i)),
+        keyed: None,
+        at: Default::default(),
     };
-    let shown = v.shown_cands(c.shown());
-    if shown.is_empty() {
-        out.push(Line::styled("No open board row to start.", p.dim()));
-        return (out, None);
-    }
-    let rows = shown
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let style = if c.held {
-                p.warn()
-            } else if c.auto {
-                p.good()
-            } else {
-                Default::default()
-            };
-            vec![
-                cell(format!("{}", i + 1), Default::default()),
-                c.project.clone().into(),
-                c.key.clone().into(),
-                c.title().into(),
-                cell(c.start_label(), style),
-                c.why_line().into(),
-            ]
-        })
-        .collect();
-    let mut t = Table {
-        mark: None,
-        header: vec!["#", "PROJECT", "KEY", "TASK", "START", "WHY"],
-        rows,
-        // The why never hides: project, then key, give way first.
-        keep: vec![0, 4, 3, 2, 1],
-        flex: Some(5),
-        flexmin: 24,
-        flexkeep: true,
-        right: vec![0],
-        cap: vec![(1, 22), (2, 16), (3, 40)],
-    }
-    .fit(w, p.head());
-    let mut sel_at = None;
-    if let Some(at) = v.table.sel.checked_sub(above).filter(|i| *i < shown.len()) {
-        t[at + 1].style = p.sel();
-        sel_at = Some(out.len() + at + 1);
-    }
-    out.append(&mut t);
-    if c.more() > 0 {
-        out.push(Line::styled(format!("+{} more", c.more()), p.dim()));
-    }
-    let reasons = c.reasons();
-    if !reasons.is_empty() {
-        let by: Vec<String> = reasons.iter().map(|(r, n)| format!("{r} {n}")).collect();
-        out.push(clip_line(
-            Line::styled(format!("blocked: {}", by.join(", ")), p.dim()),
-            w,
-        ));
-    }
-    if !c.uncovered.is_empty() {
-        out.push(clip_line(
-            Line::styled(
-                format!("worked on today, no worker: {}", c.uncovered.join(", ")),
-                p.warn(),
-            ),
-            w,
-        ));
-    }
-    (out, sel_at)
+    let mut out = vec![];
+    d.section(&sec, &mut out);
+    (out, d.at.get())
 }
 
 fn status_line(v: &QueueView, p: Palette, w: usize) -> Line<'static> {

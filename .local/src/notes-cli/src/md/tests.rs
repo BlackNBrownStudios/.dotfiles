@@ -152,12 +152,17 @@ fn write_atomic_replaces_content_and_leaves_no_temp() {
     write_atomic(&note, "new content\n").unwrap();
     assert_eq!(std::fs::read_to_string(&note).unwrap(), "new content\n");
 
-    // No `.<name>.<pid>.tmp` sibling is left behind after a successful rename.
-    let leftover = std::fs::read_dir(&dir)
+    // Only the note is left: no temp sibling survives a successful rename.
+    let names: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .flatten()
-        .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
-    assert!(!leftover, "atomic write left a temp file behind");
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(
+        names,
+        ["2026-07-18.md"],
+        "atomic write left a temp file behind"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -550,7 +555,6 @@ fn tag_kind_tells_row_state_from_topics() {
         "tier/2",
         "tier3",
         "of/tr-37",
-        "worker/fleet",
         "why/upkeep",
         "owner/agent",
         "requested",

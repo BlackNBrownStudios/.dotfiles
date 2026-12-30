@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, options,
-    relay, route, session, Say,
+    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, relay,
+    route, session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -27,7 +27,7 @@ fn first<'a>(a: &'a Ask, key: &str) -> &'a str {
 }
 
 /// Every ask file in `scope` with its ask, in path order.
-fn all_files(env: &Env, scope: Scope) -> Vec<(PathBuf, Ask)> {
+pub(super) fn all_files(env: &Env, scope: Scope) -> Vec<(PathBuf, Ask)> {
     let mut v: Vec<(PathBuf, Ask)> = files(&env.root, scope)
         .into_iter()
         .filter_map(|f| Ask::read(&f).map(|a| (f, a)))
@@ -109,11 +109,11 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
 /// Whether the pending ask `a` carries a verdict the judge answers now with no wait, yet no one
 /// answered it: its post died between the verdict and the answer, or `agent-ask judge` wrote it
 /// (that verb only records). An armed ask is the armed pass's.
-fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
+fn left_live(cells: &delay::Live, a: &Ask) -> bool {
     a.get("status") == "pending"
         && a.get("assume_at").is_empty()
         && delay::live_answer(cells, a).is_some()
-        && delay::delay_of(cells, a.get("judge_rule"), a.get("judge_level")).is_some_and(|w| w <= 0)
+        && cells.ask_wait(a).is_some_and(|w| w <= 0)
 }
 
 /// The key `rejudge_missed` stamps on a left-live ask it judges again: one try an ask, as a timeout
@@ -121,7 +121,7 @@ fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
 const LIVE_RETRIED: &str = "judge_live_retried";
 
 /// A left-live ask `rejudge_missed` has not tried yet.
-fn live_untried(cells: &[delay::Cell], a: &Ask) -> bool {
+fn live_untried(cells: &delay::Live, a: &Ask) -> bool {
     a.get(LIVE_RETRIED).is_empty() && left_live(cells, a)
 }
 
@@ -192,7 +192,7 @@ pub fn rejudge_missed(env: &Env) {
 /// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one whose panel
 /// row cannot be read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
 /// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
-fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
+fn rejudge_live(env: &Env, cells: &delay::Live, file: &Path, a: &Ask, reason: &str) -> bool {
     let id = a.get("id");
     if in_dialog_or_unknown(id, a.get("claude_session")) {
         return false;
@@ -264,20 +264,6 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
     (out, 0)
 }
 
-/// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
-/// resume runs. One cancelled after it was routed is left, as `answer::released` refuses it.
-pub fn settle_released(env: &Env) {
-    for (_, a) in all_files(env, Scope::All) {
-        if !a.routed() || !a.get("routed_cancelled").is_empty() {
-            continue;
-        }
-        let (id, row) = (a.get("id"), a.get("routed_row"));
-        if answer::released(env, id).is_ok() {
-            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
-        }
-    }
-}
-
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
@@ -288,6 +274,7 @@ pub fn assume_due(env: &Env) -> Out {
             check_settle(env, &f, &a, true);
         }
     }
+    let live = delay::live(env);
     for (f, _) in open_files(env) {
         let ask = env.ask(&f);
         let armed = first(&ask, "assume_at");
@@ -299,7 +286,7 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
-        let ans = delay::live_answer(&delay::live(env), &ask);
+        let ans = delay::live_answer(&live, &ask);
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
             env.changed();
@@ -321,7 +308,7 @@ pub fn assume_due(env: &Env) -> Out {
         }
         answer_as_judge(env, &id, &ans, true);
     }
-    settle_released(env);
+    super::rowclose::settle_released(env);
     out += &expire(env, false).0;
     learn::standing_pass(env);
     // Last, so a stalled call never holds expiry.
@@ -353,7 +340,7 @@ fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
 pub fn demote_check(env: &Env, file: &Path) {
     let ask = env.ask(file);
     let (rule, level, id) = (ask.get("judge_rule"), ask.get("judge_level"), ask.get("id"));
-    if rule.is_empty() || delay::delay_of(&delay::live(env), rule, level).is_none() {
+    if rule.is_empty() || delay::live(env).wait(rule, level).is_none() {
         return;
     }
     let (bar, min, precision) = (
@@ -1128,16 +1115,15 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 }
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
-/// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
-/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
+/// joins an open ask. Exit 1, nothing written, when the ask is gone or not pending; 2 on a bad
+/// call; 3 when the write failed.
 pub fn line(env: &Env, words: &[String]) -> Out {
-    let (spec, id, text) = match options::line_args(words) {
-        Ok(args) => args,
-        Err(why) => {
-            eprintln!("{why}");
-            return (String::new(), 2);
-        }
-    };
+    let id = words.first().map_or("", String::as_str);
+    let text = oneline(&words.get(1..).unwrap_or_default().join(" "));
+    if id.is_empty() || id.starts_with('-') || text.is_empty() {
+        eprintln!("usage: agent-ask line <id> <text...>");
+        return (String::new(), 2);
+    }
     let Some(f) = env.find(id) else {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
@@ -1152,8 +1138,7 @@ pub fn line(env: &Env, words: &[String]) -> Out {
             return Ok(1);
         }
         let context = format!("{} - {text}", a.get("context"));
-        let mut pairs = vec![("context".to_string(), context)];
-        pairs.extend(options::line_fields(&a, spec));
+        let pairs = [("context".to_string(), context)];
         Ok(if set::set_fields(&f, &pairs, true).is_ok() {
             0
         } else {
@@ -1277,7 +1262,7 @@ fn batch_take(env: &Env, file: &str) {
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }
 
-/// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
+/// How a decision sheet's question opens: fleet-dispatch writes it (`SHEET_OPTS`, `src/dispatch/sheet.rs`).
 /// relay.rs reads an answer to one by it; agent_ask_standing_batch.bats fails when the two drift.
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
@@ -1355,7 +1340,10 @@ mod tests {
             level: level.into(),
             wait,
         };
-        let cells = [cell("repo", 0), cell("fleet", 30)];
+        let cells = delay::Live {
+            delay: vec![cell("repo", 0), cell("fleet", 30)],
+            ..delay::Live::default()
+        };
         let ask = |extra: &str| {
             Ask::parse(&format!(
                 "status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n{extra}"

@@ -19,10 +19,10 @@
 //! active files; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed busy (--all).
 
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
+use super::gatetag::Gate;
 use super::plan::{self, Phase};
 use super::store;
 use crate::call::Call;
-use crate::ere::digits;
 use crate::store::set::write_header;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -104,25 +104,16 @@ fn want_of(groups: &[plan::Group], i: usize) -> Vec<String> {
 }
 
 /// `after:` split into the entries outside the plan, kept as they are, and the phase numbers of the
-/// plan's own siblings (`<sib_of><N>`).
+/// plan's own siblings (`<sib_of><N>`, N a phase label such as `2` or `1b`).
 fn split_sibs<'a>(after: &'a str, sib_of: &str) -> (Vec<String>, Vec<&'a str>) {
     let (mut keep, mut sib) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
         match s.strip_prefix(sib_of) {
-            Some(n) if digits(n) => sib.push(n),
+            Some(n) if plan::is_label(n) => sib.push(n),
             _ => keep.push(s.to_string()),
         }
     }
     (keep, sib)
-}
-
-/// An `after:` as a message shows it: `none` when empty.
-fn none_if_empty(s: &str) -> &str {
-    if s.is_empty() {
-        "none"
-    } else {
-        s
-    }
 }
 
 impl Resolver {
@@ -241,7 +232,7 @@ impl Resolver {
             return Ok(());
         };
         let by_hand = !store::field(f, "after_by_hand").is_empty();
-        if !digits(first) || !digits(n) || prefix.is_empty() || by_hand {
+        if !plan::is_label(first) || !plan::is_label(n) || prefix.is_empty() || by_hand {
             return Ok(());
         }
         let Some(want) = self.wanted(plan, list, first, slug, e) else {
@@ -255,7 +246,7 @@ impl Resolver {
         if want_set == sib.iter().copied().collect() {
             return Ok(());
         }
-        let shown = none_if_empty(&cur);
+        let shown = crate::text::or_none(&cur);
         if let Some(why) = behind(f, plan, list, &sib) {
             self.note(
                 e,
@@ -278,7 +269,7 @@ impl Resolver {
         let new = keep.join(" ");
         e.said.push(format!(
             "agent-queue: {slug}: after: {shown} -> {}, as its line in {plan} reads now",
-            none_if_empty(&new)
+            crate::text::or_none(&new)
         ));
         if new.is_empty() {
             e.drop.push("after");
@@ -366,20 +357,32 @@ fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut
     };
     e.said.push(format!(
         "agent-queue: {slug}: tags: {} -> {new}, as its line in {plan} holds it now",
-        none_if_empty(&tags)
+        crate::text::or_none(&tags)
     ));
     e.set("tags", new);
 }
 
-/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`): None when `at` is no dated hold or a
-/// dated `at:` of `tags` holds as late already, else `tags` without its earlier dated ones plus `at`.
+/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`, either spelling): None when `at` is no dated
+/// hold or a dated at gate of `tags` holds as late already, else `tags` without its earlier dated ones
+/// plus `at`, written in the board spelling (`at/YYYY-MM-DD/HHMM`).
 fn held_to(tags: &str, at: &str) -> Option<String> {
-    let dated = |t: &str| t.len() == 19 && t.as_bytes()[13] == b'T' && t.starts_with("at:");
-    if !dated(at) || tags.split_whitespace().any(|t| dated(t) && t >= at) {
+    let dated = |t: &str| match Gate::parse(t) {
+        Some(Gate::Moment(m)) => Some(m),
+        _ => None,
+    };
+    let at_m = dated(at)?;
+    if tags
+        .split_whitespace()
+        .any(|t| dated(t).is_some_and(|m| m >= at_m))
+    {
         return None;
     }
-    let mut out: Vec<&str> = tags.split_whitespace().filter(|t| !dated(t)).collect();
-    out.push(at);
+    let mut out: Vec<String> = tags
+        .split_whitespace()
+        .filter(|t| dated(t).is_none())
+        .map(String::from)
+        .collect();
+    out.push(Gate::Moment(at_m).board());
     Some(out.join(" "))
 }
 
@@ -415,6 +418,14 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     const P4_OLD: &str = "P4: wire the inbox (after P3; needs the return path P3 adds)";
+
+    #[test]
+    fn a_sub_phase_sibling_is_a_sibling() {
+        // ar-11893: P2 (after 1b; ...) is filed after: <prefix>-p1b, which is the plan's own wait.
+        let (keep, sib) = super::split_sibs("pi5-p1b pi5-p2 ar-7 pi5-pfoo", "pi5-p");
+        assert_eq!(sib, vec!["1b", "2"]);
+        assert_eq!(keep, vec!["ar-7", "pi5-pfoo"]);
+    }
 
     /// The queue at `<scratch>/q`, the plan at `<scratch>/mp.md`, and a glue entry whose
     /// `glue plan-phases <plan>` prints `<plan>.json`, the list plan_phase_list would give.
@@ -572,18 +583,18 @@ mod tests {
         let f = f.to_str().unwrap();
         w.lines(&["P2: delete the picker, merge nothing before 2026-12-29 14:00"]);
         assert_eq!(w.exit(&[f, "--held"]), 0);
-        assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-29T14:00");
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-29/1400");
         // A later time replaces it; an earlier one, or none, never releases it.
         w.lines(&["P2: delete the picker (at 2026-12-30 09:00)"]);
         assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
-        assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-30T09:00");
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-30/0900");
         for line in [
             "P2: delete the picker #at/2026-12-29/0900",
             "P2: delete the picker",
         ] {
             w.lines(&[line]);
             w.exit(&[f, "--held", "--quiet"]);
-            assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-30T09:00");
+            assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-30/0900");
         }
     }
 
@@ -592,13 +603,19 @@ mod tests {
         use super::held_to;
         assert_eq!(
             held_to("needs:x at:09:00", "at:2026-12-30T09:00").as_deref(),
-            Some("needs:x at:09:00 at:2026-12-30T09:00")
+            Some("needs:x at:09:00 at/2026-12-30/0900")
         );
         assert_eq!(
             held_to("at:2026-12-29T09:00 a", "at:2026-12-30T09:00").as_deref(),
-            Some("a at:2026-12-30T09:00")
+            Some("a at/2026-12-30/0900")
         );
         assert_eq!(held_to("at:2026-12-31T00:00", "at:2026-12-30T09:00"), None);
+        // An item written in the board spelling holds the same.
+        assert_eq!(held_to("at/2026-12-31/0000", "at:2026-12-30T09:00"), None);
+        assert_eq!(
+            held_to("at/2026-12-29/0900 a", "at:2026-12-30T09:00").as_deref(),
+            Some("a at/2026-12-30/0900")
+        );
         assert_eq!(
             held_to("", "at:09:00"),
             None,

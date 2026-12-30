@@ -680,8 +680,6 @@ pub struct Glance {
     pub runs: Option<Runs>,
     /// When the queue drains at the last hour's pace (`drain`); None with nothing waiting.
     pub drain: Option<Drain>,
-    /// `drain` in words, a clause of `head` and a row of its own on agent-web.
-    pub drain_line: Option<Shown>,
     /// Cores the CI nodes use of the cores they have: the real CPU beside `units`' booked.
     pub cpu: Option<Cpu>,
     /// Forgejo pods polling for a job (`idle`): booked, running no job, and no `starting` pod.
@@ -696,8 +694,6 @@ pub struct Glance {
     /// The head line and the waiting line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
     pub head: Shown,
-    /// The head's first figures (`line`), short enough for one row of a phone.
-    pub line: Shown,
     pub pending_line: Option<Shown>,
 }
 

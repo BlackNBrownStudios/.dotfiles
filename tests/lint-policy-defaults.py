@@ -60,11 +60,14 @@ policy lint". Why: a number an operator would tune, hidden in code, is a switch 
 """
 import argparse
 import collections
+import functools
 import json
 import os
 import re
 import subprocess
 import sys
+
+from ratchet_git import ratchet_git
 
 SCOPE = (".local/bin", ".local/lib", ".local/src")
 SHELL_DEFAULT = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=][0-9]+(?:\.[0-9]+)?\}")
@@ -113,10 +116,6 @@ SET_BY = re.compile(r"(?:#|//)\s*set-by:\s*\S")
 PLANTS = ("tests/unit/lint_policy_defaults.bats", "tests/lint.sh")
 
 
-def git_stdout(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
-
-
 def tool_of(path):
     """The tool a file under the scope belongs to: .local/src/<tool>/..., .local/bin/<tool>, .local/lib/<tool>.sh."""
     parts = path.split("/")
@@ -161,7 +160,14 @@ def opens_test_mod(lines, i):
     return False
 
 
+# The per-file scans below are cached by (path, text): the base pass reads each file the change left alone as the work
+# tree has it, and the whole-tree setter pass re-reads the scanned files, so only a changed file is scanned twice (ar-12203).
+@functools.cache
 def hits(path, text):
+    return tuple(_hits(path, text))
+
+
+def _hits(path, text):
     """(NAME, alias, line number, marked, limit) for each policy-shaped default in one file's text. alias is
     the shell variable the default is assigned to and marked a mechanism: comment (a limit(<class>): one for a
     limit), each only for a line that holds one default. limit is whether NAME or alias reads as a limit."""
@@ -209,7 +215,12 @@ def line_reads(path, line):
     return [n for n in names if is_switch(n)]
 
 
+@functools.cache
 def switch_reads(path, text):
+    return tuple(_switch_reads(path, text))
+
+
+def _switch_reads(path, text):
     """(NAME, line number, set-by marked) for each read of a limit, time or count switch in one file's text,
     past the same test files and test mods hits() skips."""
     rust = path.endswith(".rs")
@@ -228,27 +239,32 @@ def switch_reads(path, text):
 def setters(texts):
     """Every NAME some file of the tree sets, a match on a line that also reads that NAME left out
     (X="${X:-5}" sets nothing)."""
+    return set().union(*(file_setters(path, text) for path, _rel, text in texts))
+
+
+@functools.cache
+def file_setters(path, text):
+    """The NAMEs one file's text sets, as setters() counts them."""
     out = set()
-    for path, _rel, text in texts:
-        if not any(c in text for c in ("=", ":", "export", "env(", "env_set(", "set_var(", "putenv(", "setdefault(")):
-            continue
-        for line in text.replace("\\\n", " ").splitlines():
-            found = {g for m in SETTER.findall(line) for g in m if g}
-            found |= {n for m in EXPORT.findall(line) for n in re.findall(r"(?<![\w$-])[A-Z_][A-Z0-9_]*", m)}
-            if found:
-                read = set(line_reads(path, line)) | set(SHELL_DEFAULT.findall(line))
-                out |= found - read
-    return out
+    if not any(c in text for c in ("=", ":", "export", "env(", "env_set(", "set_var(", "putenv(", "setdefault(")):
+        return frozenset()
+    for line in text.replace("\\\n", " ").splitlines():
+        found = {g for m in SETTER.findall(line) for g in m if g}
+        found |= {n for m in EXPORT.findall(line) for n in re.findall(r"(?<![\w$-])[A-Z_][A-Z0-9_]*", m)}
+        if found:
+            read = set(line_reads(path, line)) | set(SHELL_DEFAULT.findall(line))
+            out |= found - read
+    return frozenset(out)
 
 
 def tree_texts(root, rev=None):
     """(path, path, text) for each tracked text file, at REV when given (a file unchanged since REV read
     from the work tree)."""
-    files = git_stdout(root, "-c", "core.quotePath=false", "ls-files", "-z").split("\0")
+    files = ratchet_git(root, "-c", "core.quotePath=false", "ls-files", "-z").split("\0")
     changed = set()
     if rev:
-        changed = set(git_stdout(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", rev).splitlines())
-        files = git_stdout(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", rev).split("\0")
+        changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", rev).splitlines())
+        files = ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", rev).split("\0")
     for path in filter(None, files):
         if path in PLANTS:
             continue
@@ -320,9 +336,9 @@ def head_texts(root, files, whole):
 def base_texts(root, base, head):
     """(path, rel, text) for each file to scan at BASE: one changed since BASE read at BASE, the rest as
     the work tree has them (unchanged, they read the same), so only the changed files cost a git call."""
-    changed = set(git_stdout(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
+    changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
     now = {path: (rel, text) for path, rel, text in head}
-    for entry in git_stdout(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
+    for entry in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
         meta, path = entry.split("\t", 1)
         if path.endswith(".md"):
             continue
@@ -374,10 +390,10 @@ def bad_gates(path):
 
 def grown_since(root, base, baseline_path, baseline):
     """The baseline lines BASE's baseline did not have; None when BASE has no baseline yet."""
-    git_stdout(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+    ratchet_git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     rel = os.path.relpath(os.path.abspath(baseline_path), root)
     try:
-        before = parse_baseline(git_stdout(root, "show", f"{base}:{rel}"))
+        before = parse_baseline(ratchet_git(root, "show", f"{base}:{rel}"))
     except subprocess.CalledProcessError:
         return None
     return baseline - before
@@ -458,7 +474,7 @@ def main():
     try:
         with open(a.registry or os.path.join(root, reg_rel), encoding="utf-8") as f:
             rows = registry_rows(f.read())
-        files = git_stdout(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
+        files = ratchet_git(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
         # An empty listing is a broken gate, not a clean tree.
         if whole and not files:
             raise ValueError(f"no file listed under {', '.join(SCOPE)}")
@@ -468,11 +484,11 @@ def main():
         s_gates = bad_gates(gates) if gates else []
         base_open, base_unclassed = collections.Counter(), collections.Counter()
         if whole and a.base:
-            git_stdout(root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
+            ratchet_git(root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
             base_rows = rows
             if not a.registry:
                 try:
-                    base_rows = registry_rows(git_stdout(root, "show", f"{a.base}:{reg_rel}"))
+                    base_rows = registry_rows(ratchet_git(root, "show", f"{a.base}:{reg_rel}"))
                 except subprocess.CalledProcessError:
                     pass  # a base older than the registry: its rows are the work tree's
             base_open, base_unclassed, _, _ = scan_defaults(base_texts(root, a.base, head), base_rows)

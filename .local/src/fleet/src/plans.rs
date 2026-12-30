@@ -7,6 +7,7 @@
 
 use crate::ere::{self, Ere};
 use crate::json::{self, Value};
+use crate::text::records;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -53,12 +54,6 @@ pub(crate) fn read(file: &str) -> Option<String> {
     std::fs::read(p)
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
-/// The file's lines as awk reads its records: split on `\n` alone, so a `\r` stays in the line.
-pub(crate) fn records(text: &str) -> impl Iterator<Item = &str> {
-    let t = text.strip_suffix('\n').unwrap_or(text);
-    t.split('\n').filter(move |_| !text.is_empty())
 }
 
 /// POSIX `[[:space:]]`.
@@ -242,6 +237,8 @@ pub fn phase_list_text(text: &str) -> Vec<Value> {
 pub enum Pick<'a> {
     /// Its phase number, as `numbered` counts.
     Number(u64),
+    /// A sub-phase's label (`1b`), the string `numbered` gives its `n`.
+    Sub(&'a str),
     /// Its words: the lines with the same `P<n>` label when they open with one, whatever the rest
     /// now says, else the lines they start, a row mark in neither.
     Named(&'a str),
@@ -253,6 +250,11 @@ pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
         Pick::Number(n) => checklist(text)
             .zip(numbered(&phases_text(text, false)))
             .filter(|(_, p)| p.at("n").as_f64() == Some(*n as f64))
+            .map(|(line, _)| line)
+            .collect(),
+        Pick::Sub(s) => checklist(text)
+            .zip(numbered(&phases_text(text, false)))
+            .filter(|(_, p)| p.at("n").as_str() == Some(*s))
             .map(|(line, _)| line)
             .collect(),
         Pick::Named(words) => checklist(text)
@@ -278,10 +280,10 @@ pub fn boxed(text: &[u8], row: usize, mark: u8, note: &str) -> Vec<u8> {
     lines.join(&b'\n')
 }
 
-/// The line of the open phase numbered `n`; none when no line, or two, carry that number, the one
-/// that does is not open, or the plan is superseded.
-pub fn open_row(text: &str, n: u64) -> Option<usize> {
-    match picked(text, &Pick::Number(n))[..] {
+/// The line of the open phase `pick` names (a number or a sub-phase's label); none when no line, or
+/// two, carry it, the one that does is not open, or the plan is superseded.
+pub fn open_row(text: &str, pick: &Pick) -> Option<usize> {
+    match picked(text, pick)[..] {
         [(row, b' ', _)] if !superseded_text(text) => Some(row),
         _ => None,
     }
@@ -393,6 +395,7 @@ pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
         Some(r) => format!("{home}{r}"),
         None => path.to_string(),
     };
+    let path = agent_core::paths::plan_file(&path);
     if !Path::new(&path).is_file() {
         return None;
     }
@@ -844,9 +847,10 @@ pub fn rows_due(file: &str) -> Result<Vec<String>, i32> {
     Ok(ids)
 }
 
-/// The canonical plan a pointer stub names (pointer), else `file` itself: `open` and the closerows reads judge a stub as the plan it names.
+/// The canonical plan a pointer stub names (pointer), else `file` itself, each where it is now (`plan_file`): `open` and the closerows reads judge a stub as the plan it names.
 pub fn canon(file: &str, home: &str) -> String {
-    pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
+    let f = agent_core::paths::plan_file(file);
+    pointer(&f, home).map_or(f, |(c, _)| c)
 }
 
 /// plan_open: the plan is live work: a file (a pointer stub is judged as the plan it names), not
@@ -874,6 +878,23 @@ pub fn open(file: &str, home: &str) -> bool {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+
+    #[test]
+    fn a_stub_follows_its_plan_into_the_archive() {
+        let s = Scratch::new("plans-archived-stub");
+        let root = std::fs::canonicalize(&s.0).unwrap();
+        let at = |r: &str| root.join(r).to_string_lossy().into_owned();
+        std::fs::create_dir_all(at("_live")).unwrap();
+        std::fs::create_dir_all(at("_archive/_live")).unwrap();
+        std::fs::write(at("_archive/_live/old.md"), "# Old\n").unwrap();
+        let stub = format!("# s\nPhase 2 of {}: x\n", at("_live/old.md"));
+        std::fs::write(at("_live/stub.md"), stub).unwrap();
+        let old = at("_archive/_live/old.md");
+        assert_eq!(pointer(&at("_live/stub.md"), "/h"), Some((old.clone(), 2)));
+        assert_eq!(canon(&at("_live/stub.md"), "/h"), old);
+        assert_eq!(canon(&at("_live/old.md"), "/h"), old);
+        assert_eq!(canon(&at("_live/none.md"), "/h"), at("_live/none.md"));
+    }
 
     fn plan(s: &Scratch, name: &str, body: &str) -> String {
         let p = s.0.join(name);
@@ -1304,14 +1325,18 @@ mod tests {
     fn open_row_finds_the_one_open_line_with_that_number() {
         let plan =
             "# t\n\n## Phases\n- [x] P1 a (#3)\n- [ ] P2 b\n* [ ] c\n\n## Notes\n- [ ] P2 b\n";
-        assert_eq!(open_row(plan, 2), Some(4));
-        assert_eq!(open_row(plan, 3), Some(5));
-        assert_eq!(open_row(plan, 1), None, "a ticked box");
-        assert_eq!(open_row(plan, 9), None, "no such phase");
+        assert_eq!(open_row(plan, &Pick::Number(2)), Some(4));
+        assert_eq!(open_row(plan, &Pick::Number(3)), Some(5));
+        assert_eq!(open_row(plan, &Pick::Number(1)), None, "a ticked box");
+        assert_eq!(open_row(plan, &Pick::Number(9)), None, "no such phase");
         let twice = "## Phases\n- [ ] P1 a\n- [ ] P1 b\n";
-        assert_eq!(open_row(twice, 1), None, "two lines carry P1");
+        assert_eq!(
+            open_row(twice, &Pick::Number(1)),
+            None,
+            "two lines carry P1"
+        );
         let old = "# t\n\nSuperseded by x\n\n## Phases\n- [ ] a\n";
-        assert_eq!(open_row(old, 1), None, "a superseded plan");
+        assert_eq!(open_row(old, &Pick::Number(1)), None, "a superseded plan");
     }
 
     #[test]

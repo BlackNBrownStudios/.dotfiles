@@ -3,8 +3,8 @@
 
 use super::gates::{gates, promote};
 use super::ingest::{flow, Reg};
-use super::steps::{steps_now, Reads, Step};
-use super::{max_of, min_since, num, or_null, pct_rank, st};
+use super::steps::{events, steps_now, Reads, Step};
+use super::{inbox, max_of, min_since, num, or_null, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -27,6 +27,7 @@ const INTAKE_STOPPED_MAX_MIN: f64 = 360.0; // limit(size): bounds what the watch
 /// shepherd-stuck, queue-starved).
 fn step_age_bound(step: &str) -> Option<f64> {
     match step {
+        "inbox" => inbox::late_min(),
         "running" => Some(8580.0),
         "review" => Some(7680.0),
         _ => None,
@@ -140,7 +141,7 @@ fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
         .filter(|f| f.truthy())
         .unwrap_or(&c.empty);
     let bound = step_age_bound(id);
-    let p90 = pct_rank(&w.ages, 90.0);
+    let p90 = json::pct_of(w.ages.clone(), 90);
     let (m, b) = measure(c, id, w, &p90, bound);
     let score = ratio(m.as_f64(), b.as_f64());
     let rat = ratio(p90.as_f64(), bound);
@@ -153,7 +154,7 @@ fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
     let mut kv = vec![
         (kind, s.clone()),
         ("wip", w.n.clone()),
-        ("age_p50_min", pct_rank(&w.ages, 50.0)),
+        ("age_p50_min", json::pct_of(w.ages.clone(), 50)),
         ("age_p90_min", p90),
         ("oldest_min", max_of(&w.ages)),
     ];
@@ -364,6 +365,10 @@ pub(super) fn snapshot(reg: &Reg, r: &Reads) -> Value {
         ("exits", ev.at("exits").clone()),
         ("bottleneck", bottleneck_of(&rows)),
         ("headline", headline),
+        (
+            "inbox_late",
+            inbox::late(r.inbox.as_deref(), &events(r), r.t, inbox::late_min()),
+        ),
         ("steps", Value::Arr(rows)),
         ("stages", Value::Arr(stages)),
         ("lanes", rec.or("lanes", &Value::Null).clone()),

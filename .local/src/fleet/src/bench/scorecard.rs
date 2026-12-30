@@ -5,10 +5,9 @@
 
 use super::board::values;
 use super::cli::{first_at, flags_only, print, whole, Fail};
-use super::kpi::{median, tot};
+use super::kpi::tot;
 use super::vals::{add, round1, round2, s};
 use crate::call::{need, Call};
-use crate::clock;
 use crate::json::{self, or_dash, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -50,21 +49,18 @@ fn sort_desc<T>(v: &mut [T], key: impl Fn(&T) -> f64) {
     v.sort_by(|a, b| key(b).partial_cmp(&key(a)).unwrap_or(Ordering::Equal));
 }
 
-/// jq's `hm`: `-` for null, else the local weekday and time.
-fn hm(v: &Value) -> String {
-    match v.as_f64() {
-        Some(t) => clock::local_hm(t as i64),
-        None => "-".into(),
-    }
-}
-
 fn lines(v: impl IntoIterator<Item = String>) -> String {
     v.into_iter().map(|l| l + "\n").collect()
 }
 
 /// cmd_headline's line: the window's sessions, ticks, waits and stalls, the ETAs scored in it and
 /// the CI reds of the PRs merged in it.
-fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<String, String> {
+pub(crate) fn headline(
+    win: &str,
+    w: &[Value],
+    scores: &[Value],
+    ci: &[Value],
+) -> Result<String, String> {
     let w: Vec<&Value> = w.iter().collect();
     let mut out = format!(
         "bench {win}h: {} sessions, {} phases ticked, {}h waiting on you, {}h stalled, ",
@@ -74,7 +70,7 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
         json::num(h(tot(&w, &["stalled_min"])))
     );
     let mid = |k: &str| {
-        let m = median(
+        let m = json::median(
             scores
                 .iter()
                 .map(|r| r.at(k))
@@ -111,7 +107,7 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
 
 /// session_rows: one compact object per window session, most working time first, joined to its
 /// newest outcome, its spend in the window and its CI reds.
-fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> String {
+pub(crate) fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> String {
     let red: HashMap<String, Value> =
         json::group_by(ci.iter().collect(), |r| r.at("session_id").clone())
             .into_iter()
@@ -314,109 +310,6 @@ fn window_line(p: &Value) -> String {
         out += &format!("{sep} last cut {v}: {l}");
     }
     out
-}
-
-/// epics_section's lines: per project how its epic ETAs ran, then the epics landed in the window,
-/// then the open ones behind their baseline.
-fn epics(ej: &Value, t: i64, win: f64) -> String {
-    let projects = ej.at("projects").items();
-    let has_baseline = |p: &Value| {
-        p.at("epics")
-            .items()
-            .iter()
-            .any(|e| *e.at("baseline") != Value::Null)
-    };
-    let ps: Vec<&Value> = (projects.iter())
-        .filter(|p| gt(p.at("accuracy").at("scored"), 0.0) || has_baseline(p))
-        .collect();
-    if ps.is_empty() {
-        return "- no epic has a frozen ETA yet\n".into();
-    }
-    let mut out: Vec<String> = ps.iter().map(|p| epic_project(p)).collect();
-    let each = |keep: &dyn Fn(&Value) -> bool, line: &dyn Fn(&str, &Value) -> String| {
-        let rows = projects.iter().flat_map(|p| {
-            let name = p.at("project").text();
-            (p.at("epics").items().iter())
-                .filter(|e| keep(e))
-                .map(move |e| line(&name, e))
-                .collect::<Vec<_>>()
-        });
-        rows.collect::<Vec<_>>()
-    };
-    let since = t as f64 - win * 3600.0;
-    out.extend(each(
-        &|e| {
-            *e.at("score") != Value::Null
-                && json::cmp(e.at("score").at("landed_epoch"), &Value::Num(since)).is_ge()
-        },
-        &|p, e| {
-            let sc = e.at("score");
-            format!(
-                "  - {p} {} {}: landed {}, predicted {}, ratio {}, {}",
-                e.at("id").text(),
-                e.at("title").text(),
-                hm(sc.at("landed_epoch")),
-                hm(sc.at("pred_p50")),
-                or_dash(sc.at("ratio")),
-                sc.at("verdict").text()
-            )
-        },
-    ));
-    out.extend(each(&|e| *e.at("track") == s("behind"), &|p, e| {
-        let eta = e.at("eta");
-        format!(
-            "  - {p} {} {}: behind, frozen {}, now {}",
-            e.at("id").text(),
-            e.at("title").text(),
-            hm(e.at("baseline").at("p50")),
-            hm(eta.or("cal_p50", eta.at("p50")))
-        )
-    }));
-    lines(out)
-}
-
-fn epic_project(p: &Value) -> String {
-    let acc = p.at("accuracy");
-    let track = |t: &str| {
-        p.at("epics")
-            .items()
-            .iter()
-            .filter(|e| *e.at("track") == s(t))
-            .count()
-    };
-    let mut out = format!(
-        "- {}: {} scored",
-        p.at("project").text(),
-        acc.at("scored").text()
-    );
-    if gt(acc.at("scored"), 0.0) {
-        out += &format!(
-            ", median ratio {}, {} on time, {} within the slow end",
-            or_dash(acc.at("median_ratio")),
-            acc.at("on_time").text(),
-            acc.at("within_slow").text()
-        );
-    }
-    out + &format!(
-        ", {} open behind, {} on track",
-        track("behind"),
-        track("on track")
-    )
-}
-
-/// forecast_section's baseline: the label of the newest forecast frozen 1 to 48 hours before `t`.
-fn forecast_label(rows: &[Value], t: i64) -> String {
-    let (hi, lo) = (
-        Value::Num((t - 3600) as f64),
-        Value::Num((t - 172_800) as f64),
-    );
-    let last = (rows.iter()).rev().find(|r| {
-        json::cmp(r.at("made_epoch"), &hi).is_le() && json::cmp(r.at("made_epoch"), &lo).is_ge()
-    });
-    match last.map(|r| r.at("label")) {
-        Some(l) if l.truthy() => l.text() + "\n",
-        _ => String::new(),
-    }
 }
 
 /// wakes_lines: calls per passing background-task wake against the target, and per wake of any
@@ -877,14 +770,11 @@ impl Time<'_> {
 }
 
 /// The ops this module answers; cli dispatches each here.
-pub(super) const OPS: [&str; 9] = [
-    "headline",
-    "session-rows",
+pub(super) const OPS: [&str; 6] = [
+    "spend",
     "depth-table",
     "session-time",
     "windows",
-    "epics",
-    "forecast-label",
     "wakes",
     "time-table",
 ];
@@ -907,15 +797,9 @@ fn arg_json(c: &Call, flag: &str) -> Result<Value, Fail> {
 
 fn show_op(c: &Call) -> Result<String, Fail> {
     Ok(match c.op.as_str() {
-        "headline" => {
-            flags_only(c, &["--win", "--stats", "--scores", "--ci"])?;
-            let (w, sc, ci) = (rows(c, "--stats")?, rows(c, "--scores")?, rows(c, "--ci")?);
-            headline(need(c, "--win")?, &w, &sc, &ci).map_err(Fail::Read)?
-        }
-        "session-rows" => {
-            flags_only(c, &["--stats", "--outcomes", "--spend", "--ci"])?;
-            let (o, spend) = (first_at(c, "--outcomes")?, first_at(c, "--spend")?);
-            session_rows(&rows(c, "--stats")?, &o, &spend, &rows(c, "--ci")?)
+        "spend" => {
+            flags_only(c, &["--now"])?;
+            super::native::spend_by_session(whole(c, "--now")?).to_json() + "\n"
         }
         "depth-table" => {
             flags_only(c, &["--rows"])?;
@@ -928,15 +812,6 @@ fn show_op(c: &Call) -> Result<String, Fail> {
         "windows" => {
             flags_only(c, &["--data"])?;
             windows(&first_at(c, "--data")?).map_err(Fail::Read)?
-        }
-        "epics" => {
-            flags_only(c, &["--data", "--now", "--win"])?;
-            let win = f(&arg_json(c, "--win")?);
-            epics(&first_at(c, "--data")?, whole(c, "--now")?, win)
-        }
-        "forecast-label" => {
-            flags_only(c, &["--file", "--now"])?;
-            forecast_label(&rows(c, "--file")?, whole(c, "--now")?)
         }
         "wakes" => {
             flags_only(c, &["--data", "--target", "--win"])?;
@@ -1101,32 +976,6 @@ mod tests {
             "- no project has a window snapshot yet\n"
         );
         assert!(windows(&v("{}")).is_err());
-    }
-
-    #[test]
-    fn epics_lines_score_land_and_behind() {
-        let ej = v(r#"{"projects":[
- {"project":"p","accuracy":{"scored":1,"median_ratio":1.2,"on_time":1,"within_slow":1},"epics":[
-   {"id":"e1","title":"one","track":"behind","baseline":{"p50":null},"eta":{"p50":null}},
-   {"id":"e2","title":"two","score":{"landed_epoch":null,"pred_p50":null,"ratio":null,"verdict":"late"}}]},
- {"project":"q","accuracy":{"scored":0},"epics":[]}]}"#);
-        assert_eq!(
-            epics(&ej, 1000, 24.0),
-            "- p: 1 scored, median ratio 1.2, 1 on time, 1 within the slow end, 1 open behind, 0 on track\n  - p e1 one: behind, frozen -, now -\n"
-        );
-        assert_eq!(
-            epics(&v(r#"{"projects":[]}"#), 0, 24.0),
-            "- no epic has a frozen ETA yet\n"
-        );
-    }
-
-    #[test]
-    fn forecast_label_is_the_newest_in_its_hours() {
-        let rows = vs(
-            r#"{"made_epoch":1000,"label":"old"}{"made_epoch":90000,"label":"b"}{"made_epoch":99000,"label":"new"}"#,
-        );
-        assert_eq!(forecast_label(&rows, 100_000), "b\n");
-        assert_eq!(forecast_label(&rows, 500_000), "");
     }
 
     #[test]

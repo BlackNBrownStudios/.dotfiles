@@ -316,7 +316,7 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
 }
 
 /// Every worker this pass reached gets the whole document as its own state.json, over the one ssh
-/// path (fleet-hosts.sh fleet_put): its rows lose their `<host>@` prefix and host, the holder's rows
+/// path (host_ssh::put): its rows lose their `<host>@` prefix and host, the holder's rows
 /// gain them, `host` names the worker and `written_by` the holder (views.rs worker_view). A worker's
 /// own pass is blind, so this is how its views (tmx pick, the hub Sessions tab, list_view) and close
 /// --self read the fleet. A worker that does not answer keeps its last file, which ages out.
@@ -332,15 +332,8 @@ fn workers(state: &Path, doc: &Value, roster: &str) {
                     eprintln!("{line}");
                 }
                 let text: String = view.out.iter().map(|l| format!("{l}\n")).collect();
-                sys::shared(
-                    "lib/fleet-hosts.sh",
-                    &["put", name, "fleet/state.json", "fleet/holder-state.json"],
-                    &Opt {
-                        stdin: Some(&text),
-                        env: &[("FLEET_HOSTS_JSON", roster)],
-                        ..Opt::silent()
-                    },
-                );
+                let stale = ["fleet/holder-state.json"];
+                crate::host_ssh::put(name, "fleet/state.json", &stale, &text, roster);
             });
         }
     });

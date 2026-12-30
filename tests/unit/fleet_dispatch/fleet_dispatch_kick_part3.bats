@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_kick.bats (see its header), split off fleet_dispatch_kick_part2.bats so neither weighs past the 220 s a file may (ci.md, ar-9862).
-# shard-seconds: 195 (main run 49717914442's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -200,7 +199,7 @@ echo \"game-agent-\$k\""
 @test "a kick notes the wake it read, and its stop starts the next kick only for a wake it never read (ar-7894)" {
   game_ready
   mkdir -p "$FLEET_DISPATCH_DIR"; echo "1 item-moved first" > "$FLEET_DISPATCH_DIR/.wake"
-  # Under INVOCATION_ID a start's wt new runs through systemd-run (no_inherit): setup's stub, never the host's real one.
+  # Under INVOCATION_ID a start's wt new runs through systemd-run (sys.rs no_inherit): setup's stub, never the host's real one.
   INVOCATION_ID=run1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial '[wake 1 item-moved first]'
@@ -309,16 +308,11 @@ echo \"game-agent-\$k\""
 # The tier-3 and cleanup regexes are data in classes.json `tier3` (P7 of ar-6688); an empty one would match every row.
 @test "tier3 policy: read from classes.json; a registry missing one stops the run with 78; the environment wins" {
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  unset DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"tier3": {"skip": "^#needs/human-merge$", "skip_words": "\\bsudo\\b", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_SKIP_WORDS" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
-  assert_success
-  assert_output '^#needs/human-merge$|\bsudo\b|#kpi/|\bdeps\b'
-  # skip_words is optional: with none, the word match is off and the rest still load
+  unset DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"tier3": {"skip": "^#needs/human-merge$", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_SKIP_WORDS"' _ "$REPO_ROOT"
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
   assert_success
-  assert_output '^#needs/human-merge$||'
+  assert_output '^#needs/human-merge$|#kpi/|\bdeps\b'
   echo '{"tier3": {"skip": "\\bsudo\\b", "observer": "#kpi/"}}' > "$DISPATCH_CLASSES"
   run bash -c 'source "$1/.local/lib/exit-codes.sh"; source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy' _ "$REPO_ROOT"
   assert_failure 78

@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the intake review-then-apply (lib/intake.sh): a plain --dry-run keeps its
+# notes inbox-triage, the intake review-then-apply (triage/intake.rs): a plain --dry-run keeps its
 # answers, --report prints them, --change sets one, and apply files them through ptask file.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 20 (estimated: four tests of a few sweeps each; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -99,7 +98,7 @@ hash_of() { jq -r --arg t "$1" 'select(.text == $t) | .hash' "$(cache)"; }
   assert_failure 2
   run "$TRIAGE" --json
   assert_failure 2
-  run "$TRIAGE" --backlog --report --json
+  run "$TRIAGE" --report --json --priority
   assert_failure 2
   sheet '- the gun sound is off\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"]}'

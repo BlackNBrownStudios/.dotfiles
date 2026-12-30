@@ -2,7 +2,6 @@
 # fleet-dispatch, `fill` and `start` by a brief, a row or a resume, and the model, account and launch line a start gets.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 157 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -12,7 +11,7 @@ load 'common'
   stub fleet-presence 'echo "here 0 tmux"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_success
-  assert_line --index 0 'ready     game (beta) human, fleet, fix crash on load, high: fix crash on load [fleet, #high, beta]'
+  assert_line --index 0 'ready     game (beta) human, board, fix crash on load, high: fix crash on load [board, #high, beta]'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "fill --dry-run queued an item"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
@@ -228,7 +227,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_output ''
-  run grep -cE '^agent-ask (post|line)' "$NOTES_FIXTURE/calls.log"
+  run grep -cE '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
 
@@ -250,17 +249,17 @@ load 'common'
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run ask_failed_rows
   assert_success
-  grep -q '^agent-ask drop sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
+  grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet1.md" || fail "sheet not cancelled: $(cat "$HOME/.agent/asks/game/sheet1.md")"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
   run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   assert_output ''
   # an open sheet on the board: the gate goes on before the line, so a refused tag leaves no line on it
   row game agent gm-7 "- [ ] fix(game): on the sheet $T #ask/sheet9/line <!-- id:gm-7 -->"
-  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (leave): y\n' > "$HOME/.agent/asks/game/sheet9.md"
+  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (sheet): y\n' > "$HOME/.agent/asks/game/sheet9.md"
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_success
-  run grep -E '^agent-ask (line|post)' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_failure
   run grep -c 'gm-1' "$HOME/.agent/asks/game/sheet9.md"
   assert_output 0
@@ -296,7 +295,7 @@ load 'common'
   verdict game human gm-5 dispatch S 1 load
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_success
-  assert_line --index 0 'ready     game (beta) human, fleet, load, low: gm-5 [fleet, #low, beta]'
+  assert_line --index 0 'ready     game (beta) human, board, load, low: gm-5 [board, #low, beta]'
 }
 
 
@@ -346,18 +345,19 @@ load 'common'
 
 # 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
 # so every later start and kick waited DISPATCH_START_WAIT and failed. A child that can outlive the start runs under
-# no_inherit, with none of the start's descriptors past stderr.
-@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start" {
+# sys.rs no_inherit, with none of the start's descriptors past stderr.
+@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start and none of its START_ words" {
   two_items
-  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; env | grep "^START_" > "$NOTES_FIXTURE/wt.env"; echo game-agent-1'
   # Negative control: the probe sees a lock descriptor its caller passes down.
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"
   wt >/dev/null; exec 7>&-
   grep -q '/\.start/fix-app\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
   rm "$NOTES_FIXTURE/wt.fds"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  START_ORIGIN=run START_VERDICT='' START_PULL=round run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  assert_equal "$(cat "$NOTES_FIXTURE/wt.env")" ''
   run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure
 }
@@ -373,7 +373,7 @@ load 'common'
   assert_success
   assert_called "systemd-run --user --scope --expand-environment=no --quiet --collect timeout --kill-after=5 600 wt new"
   [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
-  # The scope keeps no_inherit's other half: none of the start's lock descriptors.
+  # The scope keeps sys.rs no_inherit's other half: none of the start's lock descriptors.
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
   run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure
@@ -446,7 +446,7 @@ load 'common'
   row game agent 'tidy the loader' '- [ ] tidy the loader'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "%s\n" "$WT_NEW_CMD" > "$NOTES_FIXTURE/cmd"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
     --row 'tidy the loader' --brief "$SANDBOX/brief.md"
   assert_success
   assert_output --partial 'started game-agent-1: game: gm-1'

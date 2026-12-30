@@ -22,7 +22,7 @@ load 'fleet_dispatch_reap_pr'
   # A pending ask on an item with no row holds it in queued/ on that ask, which dispatch starts nothing on
   # until the answer (ar-10131); a review item with no PR stays in review.
   assert_output --partial "queue item blocked queued on ask $id (game-agent-1 ended)"
-  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
+  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask/$id/a/b"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
   assert_equal "$(qfield "$(qitem review parked)" note)" 'session game-agent-3 ended; review without a PR'
   # The hold is no redo of the model's: its run files unrated, cause blocked (ar-7309).
@@ -153,7 +153,7 @@ OUT
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   # Past the orphan window it asks the human once, and files no board row (ar-9811).
-  DISPATCH_ORPHAN_HOURS=0
+  sed -i '1s/^[0-9]*/0/' "$FLEET_DISPATCH_DIR/stuck/fix-crash"   # stuck since the epoch: past its hours
   run close_row fix-crash
   assert_output --partial 'queue item fix-crash (ask '
   run close_row fix-crash

@@ -26,17 +26,12 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, and the Stopped read warn" {
+@test "store reads fail closed: a stale binary without the op makes the tier 3" {
   dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
-  run policy_sig
-  assert_failure
-  run stopped_line
-  assert_equal "$status" 2
-  assert_output --partial 'a standing hold is unknown'
 }
 
-@test "report: a policy path only the conf sets is the one its sig hashes, as the judge's bash stamps it" {
+@test "report: a policy path only the conf sets is the one its sig hashes, as the judge stamps it" {
   local other="$SANDBOX/other-policy.md"
   printf '%s\n' 'policy' '- (fits) another file' > "$other"
   unset DISPATCH_POLICY
@@ -53,13 +48,13 @@ load 'main'
   assert_output --partial 'stale: policy changed'
 }
 
-@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {
+@test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, #needs/human-merge rows and lower tiers stay out" {
   pr_lane_ready
   row agent-runtime agent 'requested row' '- [ ] fix the requested row #requested #tier/3'
   row agent-runtime agent 'decide(app): fold it' '- [ ] decide(app): fold it #tier/3'
   row agent-runtime agent 'typed decide' '- [ ] decide(board): fold it #tier/3'
-  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3'
-  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3'
+  row agent-runtime agent 'pad run' '- [ ] fix the pad controller switch #tier/3 #needs/human-merge'
+  row agent-runtime agent 'waybar row' '- [ ] waybar: fix pulse colours #tier/3 #needs/human-merge'
   row agent-runtime agent 'tier two' '- [ ] fix the tier two row #tier/2'
   row agent-runtime agent 'unclear' '- [ ] fix something somewhere #tier/3'
   row agent-runtime agent 'started' '- [/] fix the started row #tier/3'
@@ -175,7 +170,7 @@ J
   project game beta "$SANDBOX/repos/game"
   row game agent 'judged' "- [ ] judged $T"
   verdict game agent 'judged' skip
-  echo '{"fleet": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   run cmd_candidates
   assert_output ''
   echo 'policy v3' >> "$DISPATCH_POLICY"
@@ -299,7 +294,7 @@ J
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r"
-  cmd_start --item r >/dev/null || fail "start r"
+  start_session --item r >/dev/null || fail "start r"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial '/one-shot fix r'
   refute_output --partial '--pr-only'
@@ -309,7 +304,7 @@ J
   # reflective-penguin P2: triage's escalation of a red whose fixes did not hold is the root-cause pass
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug r2 --tags 'red cause:cd34 escalate retry:r' "fix r again" >/dev/null
-  cmd_start --item r2 >/dev/null || fail "start r2"
+  start_session --item r2 >/dev/null || fail "start r2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'this is its escalation: before any fix, do the root-cause pass of fix-red section 3'
   refute_output --partial 'this is its cause item'
@@ -317,7 +312,7 @@ J
   : > "$NOTES_FIXTURE/cmds.log"
   stub fleet-triage "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
   agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
-  cmd_start --item r3 >/dev/null || fail "start r3"
+  start_session --item r3 >/dev/null || fail "start r3"
   run cat "$NOTES_FIXTURE/fb.log"
   assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
   run cat "$NOTES_FIXTURE/cmds.log"
@@ -327,7 +322,7 @@ J
   # an alert's cause item names its rule's for: and threshold as the check that may be wrong
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
-  cmd_start --item r4 >/dev/null || fail "start r4"
+  start_session --item r4 >/dev/null || fail "start r4"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'what it counts; for an alert, its rule'
   assert_output --partial 'for: duration or threshold), not the system'
@@ -336,7 +331,7 @@ J
   agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
   agent-queue move f1 done --status cancelled --why 'the cron never ran' >/dev/null
   agent-queue add --project game --slug f2 --tags 'red cause:gh78 final retry:f1' "fix f last" >/dev/null
-  cmd_start --item f2 >/dev/null || fail "start f2"
+  start_session --item f2 >/dev/null || fail "start f2"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'so this is its final item: triage queues none after it. What each earlier item found: f1: the cron never ran.'
   assert_output --partial 'close this item with agent-queue move f2 done --status cancelled --why'
@@ -388,14 +383,14 @@ J
     run cmd_promote --agent --project game --profile bnb --restart --raw "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
     assert_success
   done
-  assert_equal "$(agent-queue list --state queued --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug lp --tags 'legal-pr tier2' "docs(docs): privacy and terms pages" >/dev/null
-  cmd_start --item lp >/dev/null || fail "start lp"
+  start_session --item lp >/dev/null || fail "start lp"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial '/one-shot --pr-only docs(docs): privacy and terms pages'
   assert_output --partial 'compliance-counsel'
@@ -404,41 +399,28 @@ J
   # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug lq --tags 'tier2' "docs(docs): privacy and terms pages" >/dev/null
-  cmd_start --item lq >/dev/null || fail "start lq"
+  start_session --item lq >/dev/null || fail "start lq"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial '--pr-only'
   refute_output --partial 'pr_owner=human'
   assert_output --partial 'Merge with agent-land <N>'
 }
 
-# hc-2205: a human-merge row held for its auth words alone, which the judge dispatched under auth-pr, starts PR-only
-@test "auth-pr: only an auth-only row judged under auth-pr passes the tier-3 gate, and promote tags it" {
+# hc-2205: login or access-control work the judge dispatched under auth-pr starts PR-only
+@test "auth-pr: promote tags a row judged under auth-pr, an unjudged one reaches the judge, and a #needs/human-merge tag holds one whatever its verdict" {
   pr_lane_ready
   echo '- (auth-pr) login or access-control work' >> "$DISPATCH_POLICY"
   row agent-runtime agent 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
-  row agent-runtime agent 'auth fits' '- [ ] feat(web): a logout link beside the oauth2 button #tier/3'
   row agent-runtime agent 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
-  row agent-runtime agent 'auth secret' '- [ ] feat(web): move the auth secret into config #tier/3'
-  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
-  jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  row agent-runtime agent 'auth tagged' '- [ ] feat(web): move the auth secret into config #tier/3 #needs/human-merge'
+  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth tagged' web3
+  jq -c '.rule = "auth-pr"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
+  # NEGATIVE CONTROL: the tagged row stays the human's under the same verdict (P5, ar-10077)
   run walk_store t3 ''
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
-  # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run walk_store t3 '' judging
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
-  # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  # (the walk names the auth-pr line for a row a word holds; the t3 walk above takes it only under the verdict)
-  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
-  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
-  sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
-  run walk_store t3 ''
-  assert_success
-  assert_output ''
-  sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth judged,auth unjudged'
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge'
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
@@ -447,32 +429,15 @@ J
   assert_success
   grep -qF '"key":"auth unjudged"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   assert_equal "$(pr_lane_keys)" 'auth judged'
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output --partial 'auth-pr'
-}
-
-@test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
-  pr_lane_ready
-  local w i=0
-  for w in auth oauth oauth2 authn authz authentication authorization; do
-    grep -qiE "$DISPATCH_T3_SKIP_WORDS" <<<"fix the $w check" || fail "$w is no skip word"
-    row agent-runtime agent "auth $((i += 1))" "- [ ] feat(web): fix the $w check #tier/3"
-  done
-  # NEGATIVE CONTROL: other words of the list are never auth-pr's
-  for w in 'the auth token secret' 'auth for prod' 'auth api key' 'the auth billing page' 'the sudo prompt'; do
-    row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
-  done
-  # The judge's walk passes any row that names auth words alone, so it lists those and no other.
-  run walk_store t3 '' judging
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }
 
 @test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug ap --tags 'auth-pr tier3' "feat(web): a read-only login page" >/dev/null
-  cmd_start --item ap >/dev/null || fail "start ap"
+  start_session --item ap >/dev/null || fail "start ap"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial '/one-shot --pr-only feat(web): a read-only login page'
   assert_output --partial 'security-engineer'
@@ -482,30 +447,18 @@ J
   # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug aq --tags 'tier3' "feat(web): a read-only login page" >/dev/null
-  cmd_start --item aq >/dev/null || fail "start aq"
+  start_session --item aq >/dev/null || fail "start aq"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial '--pr-only'
   refute_output --partial 'pr_owner=human'
   refute_output --partial 'security-engineer'
 }
 
-@test "canary: a canary item starts on its task as written: no /one-shot and no PR or landing lines" {
-  project game beta "$SANDBOX/repos/game"
-  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug c --from canary --tags canary "Canary eval c: run fleet-bench canary start c" >/dev/null
-  cmd_start --item c >/dev/null || fail "start c"
-  run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --regexp 'bypassPermissions Canary\\ eval\\ c:\\ run\\ fleet-bench\\ canary\\ start\\ c$'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'Run agent-land in the foreground'
-  refute_output --partial 'PR body'
-}
-
 @test "red: a plain item's brief does not name fix-red" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
   agent-queue add --project game --slug p --tags 'ui' "fix p"
-  cmd_start --item p >/dev/null || fail "start p"
+  start_session --item p >/dev/null || fail "start p"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial 'fix-red'
 }

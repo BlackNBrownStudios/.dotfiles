@@ -131,7 +131,7 @@ function sessionsBody(d) {
   const t = d.table, rows = d.rows || [];
   // A phone draws the side list's compact rows; the table's facets and sort then sit in the bar.
   return rows.length
-    ? (isPhone() ? `<div class="panel">${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
+    ? (isPhone() ? `<div>${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
     : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended this week."}</div>`;
 }
 
@@ -181,8 +181,8 @@ function sideRow(r) {
   const idle = r.ended ? esc(r.ended) : r.idle_min == null ? "" : dur(r.idle_min);
   const pr = r.pr ? sessionPr(r) : "";
   const host = r.agent?.host || "";
-  return `<button class="srow${isSel(r) ? " on" : ""}" data-key="${esc(r.key)}"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span>` +
-    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span><span class="sx">${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
+  return `<button class="srow kb-rowcard${isSel(r) ? " on" : ""}" data-key="${esc(r.key)}"><span data-role="status"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span></span>` +
+    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span><span class="sx" data-role="glance" data-last><span class="sxp">${esc(r.project)}${host ? " @" + esc(host) : ""}</span> ${pr || idle ? `<span class="sxr" data-whole>${pr}${pr && idle ? " | " : ""}${idle}</span>` : ""}</span></button>`;
 }
 
 function renderSide(scroll = false) {

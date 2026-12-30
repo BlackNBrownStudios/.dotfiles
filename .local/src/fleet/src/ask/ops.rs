@@ -1,12 +1,11 @@
 //! The `store` ops for the judge, the due pass, the unpark verb, the answer verbs and the delivery
 //! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`), with
-//! `post`, `check`, `card` and `trace`, and the one step judge-eval calls (`live-rules`). Each op
-//! loads agent-ask's settings once (`Env::load`), then runs its step.
+//! `post`, `check`, `card` and `trace`. Each op loads agent-ask's settings once (`Env::load`), then runs its step.
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
 use super::{
-    answer, check, delay, deliver, judge, learn, post, relay, reopen, settle, state, trace, view,
+    answer, check, deliver, judge, learn, pause, post, relay, reopen, settle, state, trace, view,
     EX_BAD_CALL,
 };
 
@@ -22,7 +21,7 @@ fn rest(c: &crate::call::Call) -> Vec<String> {
     c.words.clone()
 }
 
-/// The verbs, then the steps (`steps`); the last table owns the error.
+/// The verbs; the last arm owns the error.
 pub fn table(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "judge" => {
@@ -37,7 +36,7 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             let env = env()?;
             let Some(cap) = judge::precedents_cap() else {
                 eprintln!(
-                    "agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)"
+                    "agent-ask: the precedents could not be read (PRECEDENTS in ask-judge.conf)"
                 );
                 return Ok((String::new(), 1));
             };
@@ -78,6 +77,7 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "answer" => Ok((String::new(), relay::cli(&env()?, &rest(c)))),
         "said" => Ok((String::new(), relay::said(&rest(c)))),
+        "paused" => Ok(told(pause::paused(&env()?.root, &rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),
         "drop" => Ok(told(settle::drop(&env()?, &rest(c)))),
         "restore" => Ok(told(state::restore_ask(&env()?.root, w(0)))),
@@ -97,21 +97,6 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         "target" => Ok(reopen::target(&env()?, &rest(c))),
         "reopen" => Ok(reopen::reopen(&env()?, &rest(c))),
         "reopen-on-answer" => Ok((String::new(), reopen::reopen_on_answer(&env()?, &rest(c)))),
-        _ => steps(c),
-    }
-}
-
-/// The step judge-eval calls: the live rules.
-fn steps(c: &crate::call::Call) -> Result<Out, String> {
-    match c.op.as_str() {
-        "live-rules" => {
-            let env = env()?;
-            let out: Vec<String> = delay::live(&env)
-                .iter()
-                .map(|cell| format!("{}@{}", cell.rule, cell.level))
-                .collect();
-            Ok((lines(out), 0))
-        }
         op => Err(format!("no op {op}")),
     }
 }

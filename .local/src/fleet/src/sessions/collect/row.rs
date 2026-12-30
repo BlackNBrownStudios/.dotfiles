@@ -3,7 +3,7 @@
 //! its own name, its CPU the shard thread's. The values keep the names of the bash locals they
 //! were, and the rules each read applies live in the module it calls, with their whys.
 
-use super::super::gitfacts::{self, dash, Checkout};
+use super::super::gitfacts::{self, Checkout};
 use super::super::handed::{self, Handed};
 use super::super::health::{self, Activity};
 use super::super::landing::{self, OpenPr, TrainWait};
@@ -15,7 +15,8 @@ use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{append, Cfg, Cpu, Prof, QueueIndex};
-use crate::json::{self, Value};
+use crate::json::{self, truthy_text, Value};
+use crate::text::dash;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -90,9 +91,9 @@ impl<'a> Row<'a> {
         let mut m: HashMap<&'static str, String> =
             CELLS.iter().map(|k| (*k, String::new())).collect();
         for k in [
-            "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "icanary", "iat",
-            "sjob", "whead", "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth",
-            "qslot", "qrepo", "qpr", "qdir",
+            "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "iat", "sjob", "whead",
+            "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth", "qslot",
+            "qrepo", "qpr", "qdir",
         ] {
             m.insert(k, "-".into());
         }
@@ -281,7 +282,7 @@ impl<'a> Row<'a> {
     }
 
     /// The queue item's board row and starter, the session's carried asks, its
-    /// landers and canary, the landed PRs and where a moved item went (row.rs row_item). islugs
+    /// landers, the landed PRs and where a moved item went (row.rs row_item). islugs
     /// keeps every item running here (own:a,b). It sets qrow, the row's slice of the queue, which
     /// every later queue reader takes.
     fn item(&mut self) {
@@ -301,14 +302,13 @@ impl<'a> Row<'a> {
             me: self.v("me"),
         };
         let prs = format!("{}\n", self.v("prs"));
-        let canary = &self.ctx.cfg.rule.canary;
-        let f = row::row_item(self.p, &self.qrow, &prs, &r, canary, self.ctx.now);
+        let f = row::row_item(self.p, &self.qrow, &prs, &r, self.ctx.now);
         self.set_all(
             &[
-                "irel", "islug", "irow", "iby", "carried", "landers", "icanary", "landed", "iat",
+                "irel", "islug", "irow", "iby", "carried", "landers", "landed", "iat",
             ],
             vec![
-                f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.canary, f.landed, f.at,
+                f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.landed, f.at,
             ],
         );
     }
@@ -879,7 +879,7 @@ fn gate_probes(
 
 /// The tmux session of a target `[host@]server/session:window`.
 fn tmux_session(target: &str) -> String {
-    let t = crate::shepherd::marks::past_server(target);
+    let t = crate::text::after_slash(target);
     t.rsplit_once(':').map_or(t, |(t, _)| t).to_string()
 }
 
@@ -966,15 +966,6 @@ fn in_checkout(dir: &str, checkouts: &[String]) -> bool {
         .iter()
         .filter(|c| !c.is_empty())
         .any(|c| d.starts_with(&format!("{c}/")))
-}
-
-/// `(v // "")` as text, jq's `//` then string interpolation: empty for null or false.
-pub(super) fn truthy_text(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
-    }
 }
 
 /// `read -r` of `text` into `n` names with an IFS of whitespace `seps`: its first line split on runs

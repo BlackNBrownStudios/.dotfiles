@@ -11,8 +11,7 @@ use std::process::Stdio;
 
 /// The bash `die`: the message on stderr, exit 2.
 pub fn die(msg: &str) -> i32 {
-    eprintln!("fleet-shepherd: {msg}");
-    2
+    crate::die("fleet-shepherd", msg)
 }
 
 /// `HH:MM UTC MM-DD`, a log line's stamp.
@@ -38,7 +37,7 @@ pub fn log(ctx: &Ctx, text: &str) -> Result<(), String> {
     mkdir_ledger(ctx)?;
     sys::append(
         &ctx.ledger.join("log.md"),
-        &format!("- {}: {text}\n", line_stamp(now())),
+        format!("- {}: {text}\n", line_stamp(now())),
     )
     .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
 }
@@ -76,7 +75,7 @@ pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
         mkdir_ledger(ctx).and_then(|()| {
             sys::append(
                 &ctx.ledger.join("log.md"),
-                &format!("\n## {} {text}\n", day_stamp(now())),
+                format!("\n## {} {text}\n", day_stamp(now())),
             )
             .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
         })
@@ -132,7 +131,7 @@ fn rundown(ctx: &Ctx, title: &str) -> i32 {
         .unwrap_or_default();
     let _ = sys::append(
         &ctx.ledger.join("log.md"),
-        &format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
+        format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
     );
     println!("{}", f.display());
     0

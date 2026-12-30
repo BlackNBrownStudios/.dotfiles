@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue settle: cancel, return and a failed phase, human work, and who and why a close records.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 21 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -556,7 +555,7 @@ tags: validate" --project game --from shepherd "validate a"
   [ -n "$(item queued wb)" ]
 }
 
-@test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
+@test "the reap guard settles an item already in a dead hold in one pass, failed or cancelled, and a second pass changes nothing (ar-6144, ar-12293)" {
   export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug da "a"
   "$AQ" set da row=game:gm-1
@@ -583,6 +582,59 @@ tags: validate" --project game --from shepherd "validate a"
   assert_output ""
   assert_not_called "ptask"
   [ -z "$(asks)" ]
+  # ar-12293: where-is-our-rust-cozy-penguin-p2 and ar-12237 sat held on ar-11715, closed cancelled by a return,
+  # their after: set by hand while it was open and they were not queued, so the return took neither along.
+  "$AQ" add --project game --from shepherd --slug ca "a"
+  "$AQ" set ca row=game:gm-11
+  "$AQ" return ca --why "back to its row" >/dev/null
+  legacy cb "after: ca" --project game --from shepherd "b"
+  "$AQ" set cb row=game:gm-12; "$AQ" set cb open_pr=o/game#9
+  run bash -c "'$AQ' show cb --json | jq -r .hold"
+  assert_output --partial "after ca closed cancelled, dead"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_equal "$("$AQ" show cb --json | jq -r .state)" done
+  f="$(done_item cb)"
+  [ "$(field "$f" end_reason)" = returned ]
+  [ "$(field "$f" cancel_cause)" = "returned with ca, which closed cancelled (end returned)" ]
+  assert_called "ptask game --owner agent tag --add after/gm-11 gm-12"
+  assert_called "ptask game --owner agent wait --unstart gm-12"
+  [ -z "$(asks)" ]
+  # A second pass finds nothing.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  # NEGATIVE CONTROL: after a drop its row never runs again, so the item stays for the cleanup loop, untouched.
+  "$AQ" add --project game --from shepherd --slug ya "a"
+  "$AQ" set ya row=game:gm-14
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop ya --as moot --why "set aside" >/dev/null
+  legacy yb "after: ya" --project game --from shepherd "b"
+  "$AQ" set yb row=game:gm-15
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  [ -n "$(item queued yb)" ]
+  [ -z "$(asks)" ]
+  # One with no row to go back to is asked about once, drop recommended: a returned item runs again from its row.
+  "$AQ" add --project game --from shepherd --slug xa "a"
+  "$AQ" set xa row=game:gm-13
+  "$AQ" return xa --why "back to its row" >/dev/null
+  legacy xn "after: xa" --project game --from shepherd "has no row"
+  run "$AQ" settle-after --all
+  assert_success
+  a="$(asks)"
+  [ "$(wc -l <<<"$a")" -eq 1 ]
+  grep -q "^recommend: drop" "$a"
+  grep -qx "options: retry|drop" "$a"
+  [ -n "$(field "$(item queued xn)" dead_ask)" ]
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(asks | wc -l)" -eq 1 ]
 }
 
 # ar-10810: set after= takes a board row's id, so a row dropped later is a hold that never releases.
@@ -1156,6 +1208,50 @@ already"
   assert_failure; assert_output ""
   run "$AQ" drop-evidence no-such --text "Org/game#8"
   assert_failure
+}
+
+# ar-11243: hub-core's row runner (`kblab item cancel`) clears both ids, so a session's drop through it read as the human's.
+# hub-core session_actions.rs "a_row_a_session_runs_still_reads_as_that_session" covers the runner's half.
+@test "a session whose ids a runner cleared, or a caller nothing could derive, is held as a session; the human and a timer are not" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "echo OPEN"
+  unset AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID
+  for s in w1 w2 w3; do "$AQ" add --project game --slug "$s" "$s" >/dev/null; done
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=Org/game#7 >/dev/null
+  # An agent's session, the human's own attended claude, one whose id no file names, and no answer at all.
+  for c in '{"kind":"session","claude":true,"session":"sess-9","item":"x-p1"}' '{"kind":"human","claude":true,"session":"sess-9"}' \
+    '{"kind":"machine","claude":true,"headless":true}' '{"kind":"unknown"}'; do
+    AGENT_CALLER_FAKE="$c" run "$AQ" drop w1 --why "dead chain"
+    assert_failure; assert_output --partial "w1 is work the human asked for"
+    AGENT_CALLER_FAKE="$c" run "$AQ" move w1 done --status cancelled --why "dead chain"
+    assert_failure; assert_output --partial "w1 is work the human asked for"
+    AGENT_CALLER_FAKE="$c" run "$AQ" drop own --why "moot"
+    assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here"
+  done
+  # A caller nothing could derive may be the human, so its refusal says why it is held; a session's does not.
+  AGENT_CALLER_FAKE='{"kind":"unknown"}' run "$AQ" drop w1
+  assert_failure; assert_output --partial "could not tell who runs this"
+  AGENT_CALLER_FAKE='{"kind":"unknown"}' CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop w1 --why "dead chain"
+  assert_failure; refute_output --partial "could not tell who runs this"
+  # The row's own argv names no reason, which a session owes.
+  AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"sess-9"}' run "$AQ" drop w1
+  assert_failure; assert_output --partial 'needs --why'
+  [ -n "$(item queued w1)" ] && [ -n "$(item running own)" ]
+  # The derived session signs its cancel, whatever id it exports.
+  "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"sess-9"}' CLAUDE_CODE_SESSION_ID=other run "$AQ" drop chore --why "moot"
+  assert_success
+  [ "$(field "$(done_item chore)" cancelled_by)" = sess-9 ]
+  # No claude above it: the ids ssh forwards still name a session, and with none it is the human or a timer.
+  AGENT_CALLER_FAKE='{"kind":"human"}' CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop w1 --why "dead chain"
+  assert_failure; assert_output --partial "w1 is work the human asked for"
+  AGENT_CALLER_FAKE='{"kind":"human"}' run "$AQ" drop w1
+  assert_success
+  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$AQ" drop w2
+  assert_success
+  AGENT_CALLER_FAKE='{"kind":"human"}' run "$AQ" drop own
+  assert_success
 }
 
 # ar-9849: sessions cancelled items whose PRs were still open, and nothing owned those PRs after (private #302,

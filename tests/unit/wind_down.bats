@@ -1,11 +1,8 @@
 #!/usr/bin/env bats
-# wind-down.sh — arm/fire a teardown of Claude's OWN tmux window.
+# wind-down — arm/fire a teardown of Claude's OWN tmux window.
 #
 # This file is the highest blast radius in the repo: it schedules `kill-window` and
-# `kill-session` against a live server, and until now it had no tests at all. Not
-# because nobody tried — the script had no source guard, so sourcing it fell into the
-# verb dispatch, hit the usage arm and `exit 2`'d the runner. Untestable by
-# construction. The guard came with this file.
+# `kill-session` against a live server.
 #
 # Everything here runs against the tmux STUB. That is not a compromise for this
 # subject, it is the point: a test that drives a real server to check "does it kill
@@ -17,25 +14,15 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  WIND_DOWN="$REPO_ROOT/.local/src/tmux/wind-down.sh"
+  WIND_DOWN="$REPO_ROOT/.local/bin/wind-down"
   SPIN_DIR="$HOME/.agent/spin-down"
   export TMUX="fake" TMUX_PANE="%12"
 }
 
 # Run a verb as a subprocess, the way the Stop hook does.
-wd() { run env TMUX="${TMUX:-}" TMUX_PANE="${TMUX_PANE:-}" bash "$WIND_DOWN" "$@"; }
+wd() { run env TMUX="${TMUX:-}" TMUX_PANE="${TMUX_PANE:-}" "$WIND_DOWN" "$@"; }
 
 mk_sentinel() { SENTINEL="$BATS_TEST_TMPDIR/s.request"; cat > "$SENTINEL"; }
-
-# ── the source guard ─────────────────────────────────────────────────────────
-
-@test "sourcing defines the functions without dispatching a verb" {
-  # The guard this file's existence depends on. Without it, `source` reaches the case
-  # statement with $1 unset and exits 2.
-  run bash -c 'source "$1"; declare -F cmd_arm cmd_fire cmd_note >/dev/null && echo DEFINED' _ "$WIND_DOWN"
-  assert_success
-  assert_output 'DEFINED'
-}
 
 # ── arm ──────────────────────────────────────────────────────────────────────
 
@@ -122,7 +109,7 @@ session=cockpit
 pane=%12
 EOF
   printf '@1\n@2\n' > "$NOTES_FIXTURE/tmux.window_ids"   # @7 absent
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   assert_output --partial 'already gone'
   run grep -E 'kill-window|kill-session|run-shell' "$NOTES_FIXTURE/calls.log"
@@ -136,7 +123,7 @@ target=@7
 session=ghost
 EOF
   : > "$NOTES_FIXTURE/tmux.no-session"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   assert_output --partial 'gone'
   run grep -E 'kill-window|kill-session|run-shell' "$NOTES_FIXTURE/calls.log"
@@ -148,19 +135,19 @@ EOF
 scope=window
 session=cockpit
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_failure
   assert_output --partial 'no target'
 }
 
 @test "fire refuses a sentinel path that does not exist" {
-  run bash "$WIND_DOWN" fire "$BATS_TEST_TMPDIR/nope.request"
+  run "$WIND_DOWN" fire "$BATS_TEST_TMPDIR/nope.request"
   assert_failure
   assert_output --partial 'not found'
 }
 
 @test "fire with no argument at all refuses" {
-  run bash "$WIND_DOWN" fire
+  run "$WIND_DOWN" fire
   assert_failure
   assert_output --partial 'not found'
 }
@@ -176,12 +163,12 @@ pane=%12
 EOF
   printf '@7\n' > "$NOTES_FIXTURE/tmux.window_ids"
   printf '@7 cockpit:3\n' > "$NOTES_FIXTURE/tmux.window_labels"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_success
-  assert_output --partial "close.sh window '@7'"
-  refute_output --partial 'close.sh session'
+  assert_output --partial "tmux-close window '@7'"
+  refute_output --partial 'tmux-close session'
 }
 
 @test "fire saves the pane's whole history on the kill's server before the close, and no empty file when there is none" {
@@ -196,7 +183,7 @@ EOF
   printf '@7\n' > "$NOTES_FIXTURE/tmux.window_ids"
   printf '@7 cockpit:3\n' > "$NOTES_FIXTURE/tmux.window_labels"
   printf 'the conversation\n> a draft never sent\n' > "$NOTES_FIXTURE/tmux.capture.%12"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep -h 'a draft never sent' "$WIND_DOWN_HISTORY_DIR"/*-cockpit_3-abc-123.txt
   assert_success
@@ -204,7 +191,7 @@ EOF
   assert_output --partial '-S - -t %12'
   # Nothing captured (the pane printed nothing): no file left behind.
   rm -f "$WIND_DOWN_HISTORY_DIR"/* "$NOTES_FIXTURE/tmux.capture.%12"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   [ -z "$(ls -A "$WIND_DOWN_HISTORY_DIR")" ]
 }
@@ -215,12 +202,12 @@ scope=session
 target=@7
 session=cockpit
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   # tmux-close gets the window too: it closes only that when cockpit is a world session.
-  assert_output --partial "close.sh session 'cockpit' --window '@7'"
-  refute_output --partial 'close.sh window'
+  assert_output --partial "tmux-close session 'cockpit' --window '@7'"
+  refute_output --partial 'tmux-close window'
 }
 
 @test "the scheduled kill is backgrounded on the tmux server, not a child of the hook" {
@@ -231,7 +218,7 @@ scope=session
 target=@7
 session=cockpit
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_output --partial 'run-shell -b'
   # From /, not the hook's cwd: a job started in the worktree holds it against the reap.
@@ -250,7 +237,7 @@ EOF
   mkdir -p "$HOME/.local/bin"
   printf '#!/usr/bin/env bash\necho pinned\nexit 0\n' > "$HOME/.local/bin/tmux-tags"
   chmod +x "$HOME/.local/bin/tmux-tags"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   assert_output --partial 'pinned'
   assert_output --partial 'left open'
@@ -269,9 +256,9 @@ EOF
   mkdir -p "$HOME/.local/bin"
   printf '#!/usr/bin/env bash\necho pinned\nexit 0\n' > "$HOME/.local/bin/tmux-tags"
   chmod +x "$HOME/.local/bin/tmux-tags"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'cockpit'"
+  assert_output --partial "tmux-close session 'cockpit'"
 }
 
 # ── note ─────────────────────────────────────────────────────────────────────
@@ -282,11 +269,11 @@ EOF
   # The first draft has no final newline: the next block still starts on its own line.
   printf '# Session wrap-up - one' > "$BATS_TEST_TMPDIR/a.md"
   printf '# Session wrap-up - two\n' > "$BATS_TEST_TMPDIR/b.md"
-  run bash "$WIND_DOWN" note "$BATS_TEST_TMPDIR/a.md"
+  run "$WIND_DOWN" note "$BATS_TEST_TMPDIR/a.md"
   assert_success
   assert_output --regexp "^$HOME/\.agent/sessions/[^/]+/[0-9]{4}-[0-9]{2}-[0-9]{2}-wind-down\.md$"
   local note="$output"
-  run bash "$WIND_DOWN" note "$BATS_TEST_TMPDIR/b.md"
+  run "$WIND_DOWN" note "$BATS_TEST_TMPDIR/b.md"
   assert_success
   run cat "$note"
   assert_output "$(printf '# Session wrap-up - one\n\n# Session wrap-up - two')"
@@ -294,9 +281,9 @@ EOF
 
 @test "note with no draft, or an empty one, refuses and writes nothing" {
   : > "$BATS_TEST_TMPDIR/empty.md"
-  run bash "$WIND_DOWN" note "$BATS_TEST_TMPDIR/empty.md"
+  run "$WIND_DOWN" note "$BATS_TEST_TMPDIR/empty.md"
   assert_failure 2
-  run bash "$WIND_DOWN" note
+  run "$WIND_DOWN" note
   assert_failure 2
   assert [ -z "$(find "$HOME/.agent/sessions" -name '*-wind-down.md' 2>/dev/null)" ]
 }
@@ -357,7 +344,7 @@ target=@7
 session=repo-agent-1
 worktree=$HOME/.worktrees/repo-agent-1
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_success
@@ -365,8 +352,8 @@ EOF
   assert_output --partial "wt reap --after-kill '$HOME/.worktrees/repo-agent-1'"
   # The close must appear BEFORE the reap in the chain, not after it.
   local chain="$output"
-  [ "${chain%%close.sh session*}" != "$chain" ] || fail "no kill in the chain at all"
-  local before_kill="${chain%%close.sh session*}"
+  [ "${chain%%tmux-close session*}" != "$chain" ] || fail "no kill in the chain at all"
+  local before_kill="${chain%%tmux-close session*}"
   case "$before_kill" in
     *"wt reap"*) fail "the reap is scheduled BEFORE the kill -- it would always refuse" ;;
   esac
@@ -380,7 +367,7 @@ target=@7
 session=cockpit
 worktree=
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   refute_output --partial 'wt reap'
@@ -394,7 +381,7 @@ target=@7
 session=repo-agent-1
 worktree=$HOME/.worktrees/vanished
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   refute_output --partial 'wt reap'
@@ -434,6 +421,15 @@ SID_A="11111111-2222-3333-4444-555555555555"
   [ -e "$SPIN_DIR/$SID_A.fired" ] || fail "another session's FAIL held it: $(ls "$SPIN_DIR")"
 }
 
+@test "with no wind-down build the Stop hook says so in fire.log, not silently" {
+  CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_PROJECT_DIR="$REPO_ROOT" wd arm
+  run env CLAUDE_PROJECT_DIR="$REPO_ROOT" \
+    bash "$REPO_ROOT/.claude/hooks/stop-post.d/95-wind-down.sh" <<<"{\"session_id\":\"$SID_A\"}"
+  assert_success
+  assert_output --partial 'is not built'
+  grep -q 'not fired: .* is not built' "$SPIN_DIR/fire.log" || fail "no fire.log line: $(cat "$SPIN_DIR/fire.log" 2>/dev/null)"
+}
+
 @test "arm records the Claude session id, and an empty one outside Claude" {
   CLAUDE_CODE_SESSION_ID="$SID_A" wd arm
   assert_success
@@ -454,11 +450,11 @@ target=@7
 session=cockpit
 sid=$SID_A
 EOF
-  CLAUDE_SCRATCH_ROOT="$HOME/scratch" run bash "$WIND_DOWN" fire "$SENTINEL"
+  CLAUDE_SCRATCH_ROOT="$HOME/scratch" run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_output --partial "rm -rf -- '$HOME/scratch'/*/'$SID_A'"
-  local before_kill="${output%%close.sh session*}"
+  local before_kill="${output%%tmux-close session*}"
   case "$before_kill" in
     *"rm -rf"*) fail "the scratchpad goes BEFORE the kill -- Claude would lose it mid-turn" ;;
   esac
@@ -475,7 +471,7 @@ target=@7
 session=cockpit
 sid=$bad
 EOF
-    run bash "$WIND_DOWN" fire "$SENTINEL"
+    run "$WIND_DOWN" fire "$SENTINEL"
     assert_success
     run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
     refute_output --partial 'rm -rf'
@@ -498,7 +494,7 @@ session=cockpit
 sid=$SID_A
 EOF
   printf '@7\n' > "$NOTES_FIXTURE/tmux.window_ids"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   grep -qx 'resume: run: agent-ask reopen' "$asks/mine.md"
   grep -qxF "reopen: $SID_A" "$asks/joined.md"
@@ -523,7 +519,7 @@ session=cockpit
 sid=not-a-sid
 EOF
   printf '@7\n' > "$NOTES_FIXTURE/tmux.window_ids"
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep -E '^(resume|reopen):' "$HOME/.agent/asks/demo/mine.md"
   assert_failure
@@ -536,7 +532,7 @@ EOF
 SID_A=11111111-2222-3333-4444-555555555555
 SID_B=66666666-7777-8888-9999-aaaaaaaaaaaa
 
-disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$1" disarm' _ "$WIND_DOWN" "$1"; }
+disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID "$1" disarm' _ "$WIND_DOWN" "$1"; }
 
 @test "disarm removes this session's sentinel, keyed by sid alone or by an older project prefix" {
   mkdir -p "$SPIN_DIR"
@@ -600,7 +596,7 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
 @test "disarm falls back to CLAUDE_CODE_SESSION_ID when stdin has no payload" {
   mkdir -p "$SPIN_DIR"
   touch "$SPIN_DIR/$SID_A.request"
-  run env CLAUDE_CODE_SESSION_ID="$SID_A" bash "$WIND_DOWN" disarm </dev/null
+  run env CLAUDE_CODE_SESSION_ID="$SID_A" "$WIND_DOWN" disarm </dev/null
   assert_success
   [ ! -e "$SPIN_DIR/$SID_A.request" ] || fail "env fallback did not disarm"
 }
@@ -608,7 +604,7 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
 # ── dispatch ─────────────────────────────────────────────────────────────────
 
 @test "an unknown verb is a usage error, not a silent no-op" {
-  run bash "$WIND_DOWN" detonate
+  run "$WIND_DOWN" detonate
   assert_failure
   assert_output --partial 'usage:'
 }
@@ -629,7 +625,7 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
   grep -qx 'pane=%31' "$SPIN_DIR/$sid.fired"
   grep -qx "sid=$sid" "$SPIN_DIR/$sid.fired"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh window '@7'"
+  assert_output --partial "tmux-close window '@7'"
 }
 
 @test "close takes a headless opencode run's ses_ id, which the shepherd's takeover closes (ar-9347)" {
@@ -639,7 +635,7 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
   assert_success
   grep -qx 'sid=ses_eval4f2a' "$SPIN_DIR/ses_eval4f2a.fired"
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh window '@7'"
+  assert_output --partial "tmux-close window '@7'"
 }
 
 @test "close refuses a missing pane or a malformed session id and touches nothing" {
@@ -702,7 +698,7 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 
 @test "arm in a background session records its daemon job and touches no tmux" {
   bg_stubs; mk_job "$SID_A"
-  bg_arm TMUX="" TMUX_PANE="%29" bash "$WIND_DOWN" arm
+  bg_arm TMUX="" TMUX_PANE="%29" "$WIND_DOWN" arm
   assert_success
   assert_output --partial "background session '72e3cb7a' will stop"
   run grep -E '^(scope|target|sid)=' "$SPIN_DIR/$SID_A.request"
@@ -714,14 +710,14 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 @test "arm in a background session with CLAUDE_CODE_SESSION_KIND unset still arms the stop (ar-4749)" {
   # 2026-11-23 job 72e3cb7a ran with KIND unset and JOB_DIR set: its own job state is the proof.
   bg_stubs; mk_job "$SID_A"
-  run env -u CLAUDE_CODE_SESSION_KIND CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR="$JOB" TMUX="" TMUX_PANE="" bash "$WIND_DOWN" arm
+  run env -u CLAUDE_CODE_SESSION_KIND CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR="$JOB" TMUX="" TMUX_PANE="" "$WIND_DOWN" arm
   assert_success
   assert_output --partial "background session '72e3cb7a' will stop"
   run grep -E '^(scope|target)=' "$SPIN_DIR/$SID_A.request"
   assert_output "$(printf 'scope=bg\ntarget=72e3cb7a')"
   # Negative control: a job whose state names another session is not this one's, KIND unset or not.
   rm -f "$SPIN_DIR/$SID_A.request"; mk_job "$SID_B"
-  run env -u CLAUDE_CODE_SESSION_KIND CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR="$JOB" TMUX="" TMUX_PANE="" bash "$WIND_DOWN" arm
+  run env -u CLAUDE_CODE_SESSION_KIND CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR="$JOB" TMUX="" TMUX_PANE="" "$WIND_DOWN" arm
   assert_failure
   assert_output --partial 'not inside tmux'
   assert_output --partial 'does not name session'
@@ -730,7 +726,7 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 @test "arm in a background session that inherited TMUX still arms the stop, never the pane" {
   # The daemon can carry the TMUX and TMUX_PANE of the foreground claude that spawned it.
   bg_stubs; mk_job "$SID_A"
-  bg_arm TMUX="fake" TMUX_PANE="%29" bash "$WIND_DOWN" arm --session
+  bg_arm TMUX="fake" TMUX_PANE="%29" "$WIND_DOWN" arm --session
   assert_success
   assert_output --partial 'only it stops'
   run grep -E '^(scope|target|pane)=' "$SPIN_DIR/$SID_A.request"
@@ -742,11 +738,11 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 @test "a claude started inside a background session never arms a stop of its parent's job" {
   # It inherits JOB_DIR (and KIND) with a session id of its own: its own window closes, as any.
   bg_stubs; mk_job "$SID_B"
-  bg_arm bash "$WIND_DOWN" arm
+  bg_arm "$WIND_DOWN" arm
   assert_success
   run grep -E '^scope=' "$SPIN_DIR/$SID_A.request"
   assert_output 'scope=window'
-  bg_arm TMUX="" TMUX_PANE="" bash "$WIND_DOWN" arm
+  bg_arm TMUX="" TMUX_PANE="" "$WIND_DOWN" arm
   assert_failure
   assert_output --partial 'not inside tmux'
 }
@@ -754,7 +750,7 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 @test "a claude started inside a background session with KIND unset closes its own window, never the parent's job" {
   # KIND is not part of the guard (ar-4749): the parent job's state names another session.
   bg_stubs; mk_job "$SID_B"
-  run env -u CLAUDE_CODE_SESSION_KIND CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR="$JOB" bash "$WIND_DOWN" arm
+  run env -u CLAUDE_CODE_SESSION_KIND CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR="$JOB" "$WIND_DOWN" arm
   assert_success
   run grep -E '^scope=' "$SPIN_DIR/$SID_A.request"
   assert_output 'scope=window'
@@ -765,7 +761,7 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 @test "arm in a background session records the worktree it runs in" {
   bg_stubs; mk_job "$SID_A"; mk_worktree
   cd "$HOME/.worktrees/repo-agent-1"
-  bg_arm TMUX="" bash "$WIND_DOWN" arm
+  bg_arm TMUX="" "$WIND_DOWN" arm
   assert_success
   run grep '^worktree=' "$SPIN_DIR/$SID_A.request"
   assert_output "worktree=$HOME/.worktrees/repo-agent-1"
@@ -773,13 +769,13 @@ bg_arm() { run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" C
 
 @test "arm in a background session with no job dir, or with no setsid to detach the stop, arms nothing" {
   bg_stubs; mk_job "$SID_A"
-  run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR='' TMUX='' bash "$WIND_DOWN" arm
+  run env CLAUDE_CODE_SESSION_KIND=bg CLAUDE_CODE_SESSION_ID="$SID_A" CLAUDE_JOB_DIR='' TMUX='' "$WIND_DOWN" arm
   assert_failure
   rm "$BATS_TEST_TMPDIR/bin/setsid"
   # A PATH with bash, jq and git but no setsid.
   local bin="$BATS_TEST_TMPDIR/nosetsid"; mkdir -p "$bin"
   local t; for t in bash jq git dirname readlink mkdir date cat basename; do ln -s "$(command -v "$t")" "$bin/$t"; done
-  bg_arm TMUX='' PATH="$bin" bash "$WIND_DOWN" arm
+  bg_arm TMUX='' PATH="$bin" "$WIND_DOWN" arm
   assert_failure
   assert_output --partial 'claude stop 72e3cb7a'
   run bash -c 'ls "$1"/*.request 2>/dev/null | wc -l' _ "$SPIN_DIR"
@@ -796,7 +792,7 @@ label=bg-72e3cb7a
 worktree=$HOME/.worktrees/repo-agent-1
 sid=$SID_A
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep '^setsid' "$NOTES_FIXTURE/calls.log"
   assert_success
@@ -836,13 +832,13 @@ EOF
   printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/sleep"; chmod +x "$BATS_TEST_TMPDIR/bin/sleep"
   printf '#!/bin/sh\necho "claude $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$1" = stop ] && exit "${STOP_RC:-0}"\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/claude"
   cp "$SENTINEL" "$SENTINEL.keep"
-  STOP_RC=1 run bash "$WIND_DOWN" fire "$SENTINEL"
+  STOP_RC=1 run "$WIND_DOWN" fire "$SENTINEL"
   assert_success
   run grep -c '^wt reap' "$SPIN_DIR/fire.log"
   assert_output '0'
   run grep 'claude stop 72e3cb7a failed' "$SPIN_DIR/fire.log"
   assert_success
-  STOP_RC=0 run bash "$WIND_DOWN" fire "$SENTINEL.keep"
+  STOP_RC=0 run "$WIND_DOWN" fire "$SENTINEL.keep"
   assert_success
   run grep -c "^wt reap --after-kill $HOME/.worktrees/repo-agent-1" "$SPIN_DIR/fire.log"
   assert_output '1'
@@ -855,7 +851,7 @@ scope=bg
 target=72e3cb7a; rm -rf ~
 sid=$SID_A
 EOF
-  run bash "$WIND_DOWN" fire "$SENTINEL"
+  run "$WIND_DOWN" fire "$SENTINEL"
   assert_failure
   run grep -E 'setsid|claude' "$NOTES_FIXTURE/calls.log"
   assert_failure

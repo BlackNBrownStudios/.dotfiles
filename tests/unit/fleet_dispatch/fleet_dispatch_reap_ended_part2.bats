@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 150 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -121,7 +120,7 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .tags] | join(" ")')" "queued yes ask:$id=a+b"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .tags] | join(" ")')" "queued yes ask/$id/a/b"
   # Held, it is settled: no second note, no stuck row; its row carries the wait, so the sweep returns it there.
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
@@ -129,9 +128,9 @@ load 'fleet_dispatch_reap_ended'
   assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c "queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
-  promote_back "ask:$id=a+b"
+  promote_back "ask/$id/a/b"
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
+  assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask/$id/a/b"
   # NEGATIVE CONTROL: with the ask answered, an ended run goes back for its final landing as before.
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null

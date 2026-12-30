@@ -21,6 +21,12 @@ pub struct Post<'a> {
     pub why: &'a str,
     pub context: &'a str,
     pub resume: &'a str,
+    /// Empty: no `--task`; else the queue item it holds.
+    pub task: &'a str,
+    /// Empty: no `--blocker`; else the key a second post on the same blocker joins.
+    pub blocker: &'a str,
+    /// Empty: no `--agent`, so agent-ask names none; else the tool the ask is filed for.
+    pub agent: &'a str,
     pub question: &'a str,
 }
 

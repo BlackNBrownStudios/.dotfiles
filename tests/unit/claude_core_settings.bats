@@ -1,14 +1,17 @@
 #!/usr/bin/env bats
-# .claude/core/settings.json, the work machine's Claude settings, holds the same env and a subset of
-# the deny list of .claude/settings.json, and no hook but large-read-guard, failed-output-note and the wind-down pair, so
-# the two cannot drift and no fleet hook reaches a work machine (docs/operations/work-machine.md).
+# .claude/settings.json is this repo's Claude project file and the work machine's user settings
+# (work-machine/manifest). It holds the same env and a subset of the deny list of the fleet file,
+# .claude/fleet/settings.json (a personal machine's ~/.claude/settings.json, by .stow-local-links), and no
+# hook but large-read-guard and failed-output-note, so the two cannot drift and no fleet hook reaches a
+# work machine (docs/operations/work-machine.md). A project file overrides the user file's values, so on
+# a personal machine it must change nothing the fleet file sets.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   ROOT="$BATS_TEST_DIRNAME/../.."
-  CORE="$ROOT/.claude/core/settings.json"
-  FULL="$ROOT/.claude/settings.json"
+  CORE="$ROOT/.claude/settings.json"
+  FULL="$ROOT/.claude/fleet/settings.json"
 }
 
 @test "core env equals the personal env" {
@@ -16,12 +19,13 @@ setup() {
   assert_output true
 }
 
-# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it. The env
-# name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
+# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it: Bash was 14.4M of
+# 18.5M tool chars in hand sessions before their first compaction (2026-12-28), so the cap is 6000 (ar-12211).
+# The env name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
 @test "both settings cap a command's output in the context, and neither sets the env name that does not" {
   run jq -r '[.bashOutputMaxChars, (.env | has("BASH_MAX_OUTPUT_LENGTH"))] | join(" ")' "$CORE" "$FULL"
   assert_success
-  assert_output $'12000 false\n12000 false'
+  assert_output $'6000 false\n6000 false'
 }
 
 # A context edit that drops old history rewrites the cached conversation from that point on each
@@ -61,11 +65,27 @@ setup() {
   assert_line 'Read(**/.env)'
 }
 
-@test "the core hooks are large-read-guard, failed-output-note and the wind-down disarm and fire, nothing else" {
+@test "the core hooks are large-read-guard and failed-output-note, nothing else" {
   run jq -r '[.hooks | to_entries[] | .key as $e | .value[].hooks[] | "\($e) \(.command)"] | sort | join("\n")' "$CORE"
   assert_output "$(printf '%s\n' \
     'PostToolUseFailure python3 ~/.claude/hooks/failed-output-note.py || true' \
-    'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true' \
-    'Stop bash ~/.claude/hooks/stop-post.d/95-wind-down.sh' \
-    'UserPromptSubmit bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm')"
+    'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true')"
+}
+
+@test "every core value the fleet file also sets is the fleet file's, so the project file overrides nothing on a personal machine" {
+  run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '
+    ($c[0] | del(.hooks, .permissions.allow, .permissions.deny, .enabledPlugins)) as $core
+    | [$core | paths(scalars) | select(. as $p | $f[0] | getpath($p) != null)
+       | select(. as $p | ($core | getpath($p)) != ($f[0] | getpath($p))) | join(".")] | .[]'
+  assert_success
+  assert_output ''
+}
+
+@test "each core hook is the fleet file's hook, byte for byte, so a personal machine runs it once" {
+  run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '
+    [$f[0].hooks | to_entries[] | .key as $e | .value[] | .matcher as $m | .hooks[] | "\($e) \($m) \(.command)"] as $fleet
+    | $c[0].hooks | to_entries[] | .key as $e | .value[] | .matcher as $m | .hooks[]
+    | "\($e) \($m) \(.command)" | select(IN($fleet[]) | not)'
+  assert_success
+  assert_output ''
 }

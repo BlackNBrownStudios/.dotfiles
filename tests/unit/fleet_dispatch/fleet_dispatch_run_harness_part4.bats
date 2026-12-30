@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 168 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
 
@@ -78,7 +77,7 @@ load 'fleet_dispatch_run_harness'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item mm-log on razer-laptop'
   [ -n "$(qitem queued mm-log)" ] || fail "the item that ssh-es to the mac-mini left the queue: $output"
-  assert_output --partial 'it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
+  assert_output --partial 'it needs a host that trusts only fleet clients, such as the fleet lease holder, the mac-mini or the Android emulator host (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item mm-log --host razer-laptop
   assert_output --partial 'mm-log stays queued: it needs a host that trusts only fleet clients'
   [ -n "$(qitem queued mm-log)" ] || fail "the refused hand start moved the item: $output"
@@ -238,7 +237,7 @@ load 'fleet_dispatch_run_harness'
 }
 
 
-@test "negative control: a harness's max_tier keeps a tier-2 item off it, pinned or routed; a tier-1 item and a tier-3 canary run on it" {
+@test "negative control: a harness's max_tier keeps a tier-2 item off it, pinned or routed; a tier-1 item runs on it" {
   run_room 1
   route_ready
   printf 'sk-nim\n' > "$SANDBOX/nim.key"; touch "$SANDBOX/eval-nim.json"
@@ -266,13 +265,8 @@ case "$1" in log) echo run-9 ;; classify)
     assert_output --partial "queue item pin-nim has no source with room it may run on: nim: its max_tier in $DISPATCH_HARNESSES is not 1, 2 or 3"
   done
   assert_not_called 'opencode run'
-  # Positive controls: the same pinned item as a tier-3 canary starts on nim (a canary opens no PR;
-  # the queue's own canaries are tier 3 by their tier3 tag), and so does a tier-1 item, so each
-  # refusal above came from max_tier alone.
+  # Positive control: a tier-1 item starts on nim, so each refusal above came from max_tier alone.
   harness_set '.harnesses.nim.max_tier = 1'
-  canary_item pin-nim c-1; agent-queue set pin-nim tags="canary tier3" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item pin-nim on nim (glm), the harness it is pinned to'
   agent-queue add --project game --slug pin-nim-1 --agent nim --priority urgent --tags tier1 "Fix the load menu" >/dev/null
   agent-queue set pin-nim-1 model=glm >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

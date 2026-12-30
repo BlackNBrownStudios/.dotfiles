@@ -14,7 +14,7 @@ setup() {
   require_tmux || return 1
   tmux_passthrough_shim
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   SRV="batsboard$$" OUT="batsboardo$$"
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"
   mkdir -p "$TMUX_SERVERS_DIR"

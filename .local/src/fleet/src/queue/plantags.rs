@@ -12,7 +12,12 @@ use crate::clock;
 
 /// The words that make the time after them a start no earlier than it, never a deadline ("done
 /// before X" is one), each ending in the space the time follows.
-const HOLD_WORDS: [&str; 3] = ["nothing before ", "not before ", "no earlier than "];
+const HOLD_WORDS: [&str; 4] = [
+    "nothing before ",
+    "not before ",
+    "no earlier than ",
+    "waits on ",
+];
 
 /// What a phase line's tags put on its item.
 #[derive(Debug, Default, PartialEq)]
@@ -114,6 +119,9 @@ pub(super) fn prose_at(name: &str) -> Result<Option<String>, String> {
         };
         let rest = &name[i + w.len()..];
         if let Some(at) = time_at(rest) {
+            if let Some(zone) = other_zone(rest) {
+                return Err(format!("{}{} {}", w, &rest[..16], zone));
+            }
             return Ok(Some(at));
         }
         let rb = rest.as_bytes();
@@ -127,6 +135,18 @@ pub(super) fn prose_at(name: &str) -> Result<Option<String>, String> {
         }
     }
     Ok(None)
+}
+
+/// The zone word after the time `s` opens with when it is one [`time_at`] does not read (`PST`,
+/// `PT`, `CET`): two to four capitals, so the hold is refused instead of read as local.
+fn other_zone(s: &str) -> Option<&str> {
+    let w = s.get(16..)?.strip_prefix(' ')?;
+    let end = w
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(w.len());
+    let z = &w[..end];
+    ((2..=4).contains(&z.len()) && z != "UTC" && z.bytes().all(|b| b.is_ascii_uppercase()))
+        .then_some(z)
 }
 
 /// The `at:YYYY-MM-DDTHH:MM` (local) that `s` opens with, as [`prose_at`] reads it.
@@ -151,7 +171,7 @@ fn time_at(s: &str) -> Option<String> {
 /// Why add --plan refuses open phase `n`'s line: an `#at/` that names no time, two times (its
 /// `(at ...)` marker's is `marker`), or a gate tag its item cannot carry. A line kept on a board row
 /// (`has_row`) leaves its gates to the row, which holds them.
-pub(super) fn refusal(n: u64, name: &str, marker: Option<&str>, has_row: bool) -> Option<String> {
+pub(super) fn refusal(n: &str, name: &str, marker: Option<&str>, has_row: bool) -> Option<String> {
     let two = || {
         Some(format!(
             "phase {n}: its line names two start times; hold the phase to one"
@@ -191,6 +211,43 @@ mod tests {
     use super::{line_tags, prose_at, refusal, LineTags};
     use crate::clock;
 
+    #[test]
+    fn waits_on_a_date_is_a_hold_and_an_unread_date_is_refused() {
+        let line = "P7c judge the snapshots: waits on 2027-01-06 09:00";
+        assert_eq!(line_tags(line).at.as_deref(), Some("at:2027-01-06T09:00"));
+        assert_eq!(refusal("7c", line, None, false), None);
+        let bad = "P7c judge the snapshots: waits on 2027-01-06";
+        assert!(refusal("7c", bad, None, false)
+            .unwrap()
+            .contains("a time the queue does not read"));
+        for text in [
+            "P9 fix the filer `waits on 2027-01-06 09:00`",
+            "P9 waits on the deploy",
+            "P9 awaits on 2027-01-06 09:00",
+        ] {
+            assert_eq!(line_tags(text).at, None, "{text}");
+            assert_eq!(refusal("9", text, None, false), None, "{text}");
+        }
+        assert!(refusal("7c", line, Some("at:2027-01-07T09:00"), false)
+            .unwrap()
+            .contains("two start times"));
+        let pst = "P7c judge: waits on 2027-01-06 09:00 PST";
+        assert!(refusal("7c", pst, None, false)
+            .unwrap()
+            .contains("09:00 PST"));
+        assert_eq!(line_tags(pst).at, None);
+        assert_eq!(
+            line_tags("P7c waits on 2027-01-06 09:00 UTC").at,
+            prose_at("P7c not before 2027-01-06 09:00Z").unwrap()
+        );
+        assert_eq!(
+            line_tags("P7c waits on 2027-01-06 09:00 then judge")
+                .at
+                .as_deref(),
+            Some("at:2027-01-06T09:00")
+        );
+    }
+
     /// The local `at:` of the UTC minute `utc` (`YYYY-MM-DDTHH:MM`), as the test host's zone reads it.
     fn local_of(utc: &str) -> String {
         format!(
@@ -217,10 +274,10 @@ mod tests {
         // A tag still wins over the words when both name the same time; two times are refused.
         let both = "P2 b #at/2026-12-30/0915 not before 2026-12-30 09:15";
         assert_eq!(line_tags(both).at.as_deref(), Some("at:2026-12-30T09:15"));
-        assert_eq!(refusal(2, both, None, false), None);
+        assert_eq!(refusal("2", both, None, false), None);
         assert_eq!(
             refusal(
-                2,
+                "2",
                 "P2 b (at 2026-12-30 09:00) not before 2026-12-30 09:15",
                 Some("at:2026-12-30T09:00"),
                 true
@@ -241,7 +298,7 @@ mod tests {
             "P2 b cannot before 2026-12-29 22:00",
         ] {
             assert_eq!(prose_at(s), Ok(None), "{s}");
-            assert_eq!(refusal(2, s, None, false), None, "{s}");
+            assert_eq!(refusal("2", s, None, false), None, "{s}");
         }
     }
 
@@ -263,7 +320,7 @@ mod tests {
             ),
         ] {
             assert_eq!(line_tags(s).at, None, "{s}");
-            let e = refusal(2, s, None, true).unwrap();
+            let e = refusal("2", s, None, true).unwrap();
             assert!(
                 e.starts_with(&format!("phase 2: its line says \"{words}\"")),
                 "{e}"
@@ -303,37 +360,37 @@ mod tests {
         // NEGATIVE CONTROL: a PR number, an owner/repo#N, a code span and a tag that is no gate read as none.
         let s = "P2 b (#6784) o/r#12 `#needs/x #after/ar-1 #size/l` #why/fault";
         assert_eq!(line_tags(s), LineTags::default());
-        assert_eq!(refusal(2, s, None, false), None);
+        assert_eq!(refusal("2", s, None, false), None);
     }
 
     #[test]
     fn a_gate_it_cannot_carry_or_a_bad_time_is_refused_and_a_rows_gate_is_not() {
         for t in ["after/ar-7", "ask/A1", "pr/o/r/12", "hold/mac", "outbox/x"] {
             let line = format!("P2 b #{t}");
-            let e = refusal(2, &line, None, false).unwrap();
+            let e = refusal("2", &line, None, false).unwrap();
             assert!(
                 e.starts_with(&format!("phase 2: #{t} is a board gate")),
                 "{e}"
             );
             // A line kept on its board row: the row holds the gate.
-            assert_eq!(refusal(2, &line, None, true), None, "{t}");
+            assert_eq!(refusal("2", &line, None, true), None, "{t}");
         }
         assert_eq!(
-            refusal(2, "P2 b #at/tomorrow", None, true).unwrap(),
+            refusal("2", "P2 b #at/tomorrow", None, true).unwrap(),
             "phase 2: #at/tomorrow names no time the queue reads; write #at/YYYY-MM-DD/HHMM or (at YYYY-MM-DD HH:MM)"
         );
         let two = Some("phase 2: its line names two start times; hold the phase to one");
         assert_eq!(
-            refusal(2, "P2 b #at/0900 #at/1000", None, false).as_deref(),
+            refusal("2", "P2 b #at/0900 #at/1000", None, false).as_deref(),
             two
         );
         let marker = Some("at:2026-12-23T03:00");
         assert_eq!(
-            refusal(2, "P2 b #at/2026-12-24/0300", marker, false).as_deref(),
+            refusal("2", "P2 b #at/2026-12-24/0300", marker, false).as_deref(),
             two
         );
         assert_eq!(
-            refusal(2, "P2 b #at/2026-12-23/0300 #needs/x", marker, false),
+            refusal("2", "P2 b #at/2026-12-23/0300 #needs/x", marker, false),
             None
         );
     }

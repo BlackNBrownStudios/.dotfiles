@@ -10,6 +10,7 @@ use super::admit::{land_objects, land_step_refs};
 use super::{board, store};
 use crate::json::Value;
 use agent_core::caller::base;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -122,18 +123,19 @@ impl Item {
         names_row(&self.row, id) || words(&self.takes).iter().any(|t| names_row(t, id))
     }
 
-    /// A canary replays a landed phase's task word for word and owns no phase.
+    /// A canary (a done item of the run type ar-12044 deleted, kept in the queue's history, which the
+    /// epics join reads) replayed a landed phase's task word for word and owns no phase.
     pub fn replay(&self) -> bool {
         self.from == "canary"
     }
 
-    /// PLAN_ITEMS_JQ `names_plan`: its `plan:` is a file of that name, or (a canary aside) its task
+    /// Its `plan:` is a file of that name, or (a canary aside) its task
     /// names the file.
     pub fn names_plan(&self, plan: &str) -> bool {
         self.names_base(base(plan))
     }
 
-    /// PLAN_ITEMS_JQ `names_base`: names_plan for a plan file's name, which a caller that tests many
+    /// names_plan for a plan file's name, which a caller that tests many
     /// plans against many items has cut once (bench/epics.rs, ar-8853).
     pub fn names_base(&self, b: &str) -> bool {
         base(&self.plan) == b || (!self.replay() && self.task.contains(&format!("/{b}")))
@@ -239,10 +241,13 @@ impl Item {
     /// The asker's own item, which owns nothing for it: its `session:` is `me`, or `reads_sessions`
     /// and its `sessions:` lists `sid`.
     pub fn of_session(&self, me: &str, sid: &str) -> bool {
-        (!me.is_empty() && self.session == me)
-            || (self.reads_sessions(me)
-                && !sid.is_empty()
-                && self.sessions.split(' ').any(|x| x == sid))
+        (!me.is_empty() && self.session == me) || (self.reads_sessions(me) && self.builds_for(sid))
+    }
+
+    /// The session `sid` works this item: its `sessions:` lists it (bare ids, as the plan ledger writes
+    /// them). False for no id.
+    pub fn builds_for(&self, sid: &str) -> bool {
+        !sid.is_empty() && self.sessions.split(' ').any(|x| x == sid)
     }
 
     /// `of_session` reads its `sessions:`: its `session:` is not `me` but is empty or `me` past
@@ -255,7 +260,7 @@ impl Item {
         !(self.session == me && !me.is_empty()) && (self.session.is_empty() || self.session == bare)
     }
 
-    /// PLAN_ITEMS_JQ `holds_plan`: it holds phases of `plan` for a session reading its own plan's
+    /// It holds phases of `plan` for a session reading its own plan's
     /// open phases: its `plan:` is a file of that name, or (a canary aside) its task says
     /// `Phase N of <path>` with the file's name in that path, before any `: `, `; ` or `.md ` (a
     /// later path is cited, not held). A task that only cites the path holds none (ar-288).
@@ -271,7 +276,7 @@ impl Item {
                 }))
     }
 
-    /// PLAN_ITEMS_JQ `holds_any_plan`: true of every item `holds_plan` is true of for some plan, so
+    /// True of every item `holds_plan` is true of for some plan, so
     /// fleet-sessions keeps only those once a pass and tests each row's plan on them alone (ar-8333).
     pub fn holds_any_plan(&self) -> bool {
         !self.plan.is_empty() || (!self.replay() && !phase_refs(&self.task).is_empty())
@@ -335,7 +340,7 @@ fn phase_ref(s: &str) -> Option<usize> {
     r.starts_with(['~', '/']).then(|| s.len() - r.len())
 }
 
-/// Every PLAN_ITEMS_JQ phase reference in `task`, as its global match finds them (each at a word
+/// Every phase reference in `task`, as its global match finds them (each at a word
 /// boundary, the next search from the end of the last): the text from the path's `~` or `/` to the
 /// end of its line.
 fn phase_refs(task: &str) -> Vec<&str> {
@@ -689,17 +694,11 @@ fn names_row(v: &str, id: &str) -> bool {
     v == id || v.strip_suffix(id).is_some_and(|p| p.ends_with(':'))
 }
 
-/// The leading digits of `s` and what follows, at least one digit.
-fn digits(s: &str) -> Option<(&str, &str)> {
-    let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    (e > 0).then(|| s.split_at(e))
-}
-
 /// task_plan_phase: `(<plan file>, <phase>)` when a task's first line opens "P6 of <plan>" or "Phase
 /// 6 of the plan <plan>", or carries "Plan: <plan> phase P3" (plan_landed reads the same two forms).
 pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
     let first = ["Phase ", "P"].iter().find_map(|lead| {
-        let (n, rest) = digits(line.strip_prefix(lead)?)?;
+        let (n, rest) = super::hold::split_digits(line.strip_prefix(lead)?)?;
         let rest = rest.strip_prefix(" of ")?;
         maybe(rest, "the plan ")
             .find_map(md_path_shortest)
@@ -732,7 +731,7 @@ fn md_path_then(s: &str, ok: impl Fn(&str) -> bool) -> Option<&str> {
 /// The phase number and the rest of `t` when it opens " phase P3" or " phase 3".
 fn phase_after(t: &str) -> Option<(&str, &str)> {
     let t = t.strip_prefix(" phase ")?;
-    digits(t.strip_prefix('P').unwrap_or(t))
+    super::hold::split_digits(t.strip_prefix('P').unwrap_or(t))
 }
 
 /// task_plan_phases: each `(<plan file>, <phases>)` a task or row brief says it runs: its first line's
@@ -773,6 +772,48 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
             })
         });
     store::newest_done(named.collect::<Vec<_>>())
+}
+
+/// Whether a returned item holds what a new item filed from its row would lose, so the row's promote
+/// reopens it (addrun returned_work): a PR, a pushed branch, a salvage, a reviewed PR (a validate item's
+/// work, with its verdict), a command (`run`: a job's, admitted once, which a row cannot carry), or the
+/// origin of an item another item filed (`from: item:`, with its `takes`).
+pub fn carries_work(field: &dyn Fn(&str) -> String) -> bool {
+    ["pr", "branch", "salvage", "review_pr", "run"]
+        .iter()
+        .any(|k| !field(k).is_empty())
+        || field("from").starts_with("item:")
+}
+
+/// The rows, `<board>:<key>` lowercased, whose newest done item (newest_done's order) went back to them
+/// holding what a new item would lose (carries_work), which the row's promote reopens (addrun returned_work). Read in one pass
+/// over the done items: a board walk asks it of every row a file lock holds.
+pub fn rows_with_returned_work(dir: &Path) -> HashSet<String> {
+    let mut newest = HashMap::new();
+    let days = store::done_days(dir);
+    for f in days.iter().flat_map(|d| store::items_in(d)) {
+        let Ok(text) = fs::read(&f) else { continue };
+        let text = String::from_utf8_lossy(&text);
+        let field = |k: &str| {
+            let head = text.lines().take_while(|l| *l != "---");
+            let mut at = head.filter_map(|l| l.strip_prefix(k)?.strip_prefix(':'));
+            at.next().unwrap_or("").trim()
+        };
+        let work = field("end_reason") == "returned" && carries_work(&|k| field(k).to_string());
+        let mtime = fs::metadata(&f).and_then(|m| m.modified()).ok();
+        let run = (field("finished").to_string(), mtime, f.clone(), work);
+        let from = field("from").strip_prefix("board:").unwrap_or("");
+        for row in [field("row"), from].into_iter().filter(|r| !r.is_empty()) {
+            let kept = newest
+                .entry(row.to_ascii_lowercase())
+                .or_insert_with(|| run.clone());
+            if run > *kept {
+                *kept = run.clone();
+            }
+        }
+    }
+    let with_work = newest.into_iter().filter(|(_, run)| run.3);
+    with_work.map(|(row, _)| row).collect()
 }
 
 #[cfg(test)]
@@ -1287,6 +1328,31 @@ mod tests {
             Some(d.join("done/2026-12-03/c.md"))
         );
         assert_eq!(row_last_done(d, "ar:ar-2"), None);
+    }
+
+    #[test]
+    fn a_row_has_returned_work_by_its_newest_run_alone() {
+        let s = Scratch::new("owners-returned");
+        let done = |name: &str, head: &str| {
+            write(
+                &s.0.join(format!("done/2026-12-0{name}.md")),
+                &format!("slug: x\n{head}\n---\nbranch: said in the brief\n"),
+            )
+        };
+        let back = "end_reason: returned\nfinished: 2026-12-02T10:00:00Z";
+        done("2/a", &format!("{back}\nrow: ar:AR-1\nbranch: b"));
+        done("2/b", &format!("{back}\nfrom: board:ar:ar-2\npr: o/r#1"));
+        done("2/f", &format!("{back}\nrow: ar:ar-5\nfrom: item:other"));
+        done("2/g", &format!("{back}\nrow: ar:ar-6\nrun: deploy-step x"));
+        // none of these: no work on it, and a later run that ended
+        done("2/c", &format!("{back}\nrow: ar:ar-3"));
+        done("2/d", &format!("{back}\nrow: ar:ar-4\nbranch: b"));
+        done(
+            "3/e",
+            "finished: 2026-12-03T10:00:00Z\nrow: ar:ar-4\npr: o/r#2",
+        );
+        let want = ["ar:ar-1", "ar:ar-2", "ar:ar-5", "ar:ar-6"].map(String::from);
+        assert_eq!(rows_with_returned_work(&s.0), HashSet::from(want));
     }
 
     #[test]

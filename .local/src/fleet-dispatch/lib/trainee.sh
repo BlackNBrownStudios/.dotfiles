@@ -21,17 +21,17 @@ trainee_harnesses() {
 
 # route_store <store op> [args] -- an op of the harness route, the ladder gates, a launch, a lease or a placement (fleet
 # src/dispatch: routing.rs, source_gate.rs, gateway.rs, claude_start.rs, lease.rs, grants.rs, place.rs, mem.rs, route.rs,
-# hostrows.rs) under the settings and the pass's room reads it goes by. The exports
+# hostrows.rs) under the settings and the pass's room reads it goes by (the start's settings default in Rust,
+# dispatch_constants.rs, so none is exported here). The exports
 # stay in the subshell. trainee_store is the same for an op that reads the trainee block (TRAINEE_CONF), which
 # trainee_load reads in this shell first.
 route_store() {
-  (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
+  (export DISPATCH_KINDS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
      DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
      ACCT_ROWS ACCT_RC ACCT_DIR GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
-     FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
+     FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE MAX_LOAD WAKE_SETTLE_MIN \
      DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_YOUNG_SESSION_MIB ALERTS_WATCH TRIAGE_WATCH_STATE \
-     DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
-     LANE_CACHE LANE_FALLBACK_TTL DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
+     LANE_CACHE DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
      DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
    dispatch_store "$@")
 }
@@ -276,7 +276,7 @@ trainee_floor_promote() {
   key=$(jq -r .key <<<"$c"); board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
   if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $1"; return 1; fi
   PROMOTED=''; promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { shut+=("$1: could not promote row $key"); return 1; }
-  it=$(agent-queue show "$PROMOTED" --json --points); say "trainee floor: promoted row $key to queue item $PROMOTED for $1"
+  it=$(agent-queue show "$PROMOTED" --json --sizes); say "trainee floor: promoted row $key to queue item $PROMOTED for $1"
 }
 
 # trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
@@ -379,7 +379,7 @@ trainee_batch_start() {
   local waiting n want max full='' h open slug model live oldest age=-1 aged why='' batch
   waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
   [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
-  batch=$(agent-queue list --json --points --state active 2>/dev/null | jq -c 'select((" " + (.tags // "") + " ") | contains(" trainee-batch "))')
+  batch=$(agent-queue list --json --sizes --state active 2>/dev/null | jq -c 'select((" " + (.tags // "") + " ") | contains(" trainee-batch "))')
   if [ -n "$batch" ] && jq -se --slurpfile w <(jq -c .slug <<<"$waiting") 'any(.[]; .state == "running" or (.state != "queued" and any((.task // "") | scan("(?:^|\\n)## Queue item (\\S+)") | .[0]; IN($w[]))))' <<<"$batch" >/dev/null; then
     trainee_floor_log "$n diff(s) wait for the batch review already open"; return "$FLOOR_SHUT"
   fi
@@ -390,7 +390,7 @@ trainee_batch_start() {
     if [ "$DRY" = 1 ]; then trainee_floor_log "would start $slug, the batch review still queued"; return "$FLOOR_SHUT"; fi
     local before=${STARTED:-0} rc
     # Started as the pin leaves it: the item read above predates it.
-    trainee_reviewer_pin "$slug" && batch=$(agent-queue show "$slug" --json --points) ||
+    trainee_reviewer_pin "$slug" && batch=$(agent-queue show "$slug" --json --sizes) ||
       { trainee_floor_log "could not pin $slug to its reviewer"; return 1; }
     BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$batch" 1; rc=$?
     [ "${STARTED:-0}" -gt "$before" ] || trainee_floor_log "$slug, the batch review still queued, did not start this pass"
@@ -423,7 +423,7 @@ trainee_batch_start() {
     -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
     trainee_reviewer_pin "$slug" || { trainee_floor_log "could not file $slug" "could not file the batch review"; return 1; }
   trainee_floor_log "$slug reviews $n diff(s)$why" ""
-  BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(agent-queue show "$slug" --json --points)" 1
+  BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(agent-queue show "$slug" --json --sizes)" 1
 }
 
 # trainee_reviewer_pin <batch slug> -- pin the batch review to the harness that reviews it this pass:
@@ -457,7 +457,7 @@ trainee_review_live() {
 
 # trainee_land_items -> the queued lander and fix-ci items of trainee PRs, one json line each.
 trainee_land_items() {
-  agent-queue list --json --points --state queued 2>/dev/null | jq -c 'select((.trainee // "") != "" and (.pr_owner // "") != "" and (.pr // "") != "")'
+  agent-queue list --json --sizes --state active 2>/dev/null | jq -c 'select(.state == "queued") | select((.trainee // "") != "" and (.pr_owner // "") != "" and (.pr // "") != "")'
 }
 
 # trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing

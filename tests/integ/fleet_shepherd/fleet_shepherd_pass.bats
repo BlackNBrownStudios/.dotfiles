@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-shepherd pass (src/shepherd/ pass.rs, launch.rs, score.rs, ledger.rs): run and the scheduled pass in its tmux pane: the debounce, the run lock, the lease, scoring, the launcher and the log.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 71 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -687,26 +686,27 @@ aged() {
   done
 }
 
-@test "a pass runs agentctl-run under claude-telemetry.sh's environment, and without it where the file is not deployed" {
+@test "a pass exports claude-telemetry.sh's variables before agentctl-run, and starts without them where the file is missing or fails" {
   doc "[$(row a STALLED false false)]"
   run "$SH" run
   run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
   assert_output --regexp '^exec agentctl-run '
   mkdir -p "$HOME/.config/shared-hooks"
-  printf 'echo "$1" > "$HOME/telemetry.verb"; exec "${@:2}"\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  printf 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row b STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec bash .*/claude-telemetry\.sh exec agentctl-run '
+  run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_line --index 0 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced'
+  assert_line --index 1 --regexp '^exec agentctl-run '
   prompt >/dev/null
-  assert_equal "$(cat "$HOME/telemetry.verb")" exec
   assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
-  # A file older than its verbs exits 0 having run nothing: the pass still starts, without it.
-  echo 'export A=1' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  # One that fails to source: the pass still starts, without it.
+  echo 'if then' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row c STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec agentctl-run '
+  run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  refute_output --partial 'ENABLE_CLAUDEAI_MCP_SERVERS'
+  assert_line --index 1 --regexp '^exec agentctl-run '
 }
 
 @test "a pass starts on the account claude-acct room names; with none it starts on the best one and pages once, at normal, naming it" {

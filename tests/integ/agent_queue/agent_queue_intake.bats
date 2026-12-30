@@ -3,7 +3,6 @@
 # report, and the adds that go in from a session (land steps, plans, a session's follow-ups). The queue has no cap
 # (ar-7863). Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in
 # common.bash beside it.
-# shard-seconds: 14 (agent_queue_cap.bats less its cap and trim cases, pro rata)
 
 load 'common'
 
@@ -165,7 +164,7 @@ STUB
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
   assert_line "held orphan-p2 -> level:lv-21 (#after/lv-20)"
   # full and the first phase can start; the held second phase is a row, not an item.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
@@ -182,7 +181,7 @@ STUB
   printf '# Q\n\n## Phases\n\n- [ ] three\n' > "$SANDBOX/off.md"
   AGENT_ADMISSION_FILE="$SANDBOX/admission-off.json" AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/off.md" --project level --from auto:plans
   assert_output --partial "only the board fills the queue"
-  [ -z "$("$AQ" list --state queued --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
+  [ -z "$("$AQ" list --state queued,held --json | jq -r 'select(.slug | startswith("off-")) | .slug')" ]
 }
 
 @test "add --plan from a session whose own plan is another file turns that file into a pointer at the queued plan (ar-5445)" {
@@ -385,10 +384,11 @@ STUB
   run fb pipeline --check held
   assert_failure 1
   assert_output --partial "held-d (after up)"
-  # With no row, no reap step moves it, so the check passes it as the reap does (ar-10535).
+  # With no row, no reap step moves it, and the check names it all the same (ar-12146).
   "$AQ" set held-d row= >/dev/null
   run fb pipeline --check held
-  assert_success
+  assert_failure 1
+  assert_output --partial "held-d (after up)"
   # The writer: a return of an item with no row files its row, gated on what it waits on, and the
   # returned item names that row, so the row's promote reopens it with its work (ar-12003).
   : > "$NOTES_FIXTURE/calls.log"

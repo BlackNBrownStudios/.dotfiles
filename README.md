@@ -4,28 +4,7 @@ Personal dotfiles managed with GNU Stow. Beyond plain config, this repo also hos
 
 ## Layout
 
-| Path | What's there |
-|---|---|
-| `.zshrc`, `.bashrc`, `.commonrc`, `.tmux.conf`, `.gitconfig`, `.zprofile` | Shell + terminal multiplexer + git base config |
-| `.config/nvim/` | Neovim config (lua) |
-| `.config/{kitty,fish,zellij,wofi}/` | Terminal, shell, multiplexer, launcher |
-| `.config/{hypr,waybar,aerospace,karabiner,keyd}/` | Window manager + bar + key remapping (Linux + macOS) |
-| `.config/windows/{glazewm,powershell,terminal,wsl,zebar,scripts}/` | Windows + WSL counterparts |
-| `.config/{k9s,lazydocker,jesseduffield/lazygit}/` | Cluster + container + git TUIs |
-| `.config/rulesync-global/` | **Source of truth** for shared AI rules + MCP servers (fan-out to Claude/Codex/Gemini/OpenCode) |
-| `.config/codex/` | The Codex/opencode/Gemini sync (`sync-ai-global-config.sh`), Codex hooks source, project-checks heuristics; what each tool gets is in its README |
-| `.config/shared-hooks/` | `project-map.json`, session preflight, stale-plan archiver — used by all AI tools |
-| `.config/{agentctl,playwright,profile}/` | Local agent/orchestration runtime config |
-| `.claude/` | Claude Code harness — agents, skills, slash commands, hooks, settings (see below) |
-| `.opencode/`, `.cursor/`, `.codeium/` | Per-tool runtime state |
-| `.local/bin/` | Personal scripts on `$PATH` |
-| `.local/src/installation_scripts/` | Bootstrap installers (`install.sh`, `bootstrap.sh`, `linux/install_arch.sh`, `linux/install_debian.sh`, `linux/install_wsl.sh`, `mac/`, `windows/`, `android/`) |
-| `.local/src/{android-suite,gungan,profile-switch,theme,tmux,system,systemd}/` | Local tooling and helper scripts |
-| `.githooks/` | Repo-local git hooks: `pre-commit` (token scan), `pre-push` (the offline lint, fmt and clippy steps of `tests.yml`, picked by the pushed paths), `post-*` |
-| `.fonts/` | Bundled fonts |
-| `Media/` | Wallpapers / lock screen assets |
-| `AGENTS.md` | Codex root agent instructions (kept at repo root because Codex auto-loads it) |
-| `.ai-rc`, `.k8s-rc` | Sourced by `.commonrc` for AI/k8s shell helpers |
+The tree mirrors `$HOME`. What each top-level entry holds is the table in [docs/architecture.md](docs/architecture.md#layout), which `tests/lint.sh` checks against the tree.
 
 ## Cockpit (tmux)
 
@@ -33,7 +12,7 @@ The tmux cockpit (`.tmux.conf`, `.local/src/tmux/`, `.config/tmux-servers/`) has
 
 - Build: nothing for the scripts. The Rust parts (`agent-panel`, `hub`) are built by the installer, or `cargo build --release` in their crate under `.local/src/`.
 - Run: `stow --no-folding .`, then `tmx ensure hub` and `tmx hop hub`. `Prefix+r` re-reads the config.
-- Test: a PR's CI runs a fixed set (lint, the Rust crates, `tests/broad.txt`, the bats files it edits, `tests/pins.txt`'s files for the paths it changes) and the merge queue runs every test once, and an agent session runs no suite but those (one named file to iterate passes). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-pr` (the files `tests/pick.sh` picks for the change, host-safe; `test-fast` runs every file). The tmux ui tier runs only in the container: `make -C tests test-ui`.
+- Test: a PR's CI runs a fixed set (lint, the Rust crates, `tests/broad.txt`, the bats files it edits, `tests/pins.txt`'s files for the paths it changes) and the merge queue runs every test once, and an agent session runs no suite but those (one named file to iterate passes). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main | xargs)"` (the unit files the PR CI runs for the change, host-safe; `test-fast` runs every file). The tmux ui tier runs only in the container: `make -C tests test-ui`.
 - Standards: `.local/src/tmux/CONVENTIONS.md` (panel rules, each with the test that enforces it).
 
 ## Agent runtime
@@ -42,7 +21,7 @@ The agent fleet (`agentctl` runners, `agentctl-run`, `agent-queue`, `fleet-dispa
 
 - Build: nothing for the scripts. The views (`agent-web`, `hub`, `agent-panel`) are built by the installer, or `cargo build --release` in their crate under `.local/src/`.
 - Run: `stow --no-folding .` in both repos, then `agentctl reload` and `agentctl list`. `agent-hold set runners "<why>"` (from an agent session add `--until "+4 hours"`) stops every oneshot runner on every machine, `agent-hold release runners` lifts it.
-- Test: a PR's CI is the test run (an agent session runs at most one named file here). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-pr` for your change, or `make -C tests test-files FILES=unit/runner_contract.bats` for one file. `make -C tests test-rust` covers the crates.
+- Test: a PR's CI is the test run (an agent session runs at most one named file here). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main | xargs)"` for your change, or `make -C tests test-files FILES=unit/runner_contract.bats` for one file. `make -C tests test-rust` covers the crates.
 - Standards: [`.local/src/docs/standards.md`](.local/src/docs/standards.md) (each invariant with the test that holds it).
 
 ## Submodules
@@ -137,7 +116,7 @@ This dir is loaded by Claude Code as the project's harness layer:
 
   These counts are load-bearing only as a rough orientation — treat `ls ~/.claude/{agents,skills,commands}` as the truth, since the live registry merges this repo with the private overlay.
 - **`.claude/hooks/`** - Stop-hook gate runs `stop-checks.d/` (git health), then `stop-post.d/` (session register, plan sync to `~/.agent/plans/{project}/`, focus reconcile, anchor regen, ask-filed check, wind-down). Plus PreToolUse guards such as `walker-guards.py` (the Bash guards in one process) and `large-read-guard.py`. Topology and the per-script list: `.claude/hooks/README.md`.
-- **`.claude/settings.json` / `settings.local.json`** — permissions, env, hook wiring.
+- **`.claude/fleet/settings.json`** - the fleet's Claude settings (permissions, env, hook wiring); a personal machine's `~/.claude/settings.json` links to it by `.stow-local-links`. **`.claude/settings.json`** is this repo's work-safe project file, also the work machine's user settings.
 
 The Claude rules and the Codex `AGENTS.md` are deliberately kept in sync via the rulesync source — don't drift one from the other.
 
@@ -151,7 +130,6 @@ To type on an external keyboard set on top of the laptop, turn the laptop keyboa
 
 ## Filesystem conventions
 
-- `~/.bin` — apps
 - `~/src` — source
 - `~/dev` — projects
 - `~/.local/bin` — scripts

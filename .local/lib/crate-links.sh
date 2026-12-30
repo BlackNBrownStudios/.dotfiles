@@ -4,8 +4,7 @@
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
 # ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
-# build) borrow them (crate_borrow); tests/pick.sh picks the tests that run one when a change rebuilds
-# its crate (fronts).
+# build) borrow them (crate_borrow).
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
 
@@ -103,7 +102,7 @@ gone_entries() {
 }
 
 # bin_crate <checkout> <bin> [rev] -> the workspace member dir (relative to <checkout>) whose Cargo.toml
-# declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
+# declares [[bin]] <bin>, the crate a tool's code lives in now that every member builds
 # into the one .local/src/target; read at [rev] when given (a pull builds a head whose members the checkout
 # lacks yet); fails when no member does
 bin_crate() {
@@ -151,4 +150,4 @@ bin_path() {
 # ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
 # Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
 ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch

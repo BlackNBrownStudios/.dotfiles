@@ -187,6 +187,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
             v["owner"] = json!(r.who());
             v["depth"] = json!(if tree { r.depth } else { 0 });
             v["when"] = json!(r.when());
+            v["state_word"] = json!(r.state_word());
             v["actions"] = json!(r.actions());
             v
         })
@@ -196,7 +197,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
         "projects": f.projects,
         "rows": rows,
         "focus": f.focus,
-        "errors": f.errors,
+        "errors": f.unread(),
         "totals": f.totals,
         "tiers": f.agent_tiers(q.scope.split_once('/')),
         "inbox": f.inbox(q.scope.split_once('/')),
@@ -294,7 +295,7 @@ mod tests {
         // Every view is cut from the kept join per request, so a narrower query is still right.
         let q = BoardQuery {
             q: "priority:urgent".into(),
-            s: "all".into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         assert_eq!(texts(&shown(&again, &q)), ["ship"]);
@@ -334,24 +335,32 @@ mod tests {
     }
 
     #[test]
-    fn the_scope_narrows_before_the_view_and_the_rows_keep_the_tables_order() {
+    fn the_rows_keep_the_tables_order_under_the_clis_tiers_line() {
         let f = fixture();
         // Every owner's rows: Board opens on mine, the human's, and these are the agent's.
         let every = BoardQuery {
-            s: "all".into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let all = shown(&f, &every);
-        // The agent sheet's order: Next up by rank, Board, then the closed rows.
-        assert_eq!(texts(&all), ["ship", "water", "tidy", "lint"]);
+        // The agent sheet's order: Next up by rank, then Board. A closed row is on its own chip.
+        assert_eq!(texts(&all), ["ship", "water", "tidy"]);
         let labels: Vec<&str> = all["rows"]
             .as_array()
             .unwrap()
             .iter()
             .map(|r| r["label"].as_str().unwrap())
             .collect();
-        assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)", "DONE 11-05 (1)"]);
-        assert_eq!(all["rows"][3]["when"], "11-05  pr 63");
+        assert_eq!(labels, ["NEXT UP (2)", "", "BOARD (1)"]);
+        let done = shown(
+            &f,
+            &BoardQuery {
+                s: "done".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(done["rows"][0]["label"], "DONE 11-05 (1)");
+        assert_eq!(done["rows"][0]["when"], "11-05  pr 63");
         assert_eq!(
             all["rows"][0]["owner"], "agent",
             "who does it, the sheet with no tag"
@@ -363,31 +372,33 @@ mod tests {
             "no tiers from notes, no line, never a 0"
         );
         let tiered = Feed {
-            tiers: Some("Today 3 | Release epics 0 | Epic backlog 0".into()),
+            tiers: Some("Open 3 | Release epics 0 | Epic backlog 0".into()),
             ..f.clone()
         };
         assert_eq!(
             shown(&tiered, &every)["tiers"],
-            "Today 3 | Release epics 0 | Epic backlog 0",
-            "the CLI's words, as the feed carries them"
+            "Open 3 | Release epics 0 | Epic backlog 0 | Filed today 0",
+            "the CLI's words, as the feed carries them, and the day's filing"
         );
         assert!(all.get("sprints").is_none(), "Board shows rows only");
+    }
 
+    #[test]
+    fn the_scope_narrows_before_the_view_and_a_query_narrows_the_chips() {
+        let f = fixture();
         let q = BoardQuery {
             scope: "bnb/demo".into(),
             q: "priority:low".into(),
-            s: "all".into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let one = shown(&f, &q);
         assert_eq!(texts(&one), ["tidy"]);
         assert_eq!(one["table"]["total"], 3, "the total is the scope's");
         assert_eq!(one["table"]["shown"], 1);
-        assert_eq!(one["table"]["states"][8]["name"], "urgent");
-        assert_eq!(
-            one["table"]["states"][8]["n"], 0,
-            "the query narrows the chips"
-        );
+        let states = one["table"]["states"].as_array().unwrap();
+        let done = states.iter().find(|c| c["name"] == "done").unwrap();
+        assert_eq!(done["n"], 0, "the query narrows the chips");
     }
 
     #[test]
@@ -422,7 +433,7 @@ mod tests {
             })
             .collect();
         let every = BoardQuery {
-            s: "all".into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let one = shown(&f, &every);
@@ -432,7 +443,7 @@ mod tests {
 
         let q = BoardQuery {
             pg: "2".into(),
-            s: "all".into(),
+            s: tasks::OPEN_ROWS.into(),
             ..Default::default()
         };
         let two = shown(&f, &q);
@@ -445,6 +456,6 @@ mod tests {
 
         let small = shown(&fixture(), &q);
         assert!(small["table"].get("pager").is_none(), "one page is unpaged");
-        assert_eq!(texts(&small).len(), 4);
+        assert_eq!(texts(&small).len(), 3);
     }
 }

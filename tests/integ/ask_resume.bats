@@ -127,7 +127,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 }
 
 # -- answering is starting --
-# agent-web, fleet.sh and the CLI all answer through `agent-ask answer`, so the resume has to
+# agent-web, fleet-view and the CLI all answer through `agent-ask answer`, so the resume has to
 # follow from it (its queued delivery, `deliver`) or an answer given on one of them goes nowhere.
 
 @test "answering a gate runs its resume, once, with no separate ask-resume call" {
@@ -177,7 +177,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 live_judge() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
   sandbox_runner_on ask-judge
-  agent_conf_set ask-judge PRECEDENTS 30   # the setting runner.ask-judge.PRECEDENTS, which the judge reads
+  agent_conf_set ask-judge PRECEDENTS 30   # the judge reads its cap from this conf line
   cat > "$BATS_TEST_TMPDIR/judge" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"fleet-scope":{"evidence":"","met":false},"ci-capacity":{"evidence":"","met":false},"takes-away":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'
@@ -571,7 +571,7 @@ agent-queue move $slug review | sid= item=$slug"
 # -- a start of an item (ar-6089: ask VmlrxU's resume named ar-5588, cancelled when its park requeued it) --
 
 fleet_dispatch_stub() {
-  printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
+  printf '#!/usr/bin/env bash\nprintf "origin=%%s\\nfleet-dispatch %%s\\n" "${START_ORIGIN:-}" "$*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
   chmod +x "$SANDBOX/bin/fleet-dispatch"
 }
 
@@ -602,7 +602,8 @@ start_ask() { # $1=resume
   local id; id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
   AQ_STATE=queued ask-resume "$id"
   run calls
-  assert_output --partial 'fleet-dispatch start --item ar-1'
+  # The ask's start, never the human's own: a hand origin would lend its session their trust.
+  assert_output --partial $'origin=ask\nfleet-dispatch start --item ar-1'
 }
 
 @test "a dispatch hold keeps a run: start, unmarked, until the release, and one granted to its row goes" {

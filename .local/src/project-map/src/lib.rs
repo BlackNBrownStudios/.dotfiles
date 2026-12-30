@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+mod fields;
+
 pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
@@ -103,6 +105,21 @@ pub fn canonical(name: &str) -> String {
 /// stripped, as `resolve_project_name` answers then.
 pub fn project_for_path(path: &str) -> String {
     cached().map_or_else(|| bare_name(path), |r| r.project_for_path(path))
+}
+
+/// The project a worktree session is named for: a panel target's "<world>/" and ":<window>" and
+/// the "-agent-N" worktree suffix off (lab/demo-agent-4:1 -> demo). The one place it is stripped.
+pub fn session_project(s: &str) -> &str {
+    let s = s.split_once('/').map_or(s, |(_, r)| r);
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let s = match s.rsplit_once(':') {
+        Some((h, n)) if !h.is_empty() && digits(n) => h,
+        _ => s,
+    };
+    match s.rsplit_once("-agent-") {
+        Some((h, n)) if !h.is_empty() && digits(n) => h,
+        _ => s,
+    }
 }
 
 /// What git says about the checkout holding a directory, read off `.git` without running git:
@@ -419,13 +436,7 @@ impl Registry {
     /// first in key order, which may not be `project_repo_path`'s (file order): compare two
     /// answers of this, never one with the shell's.
     pub fn repo_path(&self, name: &str) -> Option<&str> {
-        let repo = self
-            .tracker(name)
-            .and_then(|t| t.get("repo"))
-            .and_then(Value::as_str)
-            .filter(|r| !r.is_empty())
-            .unwrap_or(name);
-        self.paths_of(repo).next()
+        self.paths_of(self.repo_name(name)).next()
     }
 
     /// The host of forge `forge` (`forges.<forge>`); None when the
@@ -915,6 +926,20 @@ fn branch_app(branch: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_project_strips_world_window_and_agent() {
+        for (s, want) in [
+            ("demo-agent-4", "demo"),
+            ("unity-core-playground-agent-60", "unity-core-playground"),
+            ("lab/demo-agent-4:1", "demo"),
+            ("hub/demo:2", "demo"),
+            ("demo", "demo"),
+            ("agent-7", "agent-7"),
+        ] {
+            assert_eq!(session_project(s), want, "{s}");
+        }
+    }
+
     #[test]
     fn agent_queue_project_map_wins() {
         let p = |s: &str| Some(PathBuf::from(s));

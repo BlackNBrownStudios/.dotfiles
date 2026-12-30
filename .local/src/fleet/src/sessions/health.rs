@@ -5,7 +5,7 @@
 //! `crate::streaks`, shared with fleet-bench.
 
 use super::git::{self, pass_fill, NO_LAZY_FETCH};
-use super::gitfacts::{after_slash, has_commit};
+use super::gitfacts::has_commit;
 use super::pass::Pass;
 use super::runs;
 use crate::clock;
@@ -230,7 +230,7 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
     stuck_fill(p, dir, repo, r);
     let base = git::default_base(dir, &p.base());
     let unknown = format!("UNKNOWN\t-\t-\t{repo}\n");
-    let reds = match runs::branch_runs(p, dir, after_slash(&base)) {
+    let reds = match runs::branch_runs(p, dir, crate::text::after_slash(&base)) {
         Err(4) => return format!("UNKNOWN\t-\t-\t{repo}\tledger\n"),
         Err(_) => return unknown,
         Ok(text) => match reds(&text, r.partial, r.stale_hours) {
@@ -338,7 +338,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    super::git::land(&p.file(&format!("prstuck_{slug}")), &lines);
+    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only
@@ -369,7 +369,7 @@ pub struct Activity<'a> {
     /// The head to read CI at, or `-` for the checkout's HEAD.
     pub head: &'a str,
     pub now: i64,
-    /// The edit tools' ERE (edit-tools.sh edit_tools_re).
+    /// The edit tools' ERE (agent-core transcript::edit_tools_re).
     pub edit_re: &'a str,
 }
 
@@ -441,7 +441,7 @@ fn ci_word(text: &str, head: &str, now: i64) -> Option<String> {
 /// A row's PHASES cell: `-` for no plan (or one the row is in whose file is gone), `missing` for a
 /// plan file that is gone, `none` for a plan with no phases, else `<done>/<total>`.
 pub fn phases_word(plan: &str, inplan: &str, done: &str, total: &str) -> String {
-    let there = plan != "-" && Path::new(plan).is_file();
+    let there = plan != "-" && Path::new(&agent_core::paths::plan_file(plan)).is_file();
     match () {
         _ if plan == "-" || (inplan == "1" && !there) => "-".into(),
         _ if !there => "missing".into(),

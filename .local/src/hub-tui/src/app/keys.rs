@@ -7,9 +7,9 @@ impl App {
         self.tab = t;
         self.scroll = 0;
         self.infra_open = None;
-        self.log_days = false;
-        self.log_actions = false;
-        self.log_work = false;
+        self.log.days = false;
+        self.log.actions = false;
+        self.log.work = false;
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
@@ -126,7 +126,7 @@ impl App {
             let feed = self.tasks.as_ref().and_then(|t| t.as_ref().ok());
             if self.pv.page_key(&mut self.tv, k, pg, feed, self.page) {
                 self.scroll = 0;
-                self.read_sprint_due();
+                self.read_inner_due();
                 return true;
             }
         }
@@ -402,21 +402,21 @@ impl App {
     /// or h go back. Otherwise Left/Right step the inner tabs, h opens the day list, a `FOLDS`
     /// key opens the inner tab holding its section, and the day's keys.
     pub(super) fn log_key(&mut self, k: KeyEvent) -> bool {
-        if self.log_days {
+        if self.log.days {
             if matches!(
                 k.code,
                 KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('h')
             ) {
-                self.log_days = false;
+                self.log.days = false;
                 self.scroll = 0;
                 return true;
             }
             return self.history_key(k);
         }
-        if self.log_work && self.work_key(k) {
+        if self.log.work && self.work_key(k) {
             return true;
         }
-        if self.log_actions && self.actions_key(k) {
+        if self.log.actions && self.actions_key(k) {
             return true;
         }
         match k.code {
@@ -427,28 +427,22 @@ impl App {
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
             KeyCode::Char('W') => {
                 self.log_go("work");
-                self.log_work = true;
+                self.log.work = true;
             }
             KeyCode::Char('A') => {
                 self.log_go("actions");
-                self.log_actions = true;
-            }
-            // Enter and `/` are the table of the inner tab shown, Work's or Actions'.
-            KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("work") =>
-            {
-                self.log_work = true;
-                return k.code == KeyCode::Enter || self.work_key(k);
+                self.log.actions = true;
             }
             KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("actions") =>
+                if self.log_shows("work") || self.log_shows("actions") =>
             {
-                self.log_actions = true;
-                return k.code == KeyCode::Enter || self.actions_key(k);
+                return self.log_enter(k)
             }
+            // `s` is the Changes switch: sync- and tree-only changes shown or hidden.
+            KeyCode::Char('s') if self.log_shows("changes") => self.log.noisy = !self.log.noisy,
             KeyCode::Char('h') => {
                 self.log_go("day");
-                self.log_days = true;
+                self.log.days = true;
                 self.scroll = 0;
             }
             KeyCode::Char(c) if FOLDS.iter().any(|f| f.1 == c) => {
@@ -467,17 +461,35 @@ impl App {
         true
     }
 
+    /// Enter and `/` are the table of the inner tab shown, Work's or Actions' (a table that has
+    /// the keys passed them on, so they are the day's).
+    fn log_enter(&mut self, k: KeyEvent) -> bool {
+        if self.log.work || self.log.actions {
+            return self.today_key(k);
+        }
+        if self.log_shows("work") {
+            self.log.work = true;
+            return k.code == KeyCode::Enter || self.work_key(k);
+        }
+        self.log.actions = true;
+        k.code == KeyCode::Enter || self.actions_key(k)
+    }
+
     pub(super) fn actions_key(&mut self, k: KeyEvent) -> bool {
         log_table_key::<hub_core::actions::Action>(
             &mut self.actions_table,
-            &mut self.log_actions,
+            &mut self.log.actions,
             k,
         )
     }
 
     /// The Work table's keys, and `d` to step its window. A past day in the stepper is the
-    /// window while it is picked, so the first `d` goes back to the window it replaced.
+    /// window while it is picked, so the first `d` goes back to the window it replaced. Work has
+    /// no state chips, as on the web (`status:failed` is a query), so `f` picks none.
     pub(super) fn work_key(&mut self, k: KeyEvent) -> bool {
+        if self.work_table.typing.is_none() && k.code == KeyCode::Char('f') {
+            return true;
+        }
         if self.work_table.typing.is_none() && k.code == KeyCode::Char('d') {
             if self.day.is_some() {
                 self.open_day(None);
@@ -486,7 +498,7 @@ impl App {
             }
             return true;
         }
-        log_table_key::<hub_core::worklog::Work>(&mut self.work_table, &mut self.log_work, k)
+        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log.work, k)
     }
 
     /// The day's keys on Log: `[` and `]` step a day, n and N jump between sections.
@@ -623,35 +635,38 @@ impl App {
     }
 
     /// Log's day list's keys: j/k pick a day, Enter opens it.
-    pub(super) fn history_key(&mut self, k: KeyEvent) -> bool {
+    fn history_key(&mut self, k: KeyEvent) -> bool {
         let n = self.boards.as_ref().map_or(0, |b| b.hist.len());
         let last = n.saturating_sub(1);
         let page = self.page.max(1);
         match k.code {
-            KeyCode::Char('j') | KeyCode::Down => self.hist_sel = (self.hist_sel + 1).min(last),
-            KeyCode::Char('k') | KeyCode::Up => self.hist_sel = self.hist_sel.saturating_sub(1),
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.hist_sel = (self.hist_sel + page).min(last)
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.log.day_sel = (self.log.day_sel + 1).min(last)
             }
-            KeyCode::PageUp => self.hist_sel = self.hist_sel.saturating_sub(page),
-            KeyCode::Char('g') | KeyCode::Home => self.hist_sel = 0,
-            KeyCode::Char('G') | KeyCode::End => self.hist_sel = last,
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.log.day_sel = self.log.day_sel.saturating_sub(1)
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.log.day_sel = (self.log.day_sel + page).min(last)
+            }
+            KeyCode::PageUp => self.log.day_sel = self.log.day_sel.saturating_sub(page),
+            KeyCode::Char('g') | KeyCode::Home => self.log.day_sel = 0,
+            KeyCode::Char('G') | KeyCode::End => self.log.day_sel = last,
             KeyCode::Enter => {
                 let Some(b) = &self.boards else { return true };
                 // Rows are newest first; the newest is the live day.
-                let Some(row) = b.hist.iter().rev().nth(self.hist_sel) else {
+                let Some(row) = b.hist.iter().rev().nth(self.log.day_sel) else {
                     return true;
                 };
-                let d = (self.hist_sel > 0 || !row.live).then(|| row.date.clone());
+                let d = (self.log.day_sel > 0 || !row.live).then(|| row.date.clone());
                 self.open_day(d);
-                self.log_days = false;
+                self.log.days = false;
             }
             _ => return false,
         }
         true
     }
 
-    /// The Jobs page's own keys; false hands the key to the global ones.
     /// n and N jump to the next or the previous section heading (Log, Infra).
     pub(super) fn next_section(&mut self, forward: bool) {
         let at = self.sections.iter().map(|s| s.1);
@@ -760,7 +775,7 @@ impl App {
     /// side by side, so the printed page waits for the slowest read, not their sum.
     pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
-            self.controls.read(Some(&b.watch.state), None);
+            self.controls.read(&b.watch.state);
         }
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);
@@ -1021,10 +1036,9 @@ impl App {
 
     /// The Schedules table's keys. Enter opens the row's pane, or an agentctl row's runner page,
     /// which already says all the pane would.
-    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` shows or folds the ok watches
-    /// (on Watches). On
-    /// Firing, the table's (/ f s S x; a new view shuts the opened row), j/k and the page keys
-    /// move its selection, Enter opens the row under it, `o` its fix PR, `i` its queue item; Esc
+    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` opens Watches. On Firing, the
+    /// table's (/ f s S x; a new view shuts the opened row), j/k and the page keys move its
+    /// selection, Enter opens the row under the table, `o` its fix PR, `i` its queue item; Esc
     /// shuts the row, then clears the view, then is the global Esc. The other inner tabs scroll.
     pub(super) fn alerts_key(&mut self, k: KeyEvent) -> bool {
         if k.modifiers
@@ -1041,9 +1055,8 @@ impl App {
                 self.av.follow = true;
                 return true;
             }
-            // `w` shows or folds the ok watches, on Watches, which opens at its top.
+            // `w` opens Watches at its top.
             KeyCode::Char('w') if !typing => {
-                self.av.ok_watches = !self.av.ok_watches || self.av.on() != "watches";
                 self.av.inner = "watches";
                 self.scroll = 0;
                 self.av.follow = true;
@@ -1332,7 +1345,7 @@ impl App {
 
     pub(super) fn open_log(&mut self) {
         let Some(j) = self.selected() else { return };
-        let title = format!("{} {}", j.source.name(), j.job);
+        let title = hub_core::jobs::page::log_title(j, jobs::now());
         let r = j.log.clone();
         let has_url = j.url.is_some();
         self.log_gen += 1;

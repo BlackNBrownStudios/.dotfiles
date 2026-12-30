@@ -89,9 +89,8 @@ fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {
                 vec![]
             }
         };
-        // A sub-phase (`3b`) is no number a tick can place.
         let ns: Vec<String> = mine.iter().map(|p| plan::n_text(&p.n)).collect();
-        if ns.is_empty() || ns.iter().any(|n| n.parse::<u64>().is_err()) {
+        if ns.is_empty() || ns.iter().any(|n| !plan::is_label(n)) {
             return None;
         }
         Some(vec![pair("plan", &file), pair("phases", &ns.join(" "))])
@@ -324,6 +323,23 @@ mod tests {
         assert_eq!(rows(mine).as_deref(), Some("1 3"));
         let done = "- [x] 1. a <!-- row:ar-7074 --> (#9)\n- [ ] 2. b <!-- row:ar-2 -->\n";
         assert_eq!(rows(done), None, "its line is ticked already");
+    }
+
+    #[test]
+    fn a_sub_phase_line_of_the_items_row_is_named_by_its_label() {
+        let s = Scratch::new("handplan-sub");
+        write(
+            &s.0.join("_live/ar-7074.md"),
+            &plan_text(
+                "x",
+                "- [ ] 1. a <!-- row:ar-1 -->\n- [ ] 1b. b <!-- row:ar-7074 -->\n",
+            ),
+        );
+        let h = header(&item(LANDED), &s.0.to_string_lossy(), "/h");
+        assert_eq!(
+            h.iter().find(|(k, _)| k == "phases").map(|p| p.1.as_str()),
+            Some("1b")
+        );
     }
 
     #[test]
