@@ -433,10 +433,9 @@ impl App {
                 self.log_go("actions");
                 self.log.actions = true;
             }
-            KeyCode::Enter | KeyCode::Char('/') if self.log_shows("work") => {
-                return self.log_enter(k)
-            }
-            KeyCode::Enter | KeyCode::Char('/') if self.log_shows("actions") => {
+            KeyCode::Enter | KeyCode::Char('/')
+                if self.log_shows("work") || self.log_shows("actions") =>
+            {
                 return self.log_enter(k)
             }
             // `s` is the Changes switch: sync- and tree-only changes shown or hidden.

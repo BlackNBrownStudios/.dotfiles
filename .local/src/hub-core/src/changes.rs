@@ -8,7 +8,7 @@ use crate::view::{Cell, Col, Opt, Part, Row, Section, Switch, Table, Tone};
 use chrono::NaiveDateTime;
 
 /// How far back the feed reaches.
-pub const HOURS: i64 = 24;
+pub const HOURS: i64 = 24; // mechanism: the section is "the last day" by definition, as Actions keeps ACTIONS_HOURS; older lines are the Day tab's
 
 /// Fields that move on almost every tick; a line that changes only these is listed with `noisy`.
 const NOISY: [&str; 2] = ["sync", "tree"];
