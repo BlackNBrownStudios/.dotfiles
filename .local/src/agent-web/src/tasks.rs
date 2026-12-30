@@ -51,9 +51,8 @@ struct Read<'a> {
 /// told apart by position, never by its name, so the page's reads do not change.
 const FIRST_CHIP: &str = "every task";
 
-/// The Board's chips this tab says another way, `all` by its first chip and `urgent` by the Priority
-/// filter: each shows only while a link or a saved view has it on, so the row of tiles fits.
-const REPEATED: [&str; 2] = ["all", "urgent"];
+/// What the first chip's hover says, in place of the Board's words for the human's own rows.
+const FIRST_MEANS: &str = "every task at every stage, yours and the agents'";
 
 /// A row as both lists send it: the task, its key, its WHEN words, its owner and its stage's
 /// actions.
@@ -79,9 +78,8 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
     );
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
+        first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));
     }
-    let on = table.state.clone();
-    (table.states).retain(|c| !REPEATED.contains(&&*c.state) || c.state == on);
     let uncounted = r.feed.uncounted().map(|e| e.full().to_string());
     let errors: Vec<String> = r.errors.iter().cloned().chain(uncounted).collect();
     let tree = view.chip_order::<Row>().is_some();
@@ -606,21 +604,16 @@ mod tests {
     }
 
     #[test]
-    fn a_chip_said_another_way_shows_only_while_it_is_on() {
-        let chips = |state: &str| -> Vec<String> {
-            let v = answer(&TasksQuery {
+    fn a_saved_view_on_a_chip_that_is_gone_opens_on_every_task() {
+        let on = |state: &str| {
+            answer(&TasksQuery {
                 s: state.into(),
                 ..TasksQuery::default()
-            });
-            let all = v["table"]["states"].as_array().unwrap();
-            (all.iter())
-                .map(|c| c["name"].as_str().unwrap().to_string())
-                .filter(|c| REPEATED.contains(&c.as_str()))
-                .collect()
+            })
         };
-        assert!(chips("").is_empty());
-        assert_eq!(chips("all"), ["all"]);
-        assert_eq!(chips("urgent"), ["urgent"]);
+        assert_eq!(on("all")["rows"], on("")["rows"]);
+        // NEGATIVE CONTROL: a chip that stands does narrow.
+        assert_ne!(on("done")["rows"], on("")["rows"]);
     }
 
     #[test]
@@ -631,7 +624,7 @@ mod tests {
         };
         assert_eq!(
             errors(json!({"why": "the record is 70 minutes old"})),
-            json!(["ready, blocked and scheduled are not counted: the record is 70 minutes old"])
+            json!(["the groups are not counted: the record is 70 minutes old"])
         );
         assert_eq!(errors(json!({"sorted": {}})), json!([]));
     }
@@ -925,7 +918,7 @@ mod tests {
     #[test]
     fn the_backlog_and_inbox_read_their_own_keys_and_rows() {
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:doing");
+        assert_eq!(b["preset"], "stage:backlog owner:agent -state:working");
         assert!(
             b["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"

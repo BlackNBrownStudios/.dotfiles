@@ -4,7 +4,7 @@
 # Two jobs:
 #   1. Record every invocation, so tests can assert intent. Verbs that shell out to
 #      `tmux new-window "nvim +N file"` must be captured, not allowed to spawn an editor.
-#   2. Serve canned pane data, so claude-status.sh can be driven through every branch
+#   2. Serve canned pane data, so claude-status can be driven through every branch
 #      of its classifier without a live tmux server full of real Claude sessions.
 #
 # The UI tier does NOT use this stub -- tmux_harness.bash calls `command tmux -L <socket>`,
@@ -23,7 +23,7 @@
 #   tmux.panes.<server>         lines for `-L <server> list-panes -a -F ...`
 #   tmux.session_panes.<sess>   lines for `list-panes -s -t =<sess>: -F ...`
 #   tmux.fleet_windows.<srv>    `session:index` windows that carry @fleet_stage (fleet-sessions)
-#   tmux.agent_glyphs           `session:index<TAB>glyph` per window, for claude-status.sh
+#   tmux.agent_glyphs           `session:index<TAB>glyph` per window, for claude-status
 #   tmux.script                 present => a test's own behaviour, written by `tmux_script` (sandbox.bash):
 #                               bash, sourced here in place of everything below (a shebang first line: exec'd)
 #   tmux.new_pane               the pane id `new-window -P` prints
@@ -162,7 +162,7 @@ case "$verb" in
       '#{session_name}:#{window_index}')
         [ -f "$FIX/tmux.fleet_windows.${server:-}" ] && cat "$FIX/tmux.fleet_windows.${server:-}"
         exit 0 ;;
-      # claude-status.sh `project_glyphs`: every window and the glyph it carries now.
+      # claude-status `project_glyphs` (fleet claude_status.rs): every window and the glyph it carries now.
       $'#{session_name}:#{window_index}\t#{@agent_glyph}')
         [ -f "$FIX/tmux.agent_glyphs" ] && cat "$FIX/tmux.agent_glyphs"
         exit 0 ;;

@@ -950,7 +950,7 @@ cmd_enabled() {
 
 # _stage_held <name>: exit 0, the stage's `held: ...` line on stdout, while the flow stage its conf names
 # (STAGE=) is held and the runner is a oneshot. A persistent runner passes: a start the unit skips is
-# never retried, so it reads its stage's hold itself, as agentctl-inbox-triage --watch does.
+# never retried, so it reads its stage's hold itself, as notes inbox-triage --watch does.
 # Read raw, as the unit's other checks read the conf.
 _stage_held() {
     local conf="$CONFIG_DIR/$1.conf" stage kind
