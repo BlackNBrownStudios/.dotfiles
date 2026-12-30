@@ -17,6 +17,7 @@
 
 use crate::proof::{self, Env};
 use crate::text::cat;
+use agent_core::verdicts;
 use std::fs;
 use std::process::Command;
 
@@ -72,15 +73,24 @@ fn name_ok(n: &str) -> bool {
     n.bytes().next().is_some_and(ok) && n.bytes().all(|c| ok(c) || c == b'-')
 }
 
-/// How bad a step's word is; the runner takes the highest.
+/// How bad a step's word is; the runner takes the highest. The classes are agent-proof.sh's (fleet-states
+/// `agent-verdicts`); within one, FAILED is worse than STALLED and WORKED than NOOP. A word that is no verdict
+/// ranks as FAILED.
 pub fn rank(word: &str) -> u8 {
-    match word {
-        "NOOP" => 0,
-        "WORKED" => 1,
-        "BLOCKED" => 2,
-        "STALLED" => 3,
-        _ => 4,
+    if verdicts::is_wait(word) {
+        2
+    } else if !verdicts::is_verdict(word) || word == "FAILED" {
+        4
+    } else if verdicts::is_bad(word) {
+        3
+    } else {
+        u8::from(word == "WORKED")
     }
+}
+
+/// A verdict that says the pass did its work: neither bad nor waiting.
+fn good(word: &str) -> bool {
+    verdicts::is_verdict(word) && !verdicts::is_bad(word) && !verdicts::is_wait(word)
 }
 
 /// The words of the step's newest outcome line, without its stamp and word.
@@ -155,7 +165,7 @@ impl Run<'_> {
             }
             // The declared word ended the step's count; the overrule says the pass was not good, so the
             // count it ended goes back first, and FAILED adds to it as for any bad pass.
-            "WORKED" | "NOOP" => match by_rc {
+            w if good(w) => match by_rc {
                 None => declared.clone(),
                 Some(w) => {
                     if let Some(p) = prev.filter(|p| !p.is_empty()) {
@@ -166,7 +176,7 @@ impl Run<'_> {
                     w.to_string()
                 }
             },
-            "BLOCKED" | "STALLED" | "FAILED" => declared.clone(),
+            w if verdicts::is_verdict(w) => declared.clone(),
             _ => {
                 let why = format!("left '{declared}' as its outcome, not a verdict (exit {rc})");
                 proof::outcome(&self.env, name, "FAILED", &why, &[]);
@@ -205,7 +215,7 @@ impl Run<'_> {
         // A bad runner word carries the reasons of the steps that set it, word for word, so a hold's
         // held_why is the step's own reason.
         let whys: Vec<String> = match worst {
-            "WORKED" | "NOOP" => vec![],
+            w if good(w) => vec![],
             _ => done
                 .iter()
                 .filter(|(_, w, _)| w == worst)
@@ -294,8 +304,8 @@ pub fn main(args: &[String]) -> i32 {
         run.report(&done, &worst);
     }
     match worst.as_str() {
-        "WORKED" | "NOOP" => 0,
-        "BLOCKED" => crate::EX_TEMPFAIL,
+        w if good(w) => 0,
+        w if verdicts::is_wait(w) => crate::EX_TEMPFAIL,
         _ => 1,
     }
 }
