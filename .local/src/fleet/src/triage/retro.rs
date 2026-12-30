@@ -53,8 +53,12 @@ fn why_pr(why: &str) -> Option<String> {
 /// to done or is cancelled, its pr as the log has it; a row when it is done, dropped or a dup, its pr
 /// the `pr:` of the close's why. A row close's bare `pr:N` becomes the `<owner/repo>#N` of each done
 /// item that worked the row and names it, joined by "or", so the find-the-cause row names a repo
-/// (ar-8315).
-fn last_close(c: &Value, closes: &[Value], items: &[Value]) -> Option<(i64, Value)> {
+/// (ar-8315). Err names a close whose ts is not a time, as jq's fromdate failed the read.
+fn last_close(
+    c: &Value,
+    closes: &[Value],
+    items: &[Value],
+) -> Result<Option<(i64, Value)>, String> {
     let subject = c.str_at("subject");
     let slug = subject.strip_prefix("item:");
     let mut found: Vec<(i64, Value)> = closes
@@ -71,21 +75,25 @@ fn last_close(c: &Value, closes: &[Value], items: &[Value]) -> Option<(i64, Valu
             }
         })
         .map(|l| {
-            let at = crate::clock::epoch(l.str_at("ts")).unwrap_or(0);
+            let ts = l.str_at("ts");
+            let at = crate::clock::epoch(ts)
+                .ok_or_else(|| format!("a close's ts {ts:?} is not a time"))?;
             let pr = match slug {
                 Some(_) => json::truthy_or_null(l.at("pr")),
                 None => why_pr(l.str_at("why")).map_or(Value::Null, Value::Str),
             };
-            (at, pr)
+            Ok((at, pr))
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     found.sort_by_key(|(at, _)| *at);
-    let (at, pr) = found.pop()?;
+    let Some((at, pr)) = found.pop() else {
+        return Ok(None);
+    };
     let bare = pr
         .as_str()
         .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     let (Some(n), None) = (bare, slug) else {
-        return Some((at, pr));
+        return Ok(Some((at, pr)));
     };
     let tail = format!("#{n}");
     let mut named: Vec<String> = items
@@ -101,52 +109,61 @@ fn last_close(c: &Value, closes: &[Value], items: &[Value]) -> Option<(i64, Valu
         .collect();
     named.sort();
     named.dedup();
-    if named.is_empty() {
-        Some((at, pr))
+    Ok(Some(if named.is_empty() {
+        (at, pr)
     } else {
-        Some((at, Value::Str(named.join(" or "))))
-    }
+        (at, Value::Str(named.join(" or ")))
+    }))
 }
 
 /// improve_check's verdicts, one per live claim that is due, in the claims' order: a close with no PR
 /// is unproven; one with a PR `days` or more ago is improved, flat or regressed by the KPI's 7d value
 /// now against the claim's; an open subject, a close not yet due and a KPI with no value give none.
+/// Err when a close's ts is not a time.
 pub fn verdicts(
     claims: &[Value],
     closes: &[Value],
     items: &[Value],
     k: &Value,
     e: &Effect,
-) -> Vec<Value> {
-    claims
-        .iter()
-        .filter_map(|c| {
-            let (at, pr) = last_close(c, closes, items)?;
-            let (verdict, after) = if pr.is_null() {
-                ("unproven", Value::Null)
-            } else if e.now < at + e.days * 86400 {
-                return None;
-            } else {
-                let a = seven_day(k, c.at("kpi")).clone();
-                match moved(c.at("from"), &a, dir(c.at("bound")), e.flat) {
-                    "-" => return None,
-                    m => (m, a),
-                }
-            };
-            Some(Value::obj(vec![
-                ("type", Value::Str("verdict".into())),
-                ("at", Value::Num(e.now as f64)),
-                ("kpi", c.at("kpi").clone()),
-                ("subject", c.at("subject").clone()),
-                ("from", c.at("from").clone()),
-                ("pr", pr),
-                ("bound", c.at("bound").clone()),
-                ("threshold", c.at("threshold").clone()),
-                ("verdict", Value::Str(verdict.into())),
-                ("after", after),
-            ]))
-        })
-        .collect()
+) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for c in claims {
+        let Some((at, pr)) = last_close(c, closes, items)? else {
+            continue;
+        };
+        if let Some(v) = verdict(c, at, pr, e, k) {
+            out.push(v);
+        }
+    }
+    Ok(out)
+}
+
+/// One claim's verdict from its last close at `at` with `pr`; None when not due or no KPI value.
+fn verdict(c: &Value, at: i64, pr: Value, e: &Effect, k: &Value) -> Option<Value> {
+    let (verdict, after) = if pr.is_null() {
+        ("unproven", Value::Null)
+    } else if e.now < at + e.days * 86400 {
+        return None;
+    } else {
+        let a = seven_day(k, c.at("kpi")).clone();
+        match moved(c.at("from"), &a, dir(c.at("bound")), e.flat) {
+            "-" => return None,
+            m => (m, a),
+        }
+    };
+    Some(Value::obj(vec![
+        ("type", Value::Str("verdict".into())),
+        ("at", Value::Num(e.now as f64)),
+        ("kpi", c.at("kpi").clone()),
+        ("subject", c.at("subject").clone()),
+        ("from", c.at("from").clone()),
+        ("pr", pr),
+        ("bound", c.at("bound").clone()),
+        ("threshold", c.at("threshold").clone()),
+        ("verdict", Value::Str(verdict.into())),
+        ("after", after),
+    ]))
 }
 
 /// The find-the-cause row a regressed verdict files: its text and its check line. A PR with no repo
@@ -223,9 +240,9 @@ fn hash8(text: &str) -> String {
     crate::sha1::hex(text.as_bytes())[..8].to_string()
 }
 
-/// `#high` at twice the floor, else `#low`.
-fn priority(n: f64, min: i64) -> &'static str {
-    if n >= (min * 2) as f64 {
+/// `#high` at twice the floor (jq's order, so a string count is past any floor), else `#low`.
+fn priority(n: &Value, min: i64) -> &'static str {
+    if at_least(n, min * 2) {
         "#high"
     } else {
         "#low"
@@ -267,7 +284,7 @@ pub fn guard_rows(
                 cell(s.at("last"))
             ),
             key,
-            priority: priority(s.at("seen").f(), seen_min),
+            priority: priority(s.at("seen"), seen_min),
         });
     }
     for s in sigs {
@@ -288,7 +305,7 @@ pub fn guard_rows(
                 cell(s.at("since"))
             ),
             key,
-            priority: priority(n as f64, recur_min),
+            priority: priority(&Value::Num(n as f64), recur_min),
         });
     }
     Ok((rows, doc.at("unread").truthy()))

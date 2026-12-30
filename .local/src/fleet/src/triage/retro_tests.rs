@@ -76,7 +76,7 @@ fn a_close_with_a_pr_14d_ago_gets_a_verdict_from_the_7d_value_and_one_with_none_
         // ar-6 is still open; ar-7's KPI has no value now
         row_close("ar-7", "done", "pr:987", 15),
     ];
-    let got = rows(&retro::verdicts(&claims, &closes, &[], &kpis(), &effect()));
+    let got = rows(&retro::verdicts(&claims, &closes, &[], &kpis(), &effect()).unwrap());
     let s = |x: &str| Value::Str(x.into());
     assert_eq!(
         got,
@@ -107,7 +107,7 @@ fn the_newest_close_counts_and_an_item_close_keeps_its_pr_as_the_log_has_it() {
             ago(2)
         )),
     ];
-    let got = rows(&retro::verdicts(&claims, &closes, &[], &kpis(), &effect()));
+    let got = rows(&retro::verdicts(&claims, &closes, &[], &kpis(), &effect()).unwrap());
     assert_eq!(got[0].1, "unproven");
     assert_eq!((got[1].1.as_str(), &got[1].3), ("improved", &v("990")));
 }
@@ -123,7 +123,7 @@ fn a_bare_pr_is_named_by_each_done_item_that_worked_the_row_and_the_cause_row_sa
       {"row":"agent-runtime:ar-3","pr":"o/r#983 o/s#983 o/r#12"}
       {"row":"agent-runtime:ar-30","pr":"o/x#983"}
     "#);
-    let got = retro::verdicts(&claims, &closes, &items, &kpis(), &effect());
+    let got = retro::verdicts(&claims, &closes, &items, &kpis(), &effect()).unwrap();
     assert_eq!(got[0].at("pr"), &Value::Str("o/r#983 or o/s#983".into()));
     let (text, detail) = retro::cause_row(&got[0], "14");
     assert_eq!(text, "fix(kpi): find why ci_red went from 2 to 8 after o/r#983 or o/s#983; revert it only if it is the cause #kpi/ci_red #high #size/s");
@@ -234,4 +234,23 @@ fn key_cause_is_board_keys_sh_s() {
     assert_eq!(key_cause("no key here"), None);
     assert_eq!(key_cause("t(a): ").as_deref(), Some("t.a:"));
     assert_eq!(key_cause(&format!("t(a): {}", "x".repeat(200))), None);
+}
+
+#[test]
+fn a_close_whose_ts_is_not_a_time_fails_the_verdicts_as_fromdate_did() {
+    let claims = vec![claim("ar-1", "cost", 1.0)];
+    let closes = vs(r#"{"id":"ar-1","action":"done","why":"pr:7","ts":"yesterday"}"#);
+    let err = retro::verdicts(&claims, &closes, &[], &kpis(), &effect()).unwrap_err();
+    assert!(err.contains("\"yesterday\""), "{err}");
+}
+
+#[test]
+fn a_string_seen_count_is_past_every_floor_in_jq_order_so_its_row_is_high() {
+    let doc = v(
+        r#"{"lessons": [{"sig": "s", "claim": "c", "since": "x", "project": "p"}],
+      "seen": [{"title": "T", "claim": "t", "file": "p.md", "last": "x", "seen": "many"}]}"#,
+    );
+    let (rows, _) = retro::guard_rows(&doc, &[], 3, 2).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].priority, "#high");
 }

@@ -13,7 +13,20 @@ pub const BOARD_TAGS_ERE: &str = env!("FLEET_BOARD_TAGS_ERE");
 pub const SHAPE_TAG_ERE: &str = env!("FLEET_SHAPE_TAG_ERE");
 
 /// Its CAUSE_MAX: the longest cause marker a row is filed with.
-const CAUSE_MAX: &str = env!("FLEET_CAUSE_MAX");
+const CAUSE_MAX: usize = digits(env!("FLEET_CAUSE_MAX"));
+
+/// A decimal setting read at compile time, so a bad CAUSE_MAX fails the build rather than every key.
+const fn digits(s: &str) -> usize {
+    let b = s.as_bytes();
+    assert!(!b.is_empty(), "CAUSE_MAX is empty");
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        assert!(b[i].is_ascii_digit(), "CAUSE_MAX is not a number");
+        n = n * 10 + (b[i] - b'0') as usize;
+        i += 1;
+    }
+    n
+}
 
 /// board-keys.sh cause_esc: each byte outside `ok`, a `-` after a `-`, and a space when `ok` keeps
 /// none, as `=XX`; a space as `+` when it does.
@@ -49,7 +62,7 @@ pub fn key_cause(key: &str) -> Option<String> {
         cause_esc(a, OK),
         cause_esc(r, &format!("{OK}._:/@ "))
     );
-    (c.len() <= CAUSE_MAX.parse().unwrap_or(0)).then_some(c)
+    (c.len() <= CAUSE_MAX).then_some(c)
 }
 
 /// What `notes ptask add` exits with when it wrote no row on the board itself: a twin of an open row

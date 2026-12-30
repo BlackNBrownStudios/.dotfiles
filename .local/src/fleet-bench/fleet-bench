@@ -366,7 +366,6 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
 DIR="${FLEET_BENCH_DIR:-$(store_dir bench --write)}" || exit 2
 FINDINGS="$DIR/findings.jsonl"
-EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
@@ -389,13 +388,6 @@ def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
 def sids: (.sessions // "") | split(" ") | map(select(. != ""));
 def rated: .outcome | IN("landed", "no-pr", "failed");
-# move($before; $after; $dir; $flat): improved or regressed when the value moved more than $flat
-# (relative) the way $dir says (-1 lower is better, 1 higher), flat inside that, - with no value.
-# src/bench/kpi.rs moved is the copy effect reads until improve is ported.
-def move($b; $a; $dir; $flat): if $b == null or $a == null or $dir == 0 then "-"
-  else (if $b == 0 then (if $a == 0 then 0 else ($a | if . > 0 then 1 else -1 end) end)
-        else ($a - $b) / ($b | fabs) end) as $rel
-  | if ($rel | fabs) <= $flat then "flat" elif $rel * $dir > 0 then "improved" else "regressed" end end;
 def key: "\(.repo)#\(.number)";
 # finished_since($t): a queue item finished at or after $t (the local day start agent-queue list --since reads from); one with no finished stamp is in every window
 def finished_since($t): .finished == null or (.finished | epoch) >= $t;

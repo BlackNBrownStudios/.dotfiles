@@ -922,7 +922,7 @@ triage_retire() {
     # a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
     [ "$origin" = "$TRIAGE_WRITER" ] && key=$(cause_key "$cause") && [ "$(key_cause "$key")" = "$cause" ] && [[ $raw =~ $marker_id ]] || continue
     row=${BASH_REMATCH[1]}
-    # only these kinds close on recovery; a lesson row is retro's (retro_retire)
+    # only these kinds close on recovery; a lesson row is retro's (src/triage/retro_run.rs retire)
     case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '* | 'fix(runner): '* | 'check(red): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac
     runner=; [[ $key =~ ^fix\(logs\):\ ([^ ]+) ]] && runner=${BASH_REMATCH[1]}
     [ "$scope" != - ] || scope=

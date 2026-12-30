@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the bench_read wrapper, bench_store (the binary's readers), outcome and CI window readers, kv_json, effect_lines, kpi_now, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the bench_read wrapper, bench_store (the binary's readers), outcome and CI window readers, kv_json, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
@@ -79,10 +79,6 @@ bench_profile() {
   [ -n "$BENCH_PROFILE" ]
 }
 
-# kpi_now <now> -> the KPI object as of now (store kpi-now): fleet-triage retro reads it until it is native
-kpi_now() { bench_store kpi-now --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
-
-effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
 throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
