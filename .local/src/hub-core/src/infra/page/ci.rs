@@ -26,12 +26,10 @@ pub(super) fn ci_head(ci: &Ci, failed: Option<usize>) -> Head {
     } else {
         Tone::warn_if(failed.is_some_and(|n| n > 0), Tone::Plain)
     };
+    // The glance's head is already a Shown, so it rides as it is rather than re-cut by `new`.
     Head {
-        name: Shown::title("CI runners"),
-        count: None,
-        tone,
         says: Some(ci.glance.head.clone()).filter(|s| !s.is_empty()),
-        fold: None,
+        ..Head::new("CI runners", tone, None)
     }
 }
 
@@ -135,11 +133,8 @@ fn machines_table(all: &[Machine]) -> Table {
     let rows = ms.iter().map(|m| machine_row(m)).collect::<Vec<_>>();
     Table {
         head: Some(Head {
-            name: Shown::title("CI machines"),
             count: Some(rows.len().to_string()),
-            tone: Tone::Plain,
-            says: None,
-            fold: None,
+            ..Head::new("CI machines", Tone::Plain, None)
         }),
         cols,
         rows,
