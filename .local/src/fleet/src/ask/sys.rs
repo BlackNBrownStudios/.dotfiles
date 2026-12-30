@@ -142,7 +142,11 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
 fn ran_of(o: std::process::Output) -> Ran {
     use std::os::unix::process::ExitStatusExt;
     Ran {
-        code: o.status.code().or_else(|| o.status.signal().map(|s| 128 + s)).unwrap_or(1),
+        code: o
+            .status
+            .code()
+            .or_else(|| o.status.signal().map(|s| 128 + s))
+            .unwrap_or(1),
         out: String::from_utf8_lossy(&o.stdout).into_owned(),
         err: String::from_utf8_lossy(&o.stderr).into_owned(),
     }

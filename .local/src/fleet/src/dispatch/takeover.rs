@@ -79,7 +79,10 @@ fn git(dir: &str, args: &[&str]) -> (bool, String) {
 pub(super) fn branch_pr(it: &Value) -> Option<String> {
     let (name, sha) = pushed(it)?;
     let dir = sys::checkout(&key_text(it, "project"))?;
-    let (ok, since) = git(&dir, &["show", "-s", "--format=%ct", &format!("{sha}^{{commit}}")]);
+    let (ok, since) = git(
+        &dir,
+        &["show", "-s", "--format=%ct", &format!("{sha}^{{commit}}")],
+    );
     let since = if ok { since } else { String::new() };
     let r = forge_pr(&["branch-prs", &dir, &name, &sha, &since], false);
     if !r.ok() {
@@ -165,7 +168,10 @@ pub(super) fn takeover_branch(
     let n = tries + 1;
     let br = key_text(it, "branch");
     let stamp = |salvage: &str, tries: &str| {
-        let (s, t) = (format!("salvage={salvage}"), format!("takeover_tries={tries}"));
+        let (s, t) = (
+            format!("salvage={salvage}"),
+            format!("takeover_tries={tries}"),
+        );
         sys::queue_quiet(sys::queue(&["set", slug, &s, &t])) == 0
     };
     if !stamp(&br, &n.to_string()) {
@@ -179,11 +185,22 @@ pub(super) fn takeover_branch(
     // Moved on by someone else meanwhile (its session closed it, a human requeued it): theirs, not a
     // failure, and the stamps go back as they were, so its next start is not told to resume this branch.
     if sys::queue_quiet(reap_move(&mv)) != 0 {
-        let was = if tries == 0 { String::new() } else { tries.to_string() };
+        let was = if tries == 0 {
+            String::new()
+        } else {
+            tries.to_string()
+        };
         stamp(&key_text(it, "salvage"), &was);
         return Some(None);
     }
-    Some(Some(announce(slug, sess, it, (&name, &sha, &trunk), n, max)))
+    Some(Some(announce(
+        slug,
+        sess,
+        it,
+        (&name, &sha, &trunk),
+        n,
+        max,
+    )))
 }
 
 /// The trunk ref (`remote/branch`) when the checkout has `sha`, fetching the branch for it, and the trunk
@@ -191,14 +208,26 @@ pub(super) fn takeover_branch(
 fn unlanded(dir: &str, name: &str, sha: &str) -> Option<String> {
     // The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item
     // pushes it. A checkout on GitHub, or Forgejo-canonical with no listed host, proves on origin.
-    let remote = forge_remote(dir, &Hosts::from_env(), &state_dir()).map_or(String::new(), |(r, _)| r);
+    let remote =
+        forge_remote(dir, &Hosts::from_env(), &state_dir()).map_or(String::new(), |(r, _)| r);
     let trunk = merge_proof_ref(dir, &remote, &env_branch())?;
     let (rem, b) = trunk.split_once('/').unwrap_or((&trunk, ""));
     // Offline judges against the last fetch; a head this checkout never sees is no work to hand over.
-    git(dir, &["fetch", "-q", rem, &format!("+refs/heads/{b}:refs/remotes/{trunk}")]);
+    git(
+        dir,
+        &[
+            "fetch",
+            "-q",
+            rem,
+            &format!("+refs/heads/{b}:refs/remotes/{trunk}"),
+        ],
+    );
     let commit = format!("{sha}^{{commit}}");
     if !git(dir, &["cat-file", "-e", &commit]).0 {
-        git(dir, &["fetch", "-q", "origin", &format!("refs/heads/{name}")]);
+        git(
+            dir,
+            &["fetch", "-q", "origin", &format!("refs/heads/{name}")],
+        );
         if !git(dir, &["cat-file", "-e", &commit]).0 {
             return None;
         }
@@ -207,7 +236,14 @@ fn unlanded(dir: &str, name: &str, sha: &str) -> Option<String> {
 }
 
 /// A taken item's note, chain event and log line, and the line reap prints for it.
-fn announce(slug: &str, sess: &str, it: &Value, (name, sha, trunk): (&str, &str, &str), n: i64, max: i64) -> String {
+fn announce(
+    slug: &str,
+    sess: &str,
+    it: &Value,
+    (name, sha, trunk): (&str, &str, &str),
+    n: i64,
+    max: i64,
+) -> String {
     let short = &sha[..sha.len().min(12)];
     note_add(
         slug,
@@ -247,7 +283,12 @@ mod tests {
     fn the_pushed_branch_splits_at_its_last_at() {
         let got = pushed(&it(r#"{"branch":"fix/a@b@0123abc"}"#));
         assert_eq!(got, Some(("fix/a@b".into(), "0123abc".into())));
-        for bad in [r#"{"branch":"main"}"#, r#"{"branch":"@0123"}"#, r#"{"branch":"main@"}"#, "{}"] {
+        for bad in [
+            r#"{"branch":"main"}"#,
+            r#"{"branch":"@0123"}"#,
+            r#"{"branch":"main@"}"#,
+            "{}",
+        ] {
             assert_eq!(pushed(&it(bad)), None, "{bad}");
         }
     }
@@ -273,7 +314,9 @@ mod tests {
 
     /// The calls every path here may make and no test reads the answer of, added after a test's own rules.
     fn quiet(s: &Script) {
-        s.ok("logger", "").ok("agent-queue", "").ok("notes ingest", "");
+        s.ok("logger", "")
+            .ok("agent-queue", "")
+            .ok("notes ingest", "");
     }
 
     #[test]
@@ -281,12 +324,23 @@ mod tests {
         let (s, scratch) = (Script::new(), Scratch::new("takeover-map"));
         mapped(&s, &scratch, "/r/game");
         s.ok("git -C /r/game show", "1767000000\n");
-        s.ok("forge-pr branch-prs", r#"[{"number":7,"state":"OPEN","headRefOid":"abc1234","repo":"o/game"}]"#);
+        s.ok(
+            "forge-pr branch-prs",
+            r#"[{"number":7,"state":"OPEN","headRefOid":"abc1234","repo":"o/game"}]"#,
+        );
         let i = it(r#"{"project":"game","branch":"fix/x@abc1234"}"#);
         assert_eq!(branch_pr(&i).as_deref(), Some("o/game#7"));
-        assert_eq!(s.count("forge-pr branch-prs /r/game fix/x abc1234 1767000000"), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("forge-pr branch-prs /r/game fix/x abc1234 1767000000"),
+            1,
+            "{:?}",
+            s.log()
+        );
         // NEGATIVE CONTROL: a project the map does not name reads nothing
-        assert_eq!(branch_pr(&it(r#"{"project":"nope","branch":"fix/x@abc1234"}"#)), None);
+        assert_eq!(
+            branch_pr(&it(r#"{"project":"nope","branch":"fix/x@abc1234"}"#)),
+            None
+        );
         assert_eq!(s.count("forge-pr"), 1);
         drop(s);
         let s = Script::new();
@@ -294,7 +348,12 @@ mod tests {
         s.on("git -C /r/game show", 128, "", "bad object");
         s.on("forge-pr branch-prs", 1, "", "forge down");
         assert_eq!(branch_pr(&i), None, "an unread forge is no PR");
-        assert_eq!(s.count("forge-pr branch-prs /r/game fix/x abc1234 "), 1, "a commit it lacks bounds no read: {:?}", s.log());
+        assert_eq!(
+            s.count("forge-pr branch-prs /r/game fix/x abc1234 "),
+            1,
+            "a commit it lacks bounds no read: {:?}",
+            s.log()
+        );
     }
 
     #[test]
@@ -304,32 +363,76 @@ mod tests {
         let s = Script::new();
         mapped(&s, &scratch, "/r/game");
         s.ok("git -C /r/game show", "");
-        s.ok("forge-pr branch-prs", r#"[{"number":6,"state":"OPEN","headRefOid":"abc1234","repo":"o/game"}]"#);
+        s.ok(
+            "forge-pr branch-prs",
+            r#"[{"number":6,"state":"OPEN","headRefOid":"abc1234","repo":"o/game"}]"#,
+        );
         s.ok("agent-queue show w-1 --json", r#"{"pr":"o/game#6"}"#);
         quiet(&s);
         let got = item_with_branch_pr("w-1", "s", false, i.clone()).unwrap();
         assert_eq!(got.str_at("pr"), "o/game#6");
-        assert_eq!(s.count("agent-queue set w-1 pr=o/game#6"), 1, "{:?}", s.log());
-        assert_eq!(s.count("its branch's PR o/game#6 recorded"), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("agent-queue set w-1 pr=o/game#6"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("its branch's PR o/game#6 recorded"),
+            1,
+            "{:?}",
+            s.log()
+        );
         // --no-branch reads no forge and takes the open_pr:
         item_with_branch_pr("w-1", "s", true, i.clone());
-        assert_eq!(s.count("forge-pr branch-prs"), 1, "--no-branch read the forge");
-        assert_eq!(s.count("agent-queue set w-1 pr=o/game#5"), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("forge-pr branch-prs"),
+            1,
+            "--no-branch read the forge"
+        );
+        assert_eq!(
+            s.count("agent-queue set w-1 pr=o/game#5"),
+            1,
+            "{:?}",
+            s.log()
+        );
         // NEGATIVE CONTROL: a recorded PR or a report is never set again
         let n = s.count("agent-queue set");
-        for done in [r#"{"pr":"o/game#3"}"#, r#"{"report":"r.md","open_pr":"o/game#5"}"#] {
-            assert_eq!(item_with_branch_pr("w-1", "s", false, it(done)), Some(it(done)));
+        for done in [
+            r#"{"pr":"o/game#3"}"#,
+            r#"{"report":"r.md","open_pr":"o/game#5"}"#,
+        ] {
+            assert_eq!(
+                item_with_branch_pr("w-1", "s", false, it(done)),
+                Some(it(done))
+            );
         }
-        assert_eq!(s.count("agent-queue set"), n, "a settled item was set again");
+        assert_eq!(
+            s.count("agent-queue set"),
+            n,
+            "a settled item was set again"
+        );
         let bare = it(r#"{"project":"game"}"#);
-        assert_eq!(item_with_branch_pr("w-1", "s", true, bare.clone()), Some(bare));
-        assert_eq!(s.count("agent-queue set"), n, "an item with no PR anywhere was set");
+        assert_eq!(
+            item_with_branch_pr("w-1", "s", true, bare.clone()),
+            Some(bare)
+        );
+        assert_eq!(
+            s.count("agent-queue set"),
+            n,
+            "an item with no PR anywhere was set"
+        );
         drop(s);
         let s = Script::new();
         s.on("agent-queue set w-1", 1, "", "refused");
         quiet(&s);
         assert_eq!(item_with_branch_pr("w-1", "s", true, i.clone()), Some(i));
-        assert_eq!(s.count("recording its open_pr: PR o/game#5 failed"), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("recording its open_pr: PR o/game#5 failed"),
+            1,
+            "{:?}",
+            s.log()
+        );
     }
 
     #[test]
@@ -350,7 +453,10 @@ mod tests {
     fn pushed_work(scratch: &Scratch) -> (String, String) {
         let (bare, work) = (scratch.0.join("o.git"), scratch.0.join("game"));
         let d = |p: &std::path::Path| p.display().to_string();
-        sh_git(&scratch.0, &["init", "-q", "--bare", "-b", "main", &d(&bare)]);
+        sh_git(
+            &scratch.0,
+            &["init", "-q", "--bare", "-b", "main", &d(&bare)],
+        );
         sh_git(&scratch.0, &["clone", "-q", &d(&bare), &d(&work)]);
         sh_git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
         sh_git(&work, &["push", "-q", "origin", "HEAD:main"]);
@@ -365,23 +471,68 @@ mod tests {
     fn takeover_requeues_from_a_pushed_branch_its_trunk_lacks() {
         let scratch = Scratch::new("takeover");
         let (dir, head) = pushed_work(&scratch);
-        let item = |extra: &str| it(&format!(r#"{{"project":"game","branch":"work@{head}"{extra}}}"#));
+        let item = |extra: &str| {
+            it(&format!(
+                r#"{{"project":"game","branch":"work@{head}"{extra}}}"#
+            ))
+        };
         let s = Script::new();
         mapped(&s, &scratch, &dir);
         quiet(&s);
         s.real("git");
         let said = takeover_branch("t-tk-1", "lab:s1", &item(""), "running", "limit", 3);
         let short = &head[..12];
-        assert_eq!(said, Some(Some(format!("takeover queue item t-tk-1 (branch work at {short}, try 1 of 3)"))));
-        assert_eq!(s.count(&format!("agent-queue set t-tk-1 salvage=work@{head} takeover_tries=1")), 1, "{:?}", s.log());
-        assert_eq!(s.count("agent-queue move t-tk-1 queued --end limit --cause takeover --if running"), 1, "{:?}", s.log());
-        assert_eq!(s.count("not on origin/main; requeued from it (takeover 1 of 3)"), 1, "{:?}", s.log());
-        assert_eq!(s.count(&format!("--item t-tk-1 --sha {head} --by fleet-dispatch")), 1, "{:?}", s.log());
+        assert_eq!(
+            said,
+            Some(Some(format!(
+                "takeover queue item t-tk-1 (branch work at {short}, try 1 of 3)"
+            )))
+        );
+        assert_eq!(
+            s.count(&format!(
+                "agent-queue set t-tk-1 salvage=work@{head} takeover_tries=1"
+            )),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue move t-tk-1 queued --end limit --cause takeover --if running"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("not on origin/main; requeued from it (takeover 1 of 3)"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count(&format!("--item t-tk-1 --sha {head} --by fleet-dispatch")),
+            1,
+            "{:?}",
+            s.log()
+        );
         // NEGATIVE CONTROL: spent tries, or a head this checkout cannot see, take nothing over
         let n = s.count("agent-queue");
-        assert_eq!(takeover_branch("t-tk-1", "lab:s1", &item(r#","takeover_tries":"3""#), "running", "", 3), None);
-        let gone = it(r#"{"project":"game","branch":"work@0123456789abcdef0123456789abcdef01234567"}"#);
-        assert_eq!(takeover_branch("t-tk-1", "lab:s1", &gone, "running", "", 3), None);
+        assert_eq!(
+            takeover_branch(
+                "t-tk-1",
+                "lab:s1",
+                &item(r#","takeover_tries":"3""#),
+                "running",
+                "",
+                3
+            ),
+            None
+        );
+        let gone =
+            it(r#"{"project":"game","branch":"work@0123456789abcdef0123456789abcdef01234567"}"#);
+        assert_eq!(
+            takeover_branch("t-tk-1", "lab:s1", &gone, "running", "", 3),
+            None
+        );
         assert_eq!(s.count("agent-queue"), n, "{:?}", s.log());
         drop(s);
         // A move someone else beat puts the stamps back as they were and says nothing.
@@ -391,16 +542,30 @@ mod tests {
         quiet(&s);
         s.real("git");
         let was = item(r#","takeover_tries":"1","salvage":"old@abc""#);
-        assert_eq!(takeover_branch("t-tk-1", "lab:s1", &was, "running", "", 3), Some(None));
-        assert_eq!(s.count("agent-queue set t-tk-1 salvage=old@abc takeover_tries=1"), 1, "{:?}", s.log());
+        assert_eq!(
+            takeover_branch("t-tk-1", "lab:s1", &was, "running", "", 3),
+            Some(None)
+        );
+        assert_eq!(
+            s.count("agent-queue set t-tk-1 salvage=old@abc takeover_tries=1"),
+            1,
+            "{:?}",
+            s.log()
+        );
         drop(s);
         // Once the work is on the trunk there is nothing to hand over.
-        sh_git(std::path::Path::new(&dir), &["push", "-q", "origin", "work:main"]);
+        sh_git(
+            std::path::Path::new(&dir),
+            &["push", "-q", "origin", "work:main"],
+        );
         let s = Script::new();
         mapped(&s, &scratch, &dir);
         quiet(&s);
         s.real("git");
-        assert_eq!(takeover_branch("t-tk-1", "lab:s1", &item(""), "running", "", 3), None);
+        assert_eq!(
+            takeover_branch("t-tk-1", "lab:s1", &item(""), "running", "", 3),
+            None
+        );
         assert_eq!(s.count("agent-queue"), 0, "{:?}", s.log());
     }
 }

@@ -184,7 +184,9 @@ pub(crate) fn causes_file(item: &Value, f: &Path) -> Result<Option<bool>, String
     if json_cause_needs(item).is_empty() {
         return Ok(None);
     }
-    Ok(Some(f.exists() || red_causes_file(&Real, &Causes::from_env(), f)?))
+    Ok(Some(
+        f.exists() || red_causes_file(&Real, &Causes::from_env(), f)?,
+    ))
 }
 
 /// red-causes-file's write: the cause list into `f` through `f.tmp`; false when it could not be read, `f` then empty.

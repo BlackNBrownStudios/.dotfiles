@@ -402,11 +402,7 @@ fn ask_human(p: &Pr, it: &Value, o: &Owner, r: &Read, a: &Asked) -> Option<Strin
 pub(super) fn fix_tries(who: &str) -> Option<i64> {
     crate::dispatch_conf::Conf::load()
         .and_then(|c| c.whole("DISPATCH_FIX_TRIES"))
-        .map_err(|why| {
-            logline(&format!(
-                "{who}: DISPATCH_FIX_TRIES did not read ({why})"
-            ))
-        })
+        .map_err(|why| logline(&format!("{who}: DISPATCH_FIX_TRIES did not read ({why})")))
         .ok()
 }
 

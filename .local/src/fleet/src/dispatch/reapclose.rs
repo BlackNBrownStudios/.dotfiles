@@ -11,7 +11,7 @@
 use super::closers::unstuck;
 use super::key_text;
 use super::mergeask::merge_ask_drop;
-use super::op::{item, int, text_out, verdict, Ops};
+use super::op::{int, item, text_out, verdict, Ops};
 use super::startload::BUSY;
 use super::stats::REAP_BY;
 use super::stuck::reap_stuck;
@@ -33,8 +33,15 @@ pub(crate) const OPS: &Ops = &[
             w(2, "the item's state")?,
             w(3, "what settled it")?,
         );
-        let (shut, said) =
-            reap_close_ok(&sys::dir(), slug, &item(c)?, sess, st, what, need(c, "--watch-wait")?);
+        let (shut, said) = reap_close_ok(
+            &sys::dir(),
+            slug,
+            &item(c)?,
+            sess,
+            st,
+            what,
+            need(c, "--watch-wait")?,
+        );
         text_out(&said.unwrap_or_default());
         Ok(match shut {
             Shut::Closed => 0,
@@ -66,7 +73,10 @@ pub(crate) const OPS: &Ops = &[
         },
     ),
     ("watch-wait", &[], 1, |c| {
-        Ok(verdict(watch_wait(&sys::dir(), c.word(0, "the item's slug")?)))
+        Ok(verdict(watch_wait(
+            &sys::dir(),
+            c.word(0, "the item's slug")?,
+        )))
     }),
 ];
 
@@ -98,7 +108,9 @@ fn noted(was: &str, note: &str) -> String {
 /// marker's second line, under the dispatch dir `dir`), a wait a merged PR does not end.
 pub(super) fn watch_wait(dir: &Path, slug: &str) -> bool {
     let mark = std::fs::read_to_string(dir.join("stuck").join(slug)).unwrap_or_default();
-    mark.lines().nth(1).is_some_and(|t| t.starts_with("fix(red): "))
+    mark.lines()
+        .nth(1)
+        .is_some_and(|t| t.starts_with("fix(red): "))
 }
 
 /// What reap_close_ok came to: the item closed, or not (it stays, said why), or its close found a lock busy.
@@ -164,7 +176,8 @@ pub(super) fn reap_close_ok(
             return (Shut::Busy, None);
         }
         EX_VALIDATE_OPEN
-            if st != "review" && sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) == 0 =>
+            if st != "review"
+                && sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) == 0 =>
         {
             note_add(slug, it, &format!("session {sess} ended; {what} and its open PR waits on its validate item's verdict, whose agent-land closes it"));
         }
@@ -187,7 +200,13 @@ fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut,
         if sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) != 0 {
             return (Shut::Not, None);
         }
-        note_add(slug, it, &format!("session {sess} ended; {what} and {still}, so it stays in review until that clears"));
+        note_add(
+            slug,
+            it,
+            &format!(
+                "session {sess} ended; {what} and {still}, so it stays in review until that clears"
+            ),
+        );
     }
     let said = reap_stuck(
         slug,
@@ -202,7 +221,11 @@ fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut,
 /// The loop's own reading since reap's hold on the item began (its stuck marker's first epoch) still trips its watch.
 fn held_for_watch(dir: &Path, slug: &str, it: &Value) -> bool {
     let mark = std::fs::read_to_string(dir.join("stuck").join(slug)).unwrap_or_default();
-    let Some(epoch) = mark.lines().next().map(|l| l.split(' ').next().unwrap_or("")) else {
+    let Some(epoch) = mark
+        .lines()
+        .next()
+        .map(|l| l.split(' ').next().unwrap_or(""))
+    else {
         return false;
     };
     json_watch(it).is_some_and(|w| watch_close_held(&redclose::Real, &sentinel_state(), &w, epoch))
@@ -267,7 +290,16 @@ pub(super) fn settle_closed(
     unstuck(slug);
     if let Some(decision) = decision {
         let why = format!("PR {pr} closed unmerged by decision: {decision}");
-        let mut w = vec![slug, "done", "--status", "cancelled", "--as", "done", "--why", &why];
+        let mut w = vec![
+            slug,
+            "done",
+            "--status",
+            "cancelled",
+            "--as",
+            "done",
+            "--why",
+            &why,
+        ];
         if !end.is_empty() {
             w.extend(["--end", end]);
         }
@@ -280,7 +312,11 @@ pub(super) fn settle_closed(
         } else {
             format!(" (end_reason: {end})")
         };
-        note_add(slug, it, &format!("PR {pr} closed unmerged by decision; session {sess} ended{ended}"));
+        note_add(
+            slug,
+            it,
+            &format!("PR {pr} closed unmerged by decision; session {sess} ended{ended}"),
+        );
         logline(&format!("reaped {sess}: session gone, queue item {slug} cancelled as done: PR {pr} closed unmerged by decision"));
         return Some(format!(
             "cancelled queue item {slug} as done (PR {pr} closed unmerged by decision)"
@@ -291,11 +327,17 @@ pub(super) fn settle_closed(
     if sys::queue_quiet(reap_move(&w)) != 0 {
         return None;
     }
-    note_add(slug, it, &format!("PR {pr} closed unmerged; session {sess} ended (end_reason: {why})"));
+    note_add(
+        slug,
+        it,
+        &format!("PR {pr} closed unmerged; session {sess} ended (end_reason: {why})"),
+    );
     logline(&format!(
         "reaped {sess}: session gone, queue item {slug} failed: PR {pr} closed unmerged"
     ));
-    Some(format!("failed queue item {slug} (PR {pr} closed unmerged)"))
+    Some(format!(
+        "failed queue item {slug} (PR {pr} closed unmerged)"
+    ))
 }
 
 /// The PR's close could not be read: reap waits for the next pass instead of failing the item.
@@ -373,7 +415,11 @@ fn close_comment(read: &Value, window: i64) -> Result<String, Unread> {
     let body = Ere::new("<!--|-->").replace(&body, " ", true);
     let mut out = String::with_capacity(body.len());
     for ch in body.chars() {
-        let ch = if (' '..='~').contains(&ch) && !ch.is_whitespace() { ch } else { ' ' };
+        let ch = if (' '..='~').contains(&ch) && !ch.is_whitespace() {
+            ch
+        } else {
+            ' '
+        };
         if !(ch == ' ' && out.ends_with(' ')) {
             out.push(ch);
         }
@@ -411,7 +457,9 @@ fn answer_word(shown: &str) -> String {
     };
     let ans = line["answer:".len()..].trim_start_matches(' ');
     let ans = ans.split([' ', ':']).next().unwrap_or("");
-    ans.strip_suffix(['.', ',', ';', '!']).unwrap_or(ans).to_string()
+    ans.strip_suffix(['.', ',', ';', '!'])
+        .unwrap_or(ans)
+        .to_string()
 }
 
 #[cfg(test)]
@@ -446,10 +494,18 @@ mod tests {
             {"body":"far","createdAt":"2026-11-28T14:21:00Z"},
             {"body":"Superseded <!-- x --> by\n #12  \u00e9","createdAt":"2026-11-28T14:25:04Z"},
             {"body":"a reply after","createdAt":"2026-11-28T14:26:00Z"}]}"#);
-        assert_eq!(close_comment(&read, 300).ok().unwrap(), "Superseded x by #12 ");
+        assert_eq!(
+            close_comment(&read, 300).ok().unwrap(),
+            "Superseded x by #12 "
+        );
         // NEGATIVE CONTROL: with a window shorter than the gap, the comment a second before still reads; with none, nothing
         assert_eq!(close_comment(&read, 0).ok().unwrap(), "");
-        assert_eq!(close_comment(&v(r#"{"closedAt":null,"comments":[]}"#), 300).ok().unwrap(), "");
+        assert_eq!(
+            close_comment(&v(r#"{"closedAt":null,"comments":[]}"#), 300)
+                .ok()
+                .unwrap(),
+            ""
+        );
         assert!(close_comment(&v(r#"{"closedAt":"yesterday","comments":[]}"#), 300).is_err());
         // a tie goes to the first comment listed, and a comment at the window's edge is in it
         let tie = v(r#"{"closedAt":"2026-11-28T14:25:05Z","comments":[
@@ -460,7 +516,10 @@ mod tests {
 
     #[test]
     fn cited_asks_take_ids_after_a_non_alnum_and_starting_alnum() {
-        assert_eq!(cited_asks("per ask ywriLY, and Ask ab_1."), ["ywriLY", "ab_1"]);
+        assert_eq!(
+            cited_asks("per ask ywriLY, and Ask ab_1."),
+            ["ywriLY", "ab_1"]
+        );
         assert!(cited_asks("task abc").is_empty());
         assert!(cited_asks("ask -x").is_empty());
     }
@@ -476,7 +535,10 @@ mod tests {
 
     #[test]
     fn the_answer_word_is_cut_at_a_space_or_colon_and_one_trailing_mark() {
-        assert_eq!(answer_word("status: answered\nanswer: close: it moved"), "close");
+        assert_eq!(
+            answer_word("status: answered\nanswer: close: it moved"),
+            "close"
+        );
         assert_eq!(answer_word("answer:   Drop!"), "Drop");
         assert_eq!(answer_word("status: pending"), "");
     }
@@ -496,7 +558,10 @@ mod tests {
     /// The calls every path here may make and no test reads the answer of: the log line, the queue's writes,
     /// agent-ask's reads. Added after a test's own rules, which win as the first that match.
     fn quiet(s: &Script) {
-        s.ok("logger", "").ok("agent-queue", "").ok("agent-ask", "").ok("forge-pr dir", "/tmp");
+        s.ok("logger", "")
+            .ok("agent-queue", "")
+            .ok("agent-ask", "")
+            .ok("forge-pr dir", "/tmp");
     }
 
     #[test]
@@ -505,16 +570,23 @@ mod tests {
         s.ok("forge-pr view", &closed_with("superseded by #13"));
         quiet(&s);
         assert_eq!(
-            adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES).ok().unwrap(),
+            adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES)
+                .ok()
+                .unwrap(),
             Some("superseded by #13".into())
         );
         drop(s);
         let s = Script::new();
         s.ok("forge-pr view", &closed_with("closing per ask Q1"));
-        s.ok("agent-ask show Q1", "status: answered\nquestion: close #12?\nanswer: close.");
+        s.ok(
+            "agent-ask show Q1",
+            "status: answered\nquestion: close #12?\nanswer: close.",
+        );
         quiet(&s);
         assert_eq!(
-            adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES).ok().unwrap(),
+            adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES)
+                .ok()
+                .unwrap(),
             Some("closing per ask Q1".into())
         );
         drop(s);
@@ -528,7 +600,13 @@ mod tests {
             s.ok("forge-pr view", &closed_with("closing per ask Q1"));
             s.ok("agent-ask show Q1", shown);
             quiet(&s);
-            assert_eq!(adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES).ok().unwrap(), None, "{shown}");
+            assert_eq!(
+                adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES)
+                    .ok()
+                    .unwrap(),
+                None,
+                "{shown}"
+            );
         }
     }
 
@@ -538,8 +616,17 @@ mod tests {
         s.ok("forge-pr view", &closed_with("superseded by #13"));
         quiet(&s);
         let work = v(r#"{"slug":"t-rc-1","project":"game","tags":"fix"}"#);
-        assert_eq!(adopt_close_decision(&work, "o/game#12", &RULES).ok().unwrap(), None);
-        assert_eq!(s.count("forge-pr view"), 0, "a work item's close comment was read");
+        assert_eq!(
+            adopt_close_decision(&work, "o/game#12", &RULES)
+                .ok()
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            s.count("forge-pr view"),
+            0,
+            "a work item's close comment was read"
+        );
         drop(s);
         let s = Script::new();
         s.on("forge-pr view", 1, "", "no such PR");
@@ -553,23 +640,61 @@ mod tests {
         let s = Script::new();
         s.ok("forge-pr view", &closed_with("superseded by #13"));
         quiet(&s);
-        let said = settle_closed("t-rc-1", "lab:s1", &adopt("t-rc-1"), "o/game#12", "running", "", &RULES);
-        assert_eq!(said.as_deref(), Some("cancelled queue item t-rc-1 as done (PR o/game#12 closed unmerged by decision)"));
+        let said = settle_closed(
+            "t-rc-1",
+            "lab:s1",
+            &adopt("t-rc-1"),
+            "o/game#12",
+            "running",
+            "",
+            &RULES,
+        );
+        assert_eq!(
+            said.as_deref(),
+            Some("cancelled queue item t-rc-1 as done (PR o/game#12 closed unmerged by decision)")
+        );
         assert_eq!(s.count("agent-queue move t-rc-1 done --status cancelled --as done --why PR o/game#12 closed unmerged by decision: superseded by #13 --if running"), 1, "{:?}", s.log());
         drop(s);
         let s = Script::new();
         quiet(&s);
         let work = v(r#"{"slug":"t-rc-1","project":"game","note":"left"}"#);
-        let said = settle_closed("t-rc-1", "lab:s1", &work, "o/game#12", "review", "limit", &RULES);
-        assert_eq!(said.as_deref(), Some("failed queue item t-rc-1 (PR o/game#12 closed unmerged)"));
-        assert_eq!(s.count("agent-queue move t-rc-1 done --status failed --end limit --if review"), 1, "{:?}", s.log());
+        let said = settle_closed(
+            "t-rc-1",
+            "lab:s1",
+            &work,
+            "o/game#12",
+            "review",
+            "limit",
+            &RULES,
+        );
+        assert_eq!(
+            said.as_deref(),
+            Some("failed queue item t-rc-1 (PR o/game#12 closed unmerged)")
+        );
+        assert_eq!(
+            s.count("agent-queue move t-rc-1 done --status failed --end limit --if review"),
+            1,
+            "{:?}",
+            s.log()
+        );
         assert_eq!(s.count("note=PR o/game#12 closed unmerged; session lab:s1 ended (end_reason: limit); was: left"), 1);
         drop(s);
         // NEGATIVE CONTROL: a move the queue refuses (another session moved it) says nothing and notes nothing
         let s = Script::new();
         s.on("agent-queue move", 1, "", "not running");
         quiet(&s);
-        assert_eq!(settle_closed("t-rc-1", "lab:s1", &work, "o/game#12", "running", "", &RULES), None);
+        assert_eq!(
+            settle_closed(
+                "t-rc-1",
+                "lab:s1",
+                &work,
+                "o/game#12",
+                "running",
+                "",
+                &RULES
+            ),
+            None
+        );
         assert_eq!(s.count("note="), 0);
     }
 
@@ -580,31 +705,82 @@ mod tests {
         let s = Script::new();
         quiet(&s);
         let it = v(r#"{"slug":"t-rc-1","project":"game"}"#);
-        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12\nmerged", "30");
+        let (shut, _) = reap_close_ok(
+            &d,
+            "t-rc-1",
+            &it,
+            "lab:s1",
+            "running",
+            "PR o/game#12\nmerged",
+            "30",
+        );
         assert!(matches!(shut, Shut::Closed));
         assert_eq!(s.count("agent-queue move t-rc-1 done --status ok --if running --why reaped: PR o/game#12 merged"), 1, "{:?}", s.log());
         // in review with no watch hold under `d`, the close is tried as from running
         let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "review", "report r", "30");
         assert!(matches!(shut, Shut::Closed));
-        assert_eq!(s.count("agent-queue move t-rc-1 done --status ok --if review --why reaped: report r"), 1);
+        assert_eq!(
+            s.count("agent-queue move t-rc-1 done --status ok --if review --why reaped: report r"),
+            1
+        );
         drop(s);
         let s = Script::new();
-        s.on("agent-queue move t-rc-1 done", EX_VALIDATE_OPEN, "", "waits on its validate item");
+        s.on(
+            "agent-queue move t-rc-1 done",
+            EX_VALIDATE_OPEN,
+            "",
+            "waits on its validate item",
+        );
         quiet(&s);
-        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
+        let (shut, _) = reap_close_ok(
+            &d,
+            "t-rc-1",
+            &it,
+            "lab:s1",
+            "running",
+            "PR o/game#12 merged",
+            "30",
+        );
         assert!(matches!(shut, Shut::Not));
         assert_eq!(s.count("agent-queue move t-rc-1 review --if running"), 1);
-        assert_eq!(s.count("its open PR waits on its validate item's verdict"), 1);
+        assert_eq!(
+            s.count("its open PR waits on its validate item's verdict"),
+            1
+        );
         drop(s);
         let s = Script::new();
         s.on("agent-queue move", crate::EX_TEMPFAIL, "", "");
         quiet(&s);
-        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
+        let (shut, _) = reap_close_ok(
+            &d,
+            "t-rc-1",
+            &it,
+            "lab:s1",
+            "running",
+            "PR o/game#12 merged",
+            "30",
+        );
         assert!(matches!(shut, Shut::Busy));
-        assert_eq!(s.count("logger"), 1, "the first busy close of a pass says so");
-        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "0");
+        assert_eq!(
+            s.count("logger"),
+            1,
+            "the first busy close of a pass says so"
+        );
+        let (shut, _) = reap_close_ok(
+            &d,
+            "t-rc-1",
+            &it,
+            "lab:s1",
+            "running",
+            "PR o/game#12 merged",
+            "0",
+        );
         assert!(matches!(shut, Shut::Busy));
-        assert_eq!(s.count("logger"), 1, "a later busy close of the pass said it again");
+        assert_eq!(
+            s.count("logger"),
+            1,
+            "a later busy close of the pass said it again"
+        );
         drop(s);
         // NEGATIVE CONTROL: any other refusal moves nothing more
         let s = Script::new();
@@ -620,13 +796,20 @@ mod tests {
         let scratch = Scratch::new("reapclose-mark");
         let d = &scratch.0;
         assert!(!watch_wait(d, "t-rc-1"), "no marker held it");
-        write(&d.join("stuck/t-rc-1"), "100 0\nfix(red): x merged but red item t-rc-1 is still red\n");
+        write(
+            &d.join("stuck/t-rc-1"),
+            "100 0\nfix(red): x merged but red item t-rc-1 is still red\n",
+        );
         assert!(watch_wait(d, "t-rc-1"));
         // NEGATIVE CONTROL: a marker under another title is no watch hold
         write(&d.join("stuck/t-rc-1"), "100 0\nchore(review): probe\n");
         assert!(!watch_wait(d, "t-rc-1"));
         // an item with no watch is never held, and one with a watch is not held without a marker
-        assert!(!held_for_watch(d, "t-rc-1", &v(r#"{"tags":"red","title":"fix: y"}"#)));
+        assert!(!held_for_watch(
+            d,
+            "t-rc-1",
+            &v(r#"{"tags":"red","title":"fix: y"}"#)
+        ));
         let watched = v(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
         assert!(!held_for_watch(d, "t-rc-2", &watched));
     }
@@ -640,7 +823,11 @@ mod tests {
         assert_eq!(redclose::causes_file(&plain, &f), Ok(None));
         write(&f, "red cause:gw\tk\n");
         let caused = v(r#"{"tags":"red cause:gw","title":"fix: y"}"#);
-        assert_eq!(redclose::causes_file(&caused, &f), Ok(Some(true)), "a list this pass wrote is read again");
+        assert_eq!(
+            redclose::causes_file(&caused, &f),
+            Ok(Some(true)),
+            "a list this pass wrote is read again"
+        );
         assert_eq!(red_causes(d, &caused), f.display().to_string());
     }
 
@@ -652,7 +839,12 @@ mod tests {
         let it = v(r#"{"tags":"red","title":"fix: y"}"#);
         let (shut, said) = still_red("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged");
         assert!(matches!(shut, Shut::Not) && said.is_none());
-        assert_eq!(s.count("agent-queue move t-rc-1 review --if running"), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("agent-queue move t-rc-1 review --if running"),
+            1,
+            "{:?}",
+            s.log()
+        );
         assert_eq!(s.count("note="), 0);
     }
 }
