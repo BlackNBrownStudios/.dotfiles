@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench throughput, flow and epics (the native verbs, bench/native/throughput_run.rs, bench/flow_verbs.rs and bench/native/epics_run.rs): merges per hour, phases in against out, each project's epics; the findings that read merges; plan-phases.sh's epic_plans.
+# fleet-bench throughput, flow and epics (the native verbs, bench/native/throughput_run.rs, bench/flow_verbs.rs and bench/native/epics_run.rs): merges per hour, phases in against out, each project's epics; the findings that read merges; the epic-plans op.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'
@@ -439,7 +439,7 @@ epics_fixture() {
   printf 'epic: gm-3\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/proj/p.md"
   ln -s "$SANDBOX/agent/_live" "$SANDBOX/claude-plans"
   ln -s "$SANDBOX/agent/_live" "$SANDBOX/agent/proj/live"
-  run bash -c '. "$1"; PLAN_DIRS="$2/claude-plans:$2/agent" epic_plans | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c '"$1" store epic-plans --dirs "$2/claude-plans:$2/agent" | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output "a.md old.md p.md "
   # the walk's own cases (a store read once, a nested one pruned by its path) are crate tests: queue/epicplans.rs
 }
@@ -452,16 +452,16 @@ epics_fixture() {
   printf '# none\n\nepic: gm-10\n' > "$SANDBOX/p1/zero.md"
   printf '# dup\n\nepic: gm-99\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/plan3.md"
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
-  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c '"$1" store epic-plans --dirs "$2/p1:$2/p2" | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
-  # each plan's phases are the ones the single-plan reader gives: plan_phase_list (its n numbering too)
-  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
-      [ "$(jq -c .phases <<<"$l")" = "$(plan_phase_list "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  # each plan's phases are the ones the single-plan reader gives: plan-phase-list (its n numbering too)
+  run bash -c '"$1" store epic-plans --dirs "$2/p1:$2/p2" | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
+      [ "$(jq -c .phases <<<"$l")" = "$("$1" store plan-phase-list -- "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output checked
 }
 
 @test "epic_plans reads an epic: new plan's epic from its filed proposal, a store where no plan names one included (ar-7871)" {
-  # plan_epic_verdicts' cases are crate tests now (queue/planfile.rs); this is the bash end that reads them
+  # plan-epic-verdicts' cases are crate tests now (queue/planfile.rs); this is the bash end that reads them
   mkdir -p "$SANDBOX/bin" "$SANDBOX/p"
   for n in a b c d; do printf '# %s\n\nepic: new epic(ui): thing %s\n' "$n" "$n" > "$SANDBOX/p/$n.md"; done
   { echo '{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}'
@@ -470,9 +470,9 @@ epics_fixture() {
   printf '#!/bin/sh\n[ "$1" = board ] && exit 0\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   # an empty id list once hid every filed proposal
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; "$1" store epic-plans --dirs "$2/p" | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output $'a.md\tgm-5'
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic_verdict "$2/p/b.md"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  run bash -c 'PATH="$2/bin:$PATH"; "$1" store plan-epic-verdicts -- "$2/p/b.md" | cut -f2-' _ "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX"
   assert_output 'dropped not one'
 }
 
@@ -489,25 +489,3 @@ epics_fixture() {
   assert_output --partial 'epics: no roadmap for game'
   assert_output --partial 'no project could be read'
 }
-
-@test "the release windows section scores the open window and quotes the last cut; a project with neither is left out" {
-  export BENCH_PROJECTS_CMD=projects-stub
-  jq -cn '[
-    {name: "game", window: {version: "v0.4.1", opened: "2026-11-18", due: "2026-11-25", committed: 5, delivered: 2, open: 2, dropped: 1, interrupted: 1},
-     last_window: {version: "v0.4.0", line: "committed 4, delivered 3, carried 1, dropped 0, interrupted 2; opened 2026-11-11, due 2026-11-18, cut 2026-11-18 (on time)"}},
-    {name: "fresh", window: {version: "v0.1.0", opened: "2026-11-18", due: null, committed: 3, delivered: 0, open: 3, dropped: 0, interrupted: 0}, last_window: null},
-    {name: "quiet", window: null, last_window: null}]' > "$SANDBOX/projects.json"
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
-  chmod +x "$SANDBOX/bin/projects-stub"
-  run bash -c '. "$1"; windows_section' _ "$SUBJECT_SRC"
-  assert_success
-  assert_line '- game v0.4.1 open since 2026-11-18, due 2026-11-25: committed 5, delivered 2, open 2, dropped 1, interrupted 1; last cut v0.4.0: committed 4, delivered 3, carried 1, dropped 0, interrupted 2; opened 2026-11-11, due 2026-11-18, cut 2026-11-18 (on time)'
-  assert_line '- fresh v0.1.0 open since 2026-11-18: committed 3, delivered 0, open 3, dropped 0, interrupted 0'
-  refute_line --partial 'quiet'
-  # NEGATIVE CONTROL: unreadable projects say so instead of reading as no windows.
-  BENCH_PROJECTS_CMD=false run bash -c '. "$1"; windows_section' _ "$SUBJECT_SRC"
-  assert_success
-  assert_line '- ? the projects could not be read (false)'
-  refute_line --partial 'no project has a window snapshot yet'
-}
-

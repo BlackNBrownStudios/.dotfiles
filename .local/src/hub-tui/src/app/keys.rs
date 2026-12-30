@@ -68,53 +68,63 @@ impl App {
             }
         }
         if !self.pv.open {
-            let cards = self.cards().cards;
-            if self.project_write_key(k, &cards) {
+            return self.projects_list_key(k);
+        }
+        self.project_open_key(k)
+    }
+
+    /// The project list: its write keys, then whichever focused panel (Ladder, Coverage, Deliverables, Sprints) has the keys.
+    fn projects_list_key(&mut self, k: KeyEvent) -> bool {
+        let cards = self.cards().cards;
+        if self.project_write_key(k, &cards) {
+            return true;
+        }
+        // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
+        if self.pv.lfocus && self.pv.cfocus {
+            if let Some(c) = &self.coverage {
+                return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
+            }
+            if k.code == KeyCode::Esc {
+                (self.pv.lfocus, self.pv.cfocus) = (false, false);
                 return true;
             }
-            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
-            if self.pv.lfocus && self.pv.cfocus {
-                if let Some(c) = &self.coverage {
-                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    (self.pv.lfocus, self.pv.cfocus) = (false, false);
-                    return true;
-                }
-                return false;
-            }
-            // The Ladder before its read says it is reading; Esc goes back.
-            if self.pv.lfocus {
-                if let Some(l) = &self.ladder {
-                    return self.pv.lkey(&mut self.tv, k, &cards, l, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    self.pv.lfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Deliverables before its read says it is reading, or why it failed; d/Esc go back.
-            if self.pv.dfocus {
-                if let Some(Ok(d)) = &self.deliverables {
-                    return self.pv.dkey(&mut self.tv, k, &cards, d, self.page);
-                }
-                if let KeyCode::Esc | KeyCode::Char('d') = k.code {
-                    self.pv.dfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Sprints takes no key of its own: Esc goes back to the list.
-            if self.pv.sfocus {
-                if k.code == KeyCode::Esc {
-                    self.pv.sfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            return self.pv.key(&mut self.tv, k, &cards, self.page);
+            return false;
         }
+        // The Ladder before its read says it is reading; Esc goes back.
+        if self.pv.lfocus {
+            if let Some(l) = &self.ladder {
+                return self.pv.lkey(&mut self.tv, k, &cards, l, self.page);
+            }
+            if k.code == KeyCode::Esc {
+                self.pv.lfocus = false;
+                return true;
+            }
+            return false;
+        }
+        // Deliverables before its read says it is reading, or why it failed; d/Esc go back.
+        if self.pv.dfocus {
+            if let Some(Ok(d)) = &self.deliverables {
+                return self.pv.dkey(&mut self.tv, k, &cards, d, self.page);
+            }
+            if let KeyCode::Esc | KeyCode::Char('d') = k.code {
+                self.pv.dfocus = false;
+                return true;
+            }
+            return false;
+        }
+        // Sprints takes no key of its own: Esc goes back to the list.
+        if self.pv.sfocus {
+            if k.code == KeyCode::Esc {
+                self.pv.sfocus = false;
+                return true;
+            }
+            return false;
+        }
+        self.pv.key(&mut self.tv, k, &cards, self.page)
+    }
+
+    /// An opened project: its inner tabs, then the row keys, and the keys that close it.
+    fn project_open_key(&mut self, k: KeyEvent) -> bool {
         // An opened project's inner tabs: Left/Right switch them, and every inner tab but Rows
         // takes its own keys (projtab.rs `page_key`); the row keys are Rows' alone.
         if !self.tv.typing() && self.tv.project.is_some() {

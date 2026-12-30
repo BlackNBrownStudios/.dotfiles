@@ -198,17 +198,17 @@ impl Row for Flag<'_> {
     }
 }
 
-/// One cut of a version: its state, each workflow's result and time, and its wall time, on a
-/// release's page.
+/// One cut of a version: its state, each workflow's result and time, and its wall time. A
+/// release's page lists one app's; a version's page every app's, with the app column.
 impl Row for Cut {
     const COLUMNS: &'static [&'static str] = &[
-        "tag", "at", "state", "runs", "wall", "wait", "reached", "prs",
+        "app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs",
     ];
     /// Every word `release_page::worst` gives a cut, so each cut sits under one chip.
     const STATES: &'static [&'static str] = &[
         "all", "red", "running", "queued", "green", "other", "no runs",
     ];
-    const FACETS: &'static [&'static str] = &["state"];
+    const FACETS: &'static [&'static str] = &["app", "state"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["at", "state", "wall"];
@@ -216,6 +216,7 @@ impl Row for Cut {
 
     fn val(&self, col: &str) -> Val {
         match col {
+            "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
             "at" => Val::word(self.at_text.full()),
             "state" => Val::word(&self.state),
@@ -295,7 +296,7 @@ impl Row for AppRelease {
             "state" => Val::word(&self.state),
             "reached" => Val::word(self.reached_text.full()),
             "fixing" => Val::word(&self.fixers),
-            "cuts" => Val::Num(self.cuts as f64),
+            "cuts" => Val::Num(self.cuts() as f64),
             _ => Val::None,
         }
     }
@@ -459,8 +460,9 @@ mod tests {
     }
 
     #[test]
-    fn cuts_chip_on_their_state_and_filter_by_tag() {
+    fn cuts_chip_on_their_state_and_filter_by_app() {
         let cut = |app: &str, state: &str, wall: i64| Cut {
+            app: app.into(),
             tag: format!("{app}-v1"),
             state: state.into(),
             wall: Some(wall),
@@ -468,7 +470,7 @@ mod tests {
         };
         let rows = vec![cut("game", "red", 60), cut("site", "green", 30)];
         assert_eq!(kept(&rows, "", "red"), 1);
-        assert_eq!(kept(&rows, "site", ""), 1);
+        assert_eq!(kept(&rows, "app:site", ""), 1);
         let v = View::new::<Cut>("", "", "wall", "asc");
         assert_eq!(v.summary(&rows).0[0].tag, "site-v1", "shortest wall first");
         let mut waits = rows.clone();

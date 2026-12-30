@@ -1,4 +1,4 @@
-//! What the one-shot CLIs (notes-cli, timebox-cli) share: the append-only logger and the SIGPIPE
+//! What the one-shot CLIs (notes-cli, timebox) share: the append-only logger and the SIGPIPE
 //! reset. Behind the `cli` feature, so the long-running views build without chrono and libc.
 
 use std::fs::{self, OpenOptions};

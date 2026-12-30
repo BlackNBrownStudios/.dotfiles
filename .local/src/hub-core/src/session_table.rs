@@ -424,7 +424,8 @@ pub fn feed_from(
     let ended = ended
         .map_err(|e| errors.push(format!("session outcomes: {e}")))
         .unwrap_or_default();
-    let (cost, skipped) = costs(registry);
+    let (cost, skipped, unread) = costs(registry);
+    errors.extend(unread.iter().map(|e| format!("session registry: {e}")));
     if skipped > 0 {
         errors.push(format!(
             "sessions.jsonl: {skipped} unreadable line(s) skipped"
