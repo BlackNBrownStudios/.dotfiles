@@ -516,7 +516,7 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
     for name in names {
         // dotfiles-autopull's unlinked_tools skips agent-web too
         if name != "agent-web" && !is_exec(&c.under_home(&format!(".local/bin/{name}"))) {
-            v.push(format!("{name} is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (link_unlinked), as the installer does (build_local_rust_tools)"));
+            v.push(format!("{name} is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (agent-core autopull relink), as the installer does (build_local_rust_tools)"));
         }
     }
     // Each crate link (agent-queue, the fleet crate's front): stow links it and autopull builds it.
