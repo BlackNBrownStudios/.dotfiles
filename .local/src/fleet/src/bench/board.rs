@@ -157,10 +157,7 @@ fn counts(
             count(&|r| r.or("details", &Value::Arr(vec![])).len() == 0.0),
         ),
         ("no_brief".into(), count(&|r| !brief(r))),
-        (
-            "no_points".into(),
-            count(&|r| r.at("points") == &Value::Null),
-        ),
+        ("no_size".into(), count(&|r| !r.at("size").truthy())),
         (
             "no_epic".into(),
             count(&|r| {
@@ -304,7 +301,7 @@ const COUNT_KEYS: [&str; 14] = [
     "untriaged",
     "no_detail",
     "no_brief",
-    "no_points",
+    "no_size",
     "no_epic",
     "over_14d",
     "over_30d",
@@ -343,7 +340,7 @@ pub fn table(r: &Value, oldest: usize) -> String {
         d(r.at("queue_active")),
         d(r.at("doctor"))
     );
-    o.push_str("\n| board | rows | doing | stale doing | urgent | high | normal | low | untriaged | no detail | no brief | no points | no epic | >14d | >30d | doctor lines |\n");
+    o.push_str("\n| board | rows | doing | stale doing | urgent | high | normal | low | untriaged | no detail | no brief | no size | no epic | >14d | >30d | doctor lines |\n");
     o.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let boards = r.at("boards").items();
     for b in boards {
@@ -736,7 +733,7 @@ mod tests {
 
     #[test]
     fn titles_lose_their_tags_and_comment() {
-        assert_eq!(untag("fix(a): newest #pts/3"), "fix(a): newest");
+        assert_eq!(untag("fix(a): newest #size/m"), "fix(a): newest");
         assert_eq!(untag("a #x b #y"), "a b");
         assert_eq!(untag("a # b ##c"), "a # b");
         assert_eq!(
@@ -807,7 +804,7 @@ mod tests {
         let t = 1_793_160_000;
         let today = clock::local_day(t);
         let rows = format!(
-            r#"[{{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-1","since":"{today}","details":["goal: x","check: y"],"points":1,"parent":"e"}},
+            r#"[{{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-1","since":"{today}","details":["goal: x","check: y"],"size":"s","parent":"e"}},
                {{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-2","text":"t #x"}},
                {{"profile":"p","project":"b","owner":"agent","state":"open","id":"b-1","automation":false}},
                {{"profile":"p","project":"a","owner":"human","state":"open","id":"h"}}]"#
@@ -898,11 +895,11 @@ mod tests {
             clock::day_of(today - 40),
         );
         [
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-1","priority":"urgent","untriaged":false,"points":3,"parent":"g-100","details":["goal: x","check: y"],"since":"D3","text":"fix(a): newest #pts/3"}"#.to_string(),
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-2","priority":"low","untriaged":true,"points":null,"parent":null,"details":G2,"since":"D40","text":"feat(b): oldest #low"}"#.replace("G2", g2),
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-3","priority":"high","untriaged":false,"points":5,"parent":"g-100","details":["goal: x"],"since":"D20","text":"fix(c): live item"}"#.to_string(),
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-4","priority":"high","untriaged":false,"points":5,"parent":"g-100","details":["check: y"],"since":"D3","text":"fix(d): no live item"}"#.to_string(),
-            r#"{"profile":"bnb","project":"other","owner":"agent","state":"open","id":"o-1","priority":"normal","untriaged":false,"points":1,"parent":"o-9","details":["goal: x","check: y"],"since":"D3","text":"chore(e): other board"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-1","priority":"urgent","untriaged":false,"size":"m","parent":"g-100","details":["goal: x","check: y"],"since":"D3","text":"fix(a): newest #size/m"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-2","priority":"low","untriaged":true,"size":null,"parent":null,"details":G2,"since":"D40","text":"feat(b): oldest #low"}"#.replace("G2", g2),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-3","priority":"high","untriaged":false,"size":"l","parent":"g-100","details":["goal: x"],"since":"D20","text":"fix(c): live item"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-4","priority":"high","untriaged":false,"size":"l","parent":"g-100","details":["check: y"],"since":"D3","text":"fix(d): no live item"}"#.to_string(),
+            r#"{"profile":"bnb","project":"other","owner":"agent","state":"open","id":"o-1","priority":"normal","untriaged":false,"size":"s","parent":"o-9","details":["goal: x","check: y"],"since":"D3","text":"chore(e): other board"}"#.to_string(),
             r#"{"profile":"personal","project":"game","owner":"human","state":"open","id":"g-5","priority":"high","since":"D40","text":"a human row"}"#.to_string(),
             r#"{"profile":"personal","project":"game","owner":"agent","state":"done","id":"g-6","priority":"high","since":"D40","text":"a closed row"}"#.to_string(),
         ]
@@ -944,7 +941,7 @@ mod tests {
             ("untriaged", 1.0),
             ("no_detail", 1.0),
             ("no_brief", 3.0),
-            ("no_points", 1.0),
+            ("no_size", 1.0),
             ("no_epic", 1.0),
             ("over_14d", 2.0),
             ("over_30d", 1.0),

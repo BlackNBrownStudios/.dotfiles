@@ -29,7 +29,6 @@ pub const GATES: &[&str] = &[
     "hold",
     "loose",
     "base",
-    "workflow",
     "pin",
     "quarantine",
     "shape",
@@ -50,8 +49,58 @@ pub const LEADS: &str = "split";
 pub const GATE_FACTS: &[&str] = &["project", "tier", "forge"];
 
 /// The gates no definition may drop, or run only when a rule matches: each is run on the head that
-/// merges, so each comes after [`CHECKS`].
-pub const REQUIRED: &[&str] = &["hold", "pin", "quarantine", "protected", "redmain"];
+/// merges, so each comes after [`CHECKS`]. `second-review` is the one that reads [`LAND`]'s rules.
+pub const REQUIRED: &[&str] = &[
+    "hold",
+    "pin",
+    "quarantine",
+    "protected",
+    "second-review",
+    "redmain",
+];
+
+/// The stage agent-land runs: its `to` rules, read once the checks are green, say whether the head waits
+/// on a second agent's review.
+pub const LAND: &str = "land";
+
+/// The stage a second agent reviews in.
+pub const REVIEW: &str = "review";
+
+/// The output [`LAND`] ends on when the checks and gates before `second-review` passed.
+pub const LAND_READY: &str = "ready";
+
+/// The facts [`LAND`]'s rules may read: agent-land knows each once the checks are green. Kind and size
+/// are the row's, which a landing does not read.
+pub const LAND_FACTS: &[&str] = &[
+    "project",
+    "tier",
+    "forge",
+    "work_level",
+    "paths",
+    "gate_label",
+    "reviewed",
+    "verdict",
+    "sample",
+];
+
+/// The work no definition may let reach done before a second agent passed it: a ready landing with these facts
+/// and any others must meet a rule to [`REVIEW`] before one to [`DONE`]. Critical work: ask nkhNK3, answered
+/// 2026-12-28. A GitHub workflow change: rule al-workflow-gate, the human, 2026-12-07.
+const MUST_REVIEW: &[(&str, MustReview)] = &[
+    ("critical work", MustReview::Level(WorkLevel::Critical)),
+    // gate: al-workflow-gate
+    (
+        "a GitHub .github/workflows change",
+        MustReview::Path(Forge::Github, ".github/workflows/"),
+    ),
+];
+
+/// A landing that must be reviewed, by what it is known to be.
+enum MustReview {
+    Level(WorkLevel),
+    /// It changes a path under the prefix on that forge.
+    Path(Forge, &'static str),
+}
 
 /// The briefs a stage's `prompt` may name.
 pub const PROMPTS: &[&str] = &["plan", "item", "review"];
@@ -142,8 +191,9 @@ pub struct When {
     /// What the stage ended on, one of its `outputs`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Vec<String>>,
+    /// One item in this many: holds when the item's draw is a multiple of it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sample: Option<Sample>,
+    pub sample: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -170,14 +220,6 @@ pub enum Forge {
     Forgejo,
 }
 
-/// One item in how many: the number, or the settings key that owns it.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum Sample {
-    OneIn(NonZeroU32),
-    Setting(String),
-}
-
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Worker {
@@ -200,12 +242,22 @@ pub struct Gates {
     pub when: BTreeMap<String, When>,
 }
 
-/// What a rule is judged on. A fact with no value holds for no list that names it.
+/// What a rule is judged on. A fact with no value holds for no rule that names it.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     pub project: Option<String>,
     pub tier: Option<u8>,
     pub forge: Option<Forge>,
+    pub kind: Option<String>,
+    pub size: Option<Size>,
+    pub work_level: Option<WorkLevel>,
+    /// The changed paths.
+    pub paths: Vec<String>,
+    pub gate_label: Option<bool>,
+    pub reviewed: Option<bool>,
+    pub verdict: Option<String>,
+    /// The item's draw for `sample`.
+    pub draw: Option<u32>,
 }
 
 impl When {
@@ -221,16 +273,37 @@ impl When {
         }
     }
 
-    /// Whether the rule holds on `f`. It reads only [`GATE_FACTS`]; the validator refuses a gate's rule
-    /// that names any other.
+    /// Whether the rule holds on `f`: each fact it names holds. Which facts a rule may name is the
+    /// validator's: [`GATE_FACTS`] for a gate, [`LAND_FACTS`] for [`LAND`]'s rules.
     pub fn holds(&self, f: &Facts) -> bool {
         fn has<T: PartialEq>(list: &Option<Vec<T>>, v: Option<&T>) -> bool {
             list.as_ref()
                 .is_none_or(|l| v.is_some_and(|v| l.contains(v)))
         }
+        let is = |want: Option<bool>, v: Option<bool>| want.is_none_or(|w| v == Some(w));
+        let under = |p: &String| f.paths.iter().any(|c| c.starts_with(p.as_str()));
         has(&self.project, f.project.as_ref())
+            && has(&self.kind, f.kind.as_ref())
+            && has(&self.size, f.size.as_ref())
             && has(&self.tier, f.tier.as_ref())
+            && has(&self.work_level, f.work_level.as_ref())
             && has(&self.forge, f.forge.as_ref())
+            && self.paths.as_ref().is_none_or(|p| p.iter().any(under))
+            && is(self.gate_label, f.gate_label)
+            && is(self.reviewed, f.reviewed)
+            && has(&self.verdict, f.verdict.as_ref())
+            && self
+                .sample
+                .is_none_or(|n| f.draw.is_some_and(|d| d % n.get() == 0))
+    }
+
+    /// The rule with only the facts named in `keep`.
+    fn only(&self, keep: &[&str]) -> When {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let Some(m) = v.as_object_mut() {
+            m.retain(|k, _| keep.contains(&k.as_str()));
+        }
+        When::deserialize(v).unwrap_or_default()
     }
 
     /// Reads the stage's verdict and nothing else.
@@ -286,6 +359,13 @@ impl Names {
             .cloned()
             .collect();
         Ok(Names { roles, harnesses })
+    }
+}
+
+impl Factory {
+    /// The first of stage `name`'s `to` rules that holds on `f`; None for no such stage, or no rule that holds.
+    pub fn next(&self, name: &str, f: &Facts) -> Option<&Route> {
+        self.stages.get(name)?.to.iter().find(|r| r.when.holds(f))
     }
 }
 
@@ -395,7 +475,119 @@ pub fn validate(f: &Factory, names: &Names) -> Result<(), String> {
     }
     reached(f)?;
     looped(f)?;
+    landed(f).map_err(|e| format!("stage {LAND}: {e}"))?;
     gates(&f.gates).map_err(|e| format!("gates: {e}"))
+}
+
+/// [`LAND`] is there, ends on [`LAND_READY`], reads only [`LAND_FACTS`], lets no [`MUST_REVIEW`] landing reach done
+/// unreviewed, and lands every landing the review passed.
+fn landed(f: &Factory) -> Result<(), String> {
+    let land = f
+        .stages
+        .get(LAND)
+        .ok_or("there is none: agent-land runs it")?;
+    if land.worker.is_some() {
+        return Err("agent-land runs it, so it has no worker".into());
+    }
+    if !land.outputs.iter().any(|o| o == LAND_READY) {
+        return Err(format!(
+            "it has no output {LAND_READY:?}, the landing the checks passed"
+        ));
+    }
+    for r in &land.to {
+        if let Some(k) = r
+            .when
+            .reads()
+            .into_iter()
+            .find(|k| !LAND_FACTS.contains(&k.as_str()))
+        {
+            return Err(format!(
+                "the rule to {} reads {k}, which agent-land does not know; it reads {}",
+                r.stage,
+                LAND_FACTS.join(", ")
+            ));
+        }
+    }
+    let by = |r: &Route| match &r.why {
+        Some(why) => format!("the rule to {} ({why})", r.stage),
+        None => format!("a rule to {}", r.stage),
+    };
+    for (what, must) in MUST_REVIEW {
+        let (facts, fixed) = must_facts(must);
+        first(&land.to, facts, fixed, false, |r| r.stage == DONE).map_err(|r| {
+            format!("{what} reaches {DONE} with no review, by {}; a rule to {REVIEW} must take it first", by(r))
+        })?;
+    }
+    // A head the review passed lands: agent-land's second-review gate merges only on a rule to done.
+    let passed = MUST_REVIEW
+        .iter()
+        .map(|(what, must)| (*what, must_facts(must)))
+        .chain([("a landing", (Facts::default(), &[][..]))]);
+    for (what, (facts, fixed)) in passed {
+        first(&land.to, facts, fixed, true, |r| r.stage != DONE).map_err(|r| {
+            format!("{what} the review passed goes back to {}, by {}; a rule to {DONE} must take it first", r.stage, by(r))
+        })?;
+    }
+    Ok(())
+}
+
+/// The facts a [`MustReview`] case fixes, and their names.
+fn must_facts(must: &MustReview) -> (Facts, &'static [&'static str]) {
+    match must {
+        MustReview::Level(l) => (
+            Facts {
+                work_level: Some(*l),
+                ..Facts::default()
+            },
+            &["work_level"],
+        ),
+        MustReview::Path(forge, p) => (
+            Facts {
+                forge: Some(*forge),
+                paths: vec![(*p).to_string()],
+                ..Facts::default()
+            },
+            &["forge", "paths"],
+        ),
+    }
+}
+
+/// The first rule that may take a ready landing with these facts, if it goes where `wrong` says it must not, before
+/// a rule that does not is sure to take it. The facts `fixed` names are judged, with `reviewed` and `verdict`; every
+/// other fact may be anything, so a rule that names one may hold and is never sure to. A path rule may always hold,
+/// as a change has other paths too.
+fn first<'a>(
+    rules: &'a [Route],
+    facts: Facts,
+    fixed: &[&str],
+    reviewed: bool,
+    wrong: impl Fn(&Route) -> bool,
+) -> Result<(), &'a Route> {
+    let facts = Facts {
+        reviewed: Some(reviewed),
+        verdict: Some(LAND_READY.into()),
+        ..facts
+    };
+    let fixed: Vec<&str> = fixed
+        .iter()
+        .copied()
+        .chain(["reviewed", "verdict"])
+        .collect();
+    let exact: Vec<&str> = fixed.iter().copied().filter(|k| *k != "paths").collect();
+    for r in rules {
+        if !r.when.only(&exact).holds(&facts) {
+            continue;
+        }
+        if wrong(r) {
+            return Err(r);
+        }
+        let sure = r.when.reads().iter().all(|k| fixed.contains(&k.as_str()))
+            && r.when.only(&["paths"]).holds(&facts);
+        if sure {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn worker(w: &Worker, names: &Names) -> Result<(), String> {

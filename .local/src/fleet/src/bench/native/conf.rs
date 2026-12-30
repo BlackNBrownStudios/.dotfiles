@@ -87,8 +87,6 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
     ("TRIAGE_WATCH_AFTER", "1800"),
-    // the closes `sizes --check` orders the #pts bands over
-    ("BENCH_BANDS_DAYS", "7"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),
     // sections the scorecard prints, by gate hours
@@ -156,6 +154,10 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
         "timeout 30 store-sync-age --peers --notes",
     ),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    (
+        "BENCH_BASH_LEFT_CMD",
+        "timeout 60 $PUB/tests/lint-port-ratchet.py --root $PUB --bash-left origin/main",
+    ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
     ("PRIO_SAMPLE", "3"),

@@ -138,7 +138,7 @@ ASK-JUDGE-END'
   . "$REPO_ROOT/.local/lib/judge.sh"
   local policy schema derive="$REPO_ROOT/.local/lib/judge.sh" file="$REPO_ROOT/.config/agent-ask/policy.md"
   local verdict="$REPO_ROOT/.config/agent-ask/verdict.schema.json"
-  policy=$(judge_rules "$file" | grep -vx gate | sort)
+  policy=$(agent-core judge rules "$file" | grep -vx gate | sort)
   schema=$(jq -r '.properties.decisions.items.properties | keys[] | select(. != "decision" and . != "impact")' "$verdict" | sort)
   assert_equal "$policy" "$schema"
   assert_equal "$(printf '%s\n' $JUDGE_HUMAN_CRITERIA $JUDGE_NEEDED_CRITERIA grounded | sort)" "$schema"
@@ -152,7 +152,7 @@ ASK-JUDGE-END'
 
 @test "judge: every policy rule id is a hard stop, so no DELAY_RULES row can name one" {
   . "$REPO_ROOT/.local/lib/judge.sh"
-  local id; for id in $(judge_rules "$REPO_ROOT/.config/agent-ask/policy.md"); do
+  local id; for id in $(agent-core judge rules "$REPO_ROOT/.config/agent-ask/policy.md"); do
     [[ " $JUDGE_HARD_STOPS " == *" $id "* ]] || fail "$id is not in JUDGE_HARD_STOPS"
   done
   local t; for t in product_taste human_fact human_physical_action credential_or_account ci_capacity_ops other; do

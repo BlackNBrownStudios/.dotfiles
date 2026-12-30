@@ -679,7 +679,7 @@ test("Machines has one tile row: the kpis, and its tables' states are chips", ()
     t.table.states = states;
     ist.data.tables[name] = t;
     const html = run(`INFRA_T.${name}.html()`);
-    assert.match(html, /<div class="seg fseg">.*no split <span class="n">4<\/span>/, name);
+    assert.match(html, /<div class="seg fseg kb-scroll">.*no split <span class="n">4<\/span>/, name);
     assert.doesNotMatch(html, /kb-tile/, name);
   }
 });

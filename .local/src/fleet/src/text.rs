@@ -1,7 +1,7 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
-//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]), awk's records and `echo` to a
-//! reader that may close early ([`say`]).
+//! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]), awk's records, a lab
+//! page's stage tag ([`head_tag`]) and `echo` to a reader that may close early ([`say`]).
 
 use std::io::Write;
 use std::path::Path;
@@ -23,6 +23,23 @@ pub fn or_none(s: &str) -> &str {
     } else {
         s
     }
+}
+
+/// The first hashtag of `vocab` in the page's head, all above its first `## ` heading: a tag below
+/// it is a fact about one task. One outside the vocabulary is ignored (lab-feed.sh `lab_head_tag`).
+pub fn head_tag<'a>(page: &str, vocab: &[&'a str]) -> Option<&'a str> {
+    page.lines()
+        .take_while(|l| !l.starts_with("## "))
+        .flat_map(str::split_whitespace)
+        .filter_map(|w| w.strip_prefix('#'))
+        .find_map(|w| {
+            let tag: String = w
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(*c))
+                .collect();
+            vocab.iter().find(|v| **v == tag).copied()
+        })
 }
 
 /// Where the bytes `n` first start in `s`, as `grep -F` finds them; an empty `n` is at 0.

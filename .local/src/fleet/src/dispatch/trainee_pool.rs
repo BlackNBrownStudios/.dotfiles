@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::io::Write;
 
 /// The tags a board row's words size it by.
-const SIZED_ERE: &str = "#(pts/[0-9]+|size/)";
+const SIZED_ERE: &str = "#size/";
 
 fn failed(what: &str) -> i32 {
     say("fleet-dispatch", &format!("trainee_rows: {what}"));
@@ -180,17 +180,12 @@ fn item_ok(gate: &Gate, it: &Value, h: &str) -> bool {
     gate.why(it, None).is_none() && gate.harness_takes(h, field(it, "project"))
 }
 
-/// The first queued item, in queue order, the harness's trainees may run: unpinned, with points or a size (row, #pts/N or any #size/ tag; the gate judges the band).
+/// The first queued item, in queue order, the harness's trainees may run: unpinned, with a size (its
+/// row's, or any #size/ tag in its task; the gate judges the band).
 fn queued_pick<'a>(gate: &Gate, h: &str, queued: &'a [Value], sized: &Ere) -> Option<&'a Value> {
     queued.iter().find(|it| {
-        let points = match it.at("points") {
-            v if v.truthy() => v.text(),
-            _ => String::new(),
-        };
         let has_size = it.at("size").truthy() && it.at("size").as_str() != Some("");
-        let measured = (!points.is_empty() && points.bytes().all(|b| b.is_ascii_digit()))
-            || has_size
-            || sized.is_match(field(it, "task"));
+        let measured = has_size || sized.is_match(field(it, "task"));
         measured && start_harness(it) == "claude" && item_ok(gate, it, h)
     })
 }
@@ -660,8 +655,8 @@ mod tests {
             "it names a file which the repo does not track"
         );
         assert_eq!(
-            reason_key("it is 13 points, and a trainee takes 8 at most"),
-            "it is N points, and a trainee takes N at most"
+            reason_key("it waited 13 hours, and a trainee waits 8 at most"),
+            "it waited N hours, and a trainee waits N at most"
         );
         assert_eq!(
             reason_key("its kind perf opens no PR"),

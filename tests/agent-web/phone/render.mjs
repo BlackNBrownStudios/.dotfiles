@@ -49,6 +49,9 @@
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
+// The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
+// bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
+// on Log staying open; --control draws them in the bar again and fails unless that is reported.
 // The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -57,6 +60,7 @@ import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FILTER_CONTROL_CSS, filterCheck } from "./filters.mjs";
 import { intakeCheck } from "./intake.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
@@ -994,13 +998,14 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, panelErrors, stripErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, filterErrors, panelErrors, stripErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => gridCheck(browser, page, control ? GRID_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => homeCheck(browser, page, control ? HOME_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => filterCheck((viewport, phone) => openPage(browser, page, viewport, phone), ORIGIN, out, control ? FILTER_CONTROL_CSS : null, VIEWPORT, WAIT_MS)),
     wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => stripCheck(browser, page, control ? STRIP_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => railCheck(browser, page, control ? RAIL_CONTROL_CSS : null)),
@@ -1016,6 +1021,7 @@ async function main() {
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of homeErrors) console.log(`HOME ${e}`);
+  for (const e of filterErrors) console.log(`FILTERS ${e}`);
   for (const e of panelErrors) console.log(`PANEL ${e}`);
   for (const e of stripErrors) console.log(`STRIP ${e}`);
   for (const e of railErrors) console.log(`RAIL ${e}`);
@@ -1034,6 +1040,7 @@ async function main() {
   if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the gaps under cards that keep their own height"); process.exit(1); }
   if (control && !homeErrors.some((e) => e.includes("not inside the first screen"))) { console.log("FAIL: --control: the Home check did not report a Needs you head past the first screen"); process.exit(1); }
+  if (control && !filterErrors.some((e) => e.includes("not in the Filters sheet"))) { console.log("FAIL: --control: the filter check did not report the sheet's controls drawn in the bar"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
     console.log("no-kit control ok: the nav check reported the missing menu button");
@@ -1056,6 +1063,8 @@ async function main() {
   else if (!control && !wide) console.log("cards ok: the Overview's cards show two across, no count cut mid-word, each one gap under the card above it");
   if (!control && homeErrors.length) fail.push(`Home check, ${homeErrors.length} error(s)`);
   else if (!control && !wide) console.log("home ok: no status card, and the Needs you head inside the first screen");
+  if (!control && filterErrors.length) fail.push(`filter check, ${filterErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`filters ok: Log, Home and Sessions start their first record inside the first screen at ${VIEWPORT.width}px under a one-line bar, and Log's Filters sheet sorts, ticks a facet and picks a window, staying open`);
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
   else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   if (!control && stripErrors.length) fail.push(`state tile strip check, ${stripErrors.length} error(s)`);
