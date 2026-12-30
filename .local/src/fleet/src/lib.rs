@@ -42,6 +42,7 @@ pub mod links_rules;
 pub mod live_sessions;
 pub mod machine;
 pub mod moved;
+pub mod node;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;

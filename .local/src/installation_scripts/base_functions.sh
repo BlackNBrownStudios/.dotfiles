@@ -482,10 +482,11 @@ install_rust() {
 # builds, and what readers outside the installer read. The dir is the crate's own, never the workspace
 # root its binary lands under (bin_path): home-config's fleet-worker role hashes each dir as its install
 # key, and .local/src changes with nearly every merge.
-local_rust_tools() {
-    printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
-        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
-}
+# The list is data, local-rust-tools.list beside this file: fleet-node ready (Rust) and dotfiles-autopull
+# read the same file. Exported with the function, which a child bash runs without this file's location.
+LOCAL_RUST_TOOLS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-rust-tools.list"
+export LOCAL_RUST_TOOLS_LIST
+local_rust_tools() { cat "$LOCAL_RUST_TOOLS_LIST"; }
 
 # build_tool <name> <build dir>: its release build, in the host's one build slot and its own scope (build-scope.sh). A
 # failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.

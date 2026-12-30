@@ -38,6 +38,11 @@ path = "src/bin/claude-acct.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-node"
+path = "src/bin/fleet-node.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-dispatch"
 path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
