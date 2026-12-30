@@ -1,36 +1,6 @@
 # shellcheck shell=bash
-# fleet-bench lib/scorecard.sh: The daily scorecard and its own sections: the scorecard, headline, sessions and stats subcommands, with time, depth, session-time, ledger and wakes sections.
+# fleet-bench lib/scorecard.sh: The daily scorecard and its own sections: the scorecard subcommand (headline, sessions and stats are native: fleet/src/bench/native/scorecard_run.rs), with time, depth, session-time, ledger and wakes sections.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# in_window <file> <epoch field> <now> [since] -> the file's rows whose field falls since
-# <since> (default: the window)
-in_window() {
-  [ -s "$1" ] || return 0
-  # bounded: a number, flag or timestamp
-  jq -c --arg f "$2" --argjson since "${4:-$(( $3 - BENCH_WINDOW_H * 3600 ))}" 'select(.[$f] >= $since)' "$1"
-}
-
-# ci_window <now> [since] -> the same rows, merged in the window
-ci_window() { in_window "$CI" merged_epoch "$@" | bench_store claimed; }
-
-cmd_headline() {
-  local t; t=$(now)
-  bench_store has-progress || { echo "bench: no samples yet"; return 0; }
-  bench_store headline --win "$BENCH_WINDOW_H" --stats <(bench_store window-stats --now "$t") --scores <(in_window "$SCORES" done_epoch "$t") \
-    --ci <(ci_window "$t")
-}
-
-# spend_by_session <now> -> {session id: dollars in the window}, the fleet cost's session rows (billed
-# where a session reports cost, priced from tokens otherwise). Reads BENCH_FLEET_COST_FILE, the 24h
-# file the hub's Costs card reads. rc 1 when it cannot answer: a replay, or a file unreadable or older than
-# four of the sampler's tries (BENCH_FLEET_COST_EVERY_MIN).
-spend_by_session() {
-  [ -z "${BENCH_PROM_TSV:-}" ] || return 1
-  local rows='(.by_session // []) | map({key: .sid, value: .usd}) | from_entries'
-  # bounded: arithmetic, one number
-  jq -ce --argjson oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" "select((.as_of_epoch // 0) >= \$oldest) | $rows" \
-    "$BENCH_FLEET_COST_FILE" 2>/dev/null
-}
 
 # fleet_cost_figure -> {usd, cash, burn}: the hub Costs card's figures (whole dollars, the
 # last 24h); rc 1 when hub-figure cannot read one.
@@ -39,39 +9,6 @@ fleet_cost_figure() {
   u=$($BENCH_HUB_FIGURE_CMD costs_headline 2>/dev/null) && c=$($BENCH_HUB_FIGURE_CMD costs_api_cash 2>/dev/null) &&
     b=$($BENCH_HUB_FIGURE_CMD costs_sub_burn 2>/dev/null) || return 1
   jq -cen --arg u "$u" --arg c "$c" --arg b "$b" '{usd: ($u | tonumber), cash: ($c | tonumber), burn: ($b | tonumber)}' 2>/dev/null
-}
-
-# session_rows <now> -> one JSON object per session in the window, most working time first:
-# what `fleet-bench sessions --json` prints (day-log's Sessions table), joined to session-outcomes and the CI reds.
-session_rows() {
-  local t="$1" spend
-  spend=$(spend_by_session "$t") || spend=null
-  bench_store session-rows --stats <(bench_store window-stats --now "$t") --outcomes <(outcomes_by_session '{prs_merged, reverted_7d, cost_usd, edits, activity, tool_errors: .hard_errors.tool_errors}') --spend <(printf '%s\n' "$spend") \
-    --ci <(ci_window "$t")
-}
-
-cmd_sessions() {
-  [ "${1:-}" = --json ] || { echo "usage: fleet-bench sessions --json" >&2; return 2; }
-  bench_store has-progress || return 0
-  session_rows "$(now)"
-}
-
-# bench_stats --json [--since E] -> one JSON object per session sampled or merging a PR since E
-# (default: all of it): its whole life from this bench's two stores, the progress samples and
-# pr-ci. merged is null on a session with no merged PR in pr-ci, and sampled is false on one
-# the sampler never saw. session-outcomes keeps each row as its own row's delivery.
-bench_stats() {
-  local json=0 since=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1 ;;
-      --since) since="${2:-}"; shift ;;
-      *) json=0; break ;;
-    esac
-    shift
-  done
-  { [ "$json" = 1 ] && [[ "$since" =~ ^[0-9]+$ ]]; } || { echo "usage: fleet-bench stats --json [--since <epoch>]" >&2; return 2; }
-  bench_store bench-stats --stats <(bench_store window-stats --now "$(now)" --since "$since") --ci <(ci_window 0 "$since")
 }
 
 cmd_scorecard() {
@@ -86,7 +23,7 @@ cmd_scorecard() {
   {
     echo "# Fleet bench, $day"
     echo
-    echo "$(BENCH_NOW=$t cmd_headline)."
+    echo "$(BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" headline)."
     echo
     echo "## Vitals"
     echo
@@ -166,12 +103,11 @@ windows_section() {
 # time_section <now>: where the window went per project and per plan, for reading against what the
 # human said matters. There is no join yet from a hand-launched session to a row's priority.
 time_section() {
-  local t="$1" since=$((t - BENCH_WINDOW_H * 3600)) spend fig
-  spend=$(spend_by_session "$t") || spend=null
+  local t="$1" since=$((t - BENCH_WINDOW_H * 3600)) fig
   fig=$(fleet_cost_figure) || fig=null
   echo "## Where the time went"
   echo
-  bench_store time-table --since "$since" --now "$t" --spend <(printf '%s\n' "$spend") --fig <(printf '%s\n' "$fig") \
+  bench_store time-table --since "$since" --now "$t" --spend <(bench_store spend --now "$t") --fig <(printf '%s\n' "$fig") \
     --merges <(bench_store merge-rows --until "$t" --since "$since") --stats <(bench_store window-stats --now "$t") --runs <(bench_store runs-between --from "$since" --to "$t")
 }
 
@@ -182,7 +118,7 @@ depth_section() {
   echo
   echo "Whole sessions as of the last nightly, counted from the transcript's structure. A test run is one command, and a suite is many runs. Spent after the last edit is the share of tokens past its last commit or edit, so a high share on a long session is time spent waiting or polling."
   echo
-  bench_store depth-table --rows <(session_rows "$1")
+  bench_store depth-table --rows <(BENCH_NOW=$1 "$SPLIT_BIN/fleet-bench" sessions --json)
 }
 
 # session_time_section <now>: per project, where the hours of human sessions went, from `agent-panel

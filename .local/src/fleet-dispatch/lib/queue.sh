@@ -164,17 +164,9 @@ start_units() {
   [ -n "$2" ] || UNITS_FREE=$(( UNITS_FREE + $3 * u ))
 }
 
-# start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until the room
-# with those it started, reading the gate before each pick after the first. Each pick takes its units
-# at once, and until the round launches it counts as a start where every later pick of the round looks: a
-# fresh start to the load gate (START_PENDING, pending_load) and live on its account or source in claude-acct's
-# room (CLAUDE_ACCT_PENDING), so a round starts no more on an account or a source's max_live than one start
-# after another did. Sets the caller's gated or usage when the gate or the account read ends the round, yielded when a kick stops for a waiting pass (kick_yields); rc 1 when a pick ended the pass
-# (pick_stop said or settled why). Each pick reads `claude-acct room --json` once (PICK_ACCT_ROWS, acct_rows) for its
-# gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
-# 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were, over the inputs the round's first read kept (CLAUDE_ACCT_BASE, ar-10060).
-# The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read):
-# the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
+# start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until the room is full with those it started, reading the gate before each pick after the first. Each pick takes its units at once, and until the round launches it counts as a start where every later pick of the round looks: a fresh start to the load gate (START_PENDING, pending_load) and live on its account or source in claude-acct's room (CLAUDE_ACCT_PENDING), so a round starts no more on an account or a source's max_live than one start after another did.
+# Sets the caller's gated or usage when the gate or the account read ends the round, yielded when a kick stops for a waiting pass (kick_yields); rc 1 when a pick ended the pass (pick_stop said or settled why). Each pick reads `claude-acct room --json` once (PICK_ACCT_ROWS, acct_rows) for its gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were, over the inputs the round's first read kept (CLAUDE_ACCT_BASE, ar-10060).
+# The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read). A pick's model-lane ask also asks for the items behind it in the pool, as many as the room still holds, at once, and the later picks read those (lane_pick's ahead, lanepick.rs kept): each was a 2 to 3 s gateway call a pick, in turn (ar-10365).
 start_round_pick() {
   local PICK_SHARE rc
   PICK_SHARE=$(scratch_mktemp -d) || PICK_SHARE=''   # none made, each read runs live
@@ -609,7 +601,7 @@ start_item_prep() {
     # The trainee floor's route reads only the floor's harness, so it leaves the flag as it is.
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$cached"   # mechanism: the trainee floor's own mark
   else
-    item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
+    item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude "$(( room - n - START_PENDING - 1 ))" <<<"$pool")
     # A broken router is not a fact about the item: the next pass asks again.
     PLACE_HOST=${r_host[i]} route_place "$it" "$verdict" || rrc=$?
     [ "$rrc" = 0 ] || [ -z "$verdict" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$verdict"   # held.rs lane_cached_put

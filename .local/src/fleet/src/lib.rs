@@ -17,6 +17,7 @@ pub mod budget;
 pub mod call;
 pub mod calls;
 pub mod claude_end;
+pub mod claude_status;
 pub mod clock;
 pub mod columns;
 pub mod core_cli;
@@ -45,6 +46,7 @@ pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
+pub mod panel;
 pub mod planlinks;
 pub mod plans;
 pub mod pmap;
@@ -53,6 +55,7 @@ pub mod procs;
 pub mod prompt;
 pub mod promtext;
 pub mod proof;
+pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod request;
@@ -224,6 +227,14 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
 /// A shell word in single quotes, one word to bash and zsh.
 pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The stdout a verb prints, written whole: a closed pipe is no error.
+pub(crate) fn out(text: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(text.as_bytes());
+    let _ = o.flush();
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
