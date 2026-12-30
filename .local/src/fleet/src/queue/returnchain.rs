@@ -13,9 +13,10 @@ use super::cancelverbs::{close, dead_cause, guard, Close};
 use super::close::cancel_why;
 use super::hold::{self, World};
 use super::humanwork::return_files_row;
+use super::moveverbs::Ends;
 use super::moveverbs::{fatal, op_call, write};
 use super::setrows::{self, unstart_row};
-use super::setverbs::{exclusive, who};
+use super::setverbs::{caller, exclusive, who};
 use super::story::Real;
 use super::storyfile::Filing;
 use super::storyops::file_with;
@@ -45,6 +46,8 @@ pub(super) struct Ret<'a> {
     pub shaped: &'a str,
     /// The entry's AGENT_QUEUE_BY.
     pub aq_by: &'a str,
+    /// The root's RETURN_CLASSES class its caller named (--class, settle-after's dead); empty, link_class reads it.
+    pub class: &'a str,
 }
 
 /// One item of the chain, read before any of it closes: a closed item no longer reads as a dependency.
@@ -119,6 +122,21 @@ fn closed(
     for (i, l) in links.iter_mut().enumerate() {
         l.gates = gates(w, r, l, i == 0, &padded, keep_after)?;
     }
+    // Every class is read before any item closes, so a return that says none closes nothing.
+    let mut classes = Vec::with_capacity(links.len());
+    for (i, l) in links.iter().enumerate() {
+        let root = i == 0 && r.failed.is_empty();
+        match link_class(r, root, &l.gates, || caller().human()) {
+            Some(c) => classes.push(c),
+            None => {
+                return Err(die(format!(
+                    "{}: a return names why it goes back: --gate <tag> for what it waits on, or --class <{}> (lib/end-reasons.conf)",
+                    l.slug,
+                    Ends::read(s)?.returns().join("|")
+                )))
+            }
+        }
+    }
     for (i, l) in links.iter().enumerate() {
         // The root keeps the cause it was already dead by, if any; each follower names the item returned, or
         // the failed item it waited on.
@@ -134,12 +152,49 @@ fn closed(
             by: &by,
             cause: &cause,
             end: "returned",
+            class: classes[i],
             as_: "",
             aq_by: r.aq_by,
         };
         close(s, &l.file, &shut)?;
     }
     Ok((links, why))
+}
+
+/// The RETURN_CLASSES class (lib/end-reasons.conf) a link of the chain records as `return_class:`. The root:
+/// dropped on --drop, else the class its caller named, else shaped for a shaping run's rewritten row, ask when it
+/// waits on the human's answer (--ask or an ask/ gate), wait on any other gate it takes, hand when the human
+/// returned it with none; None, refused, for a program's or a session's return that says nothing. A follower:
+/// upstream behind settle-after's failed item, else chain.
+fn link_class<'a>(
+    r: &Ret<'a>,
+    root: bool,
+    gates: &str,
+    human: impl FnOnce() -> bool,
+) -> Option<&'a str> {
+    if !root {
+        return Some(if r.failed.is_empty() {
+            "chain"
+        } else {
+            "upstream"
+        });
+    }
+    let asks = !r.ask.is_empty() || gates.split_whitespace().any(|g| g.starts_with("ask/"));
+    if r.drop {
+        Some("dropped")
+    } else if !r.class.is_empty() {
+        Some(r.class)
+    } else if !r.shaped.is_empty() {
+        Some("shaped")
+    } else if asks {
+        Some("ask")
+    } else if !gates.trim().is_empty() {
+        Some("wait")
+    } else if human() {
+        Some("hand")
+    } else {
+        None
+    }
 }
 
 /// One item of the chain as it reads now.
@@ -449,6 +504,42 @@ mod tests {
             ("after/ar-9".into(), false)
         );
         assert_eq!(filed_afters(&f, "", "g"), ("g".into(), true));
+    }
+
+    #[test]
+    fn link_class_reads_why_each_item_went_back_and_refuses_none() {
+        let r = Ret::default();
+        assert_eq!(link_class(&r, true, "", || false), None);
+        assert_eq!(link_class(&r, true, "", || true), Some("hand"));
+        assert_eq!(link_class(&r, true, "after/ar-1", || false), Some("wait"));
+        assert_eq!(link_class(&r, true, "at/1 ask/x", || false), Some("ask"));
+        assert_eq!(link_class(&r, false, "", || false), Some("chain"));
+        let r = Ret {
+            ask: "a1",
+            ..Ret::default()
+        };
+        assert_eq!(link_class(&r, true, "", || false), Some("ask"));
+        let r = Ret {
+            shaped: "agent-runtime:ar-1",
+            ..Ret::default()
+        };
+        assert_eq!(link_class(&r, true, "", || false), Some("shaped"));
+        let r = Ret {
+            class: "dead",
+            drop: true,
+            ..Ret::default()
+        };
+        assert_eq!(link_class(&r, true, "", || false), Some("dropped"));
+        let r = Ret {
+            class: "dead",
+            ..Ret::default()
+        };
+        assert_eq!(link_class(&r, true, "", || false), Some("dead"));
+        let r = Ret {
+            failed: "f",
+            ..Ret::default()
+        };
+        assert_eq!(link_class(&r, false, "", || false), Some("upstream"));
     }
 
     #[test]

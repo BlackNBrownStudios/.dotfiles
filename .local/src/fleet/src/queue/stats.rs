@@ -277,7 +277,17 @@ fn to_pr(items: &[&Value]) -> Result<Value, String> {
 }
 
 fn status_is(it: &Value, s: &str) -> bool {
-    it.at("status").as_str() == Some(s)
+    closed_as(it) == Some(s)
+}
+
+/// How a done item closed: its status, but `shaped` for a preparation run that handed back its rewritten row
+/// (return_class: shaped), which worked and only keeps status cancelled so its row still starts (ar-12393).
+fn closed_as(it: &Value) -> Option<&str> {
+    let status = it.at("status").as_str()?;
+    Some(match it.at("return_class").as_str() {
+        Some("shaped") if status == "cancelled" => "shaped",
+        _ => status,
+    })
 }
 
 /// `outcomes`: a group of done items, counted.
@@ -288,6 +298,7 @@ fn outcomes(g: &[&Value]) -> Result<Value, String> {
         ("ok", n("ok")),
         ("failed", n("failed")),
         ("cancelled", n("cancelled")),
+        ("shaped", n("shaped")),
         ("prs", json::count(g.iter().filter(|it| has_pr(it)).count())),
         ("wait_minutes_median", median(&waited(g)?)),
         ("to_pr_minutes_median", to_pr(g)?),
@@ -763,7 +774,12 @@ fn tally(
         ),
         (
             "done",
-            count_by(&done, |it| Ok(it.or("status", &unknown).clone()))?,
+            count_by(&done, |it| {
+                Ok(match closed_as(it) {
+                    Some(s) => Value::Str(s.into()),
+                    None => it.or("status", &unknown).clone(),
+                })
+            })?,
         ),
         ("wait_minutes_median", median(&waited(&all)?)),
         ("wait_minutes_p90", p90(waited(&all)?)),
@@ -1013,6 +1029,16 @@ fn flow_day(v: &Value, end: i64) -> Option<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shaped_return_counts_as_shaped_not_cancelled() {
+        let v = json::parse(
+            r#"[{"status":"cancelled","return_class":"shaped"},{"status":"cancelled","return_class":"wait"},{"status":"ok","return_class":"shaped"},{}]"#,
+        )
+        .unwrap();
+        let said: Vec<Option<&str>> = v.items().iter().map(closed_as).collect();
+        assert_eq!(said, [Some("shaped"), Some("cancelled"), Some("ok"), None]);
+    }
 
     fn items(text: &str) -> Vec<Value> {
         json::parse(text).unwrap().items().to_vec()

@@ -293,6 +293,7 @@ pub(super) fn counts(t: i64, cache: &Cache, chain: Option<String>) -> String {
             s.spawn(move || points(t, cache)),
             s.spawn(move || local(t, command_json("BENCH_LESSONS_CMD").as_ref())),
             s.spawn(systems),
+            s.spawn(move || super::repeats::counts(t, cache)),
             s.spawn(move || chain.unwrap_or_else(|| super::chain_run::counts_now(t, cache))),
         ];
         sections

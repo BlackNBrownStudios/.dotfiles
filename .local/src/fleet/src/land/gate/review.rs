@@ -426,7 +426,7 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
     let item = &item;
     let mut back = c.aq_do(&["set", item, &note]);
     if requeue {
-        back = back.and_then(|()| c.aq_do(&["move", item, "queued"]));
+        back = back.and_then(|()| c.aq_do(&["move", item, "queued", "--cause", "reject"]));
     }
     if let Err(e) = back {
         // gate: al-verdict-gate

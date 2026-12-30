@@ -223,7 +223,9 @@ impl Run<'_> {
             "trainee_run=",
             &note,
         ])) == 0
-            && sys::queue_quiet(sys::queue(&["move", self.slug, "queued"])) == 0;
+            && sys::queue_quiet(sys::queue(&[
+                "move", self.slug, "queued", "--cause", "reject",
+            ])) == 0;
         if !sent {
             say(
                 TOOL,

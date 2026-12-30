@@ -78,6 +78,7 @@ const SETTABLE: &[&str] = &[
     "fix_tries",
     "land_tries",
     "headless_land",
+    "land_stop",
     "partial_parked",
     "own_pr",
     "takeover_tries",
@@ -535,6 +536,11 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
             return Err(die(why));
         }
         match k {
+            "land_stop" if !v.is_empty() => {
+                if let Some(why) = ends.stop_refusal(v) {
+                    return Err(die(why));
+                }
+            }
             "end_reason" if !v.is_empty() => {
                 if let Some(why) = ends.end_refusal(v) {
                     return Err(die(why));

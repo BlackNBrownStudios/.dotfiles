@@ -87,6 +87,10 @@ pub(crate) struct Ends {
     unrated: Vec<String>,
     causes: Vec<String>,
     unrated_causes: Vec<String>,
+    /// RETURN_CLASSES: why a return sent its item back.
+    returns: Vec<String>,
+    /// LAND_STOPS: why a session-free landing stopped.
+    land_stops: Vec<String>,
     /// END_SAID_<end>, by end.
     said: HashMap<String, String>,
 }
@@ -101,6 +105,8 @@ impl Ends {
                 "UNRATED_ENDS",
                 "MOVE_CAUSES",
                 "UNRATED_CAUSES",
+                "RETURN_CLASSES",
+                "LAND_STOPS",
             ],
             &home,
         );
@@ -122,6 +128,8 @@ impl Ends {
             unrated: list("UNRATED_ENDS"),
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
+            returns: list("RETURN_CLASSES"),
+            land_stops: list("LAND_STOPS"),
         }
     }
 
@@ -165,6 +173,32 @@ impl Ends {
     /// unrated_cause: a cause whose run is counted and never scored (no cause is none).
     pub(crate) fn unrated_cause(&self, cause: &str) -> bool {
         !cause.is_empty() && self.unrated_causes.iter().any(|u| u == cause)
+    }
+
+    /// RETURN_CLASSES: the classes a return records (return_class:).
+    pub(crate) fn returns(&self) -> &[String] {
+        &self.returns
+    }
+
+    /// class_refusal: a return class not in RETURN_CLASSES, refused with the list (return --class).
+    pub(super) fn class_refusal(&self, class: &str) -> Option<String> {
+        (!self.returns.iter().any(|r| r == class)).then(|| {
+            format!(
+                "--class is one of {} (lib/end-reasons.conf), not {class}",
+                self.returns.join(" ")
+            )
+        })
+    }
+
+    /// stop_refusal: a land_stop whose first word is not in LAND_STOPS (set land_stop=).
+    pub(super) fn stop_refusal(&self, stop: &str) -> Option<String> {
+        let word = stop.split_whitespace().next().unwrap_or_default();
+        (!self.land_stops.iter().any(|r| r == word)).then(|| {
+            format!(
+                "land_stop is `<stop> <head>`, the stop one of {} (lib/end-reasons.conf), not {stop}",
+                self.land_stops.join(" ")
+            )
+        })
     }
 
     /// UNRATED_ENDS as the outcome ops take it (`--unrated`).
@@ -621,6 +655,41 @@ pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
     pairs
 }
 
+/// `backs:` with this back on it: the item's own list of `<kind>/<class>@<UTC Z>`, one per time it went back
+/// after a start (kind `requeue` with its requeue_cause:, `return` with its return_class:), which fleet-bench
+/// counts as repeat starts by class (bench native/repeats.rs, ar-12393). None for an item not started now: it
+/// ran nothing to repeat.
+pub(super) fn backs_with(f: &Path, kind: &str, class: &str, now: &str) -> Option<String> {
+    if store::field(f, "started").is_empty() {
+        return None;
+    }
+    let mut v = store::field(f, "backs");
+    if !v.is_empty() {
+        v.push(' ');
+    }
+    v.push_str(&format!("{kind}/{class}@{now}"));
+    Some(v)
+}
+
+/// The class a requeue records (`requeue_cause:`, lib/end-reasons.conf): its --cause, else `deferred` behind an
+/// at: hold still ahead (deferred_cause), else its --end, else `hand` for the human's own, else `unclassed`: no
+/// class, the counted defect (fleet-bench repeat_starts_unclassed).
+fn requeue_class(m: &Move, f: &Path, now: &str, human: bool) -> String {
+    let tags = store::field(f, "tags");
+    let queued = store::field(f, "queued");
+    let cause = deferred_cause(&m.to, &m.cause, &tags, &queued, now);
+    let class = if !cause.is_empty() {
+        cause
+    } else if !m.end.is_empty() {
+        m.end.as_str()
+    } else if human {
+        "hand"
+    } else {
+        "unclassed"
+    };
+    class.to_string()
+}
+
 /// The header writes of the state the item goes to, and a close's stamps (close-stamp, close.rs, writes the
 /// close, end_reason and why in one header write). Ok is the end the outcome reads: the caller's --end, none
 /// for a close ok (but one landed_by_other) or a cancel.
@@ -629,7 +698,18 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
-        "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
+        "queued" => {
+            let mut pairs = queued_stamps(f, &now);
+            // A started item's requeue is a back, classed (ar-12393); one never started repeats nothing.
+            if !store::field(f, "started").is_empty() {
+                let class = requeue_class(m, f, &now, super::setverbs::caller().human());
+                if let Some(backs) = backs_with(f, "requeue", &class, &now) {
+                    pairs.push(pair("requeue_cause", &class));
+                    pairs.push(pair("backs", &backs));
+                }
+            }
+            write(f, &pairs, &REQUEUE_DROPS)?
+        }
         "running" => start_write(s, f, &now)?,
         "review" => {
             let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
@@ -1099,6 +1179,10 @@ mod tests {
         let all =
             |v: &[String]| !v.is_empty() && v.iter().all(|w| !w.is_empty() && !w.contains('"'));
         assert!(all(&e.reasons) && all(&e.unrated) && all(&e.causes) && all(&e.unrated_causes));
+        assert!(all(&e.returns) && all(&e.land_stops));
+        assert!(e.class_refusal("shaped").is_none() && e.class_refusal("whim").is_some());
+        assert!(e.stop_refusal("ended abc123").is_none() && e.stop_refusal("whim abc").is_some());
+        assert!(e.stop_refusal("").is_some());
         assert!(
             e.unrated.iter().all(|u| e.reasons.contains(u)),
             "an unrated end is an end"
@@ -1270,6 +1354,38 @@ mod tests {
             [p("requeued", "now")]
         );
         assert_eq!(stamps(""), []);
+        std::fs::remove_file(&f).unwrap();
+    }
+
+    #[test]
+    fn a_requeue_of_a_started_item_is_a_classed_back() {
+        let f = std::env::temp_dir().join(format!("moveverbs-backs-{}.q", std::process::id()));
+        let at = |head: &str| std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
+        let m = |cause: &str, end: &str| Move {
+            to: "queued".into(),
+            cause: cause.into(),
+            end: end.into(),
+            ..Move::default()
+        };
+        at("started: then\n");
+        assert_eq!(
+            backs_with(&f, "requeue", "fix-ci", "t1").as_deref(),
+            Some("requeue/fix-ci@t1")
+        );
+        assert_eq!(
+            requeue_class(&m("conflict", "cut"), &f, "t1", false),
+            "conflict"
+        );
+        assert_eq!(requeue_class(&m("", "cut"), &f, "t1", false), "cut");
+        assert_eq!(requeue_class(&m("", ""), &f, "t1", true), "hand");
+        assert_eq!(requeue_class(&m("", ""), &f, "t1", false), "unclassed");
+        at("started: then\nbacks: requeue/land@t0\n");
+        assert_eq!(
+            backs_with(&f, "return", "hand", "t1").as_deref(),
+            Some("requeue/land@t0 return/hand@t1")
+        );
+        at("first_started: then\n");
+        assert_eq!(backs_with(&f, "requeue", "hand", "t1"), None);
         std::fs::remove_file(&f).unwrap();
     }
 

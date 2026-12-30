@@ -498,7 +498,12 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
         mute: true,
         ..Opt::default()
     };
-    if sys::run(&sys::with(q, &["move", &item, "queued"]), &o).ok() {
+    if sys::run(
+        &sys::with(q, &["move", &item, "queued", "--cause", "blocked"]),
+        &o,
+    )
+    .ok()
+    {
         eprintln!("{id}: session {sid} did not reopen; its queue item {item} is queued for a fresh session");
         return Ok(None);
     }

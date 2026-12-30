@@ -35,7 +35,7 @@ const OWNER_KEYS: &str = "owner_debt unowned";
 /// The KPIs counted now (the ledger's counts), in table order.
 fn counted_keys() -> String {
     format!(
-        "runners_bad failed_unexplained board_open board_days points_per_pr loop_dark {} cost_per_merged_item red_fix_min_p50 lesson_held_share worktrees_held worktrees_held_over_7d systems_no_skill",
+        "runners_bad failed_unexplained board_open board_days points_per_pr loop_dark {} cost_per_merged_item red_fix_min_p50 lesson_held_share worktrees_held worktrees_held_over_7d repeat_start_share repeat_starts_unclassed systems_no_skill",
         conf::KPI_CHAIN
     )
 }

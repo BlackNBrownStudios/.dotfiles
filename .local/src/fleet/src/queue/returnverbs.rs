@@ -1,6 +1,6 @@
 //! The return and reclose verbs, native (was lib/settle.sh cmd_return and cmd_reclose).
 //!
-//! `return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]` sends an item back to its board: it
+//! `return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop] [--class <class>]` sends an item back to its board: it
 //! closes as cancelled with end_reason: returned, its board row is un-started (the row holds the brief, so
 //! nothing goes with the item), and every queued item after: it goes back too, transitively, each with
 //! cancel_cause: naming the item returned (returnchain). A plain drop leaves those items dead, and a cleanup
@@ -16,6 +16,10 @@
 //! added (shape_sig:): it hands back a row it rewrote, to be picked; one left as it was would be shaped again
 //! (ar-8042). An item with no row is filed a new one on its project's board with the same gates (ar-10197).
 //!
+//! Each item records why it went back as `return_class:`, one of RETURN_CLASSES (lib/end-reasons.conf), named by
+//! --class or read off the return (returnchain.rs `link_class`); a return that says none and carries no gate, drop
+//! or shaped row is refused unless the human made it (ar-12393).
+//!
 //! `reclose <board>:<key>` is the row close a done item's move lost: when the row's newest done item closed ok
 //! with no PR and the row was not reopened since, the close-row store op closes it, the item as proof, or
 //! un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest
@@ -30,7 +34,7 @@ use super::closerows;
 use super::gate::{self, State};
 use super::hold::{self, World};
 use super::humanwork::return_files_row;
-use super::moveverbs::{op_call, world};
+use super::moveverbs::{op_call, world, Ends};
 use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
 use super::setverbs::{caller, env, exclusive, find, synced, transition, who};
@@ -41,12 +45,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const RETURN_USAGE: &str =
-    "usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]";
+    "usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop] [--class <class>]";
 
 /// The gate kinds a return names, as the refusal of one that is none lists them.
 const GATE_KINDS: &str = "after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, outbox/<slug>";
 
-/// return's words: the slug, --why, --ask, each --gate, and --drop.
+/// return's words: the slug, --why, --ask, each --gate, --drop and --class.
 #[derive(Default)]
 struct ReturnArgs {
     slug: String,
@@ -54,6 +58,7 @@ struct ReturnArgs {
     ask: String,
     gates: Vec<String>,
     drop: bool,
+    class: String,
 }
 
 pub fn return_(args: &[String]) -> i32 {
@@ -74,6 +79,7 @@ fn return_args(args: &[String]) -> Result<ReturnArgs, i32> {
         match args[i].as_str() {
             "--why" => a.why = value(args, i, "--why needs a reason")?.to_string(),
             "--ask" => a.ask = value(args, i, "--ask needs an ask id")?.to_string(),
+            "--class" => a.class = value(args, i, "--class needs a return class")?.to_string(),
             "--gate" => a
                 .gates
                 .push(value(args, i, "--gate needs a board gate tag")?.to_string()),
@@ -100,6 +106,11 @@ fn return_args(args: &[String]) -> Result<ReturnArgs, i32> {
 
 fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
     let a = return_args(args)?;
+    if !a.class.is_empty() {
+        if let Some(why) = Ends::read(s)?.class_refusal(&a.class) {
+            return Err(die(why));
+        }
+    }
     let w = world(s)?;
     // Before the lock: the gate reads notes and the asks, which must not hold every other writer.
     let gates = named_gates(s, &w, &a)?;
@@ -125,6 +136,7 @@ fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
         gates: &gates,
         shaped: &shaped,
         aq_by: &aq_by,
+        class: &a.class,
         ..Ret::default()
     };
     Ok(return_chain(s, &w, &r, &chain, lock))

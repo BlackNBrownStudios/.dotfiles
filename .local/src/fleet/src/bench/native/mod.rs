@@ -26,6 +26,7 @@ mod prs;
 mod reads;
 mod reds;
 mod release;
+mod repeats;
 mod review;
 mod room;
 mod rules_changed;

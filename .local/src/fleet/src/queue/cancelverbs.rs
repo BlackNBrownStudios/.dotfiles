@@ -17,7 +17,7 @@ use super::cli::options_of;
 use super::close::{cancel_refusal, cancel_why, row_refusal};
 use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
-use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
+use super::moveverbs::{backs_with, fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{caller, env, exclusive, find, guarded, set_header, transition, who};
@@ -352,12 +352,13 @@ fn pr_refs(text: &str) -> Vec<String> {
 }
 
 /// A cancel's close: its why (checked), who cancelled it, the cause it was already dead of, the end of a
-/// return, its cancel_as:, and the entry's AGENT_QUEUE_BY.
+/// return and its class (RETURN_CLASSES), its cancel_as:, and the entry's AGENT_QUEUE_BY.
 pub(super) struct Close<'a> {
     pub(super) why: &'a str,
     pub(super) by: &'a str,
     pub(super) cause: &'a str,
     pub(super) end: &'a str,
+    pub(super) class: &'a str,
     pub(super) as_: &'a str,
     pub(super) aq_by: &'a str,
 }
@@ -370,6 +371,7 @@ fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) ->
         by,
         cause: &dead_cause(w, f),
         end: "",
+        class: "",
         as_,
         aq_by: &env("AGENT_QUEUE_BY"),
     };
@@ -377,8 +379,10 @@ fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) ->
 }
 
 /// Close an active item as cancelled: its window or session when it owns one, then status, cancelled_by:,
-/// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:. The caller holds the lock and has
-/// checked the why.
+/// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:, return_class: and, for an item that
+/// ran, its back on `backs:` (moveverbs.rs backs_with). The caller holds the lock and has checked the why. A
+/// shaped return says `shaped`: a preparation run that worked, whose status stays cancelled so its row still
+/// starts (addcheck finished).
 pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     let fs = f.to_string_lossy().into_owned();
     let slug = store::field(f, "slug");
@@ -389,10 +393,20 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
         Ok(rc) => return Err(fatal(rc)),
         Err(e) => return Err(die(e)),
     }
-    let kv: Vec<(&str, &str)> = [("cancel_cause", c.cause), ("end_reason", c.end)]
-        .into_iter()
-        .filter(|(_, v)| !v.is_empty())
-        .collect();
+    let backs = if c.class.is_empty() {
+        String::new()
+    } else {
+        backs_with(f, "return", c.class, &clock::utc_z(clock::now())).unwrap_or_default()
+    };
+    let kv: Vec<(&str, &str)> = [
+        ("cancel_cause", c.cause),
+        ("end_reason", c.end),
+        ("return_class", c.class),
+        ("backs", backs.as_str()),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .collect();
     if !kv.is_empty() {
         set_header(f, &kv)?;
     }
@@ -419,7 +433,11 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     // Close what the item owns, after its event is written, so a close that ends the caller cannot lose the
     // record (ar-4902: four cancels that killed their caller left no item-cancelled line).
     owned.close(s, &dest);
-    let said = if c.end.is_empty() { "cancelled" } else { c.end };
+    let said = match (c.class, c.end) {
+        ("shaped", _) => "shaped",
+        (_, "") => "cancelled",
+        (_, end) => end,
+    };
     println!("{said} {slug} -> {}", dest.display());
     Ok(())
 }

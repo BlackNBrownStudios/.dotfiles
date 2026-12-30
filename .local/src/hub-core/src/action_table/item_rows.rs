@@ -159,6 +159,8 @@ fn item_requeue() -> Def {
                 "move",
                 &a["target"],
                 "queued",
+                "--cause",
+                "hand",
                 "--if",
                 "review",
             ])])

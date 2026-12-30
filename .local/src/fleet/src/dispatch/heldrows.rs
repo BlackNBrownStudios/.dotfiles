@@ -436,7 +436,7 @@ fn reap() -> i32 {
         let stamp = sys::dir().join("held-rows-failed").join(&slug);
         let back =
             format!("held in the queue ({why}): it waits on its board row, which carries its gate");
-        let ran = sys::queue(&["return", &slug, "--why", &back])
+        let ran = sys::queue(&["return", &slug, "--class", "wait", "--why", &back])
             .env("AQ_RETURN_QUEUED", "1")
             .run_both();
         let out = ran.out.trim_end_matches('\n');

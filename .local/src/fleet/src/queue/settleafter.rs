@@ -726,6 +726,7 @@ impl Settle<'_> {
             ask,
             drop,
             aq_by: &aq_by,
+            class: "dead",
             ..Ret::default()
         };
         return_chain(self.s, &self.w, &r, &d.items, lock)

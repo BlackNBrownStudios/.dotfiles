@@ -80,13 +80,17 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (addcheck.rs reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
-  return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
+  return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop] [--class <class>]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
       pending now) goes onto its row; a return of the caller's own item ($AGENT_QUEUE_ITEM) with a row needs one (ar-7205).
       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (writers.rs pending_gates),
       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
-      an after: slug with no board row refuses the return
+      an after: slug with no board row refuses the return.
+      Each item records why it went back as return_class:, one of RETURN_CLASSES (lib/end-reasons.conf): --class, else dropped (--drop),
+      shaped (a shaping run's rewritten row: says "shaped", counted shaped in stats), ask (--ask or an ask/ gate), wait (any other gate),
+      hand (the human's plain return); the items after it are chain (upstream under settle-after). A return that says none is refused.
+      A started item's return appends return/<class>@<UTC> to its backs:, which fleet-bench counts as repeat_starts_<class>
   outbox-filed <slug> <board>:<id> [profile=<p>] [blocker=yes]   inbox-triage filed the follow-up `#from/<slug>` as that row: each open row gated #outbox/<slug> takes #after/<id> instead
   release-waiting [--dry-run]   each open row in a sheet's Waiting whose gates all cleared (after, at, ask and the rest, as `gate` reads them) moves whole to the top of its Tasks (`notes ptask release`), once;
       a row any gate still holds stays put. --dry-run prints what it would move and what holds the rest. Exit 1 a release failed, 2 the board could not be read
@@ -148,6 +152,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       A failed close with no --end and no end_reason on the item records `failed`, so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
+      A started item's requeue records requeue_cause: (--cause, else deferred, else --end, else hand from the human, else unclassed,
+      the counted defect) and appends requeue/<class>@<UTC> to its backs: (fleet-bench repeat_start_share, ar-12393).
       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (fleet src/queue/outcome.rs),
       the one field every reader counts; a set on a done item stamps it again.
   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
