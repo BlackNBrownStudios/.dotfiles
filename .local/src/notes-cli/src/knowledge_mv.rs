@@ -346,6 +346,29 @@ pub fn run(p: &Profile, log: &Logger, moves: &[Move], dry_run: bool) -> Result<O
         .iter()
         .map(|m| (strip(&m.from), strip(&m.to)))
         .collect();
+
+    // Stage every write in memory first: an unreadable page fails the batch before anything
+    // on disk changes.
+    let mut outcome = Outcome::default();
+    let mut writes = stage_pages(p, moves, &wiki, &mut outcome)?;
+    writes.extend(stage_eval(p, &wiki, &mut outcome));
+    if dry_run {
+        outcome.moved = moves.iter().filter(|m| !m.merged).count();
+        outcome.retired = moves.len() - outcome.moved;
+        return Ok(outcome);
+    }
+    commit(p, log, moves, &writes, &mut outcome)?;
+    Ok(outcome)
+}
+
+/// Every vault page with its links rewritten for the moves, at its new path: the pages that
+/// move, and the ones whose links change. A merged page is skipped (it is deleted).
+fn stage_pages(
+    p: &Profile,
+    moves: &[Move],
+    wiki: &HashMap<String, String>,
+    outcome: &mut Outcome,
+) -> Result<Vec<(PathBuf, String)>> {
     let by_from: HashMap<String, String> = moves
         .iter()
         .map(|m| (m.from.clone(), m.to.clone()))
@@ -355,11 +378,7 @@ pub fn run(p: &Profile, log: &Logger, moves: &[Move], dry_run: bool) -> Result<O
         .filter(|m| m.merged)
         .map(|m| m.from.as_str())
         .collect();
-
-    // Stage every write in memory first: an unreadable page fails the batch before anything
-    // on disk changes.
-    let mut writes: Vec<(PathBuf, String)> = Vec::new();
-    let mut outcome = Outcome::default();
+    let mut writes = Vec::new();
     for f in vault_files(&p.root) {
         let rel = f.strip_prefix(&p.root).unwrap_or(&f).to_path_buf();
         let rel_s = rel.to_string_lossy().into_owned();
@@ -377,7 +396,7 @@ pub fn run(p: &Profile, log: &Logger, moves: &[Move], dry_run: bool) -> Result<O
             .as_ref()
             .and_then(|d| d.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| old_dir.clone());
-        let (c1, a) = rewrite_wikilinks(&content, &wiki);
+        let (c1, a) = rewrite_wikilinks(&content, wiki);
         let (c2, b) = rewrite_relative(&c1, &old_dir, &new_dir, &by_from);
         let out_rel = dest.unwrap_or_else(|| rel.clone());
         if a + b > 0 {
@@ -389,28 +408,41 @@ pub fn run(p: &Profile, log: &Logger, moves: &[Move], dry_run: bool) -> Result<O
             writes.push((p.root.join(&out_rel), c2));
         }
     }
-    // The eval set names pages vault-relative; the profile root may sit below the vault.
-    let eval = p.vault.join(EVAL_FILE);
-    if let Ok(content) = fs::read_to_string(&eval) {
-        let prefix = p.root.strip_prefix(&p.vault).unwrap_or(Path::new(""));
-        let vault_rel = |s: &str| prefix.join(s).to_string_lossy().into_owned();
-        let map: HashMap<String, String> = wiki
-            .iter()
-            .map(|(a, b)| (vault_rel(a), vault_rel(b)))
-            .collect();
-        let (c, n) = rewrite_eval(&content, &map);
-        if n > 0 {
-            outcome.rewritten.push((EVAL_FILE.to_string(), n));
-            writes.push((eval, c));
-        }
-    }
-    if dry_run {
-        outcome.moved = moves.iter().filter(|m| !m.merged).count();
-        outcome.retired = moves.len() - outcome.moved;
-        return Ok(outcome);
-    }
+    Ok(writes)
+}
 
-    for (target, content) in &writes {
+/// The eval set with its page names moved, when any changed. It names pages vault-relative;
+/// the profile root may sit below the vault.
+fn stage_eval(
+    p: &Profile,
+    wiki: &HashMap<String, String>,
+    outcome: &mut Outcome,
+) -> Option<(PathBuf, String)> {
+    let eval = p.vault.join(EVAL_FILE);
+    let content = fs::read_to_string(&eval).ok()?;
+    let prefix = p.root.strip_prefix(&p.vault).unwrap_or(Path::new(""));
+    let vault_rel = |s: &str| prefix.join(s).to_string_lossy().into_owned();
+    let map: HashMap<String, String> = wiki
+        .iter()
+        .map(|(a, b)| (vault_rel(a), vault_rel(b)))
+        .collect();
+    let (c, n) = rewrite_eval(&content, &map);
+    if n == 0 {
+        return None;
+    }
+    outcome.rewritten.push((EVAL_FILE.to_string(), n));
+    Some((eval, c))
+}
+
+/// Write the staged pages, remove each moved page's old file, and append the move record.
+fn commit(
+    p: &Profile,
+    log: &Logger,
+    moves: &[Move],
+    writes: &[(PathBuf, String)],
+    outcome: &mut Outcome,
+) -> Result<()> {
+    for (target, content) in writes {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
         }
@@ -441,7 +473,7 @@ pub fn run(p: &Profile, log: &Logger, moves: &[Move], dry_run: bool) -> Result<O
             &format!("the move record was not written: {e:#}"),
         );
     }
-    Ok(outcome)
+    Ok(())
 }
 
 /// The move record: one `date<TAB>from<TAB>to<TAB>moved|merged` row per page a run moved or

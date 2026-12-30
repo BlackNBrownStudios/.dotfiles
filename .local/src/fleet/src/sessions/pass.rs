@@ -34,7 +34,7 @@ pub struct Pass<'a> {
     /// Where session worktrees live (`$HOME/.worktrees`): every dirty file there is the session's own
     /// (checkout_work::dirty_paths).
     pub worktrees: &'a str,
-    /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
+    /// The tag ERE of a board row that waits on a gate (planlinks::BOARD_GATED_RE).
     pub gated_re: &'a str,
 }
 

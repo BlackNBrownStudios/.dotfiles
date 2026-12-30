@@ -92,39 +92,9 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
     let mut r = Report::new();
     println!("{}\n", header(p, crate::config::automation(&p.name)));
 
-    // 1. Vault root + key directories
-    if p.root.is_dir() {
-        r.add(Status::Pass, "root", &p.root.display().to_string());
-    } else {
-        r.add(
-            Status::Fail,
-            "root",
-            &format!("missing {}", p.root.display()),
-        );
-    }
-    dir_check(&mut r, "daily", &p.daily, false);
-    dir_check(&mut r, "refs", &p.refs, true);
-    dir_check(&mut r, "continuous", &p.continuous, true);
-    file_check(&mut r, "backlog", &p.backlog);
-    // The schedule, not its pre-merge `scheduled.md` ancestor: that file was folded into
-    // `schedule.md` and renamed aside, so checking it reported a healthy vault as broken.
-    file_check(&mut r, "schedule", &p.schedule);
-
-    // Captures backlog — pending captures awaiting triage; warn if any are stale
-    let (pending, stale) = crate::inbox::backlog_counts(p);
-    if stale > 0 {
-        r.add(
-            Status::Warn,
-            "captures backlog",
-            &format!("{pending} pending, {stale} stale (≥14d) — `notes inbox`"),
-        );
-    } else {
-        r.add(
-            Status::Pass,
-            "captures backlog",
-            &format!("{pending} pending"),
-        );
-    }
+    // 1. Vault root + key directories, and the captures waiting for triage
+    check_paths(&mut r, p);
+    check_captures(&mut r, p);
 
     // The agent board beside its Backlog tier (the rows dispatch pulls from, and the rest), then
     // the feature epics aimed at a release and not.
@@ -144,72 +114,14 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
     check_services(&mut r);
 
     // 6. Zettelkasten: dead links + orphans
-    match index::scan(p) {
-        Ok(s) => {
-            if s.dead.is_empty() {
-                r.add(Status::Pass, "dead links", "none");
-            } else {
-                let sample: Vec<String> = s
-                    .dead
-                    .iter()
-                    .take(5)
-                    .map(|(a, b)| format!("{a}→{b}"))
-                    .collect();
-                r.add(
-                    Status::Warn,
-                    "dead links",
-                    &format!("{} ({})", s.dead.len(), sample.join(", ")),
-                );
-            }
-            if !s.notes.is_empty() && !s.orphans.is_empty() {
-                r.add(
-                    Status::Warn,
-                    "orphan notes",
-                    &format!("{} with no backlinks", s.orphans.len()),
-                );
-            }
-        }
-        Err(e) => r.add(Status::Warn, "zettel scan", &e.to_string()),
-    }
+    check_zettel(&mut r, p);
 
     // 7. Version pairing: an agent note pairs with a frozen or open version, row by row
-    let pairing = projects::pairing_findings(p);
-    if pairing.is_empty() {
-        r.add(
-            Status::Pass,
-            "version pairing",
-            "every agent note has its version and its rows frozen",
-        );
-    } else {
-        r.add(
-            Status::Warn,
-            "version pairing",
-            &format!("{} finding(s) ({})", pairing.len(), pairing.join("; ")),
-        );
-    }
+    check_pairing(&mut r, p);
 
     // 8. Project layout: version notes belong in `versions/`, every project dir in a lane of
     // its own org's index. Warn only - each finding is a hand fix or a `--migrate` away.
-    let layout = projects::layout_findings(p);
-    if layout.is_empty() {
-        r.add(
-            Status::Pass,
-            "project layout",
-            "every project indexed, versions in versions/",
-        );
-    } else {
-        let sample: Vec<&str> = layout.iter().take(6).map(String::as_str).collect();
-        let more = if layout.len() > sample.len() {
-            ", ..."
-        } else {
-            ""
-        };
-        r.add(
-            Status::Warn,
-            "project layout",
-            &format!("{} ({}{more})", layout.len(), sample.join("; ")),
-        );
-    }
+    check_layout(&mut r, p);
 
     // 9. A binary older than its own source silently writes the previous note format, and
     // nothing else here would catch it: every path resolves, every heading parses, the notes
@@ -230,6 +142,116 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
         log.info("doctor", &summary);
     }
     Ok(code)
+}
+
+/// The vault root and the profile's key directories and files.
+fn check_paths(r: &mut Report, p: &Profile) {
+    if p.root.is_dir() {
+        r.add(Status::Pass, "root", &p.root.display().to_string());
+    } else {
+        r.add(
+            Status::Fail,
+            "root",
+            &format!("missing {}", p.root.display()),
+        );
+    }
+    dir_check(r, "daily", &p.daily, false);
+    dir_check(r, "refs", &p.refs, true);
+    dir_check(r, "continuous", &p.continuous, true);
+    file_check(r, "backlog", &p.backlog);
+    // The schedule, not its pre-merge `scheduled.md` ancestor: that file was folded into
+    // `schedule.md` and renamed aside, so checking it reported a healthy vault as broken.
+    file_check(r, "schedule", &p.schedule);
+}
+
+/// Captures backlog — pending captures awaiting triage; warn if any are stale
+fn check_captures(r: &mut Report, p: &Profile) {
+    let (pending, stale) = crate::inbox::backlog_counts(p);
+    if stale > 0 {
+        r.add(
+            Status::Warn,
+            "captures backlog",
+            &format!("{pending} pending, {stale} stale (≥14d) — `notes inbox`"),
+        );
+    } else {
+        r.add(
+            Status::Pass,
+            "captures backlog",
+            &format!("{pending} pending"),
+        );
+    }
+}
+
+/// Zettelkasten: dead links + orphans.
+fn check_zettel(r: &mut Report, p: &Profile) {
+    let s = match index::scan(p) {
+        Ok(s) => s,
+        Err(e) => return r.add(Status::Warn, "zettel scan", &e.to_string()),
+    };
+    if s.dead.is_empty() {
+        r.add(Status::Pass, "dead links", "none");
+    } else {
+        let sample: Vec<String> = s
+            .dead
+            .iter()
+            .take(5)
+            .map(|(a, b)| format!("{a}→{b}"))
+            .collect();
+        r.add(
+            Status::Warn,
+            "dead links",
+            &format!("{} ({})", s.dead.len(), sample.join(", ")),
+        );
+    }
+    if !s.notes.is_empty() && !s.orphans.is_empty() {
+        r.add(
+            Status::Warn,
+            "orphan notes",
+            &format!("{} with no backlinks", s.orphans.len()),
+        );
+    }
+}
+
+/// An agent note pairs with a frozen or open version, row by row.
+fn check_pairing(r: &mut Report, p: &Profile) {
+    let pairing = projects::pairing_findings(p);
+    if pairing.is_empty() {
+        r.add(
+            Status::Pass,
+            "version pairing",
+            "every agent note has its version and its rows frozen",
+        );
+    } else {
+        r.add(
+            Status::Warn,
+            "version pairing",
+            &format!("{} finding(s) ({})", pairing.len(), pairing.join("; ")),
+        );
+    }
+}
+
+/// Version notes belong in `versions/`, every project dir in a lane of its own org's index.
+fn check_layout(r: &mut Report, p: &Profile) {
+    let layout = projects::layout_findings(p);
+    if layout.is_empty() {
+        r.add(
+            Status::Pass,
+            "project layout",
+            "every project indexed, versions in versions/",
+        );
+        return;
+    }
+    let sample: Vec<&str> = layout.iter().take(6).map(String::as_str).collect();
+    let more = if layout.len() > sample.len() {
+        ", ..."
+    } else {
+        ""
+    };
+    r.add(
+        Status::Warn,
+        "project layout",
+        &format!("{} ({}{more})", layout.len(), sample.join("; ")),
+    );
 }
 
 /// Urgent that piles up or ages is not urgent: it hides the row that is.

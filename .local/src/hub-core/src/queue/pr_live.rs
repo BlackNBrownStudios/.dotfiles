@@ -130,7 +130,7 @@ fn named(item: &Item) -> impl Iterator<Item = (String, u64)> + '_ {
 }
 
 /// Some review item names a PR, so the store is worth reading.
-fn wanted(items: &[Item]) -> bool {
+pub fn wanted(items: &[Item]) -> bool {
     items
         .iter()
         .any(|i| i.state == State::Review && named(i).next().is_some())
@@ -142,12 +142,15 @@ const CLI: &str = "schedules-sync";
 /// The store read, None when no review item names a PR (nothing is run). Exit 1 is a stale repo
 /// named on stderr with every other repo's rows still printed, so it is an answer.
 pub fn read(runner: &dyn Runner, items: &[Item]) -> Option<Result<Prs, String>> {
-    wanted(items).then(|| {
-        let args = [CLI, "prs", "all", "--state", "all", "--checks"];
-        runner
-            .run_ok(&argv(&args), &[1])
-            .and_then(|out| Prs::parse(&out))
-    })
+    wanted(items).then(|| read_store(runner))
+}
+
+/// The store read itself, for a caller that keeps its own answer and asks `wanted` first.
+pub fn read_store(runner: &dyn Runner) -> Result<Prs, String> {
+    let args = [CLI, "prs", "all", "--state", "all", "--checks"];
+    runner
+        .run_ok(&argv(&args), &[1])
+        .and_then(|out| Prs::parse(&out))
 }
 
 /// The kept answer, and whether a caller is reading a new one now.

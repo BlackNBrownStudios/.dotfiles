@@ -52,7 +52,7 @@ fn granted(names: &[String]) -> Vec<&str> {
 pub fn gate(c: &Ctx) -> Gate {
     let names = grant_names(c);
     let for_names = granted(&names);
-    if let Some(out) = crate::dispatch::verbs::stage_line(&c.hold_bin, "land", &for_names) {
+    if let Some(out) = crate::stage_hold::stage_line(&c.hold_bin, "land", &for_names) {
         park(c, &out, &names)?;
         let why = since(&out);
         // gate: al-hold-gate
@@ -191,8 +191,7 @@ pub fn held(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
     };
     let names = [names, &read].concat();
     let mut cmd = Command::new(&c.hold_bin);
-    cmd.args(["check", res, "--no-caller"])
-        .args(granted(&names));
+    cmd.args(["check", res, "--no-caller"]).args(granted(names));
     let (rc, out, err) = run(cmd.stdin(Stdio::null()));
     let line = lastline(if err.is_empty() { &out } else { &err }).to_string();
     (rc == 1).then_some(line)

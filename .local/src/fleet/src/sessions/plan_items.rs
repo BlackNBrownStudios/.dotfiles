@@ -24,7 +24,7 @@ use crate::json::{self, Value};
 use crate::links_rules::{gated_rows, joined, open_rows, row_plan};
 use crate::queue::owners::{strip_icase, token, Item};
 
-/// plan-phases.sh plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,
+/// plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,
 /// as `{slug: <row id>, plan: <its path>}`: dispatch promotes the row into the plan's chain, so until
 /// then the row holds every open phase of it, as the chain's items will (ar-5445).
 pub fn whole_rows(board: &Value) -> Vec<Value> {

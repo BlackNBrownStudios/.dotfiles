@@ -391,13 +391,13 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 
 @test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {
   rm "$HOME/.dotfiles/.local"
-  mkdir -p "$HOME/.dotfiles/.local/src/timebox/target/release" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
+  mkdir -p "$HOME/.dotfiles/.local/src/target/release" "$HOME/.dotfiles/.local/src/timebox" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
   cp "$REPO_ROOT/.local/lib/"{build-scope,crate-links}.sh "$HOME/.dotfiles/.local/lib/"
-  printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
-  chmod +x "$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
+  printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/target/release/timebox"
+  chmod +x "$HOME/.dotfiles/.local/src/target/release/timebox"
   PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox agent-panel
   assert_success
-  [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/timebox/target/release/timebox" ]
+  [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/target/release/timebox" ]
   run grep -c '^cargo ' "$LOG"
   assert_output 1
   # Negative control: unset, the binary in place is built over like any other.
@@ -416,7 +416,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # The stub builds timebox and the front, and fails agent-panel.
   cat >"$d/bin/dotfiles-autopull" <<STUB
 echo "autopull \$*" >>"$LOG"
-for t in timebox/target/release/timebox target/release/agent-queue; do
+for t in target/release/timebox target/release/agent-queue; do
   mkdir -p "$d/src/\${t%/*}" && printf '#!/bin/sh\n' >"$d/src/\$t" && chmod +x "$d/src/\$t"
 done
 STUB
@@ -425,7 +425,7 @@ STUB
   assert_output --partial 'agent-panel has no build'
   run cat "$LOG"
   assert_output 'autopull --build agent-panel timebox agent-queue'
-  assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/timebox/target/release/timebox"
+  assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/target/release/timebox"
   [ ! -L "$HOME/.local/bin/agent-panel" ] || fail 'a tool with no build was linked'
   [ ! -L "$HOME/.local/bin/agent-queue" ] || fail "stow's link was placed by the installer"
   # A build that did not end is said, and the binaries already there stay linked.
@@ -436,7 +436,7 @@ STUB
   [ -x "$HOME/.local/bin/timebox" ] || fail 'the old binary lost its link'
 }
 
-@test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone; timebox builds at its own root (ar-10965)" {
+@test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone (ar-10965, timebox a member since ar-12375)" {
   # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
   stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools hub timebox agent-queue
