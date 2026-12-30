@@ -30,19 +30,14 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
         "Sessions and landing",
         &["session", "land", "propose", "notify", "settings"],
     ),
-    ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
     // `locked` is no registry group: every locked row comes here, whatever its key's
     ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's intake link draws (the queue settings). agent-web and hub-tui both
-/// read it from `Group::inner`.
-pub const INTAKE_GROUPS: &[&str] = &["queue"];
-
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
-/// Settings' Fleet.
+/// Settings' Fleet. agent-web and hub-tui both read it from `Group::inner`.
 pub const DISPATCH_GROUPS: &[&str] = &["dispatch"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
@@ -139,7 +134,7 @@ pub struct Group {
     #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     pub items: Vec<Item>,
-    /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
+    /// Where it is drawn: `dispatch` (`DISPATCH_GROUPS`), a Flow
     /// link's panel, or `fleet`, Settings' Fleet.
     pub inner: Cow<'static, str>,
 }
@@ -472,9 +467,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
 
 /// Where a section is drawn ([`Group::inner`]): a Flow link's panel or Settings' Fleet.
 pub fn inner_of(section: &str) -> &'static str {
-    if INTAKE_GROUPS.contains(&section) {
-        "intake"
-    } else if DISPATCH_GROUPS.contains(&section) {
+    if DISPATCH_GROUPS.contains(&section) {
         "dispatch"
     } else {
         "fleet"
@@ -705,11 +698,10 @@ mod tests {
     }
 
     #[test]
-    fn intakes_and_dispatchs_groups_are_their_flow_links_and_the_rest_fleet() {
+    fn dispatchs_group_is_its_flow_links_and_the_rest_fleet() {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"queue.HANDOFF_KEEP_D","group":"queue","type":"int","value":14,"default":14,"source":"default"},
               {"key":"dispatch.FIX_TRIES","group":"dispatch","type":"int","value":2,"default":2,"source":"default"}],
               "schedule":[]}"#,
         )
@@ -720,14 +712,7 @@ mod tests {
             .iter()
             .map(|g| (g.id.as_str(), &*g.inner))
             .collect();
-        assert_eq!(
-            inner,
-            [
-                ("capacity", "fleet"),
-                ("queue", "intake"),
-                ("dispatch", "dispatch"),
-            ]
-        );
+        assert_eq!(inner, [("capacity", "fleet"), ("dispatch", "dispatch"),]);
     }
 
     #[test]
@@ -779,7 +764,7 @@ mod tests {
     fn every_id_inner_of_routes_is_a_section_id() {
         // inner_of matches section ids, so a renamed section would fall back to Fleet unseen
         let ids: Vec<&str> = SECTIONS.iter().map(|(id, _, _)| *id).collect();
-        for id in INTAKE_GROUPS.iter().chain(DISPATCH_GROUPS) {
+        for id in DISPATCH_GROUPS {
             assert!(ids.contains(id), "{id} is no SECTIONS id");
         }
     }
