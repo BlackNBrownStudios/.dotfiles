@@ -27,7 +27,7 @@ const row = (id, state, o = {}) => ({
   at: "2026-11-24T09:00:00-08:00", state, level: state === "needs you" ? "warn" : "", unread: state === "needs you" || state === "unread",
   target: `journal/refs/${id.slice(0, 10)}/${id.slice(11)}`, link: `#reports/${id}`, ...o,
 });
-const head = (unread = true) => ({ today: "2026-11-24", moved: { role: "note", text: "1 unread moved to archive" }, unread: unread ? 2 : 1 });
+const head = (unread = true) => ({ today: "2026-11-24", moved: 1, unread: unread ? 2 : 1 });
 const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "report" ? "lead" : key === "state" || key === "when" ? "glance" : "" });
 const list = (rows, q = "") => ({
   rows,
@@ -100,7 +100,7 @@ test("Today and Archive are each a table on the shared table, Archive in its own
   assert.match(html, /<h2 class="sec warn" id="sec-reports">Reports/, "Needs you hues the head");
   assert.match(html, /data-href="#reports\/2026-11-24-ups-switch"/, "a row's link is the server's");
   assert.match(html, /<div data-in="archive" hidden>/, "Archive waits behind its strip button");
-  assert.match(html, /1 unread moved to archive/);
+  assert.match(html, /<a class="kb-tile" href="#reports\/archive" data-tone="warn"><span class="tl">moved to archive<\/span><span class="tv">1<\/span><span class="ts1">unread<\/span><\/a>/, "the moved count is a tile into Archive, never a muted line");
   assert.match(html, /<td class="muted rfrom" title="dotfiles">dotfiles<\/td>/, "From is the filer, whole on hover");
   assert.ok(!/>report<\/td>/.test(html), "a report with no filer has a blank From, never its kind");
   assert.match(html, /<td class="muted rfrom" title="digest">digest<\/td>/, "a digest has no filer, so its kind says what it is");

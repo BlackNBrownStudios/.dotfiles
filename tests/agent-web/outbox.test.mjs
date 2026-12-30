@@ -72,7 +72,7 @@ test("a 409 merges the sweep's doc and saves again against its hash; the typed l
   await vm.runInContext(`sync()`, ctx);
   assert.deepEqual(puts, [{ base: "aa", text: "one\ntwo\nthree" }, { base: "bb", text: "two\nthree" }]);
   assert.equal(area.value, "two\nthree", "the swept line left the box; the typed one stayed");
-  assert.match(box("o-said").innerHTML, /2 waiting; sent \d\d:\d\d/);
+  assert.match(box("o-said").innerHTML, /<span class="tl">waiting<\/span><span class="tv">2<\/span><span class="ts1">sent \d\d:\d\d<\/span>/, "the waiting count is a tile, when it sent under it");
 });
 
 test("Send sends the line under the cursor that typing holds back", async () => {
@@ -92,7 +92,7 @@ test("Send sends the line under the cursor that typing holds back", async () => 
   doc.activeElement = area;
   await vm.runInContext(`sync()`, ctx);
   assert.equal(puts.length, 0, "the line being typed waits");
-  assert.match(box("o-said").innerHTML, /the line you are on sends on Enter or Send/);
+  assert.match(box("o-said").innerHTML, /The line you are on sends on Enter or Send/);
   await vm.runInContext(`send()`, ctx);
   assert.deepEqual(puts, [{ base: "aa", text: "one\nhalf a thou" }]);
   doc.activeElement = null;

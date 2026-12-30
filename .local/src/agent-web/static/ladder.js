@@ -10,18 +10,18 @@ const R_COLS = { stage: ["stage"], applies: ["applies"], requirement: ["requirem
 
 const lShown = () => st.tab === "projects" && !pst.open && pTab() === "ladder";
 
-// The three lines under the head, each in its level's color, and the doc the tables read.
-const lLine = (name, says, level, href) =>
-  `<div class="cline vital${level === "bad" || level === "warn" ? " " + level : ""}"><b>${name}</b> ` +
-  (href ? `<a href="${esc(href)}">${esc(shownFull(says))}</a>` : esc(shownFull(says))) + "</div>";
+// The gate, the filer and the kinds as state tiles under the head (ui.md rule 8): the state word
+// in its level's hue, what it says under it, opening the page that explains it; no data is grey.
+const lTile = (name, says, level, href) =>
+  tile(name, esc(TONE_WORD[level] || NO_DATA), "var(--c-other)", esc(shownFull(says)), href, ["ok", "warn", "bad"].includes(level) ? level : "");
 
 const ladst = tblTab({
   tab: "projects", id: "p-lad", el: "p-lstages", pre: "l", api: "/api/stages", hint: "search, or stage:dev type:game",
   shown: lShown, wait: "Reading the nightly stage pass...",
   got: (t) => pCountSet("ladder", t.data?.failing),
   head: (t) => pageHead("", "Ladder") + secHead("stages", "Projects by stage", tblCount(t.data.table), t.data.failing ? "bad" : null) +
-    `<div>${lLine("Gate", t.data.gate_says, t.data.gate_level)}${lLine("Filer", t.data.filer_says, t.data.filer_level, t.data.filer_href)}` +
-    `${lLine("Kinds", t.data.kinds_says, t.data.kinds_level)}<div class="cline vital"><b>Doc</b> <code>${esc(t.data.doc)}</code></div></div>`,
+    `<div class="kb-tiles roomy">${lTile(TILE_WORD.gate, t.data.gate_says, t.data.gate_level)}${lTile(TILE_WORD.filer, t.data.filer_says, t.data.filer_level, t.data.filer_href)}` +
+    `${lTile(TILE_WORD.kinds, t.data.kinds_says, t.data.kinds_level)}</div><div class="cline">Read from <code>${esc(t.data.doc)}</code>.</div>`,
   body: (t) => lBody(t.data),
 });
 
