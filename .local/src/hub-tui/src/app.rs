@@ -720,6 +720,10 @@ pub struct App {
     pub reports: Option<Result<hub_core::reports::View, String>>,
     /// The inner tab shown on Reports and on Settings.
     pub on: InnerOn,
+    /// Log's day list (`h`) is open in place of the day.
+    pub log_days: bool,
+    /// The day list's selected row, newest first.
+    pub hist_sel: usize,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
     /// agent-queue's items and week, for the Flow tab and Home's running list and numbers.
@@ -986,6 +990,8 @@ impl App {
             outbox_said: None,
             reports: None,
             on: InnerOn::default(),
+            log_days: false,
+            hist_sel: 0,
             focus_day: None,
             queue: None,
             qv: QueueView::default(),
