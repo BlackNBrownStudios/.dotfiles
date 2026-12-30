@@ -287,8 +287,6 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
 # one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
-# shellcheck source=../lib/plan-phases.sh
-. "$HERE/../lib/plan-phases.sh"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
@@ -426,6 +424,10 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 
 # --- verbs ---------------------------------------------------------------------------
 
+PLAN_LEDGER="${PLAN_LEDGER:-$(store_dir plans)/approved.jsonl}" || exit 2   # plan-approved's record of each approval
+PLAN_LEDGER_DAYS=30
+PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
+: "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 # The longest a timed pass waits for a kick's lock: a kick's reads take about 15 s and its starts one start's
 # time more (p50 15 s, p90 near 60 s), as a round launches them at once (start_items), so a kick ends well under it
 # (ar-5068).

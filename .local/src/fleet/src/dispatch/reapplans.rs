@@ -79,7 +79,7 @@ fn last(out: &str) -> &str {
 
 /// reconcile_plans ticks the phases each orphan's taken rows already closed (every orphan, old or new), then
 /// files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of every plan
-/// approved since the cutover that no session holds, the newest first. plan-approved.sh files a chain at
+/// approved since the cutover that no session holds, the newest first. plan-approved files a chain at
 /// approval, so the orphans that reach this are a plan whose epic: new proposal held that add, and a plan
 /// approved in a session the hook could not file from. A plan approved before the cutover files only by hand
 /// (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then (merry-wondering-gizmo P9).

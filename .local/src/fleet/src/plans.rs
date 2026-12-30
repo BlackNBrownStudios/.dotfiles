@@ -1,4 +1,4 @@
-//! The one parse of a plan's `## Phases` checklist, which `.local/lib/plan-phases.sh` reaches through
+//! The one parse of a plan's `## Phases` checklist, which bash callers reach through
 //! the `agent-queue store` plan ops (queue/planfile.rs). `- [x]` landed and `- [-]` deferred count
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred. A phase line ends in the id of

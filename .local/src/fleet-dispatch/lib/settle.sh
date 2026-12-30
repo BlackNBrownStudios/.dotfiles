@@ -654,7 +654,7 @@ reap_archive() {
 # unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
 unstart_orphans() {
   dispatch_store unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
-    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" --gated-re "$BOARD_GATED_RE" </dev/null
+    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" </dev/null
 }
 
 # reconcile_plans -- files the open phases of each approved plan nothing carries and a phase for each loose row

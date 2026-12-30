@@ -1,4 +1,4 @@
-//! The store ops of crate::planlinks, what plan-phases.sh's wrappers call: plan-unheld
+//! The store ops of crate::planlinks, what the fleet_dispatch tests read a plan with: plan-unheld
 //! (`--ledger --days --quiet-min`), plan-orphaned (plan-unheld's lines on stdin) and plans-loose
 //! (`--ledger --days --cut`, or one plan). The reap's plans step reads planlinks in process (dispatch reapplans.rs).
 //!
