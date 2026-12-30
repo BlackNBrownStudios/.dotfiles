@@ -149,8 +149,9 @@ cmd_retro() {
     report_outcome NOOP "$(IFS=';'; echo "${why[*]}")"
     return 0
   fi
-  # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
-  AGENTCTL_NAME=$TRIAGE_WRITER board_upsert "$grows" || return 1
+  # A guard row is fleet-bench's, as triage's are: the upsert's add names that runner itself (upsert_run.rs add), so a
+  # failed pass is recorded under this runner's own name.
+  board_upsert "$grows" || return 1
   retro_retire "$grows" "$part"
   upsert_report "$grows" "$IMPROVE_LINE" "$part"
 }
