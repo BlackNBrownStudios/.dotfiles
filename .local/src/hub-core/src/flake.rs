@@ -759,8 +759,8 @@ pub fn score_current(age_secs: i64, same_inputs: bool) -> bool {
 }
 
 /// A fingerprint of what a whole score reads: each ledger file's name, size and mtime, and each
-/// repo's cause table. Equal keys mean the same rows and causes (the process-local hash only ever
-/// compares with one a build of the same binary wrote; a changed binary just rescores once).
+/// repo's cause table. Equal keys mean the same rows and causes (`DefaultHasher`'s output is not
+/// promised across toolchains: a rebuild that changes it just rescores once).
 pub fn inputs_key(root: &Path, scored: &[(String, Option<&Causes>)]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();

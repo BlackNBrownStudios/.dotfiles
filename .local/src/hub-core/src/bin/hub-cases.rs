@@ -157,6 +157,9 @@ fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
             _ => return Err(format!("unknown argument {a}")),
         }
     }
+    if o.if_stale && (o.filtered() || o.out.is_some()) {
+        return Err("--if-stale is for a whole score: no filter and no --out".into());
+    }
     Ok(o)
 }
 
@@ -215,21 +218,32 @@ fn score_key(root: &Path, tables: &[(String, Option<flake::Causes>)]) -> String 
 }
 
 /// Whether the `flake.json` on disk still stands for inputs `key` (`flake::score_current`).
-fn score_stands(key: &str) -> bool {
-    let path = flake::flake_json();
-    let age = std::fs::metadata(&path)
+fn score_stands(path: &Path, key: &str) -> bool {
+    let age = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
         .map(|d| d.as_secs() as i64);
-    let same = std::fs::read_to_string(flake::key_path(&path)).is_ok_and(|k| k.trim() == key);
+    let same = std::fs::read_to_string(flake::key_path(path)).is_ok_and(|k| k.trim() == key);
     age.is_some_and(|age| flake::score_current(age, same))
 }
 
-/// Records the inputs key of the score just written; it lands after the score, so a crash between
-/// them rescores.
-fn write_score_key(path: &Path, key: &str) {
-    if let Err(e) = agent_core::files::replace(&flake::key_path(path), format!("{key}\n")) {
+/// Records the inputs key of the score just written, after the score, so a crash between them
+/// rescores. A score written with no key (a manual run) removes the old one: a key never vouches
+/// for a file it did not score.
+fn write_score_key(path: &Path, key: Option<&str>) {
+    let at = flake::key_path(path);
+    let done = match key {
+        Some(k) => agent_core::files::replace(&at, format!("{k}\n")),
+        None => std::fs::remove_file(&at)
+            .or_else(|e| {
+                (e.kind() == std::io::ErrorKind::NotFound)
+                    .then_some(())
+                    .ok_or(e)
+            })
+            .map_err(|e| format!("{}: {e}", at.display())),
+    };
+    if let Err(e) = done {
         eprintln!("hub-cases: {e}");
     }
 }
@@ -264,7 +278,10 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let whole = !a.filtered() && a.out.is_none() && !causes_only;
     let (tables, mut failed) = tables_of(registry.as_ref(), &repos);
     let key = (a.if_stale && whole && !failed).then(|| score_key(&root, &tables));
-    if key.as_deref().is_some_and(score_stands) {
+    if key
+        .as_deref()
+        .is_some_and(|k| score_stands(&flake::flake_json(), k))
+    {
         println!("hub-cases: flake.json still stands, not rescored");
         return ExitCode::SUCCESS;
     }
@@ -316,7 +333,7 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
             eprintln!("hub-cases: {e}");
             return ExitCode::from(1);
         }
-        key.iter().for_each(|k| write_score_key(&path, k));
+        write_score_key(&path, key.as_deref());
     }
     if a.json {
         println!("{doc}");
@@ -653,6 +670,52 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_score_stands_by_age_and_by_its_key() {
+        let d = std::env::temp_dir().join(format!("hub-cases-stands-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("flake.json");
+        assert!(
+            !score_stands(&path, "k1"),
+            "no score on disk stands for nothing"
+        );
+        std::fs::write(&path, "{}").unwrap();
+        assert!(score_stands(&path, "k1"), "a fresh score stands");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert!(
+            !score_stands(&path, "k1"),
+            "2 h old with no key is rescored"
+        );
+        write_score_key(&path, Some("k1"));
+        assert!(
+            score_stands(&path, "k1"),
+            "2 h old over the same inputs stands"
+        );
+        assert!(
+            !score_stands(&path, "k2"),
+            "2 h old over moved inputs is rescored"
+        );
+        write_score_key(&path, None);
+        assert!(!score_stands(&path, "k1"), "a keyless write drops the key");
+        write_score_key(&path, None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn if_stale_is_for_a_whole_score() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(parse_score(&args(&["--if-stale"])).is_ok());
+        assert!(parse_score(&args(&["--if-stale", "--repo", "x"])).is_err());
+        assert!(parse_score(&args(&["--if-stale", "--out", "f"])).is_err());
+    }
+
     use super::*;
 
     const MAP: &str = r#"{"paths":{},"trackers":{
