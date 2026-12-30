@@ -482,7 +482,7 @@ def jobs(argv):
     except ValueError:
         return 2, "jobs: --run is a run id, --since is YYYY-MM-DDTHH:MM:SSZ"
     name = argv[0].rpartition(":")[2].lower()
-    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key)
+    last, _, _ = read_ledger(f'"repo":"{name}"', JOBS_LEDGER, job_key, pick=archive_pick(run, since))
     if last is None:
         return 1, f"no job archive at {JOBS_LEDGER}"
     rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
@@ -491,6 +491,29 @@ def jobs(argv):
         rows = [r for r in moved_run_rows(name, run) if not (since and (when(r.get("created_at")) or since) < since)]
     rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
     return 0, json.dumps(rows, separators=(",", ":"))
+
+
+HEAD_RUN = re.compile(r'"run_id":(\d+)')
+HEAD_CREATED = re.compile(r'"created_at":"([^"]*)"')
+
+
+def archive_pick(run, since):
+    """-> a raw-line test for `jobs` (a superset of the rows it keeps), or None for no filter. A record's
+    run_id and created_at are written before its jobs, so a line outside the run or window is refused from
+    that head, never parsed: a repo's 90 days held parsed went past the 4 GiB a watch probe gets (ar-12507).
+    A head without the field is kept, and the parsed row is filtered again."""
+    if run is None and since is None:
+        return None
+
+    def pick(ln):
+        head = ln.partition('"jobs":')[0]
+        m = HEAD_RUN.search(head)
+        if run is not None and m and int(m.group(1)) != run:
+            return False
+        m = since and HEAD_CREATED.search(head)
+        return not m or (when(m.group(1)) or since) >= since
+
+    return pick
 
 
 def moved_run_rows(name, run):

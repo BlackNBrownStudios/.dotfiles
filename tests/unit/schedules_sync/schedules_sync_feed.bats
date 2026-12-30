@@ -473,6 +473,23 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   run "$SUBJECT" jobs o/game --run 30
   run jq -c 'map(.run_id)' <<<"$output"
   assert_output '[30]'
+  # A line outside --since or --run is refused from its head, never parsed (ar-12507): a repo's 90 days
+  # parsed whole went past a watch probe's 4 GiB. The hook marks any parse of run 29's line.
+  printf '%s\n' '{"forge":"github","repo":"o/game","run_id":29,"attempt":1,"created_at":"2025-11-05T10:00:00Z","source":"exporter","complete":true,"jobs":[]}' >> "$JOBS"
+  mkdir -p "$SANDBOX/hook"
+  printf '%s\n' 'import json, os' '_loads = json.loads' \
+    'def loads(s, *a, **k):' \
+    '    if "\"run_id\":29," in s: open(os.environ["PARSED_MARK"], "a").close()' \
+    '    return _loads(s, *a, **k)' 'json.loads = loads' > "$SANDBOX/hook/sitecustomize.py"
+  for args in "--since 2025-11-06T10:30:00Z" "--run 30"; do
+    PYTHONPATH="$SANDBOX/hook" PARSED_MARK="$SANDBOX/parsed" run "$SUBJECT" jobs o/game $args
+    assert_success
+    [ ! -e "$SANDBOX/parsed" ]
+  done
+  PYTHONPATH="$SANDBOX/hook" PARSED_MARK="$SANDBOX/parsed" run "$SUBJECT" jobs o/game
+  run jq -c 'map(.run_id)' <<<"$output"
+  assert_output '[29,30,31]'
+  [ -e "$SANDBOX/parsed" ]  # the hook does see a parse
   run "$SUBJECT" jobs o/empty
   assert_output '[]'
   run "$SUBJECT" jobs o/game --run x
