@@ -911,9 +911,12 @@ pub(crate) mod tests {
         assert!(out.starts_with("JOB KINDS (3)\nall 3  waiting 2"), "{out}");
         // Each kind's jobs running, waiting, how long one usually runs and the machines running
         // it; no job of it running reads as a dash.
-        assert_line(&out, "unity 3 3 2h28m 2 9 72 21m 24% razer-laptop 3");
-        assert_line(&out, "light 0 1 1m - - 40 2m 80% -");
-        assert_line(&out, "windows 0 0 - - - - - - -");
+        assert_line(
+            &out,
+            "unity waiting 3 3 2h28m 2 9 72 21m 24% razer-laptop 3",
+        );
+        assert_line(&out, "light waiting 0 1 1m - - 40 2m 80% -");
+        assert_line(&out, "windows idle 0 0 - - - - - - -");
         assert!(
             has(
                 &out,
@@ -1034,11 +1037,14 @@ pub(crate) mod tests {
         assert!(has(&out, "other 0% of busy"), "{out}");
         // The class columns are the classes the series name, nothing fixed: agents only here.
         assert!(
-            has(&out, "machine cores free runaway agents mem free disk free"),
+            has(
+                &out,
+                "machine state cores free runaway agents mem free disk free"
+            ),
             "{out}"
         );
         assert!(
-            has(&out, "razer-laptop 16 1.4 - 0.5 no data no data"),
+            has(&out, "razer-laptop ok 16 1.4 - 0.5 no data no data"),
             "{out}"
         );
         assert!(has(&out, "agents: run units 2 of 5"), "{out}");
@@ -1286,7 +1292,7 @@ pub(crate) mod tests {
             "{out}"
         );
         // No series says how many gates wait: WAITING reads -.
-        assert_line(&out, "gates 2 - - - - 14 - 50% workstation 2");
+        assert_line(&out, "gates running 2 - - - - 14 - 50% workstation 2");
     }
 
     /// Alerts owns the watches and the Sessions tab the sessions: the tiles count neither.
