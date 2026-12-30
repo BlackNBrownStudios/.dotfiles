@@ -118,6 +118,12 @@ impl App {
                     self.read_settings();
                 }
             }
+            Msg::Scorecard(c) => {
+                self.polls.scorecard.got(*c);
+                if self.polls.scorecard.read.done() && self.tab == Tab::Scorecard {
+                    self.read_scorecard();
+                }
+            }
             Msg::Trader(t) => {
                 self.polls.trader.got(t);
                 if self.polls.trader.read.done() && self.tab.cards() {
@@ -155,9 +161,11 @@ impl App {
                     self.read_costs();
                 }
             }
-            m @ (Msg::Settings(_) | Msg::Trader(_) | Msg::Providers(_) | Msg::Lanes(_)) => {
-                self.handle_polled(m)
-            }
+            m @ (Msg::Settings(_)
+            | Msg::Trader(_)
+            | Msg::Providers(_)
+            | Msg::Lanes(_)
+            | Msg::Scorecard(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -596,6 +604,11 @@ impl App {
             return true;
         }
         if self.tab == Tab::Settings && self.settings_key(k) {
+            return true;
+        }
+        // The scorecard's sections, one after another.
+        if self.tab == Tab::Scorecard && matches!(k.code, KeyCode::Char('n' | 'N')) {
+            self.next_section(k.code == KeyCode::Char('n'));
             return true;
         }
         if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {

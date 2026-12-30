@@ -55,11 +55,11 @@ SHIM
 
 # tmux_passthrough_shim -- a `tmux` on PATH that is the REAL binary with nothing added.
 #
-# For servers.sh only. That script's entire purpose is managing SEVERAL servers on several
+# For tmx only. That script's entire purpose is managing SEVERAL servers on several
 # sockets, so it calls `tmux -L <name>` itself; pinning `-S` over the top would collapse
 # every world onto one socket and make the thing under test untestable.
 #
-# Isolation therefore comes from $TMUX_TMPDIR (which servers.sh reads directly, for
+# Isolation therefore comes from $TMUX_TMPDIR (which tmx reads directly, for
 # SOCKET_DIR) plus the container. That is the mechanism documented elsewhere here as unsafe,
 # and it IS unsafe on a real machine - $TMUX overrides it and a missing dir falls back to
 # /tmp. Inside the container both holes are closed: sandbox_init unsets TMUX and creates the

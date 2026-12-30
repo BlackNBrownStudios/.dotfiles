@@ -109,12 +109,6 @@ pub(super) fn record(scratch: &str, ingest: &str) -> (i32, String) {
     })
 }
 
-fn word(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
 /// The `(host, server:session)` pairs of the items a worker holds. A name that is not one word of
 /// [A-Za-z0-9._-] is left out, so session_live asks about it on its own ssh.
 fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
@@ -125,7 +119,7 @@ fn worker_sessions(items: &[Value], me: &str) -> Vec<(String, String)> {
             let (host, session) = (f("host"), f("session"));
             let (server, sess) = session.split_once(':')?;
             let held = f("state") != "queued" && f("mode") != "job";
-            (held && !host.is_empty() && host != me && word(server) && word(sess))
+            (held && !host.is_empty() && host != me && crate::word(server) && crate::word(sess))
                 .then(|| (host.to_owned(), session.to_owned()))
         })
         .collect();

@@ -255,7 +255,7 @@ setup() {
   #
   # RATCHET: 0 -- every panel conforms.
   # tags.sh:56 conforms via the explicit absolutize branch this assertion accepts.
-  # sessionizer.sh, favourites.sh, pr-viewer.sh and servers.sh migrated onto panel-lib.sh.
+  # sessionizer.sh, favourites.sh, pr-viewer.sh and tmx migrated onto panel-lib.sh.
   panel_ratchet 0 "absolute \$SELF" panel_assert_self_absolute
 }
 

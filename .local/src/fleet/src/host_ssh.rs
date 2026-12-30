@@ -260,13 +260,37 @@ pub fn run(worker: &str, cmd: Vec<String>, e: &Env) -> i32 {
 
 /// [`run`] against `roster`, read from FLEET_HOSTS_JSON or the inventory when none is given.
 fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> i32 {
+    match route(worker, cmd, roster) {
+        Ok((cmd, None)) => spawn(&here_argv(&cmd, e), e),
+        Ok((cmd, Some((dest, opts)))) => ssh(&dest, &opts, &cmd, e),
+        Err(rc) => rc,
+    }
+}
+
+/// The argv [`run`] starts for `worker`, with no deadline: for a caller that runs it itself (tmx
+/// attaches over it, and reads a reply back). The exit when there is none to start.
+pub fn argv(worker: &str, cmd: Vec<String>, e: &Env) -> Result<Vec<String>, i32> {
+    Ok(match route(worker, cmd, None)? {
+        (cmd, None) => here_argv(&cmd, e),
+        (cmd, Some((dest, opts))) => ssh_argv(&dest, &opts, &cmd, e),
+    })
+}
+
+/// The command as it runs, and the worker's ssh dest and options (None: this machine); the exit when
+/// there is no command or no such worker.
+#[allow(clippy::type_complexity)]
+fn route(
+    worker: &str,
+    cmd: Vec<String>,
+    roster: Option<&[Value]>,
+) -> Result<(Vec<String>, Option<(String, Vec<String>)>), i32> {
     let cmd = legacy(cmd);
     if !has_command(&cmd) {
         eprintln!("{NO_COMMAND}");
-        return 2;
+        return Err(2);
     }
     if worker == hosts::this_host() {
-        return spawn(&here_argv(&cmd, e), e);
+        return Ok((cmd, None));
     }
     let read;
     let roster = match roster {
@@ -279,10 +303,10 @@ fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> 
     let Some(row) = roster.iter().find(|r| r.str_at("name") == worker) else {
         let group = hosts::Cfg::from_env().group;
         eprintln!("fleet-hosts: {worker} is not in {group}");
-        return hosts::SSH_LOST;
+        return Err(hosts::SSH_LOST);
     };
-    let opts = ["-p".to_string(), row.at("port").text()];
-    ssh(row.str_at("dest"), &opts, &cmd, e)
+    let opts = vec!["-p".to_string(), row.at("port").text()];
+    Ok((cmd, Some((row.str_at("dest").to_string(), opts))))
 }
 
 /// The worker side of [`put`]: stdin to `<root>/<path>.tmp`, renamed over `<root>/<path>` only when it
