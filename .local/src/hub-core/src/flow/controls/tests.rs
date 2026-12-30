@@ -39,6 +39,19 @@ fn lines(s: &Section) -> Vec<String> {
         .collect()
 }
 
+/// The queue's count tiles as `label value`.
+fn counts(s: &Section) -> Vec<String> {
+    s.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Tiles { tiles } => Some(tiles),
+            _ => None,
+        })
+        .flatten()
+        .map(|t| format!("{} {}", t.label.full(), t.value.full()))
+        .collect()
+}
+
 fn limit(key: &str, now: &str, cap: &str, binding: bool) -> Limit {
     Limit {
         key: key.into(),
@@ -103,7 +116,10 @@ fn dispatch_now_holds_the_pass_the_hold_the_counts_each_limit_and_the_waiting_pr
         "load 5.1 over the 4.0 cap; slowest step reap sessions 6m"
     );
     assert_eq!(l[2], "Held: load 5.1 over the 4.0 cap");
-    assert_eq!(l[3], "4 ready, 2 held by a gate, 1 waiting on an ask");
+    assert_eq!(
+        counts(&s),
+        ["Ready 4", "Held by a gate 2", "Waiting on an ask 1"]
+    );
     let t = tables(&s);
     let keys: Vec<_> = t[0].cols.iter().map(|c| c.key).collect();
     assert_eq!(keys, ["limit", "now", "cap", "room", "note"]);
@@ -182,7 +198,10 @@ fn each_failed_source_says_so_and_leaves_the_rest() {
     let s = now(&d, 1_600);
     let l = lines(&s);
     assert_eq!(l[0], "No dispatch pass is recorded in the dispatch store.");
-    assert_eq!(l[1], "- ready, - held by a gate, 0 waiting on an ask");
+    assert_eq!(
+        counts(&s),
+        ["Ready -", "Held by a gate -", "Waiting on an ask 0"]
+    );
     assert_eq!(s.head.as_ref().unwrap().tone, Tone::Plain);
     assert_eq!(tables(&s).len(), 1, "only the limits: no waiting table");
 }

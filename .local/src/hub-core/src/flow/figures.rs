@@ -6,7 +6,7 @@
 use super::{Link, LinkState, Node, Pick, Rail, Toggle, Trouble};
 use crate::display::Shown;
 use crate::links::{Kind as To, Link as At};
-use crate::view::{Cell, Col, Fold, Kind, Part, Row, Run, Table, Tone};
+use crate::view::{Cell, Col, Fold, Kind, Part, Row, Run, Table, Tile, Tone};
 
 /// Problems listed under the open entry; the head counts them all, and more would push the table
 /// off a laptop screen.
@@ -20,27 +20,31 @@ pub fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
     }
 }
 
-/// How old the snapshot's figures are, in red when stale; nothing for a rail that has none.
+/// How old the snapshot's figures are, a tile in red when stale; nothing for a rail that has none.
 fn snapshot(r: &Rail) -> Option<Part> {
     if r.reading || r.absent || r.error.is_some() {
         return None;
     }
+    let tile = |value: &str, tone: Tone, sub: Vec<Run>| Part::Tiles {
+        tiles: vec![Tile {
+            label: Shown::name("Snapshot age"),
+            value: Shown::name(value),
+            hue: "c-other",
+            tone,
+            sub,
+            ..Tile::default()
+        }],
+    };
     let Some(age) = &r.age else {
-        return r
-            .stale
-            .then(|| Part::line("Snapshot figures below are of unknown age", Tone::Bad));
+        return r.stale.then(|| tile("unknown", Tone::Bad, vec![]));
     };
     let at = r
         .as_of
         .as_ref()
-        .map_or(String::new(), |a| format!(", as of {a}"));
-    Some(if r.stale {
-        let said = format!("Snapshot figures below are {} old (stale{at})", age.full());
-        Part::line(&said, Tone::Bad)
-    } else {
-        let said = format!("Snapshot figures below are {} old{at}", age.full());
-        Part::line(&said, Tone::Dim)
-    })
+        .map(|a| vec![Run::new(&format!("as of {a}"), Tone::Dim)])
+        .unwrap_or_default();
+    let tone = if r.stale { Tone::Bad } else { Tone::Plain };
+    Some(tile(age.full(), tone, at))
 }
 
 /// Why it stopped, whole: `Stopped: ...` or `Held: ...` for a state, the hold's own sentence for a

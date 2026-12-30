@@ -1,7 +1,7 @@
 //! The picked entry's figures (`flow::figures`), the one description both hubs draw.
 use super::*;
 use crate::flow::figures::{figures, head, SHOWN_PROBLEMS};
-use crate::view::{Kind as RowKind, Part};
+use crate::view::{Kind as RowKind, Part, Tone};
 
 /// Each part as the words it carries, a table as its rows' cells and a fold as its name then its
 /// parts, so a test reads what a hub would draw.
@@ -122,11 +122,15 @@ fn a_state_lists_the_moves_that_leave_it_and_a_stale_snapshot_says_how_old() {
     r.age = Some(Shown::note("3h"));
     r.stale = true;
     r.as_of = Some("09:41".into());
-    let words = said(&head(&r, Pick::Node(node_at(&r, "queued"))));
+    let parts = head(&r, Pick::Node(node_at(&r, "queued")));
+    let Part::Tiles { tiles } = &parts[0] else {
+        panic!("the snapshot's age is a tile")
+    };
     assert_eq!(
-        words[0],
-        "Snapshot figures below are 3h old (stale, as of 09:41)"
+        (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
+        ("Snapshot age", "3h", Tone::Bad)
     );
+    assert_eq!(tiles[0].sub[0].text.full(), "as of 09:41");
     // NEGATIVE CONTROL: a rail that has not been read draws no snapshot note.
     r.reading = true;
     let words = said(&head(&r, Pick::Node(node_at(&r, "queued"))));
@@ -134,4 +138,6 @@ fn a_state_lists_the_moves_that_leave_it_and_a_stale_snapshot_says_how_old() {
         words.iter().all(|w| !w.starts_with("Snapshot")),
         "{words:?}"
     );
+    let parts = head(&r, Pick::Node(node_at(&r, "queued")));
+    assert!(parts.iter().all(|p| !matches!(p, Part::Tiles { .. })));
 }

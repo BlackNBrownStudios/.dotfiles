@@ -457,19 +457,19 @@ test("a runner page's lists are tables paged by the server, each under its own k
   assert.doesNotMatch(all, /data-more=|class="tpager"/);
 });
 
-test("the sentinel page counts its watches, a tripped one a warn line linking to Alerts' Watches, never the watch table", async () => {
+test("the sentinel page counts its watches, a tripped one a warn tile linking to Alerts' Watches, never the watch table", async () => {
   const w = (name, state) => ({ name, state, severity: "normal", since: null, lastrun: null, lasttrip: null, place: "", what: "", action: "", evidence: "" });
   // `tripped` is hub-core's figure: the page prints it and counts no state itself, so a figure of 2
   // over one TRIP row reads 2 (the negative control for a page that recounts).
   const h = await openPage("sentinel", { sentinel: runnerPage("sentinel", { extras: { kind: "sentinel-watches", watches: [w("a", "TRIP"), w("b", "OK"), w("c", "ERROR")], tripped: 2 } }) });
-  assert.match(h, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><div class="cline warn"><a href="#alerts\/watches">2 tripped<\/a><\/div>/);
+  assert.match(h, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><div class="kb-tiles"><a class="kb-tile" href="#alerts\/watches" data-tone="warn"><span class="tl">Tripped<\/span><span class="tv">2<\/span><\/a><\/div>/);
   assert.doesNotMatch(h, /<th>watch<\/th>/);
   const quiet = await openPage("sentinel", { sentinel: runnerPage("sentinel", { extras: { kind: "sentinel-watches", watches: [w("b", "OK")], tripped: 0 } }) });
   assert.match(quiet, /<h2 class="sec">Watches <span class="n">1<\/span><\/h2>/);
-  assert.doesNotMatch(quiet, /Watches <span class="n">1<\/span><\/h2><div class="cline warn">/, "no warn line while nothing is tripped");
+  assert.doesNotMatch(quiet, /Tripped/, "no tile while nothing is tripped");
   // A payload without the figure reads ?, never a quiet 0.
   const old = await openPage("sentinel", { sentinel: runnerPage("sentinel", { extras: { kind: "sentinel-watches", watches: [w("a", "TRIP")] } }) });
-  assert.match(old, /<a href="#alerts\/watches">\? tripped<\/a>/);
+  assert.match(old, /<a class="kb-tile" href="#alerts\/watches" data-tone="warn"><span class="tl">Tripped<\/span><span class="tv">\?<\/span><\/a>/);
 });
 
 test("a runner with no runs says no run in 14 days, not an error", async () => {

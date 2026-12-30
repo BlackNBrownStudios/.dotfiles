@@ -7,7 +7,7 @@ use crate::display::Shown;
 use crate::intake_review::{Line, Review};
 use crate::links::{Kind, Link};
 use crate::table::Summary;
-use crate::view::{Cell, Col, Ctl, Head, IntakeVerb, Part, Row, Run, Section, Table, Tone};
+use crate::view::{Cell, Col, Ctl, Head, IntakeVerb, Part, Row, Run, Section, Table, Tile, Tone};
 
 pub const ID: &str = "qi";
 pub const HINT: &str = "search, or project:dotfiles source:red -owner:agent";
@@ -26,40 +26,41 @@ pub fn unkept(l: &Line) -> Option<Shown> {
 /// The panel's lead: runner state, review verbs, which projects' inboxes are off with their
 /// switches (one control for them all), and partial read errors.
 pub fn lead(r: &Review) -> Vec<Part> {
-    let runner = r
-        .runner_on
-        .map_or(crate::reading::NOT_READ, |on| if on { "on" } else { "off" });
-    let mut parts = vec![
-        Part::Line {
-            runs: vec![
-                Run::new("runner", Tone::Dim),
-                Run::link(
-                    "inbox-triage",
-                    Link::to(Kind::Runner, "inbox-triage").href(),
-                ),
-                Run::new(&format!(": {runner}"), Tone::Dim),
-            ],
-        },
-        Part::Ctl(Ctl::new("inbox-review", "")),
-    ];
+    let (runner, runner_tone) = match r.runner_on {
+        Some(true) => ("on", Tone::Ok),
+        Some(false) => ("off", Tone::Warn),
+        None => (crate::reading::NOT_READ, Tone::Warn),
+    };
+    let mut tiles = vec![Tile {
+        label: Shown::name("Triage runner"),
+        value: Shown::name(runner),
+        hue: "c-other",
+        tone: runner_tone,
+        href: Some(Link::to(Kind::Runner, "inbox-triage").href()),
+        ..Tile::default()
+    }];
     if !r.inboxes.is_empty() {
         let off: Vec<&str> = (r.inboxes.iter().filter(|b| b.off))
             .map(|b| b.project.as_str())
             .collect();
-        let (names, tone) = match off.is_empty() {
-            true => ("none".into(), Tone::Dim),
-            false => (off.join(", "), Tone::Warn),
-        };
-        parts.push(Part::Line {
-            runs: vec![
-                Run::new("#inbox/off:", Tone::Dim),
-                Run::new(&names, tone),
-                Run::link(
-                    "every project in Flow, intake",
-                    Link::to(Kind::Section, "flow/gates").href(),
-                ),
-            ],
+        tiles.push(Tile {
+            label: Shown::name("Inboxes off"),
+            value: Shown::name(&off.len().to_string()),
+            hue: "c-other",
+            tone: Tone::warn_if(!off.is_empty(), Tone::Plain),
+            sub: (!off.is_empty())
+                .then(|| Run::new(&off.join(", "), Tone::Dim))
+                .into_iter()
+                .collect(),
+            href: Some(Link::to(Kind::Section, "flow/gates").href()),
+            ..Tile::default()
         });
+    }
+    let mut parts = vec![
+        Part::Tiles { tiles },
+        Part::Ctl(Ctl::new("inbox-review", "")),
+    ];
+    if !r.inboxes.is_empty() {
         parts.push(Part::Ctl(Ctl::new("inbox-switches", "")));
     }
     parts.extend(r.errors.iter().map(|e| {
