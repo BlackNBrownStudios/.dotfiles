@@ -145,6 +145,7 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
         (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),
         (Some(Tab::Schedules), _) => once_schedules(a, w, out),
+        (Some(Tab::Scorecard), _) => once_scorecard(a, w, out),
         _ => return None,
     };
     Some(code)
@@ -189,6 +190,20 @@ fn once_costs(a: &mut App, section: Option<String>) {
     ));
     a.tab = Tab::Costs;
     a.open_query(section);
+}
+
+/// Prints the scorecard page as the tab draws it; 1 when a source could not be read.
+fn once_scorecard(a: &App, w: usize, out: &mut impl Write) -> i32 {
+    let c = hub_core::scorecard::read();
+    let draw = crate::pagedraw::Draw::plain(a.p, w);
+    let mut lines = vec![];
+    for sec in hub_core::scorecard::page(&c) {
+        draw.section(&sec, &mut lines);
+    }
+    for l in &lines {
+        let _ = writeln!(out, "{}", plain(l));
+    }
+    i32::from(!c.errors().is_empty())
 }
 
 /// Prints the CI runs status and table; 1 when a source could not be read.

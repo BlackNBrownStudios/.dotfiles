@@ -57,6 +57,7 @@ mod reports;
 mod reqlog;
 mod restarts;
 mod schedules;
+mod scorecard;
 mod sessions;
 mod settings;
 mod setup;
@@ -427,6 +428,7 @@ fn router(state: Shared) -> Router {
         .merge(alerts::routes().merge(tab_hits::routes()))
         .route("/api/shepherd", get(shepherd::get))
         .route("/api/costs", get(costs::get))
+        .route("/api/scorecard", get(scorecard::get))
         .route("/api/actions", get(feed::get))
         .merge(log_routes())
         .route("/api/events", get(events_stream))

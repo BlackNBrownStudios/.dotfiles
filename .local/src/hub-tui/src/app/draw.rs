@@ -344,6 +344,9 @@ impl App {
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
+            Tab::Scorecard => format!(
+                "n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  {tabs} tabs  q quit"
+            ),
             Tab::Reports => format!("<-/-> Today/Archive/Rundowns  j/k scroll  r refresh  {tabs} tabs  q quit"),
             Tab::Daily if self.daily_outbox => {
                 "Enter edit in $EDITOR  o/Esc the note  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  q quit".into()
@@ -702,6 +705,19 @@ impl App {
                 ),
                 vec![],
             ),
+            // The scorecard, hub_core::scorecard's page as both hubs and the briefing draw it.
+            (Tab::Scorecard, ..) => match &self.polls.scorecard.data {
+                None => self.reading("the scorecard"),
+                Some(c) => {
+                    let draw = crate::pagedraw::Draw::plain(self.p, w);
+                    let (mut out, mut at) = (vec![], vec![]);
+                    for sec in hub_core::scorecard::page(c) {
+                        at.push((sec.id, out.len()));
+                        draw.section(&sec, &mut out);
+                    }
+                    (out, at)
+                }
+            },
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
