@@ -1,13 +1,16 @@
 //! `settings promote KEY [--dry-run]`: a PR in each repo that holds KEY's default, making its standing
 //! override the default; `settings end KEY` runs once the last merges (its After deploy line). The
-//! file edits are agent-core's ([`agent_core::settings::promote`]); this plans them, checks each on a
-//! scratch copy, and cuts, pushes and opens each repo's branch.
+//! file edits are agent-core's ([`agent_core::settings::promote`]); this plans them, checks each in
+//! memory, and cuts, pushes and opens each repo's branch.
 
 use super::{die, Cx, Done, Stop};
 use crate::checkout_work::git;
 use crate::json::{self, Value};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
-use agent_core::settings::{promote::edit, Settings};
+use agent_core::settings::{
+    promote::{edit, edited},
+    Settings,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -165,8 +168,8 @@ impl<'a> Promote<'a> {
         }
     }
 
-    /// Each planned edit made on a scratch copy first, so a file promote cannot change fails before
-    /// anything is cut.
+    /// Each planned edit made in memory first, so a file promote cannot change fails before anything
+    /// is cut.
     fn check(&self, plan: &[(String, String, String)]) -> Result<Vec<Edit>, Stop> {
         let key = self.key;
         let mut out = Vec::new();
@@ -184,20 +187,7 @@ impl<'a> Promote<'a> {
             let rel = f
                 .strip_prefix(&top)
                 .map_or_else(|_| f.display().to_string(), |r| r.display().to_string());
-            let tmp = std::env::temp_dir().join(format!(
-                "settings-promote.{}.{}",
-                std::process::id(),
-                out.len()
-            ));
-            // create_new is O_EXCL: a name already in the shared temp dir, a planted symlink too, fails here
-            let r = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)
-                .and_then(|mut to| std::io::copy(&mut std::fs::File::open(&f)?, &mut to))
-                .map_err(|e| format!("cannot copy it: {e}"))
-                .and_then(|_| edit(&tmp, op, arg, key, &self.val, &self.ty));
-            let _ = std::fs::remove_file(&tmp);
+            let r = edited(&f, op, arg, key, &self.val, &self.ty);
             if let Err(r) = r {
                 return die(format!("cannot promote {key} in {rel}: {r}"));
             }

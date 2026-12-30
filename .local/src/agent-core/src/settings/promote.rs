@@ -12,7 +12,29 @@
 use serde_json::Value;
 use std::path::Path;
 
-/// Make one promote edit of FILE (`ty` the key's registry `type`). FILE is left as it was on Err.
+/// FILE's text with one promote edit made (`ty` the key's registry `type`). Nothing is written, so a
+/// caller can ask whether the edit can be made before it cuts anything.
+pub fn edited(
+    file: &Path,
+    op: &str,
+    arg: &str,
+    key: &str,
+    val: &str,
+    ty: &str,
+) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}"))?;
+    match op {
+        "line" | "line+" => conf_line_edit(&text, arg, val, op == "line+"),
+        "default" | "conf" => {
+            let doc: Value =
+                serde_json::from_str(&text).map_err(|_| "it is not JSON".to_string())?;
+            json_edit(&text, &doc, op, arg, key, val, ty)
+        }
+        _ => Err(format!("no promote edit '{op}'")),
+    }
+}
+
+/// Make that edit of FILE, which is left as it was on Err.
 pub fn edit(
     file: &Path,
     op: &str,
@@ -21,23 +43,8 @@ pub fn edit(
     val: &str,
     ty: &str,
 ) -> Result<(), String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}"))?;
-    let out = match op {
-        "line" | "line+" => conf_line_edit(&text, arg, val, op == "line+")?,
-        "default" | "conf" => {
-            let doc: Value =
-                serde_json::from_str(&text).map_err(|_| "it is not JSON".to_string())?;
-            json_edit(&text, &doc, op, arg, key, val, ty)?
-        }
-        _ => return Err(format!("no promote edit '{op}'")),
-    };
-    let new = crate::files::with_suffix(file, ".new");
-    std::fs::write(&new, out)
-        .and_then(|()| std::fs::rename(&new, file))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&new);
-            format!("cannot write it: {e}")
-        })
+    let out = edited(file, op, arg, key, val, ty)?;
+    crate::files::replace(file, out).map_err(|e| format!("cannot write it: {e}"))
 }
 
 /// The `default` and `conf` edits of a JSON file's TEXT (DOC its value).
@@ -231,6 +238,26 @@ pub fn conf_line_edit(text: &str, name: &str, val: &str, add: bool) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `edited` writes nothing, and `edit`'s temp follows no link planted beside the file.
+    #[test]
+    fn an_edit_never_writes_through_a_link_beside_the_file() {
+        let d = std::env::temp_dir().join(format!("promote-link.{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (f, victim) = (d.join("c.conf"), d.join("victim"));
+        std::fs::write(&f, "PACE=3\n").unwrap();
+        std::fs::write(&victim, "mine\n").unwrap();
+        std::os::unix::fs::symlink(&victim, d.join("c.conf.new")).unwrap();
+        assert_eq!(
+            edited(&f, "line", "PACE", "pace", "5", "int").unwrap(),
+            "PACE=5\n"
+        );
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "PACE=3\n");
+        edit(&f, "line", "PACE", "pace", "5", "int").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "PACE=5\n");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine\n");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn a_conf_line_keeps_its_quotes_and_comment() {
