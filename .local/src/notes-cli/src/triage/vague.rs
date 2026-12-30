@@ -10,7 +10,7 @@
 //! and an outbox edit write the first themselves, an inbox edit has vague_edit write it, and
 //! vague_answer leaves the line with the second.
 
-use super::line::is_session;
+use super::line::{is_session, post_ask};
 use super::model::clean;
 use super::{now, run_cmd, Pass};
 use std::collections::{BTreeMap, HashSet};
@@ -18,7 +18,7 @@ use std::process::Command;
 
 /// The project of a vague ask whose lines are all the outbox's: this runner's own.
 const ASK_PROJECT: &str = "agent-runtime";
-const DAY_S: i64 = 86_400;
+const DAY_S: i64 = 86_400; // mechanism: seconds in a day
 
 /// One line put to the human: its ask, entry number, source, words, whether the ask is still its
 /// own, and when it was asked (epoch).
@@ -84,6 +84,23 @@ pub(super) fn replies(ans: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// The vague lines as numbered entries, `n. [from] text (why)`, each text cut to 100 characters.
+fn vague_entries(vague: &[(String, String, String)]) -> String {
+    let mut entries = Vec::new();
+    for (i, (from, text, why)) in vague.iter().enumerate() {
+        let mut t = clean(text, 100);
+        if text.chars().count() > 100 {
+            t = format!("{}...", t.chars().take(97).collect::<String>());
+        }
+        let mut e = format!("{}. [{from}] {t}", i + 1);
+        if !why.is_empty() {
+            e += &format!(" ({})", clean(why, 60));
+        }
+        entries.push(e);
+    }
+    entries.join("; ")
+}
+
 impl Pass {
     /// Route's skip verdict: a session's follow-up that asks for no work leaves; a vague line of
     /// the human's own waits for the sweep's one ask; any other stays (`leave`). False when a
@@ -118,19 +135,7 @@ impl Pass {
         if self.vague.is_empty() {
             return true;
         }
-        let mut entries = Vec::new();
-        for (i, (from, text, why)) in self.vague.iter().enumerate() {
-            let mut t = clean(text, 100);
-            if text.chars().count() > 100 {
-                t = format!("{}...", t.chars().take(97).collect::<String>());
-            }
-            let mut e = format!("{}. [{from}] {t}", i + 1);
-            if !why.is_empty() {
-                e += &format!(" ({})", clean(why, 60));
-            }
-            entries.push(e);
-        }
-        let ctx = entries.join("; ");
+        let ctx = vague_entries(&self.vague);
         let proj = self
             .vague
             .iter()
@@ -151,30 +156,10 @@ impl Pass {
             "inbox-triage could not tell what these lines ask. Lines: {ctx}. Answer drop to drop all of them, or one entry per line, like '1: what I meant; 2: drop'. An unanswered ask drops them after {} days.",
             self.vague_days
         );
-        let mut c = Command::new("agent-ask");
-        c.env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env_remove("AGENTCTL_NAME");
-        c.args(["post", "--kind", "approval", "--project", &proj]);
-        c.args([
-            "--options",
-            "drop=drop every line listed|reply=answer one entry per line: its new words, or drop",
-        ]);
-        c.args([
-            "--recommend",
-            "drop",
-            "--why",
-            "a line nobody can read is cheaper dropped than guessed at",
-        ]);
-        c.args([
-            "--context",
-            &ctx,
-            "--resume",
-            "run:notes inbox-triage --answer",
-            "--",
-            &q,
-        ]);
+        let opts =
+            "drop=drop every line listed|reply=answer one entry per line: its new words, or drop";
+        let why = "a line nobody can read is cheaper dropped than guessed at";
+        let o = post_ask(&proj, opts, "drop", why, &ctx, &q);
         let o = run_cmd(&mut c, None);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if !o.ok() || id.is_empty() {

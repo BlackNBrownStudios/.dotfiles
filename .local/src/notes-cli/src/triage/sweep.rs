@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::process::{Command, Stdio};
 
 /// The most passes one sweep makes while saves keep coming or lines are over the batch.
-const PASSES: u32 = 3;
+const PASSES: u32 = 3; // mechanism: a pass re-reads only what its own writes moved; a fourth finds nothing new
 
 /// A line's words as a board key: its leading `#tags` aside.
 fn keyed(text: &str) -> bool {
@@ -48,6 +48,18 @@ fn line_of(from: &str, v: &Value) -> Line {
 /// An outbox line with no `#p:` tag, or one whose tag named no project.
 fn untagged_or_missed(o: &Value, missed: &[String]) -> bool {
     o["project"].is_null() || missed.iter().any(|m| m == field(o, "raw"))
+}
+
+/// Marks each line a session's or a `#plan` line. A key fleet-bench files a red row by is filed
+/// as written, never retitled by the model, so triage_retire closes the row by that title once its
+/// red clears (ar-8344).
+fn mark_lines(all: &mut [Line]) {
+    let session = Ere::new(SESSION_RE);
+    let plan = Ere::icase("(^|[[:space:]])#plan([[:space:]]|$)");
+    for l in all {
+        l.session = session.is_match(&l.text) && !keyed(&l.text);
+        l.plan = plan.is_match(&l.text);
+    }
 }
 
 impl Pass {
@@ -140,39 +152,48 @@ impl Pass {
         seen: &Seen,
         missed: &mut Vec<String>,
     ) -> bool {
-        let mut ok = true;
-        let fresh = |o: &Value| !seen.has("outbox", field(o, "text"));
         // A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox.
-        if self.only.is_empty() {
-            for o in ob
+        let ok = !self.only.is_empty() || self.answer_looks(ob, seen);
+        ob.retain(|o| jstr(o.get("look")).is_empty());
+        self.drop_validated(ob, seen);
+        self.move_tagged(ob, seen, missed) && ok
+    }
+
+    /// Answers each fresh look line; false when one failed for another reason than a tempfail.
+    fn answer_looks(&mut self, ob: &[Value], seen: &Seen) -> bool {
+        let mut ok = true;
+        let looks = ob
+            .iter()
+            .filter(|o| !jstr(o.get("look")).is_empty() && !seen.has("outbox", field(o, "text")));
+        for o in looks {
+            let details: Vec<String> = line_of("outbox", o)
+                .details
                 .iter()
-                .filter(|o| !jstr(o.get("look")).is_empty() && fresh(o))
-            {
-                let details: Vec<String> = line_of("outbox", o)
-                    .details
-                    .iter()
-                    .map(|d| format!("  {d}"))
-                    .collect();
-                let rc = self.ask_line(
-                    field(o, "look"),
-                    field(o, "raw"),
-                    &jstr(o.get("question")),
-                    field(o, "text"),
-                    &details.join("\n"),
-                );
-                ok &= rc == 0 || rc == fleet::EX_TEMPFAIL;
-                if self.budget_stop {
-                    break;
-                }
+                .map(|d| format!("  {d}"))
+                .collect();
+            let rc = self.ask_line(
+                field(o, "look"),
+                field(o, "raw"),
+                &jstr(o.get("question")),
+                field(o, "text"),
+                &details.join("\n"),
+            );
+            ok &= rc == 0 || rc == fleet::EX_TEMPFAIL;
+            if self.budget_stop {
+                break;
             }
         }
-        ob.retain(|o| jstr(o.get("look")).is_empty());
-        // A `check(validate): ...` line whose validate item is already live or done is dropped
-        // before a `#p:` tag moves it onto a sheet.
+        ok
+    }
+
+    /// A `check(validate): ...` line whose validate item is already live or done is dropped
+    /// before a `#p:` tag moves it onto a sheet.
+    fn drop_validated(&mut self, ob: &mut Vec<Value>, seen: &Seen) {
         let only = self.only.clone();
         let cands: Vec<Line> = ob
             .iter()
-            .filter(|o| (only.is_empty() || field(o, "project") == only) && fresh(o))
+            .filter(|o| (only.is_empty() || field(o, "project") == only))
+            .filter(|o| !seen.has("outbox", field(o, "text")))
             .map(|o| line_of("outbox", o))
             .collect();
         let kept: HashSet<String> = self
@@ -186,23 +207,25 @@ impl Pass {
             .filter(|r| !kept.contains(r))
             .collect();
         ob.retain(|o| !gone.contains(field(o, "raw")));
-        // A `#p:` line that names a project exactly moves with no model and is triaged from that
-        // inbox. One that names none goes to the model with the word as a hint.
+    }
+
+    /// A `#p:` line that names a project exactly moves with no model and is triaged from that
+    /// inbox. One that names none goes to the model with the word as a hint (`missed`).
+    fn move_tagged(&mut self, ob: &[Value], seen: &Seen, missed: &mut Vec<String>) -> bool {
+        let only = self.only.clone();
         let tagged: Vec<(String, String, String)> = ob
             .iter()
             .filter(|o| {
                 !field(o, "project").is_empty()
                     && (only.is_empty() || field(o, "project") == only)
-                    && fresh(o)
+                    && !seen.has("outbox", field(o, "text"))
             })
             .map(|o| {
-                (
-                    field(o, "project").to_string(),
-                    field(o, "raw").to_string(),
-                    field(o, "text").to_string(),
-                )
+                let f = |k| field(o, k).to_string();
+                (f("project"), f("raw"), f("text"))
             })
             .collect();
+        let mut ok = true;
         for (p, raw, text) in tagged {
             match self.move_out(&p, &raw, &text, "#p: tag", true) {
                 Ok(()) => {}
@@ -307,36 +330,68 @@ impl Pass {
             return false;
         };
         self.board_v = b;
-        let id_line = Ere::new(ID_LINE_RE);
-        let ours = |o: &&Value| untagged_or_missed(o, &missed);
         let mut all = Vec::new();
         if self.only.is_empty() {
-            // A `<id>: <words>` line answers its open row, with no model.
-            let answers: Vec<Value> = ob
-                .iter()
-                .filter(ours)
-                .filter(|o| {
-                    id_line.is_match(field(o, "text")) && !seen.has("outbox", field(o, "text"))
-                })
-                .cloned()
-                .collect();
-            let board = self.board_v.clone();
-            for o in answers {
-                let id = id_line.group(field(&o, "text"), 1);
-                ok &= self.answer(&id, field(&o, "raw"), field(&o, "text"), &board);
-            }
-            for o in ob.iter().filter(ours).filter(|o| {
-                !id_line.is_match(field(o, "text")) && !asked.contains(field(o, "text"))
-            }) {
-                let mut l = line_of("outbox", o);
-                l.typed = false;
-                l.hint = field(o, "project").to_string();
-                l.near = seen.near.get(&l.text).cloned().unwrap_or_default();
-                l.near.sort();
-                l.near.dedup();
-                all.push(l);
-            }
+            ok &= self.outbox_lines(&ob, &seen, &missed, &asked, &mut all);
         }
+        ok &= self.inbox_lines(&mut all);
+        all.retain(|l| !seen.has(&l.from, &l.text));
+        mark_lines(&mut all);
+        // A line naming a row on a board or a validate item, then the lines a dry run kept an answer for.
+        let all = self.leave_row_refs(all);
+        let all = self.drop_validate_lines(all);
+        let (k, all) = self.intake_replayed(all);
+        ok &= k;
+        // Typed already: filed as written. A session's follow-up and a `#plan` line go to the model.
+        let (typed, ask): (Vec<Line>, Vec<Line>) = all
+            .into_iter()
+            .partition(|l| l.typed && !l.session && !l.plan);
+        typed.iter().for_each(|l| self.file_typed(l));
+        self.route_some(&ask) && ok
+    }
+
+    /// The outbox lines for the model, pushed on `all`, after a `<id>: <words>` line answers its
+    /// open row with no model; false when an answer failed.
+    fn outbox_lines(
+        &mut self,
+        ob: &[Value],
+        seen: &Seen,
+        missed: &[String],
+        asked: &HashSet<String>,
+        all: &mut Vec<Line>,
+    ) -> bool {
+        let id_line = Ere::new(ID_LINE_RE);
+        let ours = |o: &&Value| untagged_or_missed(o, missed);
+        let answers: Vec<Value> = ob
+            .iter()
+            .filter(ours)
+            .filter(|o| id_line.is_match(field(o, "text")) && !seen.has("outbox", field(o, "text")))
+            .cloned()
+            .collect();
+        let board = self.board_v.clone();
+        let mut ok = true;
+        for o in answers {
+            let id = id_line.group(field(&o, "text"), 1);
+            ok &= self.answer(&id, field(&o, "raw"), field(&o, "text"), &board);
+        }
+        let rest = ob
+            .iter()
+            .filter(ours)
+            .filter(|o| !id_line.is_match(field(o, "text")) && !asked.contains(field(o, "text")));
+        for o in rest {
+            let mut l = line_of("outbox", o);
+            l.typed = false;
+            l.hint = field(o, "project").to_string();
+            l.near = seen.near.get(&l.text).cloned().unwrap_or_default();
+            l.near.sort();
+            l.near.dedup();
+            all.push(l);
+        }
+        ok
+    }
+
+    /// Each project inbox's lines with a switch on, pushed on `all`; false when one could not be read.
+    fn inbox_lines(&mut self, all: &mut Vec<Line>) -> bool {
         let mut inboxes: Vec<String> = self.board_v["projects"]
             .as_array()
             .into_iter()
@@ -349,6 +404,7 @@ impl Pass {
             .collect();
         inboxes.sort();
         inboxes.dedup();
+        let mut ok = true;
         for p in inboxes {
             self.report_item(&p);
             match self.project_inbox(&p) {
@@ -356,27 +412,11 @@ impl Pass {
                 None => ok = false,
             }
         }
-        let (session, plan) = (
-            Ere::new(SESSION_RE),
-            Ere::icase("(^|[[:space:]])#plan([[:space:]]|$)"),
-        );
-        all.retain(|l| !seen.has(&l.from, &l.text));
-        for l in &mut all {
-            // A key fleet-bench files a red row by is filed as written, never retitled by the
-            // model, so triage_retire closes the row by that title once its red clears (ar-8344).
-            l.session = session.is_match(&l.text) && !keyed(&l.text);
-            l.plan = plan.is_match(&l.text);
-        }
-        // A line naming a row on a board or a validate item, then the lines a dry run kept an answer for.
-        let all = self.leave_row_refs(all);
-        let all = self.drop_validate_lines(all);
-        let (k, all) = self.intake_replayed(all);
-        ok &= k;
-        // Typed already: filed as written. A session's follow-up and a `#plan` line go to the model.
-        let (typed, ask): (Vec<Line>, Vec<Line>) = all
-            .into_iter()
-            .partition(|l| l.typed && !l.session && !l.plan);
-        typed.iter().for_each(|l| self.file_typed(l));
+        ok
+    }
+
+    /// Routes the first batch of `ask` at the budget's size; the rest wait for the next pass.
+    fn route_some(&mut self, ask: &[Line]) -> bool {
         let size = fleet::budget::batch(&self.env, NAME, self.max).max(1) as usize;
         let take = &ask[..size.min(ask.len())];
         if ask.len() > take.len() {
@@ -384,7 +424,7 @@ impl Pass {
             self.over = true;
         }
         if take.is_empty() {
-            return ok;
+            return true;
         }
         let r = self.route(take, None);
         // Capped: the next pass asks the same lines at the halved size. One line that caps alone
@@ -397,19 +437,14 @@ impl Pass {
             self.over = true;
         } else if r == CALLS_RC_CAPPED {
             self.failed += 1;
-            self.note(
-                "refused",
-                &take[0].from,
-                "too big for one call at the per-call cap",
-                &take[0].text,
-                "",
-            );
+            let why = "too big for one call at the per-call cap";
+            self.note("refused", &take[0].from, why, &take[0].text, "");
         } else if r == fleet::EX_TEMPFAIL {
             self.kept += take.len() as u32;
         } else if r != 0 {
-            ok = false;
+            return false;
         }
-        ok
+        true
     }
 
     /// The runners hold that stops this sweep, if one is set: `runners` or `runners.<host>`, by
@@ -445,77 +480,13 @@ impl Pass {
 
     /// One sweep; its exit is 0, 1 (a step failed) or 75 (stopped at its budget).
     pub(super) fn sweep(&mut self, watch: bool) -> i32 {
-        let (env, cmd, exe, max, prompts) = (
-            self.env.clone(),
-            self.cmd.clone(),
-            self.exe.clone(),
-            self.max,
-            self.prompts.clone(),
-        );
-        let (flag, board_flag, record, outbox, vague_days, reason_list) = (
-            self.flag.clone(),
-            self.board_flag.clone(),
-            self.record.clone(),
-            self.outbox.clone(),
-            self.vague_days,
-            self.reason_list.take(),
-        );
-        let (dry, only, apply, only_hashes) = (
-            self.dry,
-            self.only.clone(),
-            self.apply,
-            self.only_hashes.clone(),
-        );
-        *self = Pass {
-            env,
-            cmd,
-            exe,
-            max,
-            prompts,
-            flag,
-            board_flag,
-            record,
-            outbox,
-            vague_days,
-            reason_list,
-            dry,
-            only,
-            apply,
-            only_hashes,
-            ..Default::default()
-        };
-        if watch {
-            if let Some(res) = self.runners_held() {
-                self.hold_wake = self.hold_until(&res);
-                let or_until = if self.hold_wake.is_some() {
-                    " or its until"
-                } else {
-                    ""
-                };
-                self.say(&format!(
-                    "the {res} hold is set; the sweep waits for its release{or_until}"
-                ));
-                return 0;
-            }
+        self.reset();
+        if watch && self.held() {
+            return 0;
         }
         // An ask nobody answered in time drops its lines before this sweep reads them again.
         let mut ok = self.apply || self.vague_expire();
-        for _ in 0..PASSES {
-            let before = self.flag_state();
-            self.over = false;
-            ok &= if self.apply {
-                self.intake_apply_pass()
-            } else {
-                self.pass()
-            };
-            if self.dry
-                || self.apply
-                || self.budget_stop
-                || (!self.over && self.flag_state() == before)
-            {
-                break;
-            }
-        }
+        ok &= self.passes();
         ok &= self.vague_post();
         self.ask_wake = self.vague_wake();
         ok &= !self.capped;
@@ -529,9 +500,74 @@ impl Pass {
             self.routed, self.filed, self.kept, self.failed, self.answered, self.asked, self.dropped, self.improved
         );
         self.say(&self.summary);
-        if self.dry {
-            return rc;
+        if !self.dry {
+            self.record_sweep(rc);
         }
+        rc
+    }
+
+    /// A new sweep's state: the run's settings kept, every count and the last sweep's state cleared.
+    fn reset(&mut self) {
+        let old = std::mem::take(self);
+        *self = Pass {
+            env: old.env,
+            cmd: old.cmd,
+            exe: old.exe,
+            max: old.max,
+            prompts: old.prompts,
+            flag: old.flag,
+            board_flag: old.board_flag,
+            record: old.record,
+            outbox: old.outbox,
+            vague_days: old.vague_days,
+            reason_list: old.reason_list,
+            dry: old.dry,
+            only: old.only,
+            apply: old.apply,
+            only_hashes: old.only_hashes,
+            ..Default::default()
+        };
+    }
+
+    /// A watch's sweep waits while a runners hold is set, waking at its until when it has one.
+    fn held(&mut self) -> bool {
+        let Some(res) = self.runners_held() else {
+            return false;
+        };
+        self.hold_wake = self.hold_until(&res);
+        let or_until = if self.hold_wake.is_some() {
+            " or its until"
+        } else {
+            ""
+        };
+        self.say(&format!(
+            "the {res} hold is set; the sweep waits for its release{or_until}"
+        ));
+        true
+    }
+
+    /// Up to PASSES passes, until one changes no switch and leaves nothing over its batch.
+    fn passes(&mut self) -> bool {
+        let mut ok = true;
+        for _ in 0..PASSES {
+            let before = self.flag_state();
+            self.over = false;
+            ok &= if self.apply {
+                self.intake_apply_pass()
+            } else {
+                self.pass()
+            };
+            let settled = !self.over && self.flag_state() == before;
+            if self.dry || self.apply || self.budget_stop || settled {
+                break;
+            }
+        }
+        ok
+    }
+
+    /// A real sweep's record: the ingest page, the planner kicked, its chain events, and (unless
+    /// an apply) the runner's proof and report.
+    fn record_sweep(&mut self, rc: i32) {
         if !self.notes(&["ingest", "page"]).ok() {
             self.say("notes ingest page failed");
         }
@@ -550,35 +586,31 @@ impl Pass {
         if rc == 1 {
             verdict = "FAILED";
         }
-        // A sweep that handled a line says so in the record, so its moves and filings read as one run.
-        if handled + self.kept + self.failed > 0 {
+        let chain = |what: &str, why: &str| {
             fleet::queue::itemevent::chain_event(
                 "intake",
-                "sweep",
+                what,
                 "outbox",
                 "inbox sweep",
-                &[("--why", &self.summary)],
+                &[("--why", why)],
             );
+        };
+        // A sweep that handled a line says so in the record, so its moves and filings read as one run.
+        if handled + self.kept + self.failed > 0 {
+            chain("sweep", &self.summary);
         }
         if rc != 0 {
             // A stopped sweep leaves its lines waiting: the pipeline line's inbox node reads it from the record.
             let why = Some(fleet::proof::reasons(&self.whys))
                 .filter(|w| !w.is_empty())
                 .unwrap_or_else(|| self.summary.clone());
-            fleet::queue::itemevent::chain_event(
-                "intake",
-                "sweep-stopped",
-                "outbox",
-                "inbox sweep",
-                &[("--why", &why)],
-            );
+            chain("sweep-stopped", &why);
         }
         // An apply is the human's, run by hand: the runner's proof stays its own last sweep's.
         if !self.apply {
             fleet::proof::report(&self.env, NAME, verdict, &self.summary, &self.whys);
             self.agentctl_report(&[&format!("detail={}", self.summary), "next="]);
         }
-        rc
     }
 
     /// `agentctl report --name inbox-triage <fields>`, a best effort.
@@ -604,49 +636,14 @@ impl Pass {
             self.say(&format!("ask {id}: no answer yet"));
             return 1;
         }
-        let events = self.events().unwrap_or_default();
-        let text = events
-            .into_iter()
-            .filter(|e| e.action == "asked" && e.why.as_deref() == Some(id))
-            .map(|e| e.text)
-            .last()
-            .unwrap_or_default();
-        if text.is_empty() {
-            self.say(&format!("ask {id}: no outbox line was asked about with it"));
+        let Some((raw, text)) = self.asked_line(id) else {
             return 1;
-        }
-        let ob: Vec<Value> = self
-            .notes_json(&["outbox", "list", "--json"])
-            .unwrap_or_default();
-        let Some(raw) = ob
-            .iter()
-            .find(|o| field(o, "text") == text)
-            .map(|o| field(o, "raw").to_string())
-        else {
-            self.say(&format!(
-                "ask {id}: the line is no longer in the outbox: {text}"
-            ));
-            return 0;
         };
-        if ans == "drop" {
-            if self.dry {
-                println!("would drop [outbox] {raw}");
-                return 0;
-            }
-            let why = format!("not-work, ask {id}");
-            if !self
-                .notes(&["outbox", "drop", "--exact", "--why", &why, "--", &raw])
-                .ok()
-            {
-                self.left(
-                    "outbox",
-                    &text,
-                    "the answer drop could not be applied (notes outbox drop failed)",
-                );
-                return 1;
-            }
-            self.say(&format!("ask {id}: dropped {text}"));
+        if raw.is_empty() {
             return 0;
+        }
+        if ans == "drop" {
+            return self.drop_answered(id, &raw, &text);
         }
         let known = self.board(&[]).is_some_and(|b| {
             b["projects"]
@@ -656,17 +653,58 @@ impl Pass {
                 .any(|p| field(p, "project") == ans)
         });
         if !known {
-            self.left(
-                "outbox",
-                &text,
-                &format!("the answer '{ans}' names no project; tag it #p:<project>"),
-            );
+            let why = format!("the answer '{ans}' names no project; tag it #p:<project>");
+            self.left("outbox", &text, &why);
             return 0;
         }
-        i32::from(
-            self.move_out(&ans, &raw, &text, &format!("ask answer: {id}"), false)
-                .is_err(),
-        )
+        let how = format!("ask answer: {id}");
+        i32::from(self.move_out(&ans, &raw, &text, &how, false).is_err())
+    }
+
+    /// The outbox line ask `id` was put about, `(raw, text)`; raw is empty when the line has left
+    /// the outbox (said), and None (said) when no line was asked about with it.
+    fn asked_line(&mut self, id: &str) -> Option<(String, String)> {
+        let events = self.events().unwrap_or_default();
+        let text = events
+            .into_iter()
+            .filter(|e| e.action == "asked" && e.why.as_deref() == Some(id))
+            .map(|e| e.text)
+            .last()
+            .unwrap_or_default();
+        if text.is_empty() {
+            self.say(&format!("ask {id}: no outbox line was asked about with it"));
+            return None;
+        }
+        let ob: Vec<Value> = self
+            .notes_json(&["outbox", "list", "--json"])
+            .unwrap_or_default();
+        let raw = ob.iter().find(|o| field(o, "text") == text);
+        let raw = raw.map(|o| field(o, "raw").to_string()).unwrap_or_default();
+        if raw.is_empty() {
+            self.say(&format!(
+                "ask {id}: the line is no longer in the outbox: {text}"
+            ));
+        }
+        Some((raw, text))
+    }
+
+    /// The `drop` answer takes the line out of the outbox.
+    fn drop_answered(&mut self, id: &str, raw: &str, text: &str) -> i32 {
+        if self.dry {
+            println!("would drop [outbox] {raw}");
+            return 0;
+        }
+        let why = format!("not-work, ask {id}");
+        if !self
+            .notes(&["outbox", "drop", "--exact", "--why", &why, "--", raw])
+            .ok()
+        {
+            let why = "the answer drop could not be applied (notes outbox drop failed)";
+            self.left("outbox", text, why);
+            return 1;
+        }
+        self.say(&format!("ask {id}: dropped {text}"));
+        0
     }
 }
 

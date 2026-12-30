@@ -4,7 +4,7 @@
 //! board live here: a dup the line's own words link to, a sibling of its item, a blocker of a
 //! returned row, board work called an improvement, an epic a session proposes.
 
-use super::line::{is_proposal, is_session, DOOR_RC, GATE_RC};
+use super::line::{is_proposal, is_session, or, DOOR_RC, GATE_RC};
 use super::link::{epics_open, systems_line, under_epic, untagged, Epic};
 use super::model::{answer_lines, answer_object, clean, jstr};
 use super::rows::{parent_word, row_checked, unparented};
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::process::Command;
 
 /// The longest row text route files, in characters.
-const ROW_CHARS: usize = 150;
+const ROW_CHARS: usize = 150; // mechanism: the row title length notes doctor holds rows to
 
 /// One model answer, its fields as the route prompt names them; control characters read as spaces.
 #[derive(Default)]
@@ -102,14 +102,6 @@ struct Route<'a> {
 impl Route<'_> {
     fn line(&self) -> &Line {
         &self.lines[self.n - 1]
-    }
-}
-
-fn or<'a>(s: &'a str, dflt: &'a str) -> &'a str {
-    if s.is_empty() {
-        dflt
-    } else {
-        s
     }
 }
 
@@ -240,6 +232,14 @@ fn blocker_row(r: &str, text: &str, board: &Value, list: Option<&[Reason]>) -> S
     format!("{} {pri} #why/blocks-work", out.join(" "))
 }
 
+/// Field `k` of open row `id` on the board, None when it has no such row or the field is empty.
+fn row_field(b: &Value, id: &str, k: &str) -> Option<String> {
+    let rows = b["rows"].as_array().into_iter().flatten();
+    let row = rows.into_iter().find(|x| field(x, "id") == id);
+    row.map(|x| field(x, k).to_string())
+        .filter(|v| !v.is_empty())
+}
+
 /// The lane and the model's brief (goal and check) as detail lines, which the agent board's door asks for.
 fn routed_args(lane: &str, goal: &str, check: &str) -> Vec<String> {
     let mut a = Vec::new();
@@ -344,22 +344,7 @@ impl Pass {
         let line = r.line().clone();
         let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
         let why = clean(&a.why, 100);
-        let mut how = format!("{}: {}", a.by, or(&why, "no why"));
-        let mut dest = clean(&a.dest, 60);
-        let own = clean(&a.own, 60);
-        if from == "outbox"
-            && a.action == "file"
-            && !own.is_empty()
-            && own != dest
-            && self.on_board(&own)
-        {
-            self.say(&format!(
-                "outbox: line {n}'s own words point to {own}, its neighbours to {}: filed on {own}",
-                or(&dest, "none")
-            ));
-            dest = own.clone();
-            how = format!("own words: {own}; model: {}", or(&why, "no why"));
-        }
+        let (mut dest, mut how) = self.verdict_dest(from, n, &a, &why);
         if is_proposal(text) {
             if let Some(d) = self.apply_proposal(r, &a, &dest, &why, &how) {
                 r.line_dest.insert(n, d);
@@ -391,47 +376,65 @@ impl Pass {
                     r.line_dest.insert(n, or(&dest, from).into());
                 }
             }
-            "ask" => {
-                if from != "outbox" || is_session(text) {
-                    self.left(from, text, or(&why, "skipped"));
-                    return;
-                }
-                // Only projects on the board, at most three, in the model's order.
-                let mut cv: Vec<String> = Vec::new();
-                for p in a
-                    .projects
-                    .iter()
-                    .flat_map(|p| p.split(','))
-                    .map(|p| clean(p, 60))
-                {
-                    if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
-                        cv.push(p);
-                    }
-                }
-                let ctx = clean(&ask_context(r.lines, n, text), 600);
-                self.ask_project(text, &why, &ctx, &cv);
-            }
-            "skip" => {
-                let lw = &mut r.left_why;
-                let mut leave = |p: &mut Pass, w: &str| {
-                    if from == "outbox" {
-                        lw.insert(n, w.into());
-                    } else {
-                        p.left(from, text, w);
-                    }
-                };
-                self.route_skip(
-                    from,
-                    &line.raw,
-                    text,
-                    &how,
-                    &a.class,
-                    or(&why, "skipped"),
-                    &mut leave,
-                );
-            }
+            "ask" => self.ask_verdict(r, &a, &why),
+            "skip" => self.skip_verdict(r, &a, &how, or(&why, "skipped")),
             _ => self.leave(r, or(&why, "skipped")),
         }
+    }
+
+    /// Where a verdict files, and the how it is recorded with: an outbox line's own words win
+    /// over its neighbours' project when they name one on the board.
+    fn verdict_dest(&mut self, from: &str, n: usize, a: &Answer, why: &str) -> (String, String) {
+        let dest = clean(&a.dest, 60);
+        let own = clean(&a.own, 60);
+        let mine = from == "outbox" && a.action == "file" && !own.is_empty() && own != dest;
+        if !mine || !self.on_board(&own) {
+            return (dest, format!("{}: {}", a.by, or(why, "no why")));
+        }
+        self.say(&format!(
+            "outbox: line {n}'s own words point to {own}, its neighbours to {}: filed on {own}",
+            or(&dest, "none")
+        ));
+        let how = format!("own words: {own}; model: {}", or(why, "no why"));
+        (own, how)
+    }
+
+    /// An ask verdict: an outbox line of no session asks the human which project, among at most
+    /// three on the board in the model's order.
+    fn ask_verdict(&mut self, r: &Route, a: &Answer, why: &str) {
+        let (from, text) = (r.line().from.clone(), r.line().text.clone());
+        if from != "outbox" || is_session(&text) {
+            self.left(&from, &text, or(why, "skipped"));
+            return;
+        }
+        let mut cv: Vec<String> = Vec::new();
+        for p in a
+            .projects
+            .iter()
+            .flat_map(|p| p.split(','))
+            .map(|p| clean(p, 60))
+        {
+            if cv.len() < 3 && !p.is_empty() && !cv.contains(&p) && self.on_board(&p) {
+                cv.push(p);
+            }
+        }
+        let ctx = clean(&ask_context(r.lines, r.n, &text), 600);
+        self.ask_project(&text, why, &ctx, &cv);
+    }
+
+    /// A skip verdict: an outbox line's why is held for the line's record, another is left.
+    fn skip_verdict(&mut self, r: &mut Route, a: &Answer, how: &str, why: &str) {
+        let line = r.line().clone();
+        let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
+        let lw = &mut r.left_why;
+        let mut leave = |p: &mut Pass, w: &str| {
+            if from == "outbox" {
+                lw.insert(n, w.into());
+            } else {
+                p.left(from, text, w);
+            }
+        };
+        self.route_skip(from, &line.raw, text, how, &a.class, why, &mut leave);
     }
 
     /// A file or dup verdict: the rows checked and filed (on the line's project, or the outbox
@@ -449,69 +452,91 @@ impl Pass {
         of: Option<usize>,
         how: &str,
     ) {
-        let line = r.line().clone();
-        let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
-        let mut args: Vec<String> = Vec::new();
-        let mut asv: Vec<String> = Vec::new();
-        let row_of = |b: &Value, id: &str, k: &str| {
-            let row = b["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|x| field(x, "id") == id);
-            row.map(|x| field(x, k).to_string())
-                .filter(|v| !v.is_empty())
-        };
-        if let (true, Some(of)) = (action == "dup", of) {
-            // A repeat of a line above joins the row that line filed. Every filing is done by now,
-            // so one board read after them holds the row, its project and lane.
-            let Some(id) = r.line_id.get(&of).filter(|i| !i.is_empty()).cloned() else {
-                let why = r
-                    .line_left
-                    .get(&of)
-                    .cloned()
-                    .unwrap_or_else(|| format!("dup of line {of}, which filed no row"));
-                return self.leave(r, &why);
+        let (args, asv) = if action == "dup" {
+            let Some(args) = self.dup_args(r, of, id, dest) else {
+                return;
             };
-            if self.dry {
-                *dest = r.line_dest.get(&of).cloned().unwrap_or_default();
-                args = vec!["--dup".into(), id];
-            } else {
-                if r.filed_board.is_none() {
-                    r.filed_board = Some(
-                        self.notes_json::<Value>(&["board", "--json"])
-                            .map(managed)
-                            .unwrap_or_else(|_| json!({"rows": []})),
-                    );
-                }
-                let b = r.filed_board.as_ref().expect("read above");
-                *dest = row_of(b, &id, "project").unwrap_or_default();
-                let owner = row_of(b, &id, "owner").unwrap_or_else(|| "human".into());
-                args = vec!["--dup".into(), id, "--owner".into(), owner];
-            }
-        } else if action == "dup" {
+            (args, Vec::new())
+        } else {
+            let Some(got) = self.file_args(r, a, dest, lane, rows, how) else {
+                return;
+            };
+            got
+        };
+        self.land_verdict(r, a, action, dest, args, asv, how);
+    }
+
+    /// A dup verdict's `file_line` args, `dest` set to the open row's project; None when the line
+    /// was left. A repeat of a line above (`of`) joins the row that line filed; every filing is done
+    /// by now, so one board read after them holds the row, its project and lane.
+    fn dup_args(
+        &mut self,
+        r: &mut Route,
+        of: Option<usize>,
+        id: &str,
+        dest: &mut String,
+    ) -> Option<Vec<String>> {
+        let Some(of) = of else {
             let id = clean(id, 40);
             if id.is_empty() {
-                return self.leave(r, "dup of no row");
+                self.leave(r, "dup of no row");
+                return None;
             }
             // A dup's project and lane are the open row's, never the model's word for them.
-            *dest = row_of(&r.board, &id, "project").unwrap_or_default();
-            let owner = row_of(&r.board, &id, "owner").unwrap_or_else(|| "human".into());
-            args = vec!["--dup".into(), id, "--owner".into(), owner];
-        } else {
-            // Work that needs a plan is planned before it reaches a board (QUEUE.md "Board
-            // contract"): the line stays in its project's Inbox for the planner.
-            if a.plan || has_plan_word(text) || has_plan_word(&rows.join(" ")) {
-                if from == "outbox" && dest.is_empty() {
-                    return self.leave(r, "no project");
-                }
-                if self.leave_for_plan(&line, dest, lane, how, false) {
-                    r.line_dest.insert(n, or(dest, from).into());
-                }
-                return;
+            *dest = row_field(&r.board, &id, "project").unwrap_or_default();
+            let owner = row_field(&r.board, &id, "owner").unwrap_or_else(|| "human".into());
+            return Some(vec!["--dup".into(), id, "--owner".into(), owner]);
+        };
+        let Some(id) = r.line_id.get(&of).filter(|i| !i.is_empty()).cloned() else {
+            let why = r
+                .line_left
+                .get(&of)
+                .cloned()
+                .unwrap_or_else(|| format!("dup of line {of}, which filed no row"));
+            self.leave(r, &why);
+            return None;
+        };
+        if self.dry {
+            *dest = r.line_dest.get(&of).cloned().unwrap_or_default();
+            return Some(vec!["--dup".into(), id]);
+        }
+        if r.filed_board.is_none() {
+            let b = self.notes_json::<Value>(&["board", "--json"]).map(managed);
+            r.filed_board = Some(b.unwrap_or_else(|_| json!({"rows": []})));
+        }
+        let b = r.filed_board.as_ref().expect("read above");
+        *dest = row_field(b, &id, "project").unwrap_or_default();
+        let owner = row_field(b, &id, "owner").unwrap_or_else(|| "human".into());
+        Some(vec!["--dup".into(), id, "--owner".into(), owner])
+    }
+
+    /// A file verdict's `file_line` args and its checked rows; None when the line was left, or
+    /// left for a plan: work that needs one is planned before it reaches a board (QUEUE.md "Board
+    /// contract"), so the line stays in its project's Inbox for the planner.
+    fn file_args(
+        &mut self,
+        r: &mut Route,
+        a: &Answer,
+        dest: &str,
+        lane: &str,
+        rows: &[String],
+        how: &str,
+    ) -> Option<(Vec<String>, Vec<String>)> {
+        let line = r.line().clone();
+        let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
+        if a.plan || has_plan_word(text) || has_plan_word(&rows.join(" ")) {
+            if from == "outbox" && dest.is_empty() {
+                self.leave(r, "no project");
+            } else if self.leave_for_plan(&line, dest, lane, how, false) {
+                r.line_dest.insert(n, or(dest, from).into());
             }
-            let p = or(dest, from).to_string();
-            for row in rows {
+            return None;
+        }
+        let p = or(dest, from).to_string();
+        let reasons = self.reason_list.as_deref();
+        let asv: Vec<String> = rows
+            .iter()
+            .map(|row| {
                 let c = row_checked(
                     &clean(row, ROW_CHARS),
                     &p,
@@ -519,22 +544,39 @@ impl Pass {
                     text,
                     &r.board,
                     rows.len(),
-                    self.reason_list.as_deref(),
+                    reasons,
                 );
-                let c = blocker_row(&c, text, &r.board, self.reason_list.as_deref());
-                if !c.is_empty() {
-                    asv.push(c);
-                }
-            }
-            if asv.is_empty() {
-                return self.leave(r, "no row");
-            }
-            args = routed_args(lane, &a.goal, &a.check);
-            // A routed line is a want, which the writer stamps; a session's follow-up is no one's.
-            if !is_session(text) {
-                args.extend(["--want".into(), want_channel(from).into()]);
-            }
+                blocker_row(&c, text, &r.board, reasons)
+            })
+            .filter(|c| !c.is_empty())
+            .collect();
+        if asv.is_empty() {
+            self.leave(r, "no row");
+            return None;
         }
+        let mut args = routed_args(lane, &a.goal, &a.check);
+        // A routed line is a want, which the writer stamps; a session's follow-up is no one's.
+        if !is_session(text) {
+            args.extend(["--want".into(), want_channel(from).into()]);
+        }
+        Some((args, asv))
+    }
+
+    /// Files a file or dup verdict's line by its args (an outbox line moved to `dest` first) and
+    /// records the row it wrote and the project it went to.
+    #[allow(clippy::too_many_arguments)]
+    fn land_verdict(
+        &mut self,
+        r: &mut Route,
+        a: &Answer,
+        action: &str,
+        dest: &str,
+        mut args: Vec<String>,
+        asv: Vec<String>,
+        how: &str,
+    ) {
+        let line = r.line().clone();
+        let (from, text, n) = (line.from.as_str(), line.text.as_str(), r.n);
         let (mut src, mut raw) = (from.to_string(), line.raw.clone());
         if from == "outbox" {
             if dest.is_empty() {
@@ -543,19 +585,18 @@ impl Pass {
             if self.move_out(dest, &raw, text, how, false).is_err() {
                 return;
             }
-            (raw, src) = (self.moved_raw.clone(), dest.clone());
+            (raw, src) = (self.moved_raw.clone(), dest.to_string());
         } else if !dest.is_empty() && dest != from {
-            args.extend(["--project".into(), dest.clone()]);
+            args.extend(["--project".into(), dest.to_string()]);
         }
         let epic = if action == "file" {
-            a.epic.clone()
+            a.epic.as_str()
         } else {
-            asv.clear();
-            String::new()
+            ""
         };
         args.extend(["--why".into(), how.into()]);
         let p = or(dest, from).to_string();
-        match self.file_routed(&src, &raw, text, &p, &epic, asv, args) {
+        match self.file_routed(&src, &raw, text, &p, epic, asv, args) {
             0 => {}
             2 => {
                 r.line_dest.insert(n, p);
@@ -600,71 +641,80 @@ impl Pass {
         mut args: Vec<String>,
     ) -> i32 {
         self.left_why.clear();
-        let (mut eid, mut made) = (String::new(), String::new());
-        // Only when a row would go under it (a split's rows all carry their own parent).
-        if !epic.is_empty() && unparented(&rows) {
-            match self.epic_add(p, &clean(epic, 150)) {
-                Ok(Some((id, twin))) => {
-                    (eid, made) = (id.clone(), if twin { String::new() } else { id })
-                }
-                Ok(None) => {}
-                Err(w) => self.say(&format!(
-                    "{p}: epic not filed ({w}); its rows go under their standing epics"
-                )),
-            }
-        }
+        let (eid, made) = self.routed_epic(p, epic, &rows);
         for r in rows {
-            args.extend([
-                "--as".into(),
-                if eid.is_empty() {
-                    r
-                } else {
-                    under_epic(&r, &eid)
-                },
-            ]);
+            let r = if eid.is_empty() {
+                r
+            } else {
+                under_epic(&r, &eid)
+            };
+            args.extend(["--as".into(), r]);
         }
         let rc = self.file_line(src, raw, text, &args);
         if rc != GATE_RC && rc != DOOR_RC {
             return i32::from(rc != 0);
         }
         if !made.is_empty() {
-            let who = if self.door_why.is_empty() {
-                "the board's intake"
-            } else {
-                "the board door"
-            };
-            if !self
-                .notes(&[
-                    "ptask",
-                    p,
-                    "drop",
-                    "--why",
-                    &format!("{who}: its rows were not filed"),
-                    "--",
-                    &made,
-                ])
-                .ok()
-            {
-                self.say(&format!(
-                    "{p}: epic {made} has no rows, the board refused them"
-                ));
-            }
+            self.drop_refused_epic(p, &made);
         }
         if rc != GATE_RC {
             return 3;
         }
+        self.gate_refused(src, raw, text, p)
+    }
+
+    /// The epic a routed line's rows go under, `(id, made)`: made is the id when this filed it new.
+    /// Only when a row would go under it (a split's rows all carry their own parent).
+    fn routed_epic(&mut self, p: &str, epic: &str, rows: &[String]) -> (String, String) {
+        if epic.is_empty() || !unparented(rows) {
+            return Default::default();
+        }
+        match self.epic_add(p, &clean(epic, 150)) {
+            Ok(Some((id, twin))) => {
+                let made = if twin { String::new() } else { id.clone() };
+                (id, made)
+            }
+            Ok(None) => Default::default(),
+            Err(w) => {
+                self.say(&format!(
+                    "{p}: epic not filed ({w}); its rows go under their standing epics"
+                ));
+                Default::default()
+            }
+        }
+    }
+
+    /// The epic filed for rows the board then refused goes again.
+    fn drop_refused_epic(&mut self, p: &str, made: &str) {
+        let who = if self.door_why.is_empty() {
+            "the board's intake"
+        } else {
+            "the board door"
+        };
+        let why = format!("{who}: its rows were not filed");
+        if !self
+            .notes(&["ptask", p, "drop", "--why", &why, "--", made])
+            .ok()
+        {
+            self.say(&format!(
+                "{p}: epic {made} has no rows, the board refused them"
+            ));
+        }
+    }
+
+    /// Exit 6 from file_line: the evidence gate's refusal keeps the line as an improvement (2),
+    /// drops a session's line no one will ask about again (1), or fails (1); the board's own
+    /// refusal (a pause) leaves it in its inbox (2).
+    fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
         // The gate's words are gate.rs `GATE_MARK`, pinned by its test. Any other exit 6 is the
         // board's own (a pause) and holds an admitted line in its inbox (ar-6777).
         if !self
             .gate_why
             .contains("takes a session's row only as an evidenced fault")
         {
-            let words = clean(
-                or(&self.gate_why, "exit 6").lines().last().unwrap_or(""),
-                160,
-            );
-            let paused = self.gate_why.contains("is paused for intake");
-            self.left_why = if paused {
+            let last = or(&self.gate_why, "exit 6").lines().last().unwrap_or("");
+            let words = clean(last, 160);
+            self.left_why = if self.gate_why.contains("is paused for intake") {
                 format!("paused: {p}: {words}")
             } else {
                 format!("the board refused it: {words}")
@@ -677,21 +727,13 @@ impl Pass {
         // A line both the gate and `notes improve` refuse has no home: a session's is dropped,
         // since no later sweep asks about it again (ar-10738), unless a shaping session takes it.
         if is_session(text) && !shaped(text) && self.board_work_line(p, text) {
-            self.drop_session(
-                src,
-                raw,
-                text,
-                "refused: the intake gate takes no row for it, and notes improve refuses it too",
-            );
+            let why =
+                "refused: the intake gate takes no row for it, and notes improve refuses it too";
+            self.drop_session(src, raw, text, why);
             return 1;
         }
-        if self.improve_line(
-            src,
-            raw,
-            text,
-            p,
-            "intake gate: no evidenced fault, plan phase or ask",
-        ) {
+        let why = "intake gate: no evidenced fault, plan phase or ask";
+        if self.improve_line(src, raw, text, p, why) {
             2
         } else {
             1
@@ -965,73 +1007,10 @@ impl Pass {
                 return None;
             }
         }
-        let (p, eid) = if a.action == "dup" {
-            let eid = clean(&a.id, 40);
-            let Some(p) = r
-                .epics
-                .iter()
-                .find(|e| !eid.is_empty() && e.id == eid)
-                .map(|e| e.project.clone())
-            else {
-                self.leave(
-                    r,
-                    &format!("dup of {}, which is no open epic", or(&eid, "no row")),
-                );
-                return None;
-            };
-            how = format!("epic proposal: joins open epic {eid}; {how}");
-            (p, eid)
+        let (p, eid, how) = if a.action == "dup" {
+            self.joined_epic(r, a, &how)?
         } else {
-            let p = if !dest.is_empty() {
-                dest
-            } else if from != "outbox" {
-                from
-            } else {
-                ""
-            }
-            .to_string();
-            if p.is_empty() {
-                self.leave(r, "no project");
-                return None;
-            }
-            // The epic the model wrote, else the line's own words.
-            let epic = a
-                .rows
-                .iter()
-                .find(|x| untagged(x).starts_with("epic("))
-                .map_or(text, String::as_str);
-            match self.epic_add(&p, &clean(epic, 150)) {
-                Ok(Some((id, twin))) => {
-                    how = format!(
-                        "epic proposal: {} {id}; {how}",
-                        if twin {
-                            "twin of open epic"
-                        } else {
-                            "filed as new epic"
-                        }
-                    );
-                    (p, id)
-                }
-                Ok(None) => {
-                    how = format!("epic proposal: filed as a new epic; {how}");
-                    (p, "<the new epic>".into())
-                }
-                Err(w) => {
-                    self.say(&format!(
-                        "{from}: epic proposal not filed, left: {} ({w})",
-                        line.raw
-                    ));
-                    self.note(
-                        "refused",
-                        from,
-                        &format!("epic proposal not filed: {w}"),
-                        text,
-                        "",
-                    );
-                    self.failed += 1;
-                    return None;
-                }
-            }
+            self.filed_epic(r, a, dest, &how)?
         };
         let (mut src, mut raw) = (from.to_string(), line.raw.clone());
         let mut args: Vec<String> = ["--dup", &eid, "--owner", "human"]
@@ -1047,109 +1026,92 @@ impl Pass {
         (self.file_line(&src, &raw, text, &args) == 0).then_some(p)
     }
 
+    /// An epic proposal's dup verdict: the open epic it joins, `(project, id, how)`; None when
+    /// the id names no open epic (left).
+    fn joined_epic(
+        &mut self,
+        r: &mut Route,
+        a: &Answer,
+        how: &str,
+    ) -> Option<(String, String, String)> {
+        let eid = clean(&a.id, 40);
+        let found = r.epics.iter().find(|e| !eid.is_empty() && e.id == eid);
+        let Some(p) = found.map(|e| e.project.clone()) else {
+            let why = format!("dup of {}, which is no open epic", or(&eid, "no row"));
+            self.leave(r, &why);
+            return None;
+        };
+        let how = format!("epic proposal: joins open epic {eid}; {how}");
+        Some((p, eid, how))
+    }
+
+    /// An epic proposal's file verdict: the epic filed (or its open twin) on `dest`, else the
+    /// line's own project, `(project, id, how)`; None when it has no project (left) or the epic
+    /// was not filed (refused).
+    fn filed_epic(
+        &mut self,
+        r: &mut Route,
+        a: &Answer,
+        dest: &str,
+        how: &str,
+    ) -> Option<(String, String, String)> {
+        let line = r.line().clone();
+        let (from, text) = (line.from.as_str(), line.text.as_str());
+        let p = if !dest.is_empty() || from == "outbox" {
+            dest
+        } else {
+            from
+        }
+        .to_string();
+        if p.is_empty() {
+            self.leave(r, "no project");
+            return None;
+        }
+        // The epic the model wrote, else the line's own words.
+        let epic = a
+            .rows
+            .iter()
+            .find(|x| untagged(x).starts_with("epic("))
+            .map_or(text, String::as_str);
+        match self.epic_add(&p, &clean(epic, 150)) {
+            Ok(Some((id, twin))) => {
+                let what = if twin {
+                    "twin of open epic"
+                } else {
+                    "filed as new epic"
+                };
+                let how = format!("epic proposal: {what} {id}; {how}");
+                Some((p, id, how))
+            }
+            Ok(None) => {
+                let how = format!("epic proposal: filed as a new epic; {how}");
+                Some((p, "<the new epic>".into(), how))
+            }
+            Err(w) => {
+                self.say(&format!(
+                    "{from}: epic proposal not filed, left: {} ({w})",
+                    line.raw
+                ));
+                let why = format!("epic proposal not filed: {w}");
+                self.note("refused", from, &why, text, "");
+                self.failed += 1;
+                None
+            }
+        }
+    }
+
     /// The one model call for route's lines, its answer lines (the block, no markers); a dry run
     /// keeps them (intake.rs), so the apply writes what it printed.
     fn route_ask(&mut self, lines: &[Line]) -> Result<Vec<String>, i32> {
         let types = self.row_types().ok_or(1)?;
         let board = self.board_v.clone();
-        let projects: Vec<&Value> = board["projects"].as_array().into_iter().flatten().collect();
-        let mut names: Vec<String> = projects
-            .iter()
-            .map(|p| format!("{} ({})", field(p, "project"), field(p, "profile")))
-            .collect();
-        names.sort();
-        names.dedup();
         let wide = lines.iter().any(|l| l.from == "outbox");
-        let mut batch = String::new();
-        for (k, l) in lines.iter().enumerate() {
-            batch += &format!("{}. [{}] {}", k + 1, l.from, l.text);
-            if !l.hint.is_empty() {
-                batch += &format!(
-                    " (tagged #p:{}, which is no project; it may name one of the projects above)",
-                    l.hint
-                );
-            }
-            if !l.near.is_empty() {
-                batch += &format!(
-                    " (asked before: the lines written beside it went to {})",
-                    l.near.join(" and ")
-                );
-            }
-            batch.push('\n');
-            l.details.iter().for_each(|d| batch += &format!("   {d}\n"));
-        }
-        // An outbox line can go anywhere, so with one in the batch each project shows its newest
-        // rows; a project's inbox line is shown only its closest rows, never its whole board.
-        let mut open = Vec::new();
-        if wide {
-            let rows = board["rows"].as_array().into_iter().flatten();
-            let rows: Vec<Value> = rows
-                .filter(|r| {
-                    !field(r, "project").is_empty()
-                        && field(r, "state") != "done"
-                        && !field(r, "id").is_empty()
-                })
-                .cloned()
-                .collect();
-            for (_, mut g) in super::grouped(&rows, |r| field(r, "project").to_string()) {
-                g.sort_by(|a, b| field(a, "since").cmp(field(b, "since")));
-                g.reverse();
-                for r in g.iter().take(8) {
-                    let owner = if r["owner"].is_null() {
-                        "null".into()
-                    } else {
-                        jstr(r.get("owner"))
-                    };
-                    open.push(
-                        format!(
-                            "{}\t{}\t{owner}\t{}",
-                            field(r, "id"),
-                            field(r, "project"),
-                            field(r, "text")
-                        )
-                        .chars()
-                        .take(160)
-                        .collect::<String>(),
-                    );
-                }
-            }
-        }
-        let mut closest = Vec::new();
-        for (k, l) in lines.iter().enumerate().filter(|(_, l)| l.from != "outbox") {
-            let Some(rows) = self.similar_rows(k + 1, &l.from, &l.text) else {
-                self.why("notes ptask similar failed");
-                return Err(1);
-            };
-            closest.extend(
-                rows.into_iter()
-                    .map(|r| r.chars().take(200).collect::<String>()),
-            );
-        }
-        // The system lists of the projects a line can go to: its own, or every one for an outbox line.
-        let mut sysp: Vec<String> = if wide {
-            projects
-                .iter()
-                .map(|p| field(p, "project").to_string())
-                .collect()
+        let closest = self.closest_rows(lines)?;
+        let open = if wide {
+            newest_rows(&board)
         } else {
-            lines
-                .iter()
-                .map(|l| l.from.clone())
-                .filter(|f| f != "outbox")
-                .collect()
+            String::new()
         };
-        sysp.sort();
-        sysp.dedup();
-        let systems: Vec<String> = sysp
-            .iter()
-            .map(|p| {
-                systems_line(
-                    p,
-                    &crate::standing::systems(crate::standing::SYSTEMS_BIN, p).unwrap_or_default(),
-                )
-            })
-            .filter(|s| !s.is_empty())
-            .collect();
         let epics: Vec<String> = epics_open(&board).into_iter().map(|e| e.line).collect();
         let covered = run_cmd(Command::new("fleet-dispatch").arg("covered"), None);
         let unattended = covered
@@ -1159,15 +1121,12 @@ impl Pass {
             .collect::<Vec<_>>()
             .join(", ");
         let flag = |b: bool| if b { "1" } else { "" };
-        let (session, proposal) = (
-            lines.iter().any(|l| is_session(&l.text)),
-            lines.iter().any(|l| is_proposal(&l.text)),
-        );
-        let (names, open, closest, systems, epics, shared) = (
-            names.join(", "),
-            open.join("\n"),
-            closest.join("\n"),
-            systems.join("\n"),
+        let session = lines.iter().any(|l| is_session(&l.text));
+        let proposal = lines.iter().any(|l| is_proposal(&l.text));
+        let (names, batch, systems, epics, shared) = (
+            project_names(&board),
+            route_batch(lines),
+            systems_of(&board, lines, wide),
             epics.join("\n"),
             super::line::shared_repos(),
         );
@@ -1188,23 +1147,134 @@ impl Pass {
         let Some(block) = answer_lines(&out) else {
             return Err(self.fail("route: model returned no answer block"));
         };
-        // `by` is set only by --change (intake.rs), so a model's answer cannot claim a person chose it.
-        let answers: Vec<String> = block
-            .iter()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter_map(|mut v| {
-                v.as_object_mut()
-                    .map(|o| {
-                        o.remove("by");
-                    })
-                    .map(|()| v.to_string())
-            })
-            .collect();
+        let answers = unclaimed(&block);
         if self.dry {
             self.intake_keep(lines, &answers);
         }
         Ok(answers)
     }
+
+    /// A project's inbox line is shown only its closest rows, never its whole board.
+    fn closest_rows(&mut self, lines: &[Line]) -> Result<String, i32> {
+        let mut closest = Vec::new();
+        for (k, l) in lines.iter().enumerate().filter(|(_, l)| l.from != "outbox") {
+            let Some(rows) = self.similar_rows(k + 1, &l.from, &l.text) else {
+                self.why("notes ptask similar failed");
+                return Err(1);
+            };
+            closest.extend(
+                rows.into_iter()
+                    .map(|r| r.chars().take(200).collect::<String>()),
+            );
+        }
+        Ok(closest.join("\n"))
+    }
+}
+
+/// The board's projects, `name (profile)`, sorted.
+fn project_names(board: &Value) -> String {
+    let projects = board["projects"].as_array().into_iter().flatten();
+    let mut names: Vec<String> = projects
+        .map(|p| format!("{} ({})", field(p, "project"), field(p, "profile")))
+        .collect();
+    names.sort();
+    names.dedup();
+    names.join(", ")
+}
+
+/// The numbered lines the model routes, each with its hint, its neighbours' projects and details.
+fn route_batch(lines: &[Line]) -> String {
+    let mut batch = String::new();
+    for (k, l) in lines.iter().enumerate() {
+        batch += &format!("{}. [{}] {}", k + 1, l.from, l.text);
+        if !l.hint.is_empty() {
+            batch += &format!(
+                " (tagged #p:{}, which is no project; it may name one of the projects above)",
+                l.hint
+            );
+        }
+        if !l.near.is_empty() {
+            batch += &format!(
+                " (asked before: the lines written beside it went to {})",
+                l.near.join(" and ")
+            );
+        }
+        batch.push('\n');
+        l.details.iter().for_each(|d| batch += &format!("   {d}\n"));
+    }
+    batch
+}
+
+/// An outbox line can go anywhere, so with one in the batch each project shows its newest open
+/// rows, `id<TAB>project<TAB>owner<TAB>text`.
+fn newest_rows(board: &Value) -> String {
+    let rows = board["rows"].as_array().into_iter().flatten();
+    let rows: Vec<Value> = rows
+        .filter(|r| {
+            !field(r, "project").is_empty()
+                && field(r, "state") != "done"
+                && !field(r, "id").is_empty()
+        })
+        .cloned()
+        .collect();
+    let mut open = Vec::new();
+    for (_, mut g) in super::grouped(&rows, |r| field(r, "project").to_string()) {
+        g.sort_by(|a, b| field(a, "since").cmp(field(b, "since")));
+        g.reverse();
+        for r in g.iter().take(8) {
+            let owner = if r["owner"].is_null() {
+                "null".into()
+            } else {
+                jstr(r.get("owner"))
+            };
+            let (id, p, t) = (field(r, "id"), field(r, "project"), field(r, "text"));
+            open.push(
+                format!("{id}\t{p}\t{owner}\t{t}")
+                    .chars()
+                    .take(160)
+                    .collect::<String>(),
+            );
+        }
+    }
+    open.join("\n")
+}
+
+/// The system lists of the projects a line can go to: its own, or every one for an outbox line.
+fn systems_of(board: &Value, lines: &[Line], wide: bool) -> String {
+    let mut sysp: Vec<String> = if wide {
+        let projects = board["projects"].as_array().into_iter().flatten();
+        projects.map(|p| field(p, "project").to_string()).collect()
+    } else {
+        let own = lines.iter().map(|l| l.from.clone());
+        own.filter(|f| f != "outbox").collect()
+    };
+    sysp.sort();
+    sysp.dedup();
+    let systems: Vec<String> = sysp
+        .iter()
+        .map(|p| {
+            let listed = crate::standing::systems(crate::standing::SYSTEMS_BIN, p);
+            systems_line(p, &listed.unwrap_or_default())
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    systems.join("\n")
+}
+
+/// The answer lines with any `by` removed: only --change (intake.rs) sets it, so a model's answer
+/// cannot claim a person chose it.
+fn unclaimed(block: &[&str]) -> Vec<String> {
+    block
+        .iter()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|mut v| {
+            v.as_object_mut()
+                .map(|o| {
+                    o.remove("by");
+                })
+                .map(|()| v.to_string())
+        })
+        .collect()
 }
 
 /// What the person wrote around outbox line `n`, so the which-project ask can be answered from its card alone.

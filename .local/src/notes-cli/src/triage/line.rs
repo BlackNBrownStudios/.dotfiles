@@ -14,13 +14,13 @@ pub(super) const SESSION_RE: &str = "(^|[[:space:]])#from/[^[:space:]]";
 /// An outbox line answering a row by id: `<id>: <words>`.
 pub(super) const ID_LINE_RE: &str = "^([a-z][a-z0-9]*-[0-9]+):[[:space:]]";
 /// `notes ptask file`: the intake gate refused the row (QUEUE.md "Admission").
-pub(super) const GATE_RC: i32 = fleet::board_keys::NOTES_ADD_GATED;
+pub(super) const GATE_RC: i32 = fleet::board_keys::NOTES_ADD_GATED; // mechanism: the exit notes documents
 /// `notes ptask file`: the board's door refused a row not ready (QUEUE.md "Board contract").
-pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX;
+pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX; // mechanism: the exit notes documents
 /// The most "which project?" asks one sweep posts; provisional, revisit when a paste leaves lines over it.
-const ASK_PROJECT_MAX: u32 = 5;
+const ASK_PROJECT_MAX: u32 = 5; // limit(order): the human answers a few asks a sweep; the rest wait their turn unrecorded
 /// The open rows a line is shown as possible twins.
-const SIMILAR_TOP: usize = 10;
+const SIMILAR_TOP: usize = 10; // mechanism: the twins a prompt shows, its size not an operator choice
 const ROW_MARK: &str = "^  - \\[ \\] .*<!-- id:([a-z][a-z0-9]*-[0-9]+)";
 
 pub(super) fn is_session(text: &str) -> bool {
@@ -478,38 +478,17 @@ impl Pass {
         details: &str,
     ) -> i32 {
         let investigate = look == "investigate";
-        let (var, turns, lines) = if investigate {
-            ("INBOX_INVESTIGATE_CMD", 25, 30)
-        } else {
-            ("INBOX_ASK_CMD", 8, 12)
-        };
-        let cmd = super::words(
-            var,
-            &format!(
-                "agentctl-run --agent {} --role observe --context full --max-turns {turns}",
-                super::NAME
-            ),
-        );
+        let (cmd, lines) = look_cmd(investigate);
         let q = clean(question, usize::MAX)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
         if q.is_empty() {
-            self.note(
-                "refused",
-                "outbox",
-                &format!("the #{look} line holds no question"),
-                text,
-                "",
-            );
-            self.failed += 1;
-            return 1;
+            return self.refuse_look(&format!("the #{look} line holds no question"), text);
         }
         if self.dry {
-            println!(
-                "would {} [outbox] {raw}",
-                if investigate { "investigate" } else { "answer" }
-            );
+            let verb = if investigate { "investigate" } else { "answer" };
+            println!("would {verb} [outbox] {raw}");
             self.answered += 1;
             return 0;
         }
@@ -520,42 +499,24 @@ impl Pass {
             ("evidence_lines", ev.as_str()),
             ("q", q.as_str()),
         ];
-        let out = match self.call_model("ask.md", &vars, 1, look, Some(&cmd)) {
+        let out = match self.call_model("ask.md", &vars, 1, look, Some(cmd.as_slice())) {
             Ok(o) => o,
-            Err(rc) => {
-                if rc == super::CALLS_RC_CAPPED {
-                    self.note(
-                        "refused",
-                        "outbox",
-                        "the answer call stopped at the per-call cap",
-                        text,
-                        "",
-                    );
-                    self.failed += 1;
-                }
+            Err(rc) if rc == super::CALLS_RC_CAPPED => {
+                self.refuse_look("the answer call stopped at the per-call cap", text);
                 return rc;
             }
+            Err(rc) => return rc,
         };
         let reply = answer_block(&out, lines);
         if reply.trim().is_empty() {
             self.say(&format!(
                 "outbox: the answer came back with no block, left: {raw}"
             ));
-            self.note(
-                "refused",
-                "outbox",
-                "the model returned no answer block",
-                text,
-                "",
-            );
-            self.failed += 1;
-            return 1;
+            return self.refuse_look("the model returned no answer block", text);
         }
+        let input = format!("{reply}\n");
         if self
-            .notes_in(
-                &["outbox", "answer", "--", raw],
-                Some(&format!("{reply}\n")),
-            )
+            .notes_in(&["outbox", "answer", "--", raw], Some(&input))
             .ok()
         {
             self.answered += 1;
@@ -565,6 +526,13 @@ impl Pass {
             self.failed += 1;
             1
         }
+    }
+
+    /// A look line recorded refused, so it waits for the person; 1 for the caller to return.
+    fn refuse_look(&mut self, why: &str, text: &str) -> i32 {
+        self.note("refused", "outbox", why, text, "");
+        self.failed += 1;
+        1
     }
 
     /// The human asked which project an outbox line is for, or to drop it, as an approval the
@@ -579,15 +547,7 @@ impl Pass {
         projects: &[String],
     ) {
         let Some(first) = projects.first() else {
-            self.left(
-                "outbox",
-                text,
-                if why.is_empty() {
-                    "unclear which project"
-                } else {
-                    why
-                },
-            );
+            self.left("outbox", text, or(why, "unclear which project"));
             return;
         };
         if self.asked >= ASK_PROJECT_MAX {
@@ -595,76 +555,29 @@ impl Pass {
             self.deferred.insert(text.to_string());
             return;
         }
-        let mut opts: String = projects
-            .iter()
-            .map(|p| format!("{p}=file it on {p}|"))
-            .collect();
-        opts += "drop=take the line out of the outbox, it needs no row";
-        // Names every option's project, so a name like zmk_config is not refused as an undefined term.
-        let sep = if context.is_empty() { "" } else { ". " };
-        let context = format!(
-            "{context}{sep}The projects it could go to: {}",
-            projects.join(" ")
-        );
-        let t = if text.chars().count() <= 100 {
-            text.to_string()
-        } else {
-            format!("{}...", text.chars().take(97).collect::<String>())
-        };
-        let q = format!("Which project is this outbox line for: \"{t}\"?");
+        let q = project_question(text);
         if self.dry {
             println!("would ask [{}] {q}", projects.join(" "));
             self.asked += 1;
             return;
         }
-        let why = if why.is_empty() {
-            "the likeliest of the projects it could be"
-        } else {
-            why
-        };
-        // Not this runner's session or pane: the ask is the line's, and the runner must not read as blocked on it.
-        let mut c = Command::new("agent-ask");
-        c.env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env_remove("AGENTCTL_NAME");
-        c.args([
-            "post",
-            "--kind",
-            "approval",
-            "--project",
-            first,
-            "--options",
-            &opts,
-            "--recommend",
-            first,
-            "--why",
-            why,
-        ]);
-        c.args([
-            "--context",
-            &context,
-            "--resume",
-            "run:notes inbox-triage --answer",
-            "--",
-            &q,
-        ]);
-        let o = run_cmd(&mut c, None);
+        let why = or(why, "the likeliest of the projects it could be");
+        let o = post_project_ask(first, why, context, projects, &q);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if o.ok() && !id.is_empty() {
             self.note("asked", "outbox", &id, text, "");
             self.asked += 1;
-        } else {
-            self.say(&format!(
-                "outbox: the which-project ask did not post: {}",
-                o.err.lines().last().unwrap_or("")
-            ));
-            self.left(
-                "outbox",
-                text,
-                &format!("unclear which project (likeliest {first}); the ask did not post"),
-            );
+            return;
         }
+        self.say(&format!(
+            "outbox: the which-project ask did not post: {}",
+            o.err.lines().last().unwrap_or("")
+        ));
+        self.left(
+            "outbox",
+            text,
+            &format!("unclear which project (likeliest {first}); the ask did not post"),
+        );
     }
 
     /// An outbox line `<id>: <words>`, with no model: its words join the open row as a dup does,
@@ -796,6 +709,77 @@ pub(super) fn ask_project_of(text: &str) -> Option<String> {
         }
     }
     p
+}
+
+/// The command a look runs and the lines its answer keeps: an investigation gets more of both.
+fn look_cmd(investigate: bool) -> (Vec<String>, usize) {
+    let (var, turns, lines) = if investigate {
+        ("INBOX_INVESTIGATE_CMD", 25, 30)
+    } else {
+        ("INBOX_ASK_CMD", 8, 12)
+    };
+    let dflt = format!(
+        "agentctl-run --agent {} --role observe --context full --max-turns {turns}",
+        super::NAME
+    );
+    (super::words(var, &dflt), lines)
+}
+
+/// `s`, or `dflt` when it is empty.
+pub(super) fn or<'a>(s: &'a str, dflt: &'a str) -> &'a str {
+    if s.is_empty() {
+        dflt
+    } else {
+        s
+    }
+}
+
+/// The which-project question, the line cut to 100 characters.
+fn project_question(text: &str) -> String {
+    let t = if text.chars().count() <= 100 {
+        text.to_string()
+    } else {
+        format!("{}...", text.chars().take(97).collect::<String>())
+    };
+    format!("Which project is this outbox line for: \"{t}\"?")
+}
+
+/// Posts the which-project ask, recommending the first project; resumed by `--answer`.
+fn post_project_ask(first: &str, why: &str, context: &str, projects: &[String], q: &str) -> Out {
+    let mut opts: String = projects
+        .iter()
+        .map(|p| format!("{p}=file it on {p}|"))
+        .collect();
+    opts += "drop=take the line out of the outbox, it needs no row";
+    // Names every option's project, so a name like zmk_config is not refused as an undefined term.
+    let sep = if context.is_empty() { "" } else { ". " };
+    let context = format!(
+        "{context}{sep}The projects it could go to: {}",
+        projects.join(" ")
+    );
+    post_ask(first, &opts, first, why, &context, q)
+}
+
+/// `agent-ask post` of an approval the sweep resumes with `--answer`. Not this runner's session or
+/// pane: the ask is the lines', and the runner must not read as blocked on it.
+pub(super) fn post_ask(p: &str, opts: &str, rec: &str, why: &str, context: &str, q: &str) -> Out {
+    let mut c = Command::new("agent-ask");
+    c.env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("AGENTCTL_NAME");
+    c.args([
+        "post",
+        "--kind",
+        "approval",
+        "--project",
+        p,
+        "--options",
+        opts,
+    ]);
+    c.args(["--recommend", rec, "--why", why, "--context", context]);
+    c.args(["--resume", "run:notes inbox-triage --answer", "--", q]);
+    run_cmd(&mut c, None)
 }
 
 /// The answer between INBOX-ANSWER-START and -END, cleaned to printable lines of 300 characters,

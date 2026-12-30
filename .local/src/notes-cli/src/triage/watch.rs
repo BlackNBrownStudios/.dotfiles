@@ -5,6 +5,7 @@
 //! inotifywait ends, so systemd restarts the runner.
 
 use super::{conf_number, field, now, Pass};
+use fleet::dispatch::fill::mtime;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -15,8 +16,8 @@ use std::time::{Duration, SystemTime};
 /// the sweep it held back.
 const INCLUDE: &str = r"/(README\.md|outbox\.md|runners(\.[^/]*)?)$";
 /// The first wait before a failed sweep runs again by itself, doubling each failure, and the most it grows to.
-const RETRY_S: i64 = 900;
-const RETRY_MAX_S: i64 = 7200;
+const RETRY_S: i64 = 900; // mechanism: the backoff base; INBOX_RETRY_S overrides it for tests
+const RETRY_MAX_S: i64 = 7200; // limit(fact): a failed sweep still retries every two hours, so a fixed fault heals by itself
 
 /// The next wait after a failed sweep: RETRY_S (or `INBOX_RETRY_S`) first, then doubled, capped.
 fn backoff(wait: i64) -> i64 {
@@ -25,10 +26,6 @@ fn backoff(wait: i64) -> i64 {
         .and_then(|v| v.parse().ok())
         .unwrap_or(RETRY_S);
     if wait == 0 { first } else { wait * 2 }.min(RETRY_MAX_S)
-}
-
-fn mtime(p: &std::path::Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// Recv from `rx`, for `secs` at most when given: Ok(line), Err(true) on timeout, Err(false) when it ended.
