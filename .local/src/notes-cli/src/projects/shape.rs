@@ -511,10 +511,11 @@ pub(super) fn summary_findings(content: &str) -> Vec<String> {
 /// word looks meaningful and is not.
 pub(super) const RETIRED_PRIORITIES: &[&str] = &["medium", "p0", "p1", "p2", "p3"];
 
-/// Why an edit from `old` to `new` is refused: `new` carries a [`RETIRED_PRIORITIES`] word,
+/// Why an edit from `old` to `new` is refused: `new` carries a [`RETIRED_PRIORITIES`] word or a
+/// retired tag ([`refuse_retired_tag`]),
 /// before its marker, that `old` did not. A row that already had one still takes an edit, so
 /// it can be fixed or closed.
-pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()> {
+pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
     let retired = |line: &str| -> Vec<String> {
         let head = line.find("<!--").map_or(line, |i| &line[..i]);
         md::find_hashtags(head)
@@ -527,7 +528,7 @@ pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()
         Some(t) => anyhow::bail!(
             "#{t} is not a priority (urgent, high, normal or low; quote it in backticks to mean the word), so nothing was written"
         ),
-        None => Ok(()),
+        None => refuse_retired_tag(old, new),
     }
 }
 

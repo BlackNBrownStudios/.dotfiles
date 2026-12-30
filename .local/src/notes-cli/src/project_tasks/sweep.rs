@@ -658,8 +658,7 @@ pub(super) fn written(old: &str, new: String) -> String {
 /// What every row edit refuses: a priority word no reader knows (`tag --add p1`, `edit --text
 /// "... #p1"`), a retired tag (`#pts/3`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on.
 pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
-    projects::refuse_retired_priority(old, new)?;
-    projects::refuse_retired_tag(old, new)?;
+    projects::refuse_retired(old, new)?;
     projects::refuse_epic_priority(new)?;
     crate::at_gate::refuse_unread(old, new)?;
     crate::reasons::refuse_bad(old, new)

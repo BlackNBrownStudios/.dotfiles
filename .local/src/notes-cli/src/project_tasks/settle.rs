@@ -784,8 +784,7 @@ pub fn retext(
                 return Ok(1);
             };
             // Refused here too, before the epic is filed, for the same reason.
-            projects::refuse_retired_priority(&row, t)?;
-            projects::refuse_retired_tag(&row, t)?;
+            projects::refuse_retired(&row, t)?;
             crate::reasons::refuse_bad(&row, t)?;
             // A row that has its parent keeps it ([`md::retext_task`]), so a standing epic
             // filed for it would have no child.
