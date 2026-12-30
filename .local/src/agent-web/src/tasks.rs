@@ -11,12 +11,13 @@ use std::collections::{BTreeMap, HashMap};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use hub_core::flow::backlog;
+use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{Line, Review};
 use hub_core::layout;
 use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow};
 use hub_core::table::{self, View};
 use hub_core::tasks::{self, Feed, Row, Sources};
+use hub_core::view::{Part, Section};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -315,14 +316,46 @@ fn staged(
         "needs_you": needs_you,
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
     });
-    if stage == "backlog" {
-        let page = backlog::section(&kept, Some(table), cands, now.with_timezone(&chrono::Local));
-        v["page"] = json!([page]);
-    } else {
-        v["table"] = json!(table);
-        v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
+    if !put_table(&mut v, stage, &kept, table, only, cands, now) {
+        return Some(v);
     }
+    v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
     Some(v)
+}
+
+/// Puts a stage's table on its answer: the backlog's page (`flow::backlog`), the inbox's lines
+/// for triage.js's own table, or a queue state's table described once (`flow::items`). Returns
+/// whether the rows follow: a queue state's and the inbox's carry each item's view, which the
+/// opened row's detail and its actions read.
+fn put_table(
+    v: &mut Value,
+    stage: &str,
+    kept: &[&Row],
+    table: table::Summary,
+    only: &str,
+    cands: Result<&Candidates, &str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    match stage {
+        "backlog" => {
+            let local = now.with_timezone(&chrono::Local);
+            v["page"] = json!([backlog::section(kept, Some(table), cands, local)]);
+            false
+        }
+        "inbox" => {
+            v["table"] = json!(table);
+            true
+        }
+        _ => {
+            let parts = vec![Part::table(items::table(kept, stage, Some(table), only))];
+            v["page"] = json!([Section {
+                id: "state",
+                head: None,
+                parts
+            }]);
+            true
+        }
+    }
 }
 
 /// The queue's rows by item slug, with each one's place in the queue.
@@ -821,6 +854,40 @@ mod tests {
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
         assert_eq!(items(&done), ["d1"], "done lists what closed today");
+    }
+
+    #[test]
+    fn a_queue_state_sends_its_table_described_once_with_each_rows_item() {
+        // flow::items describes it: up next leads with its start order and its rows drag; the
+        // rows still carry each item's view for the opened row's detail.
+        let qt = |v: &Value| v["page"][0]["parts"][0].clone();
+        let up = staged_answer("queued", &[]);
+        let t = qt(&up);
+        assert_eq!(
+            (t["kind"].as_str(), t["id"].as_str()),
+            (Some("table"), Some("qt")),
+            "{up}"
+        );
+        assert_eq!(t["cols"][0]["key"], "order");
+        assert_eq!(t["rows"][0]["key"], "q1");
+        assert_eq!(t["rows"][0]["drag"], true, "{t}");
+        assert_eq!(
+            (&t["view"]["total"], &t["view"]["shown"]),
+            (&json!(8), &json!(1)),
+            "the table's view is the bar's: every task row, one shown under up next"
+        );
+        assert!(
+            up.get("table").is_none(),
+            "the view is the table's, not a second copy"
+        );
+        assert_eq!(up["rows"][0]["detail"]["slug"], "q1");
+        let run = qt(&staged_answer("running", &[]));
+        assert!(
+            run["rows"][0].get("drag").is_none(),
+            "only up next drags: {run}"
+        );
+        // NEGATIVE CONTROL: the inbox is triage's own table.
+        assert!(staged_answer("inbox", &[]).get("page").is_none());
     }
 
     #[test]
