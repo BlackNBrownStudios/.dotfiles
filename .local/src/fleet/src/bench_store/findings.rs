@@ -4,8 +4,8 @@
 
 use super::{bench_dir, kv_json, now, stored};
 use crate::clock;
+use crate::env_set;
 use crate::json::{self, Value};
-use crate::queue::add::env;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -94,9 +94,9 @@ pub fn kpi_limits(kpi: &str) -> Value {
 }
 
 fn kpi_file() -> PathBuf {
-    env("KPI_THRESHOLDS").map_or_else(
+    env_set("KPI_THRESHOLDS").map_or_else(
         || {
-            let home = env("HOME").unwrap_or_default();
+            let home = env_set("HOME").unwrap_or_default();
             Path::new(&home).join(".config/agentctl/kpi-thresholds")
         },
         PathBuf::from,

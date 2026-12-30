@@ -351,7 +351,7 @@ pub async fn history(
     State(s): State<Shared>,
     Query(q): Query<SlugQuery>,
 ) -> ApiResult<Json<hub_core::item_history::History>> {
-    if !hub_queue::is_slug(&q.slug) {
+    if !hub_core::projects::safe_name(&q.slug) {
         return Err(bad(
             StatusCode::BAD_REQUEST,
             format!("not a queue slug: {}", q.slug),
@@ -371,7 +371,7 @@ pub async fn need(
     State(s): State<Shared>,
     Query(q): Query<SlugQuery>,
 ) -> ApiResult<Json<Vec<serde_json::Value>>> {
-    if !hub_queue::is_slug(&q.slug) {
+    if !hub_core::projects::safe_name(&q.slug) {
         return Err(bad(
             StatusCode::BAD_REQUEST,
             format!("not a queue slug: {}", q.slug),
@@ -409,7 +409,7 @@ pub async fn act_as<T: Send + 'static>(
 /// The item as agent-queue holds it now (`agent-queue show --json`, about 0.1 s), what a write
 /// answers with so the page puts it in its list without a re-read; None when it cannot be shown.
 pub(crate) async fn shown(slug: String) -> Option<serde_json::Value> {
-    if !hub_queue::is_slug(&slug) {
+    if !hub_core::projects::safe_name(&slug) {
         return None;
     }
     let item = crate::cache::off(move || hub_queue::show(&System, &slug)).await;

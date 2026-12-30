@@ -504,6 +504,8 @@ impl Settle<'_> {
             why: &format!("nothing else decides it: {why}"),
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
+            task: "",
+            blocker: "",
             question: q,
         })
     }

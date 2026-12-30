@@ -41,11 +41,13 @@ const TABLES: &[&Ops] = &[
     super::claude_start::OPS,
     super::trainee_pool::OPS,
     bash_fns::OPS,
+    super::headroom::OPS,
     super::held::OPS,
     super::heldrows::OPS,
     super::hosts::OPS,
     super::place::OPS,
     super::route::OPS,
+    super::pick::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
     super::greenreap::OPS,
@@ -53,6 +55,7 @@ const TABLES: &[&Ops] = &[
     super::probe::OPS,
     super::board::OPS,
     super::runend::OPS,
+    super::provscan::OPS,
     super::roundnext::OPS,
     super::closers::OPS,
     super::partial::OPS,
@@ -61,7 +64,10 @@ const TABLES: &[&Ops] = &[
     super::movedgates::OPS,
     super::inboxplan::OPS,
     super::askhome::OPS,
-    super::verdicts::OPS,
+    super::stuck::OPS,
+    super::mergeask::OPS,
+    super::parked::OPS,
+    super::headless::OPS,
     super::rowfacts::OPS,
     super::walk::OPS,
     super::rank::OPS,
@@ -81,19 +87,19 @@ const TABLES: &[&Ops] = &[
     super::snap::OPS,
     super::ladder::OPS,
     super::runnow::OPS,
-    super::records::OPS,
     super::active::OPS,
     super::ahead::OPS,
     super::lost::OPS,
+    super::routerows::OPS,
+    super::judging::OPS,
+    super::sheet::OPS,
     super::live::OPS,
     super::locks::OPS,
     super::stalled::OPS,
     super::rowstate::OPS,
     super::pass_lines::OPS,
-    super::status::OPS,
     super::reads::OPS,
     super::record::OPS,
-    crate::dispatch::validate::OPS,
     crate::dispatch::scope::OPS,
     super::queued::OPS,
 ];
@@ -111,7 +117,6 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -148,10 +153,6 @@ mod tests {
             Err("item-cause needs --fallback".into())
         );
         assert_eq!(
-            call(&["could-start", "--slots", "two", "--runnable", "3"]),
-            Err("could-start: --slots two is not a whole number".into())
-        );
-        assert_eq!(
             call(&["host-fails", "--days", "7d"]),
             Err("host-fails: --days 7d is not a whole number".into())
         );
@@ -159,38 +160,8 @@ mod tests {
 
     #[test]
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
-        assert_eq!(run(&args(&["cluster-item"])), 64);
+        assert_eq!(run(&args(&["lease-why"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
-    }
-
-    #[test]
-    fn canary_idle_answers_by_exit() {
-        let s = Scratch::new("dispatch-ladder");
-        let none = s.0.join("none").to_string_lossy().into_owned();
-        let stamp = s.0.join("idle");
-        write(
-            &stamp,
-            &format!(
-                "{} {}\n",
-                crate::clock::local_iso_week(crate::clock::now()),
-                crate::clock::now()
-            ),
-        );
-        let st = stamp.to_str().unwrap();
-        assert_eq!(
-            run(&args(&["canary-idle", "--stamp", st, "--min", "60"])),
-            0
-        );
-        // NEGATIVE CONTROL: no stamp, a window of 0, and a --min that is no number
-        assert_eq!(
-            run(&args(&["canary-idle", "--stamp", &none, "--min", "60"])),
-            1
-        );
-        assert_eq!(run(&args(&["canary-idle", "--stamp", st, "--min", "0"])), 1);
-        assert_eq!(
-            run(&args(&["canary-idle", "--stamp", st, "--min", "x"])),
-            64
-        );
     }
 
     #[test]

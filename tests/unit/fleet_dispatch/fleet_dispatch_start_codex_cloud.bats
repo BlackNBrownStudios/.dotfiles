@@ -2,7 +2,6 @@
 # fleet-dispatch, `start` on gateway, codex and cloud sessions, a fleet worker host, and harness-ready.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 54 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -356,6 +355,21 @@ load 'common'
   assert_failure 2
   assert_output --partial 'cx resumes its last codex thread, which is on this machine; start it here, without --host'
   assert_not_called 'wt new'
+}
+
+# A round judged its host as it placed the item; every other start is checked, whatever origin it records.
+@test "start --host refuses a worker with no room for a start no round judged, an agent's too, and takes a round's word" {
+  project game beta "$SANDBOX/repos/game"
+  worker '99.0 16 1 50'
+  agent-queue add --project game --slug w-full --priority high "Fix the menu" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"session","item":"x","claude":true}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item w-full --host razer-laptop
+  assert_failure
+  assert_output --partial 'w-full stays queued'
+  assert_not_called 'wt new'
+  # NEGATIVE CONTROL: the same start with a round's verdict, empty as it may be, goes ahead.
+  START_ORIGIN=run START_VERDICT='' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item w-full --host razer-laptop
+  assert_success
+  assert_called 'wt new --host razer-laptop'
 }
 
 # ar-3020: start --host took claude as there on every worker, and refused any start under a lane sandbox.

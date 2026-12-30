@@ -18,11 +18,8 @@ use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::json::{values, Value};
 use crate::queue;
+use crate::text::ident;
 use std::path::PathBuf;
-
-fn word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
 
 /// Whether `name` stands in `text` as a word: no word character or dot before it, no word
 /// character after it.
@@ -31,8 +28,8 @@ fn word_in(text: &str, name: &str) -> bool {
     (0..=t.len().saturating_sub(n.len())).any(|i| {
         t.len() >= n.len()
             && t[i..].starts_with(n)
-            && (i == 0 || !(word_byte(t[i - 1]) || t[i - 1] == b'.'))
-            && t.get(i + n.len()).is_none_or(|&b| !word_byte(b))
+            && (i == 0 || !(ident(t[i - 1]) || t[i - 1] == b'.'))
+            && t.get(i + n.len()).is_none_or(|&b| !ident(b))
     })
 }
 
@@ -41,10 +38,10 @@ fn tooling(title: &str) -> bool {
     let t = title.as_bytes();
     (1..t.len()).any(|i| {
         t[i] == b'.'
-            && (word_byte(t[i - 1]) || t[i - 1] == b'-')
+            && (ident(t[i - 1]) || t[i - 1] == b'-')
             && ["sh", "py", "yaml", "yml", "ps1"].iter().any(|ext| {
                 t[i + 1..].starts_with(ext.as_bytes())
-                    && t.get(i + 1 + ext.len()).is_none_or(|&b| !word_byte(b))
+                    && t.get(i + 1 + ext.len()).is_none_or(|&b| !ident(b))
             })
     })
 }

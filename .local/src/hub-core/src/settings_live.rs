@@ -239,7 +239,7 @@ pub struct HoldReq {
 /// hold ends on its own within a day, or stands until they release it, the two ends `agent-hold` takes of
 /// one set by the human (agent-web is no agent session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
-    if !crate::session_actions::is_word(&req.resource) {
+    if !crate::projects::safe_name(&req.resource) {
         return Err(format!("{:?} is not a resource name", req.resource));
     }
     let until = match req.hours {
@@ -263,7 +263,7 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     ]);
     a.extend(["resource".into(), "--until".into(), until]);
     if !req.scope.is_empty() {
-        if !crate::session_actions::is_word(&req.scope) {
+        if !crate::projects::safe_name(&req.scope) {
             return Err(format!("{:?} is not a repo name", req.scope));
         }
         a.extend(["--scope".into(), req.scope.clone()]);

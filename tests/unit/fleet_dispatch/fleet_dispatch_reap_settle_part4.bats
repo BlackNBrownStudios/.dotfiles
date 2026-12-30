@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_settle.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 158 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_settle.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
@@ -145,7 +144,7 @@ load 'common'
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd, -)" 'drop the dead timer,bump jq,add a panel'
   fill
   assert_success
-  f=$(agent-queue list --json --state queued | jq -r 'select(.title | test("drop the dead timer")) | .slug')
+  f=$(agent-queue list --json --state queued,held | jq -r 'select(.title | test("drop the dead timer")) | .slug')
   [ -n "$f" ] || fail "the cleanup row was not queued"
   run agent-queue show "$f" --json
   assert_equal "$(jq -r '"\(.tags) | \(.priority) | \(.hold // "")"' <<<"$output")" 'cleanup tier3 | high | '
@@ -156,7 +155,7 @@ load 'common'
   # The L row the judge skipped is neither started nor queued by fill: route gives it a shaping item (route_rows).
   [ "$(state_of 'prune the hooks')" = '- [ ]' ] || fail "an L cleanup row was started"
   assert_equal "$(pr_lane_keys)" 'add a panel,bump jq'
-  g=$(agent-queue list --json --state queued | jq -r 'select(.title | test("add a timer panel")) | .slug')
+  g=$(agent-queue list --json --state queued,held | jq -r 'select(.title | test("add a timer panel")) | .slug')
   run item_brief "$(agent-queue show "$g" --json)"
   refute_output --partial -- '--pr-only'
   assert_output --partial 'agent-land refuses a tier-3 PR without that line'

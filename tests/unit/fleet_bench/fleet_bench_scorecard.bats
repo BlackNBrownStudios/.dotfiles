@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, the scorecard (lib/scorecard.sh): bottleneck checks, stats, sessions, the scorecard file and its sections (KPIs, breakdown, headline, trainee).
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 31 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -464,7 +463,7 @@ esac"
   refute_output --partial 'fleet-bench-nightly'
 }
 
-@test "scorecard carries the KPI table right after the headline, then the forecast, before the breakdown, the queue, the epics, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
+@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the release windows, the models, the trainee line, the sources, the sizes, the sections, the agent depth and the session time" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
@@ -472,22 +471,19 @@ esac"
   run grep -e '^## [^V]' -e '^| revert_rate ' "$BENCH_SCORECARD_DIR/latest.md"
   assert_line --index 0 '## KPIs'
   assert_line --index 1 '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
-  assert_line --index 2 '## Forecast'
-  assert_line --index 3 '## Bottlenecks'
-  assert_line --index 4 '## Where the time went'
-  assert_line --index 5 '## Queue'
-  assert_line --index 6 '## Epic ETAs'
-  assert_line --index 7 '## Release windows'
-  assert_line --index 8 '## Models'
-  assert_line --index 9 '## Trainee'
-  assert_line --index 10 '## Sources'
-  assert_line --index 11 '## Canary lanes'
-  assert_line --index 12 '## Task matrix'
-  assert_line --index 13 '## Sizes and kinds'
-  assert_line --index 14 '## Sections'
-  assert_line --index 15 '## Agent depth'
-  assert_line --index 16 '## Session time'
+  assert_line --index 2 '## Bottlenecks'
+  assert_line --index 3 '## Where the time went'
+  assert_line --index 4 '## Queue'
+  assert_line --index 5 '## Release windows'
+  assert_line --index 6 '## Models'
+  assert_line --index 7 '## Trainee'
+  assert_line --index 8 '## Sources'
+  assert_line --index 9 '## Sizes and kinds'
+  assert_line --index 10 '## Sections'
+  assert_line --index 11 '## Agent depth'
+  assert_line --index 12 '## Session time'
   refute_line '## Sessions'
+  refute_line '## Epic ETAs'
 }
 
 @test "scorecard KPIs end with calls per passing wake and per wake, from agent-usage wakes" {
@@ -739,13 +735,13 @@ scorecard_with_data() {
     echo "{\"id\":\"r3\",\"ts\":\"$now_iso\",\"lane\":\"trainee\",\"ran\":\"beam\",\"harness\":\"ocfree\",\"outcome\":\"failed\"}"
     echo "{\"id\":\"r4\",\"ts\":\"$now_iso\",\"lane\":\"opus\",\"ran\":\"opus\",\"outcome\":\"ok\"}"
   } > "$BENCH_LANE_LOG"
-  printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #pts/N\"}]}'" > "$SANDBOX/bin/pool-stub"
+  printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #size/ a trainee takes (s)\"}]}'" > "$SANDBOX/bin/pool-stub"
   chmod +x "$SANDBOX/bin/pool-stub"
   export BENCH_TRAINEE_CMD=pool-stub BENCH_PROMOTE_CMD=true   # model-lane score --dry gives no trainee line
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
   BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_output --partial '- Pool: 0 of 9 open agent-board rows, most turned away: it carries no #pts/N (4)'
+  assert_output --partial '- Pool: 0 of 9 open agent-board rows, most turned away: it carries no #size/ a trainee takes (s) (4)'
   assert_output --partial '- Floor now: shut, k3s nodes red, and the gateway is not ready'
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
   assert_output --partial '| ocfree:beam | 1 | 0 | 0 | 0 | 0 | 0 |'

@@ -61,9 +61,9 @@ pub struct Prompt {
 
 /// The table's columns, in `tasks::Row`'s COLUMNS order so the sort mark lands on its header.
 /// The row's whole text is the preview's, under the rows.
-const HEADER: [&str; 16] = [
+const HEADER: [&str; 15] = [
     "SECTION", "TYPE", "AREA", "TITLE", "EPIC", "PRIORITY", "STATE", "WHEN", "PROJECT", "OWNER",
-    "ID", "VERSION", "SIZE", "PTS", "TIER", "SINCE",
+    "ID", "VERSION", "SIZE", "TIER", "SINCE",
 ];
 
 #[derive(Debug, Default)]
@@ -243,6 +243,14 @@ impl TaskView {
         self.ask(label, on(&r, verb))
     }
 
+    /// The table's `s`, which is Start here; past HEADER are terms with no column to mark.
+    fn next_sort(&mut self) {
+        self.table.key::<Row>(KeyCode::Char('s'));
+        while (self.table.mark::<Row>()).is_some_and(|(at, _)| at >= HEADER.len()) {
+            self.table.key::<Row>(KeyCode::Char('s'));
+        }
+    }
+
     /// `page` is the body's height, for PgUp/PgDn.
     pub fn key(&mut self, k: KeyEvent, f: Option<&Feed>, page: usize) -> Ask {
         if let Some(p) = self.prompt.as_mut() {
@@ -276,20 +284,14 @@ impl TaskView {
             })
         };
         match k.code {
-            KeyCode::Char('/' | 'f' | 'S') => {
+            KeyCode::Char('f') => {
+                let rows = scoped(f, self);
+                self.table.view.cycle_shown(&rows);
+            }
+            KeyCode::Char('/' | 'S') => {
                 self.table.key::<Row>(k.code);
             }
-            // The table's `s`, which is Start here; past HEADER are terms with no column to mark.
-            KeyCode::Char('c') => {
-                self.table.key::<Row>(KeyCode::Char('s'));
-                while self
-                    .table
-                    .mark::<Row>()
-                    .is_some_and(|(at, _)| at >= HEADER.len())
-                {
-                    self.table.key::<Row>(KeyCode::Char('s'));
-                }
-            }
+            KeyCode::Char('c') => self.next_sort(),
             KeyCode::Esc => {
                 self.table.clear();
                 self.said = None;
@@ -441,7 +443,7 @@ fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
     let state = if r.state == "doing" {
         cell("doing", p.good())
     } else {
-        cell(r.state.clone(), Default::default())
+        cell(r.state_word().to_string(), Default::default())
     };
     let mut title = "  ".repeat(if tree { r.depth } else { 0 }) + r.title.text();
     if r.requested {
@@ -463,7 +465,6 @@ fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
         or_dash(r.id.as_deref()),
         or_dash(r.version.as_deref()),
         or_dash(r.size.as_deref()),
-        r.points.map_or("-".to_string(), |n| n.to_string()).into(),
         r.tier.map_or("-".to_string(), |t| t.to_string()).into(),
         or_dash(r.since.as_deref().map(|d| d.get(5..).unwrap_or(d))),
     ]
@@ -513,11 +514,8 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             w,
         ));
     }
-    for e in &f.errors {
-        out.push(clip_line(
-            Line::styled(format!("no forecast or queue state: {e}"), p.warn()),
-            w,
-        ));
+    for e in &f.unread() {
+        out.push(clip_line(Line::styled(e.to_string(), p.warn()), w));
     }
     out.push(Line::raw(""));
     if rows.is_empty() {
@@ -534,8 +532,8 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             ))
             .map(|(r, s)| row(r, s, &v.table.view, p))
             .collect(),
-        // Indices are HEADER's: the area stays with the title, the type and points drop first.
-        keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 13, 11, 12, 15, 14],
+        // Indices are HEADER's: the area stays with the title, the type drops first.
+        keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 11, 12, 14, 13],
         flex: Some(3),
         flexmin: 20,
         flexkeep: true,
@@ -757,7 +755,7 @@ pub(crate) mod tests {
         // each project's tree are the next three chips.
         let s = text(&f, &v, 120);
         assert!(
-            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0  held 0"),
+            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0"),
             "{s}"
         );
         v.table.view.state = "all".into();
@@ -768,7 +766,7 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(
-            s.contains("all 4  in progress 0  held 0  filed today 0  urgent 1"),
+            s.contains("all 4  in progress 0  filed today 0  urgent 1"),
             "{s}"
         );
         // Each section is named once, over its first row, then the closed rows with day and PR.
@@ -780,7 +778,7 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(s.contains("demo"), "{s}");
-        // The type, area and points outrank the version, which a wider screen shows.
+        // The type and area outrank the version, which a wider screen shows.
         assert!(at("TITLE") > at("AREA") && at("AREA") > at("TYPE"), "{s}");
         assert!(text(&f, &v, 160).contains("v0.1.0"));
         // j/k follow the page's order, not the feed's.
@@ -809,6 +807,15 @@ pub(crate) mod tests {
             !text(&f, &one, 120).contains("in the daily note"),
             "one project's rows have no Focus count"
         );
+    }
+
+    #[test]
+    fn f_steps_past_the_groups_no_record_counts() {
+        let f = fixture();
+        let mut v = every_owner();
+        v.table.view.state = "agents".into();
+        v.key(key('f'), Some(&f), 10);
+        assert_eq!(v.table.view.state, "epics", "their chips are not drawn");
     }
 
     #[test]

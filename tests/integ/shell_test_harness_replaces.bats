@@ -72,7 +72,7 @@ ONE_FILE=(
 
 LINT_AND_OTHER=(
   'tests/lint.sh --changed' 'tests/lint.sh --only a.sh b.sh' 'tests/docker.sh --image' 'make -C tests bootstrap'
-  'make -C tests help' 'make -C tests clean' 'make -C tests' 'make build' 'tests/pick.sh unit origin/main'
+  'make -C tests help' 'make -C tests clean' 'make -C tests' 'make build' 'tests/pr-files.sh unit origin/main'
   'cargo build --release' 'cargo check' 'cargo clippy --tests' 'ls tests/unit/*.bats' 'grep -rn bats tests'
   'rg -n docker.sh .' 'rg test-pr .' 'git log --grep test' 'git diff tests/run-bats.sh' 'vim tests/unit/x.bats'
   'echo make test' 'git commit -m "make -C tests test-pr is denied"' $'cat <<EOF\nbats tests/unit\nEOF'

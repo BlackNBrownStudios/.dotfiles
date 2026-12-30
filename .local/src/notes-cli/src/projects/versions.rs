@@ -23,7 +23,7 @@ pub fn archive(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         bail!("'{name}' is already archived at {}", dest.display());
     }
     fs::rename(&src, &dest)?;
-    move_lane(p, "Current", "Archived", name, &lane_target(&dest))?;
+    move_lane(p, "Current", "Archived", name, &front_page(&dest))?;
     log.info("projects", &format!("archived {name}"));
     println!("archived {name} -> {}", dest.display());
     Ok(())
@@ -50,7 +50,7 @@ pub fn restore(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     }
     fs::create_dir_all(cur_root)?;
     fs::rename(&src, &dest)?;
-    move_lane(p, "Archived", "Current", name, &lane_target(&dest))?;
+    move_lane(p, "Archived", "Current", name, &front_page(&dest))?;
     log.info("projects", &format!("restored {name}"));
     println!("restored {name} -> {}", dest.display());
     Ok(())
@@ -121,7 +121,7 @@ pub(super) fn move_with(
     // Both index rewrites are built BEFORE the dir moves, so nothing is half-done if one
     // cannot be read. The link names the same file the source lane did (sheet, else
     // summary), re-rooted under the destination.
-    let target = to.join(lane_target(&from).file_name().unwrap_or_default());
+    let target = to.join(front_page(&from).file_name().unwrap_or_default());
     let src_index = src.project_index.as_ref().and_then(|idx| {
         let c = fs::read_to_string(idx).ok()?;
         let c = remove_from_lane(&c, lane, name)?;

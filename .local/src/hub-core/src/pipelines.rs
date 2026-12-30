@@ -95,6 +95,7 @@ impl Row for Pipeline {
     const FACETS: &'static [&'static str] = &["repo", "trigger", "nightly"];
     const LEAD: &'static str = "pipeline";
     const GLANCE: &'static [&'static str] = &["state", "next", "pass"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("red", "its last run on the base failed"),
         (
@@ -239,6 +240,7 @@ impl Row for DetailRun {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["started", "result"];
+    const STATUS: &'static str = "result";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -334,10 +336,6 @@ struct File<'a> {
     night: Option<(&'static str, &'a str)>,
 }
 
-fn base_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 fn trigger_word(event: &str) -> &str {
     match event {
         "schedule" => "cron",
@@ -374,7 +372,10 @@ fn files_of<'a>(repo: &'a CiRepo, errors: &mut Vec<String>) -> Vec<File<'a>> {
     let sets = [("on", &n.night), ("wide", &n.wide), ("held", &n.held)];
     for (word, set) in sets {
         for (name, title) in set {
-            match out.iter_mut().find(|f| base_name(f.path) == name) {
+            match out
+                .iter_mut()
+                .find(|f| agent_core::caller::base(f.path) == name)
+            {
                 Some(f) => f.night = Some((word, title.as_str())),
                 None => errors.push(format!(
                     "{}: config/ci/nightly.json names {name}, which is not a workflow on {}",
@@ -526,7 +527,7 @@ fn one<'a>(
         (Some((_, t)), _) => t.to_string(),
         (None, Some(w)) if !w.workflow.is_empty() => w.workflow.clone(),
         _ => one_title(&runs).unwrap_or_else(|| {
-            base_name(f.path)
+            agent_core::caller::base(f.path)
                 .trim_end_matches(".yml")
                 .trim_end_matches(".yaml")
                 .to_string()
@@ -1149,7 +1150,7 @@ mod tests {
         let mut errors = vec![];
         let night: Vec<_> = files_of(&repo, &mut errors)
             .iter()
-            .map(|f| (base_name(f.path), f.night))
+            .map(|f| (agent_core::caller::base(f.path), f.night))
             .collect();
         assert_eq!(
             night,

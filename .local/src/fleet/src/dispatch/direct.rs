@@ -66,7 +66,7 @@ pub(super) fn restore(verb: &str, base: &str) {
     );
 }
 
-/// The board's trailing tags (#pts/3 #size/s) are no part of a commit or PR title.
+/// The board's trailing tags (#size/s #high) are no part of a commit or PR title.
 fn title_of(headline: &str) -> String {
     let mut s = headline;
     let mut cut = false;
@@ -334,10 +334,7 @@ mod tests {
 
     #[test]
     fn a_title_drops_the_boards_trailing_tags() {
-        assert_eq!(
-            title_of("fix(x): a thing #pts/3 #size/s"),
-            "fix(x): a thing"
-        );
+        assert_eq!(title_of("fix(x): a thing #size/s #high"), "fix(x): a thing");
         assert_eq!(title_of("fix(x): a  thing #size/s  "), "fix(x): a  thing");
         // NEGATIVE CONTROL: a tag inside the title stays, and so does a title of tags alone
         assert_eq!(title_of("fix: #42 is wrong"), "fix: #42 is wrong");

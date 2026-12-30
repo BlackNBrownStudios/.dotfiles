@@ -340,7 +340,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
             - [ ] Fix(Area): wrong case #low\n\
             - [ ] feat(ok): {long} #low\n\
             - [ ] feat(two): both #urgent #c1104 #low #c1105\n\
-            - [ ] chore(old): dead tags #oneshot #ci #high\n\
+            - [ ] chore(old): dead tags #oneshot #ci #o #high\n\
             - [ ] chore(old): stamped the old way #high <!-- since:2026-10-01 -->\n\
             - [x] fix(done): closed rows skip the grammar #c1101 #c1102 <!-- pr:3 -->\n"
     );
@@ -352,6 +352,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
                 "line 8: #c1104 #c1105 created stamps, keep the first",
                 "line 9: #oneshot is retired (nothing reads it)",
                 "line 9: #ci is retired (nothing reads it)",
+                "line 9: #o is retired (nothing reads it)",
                 "line 10: since: is retired, the created stamp is #cMMDD",
                 "2 open row(s) not in `type(area): title` form (first: line 5; `notes doctor --projects --untyped` proposes each)",
                 "1 open row(s) with a title over 80 chars, detail goes on an indented line (first: line 7)",
@@ -360,7 +361,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
         );
     assert_eq!(
         row_findings(&sheet, false).len(),
-        5,
+        6,
         "the human sheet takes free text: only the stamp checks apply"
     );
     let clean = "- [ ] fix(a-b2): fine #high <!-- id:xy-1 -->\n\
@@ -403,6 +404,35 @@ fn an_epic_carries_no_priority_tag() {
     let row = "- [ ] fix(ui): a fault #high <!-- id:xy-5 -->";
     assert_eq!(unrank_epic("- [ ] fix(ui): a fault #high", row.into()), row);
     assert!(refuse_epic_priority(row).is_ok());
+}
+
+#[test]
+fn a_retired_tag_family_is_refused_on_a_new_row_and_flagged_by_doctor() {
+    let err = refuse_retired_tag("", "- [ ] fix(ui): a #pts/3")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("#pts/3 is retired"), "{err}");
+    assert!(
+        refuse_retired_tag("", "- [ ] fix(ui): a #PTS/5").is_err(),
+        "any case"
+    );
+    // NEGATIVE CONTROL: a size tag, a word that only starts like one, and a row that already
+    // had the tag (so it can be stripped or closed) all pass.
+    assert!(refuse_retired_tag("", "- [ ] fix(ui): a #size/s #ptsx").is_ok());
+    // the older retired words stay doctor-only, never a write refusal
+    assert!(refuse_retired_tag("", "- [ ] fix(ui): a #ci #ai #oneshot #ci/x").is_ok());
+    let old = "- [ ] fix(ui): a #pts/3 <!-- id:xy-1 -->";
+    assert!(refuse_retired_tag(old, "- [x] fix(ui): a #pts/3 <!-- id:xy-1 -->").is_ok());
+    assert!(
+        refuse_retired_tag("", "- [ ] fix(ui): a <!-- #pts/3 -->").is_ok(),
+        "marker text"
+    );
+    let got = row_findings("- [ ] fix(ui): a #pts/8 <!-- id:xy-2 -->\n", false);
+    assert!(
+        got.iter()
+            .any(|f| f == "line 1: #pts/8 is retired (nothing reads it)"),
+        "{got:?}"
+    );
 }
 
 #[test]

@@ -18,7 +18,10 @@ use std::process::{Command, Stdio};
 
 mod prcache;
 pub(super) mod redgreen;
+mod resource;
 mod review;
+
+pub use resource::resource_held;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
 pub(super) const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
@@ -177,7 +180,7 @@ fn starts_word(s: &str, i: usize) -> bool {
 }
 
 /// `s` split after its leading digits, at least one: the number and the rest.
-fn split_digits(s: &str) -> Option<(&str, &str)> {
+pub(super) fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     (e > 0).then(|| s.split_at(e))
 }
@@ -301,6 +304,24 @@ pub fn item_grant_names(f: &str) -> String {
     };
     let text = format!("{}\n{}", head(f, "title"), body(Path::new(f)));
     grant_names(&id, &text, &head(f, "plan"))
+}
+
+/// The machine filers whose item a return may file a row for while an ask holds it: each files one
+/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
+/// the item's only home while the human decides (ar-12008).
+const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+
+/// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
+/// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
+/// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
+/// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
+pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
+    !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
+}
+
+/// Whether a return's gates, in board form and each pending (returnverbs named_gates), hold an ask.
+pub(crate) fn ask_gated(gates: &str) -> bool {
+    gates.split_whitespace().any(|g| g.starts_with("ask/"))
 }
 
 /// human_work: the human asked for this work: added --from human, or a #requested row.
@@ -577,20 +598,7 @@ impl<'a> Eval<'a> {
     /// hold_pending: who holds that agent-hold resource and why, or nothing once it is free or
     /// grants one of `names`. Asked as no session: the session the item will start does not exist yet.
     pub fn hold_pending(&self, res: &str, names: &str) -> String {
-        let mut args = vec!["check", res, "--no-caller"];
-        if !names.is_empty() {
-            args.push("--for");
-            args.extend(names.split_whitespace());
-        }
-        let (rc, out) = run(&self.w.hold_bin, &args, &[]);
-        match rc {
-            0 => String::new(),
-            1 if !out.is_empty() => out
-                .strip_prefix(&format!("held: {res} "))
-                .unwrap_or(&out)
-                .to_string(),
-            _ => format!("agent-hold check failed, exit {rc}"),
-        }
+        resource::pending(&self.w.hold_bin, res, names)
     }
 
     /// hold_tag: a hold:<resource> tag's answer. A hold that grants no name passes none, so its
@@ -780,7 +788,7 @@ impl<'a> Eval<'a> {
         }
         if let Some((why, dead)) = self
             .tags_hold(tags, file, dep, desk_scan)
-            .or_else(|| self.taken_wait(dep))
+            .or_else(|| self.taken_wait(dep, &h.stack))
             .or_else(|| self.row_wait(dep))
         {
             (h.why, h.dead) = (why, dead);
@@ -807,16 +815,17 @@ impl<'a> Eval<'a> {
     /// The item at `file` waits on the gates of its own row and of each row it `takes:` (gate::Taken,
     /// ar-10219, ar-11125): a plan phase item would otherwise start a row past a gate promote holds it
     /// on. `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
-    /// file (hold::head reads none), or one that names no row.
-    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+    /// file (hold::head reads none), or one that names no row. `stack` is the review stack it starts on, if any.
+    fn taken_wait(&mut self, file: &str, stack: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
             return None;
         }
+        let reviewed = self.reviewed_rows(stack);
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys)
+            .wait(&keys, &reviewed)
     }
 
     /// The queued item at `file` waits while another item is ahead of it on a board row it works

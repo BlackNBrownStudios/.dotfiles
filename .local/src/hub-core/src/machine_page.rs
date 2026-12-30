@@ -141,6 +141,7 @@ impl Row for RecentJob {
     const FACETS: &'static [&'static str] = &["repo", "runner", "conclusion"];
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["conclusion", "took"];
+    const STATUS: &'static str = "conclusion";
 
     fn val(&self, col: &str) -> Val {
         let text = Val::word;
@@ -381,11 +382,6 @@ fn runners(infra: &Infra, host: &str) -> HashSet<String> {
         .collect()
 }
 
-/// `45%`.
-fn pct(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
-}
-
 /// A unix time as a date and clock: `Nov 11 18:15`.
 fn when(epoch: i64) -> String {
     Local
@@ -399,7 +395,7 @@ fn parts(m: &Machine, split: &HostSpace, grafana: Option<&str>, at: u64) -> Vec<
     let mut out = vec![];
     let now = match m.cpu {
         Some(cpu) => {
-            let mut bits = vec![format!("cpu {}", pct(cpu))];
+            let mut bits = vec![format!("cpu {}", crate::jobpods::percent(cpu))];
             if let Some(l) = m.load {
                 bits.push(match m.cores {
                     Some(c) => format!("load {l:.1} of {c:.0} cores"),

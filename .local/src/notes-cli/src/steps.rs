@@ -267,11 +267,6 @@ fn finish_problems(r: &mut Row, notes: &HashMap<String, String>) {
     r.problems.truncate(MAX_PROBLEMS);
 }
 
-/// Nearest-rank percentile of sorted `v`.
-fn pct(v: &[i64], p: usize) -> Option<i64> {
-    (!v.is_empty()).then(|| v[((v.len() * p).div_ceil(100)).max(1) - 1])
-}
-
 /// One empty row per step; `done` also holds its ok, failed and cancelled counts and its lead.
 fn blank_rows() -> Vec<Row> {
     steps()
@@ -411,15 +406,15 @@ pub fn replay(
         r.items.sort_unstable();
         d.sort_unstable();
         r.dwell_n = d.len();
-        r.dwell_p50_min = pct(d, 50);
-        r.dwell_p90_min = pct(d, 90);
+        r.dwell_p50_min = agent_core::percentile(d, 50).copied();
+        r.dwell_p90_min = agent_core::percentile(d, 90).copied();
         finish_problems(r, &notes);
     }
     lead.sort_unstable();
     if let Some(r) = rows.iter_mut().find(|r| r.step == "done") {
         r.lead_n = Some(lead.len());
-        r.lead_p50_min = pct(&lead, 50);
-        r.lead_p90_min = pct(&lead, 90);
+        r.lead_p50_min = agent_core::percentile(&lead, 50).copied();
+        r.lead_p90_min = agent_core::percentile(&lead, 90).copied();
     }
     (rows, stays.lanes(&at, h24, to))
 }
@@ -702,14 +697,14 @@ mod tests {
                 "added",
                 "outbox",
                 "",
-                "#agent #p:bk one tailwind config #pts/2",
+                "#agent #p:bk one tailwind config",
             ),
             ev(
                 "10:01",
                 "moved",
                 "outbox",
                 "bk",
-                "#agent one tailwind config #of/ar-4791 #pts/2 #normal",
+                "#agent one tailwind config #of/ar-4791 #normal",
             ),
             with(
                 ev(
@@ -717,7 +712,7 @@ mod tests {
                     "filed",
                     "bk",
                     "bk",
-                    "#agent one tailwind config #of/ar-4791 #pts/2 #normal",
+                    "#agent one tailwind config #of/ar-4791 #normal",
                 ),
                 Some("bk-241"),
                 None,
@@ -970,13 +965,6 @@ mod tests {
         let b = get(&rows, "backlog");
         assert_eq!((b.in_24h, b.out_24h, b.open), (1, 1, 0));
         assert_eq!(get(&rows, "running").in_24h, 2);
-    }
-
-    #[test]
-    fn nearest_rank_percentiles() {
-        let v: Vec<i64> = (1..=10).collect();
-        assert_eq!((pct(&v, 50), pct(&v, 90)), (Some(5), Some(9)));
-        assert_eq!(pct(&[], 50), None);
     }
 
     fn item_ev(ts: &str, action: &str, to: &str, item: &str, why: &str) -> Event {

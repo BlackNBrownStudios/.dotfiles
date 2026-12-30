@@ -15,7 +15,7 @@
 #   dotfiles-autopull --build <name>...  the installer's builds (build_local_rust_tools): the named tools at
 #                                   the public checkout's HEAD, put in its target/release; it pulls and
 #                                   links nothing, waits for a pass or round that runs, and exits 1 when
-#                                   a named build failed at HEAD or a fleet front's did not end in its budget (build_named)
+#                                   a named build failed at HEAD, a fleet front's did not end in its budget, or each after round gave way (build_named)
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -99,6 +99,7 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pas
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
 AFTER_SECS="${DOTFILES_AUTOPULL_AFTER_SECS:-3600}" # mechanism: a guard on a hung build, 8x the slowest crate seen
+AFTER_STOPS=2 # measured: razer-laptop 2026-12-29, 9 of 13 agent-web streaks ended at 1 or 2 stops, the rest ran to 6 (after_give_way)
 # Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # One deadline for every staged build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
@@ -686,6 +687,7 @@ build_at() {
       CUT=1
     elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
       announce "~: $(round_end_why "$rc" "$bins")"
+      [ "$rc" -ne 77 ] || YIELDED=1
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
@@ -743,15 +745,13 @@ build_crate() {
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
-    write_stamp "$AFTER_PID" "$!"
-    # A staged build that began its wait before that pid was written found nothing to stop, so this build stops itself:
-    # by its own child's pid, since that child may not have exec'd timeout yet for after_give_way's args check to see.
+    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0))"
+    # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
     ! staged_waits || stop_after "$!"
     wait "$!"
     rc=$?
-    rm -f "$AFTER_PID"
-    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_YIELD"; return 77; }
-    rm -f "$AFTER_YIELD"
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
+    rm -f "$AFTER_PID" "$AFTER_YIELD" "$built.stops"
   else
     building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
     rc=$?
@@ -777,14 +777,14 @@ staged_waits() {
   pid=$(cat "$STAGED_WAIT" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
-# after_give_way -> stops the after build that is compiling now, if one is, so the staged build that calls it takes the
-# build slot at once. The after build keeps the units it finished, and the pass's own after round (after_pass) builds the
-# rest. Why: on 2026-12-23, 26 of 53 staged cuts on ctl-hel1 spent the 900s budget waiting on the slot while an after
-# round of 22 to 63 minutes rebuilt hub-core for agent-web and hub at 1 job (ar-11118). Only its own process is stopped:
-# the pid file must name a timeout that builds into the after tree.
+# after_give_way -> stops the after build that is compiling now (only a timeout that builds into the after tree), so a staged
+# build takes the slot at once; after_pass finishes it from the units it kept. Why: 26 of 53 staged cuts on ctl-hel1 spent
+# their 900s waiting on the slot (2026-12-23, ar-11118). One stopped AFTER_STOPS times in a row first gets half that budget
+# to end: razer-laptop's hub ran old code for 2h (2026-12-29, ar-12119).
 after_give_way() {
-  local pid
-  pid=$(cat "$AFTER_PID" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  local pid stops
+  read -r pid stops 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  [ "${stops:-0}" -lt "$AFTER_STOPS" ] || ! flock -w "$((BUILD_SECS / 2))" "$BUILD_SLOT" true || return 0
   grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
   stop_after "$pid"
 }
@@ -871,9 +871,9 @@ restart_built() {
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
 # the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers).
+# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). 77: a build gave way (after_named).
 after_round() {
-  local rev BUILT='' REBUILT='' BUILD_TREE="$BUILD_DIR/after"
+  local rev BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
   rm -f "$BUILD_TREE/failed"
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
@@ -883,6 +883,7 @@ after_round() {
   relink_moved
   restart_built < <(rust_targets "$rev" after)
   [ -z "$REBUILT" ] || attach_timers
+  [ -z "$YIELDED" ] || return 77
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
@@ -890,33 +891,26 @@ after_round() {
 # the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
 # ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
 # to; no request waits on the lock. A missing or failing flock runs the round here. A work machine builds
-# no fleet crate in a pass. --build waits for a running round instead. Its round builds only
-# its names and so serves no request: one a pass made before or during it gets a full round next.
+# no fleet crate in a pass. --build runs its own rounds (after_named) and serves no request.
 after_build() {
-  local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked last rc wait=(-n)
-  if [ -n "$BUILD_NAMES" ]; then wait=(); elif [ -n "$WORK" ]; then return 0; fi
+  local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked rc
+  [ -z "$WORK" ] || return 0
   mkdir -p "$CACHE_DIR" 2>/dev/null
-  [ -n "$BUILD_NAMES" ] || write_stamp "$f" "$(date +%s%N)"
+  write_stamp "$f" "$(date +%s%N)"
   command -v flock >/dev/null 2>&1 || { after_round; return 0; }
   while :; do
     started=$(date +%s%N)
-    DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o ${wait[@]+"${wait[@]}"} -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
+    DOTFILES_AUTOPULL_BUILD_NAMES='' flock -o -n -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
     rc=$?
     case $rc in
-      0) ;;
+      0 | 77) ;; # a round that gave way: the pass that stopped it asks for the next one
       75) return 0 ;;
       *) after_round; return 0 ;;
     esac
     asked=$(cat "$f" 2>/dev/null)
     # A full round goes by its own start, never the file read back: one it cannot write would loop it.
-    if [ -z "$BUILD_NAMES" ]; then
-      write_stamp "$served" "$started"
-      last=$started
-    else
-      last=$(cat "$served" 2>/dev/null) || last=0
-    fi
-    [[ "$asked" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$last" ] || return 0
-    BUILD_NAMES='' wait=(-n)
+    write_stamp "$served" "$started"
+    [[ "$asked" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$started" ] || return 0
   done
 }
 
@@ -1145,9 +1139,14 @@ held_checkout() {
 # pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
 backstop() {
   gave_way || held_checkout || return 0
+  request_pass || log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
+}
+
+# request_pass -> a detached --now request for the public checkout, as agent-land files one, free of this process's state.
+request_pass() {
   env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
-    bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
-    log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
+    -u DOTFILES_AUTOPULL_BUILD_NAMES -u DOTFILES_AUTOPULL_FAILED_OUT \
+    bash "$AUTOPULL_SELF" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&-
 }
 
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
@@ -1381,7 +1380,7 @@ pulled_since() {
 }
 
 # The after round, as after_build runs it under after.lock.
-[ "${1:-}" != --after-round ] || { after_round; exit 0; }
+[ "${1:-}" != --after-round ] || { after_round; exit; }
 [ "${1:-}" != --staged-round ] || { staged_round; exit; }
 
 if [ "${1:-}" = --build ]; then

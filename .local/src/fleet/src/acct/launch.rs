@@ -213,8 +213,26 @@ fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
     // An account session's harness is claude, which the Stop hook records when none is set: a
     // gateway parent's AGENT_HARNESS (claude-lazer) must not label it.
     cmd.env_remove("AGENT_HARNESS");
-    cmd.args(["scope", "claude"]).args(args);
+    cmd.args(["scope", "claude"]);
+    if is_hand_start(args) {
+        cmd.arg("--settings").arg(hand_settings(&c.local));
+    }
+    cmd.args(args);
     exec_or_die("run", &mut cmd)
+}
+
+/// The settings a session the human opens runs on, over the shared ones: its wider compaction window.
+/// A flag, not an env var, so nothing the session starts inherits it. `local` is `<checkout>/.local`.
+pub(crate) fn hand_settings(local: &Path) -> PathBuf {
+    local.with_file_name(".config/claude/hand-settings.json")
+}
+
+/// Whether `run`'s arguments open a session for the human: not a headless `-p` child, nor a caller
+/// that brings its own `--settings`, which Claude would read instead of this one.
+fn is_hand_start(args: &[String]) -> bool {
+    !args.iter().any(|a| {
+        matches!(a.as_str(), "-p" | "--print" | "--settings") || a.starts_with("--settings=")
+    })
 }
 
 /// exec `cmd`; on failure the shell's codes, 127 for a command not found and 126 for any other.
@@ -448,6 +466,25 @@ mod tests {
         std::fs::write(&f, "export T9=\"$1 a=b\"; exec \"${@:2}\"\n").unwrap();
         let got = telemetry_env(&s.0, "launch");
         assert!(got.contains(&("T9".into(), "launch a=b".into())), "{got:?}");
+    }
+
+    #[test]
+    fn a_hand_start_gets_a_wider_window_and_a_headless_or_configured_one_nothing() {
+        let words = |a: &str| a.split(' ').map(String::from).collect::<Vec<_>>();
+        for hand in ["", "-r sid-1", "--permission-mode plan -c"] {
+            assert!(is_hand_start(&words(hand)), "{hand}");
+        }
+        for not in ["-p hi", "--print hi", "--settings /x", "--settings=/x"] {
+            assert!(!is_hand_start(&words(not)), "{not}");
+        }
+        // The file it names sets a wider window than the shared settings a dispatched session runs on.
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
+        let window = |f: &Path| {
+            let v = json::parse(&std::fs::read_to_string(f).unwrap()).unwrap();
+            v.get("autoCompactWindow").and_then(Value::as_f64).unwrap()
+        };
+        let hand = window(&hand_settings(&root.join(".local")));
+        assert!(hand > window(&root.join(".claude/settings.json")), "{hand}");
     }
 
     #[test]

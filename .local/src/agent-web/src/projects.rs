@@ -56,11 +56,8 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
         cards: cards.into_iter().cloned().collect(),
         unlinked: p.unlinked.clone(),
         errors: p.errors.clone(),
-        board_open: p.board_open,
-        board_backlog: p.board_backlog,
-        board_running: p.board_running,
-        board_queued: p.board_queued,
-        board_waiting: p.board_waiting,
+        board: p.board.clone(),
+        board_rows: vec![],
         board_epics: p.board_epics,
         board_human: p.board_human,
         board_profiles: p.board_profiles.clone(),
@@ -208,6 +205,7 @@ async fn read_page(name: String) -> Read {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_count::BoardCount;
 
     fn cards() -> Projects {
         let card = |name: &str, stage: &str, waiting: usize| Card {
@@ -221,10 +219,12 @@ mod tests {
             cards: vec![card("garden", "alpha", 1), card("demo", "beta", 0)],
             unlinked: vec![hub_core::display::Shown::note("dotfiles: tidy")],
             errors: vec![hub_core::display::Shown::note("notes projects failed")],
-            board_open: Some(7),
-            board_running: Some(2),
-            board_queued: Some(1),
-            board_waiting: Some(4),
+            board: Some(BoardCount {
+                started: 3,
+                not_started: 4,
+                ..Default::default()
+            }),
+            board_rows: vec![Default::default()],
             board_epics: Some(3),
             board_7d: None,
             ..Default::default()
@@ -323,17 +323,20 @@ mod tests {
         assert_eq!(got["errors"][0]["text"], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
-        assert_eq!(got["board_open"].as_u64(), Some(7));
         assert_eq!(
             [
-                &got["board_running"],
-                &got["board_queued"],
-                &got["board_waiting"],
+                &got["board"]["started"],
+                &got["board"]["not_started"],
                 &got["board_epics"]
             ]
             .map(|v| v.as_u64()),
-            [Some(2), Some(1), Some(4), Some(3)],
-            "the view keeps the board's split"
+            [Some(3), Some(4), Some(3)],
+            "the view keeps the board's count"
+        );
+        assert_eq!(
+            got["board_rows"],
+            json!([]),
+            "only the published document carries the rows"
         );
     }
 

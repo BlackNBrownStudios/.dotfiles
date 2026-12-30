@@ -1,7 +1,7 @@
 //! The nightly token-usage snapshots (`YYYY-MM-DD.json`; `agent-usage tokens snapshot` is their one
 //! writer): the days on disk, each day cut to what the token KPIs read, and those KPIs.
 
-use super::kpi::{median, ratio, tot};
+use super::kpi::{ratio, tot};
 use super::kpi_why::{read, Reads};
 use super::vals::{add, items};
 use crate::json::{self, Value};
@@ -120,26 +120,40 @@ pub(super) fn ratios(tw: &[&Value]) -> Reads {
     rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }
 
-/// The token KPIs over the sessions the snapshots list.
+/// The token KPIs over the sessions the snapshots list. The compacted share reads only the snapshots
+/// that count both: each day's hand sessions first compacted that day over its hand sessions active
+/// that day, so a session active on two days counts twice below the line (no snapshot names it).
 pub(super) fn sessions(tw: &[&Value]) -> Reads {
     let hand = |k: &str| {
         let each = tw
             .iter()
             .flat_map(|r| r.dig(&["hand_to_compact", k]).items());
-        median(each.collect())
+        json::median(each.collect())
     };
     let start_med = (tw.iter().map(|r| r.at("start_context_median")))
         .filter(|v| v.as_f64().is_some())
         .collect();
     let compactions = per(tw, &["compactions"], &["sessions"]);
+    let (h_did, h_all) = (
+        ["hand_to_compact", "compacted"],
+        ["hand_to_compact", "sessions"],
+    );
+    let counted = |r: &&Value| r.dig(&h_did).as_f64().is_some() && r.dig(&h_all).as_f64().is_some();
+    let th: Vec<&Value> = tw.iter().copied().filter(counted).collect();
     let no_start = "no token-usage snapshot has a first-turn median";
     let no_session = "the token-usage snapshots count no session";
     let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
+    let no_hand_session = "the token-usage snapshots count no hand-driven session";
     let rows = [
-        ("start_context_median", median(start_med), no_start),
+        ("start_context_median", json::median(start_med), no_start),
         ("compactions_per_session", compactions, no_session),
         ("hand_prompts_to_compact", hand("prompts"), no_hand),
         ("hand_responses_to_compact", hand("responses"), no_hand),
+        (
+            "hand_compacted_share",
+            per(&th, &h_did, &h_all),
+            no_hand_session,
+        ),
     ];
     rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }

@@ -37,8 +37,8 @@
 #       is not scored, so silence never counts as agreement.
 #
 #   judge-eval promote [--any-prompt] [--ask] [--json]
-#       each shadow cell of the answer judge against the bar for its level: the setting
-#       runner.ask-judge.PROMOTE_BAR_<LEVEL> (settings.md), the Wilson 95% lower bound, in percent,
+#       each shadow cell of the answer judge against the bar for its level: the line
+#       PROMOTE_BAR_<LEVEL> of ask-judge.conf, the Wilson 95% lower bound, in percent,
 #       its precision must reach.
 #       A level with no bar (fleet) and a hard-stop type are never candidates, and a
 #       cell is held while a narrower cell of its type is shadow with scored answers under its
@@ -242,7 +242,7 @@ eval_collect() {
     # A killed run leaves no rows: the lanes then show no verdicts, and kpi says the labels are unread.
     timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" || src_unread "$d" "review labels" &
   fi
-  # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (prompt-render.sh),
+  # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (`agent-core prompt sha`),
   # of the lanes this run scores: another lane's conf that cannot be read costs it nothing.
   # shellcheck disable=SC2086 # the lanes, one word each
   je_store shas $want > "$d/shas" & shas_pid=$!
@@ -339,22 +339,21 @@ JQ_EVAL="$JQ_EPOCH"'
        elif any($a.judge_type, $a.judge_rule; IN(($hard | splits(" +"))) and . != "") then "hard stop"
        elif ($a.judge_type // "") == "" then "untyped deferral"
        elif ($a.recommend // "") == "" then "no recommendation" else null end) as $why
+    # A grace answer (GRACE_RULES) is a deferral the judge left to the human, answered after its
+    # wait with the recommendation of the asker: unscorable, "answered by the judge".
+    | ($a.answered_by == "judge" and $kind == "answer") as $live
     | {agent: $by["ask-answers"], id: $a.id, project: $a.project, question: $a.question, rule: ($a.judge_rule // ""),
-       # An ask judged before the human-only flag (ar-4352, 2026-11-21) recorded it as level
-       # `critical`, with the level the judge gave lost; it reads as human-only with no level. The clause
-       # goes once those asks age out of the 28-day KPI window, 2026-12-19.
-       type: ($a.judge_type // ""), level: (($a.judge_level // "") | if . == "critical" then "" else . end),
+       type: ($a.judge_type // ""), level: ($a.judge_level // ""),
        level_raised: ($a.judge_level_raised == "true"),
-       human_only: ($a.judge_human_only == "true" or $a.judge_level == "critical"),
-       kind: $kind, live: ($a.answered_by == "judge"),
-       assumed: ($a.answered_by == "judge" and ($a.assume_at // "") != ""), want: $want,
+       human_only: ($a.judge_human_only == "true"),
+       kind: $kind, live: $live, assumed: ($live and ($a.assume_at // "") != ""), want: $want,
        human: (if $a.answered_by == "judge" then $a.judge_override // "" else $human // $a.answer // "" end),
        reason: ($a.judge_reason // ""), evidence: ($a.judge_evidence // ""),
        at: $a.judged_at, answered_at: $a.answered_at, judge_call: ($a.judge_call // ""),
        outcome: (if $kind == "error" then null
          # A live answer is right only when the human named its option (`kept`): `none` is a
          # message that named no option, silence, which must never count as agreement.
-         elif $a.answered_by == "judge" then
+         elif $live then
            ({"": "pending", kept: "tp", none: "unscorable"}[$a.judge_override // ""] // "fp")
          elif $a.status == "pending" then "pending"
          elif $why != null then "unscorable"
@@ -406,7 +405,7 @@ JQ_EVAL="$JQ_EPOCH"'
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
-   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at, nightly or pr words (#pts/N from inbox-size,
+   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at, nightly or pr words (#size/<x> from a sizing pass,
    # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, the PR a row waits on, or dispatch
    # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
@@ -414,7 +413,7 @@ JQ_EVAL="$JQ_EPOCH"'
    # A human re-tag (by human) stays a touch: the triager files a size, and a person changing it corrects it.
    def pass_only: prio_only or (.action == "tagged" and ((.by // "") | IN("", "human") | not)
        and (((.why // "") | split(" ") | map(select(length > 0))) as $w
-       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+|pr/[^ ]+)$|^\\+#why/[^ ]+$")))));
+       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+|pr/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
@@ -744,14 +743,14 @@ cells() {
 }
 
 # promote_json <any-prompt 0|1>: every rated shadow cell of the answer judge with its bar, its
-# status (candidate, below, held) and why. A level's bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>;
-# a level with no such row (fleet) has none, and a cell with no bar is never a candidate. Exit 1 when a
-# bar's row is there but cannot be read.
+# status (candidate, below, held) and why. A level's bar is the PROMOTE_BAR_<LEVEL> line of ask-judge.conf
+# (fleet has none, so is never a candidate); exit 1 when another level's line is missing or not a whole percent.
 promote_json() {
   local bars='{}' l v
   for l in $JUDGE_LEVELS; do
-    agent-core settings has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
-    v="$(agent-core settings require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
+    [ "$l" = fleet ] && continue
+    v="$(agent-core conf get ask-judge "PROMOTE_BAR_${l^^}")" || return 1
+    [[ "$v" =~ ^(0|[1-9][0-9]*)$ ]] && [ "$v" -le 100 ] || { echo "judge-eval: PROMOTE_BAR_${l^^} in ask-judge.conf is '$v', not a whole percent" >&2; return 1; }
     bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
@@ -785,7 +784,7 @@ promote_ask() {
   else
     approve="a session sets the $type row in DELAY_RULES to $type@$level by PR, or adds a row at $level above the type's existing one (a new row waits 0 minutes, an existing one keeps its wait)"
   fi
-  ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
+  ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the PROMOTE_BAR_${level^^} line of ask-judge.conf, moved by a PR).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
     "$ASK" post --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \

@@ -4,11 +4,11 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
-use super::kpi::put;
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::ere::Ere;
+use crate::json::put_key as put;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 
@@ -358,12 +358,11 @@ fn p90(reds: &[Value], samples: f64) -> Option<f64> {
         .iter()
         .filter_map(|r| r.at("fix_min").as_f64())
         .collect();
-    m.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    let n = m.len() as f64;
-    if m.is_empty() || n < samples {
+    if (m.len() as f64) < samples {
         return None;
     }
-    m.get(((n * 0.9).ceil() - 1.0) as usize).copied()
+    m.sort_by(f64::total_cmp);
+    agent_core::percentile(&m, 90).copied()
 }
 
 /// `(.k | ep) // 0`: an epoch, 0 for no time.

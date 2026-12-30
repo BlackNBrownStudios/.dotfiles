@@ -25,10 +25,6 @@ use crate::cases::{self, Row};
 /// mains of 2026-12-17 lasted 45 and 43 minutes.
 pub const WINDOW_HOURS: i64 = 6; // mechanism: a stale-ledger backstop 8x the longest red seen, not a tuning knob (--hours)
 
-/// The pseudo-test `tests/shard.sh` writes for a file a shard's deadline cut off: a slow pool, not
-/// a red main.
-const SHARD_DEADLINE: &str = "unfinished at the shard deadline";
-
 /// One test red on main.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Red {
@@ -108,9 +104,6 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
             continue;
         };
         let (file, name) = test_of(r);
-        if name == SHARD_DEADLINE {
-            continue;
-        }
         let span = failed
             .entry((file, name, sha.to_string()))
             .or_default()
@@ -331,17 +324,12 @@ mod tests {
     }
 
     #[test]
-    fn failures_before_the_window_and_shard_deadlines_do_not_read_red() {
+    fn failures_before_the_window_do_not_read_red() {
         let rows = [
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
         ];
         assert!(reds(&rows, "main", 150).is_empty());
-        let cut = [
-            queue(6060, BASE, 100, "a.bats", SHARD_DEADLINE, "failed"),
-            queue(5930, BASE, 200, "a.bats", SHARD_DEADLINE, "failed"),
-        ];
-        assert!(reds(&cut, "main", 0).is_empty());
     }
 
     #[test]
@@ -395,8 +383,8 @@ mod tests {
             at: 1,
         };
         assert!(fixes(&named, "tests/rust-inputs.txt"));
-        assert!(fixes(&named, "tests/pick.sh"));
-        assert!(!fixes(&named, "tests/shard.sh"));
+        assert!(fixes(&named, "tests/pick.awk"));
+        assert!(!fixes(&named, "tests/lint.sh"));
     }
 
     #[test]

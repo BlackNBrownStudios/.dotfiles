@@ -21,7 +21,7 @@ pub struct Session {
 }
 
 /// Directory holding the per-pid session files.
-fn sessions_dir() -> PathBuf {
+pub fn sessions_dir() -> PathBuf {
     home().join(".claude").join("sessions")
 }
 

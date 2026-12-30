@@ -197,6 +197,7 @@ impl crate::table::Row for Job {
     const FACETS: &'static [&'static str] = &["state", "source", "result", "host"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "started", "result"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = crate::vocab::JOBS;
 
     fn val(&self, col: &str) -> crate::table::Val {

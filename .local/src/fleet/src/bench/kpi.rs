@@ -1,16 +1,17 @@
-//! fleet-bench kpi (lib/kpi.sh gathers its rows): the windowed KPIs over
-//! the outcome, CI, canary and token rows the bash gathers. `report` grades them with the live and
-//! counted-now KPIs against the thresholds (kpi_json), `table` renders that (kpi_table), `trend` is
-//! one 7d row a day (kpi --trend) and `effect` reads the windows either side of a change. Each
-//! prints what the jq it replaced printed, byte for byte.
+//! fleet-bench kpi (native/kpi_run.rs gathers its rows): the windowed KPIs over the outcome, CI and
+//! token rows the bash gathers. `report` grades
+//! them with the live and counted-now KPIs against the thresholds (kpi_json), `table` renders
+//! that (kpi_table), `trend` is one 7d row a day (kpi --trend) and `effect` reads the windows
+//! either side of a change. Each prints what the jq it replaced printed, byte for byte.
 //!
 //! `win($t; $d)` is every ratio over the human sessions whose last update fell in the $d days up to
 //! $t; older outcome lines have no runner field, and `_runner` is where headless runs are filed. The
 //! token KPIs are sums over the nightly token-usage snapshots of the whole days in the window, all
 //! sessions (start_context_median is the median of those days' first-turn medians, a
-//! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
-//! improve and effect verdicts as a process one. A canary session is an eval, not work: it leaves
-//! the human KPIs and makes the canary ones, scored by the oracle and costed from its outcome row.
+//! hand_*_to_compact one median over every session they list, hand_compacted_share the compacted
+//! over all their hand sessions), so a token lever gets the same kpi, improve and effect verdicts
+//! as a process one. A canary session is an eval, not work: an outcome row whose items hold a
+//! canary slug leaves the human KPIs (it read canary.jsonl until ar-12044).
 //! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
 //! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
@@ -19,12 +20,13 @@
 use super::board::{values, values_with};
 use super::kpi_why::{self, read, Read, Reads};
 use super::tokens;
-use super::vals::{add, cnt, kv_text};
-pub(super) use crate::bench_store::canary::{canary_batch, canary_verdict, graded, Canary};
+use super::vals::{cnt, kv_text};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::ere::Ere;
+use crate::json::{self, put_key as put, Value};
+use crate::sessions::conf::CANARY_SLUG_RE;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Each rework KPI: its lag in days and the flag session-outcomes sets on each PR rework.
@@ -34,7 +36,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 27] = [
+const BETTER: [(&str, i8); 23] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -43,11 +45,6 @@ const BETTER: [(&str, i8); 27] = [
     ("ci_red_per_pr", -1),
     ("first_pass_share", 1),
     ("plan_gate_deny_rate", -1),
-    ("canary_runs", 0),
-    ("canary_pass_rate", 1),
-    ("canary_cost_per_task", -1),
-    ("canary_min_per_task", -1),
-    ("canary_turns_per_task", -1),
     ("responses_per_merged_pr", -1),
     ("context_per_merged_pr", -1),
     ("tool_chars_per_call", -1),
@@ -60,23 +57,12 @@ const BETTER: [(&str, i8); 27] = [
     ("compactions_per_session", -1),
     ("hand_prompts_to_compact", 1),
     ("hand_responses_to_compact", 0),
+    ("hand_compacted_share", -1),
     ("rework_candidate_7d", -1),
     ("rework_verified_30d", -1),
 ];
 
 pub(super) type Obj = Vec<(String, Value)>;
-
-/// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
-    match o.iter_mut().find(|(x, _)| x == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_string(), v)),
-    }
-}
-
-pub(super) fn string(s: &str) -> Value {
-    Value::Str(s.into())
-}
 
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {
@@ -113,48 +99,20 @@ pub(super) fn round_to(x: f64, places: i32) -> Value {
     Value::Num((x * k).round() / k)
 }
 
-/// The entry's `median`: the middle value in jq's order, as it was written, or the mean of the two
-/// middle numbers (null when either is not one, where the jq failed).
-pub(super) fn median(mut v: Vec<&Value>) -> Value {
-    v.sort_by(|a, b| json::cmp(a, b));
-    let len = v.len();
-    match (len, len % 2) {
-        (0, _) => Value::Null,
-        (_, 1) => v[(len - 1) / 2].clone(),
-        _ => match (v[len / 2 - 1].as_f64(), v[len / 2].as_f64()) {
-            (Some(a), Some(b)) => Value::Num((a + b) / 2.0),
-            _ => Value::Null,
-        },
-    }
-}
-
 /// `. > $since and . <= $t` in jq's order of values, so only a number in the window passes.
 pub(super) fn in_win(v: &Value, since: i64, t: i64) -> bool {
     json::cmp(v, &Value::Num(since as f64)) == Ordering::Greater
         && json::cmp(v, &Value::Num(t as f64)) != Ordering::Greater
 }
 
-/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort, the full context.
-pub(super) fn canary_base(r: &Value) -> bool {
-    let claude = Value::Str("claude".into());
-    let none = Value::Str(String::new());
-    let full = Value::Str("full".into());
-    r.or("harness", &claude) == &claude
-        && r.or("effort", &none) == &none
-        && r.or("context", &full) == &full
-}
-
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
-/// of each session, `$c` the claimed CI rows, `$k` the canary scores; `tk` is the token snapshots, read from their dir.
+/// of each session, `$c` the claimed CI rows; `tk` is the token snapshots, read from their dir.
 pub struct Rows {
     o: Vec<Value>,
     c: Vec<Value>,
-    k: Vec<Canary>,
     tk: Vec<Value>,
-    /// the entry's `bots`: runner and canary sessions
+    /// the entry's `bots`: runner sessions and canary evals (an item slug of `CANARY_SLUG_RE`)
     bots: HashSet<String>,
-    /// `$o | INDEX(.session_id)`
-    by_session: HashMap<String, usize>,
 }
 
 /// What of a value a reader keeps: all of it, the named keys of an object (each cut to its own
@@ -173,17 +131,16 @@ const OUTCOME: Keep = Keep::Keys(&[
     ("session_id", Keep::All),
     ("runner", Keep::All),
     ("project", Keep::All),
+    ("items", Keep::All),
     ("updated_epoch", Keep::All),
     ("prs_merged", Keep::All),
     ("reverted_7d", Keep::All),
     ("cost_usd", Keep::All),
-    ("duration_s", Keep::All),
     ("corrections", Keep::Keys(&[("interrupts", Keep::All)])),
     (
         "plan_gate",
         Keep::Keys(&[("denied", Keep::All), ("exits", Keep::All)]),
     ),
-    ("activity", Keep::Keys(&[("api_messages", Keep::All)])),
     (
         "prs",
         Keep::Each(&Keep::Keys(&[(
@@ -218,47 +175,33 @@ fn slim(v: Value, k: &Keep) -> Value {
 }
 
 impl Rows {
-    pub fn load(o: &Path, c: &Path, k: &Path, tk: &Path) -> Result<Rows, String> {
+    pub fn load(o: &Path, c: &Path, tk: &Path) -> Result<Rows, String> {
         let o = values_with(o, |v| slim(v, &OUTCOME))?;
-        Ok(Rows::of_slim(
-            o,
-            values(c)?,
-            values(k)?,
-            tokens::kpi_rows(tk),
-        ))
+        Ok(Rows::of_slim(o, values(c)?, tokens::kpi_rows(tk)))
     }
 
     /// The tests' rows, slimmed as `load` slims them, so a KPI that reads a field `OUTCOME` drops
     /// fails its own test.
     #[cfg(test)]
-    pub fn new(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
-        Rows::of_slim(o.into_iter().map(|v| slim(v, &OUTCOME)).collect(), c, k, tk)
+    pub fn new(o: Vec<Value>, c: Vec<Value>, tk: Vec<Value>) -> Rows {
+        Rows::of_slim(o.into_iter().map(|v| slim(v, &OUTCOME)).collect(), c, tk)
     }
 
-    fn of_slim(o: Vec<Value>, c: Vec<Value>, k: Vec<Value>, tk: Vec<Value>) -> Rows {
+    fn of_slim(o: Vec<Value>, c: Vec<Value>, tk: Vec<Value>) -> Rows {
+        let canary = Ere::new(CANARY_SLUG_RE);
         let runner = |r: &&Value| {
-            r.at("runner") == &Value::Bool(true) || r.at("project").as_str() == Some("_runner")
+            r.at("runner") == &Value::Bool(true)
+                || r.at("project").as_str() == Some("_runner")
+                || matches!(r.at("items"), Value::Arr(xs)
+                    if xs.iter().any(|x| x.as_str().is_some_and(|x| canary.captures(x).is_some())))
         };
         let bots = o
             .iter()
             .filter(runner)
             .map(|r| r.at("session_id"))
-            .chain(k.iter().map(|r| r.at("session_id")).filter(|s| s.truthy()))
             .map(Value::text)
             .collect();
-        let by_session = o
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.at("session_id").text(), i))
-            .collect();
-        Rows {
-            o,
-            c,
-            k: graded(k),
-            tk,
-            bots,
-            by_session,
-        }
+        Rows { o, c, tk, bots }
     }
 
     fn bot(&self, r: &Value) -> bool {
@@ -273,16 +216,6 @@ impl Rows {
             .iter()
             .filter(|r| !self.bot(r) && in_win(r.at("updated_epoch"), since, t))
             .collect()
-    }
-
-    /// The outcome row of a canary score's session (`$os[.session_id // ""]`).
-    fn outcome(&self, r: &Value) -> Option<&Value> {
-        let sid = match r.at("session_id") {
-            Value::Str(s) => s.as_str(),
-            Value::Null | Value::Bool(false) => "",
-            _ => return None,
-        };
-        self.by_session.get(sid).map(|&i| &self.o[i])
     }
 
     /// The entry's `reworked`: of the PRs the cohort ending lag days before $t merged and observed
@@ -313,7 +246,6 @@ impl Rows {
     fn reads(&self, t: i64, d: i64) -> Reads {
         let since = t - d * 86400;
         let mut out = self.work_kpis(since, t, d);
-        out.extend(self.canary_kpis(since, t));
         out.extend(self.token_kpis(since, t));
         for (k, lag, flag) in REWORK {
             out.push((k.into(), self.reworked(t, d, lag, flag)));
@@ -370,49 +302,6 @@ impl Rows {
                 read(
                     ratio(gate("denied"), gate("exits")),
                     "no plan was put to the plan gate",
-                ),
-            ),
-        ]
-    }
-
-    fn canary_kpis(&self, since: i64, t: i64) -> Reads {
-        let kw: Vec<&Canary> = (self.k.iter())
-            .filter(|r| canary_base(&r.row) && r.pass != Value::Null)
-            .filter(|r| in_win(r.row.at("epoch"), since, t))
-            .collect();
-        let ks: Vec<&Value> = kw.iter().filter_map(|r| self.outcome(&r.row)).collect();
-        let passed = kw.iter().filter(|r| r.pass == Value::Bool(true)).count();
-        let turns: Vec<f64> = (ks.iter())
-            .filter_map(|r| r.dig(&["activity", "api_messages"]).as_f64())
-            .collect();
-        let per_task = |a: f64| {
-            read(
-                ratio(a, ks.len() as f64),
-                "no baseline canary run has an outcome row",
-            )
-        };
-        vec![
-            ("canary_runs".into(), Ok(cnt(kw.len()))),
-            (
-                "canary_pass_rate".into(),
-                read(
-                    ratio(passed as f64, kw.len() as f64),
-                    "no scored baseline canary run",
-                ),
-            ),
-            (
-                "canary_cost_per_task".into(),
-                per_task(tot(&ks, &["cost_usd"])),
-            ),
-            (
-                "canary_min_per_task".into(),
-                per_task(tot(&ks, &["duration_s"]) / 60.0),
-            ),
-            (
-                "canary_turns_per_task".into(),
-                read(
-                    ratio(turns.iter().fold(0.0, |a, b| a + b), turns.len() as f64),
-                    "no baseline canary run has a message count",
                 ),
             ),
         ]
@@ -568,6 +457,10 @@ impl Grade {
         if short != Value::Null {
             v.push(("short_days".into(), short));
         }
+        // what a count is read beside (bash_left's start), printed after its value
+        if let Some(note) = kv_text(&self.counts, &format!("{k}_note")) {
+            v.push(("note".into(), Value::Str(note.into())));
+        }
         v
     }
 
@@ -632,15 +525,6 @@ pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
     Value::Obj(out)
 }
 
-/// `// "-"` in a table cell.
-fn cell(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
-    }
-}
-
 /// kpi_table: the markdown table kpi prints and the scorecard carries, then why each `-` reads so.
 pub fn table(kpis: &Value, days: i64) -> String {
     let mut out = String::from("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n");
@@ -653,15 +537,19 @@ pub fn table(kpis: &Value, days: i64) -> String {
             _ if d7 == &Value::Null => String::new(),
             s => format!(" ({}d of {days})", s.text()),
         };
+        let note = match (v.at("note"), d7) {
+            (Value::Str(n), d) if d != &Value::Null => format!(" ({n})"),
+            _ => String::new(),
+        };
         let bound = if v.at("bound").truthy() {
             format!("{} {}", v.at("bound").text(), v.at("threshold").text())
         } else {
             "-".into()
         };
         out.push_str(&format!(
-            "| {k}{now} | {}{short} | {} | {bound} | {} |\n",
-            cell(d7),
-            cell(v.at("28d")),
+            "| {k}{now} | {}{short}{note} | {} | {bound} | {} |\n",
+            json::or_dash(d7),
+            json::or_dash(v.at("28d")),
             v.at("status").text()
         ));
     }
@@ -813,143 +701,14 @@ pub fn effect_text(e: &Value) -> String {
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} |\n",
             k.at("kpi").text(),
-            cell(k.at("before")),
-            cell(k.at("after")),
+            json::or_dash(k.at("before")),
+            json::or_dash(k.at("after")),
             k.at("verdict").text(),
             k.at("control").text(),
             k.at("net").text()
         ));
     }
     out
-}
-
-/// A matrix cell's mark: its status letter, and its passes of runs when it ran.
-fn mark(c: &Value) -> String {
-    let letter = match c.at("status").as_str() {
-        Some("proven") => "P",
-        Some("failing") => "F",
-        Some("excluded") => "X",
-        Some("no work") => "-",
-        Some("empty") => ".",
-        _ => "",
-    };
-    let runs = add([c.at("pass"), c.at("fail")]);
-    match json::cmp(&runs, &Value::Num(0.0)) {
-        Ordering::Greater => format!("{letter} {}/{}", c.at("pass").text(), runs.text()),
-        _ => letter.to_string(),
-    }
-}
-
-/// canary matrix's text: the matrix as a grid (P proven, F failing, X excluded, - no work, . empty)
-/// with the modes and the exclusions beneath.
-pub fn matrix_text(m: &Value) -> String {
-    let mut out = vec![format!(
-        "{} since {}: P proven, F failing, X excluded, - no work, . empty; n/m is passes of runs",
-        m.at("harness").text(),
-        m.at("since").text()
-    )];
-    let stacks = m.at("stacks").items().iter().map(Value::text);
-    out.push(
-        std::iter::once("kind".to_string())
-            .chain(stacks)
-            .collect::<Vec<_>>()
-            .join("\t"),
-    );
-    let cells = m.at("cells").items();
-    for k in m.at("kinds").items() {
-        let marks = cells.iter().filter(|c| c.at("kind") == k).map(mark);
-        out.push(
-            std::iter::once(k.text())
-                .chain(marks)
-                .collect::<Vec<_>>()
-                .join("\t"),
-        );
-    }
-    out.push(String::new());
-    let modes = m.at("modes").items();
-    for d in modes {
-        let tail = |key: &str| match d.at(key) {
-            v if v.truthy() => format!("\t{}", v.text()),
-            _ => String::new(),
-        };
-        out.push(format!(
-            "mode {}\t{}\t{} pass {} fail{}{}",
-            d.at("mode").text(),
-            d.at("status").text(),
-            d.at("pass").text(),
-            d.at("fail").text(),
-            tail("evidence"),
-            tail("why")
-        ));
-    }
-    for x in m.at("excluded").items() {
-        let name = x.or("kind", x.or("mode", x.at("stack")));
-        out.push(format!("excluded {}\t{}", name.text(), x.at("why").text()));
-    }
-    out.push(format!("empty: {}", empties(m)));
-    out.iter().map(|l| l.clone() + "\n").collect()
-}
-
-/// The matrix's empty cells and modes.
-fn empties(m: &Value) -> usize {
-    let empty = Value::Str("empty".into());
-    let (cells, modes) = (m.at("cells").items(), m.at("modes").items());
-    cells
-        .iter()
-        .chain(modes)
-        .filter(|v| v.at("status") == &empty)
-        .count()
-}
-
-/// The scorecard's canary matrix section table: the matrix as the scorecard's markdown, kinds by
-/// stack, then the modes, the exclusions and the empty count.
-pub fn matrix_md(m: &Value) -> String {
-    let row = |cols: Vec<String>| format!("| {} |", cols.join(" | "));
-    let stacks: Vec<String> = m.at("stacks").items().iter().map(|v| v.text()).collect();
-    let mut out = vec![
-        row(std::iter::once("Kind".into())
-            .chain(stacks.clone())
-            .collect()),
-        format!("|---{}|", "|---".repeat(stacks.len())),
-    ];
-    let cells = m.at("cells").items();
-    for k in m.at("kinds").items() {
-        let marks = cells.iter().filter(|c| c.at("kind") == k).map(mark);
-        out.push(row(std::iter::once(k.text()).chain(marks).collect()));
-    }
-    out.extend(
-        [
-            "",
-            "| Mode | Status | Pass | Fail | Newest |",
-            "|---|---|---|---|---|",
-        ]
-        .map(String::from),
-    );
-    let dash = Value::Str("-".into());
-    for d in m.at("modes").items() {
-        let newest = d.or("evidence", d.or("why", &dash));
-        let cols = ["mode", "status", "pass", "fail"].map(|k| d.at(k).text());
-        out.push(row(cols.into_iter().chain([newest.text()]).collect()));
-    }
-    let excluded: Vec<String> = m
-        .at("excluded")
-        .items()
-        .iter()
-        .map(|x| {
-            format!(
-                "{} ({})",
-                x.or("kind", x.or("mode", x.at("stack"))).text(),
-                x.at("why").text()
-            )
-        })
-        .collect();
-    out.push(String::new());
-    out.push(format!(
-        "Excluded: {}. Empty cells: {}.",
-        excluded.join("; "),
-        empties(m)
-    ));
-    out.iter().map(|l| l.clone() + "\n").collect()
 }
 
 /// kpi.sh's kpi_past: `<kpi> <7d> (<bound> <threshold>)` for each KPI past its threshold.
@@ -991,25 +750,6 @@ mod tests {
     const T: i64 = 1_765_000_000;
 
     #[test]
-    fn the_canary_baseline_is_claude_at_no_pinned_effort_on_the_full_context() {
-        for row in [
-            r#"{}"#,
-            r#"{"harness":"claude","effort":"","context":"full"}"#,
-            r#"{"context":null}"#,
-        ] {
-            assert!(canary_base(&v(row)), "{row} is the baseline");
-        }
-        for row in [
-            r#"{"harness":"codex"}"#,
-            r#"{"effort":"high"}"#,
-            r#"{"context":"domain"}"#,
-            r#"{"context":"minimal"}"#,
-        ] {
-            assert!(!canary_base(&v(row)), "{row} is a lane of its own");
-        }
-    }
-
-    #[test]
     fn a_key_list_splits_as_jq_splits_it() {
         fn got(s: &str) -> Vec<&str> {
             split(s).collect()
@@ -1020,30 +760,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_control_voids_its_batch_until_a_rerun_passes() {
-        let k = vs(&[
-            r#"{"run":"r-2025w01","id":"a","control":true,"pass":false,"epoch":1}"#,
-            r#"{"run":"r-2025w01","id":"b","pass":true,"epoch":2}"#,
-            r#"{"run":"r-2025w02","id":"a","control":true,"pass":false,"epoch":3}"#,
-            r#"{"run":"r-2025w02","id":"a","control":true,"pass":true,"epoch":4}"#,
-            r#"{"run":"r-2025w02","id":"c","pass":true,"rc":127,"epoch":5}"#,
-            r#"{"run":"r-2025w02","id":"d","pass":false,"epoch":6}"#,
-        ]);
-        let p: Vec<Value> = graded(k).into_iter().map(|c| c.pass).collect();
-        assert_eq!(
-            p,
-            vs(&["null", "null", "false", "true", "null", "false"]),
-            "w01 is void; w02's rerun passed; rc 127 is a fault"
-        );
-    }
-
-    #[test]
     fn a_window_reads_human_sessions_and_leaves_runners_and_canaries_out() {
         let o = vs(&[
             r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1}"#,
             r#"{"session_id":"h2","updated_epoch":1764990000,"prs_merged":0,"cost_usd":1}"#,
             r#"{"session_id":"r1","runner":true,"updated_epoch":1764999000,"prs_merged":5,"cost_usd":9}"#,
-            r#"{"session_id":"k1","updated_epoch":1764999000,"cost_usd":0.5,"duration_s":120}"#,
+            r#"{"session_id":"k1","items":["canary-a-2026w52-claude-dom"],"updated_epoch":1764999000,"prs_merged":4,"cost_usd":9}"#,
             r#"{"session_id":"old","updated_epoch":1700000000,"prs_merged":7}"#,
         ]);
         let c = vs(&[
@@ -1051,8 +773,7 @@ mod tests {
             r#"{"session_id":"h1","repo":"a/b","number":1,"merged_epoch":1764999001,"ci_red":0,"gate_runs":0}"#,
             r#"{"session_id":"r1","repo":"a/b","number":2,"merged_epoch":1764999000,"ci_red":4}"#,
         ]);
-        let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
-        let w = Rows::new(o, c, k, Vec::new()).win(T, 7);
+        let w = Rows::new(o, c, Vec::new()).win(T, 7);
         assert_eq!(key(&w, "sessions"), &v("2"));
         assert_eq!(key(&w, "merged_prs"), &v("2"), "unique by repo and number");
         assert_eq!(key(&w, "revert_rate"), &v("0.5"));
@@ -1064,8 +785,6 @@ mod tests {
         );
         assert_eq!(key(&w, "first_pass_share"), &v("1"));
         assert_eq!(key(&w, "plan_gate_deny_rate"), &Value::Null);
-        assert_eq!(key(&w, "canary_runs"), &v("1"));
-        assert_eq!(key(&w, "canary_min_per_task"), &v("2"));
         assert_eq!(w[0].0, "sessions");
         assert_eq!(w.last().map(|x| x.0.as_str()), Some("rework_verified_30d"));
         assert_eq!(w.len(), BETTER.len());
@@ -1082,17 +801,16 @@ mod tests {
         let cut: Vec<Value> = o.iter().map(|r| slim(r.clone(), &OUTCOME)).collect();
         assert_eq!(
             cut[0].to_json(),
-            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4},"plan_gate":{"denied":1,"exits":2},"activity":{"api_messages":9},"prs":[{"rework":{"seen_days":40,"candidate":true,"verified":true}}]}"#
+            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4},"plan_gate":{"denied":1,"exits":2},"prs":[{"rework":{"seen_days":40,"candidate":true,"verified":true}}]}"#
         );
         assert_eq!(
             cut[1].to_json(),
             r#"{"session_id":"h2","updated_epoch":1764998000,"prs":[{"rework":{"seen_days":40,"candidate":false}},7],"corrections":3}"#,
             "a value of another shape is kept whole"
         );
-        let k = vs(&[r#"{"session_id":"k1","pass":true,"epoch":1764999000}"#]);
         let (full, kept) = (
-            Rows::of_slim(o.clone(), Vec::new(), k.clone(), Vec::new()),
-            Rows::new(o, Vec::new(), k, Vec::new()),
+            Rows::of_slim(o.clone(), Vec::new(), Vec::new()),
+            Rows::new(o, Vec::new(), Vec::new()),
         );
         for t in [T, T + 8 * 86400, T + 31 * 86400] {
             for d in [7, 28] {
@@ -1105,14 +823,6 @@ mod tests {
             &v("0.5"),
             "a read field is kept"
         );
-    }
-
-    #[test]
-    fn a_median_keeps_the_middle_value_as_written() {
-        let (a, b, c) = (v("4.0"), v("1"), v("2.50"));
-        assert_eq!(median(vec![&a, &b, &c]).to_json(), "2.50");
-        assert_eq!(median(vec![&a, &b]).to_json(), "2.5");
-        assert_eq!(median(Vec::new()), Value::Null);
     }
 
     fn grade(limits: &str, counts: &str) -> Grade {
@@ -1129,7 +839,7 @@ mod tests {
 
     #[test]
     fn a_report_grades_each_kpi_and_keeps_a_threshold_as_written() {
-        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new());
         let g = grade(
             r#"{"buzzes_max":2.0,"board_open_min":10,"runner_score_x_min":0.5}"#,
             "board_open=4\nboard_open_short_days=3\nsessions=9\n",
@@ -1173,6 +883,30 @@ mod tests {
     }
 
     #[test]
+    fn a_counted_note_prints_after_its_value_and_never_beside_a_dash() {
+        let g = Grade {
+            counted_keys: "bash_left sessions".into(),
+            ..grade(
+                "{}",
+                "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17\nsessions_note=x\n",
+            )
+        };
+        let r = report(&Rows::new(Vec::new(), Vec::new(), Vec::new()), T, &g);
+        assert_eq!(
+            r.at("bash_left").at("note"),
+            &v(r#""start 70281 on 2026-12-17""#)
+        );
+        assert_eq!(
+            r.at("bash_left").at("status"),
+            &v(r#""-""#),
+            "measured, never graded"
+        );
+        let t = table(&r, 14);
+        assert!(t.contains("| bash_left (now) | 37952 (start 70281 on 2026-12-17) | - | - | - |\n"));
+        assert!(t.contains("| sessions (now) | - | - | - | - |\n"), "{t}");
+    }
+
+    #[test]
     fn a_fixed_bar_needs_no_threshold_line_and_ignores_one() {
         let g = Grade {
             counted_keys: "dup_pairs worktrees_held".into(),
@@ -1181,11 +915,7 @@ mod tests {
                 "dup_pairs=1\nworktrees_held=40\n",
             )
         };
-        let r = report(
-            &Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new()),
-            T,
-            &g,
-        );
+        let r = report(&Rows::new(Vec::new(), Vec::new(), Vec::new()), T, &g);
         assert_eq!(r.at("dup_pairs").at("status"), &v(r#""past""#));
         assert_eq!(r.at("worktrees_held").at("threshold").to_json(), "40");
         assert_eq!(r.at("worktrees_held").at("status"), &v(r#""ok""#));
@@ -1219,7 +949,7 @@ mod tests {
 
     #[test]
     fn an_effect_is_pending_until_its_after_window_and_a_rework_lag_have_passed() {
-        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new());
         let e = Effect {
             reference: "x".into(),
             at: T,
@@ -1248,7 +978,7 @@ mod tests {
 
     #[test]
     fn a_trend_is_one_row_a_day_oldest_first_ending_in_its_tail() {
-        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let rows = Rows::new(Vec::new(), Vec::new(), Vec::new());
         let t = trend(&rows, T, 3, |at| {
             vec![("end".into(), Value::Num(at as f64))]
         });
@@ -1257,49 +987,6 @@ mod tests {
         let Value::Obj(kv) = &t[2] else { panic!() };
         assert_eq!(kv[0].0, "date");
         assert_eq!(kv.last().map(|x| x.0.as_str()), Some("end"));
-    }
-
-    const MATRIX: &str = r#"{"harness":"claude","since":"2026-12-01","stacks":["rust","bash"],"kinds":["fix","feat"],
-            "cells":[{"kind":"fix","stack":"rust","status":"proven","pass":2,"fail":1},{"kind":"fix","stack":"bash","status":"empty","pass":0,"fail":0},
-                     {"kind":"feat","stack":"rust","status":"no work"},{"kind":"feat","stack":"bash","status":"excluded","pass":0,"fail":2}],
-            "modes":[{"mode":"plan","status":"failing","pass":0,"fail":3,"evidence":"r1"},{"mode":"go","status":"empty","pass":0,"fail":0,"why":"none"}],
-            "excluded":[{"stack":"bash","why":"no oracle"},{"kind":"docs","mode":"x","why":"n/a"}]}"#;
-
-    #[test]
-    fn matrix_text_matches_jq() {
-        let m = v(MATRIX);
-        assert_eq!(
-            matrix_text(&m),
-            "claude since 2026-12-01: P proven, F failing, X excluded, - no work, . empty; n/m is passes of runs\n\
-             kind\trust\tbash\n\
-             fix\tP 2/3\t.\n\
-             feat\t-\tX 0/2\n\
-             \n\
-             mode plan\tfailing\t0 pass 3 fail\tr1\n\
-             mode go\tempty\t0 pass 0 fail\tnone\n\
-             excluded bash\tno oracle\n\
-             excluded docs\tn/a\n\
-             empty: 2\n"
-        );
-    }
-
-    #[test]
-    fn matrix_md_matches_jq() {
-        let m = v(MATRIX);
-        assert_eq!(
-            matrix_md(&m),
-            "| Kind | rust | bash |\n\
-             |---|---|---|\n\
-             | fix | P 2/3 | . |\n\
-             | feat | - | X 0/2 |\n\
-             \n\
-             | Mode | Status | Pass | Fail | Newest |\n\
-             |---|---|---|---|---|\n\
-             | plan | failing | 0 | 3 | r1 |\n\
-             | go | empty | 0 | 0 | none |\n\
-             \n\
-             Excluded: bash (no oracle); docs (n/a). Empty cells: 2.\n"
-        );
     }
 
     #[test]

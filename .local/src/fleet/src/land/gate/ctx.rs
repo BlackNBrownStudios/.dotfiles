@@ -68,8 +68,6 @@ pub struct Ctx {
     pub stowed: [String; 2],
     /// The status a second agent's verdict is posted as.
     pub review: String,
-    /// One tier-3 item in this many waits on a fresh review; `review` reads the number.
-    pub review_share: String,
     /// How often agent-queue is tried while its lock is busy: `Knobs::queue_tries`.
     pub tries: u32,
     /// The run's scratch directory, removed when the landing ends.
@@ -80,6 +78,22 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// What agent-land knows before its first gate (`factory::GATE_FACTS`): the tier is unread until the first gate
+    /// after the owning one. The second review adds the rest of the land rules' facts.
+    pub fn gate_facts(&self) -> agent_core::factory::Facts {
+        use agent_core::factory::{Facts, Forge};
+        Facts {
+            project: Some(self.project.clone()).filter(|p| !p.is_empty()),
+            tier: self.tier.parse().ok(),
+            forge: Some(if self.fj.is_empty() {
+                Forge::Github
+            } else {
+                Forge::Forgejo
+            }),
+            ..Facts::default()
+        }
+    }
+
     /// `<remote>/<base>`, the base's tracking ref.
     pub fn onto(&self) -> String {
         format!("{}/{}", self.remote, self.base)
@@ -390,15 +404,6 @@ pub fn opt(lead: &str, value: &str) -> String {
     }
 }
 
-/// ` (<why>)`, or nothing.
-pub fn aside(why: &str) -> String {
-    if why.is_empty() {
-        String::new()
-    } else {
-        format!(" ({why})")
-    }
-}
-
 /// The last line a call left, stdout then stderr: `lastline "$(cmd 2>&1)"`.
 pub fn last(r: &Ran) -> String {
     lastline(format!("{}{}", r.out, r.err).trim_end_matches('\n')).to_string()
@@ -460,7 +465,8 @@ pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
 
 /// `git <args>`: its stdout, or the last line of its error.
 pub fn git(args: &[&str]) -> Result<String, String> {
-    out_or_why(Command::new("git").args(args))
+    agent_core::forge::remote::git_via(crate::output, "", args)
+        .map_err(|e| lastline(&e).to_string())
 }
 
 /// The Nth word of LINE, from 0, "" past its end.

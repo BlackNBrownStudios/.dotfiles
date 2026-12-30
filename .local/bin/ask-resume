@@ -131,8 +131,8 @@ run_resume() { # $1=id $2=project $3=command
   [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --expand-environment=no --quiet setsid -f)
   if [[ "$cmd" == run:* ]]; then
     # shellcheck disable=SC2016 # $0 and $1 are the inner shell's: the label and the ask id
-    # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1.
-    if [ "$start" = 1 ]; then "${detach[@]}" bash -c "${cmd#run:}" ask-resume >>"$log/${project}.log" 2>&1 </dev/null
+    # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1. Detached, it would read as the human's own, so it names the ask.
+    if [ "$start" = 1 ]; then START_ORIGIN=ask "${detach[@]}" bash -c "${cmd#run:}" ask-resume >>"$log/${project}.log" 2>&1 </dev/null
     else "${detach[@]}" bash -c "${cmd#run:}"' "$1"' ask-resume "$id" >>"$log/${project}.log" 2>&1 </dev/null; fi
     return 0
   fi
@@ -191,8 +191,8 @@ live_start_item() { # $1=command
   case "$state" in queued | running | review | '') printf '%s\n' "$cmd"; return 0 ;; esac
   row="$(jq -r '.row // empty' <<<"$it")"
   # Only a queued item is started: a running one is already on its way.
-  [ -n "$row" ] && live="$(agent-queue list --json --state queued)" || return 3
-  live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
+  [ -n "$row" ] && live="$(agent-queue list --json --state active)" || return 3
+  live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.state == "queued" and .slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
   [ -n "$live" ] || return 3
   printf '%s\n' "${cmd/--item $slug/--item $live}"
 }

@@ -33,7 +33,7 @@
 # for jq's test().
 #
 #   KPI_BOARD       the agent board fleet-bench files its keyed rows on and triage_promote queues them
-#                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
+#                   from. fleet-dispatch's fill leaves a red row there to triage (suggest.rs triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board> [--sheet]   the board's open agent rows (with --sheet, its human sheet's open

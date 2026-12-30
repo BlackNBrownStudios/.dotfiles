@@ -70,6 +70,7 @@ jobs:
           fronts: fleet-bench
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # .local/bin/fleet-bench, the link into the binary: the bash entry no longer answers ledger (#7448, ar-12136).
       - name: Ledger check
         run: |
           export LEDGER_CONF_DIR="$PWD/private/.config/agentctl/agents"
@@ -77,7 +78,7 @@ jobs:
           export LEDGER_PIPELINES="$PWD/private/.config/agentctl/PIPELINES.md"
           export LEDGER_SRC="$PWD/public/.local:$PWD/public/.config:$PWD/public/.claude/skills:$PWD/private/.local:$PWD/private/.config:$PWD/private/.claude/skills"
           export BENCH_LIB_DIR="$PWD/public/.local/lib"
-          rc=0; public/.local/src/fleet-bench/fleet-bench ledger --check || rc=$?
+          rc=0; public/.local/bin/fleet-bench ledger --check || rc=$?
           case $rc in
             0) ;;
             1) echo "::error::the ledger check failed, see the lines above. A 'grew' line means retire one, or add a dated delta line to .config/agentctl/ledger-baseline in this PR (its header has the format); a 'launch with no PIPELINES.md row' line means route it through agentctl-run or add its row to .config/agentctl/PIPELINES.md, and a 'row with no launch' line means drop that row; any other line is a fault in the check"; exit 1 ;;

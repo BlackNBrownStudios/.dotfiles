@@ -67,6 +67,7 @@ impl Row for Work {
     const FACETS: &'static [&'static str] = &["state", "project", "plan", "kind", "ci"];
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["state", "project", "when"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         let text = |s: Option<&str>| s.map_or(Val::None, |s| Val::Text(s.to_string()));

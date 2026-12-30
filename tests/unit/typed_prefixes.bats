@@ -29,7 +29,6 @@ writer_texts() {
   sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$fd" | sort -u
   sed -n 's/^const CLOSE_[A-Z]*: &str = "\(\/wind-down[^"]*\)";/\1/p' "$shep/close.rs"   # fleet-shepherd's close, in Rust
   sed -n 's/^const NUDGE: &str = "\(Shepherd nudge:\) ";/\1/p' "$shep/say.rs"   # and its say
-  sed -n 's/.*"\(Canary eval\) \\(\.id).*/\1/p' "$(tool_file fleet-triage)" | sort -u   # fleet-triage canary_brief, both forms
   sed -n 's/.*format!("\(Answer to ask \){.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/deliver.rs" "$REPO_ROOT/.local/src/fleet/src/ask/reopen.rs" | sort -u   # agent-ask's deliver and reopen, in Rust
   sed -n 's/.*format!("\(This session was [a-z]*\) .*/\1/p' "$REPO_ROOT/.local/src/fleet/src/acct/park/text.rs"   # claude-acct's park and move text, in Rust
 }
@@ -40,8 +39,8 @@ every_writer_typed() {
     n=$((n + 1))
     fleet_typed "$t" || { echo "no line of $TYPED_PREFIXES starts: $t"; return 1; }
   done < <(writer_texts)
-  # restore, brief, wind-down, nudge, canary, answer, parked, moved: a writer that moved its text drops out here
-  [ "$n" -ge 8 ] || { echo "found $n writer texts, want 8"; return 1; }
+  # restore, brief, wind-down, nudge, answer, parked, moved: a writer that moved its text drops out here
+  [ "$n" -ge 7 ] || { echo "found $n writer texts, want 7"; return 1; }
 }
 
 @test "claude-recall agrees with the shared golden" {

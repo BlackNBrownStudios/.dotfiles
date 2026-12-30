@@ -260,7 +260,7 @@ repo() {
   run "$PICK" run
   assert_success
   assert_output --partial 'hot: nothing queued, agent-queue add failed: agent-queue: hot has no board row'
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output ''
 }
 

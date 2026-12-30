@@ -108,7 +108,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Projects(a) => cmd_projects(prof, log, a)?,
         Cmd::Comms { sub } => cmd_comms(prof, log, sub)?,
-        Cmd::Row { .. } => unreachable!("handled before the profile resolves"),
+        Cmd::Row { .. } | Cmd::InboxTriage(_) => unreachable!("handled before the profile"),
         Cmd::SheetSweep {
             path,
             stdin,
@@ -271,7 +271,7 @@ fn cmd_ptask(
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
         PtaskCmd::Owner { id, who, details } => {
-            project_tasks::set_owner(prof, log, &name, &id, who, &details)
+            project_tasks::set_owner(prof, log, &name, &id, who, &details, &writer)
         }
         // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
         PtaskCmd::Retire(a) => {

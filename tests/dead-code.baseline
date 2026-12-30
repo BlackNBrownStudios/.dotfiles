@@ -17,4 +17,4 @@ bin agentctl-deploy-step  # dynamic: agentctl runs agentctl-<name> for the `--ru
 bin rbw-put  # private: the vendor-accounts and store-console skills
 bin tailnet-key-expiry  # private: .config/agentctl/triage-routes
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
-sh-fn _test_pick_files  # tests/pick.sh, the CI picker, sources it from tests/, which this lint reads as tests; its other caller, the fleet-bench hold check, judges in Rust since P247
+bin sysz  # run by hand: the fzf picker for systemd units (it left `.bin/`, whose alias and abbr named it)

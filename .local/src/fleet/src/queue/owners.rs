@@ -10,6 +10,7 @@ use super::admit::{land_objects, land_step_refs};
 use super::{board, store};
 use crate::json::Value;
 use agent_core::caller::base;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -689,17 +690,11 @@ fn names_row(v: &str, id: &str) -> bool {
     v == id || v.strip_suffix(id).is_some_and(|p| p.ends_with(':'))
 }
 
-/// The leading digits of `s` and what follows, at least one digit.
-fn digits(s: &str) -> Option<(&str, &str)> {
-    let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    (e > 0).then(|| s.split_at(e))
-}
-
 /// task_plan_phase: `(<plan file>, <phase>)` when a task's first line opens "P6 of <plan>" or "Phase
 /// 6 of the plan <plan>", or carries "Plan: <plan> phase P3" (plan_landed reads the same two forms).
 pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
     let first = ["Phase ", "P"].iter().find_map(|lead| {
-        let (n, rest) = digits(line.strip_prefix(lead)?)?;
+        let (n, rest) = super::hold::split_digits(line.strip_prefix(lead)?)?;
         let rest = rest.strip_prefix(" of ")?;
         maybe(rest, "the plan ")
             .find_map(md_path_shortest)
@@ -732,7 +727,7 @@ fn md_path_then(s: &str, ok: impl Fn(&str) -> bool) -> Option<&str> {
 /// The phase number and the rest of `t` when it opens " phase P3" or " phase 3".
 fn phase_after(t: &str) -> Option<(&str, &str)> {
     let t = t.strip_prefix(" phase ")?;
-    digits(t.strip_prefix('P').unwrap_or(t))
+    super::hold::split_digits(t.strip_prefix('P').unwrap_or(t))
 }
 
 /// task_plan_phases: each `(<plan file>, <phases>)` a task or row brief says it runs: its first line's
@@ -773,6 +768,38 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
             })
         });
     store::newest_done(named.collect::<Vec<_>>())
+}
+
+/// The rows, `<board>:<key>` lowercased, whose newest done item (newest_done's order) went back to them
+/// holding a PR or a branch, which the row's promote reopens (addrun returned_work). Read in one pass
+/// over the done items: a board walk asks it of every row a file lock holds.
+pub fn rows_with_returned_work(dir: &Path) -> HashSet<String> {
+    let mut newest = HashMap::new();
+    let days = store::done_days(dir);
+    for f in days.iter().flat_map(|d| store::items_in(d)) {
+        let Ok(text) = fs::read(&f) else { continue };
+        let text = String::from_utf8_lossy(&text);
+        let field = |k: &str| {
+            let head = text.lines().take_while(|l| *l != "---");
+            let mut at = head.filter_map(|l| l.strip_prefix(k)?.strip_prefix(':'));
+            at.next().unwrap_or("").trim()
+        };
+        let work = field("end_reason") == "returned"
+            && !(field("pr").is_empty() && field("branch").is_empty());
+        let mtime = fs::metadata(&f).and_then(|m| m.modified()).ok();
+        let run = (field("finished").to_string(), mtime, f.clone(), work);
+        let from = field("from").strip_prefix("board:").unwrap_or("");
+        for row in [field("row"), from].into_iter().filter(|r| !r.is_empty()) {
+            let kept = newest
+                .entry(row.to_ascii_lowercase())
+                .or_insert_with(|| run.clone());
+            if run > *kept {
+                *kept = run.clone();
+            }
+        }
+    }
+    let with_work = newest.into_iter().filter(|(_, run)| run.3);
+    with_work.map(|(row, _)| row).collect()
 }
 
 #[cfg(test)]
@@ -1287,6 +1314,29 @@ mod tests {
             Some(d.join("done/2026-12-03/c.md"))
         );
         assert_eq!(row_last_done(d, "ar:ar-2"), None);
+    }
+
+    #[test]
+    fn a_row_has_returned_work_by_its_newest_run_alone() {
+        let s = Scratch::new("owners-returned");
+        let done = |name: &str, head: &str| {
+            write(
+                &s.0.join(format!("done/2026-12-0{name}.md")),
+                &format!("slug: x\n{head}\n---\nbranch: said in the brief\n"),
+            )
+        };
+        let back = "end_reason: returned\nfinished: 2026-12-02T10:00:00Z";
+        done("2/a", &format!("{back}\nrow: ar:AR-1\nbranch: b"));
+        done("2/b", &format!("{back}\nfrom: board:ar:ar-2\npr: o/r#1"));
+        // none of these: no work on it, and a later run that ended
+        done("2/c", &format!("{back}\nrow: ar:ar-3"));
+        done("2/d", &format!("{back}\nrow: ar:ar-4\nbranch: b"));
+        done(
+            "3/e",
+            "finished: 2026-12-03T10:00:00Z\nrow: ar:ar-4\npr: o/r#2",
+        );
+        let want = ["ar:ar-1", "ar:ar-2"].map(String::from);
+        assert_eq!(rows_with_returned_work(&s.0), HashSet::from(want));
     }
 
     #[test]

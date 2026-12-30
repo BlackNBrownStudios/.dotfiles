@@ -1,7 +1,7 @@
 //! Whether a GitHub PR of an item's `pr:` waits in its base's merge queue, which merges it with no
 //! session, so a lander started on it only waits out its landing (#6861 at position 73 of 102,
 //! 2026-12-22, ar-11443). Two readers: `fleet-dispatch store pr-queued` < item exits 0 while one waits,
-//! else 1 (merge_queue_parked, lib/adopt.sh), and the pick holds a lander item queued before its PR
+//! else 1, and merge_queue_parked (parked.rs), and the pick holds a lander item queued before its PR
 //! entered the queue (`held`, gate `merge-queue`). A Forgejo PR, one whose forge cannot be read and a
 //! bare number are in none. For pr-queued a GitHub read that fails reads as queued, so one bad answer
 //! costs the item a pass, never a land try; for the pick it reads as not queued, so a forge outage never
@@ -35,6 +35,12 @@ fn queued(pr: &str, project: &str) -> Result<bool, String> {
         return Ok(false);
     }
     in_queue(pr)
+}
+
+/// Whether a GitHub PR of the item's `pr:` waits in its merge queue; a read that fails reads as queued.
+pub(super) fn pr_queued(it: &Value) -> bool {
+    let project = key_text(it, "project");
+    refs(it).iter().any(|pr| waits(pr, &project))
 }
 
 fn waits(pr: &str, project: &str) -> bool {
@@ -102,11 +108,7 @@ pub(super) fn held(scratch: &str, queued_items: &[Value]) -> HashMap<String, Str
         .collect()
 }
 
-pub(crate) const OPS: &Ops = &[("pr-queued", &[], 0, |c| {
-    let it = item(c)?;
-    let project = key_text(&it, "project");
-    Ok(verdict(refs(&it).iter().any(|pr| waits(pr, &project))))
-})];
+pub(crate) const OPS: &Ops = &[("pr-queued", &[], 0, |c| Ok(verdict(pr_queued(&item(c)?))))];
 
 #[cfg(test)]
 mod tests {

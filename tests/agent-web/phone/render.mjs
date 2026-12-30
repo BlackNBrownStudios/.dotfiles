@@ -36,13 +36,16 @@
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
 // The strip check (stripCheck): at 1400x900 and 1280px Tasks opens with its eleven state tiles on one row, none cut,
-// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the held tile leads and a
+// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the blocked tile leads and a
 // repaint brings the lit tile into view; --control wraps them on the old 104px grid and fails unless that is reported.
 // The rail check (railCheck): at 420px and 360px each Flow rail entry keeps its count and name on one line; under
 // --control the items shrink in one row again and it fails unless that is reported.
 // The tap check (ui.md rule 14, web-kit ui.css): at phone width every visible button, select and input (not a checkbox,
 // radio or range) in #main of each tab is at least TAP_PX tall; --control squashes them to 20px and fails unless every
 // tab with one reports it.
+// The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
+// one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
+// every card of a table, the facts on one line; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -99,7 +102,7 @@ const TABS = [
   { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests tr.sr` },
   { tab: "infra", inner: "tests", name: "infra-flake", row: `#ci-tests [data-tbl="f"] ${DATA_ROW}` },
   { tab: "log", row: `#log-work ${DATA_ROW}` },
-  { tab: "schedules", row: `#schedules tr.jr` },
+  { tab: "schedules", row: `#sched-body ${DATA_ROW}` },
   { tab: "costs", inner: "spend", row: `#costs-body ${DATA_ROW}` },
   { tab: "releases", row: `#releases tr.jr` },
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
@@ -184,7 +187,7 @@ function withRoles(body, roles, drift) {
     if (!Array.isArray(v.columns) || !v.columns[0]?.key) return out;
     const keys = v.columns.map((c) => c.key);
     const t = byColumns.get([...keys].sort().join());
-    if (t) out.columns = out.columns.map((c) => ({ ...c, role: c.key === t.lead ? "lead" : t.glance.includes(c.key) ? "glance" : "" }));
+    if (t) out.columns = out.columns.map((c) => ({ ...c, role: c.key === t.lead ? "lead" : c.key === t.status ? "status" : t.glance.includes(c.key) ? "glance" : "" }));
     else drift.add(driftLine(keys, roles));
     return out;
   };
@@ -291,7 +294,7 @@ async function openPage(browser, page0, viewport, phone) {
 
 async function renderTab(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, wide ? WIDE : VIEWPORT, !wide);
-  const result = { tab: spec.name || spec.tab, pageOverflowX: null, firstRowTop: null, tableOverflowX: null, leadVisible: null, leadMethod: null, taps: null, shortTaps: [] };
+  const result = { tab: spec.name || spec.tab, pageOverflowX: null, firstRowTop: null, tableOverflowX: null, leadVisible: null, leadMethod: null, taps: null, shortTaps: [], cards: [] };
   try {
     await page.goto(`${ORIGIN}/#${spec.tab}${spec.inner ? "/" + spec.inner : ""}`, { waitUntil: "load" });
     if (control) await page.addStyleTag({ content: CONTROL_CSS });
@@ -302,16 +305,102 @@ async function renderTab(browser, spec, page0) {
     if (spec.name) await page.locator(spec.row).first().scrollIntoViewIfNeeded();
     const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row, tapPx: TAP_PX });
     Object.assign(result, numbers);
+    if (!wide) result.cards = await page.evaluate(rowCards, { row: spec.row, strip: control });
     if (badText) seen.errors.push(`a fixture field is missing: the page shows "${badText}"`);
     for (const u of uncued) seen.errors.push(`${u} scrolls sideways with no cue (web-kit .kb-scroll)`);
   } catch (e) {
     seen.errors.push(`no row: ${e.message.split("\n")[0]}`);
   }
   await page.screenshot({ path: join(out, `${spec.name || spec.tab}.png`) }).catch((e) => seen.errors.push(`screenshot: ${e.message}`));
+  if (!wide && !control && !seen.errors.length) {
+    const opened = await page.evaluate(openedCard);
+    if (opened) {
+      result.cards.push(...opened.faults);
+      await page.screenshot({ path: join(out, `opened-${spec.name || spec.tab}.png`) }).catch((e) => seen.errors.push(`screenshot: ${e.message}`));
+    }
+  }
   await context.close();
   seen.errors.push(...seen.drift);
   if (seen.unfixtured.size) seen.errors.push(`no fixture, answered {}: ${[...seen.unfixtured].join(", ")}`);
   return { ...result, errors: seen.errors };
+}
+
+// Runs in the page: taps the first card that opens in place (not a row that opens
+// a page or reads a detail as well: Infra's runs, pipelines and suites) and says what is wrong with it opened; null when the tab has none.
+function openedCard() {
+  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, tr.br, tr.pipr, tr.sr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
+  if (!tr) return null;
+  tr.querySelector(":scope > [data-role=lead]").click();
+  if (!tr.classList.contains("tx")) return { faults: ["a tap does not open the card"] };
+  tr.scrollIntoView({ block: "center" });
+  const faults = new Set(), box = tr.getBoundingClientRect();
+  const lead = tr.querySelector(":scope > [data-role=lead]");
+  if ([lead, ...lead.querySelectorAll("div")].some((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflow !== "visible")) faults.add("opened: the title is still cut");
+  const cells = [...tr.cells].filter((c) => ["glance", "rest"].includes(c.dataset.role) && !("empty" in c.dataset)).map((c) => ({ c, b: c.getBoundingClientRect() }));
+  for (const { c, b } of cells) {
+    const name = c.dataset.label || "a column";
+    if (!b.height) faults.add(`opened: ${name} is not shown`);
+    if (b.right > box.right + 1 || c.scrollWidth > c.clientWidth + 1) faults.add(`opened: ${name} runs past the card`);
+  }
+  const by = cells.map(({ b }) => b).sort((a, b) => a.top - b.top);
+  if (by.some((b, i) => i && b.top < by[i - 1].bottom - 1)) faults.add("opened: two columns share a line");
+  return { faults: [...faults] };
+}
+
+// Runs in the page: what is wrong with the record cards of the shown tables (the header comment's row card check), one
+// line per fault and table. `strip` is the --control breakage: the class taken off before the look is read.
+function rowCards({ row: selector, strip }) {
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest("details:not([open])"); };
+  if (strip) for (const e of document.querySelectorAll(".kb-rowcard")) e.classList.remove("kb-rowcard");
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const out = [];
+  // Each table, and each list of card buttons (the session list).
+  const lists = [...document.querySelectorAll("#main table.tphone")].map((t) => [t, [...t.querySelectorAll(":scope > * > tr[data-phone=row]")]]);
+  for (const list of new Set([...document.querySelectorAll("#main button.kb-rowcard")].map((b) => b.parentElement))) lists.push([list, [...list.querySelectorAll(":scope > button.kb-rowcard")]]);
+  for (const [table, all] of lists.filter(([t]) => shown(t))) {
+    const rows = all.filter(shown);
+    const faults = new Set(), at = [];
+    const panel = table.closest(".panel");
+    if (rows.length && panel && parseFloat(getComputedStyle(panel).borderTopWidth)) faults.add("a box is drawn round the cards");
+    rows.forEach((tr, i) => {
+      const box = tr.getBoundingClientRect(), css = getComputedStyle(tr);
+      if (!["Top", "Left", "Right"].every((s) => parseFloat(css[`border${s}Width`]) >= 1) || !parseFloat(css.borderTopLeftRadius)) faults.add("a record has no card border");
+      const next = rows[i + 1]?.getBoundingClientRect();
+      if (next && next.top - box.bottom < 4) faults.add("no gap between two records");
+      const cell = (role) => [...tr.querySelectorAll(`:scope > [data-role=${role}]`)].filter(shown);
+      const [lead] = cell("lead"), [status] = cell("status"), facts = cell("glance");
+      const lines = (e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight);
+      if (!lead) faults.add("a record has no title");
+      else {
+        if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
+        if (/nowrap|pre$/.test(getComputedStyle(lead).whiteSpace)) faults.add(`a title cannot wrap: "${lead.textContent.trim().slice(0, 40)}"`);
+        if (!tr.classList.contains("tx") && lines(lead) > 2.2) faults.add(`a title takes ${lines(lead).toFixed(1)} lines: "${lead.textContent.trim().slice(0, 40)}"`);
+        if (status && status.getBoundingClientRect().left < lead.getBoundingClientRect().right - 1) faults.add("the state lies over the title");
+      }
+      // A desktop column rule that reaches a card shows only on a long value, so the computed style is read.
+      for (const e of [lead, ...facts].filter(Boolean)) {
+        const look = getComputedStyle(e), name = e.dataset.label || e.dataset.role;
+        if (parseFloat(look.minWidth) || (!tr.classList.contains("tx") && parseFloat(look.paddingLeft))) faults.add(`${name} keeps its desktop column's width or inset`);
+        if (e !== lead && !tr.classList.contains("tx") && look.whiteSpace !== "nowrap") faults.add(`the fact ${name} can wrap`);
+      }
+      if (status) {
+        // The pill's own edge: a pill at the left of a wide cell is not in the corner.
+        const pill = status.querySelector(".chip, .cchip") || status, b = pill.getBoundingClientRect(), look = getComputedStyle(pill);
+        if (look.backgroundColor === "rgba(0, 0, 0, 0)" || !parseFloat(look.borderTopLeftRadius)) faults.add(`the state "${status.textContent.trim()}" is not a pill`);
+        at.push([box.right - b.right, b.top - box.top]);
+      }
+      if (!tr.classList.contains("tx") && facts.length) {
+        const mids = facts.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
+        if (mids.some((m) => !near(m, mids[0])) || facts.some((e) => e.getBoundingClientRect().height > 30)) faults.add("the facts take more than one line");
+      }
+    });
+    if (at.some(([r, t]) => !near(r, at[0][0]) || !near(t, at[0][1]))) faults.add("the state is not at one place in every card");
+    const name = table.rows ? [...table.rows[0].cells].map((h) => h.dataset.label ?? h.textContent.trim()).slice(0, 4).join(",") : "card buttons";
+    out.push(...[...faults].map((f) => `[${name}] ${f}`));
+  }
+  const first = [...document.querySelectorAll(selector)].find(shown);
+  if (first && !first.matches(".kb-rowcard")) out.push("the first record is not a row card");
+  return out;
 }
 
 // Runs in the page: each caption that takes more than one row. A caption is a block #main shows whose own text is drawn
@@ -490,7 +579,7 @@ async function stripCheck(browser, page0, css) {
         return { over, lead, seen: lit.left >= box.left - 1 && lit.right <= box.right + 1 };
       });
       if (v.over <= 0) errors.push(`${tag}: Tasks' state tiles fit, so the narrow probe proves nothing`);
-      if (v.lead !== "warn") errors.push(`${tag}: the held tile does not lead Tasks' state tiles`);
+      if (v.lead !== "warn") errors.push(`${tag}: the blocked tile does not lead Tasks' state tiles`);
       if (!v.seen) errors.push(`${tag}: a repaint leaves the lit state tile out of view`);
     } catch (e) {
       errors.push(`${tag}: ${e.message.split("\n")[0]}`);
@@ -951,6 +1040,12 @@ async function main() {
     return;
   }
   const fail = [];
+  const rowCardErrors = results.flatMap((r) => r.cards.map((c) => `${r.tab} ${c}`));
+  const uncarded = results.filter((r) => !r.cards.includes("the first record is not a row card")).map((r) => r.tab);
+  if (!control) for (const e of rowCardErrors) console.log(`ROWCARD ${e}`);
+  if (control && !wide && uncarded.length) fail.push(`control row cards not reported on ${uncarded.join(", ")}`);
+  if (!control && rowCardErrors.length) fail.push(`row card check, ${rowCardErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`row cards ok: every record at ${VIEWPORT.width}px is a card, its title, state and facts in one place`);
   if (!control && cueErrors.length) fail.push(`scroll cue check, ${cueErrors.length} error(s)`);
   else if (!control) console.log(`cue ok: a table wider than its card at ${WIDE.width}px and the inner tab strip at ${VIEWPORT.width}px each scroll inside their box with the cut edge shaded, the last column or tab scrolls into view, and the page never scrolls sideways`);
   if (navErrors.length) fail.push(`nav check, ${navErrors.length} error(s)`);
@@ -964,7 +1059,7 @@ async function main() {
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
   else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   if (!control && stripErrors.length) fail.push(`state tile strip check, ${stripErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`strip ok: Tasks' state tiles sit on one row, none cut, at ${DESK.width}px and ${WIDE.width}px, with no caption over them; where they scroll, the held tile leads and the lit one is in view`);
+  else if (!control && !wide) console.log(`strip ok: Tasks' state tiles sit on one row, none cut, at ${DESK.width}px and ${WIDE.width}px, with no caption over them; where they scroll, the blocked tile leads and the lit one is in view`);
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);

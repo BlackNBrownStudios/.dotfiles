@@ -255,6 +255,7 @@ const QUERY_READY = {
   "/api/releases": ["builds", "queue", "releases-checks"],
   "/api/releases/lanes": ["builds", "queue"],
   "/api/releases/app": ["app-page"],
+  "/api/releases/changelog": ["changelog"],
   "/api/releases/release": ["builds", "queue"],
   "/api/releases/version": ["builds", "queue"],
   "/api/settings/apps": ["settings-apps"],

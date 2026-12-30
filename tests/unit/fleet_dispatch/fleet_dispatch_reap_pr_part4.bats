@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
+# A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_reap_pr'
 
@@ -234,7 +234,7 @@ load 'fleet_dispatch_reap_pr'
 @test "reap: a land item after a failed review stays held until the PR merges, and the author's item gets its lander" {
   local h1=1111111111111111111111111111111111111111 v=validate-fix-crash-11111111
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
-  land_hold() { agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.slug == "land-private") | .hold // ""'; }
+  land_hold() { agent-queue list --json --state queued,held 2>/dev/null | jq -r 'select(.slug == "land-private") | .hold // ""'; }
   pr_item OPEN
   run cmd_reap
   mkdir -p "$AGENT_QUEUE_DIR/done/2026-11-03"

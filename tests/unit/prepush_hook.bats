@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .githooks/pre-push: the offline steps of tests.yml, picked by the pushed paths. Three layers:
 # the hook paired with tests.yml's job list; its dispatch, over stub tools; and negative controls
-# through the real lint.sh, rust.sh and pick.sh, each refused by the hook and the clean one let through.
+# through the real lint.sh and rust.sh, each refused by the hook and the clean one let through.
 
 bats_require_minimum_version 1.5.0
 
@@ -58,9 +58,11 @@ deployed() {
 stubs() {
   stub tests/lint-files.sh 'printf "%s\n" a.sh b.sh'
   stub tests/lint.sh 'echo "lint $*" >>"$CALLS"'
-  stub tests/pick.sh 'echo "$STUB_CRATES"; echo "$1: picked" >&2'
+  stub tests/rust-crates.sh 'printf "%s\n" .local/src/c1 .local/src/c2'
+  cp "$REPO/tests/rust-changed.sh" "$W/tests/"
+  printf '.local/src/c2  .config/c2.conf\n' >"$W/tests/rust-inputs.txt"
   stub tests/rust.sh 'echo "rust CLIPPY=$CLIPPY RUST_TESTS=$RUST_TESTS $*" >>"$CALLS"'
-  export CALLS STUB_CRATES=
+  export CALLS
 }
 
 hook() { (cd "$W" && .githooks/pre-push </dev/null); }
@@ -78,9 +80,9 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   grep -q 'tests/docker.sh test-rust' "$WF"
   grep -q 'tests/lint.sh --only' "$HOOK"
   grep -q 'tests/rust.sh' "$HOOK"
-  grep -q 'tests/pick.sh rust HEAD' "$HOOK"
+  grep -q 'tests/rust-changed.sh' "$HOOK"
   grep -q '\.local/bin/shape-grow --body ' "$WF"
-  grep -q '\.local/bin/shape-grow --body - ' "$HOOK"
+  grep -q '\.local/bin/shape-grow --body "$body" ' "$HOOK"
 }
 
 @test "a shell-only change lints the changed shell files and runs no rust step" {
@@ -94,7 +96,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "a changed crate runs fmt and clippy, never its tests" {
   mkrepo; stubs
-  export STUB_CRATES=.local/src/c1
   PREPUSH_CHANGED=.local/src/c1/main.rs run hook
   assert_success
   run cat "$CALLS"
@@ -104,7 +105,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 @test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
   mkrepo; stubs
   stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
-  export STUB_CRATES=.local/src/c1
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
   assert_success
   run cat "$CALLS"
@@ -146,7 +146,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
   mkrepo; stubs
-  export STUB_CRATES=.local/src/c1
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   cat >"$BATS_TEST_TMPDIR/bin/agent-hold" <<'EOS'
 #!/usr/bin/env bash
@@ -168,13 +167,21 @@ EOS
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
 }
 
-@test "a pick that says full is left to CI and nothing runs for it" {
+@test "a crate runs for its own files or a tests/rust-inputs.txt input, and a change outside every crate runs none" {
   mkrepo; stubs
-  stub tests/pick.sh 'echo "full: the change touches the rust gate" >&2; echo .local/src/c1'
-  PREPUSH_CHANGED=tests/Makefile run --separate-stderr hook
+  PREPUSH_CHANGED=.config/c2.conf run hook
   assert_success
-  [[ "$stderr" == *"left to CI"* ]]
+  run cat "$CALLS"
+  assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c2"
+  : >"$CALLS"
+  PREPUSH_CHANGED=$'tests/rust.sh\n.local/src/c10/main.rs' run hook
+  assert_success
   ! grep -q "rust " "$CALLS"
+  # A crate list that cannot be read refuses the push.
+  stub tests/rust-crates.sh 'exit 1'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"the changed crates cannot be listed"* ]]
 }
 
 @test "a red step refuses the push and prints its output" {
@@ -262,17 +269,17 @@ EOS
   sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
   push() { run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/b $sha refs/heads/b $zero\n' | .githooks/pre-push"; }
   printf 'formatted\n' >"$W/a.sh"
-  push
+  prepush
   assert_failure 1
   [[ "$stderr" == *"tracked files differ from HEAD"* && "$stderr" == *"a.sh"* ]]
   [ ! -s "$CALLS" ]
   git -C "$W" add a.sh
-  push
+  prepush
   assert_failure 1
   [ ! -s "$CALLS" ]
   git -C "$W" reset -q --hard
   printf 'scratch\n' >"$W/untracked.txt"
-  push
+  prepush
   assert_success
   run cat "$CALLS"
   assert_line "lint --only a.sh"
@@ -306,17 +313,17 @@ EOS
 # may have the rustup proxy only, or a listed but partial toolchain). A test never installs one.
 have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 
-# realrepo: the repo's real lint, rust and pick tools over a one-crate fixture.
+# realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired .local/bin/repo-layout-check)
+  # the tree files the real lint reads: skill-drift with its retired list (RULE 6)
+  local lib=(.config/fleet-dispatch/gates.tsv .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired .local/bin/repo-layout-check)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layout table (RULE 19): one glob row for whatever a test puts at the root
@@ -500,10 +507,10 @@ PY
   git -C "$W" add committed.sh && git -C "$W" commit -qm branch
   printf '#!/usr/bin/env bash\necho staged\n' >"$W/staged.sh"
   git -C "$W" add staged.sh
-  printf '# edited\n' >>"$W/.local/lib/uncomment.sh"
+  printf '# edited\n' >>"$W/.local/lib/fmt.sh"
   (cd "$W" && LINT_SHELLCHECK_BIN="$W/sc" tests/lint.sh --changed)
   run bash -c 'grep -v "^-" "$1" | LC_ALL=C sort' _ "$CALLS"
-  assert_output $'.local/lib/uncomment.sh\ncommitted.sh\nstaged.sh'
+  assert_output $'.local/lib/fmt.sh\ncommitted.sh\nstaged.sh'
   : >"$CALLS"
   run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh committed.sh' _ "$W"
   assert_failure 2
@@ -632,28 +639,82 @@ PY
   [[ "$stderr" == *"lint-files.sh failed"* && "$stderr" == *"PREPUSH_CHANGED is set"* ]]
 }
 
-@test "shape-grow runs over what the branch adds with its commit messages as the body; a red one refuses; the seam skips it" {
+# ghpr <output> [rc]: a stand-in for gh on PATH that logs its call and prints <output>, the open PR as the
+# hook's --jq prints it ("pr" then the body), or nothing when none is open.
+ghpr() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '%s' "$1" >"$BATS_TEST_TMPDIR/gh.out"
+  printf '#!/usr/bin/env bash\necho "gh $*" >>"%s"\ncat "%s"\nexit %s\n' "$CALLS" "$BATS_TEST_TMPDIR/gh.out" "${2:-0}" >"$BATS_TEST_TMPDIR/bin/gh"
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+# shapebranch <message...>: origin/main at a commit with a shape-grow stand-in that logs its call and body and
+# fails on a Bash: line in the body, as the real one does on a stale one; then branch feat with one commit.
+shapebranch() {
   mkrepo; stubs
-  stub .local/bin/shape-grow 'echo "shape $*" >>"$CALLS"; sed "s/^/body: /" >>"$CALLS"; exit "${STUB_SHAPE_RC:-0}"'
+  stub .local/bin/shape-grow 'echo "shape $*" >>"$CALLS"; sed "s/^/body: /" "$2" >>"$CALLS"; ! grep -q "^Bash:" "$2" && exit "${STUB_SHAPE_RC:-0}"'
   git -C "$W" add .local/bin/shape-grow && git -C "$W" commit -qm tool
   git -C "$W" update-ref refs/remotes/origin/main HEAD
   base=$(git -C "$W" rev-parse HEAD)
   git -C "$W" checkout -q -b feat
-  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm 'a' -m 'Dup: ar-9 a.sh'
+  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm 'a' "$@"
   sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
-  run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/feat $sha refs/heads/feat $zero\n' | .githooks/pre-push"
+}
+
+prepush() { run --separate-stderr "$@" bash -c "cd '$W' && printf 'refs/heads/feat $sha refs/heads/feat $zero\n' | .githooks/pre-push"; }
+
+@test "shape-grow with no open PR reads the branch's commit messages as the body; a red one refuses; the seam skips it" {
+  shapebranch -m 'Dup: ar-9 a.sh'
+  ghpr ''
+  prepush
   assert_success
   [[ "$stderr" == *"copy+shape (shape-grow) ok"* ]]
   run cat "$CALLS"
-  assert_line "shape --body - $base $sha"
+  assert_line --partial "gh pr list --head feat --state open"
+  assert_line --regexp "^shape --body .* $base $sha\$"
   assert_line "body: Dup: ar-9 a.sh"
   : >"$CALLS"
-  run --separate-stderr env STUB_SHAPE_RC=1 bash -c "cd '$W' && printf 'refs/heads/feat $sha refs/heads/feat $zero\n' | .githooks/pre-push"
+  prepush env STUB_SHAPE_RC=1
   assert_failure
   [[ "$stderr" == *"copy+shape (shape-grow) FAILED"* ]]
   : >"$CALLS"
   run --separate-stderr env PREPUSH_CHANGED=a.sh bash -c "cd '$W' && .githooks/pre-push </dev/null"
   assert_success
+  run grep -c '^shape ' "$CALLS"
+  assert_output 0
+}
+
+@test "a stale Bash: line in pushed history does not refuse the push when the open PR's body, CI's body, is clean (ar-12207)" {
+  shapebranch -m 'Bash: ar-1 fleet-x'
+  ghpr $'pr\nSummary.\nDup: ar-9 a.sh'
+  prepush
+  assert_success
+  [[ "$stderr" == *"copy+shape (shape-grow) ok"* ]]
+  run cat "$CALLS"
+  assert_line "body: Dup: ar-9 a.sh"
+  refute_line --partial "Bash: ar-1"
+  # The same history with no PR open reads the messages, and the stand-in refuses it as CI would that body.
+  : >"$CALLS"
+  ghpr ''
+  prepush
+  assert_failure
+  [[ "$stderr" == *"copy+shape (shape-grow) FAILED"* ]]
+  # An open PR with an empty body is an empty body, not the messages.
+  : >"$CALLS"
+  ghpr 'pr'
+  prepush
+  assert_success
+  run grep -c 'Bash:' "$CALLS"
+  assert_output 0
+}
+
+@test "a PR lookup that fails leaves shape-grow to CI and says so" {
+  shapebranch -m 'Bash: ar-1 fleet-x'
+  ghpr '' 1
+  prepush
+  assert_success
+  [[ "$stderr" == *"copy+shape (shape-grow) left to CI: the pull request of feat could not be read"* ]]
   run grep -c '^shape ' "$CALLS"
   assert_output 0
 }
