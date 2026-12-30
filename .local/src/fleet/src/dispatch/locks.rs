@@ -19,7 +19,6 @@ use crate::call::{need, say, Call};
 use crate::clock;
 use crate::ere::{word_char, Ere};
 use crate::json::{self, Value};
-use crate::queue::heldrows::FILE_HOLD;
 use crate::queue::order::{starts_before, Age};
 use crate::queue::{add::queue_dir, lists, owners};
 use std::cell::OnceCell;
@@ -1080,7 +1079,7 @@ mod tests {
         assert_eq!(holds_of(&active), want);
         assert!(want[..2]
             .iter()
-            .all(|(_, hold)| Ere::new(FILE_HOLD).is_match(hold)));
+            .all(|(_, hold)| Ere::new(crate::queue::heldrows::FILE_HOLD).is_match(hold)));
         // the pass's own split holds the same items on gate files
         let split = split(&locked_queue()[..], &holders, &live, |_| None);
         let files = split.held.iter();

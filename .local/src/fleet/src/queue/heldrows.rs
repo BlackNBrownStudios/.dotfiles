@@ -367,7 +367,7 @@ impl<'a> Queue<'a> {
 
     /// A line an item of `held` queued before `cut`: a reap step that failed (its log says why), a
     /// path that queued a held item, or one no step moves, which nothing else would clear.
-    fn overdue(&self, cut: i64) -> Vec<String> {
+    pub(crate) fn overdue(&self, cut: i64) -> Vec<String> {
         let since = |it: &Value| {
             ["queued", "requeued"]
                 .iter()

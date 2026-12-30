@@ -6,7 +6,7 @@
 
 use super::locks::hold_files;
 use super::op::{int, lines, Ops};
-use super::{key_text, sys};
+use super::sys;
 use crate::ask::sys::Ran;
 use crate::json;
 use crate::queue::heldrows::Queue;
