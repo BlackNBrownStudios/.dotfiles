@@ -48,3 +48,15 @@ manual-mode-investigate Edit"
   assert_success
   assert_output --partial 'block-pip: '
 }
+
+@test "a blank line in a quoted command never reads as a guard: only a joined guard's lead counts" {
+  run python3 -c "
+import sys; sys.path.insert(0, '$HOOKS'); import hooklib
+hooklib.record_denial({'session_id': 's-1', 'tool_name': 'Bash'}, 'forge-guard: refused cat <<EOF\n\nwait: x\nEOF', ('forge-guard', 'block-pip'))
+hooklib.record_denial({}, 'forge-guard: one\n\nblock-pip: two\n\nwait: three', ('forge-guard', 'block-pip'))"
+  assert_success
+  run jq -r .guard "$REC"
+  assert_output "forge-guard
+forge-guard
+block-pip"
+}

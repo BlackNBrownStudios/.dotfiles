@@ -130,18 +130,18 @@ def denials_path():
     return os.path.join(state, "guards", "denials.jsonl")
 
 
-def record_denial(data, reason):
-    """Append one line per guard the reason names: {ts, guard, session, tool}. walker-guards joins its
-    guards' reasons with a blank line, so each paragraph's lead is one guard; a reason with no lead is
-    the hook file's. One write of whole lines with O_APPEND, so concurrent hooks never interleave.
+def record_denial(data, reason, guards=()):
+    """Append one line per guard the reason names: {ts, guard, session, tool}. The reason's own lead is
+    one guard (its file's name when it has none); a later paragraph's lead counts only when it is one of
+    `guards`, the hooks a joining hook (walker-guards) ran, so a blank line in a quoted command never
+    reads as a guard. One write of whole lines with O_APPEND, so concurrent hooks never interleave.
     Fail-open: a record that cannot be written leaves the deny as it was."""
-    names = []
-    for part in reason.split("\n\n"):
+    m = LEAD.match(reason)
+    names = [m.group(1) if m else os.path.splitext(os.path.basename(sys.argv[0]))[0] or "unnamed"]
+    for part in reason.split("\n\n")[1:]:
         m = LEAD.match(part)
-        if m and m.group(1) not in names:
+        if m and m.group(1) in guards and m.group(1) not in names:
             names.append(m.group(1))
-    if not names:
-        names = [os.path.splitext(os.path.basename(sys.argv[0]))[0] or "unnamed"]
     ts, sid, tool = int(time.time()), data.get("session_id") or "", data.get("tool_name") or ""
     lines = "".join(json.dumps({"ts": ts, "guard": g, "session": sid, "tool": tool}) + "\n" for g in names)
     try:
@@ -156,17 +156,17 @@ def record_denial(data, reason):
         pass
 
 
-def run(decide, emit=deny, refuses=None):
+def run(decide, emit=deny, refuses=None, guards=()):
     """A hook's entry point: deny (or another `emit`, such as context) when decide(payload) returns a
     reason, and record it as a denial when it refuses (deny, or `refuses=True` for an emit of another
-    shape). Fail-open, always exit 0."""
+    shape; `guards` as record_denial reads it). Fail-open, always exit 0."""
     try:
         data = json.load(sys.stdin)
         r = decide(data)
         if r:
             emit(r)
             if refuses or (refuses is None and emit is deny):
-                record_denial(data, r)
+                record_denial(data, r, guards)
     except Exception:
         pass
     sys.exit(0)
