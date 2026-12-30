@@ -3,7 +3,6 @@ use crate::fit::plain;
 use hub_core::home::Level;
 use hub_core::queue::Stats;
 use hub_core::queue_verdict::{Line as VerdictLine, Verdict};
-use hub_core::table::Row;
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
@@ -135,49 +134,47 @@ fn line<'a>(s: &'a str, what: &str) -> &'a str {
         .unwrap_or_else(|| panic!("{what} missing from\n{s}"))
 }
 
+/// A stuck row says so before its title, which a narrow terminal cuts.
 #[test]
-fn the_table_opens_exceptions_first_with_every_column() {
+fn a_stuck_row_with_a_long_title_still_says_so() {
+    let mut q = fixture();
+    // Read, with no session for the running rows.
+    q.sessions = Some(Default::default());
+    let fix = q.items.iter_mut().find(|i| i.slug == "fix-menu").unwrap();
+    fix.title = hub_core::display::Shown::title(&"Fix the menu ".repeat(20));
+    for w in [80, 160] {
+        let s = text(&q, &all(), w);
+        assert!(s.contains("no session: Fix"), "{w}: {s}");
+    }
+}
+
+#[test]
+fn the_table_opens_exceptions_first_with_its_states_columns() {
     let q = fixture();
     let s = text(&q, &all(), 200);
-    let header = line(&s, "STATE");
+    // flow::items' columns for a mixed list, in capitals.
+    let header = line(&s, "in state");
     assert_eq!(
         header.split_whitespace().collect::<Vec<_>>(),
-        HEADER,
+        ["title", "project", "stage", "run", "waiting", "on", "in", "state", "pr", "ci", "lands"],
         "columns in order"
     );
-    // The sort mark is an index into hub-core's columns, so the header is them in capitals.
-    let core: Vec<String> = QueueRow::COLUMNS.iter().map(|c| c.to_uppercase()).collect();
-    assert_eq!(HEADER.to_vec(), core);
     let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
     let pos: Vec<usize> = order.iter().map(|t| s.find(t).unwrap()).collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
-    // A row an ask holds: needs you, in its state for 2h55 (since started), no PR.
+    // A row an ask holds: waiting on the ask, in its state for 2h55 (since started), no PR.
     let waiting = line(&s, "Pick a side");
     assert!(
-        waiting.contains("needs you") && waiting.contains("2h55"),
+        waiting.contains("ask a1") && waiting.contains("2h55"),
         "{waiting}"
     );
-    // Running: 2h40 in state and run, the 10m it waited after it could start.
+    // Running: 2h40 in state and run.
     let running = line(&s, "Fix the menu");
-    assert!(
-        running.contains("running") && running.contains("2h40") && running.contains("10m"),
-        "{running}"
-    );
-    // Held: never "ready", no place in the start order, and its HOLD cell says why.
-    let sweep = line(&s, "Sweep");
-    assert!(
-        sweep.contains("held") && !sweep.contains("ready") && sweep.contains("night"),
-        "{sweep}"
-    );
-    assert!(!sweep.trim_start().starts_with("2 "), "{sweep}");
-    let next = line(&s, "Next");
-    assert!(next.contains("ready") && next.contains("urgent"), "{next}");
-    assert!(
-        next.trim_start().starts_with("1 "),
-        "the first ready item starts first: {next}"
-    );
-    let done = line(&s, "Landed");
-    assert!(done.contains("ok") && done.contains("#812"), "{done}");
+    assert!(running.contains("2h40"), "{running}");
+    // Held: its WAITING ON cell says why.
+    assert!(line(&s, "Sweep").contains("night"), "{s}");
+    assert!(line(&s, "Landed").contains("812"), "{s}");
+    let s = text(&q, &all(), 200);
     assert!(
             s.contains(
                 "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
@@ -197,6 +194,25 @@ fn the_table_opens_exceptions_first_with_every_column() {
     );
     let empty = text(&Queue::default(), &QueueView::default(), 120);
     assert!(empty.contains("Nothing in the queue."), "{empty}");
+}
+
+#[test]
+fn ready_leads_with_its_start_order_and_holds_nothing_held() {
+    let q = fixture();
+    let mut ready = QueueView::default();
+    ready.table.view.state = "ready".into();
+    let s = text(&q, &ready, 200);
+    assert_eq!(
+        line(&s, "priority").split_whitespace().collect::<Vec<_>>(),
+        ["#", "title", "project", "priority", "waited", "lands"]
+    );
+    let next = line(&s, "Next");
+    assert!(next.contains("urgent"), "{next}");
+    assert!(
+        next.trim_start().starts_with("1 "),
+        "the first ready item starts first: {next}"
+    );
+    assert!(!s.contains("Sweep"), "{s}");
 }
 
 #[test]
@@ -247,7 +263,9 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
         )
         .0;
         let l = lines.iter().find(|l| plain(l).starts_with(head))?;
-        Some(l.style.patch(l.spans[0].style).fg)
+        // The label wears the head tone; the verdict words after it wear their level.
+        let words = l.spans.iter().rfind(|s| !s.content.trim().is_empty())?;
+        Some(l.style.patch(words.style).fg)
     };
     let mut q = fixture();
     assert_eq!(
@@ -270,40 +288,28 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
         )));
     let heads = |w: usize| -> Vec<String> {
         let s = text(&q, &all(), w);
-        line(&s, "STATE")
+        line(&s, "title ")
             .split_whitespace()
             .map(String::from)
             .collect()
     };
-    assert_eq!(
-        heads(200),
-        [
-            "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN",
-            "PR", "ROW", "KIND", "SIZE", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS"
-        ]
-    );
-    let wide = text(&q, &all(), 160);
-    // Each value sits in its own column: the cell under the header's own span.
-    let (head, row) = (line(&wide, "STATE"), line(&wide, "Wide row"));
-    let under = |h: &str, len: usize| {
-        let at = head.find(h).unwrap();
-        row[at..at + len].trim().to_string()
-    };
-    assert_eq!(under("SIZE", 4), "m", "{wide}");
-    // PLAN, MODE, ACCT, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; HOLD keeps its place); STATE and TITLE never do.
-    assert_eq!(
-        heads(80),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
+    let wide = heads(200);
+    assert!(wide.contains(&"ci".to_string()), "{wide:?}");
+    // ci gives way first; title and stage never do.
+    let narrow = heads(80);
+    assert!(
+        narrow.starts_with(&["title".to_string()])
+            && narrow.contains(&"stage".to_string())
+            && !narrow.contains(&"ci".to_string()),
         "{}",
         text(&q, &all(), 80)
     );
     let s = text(&q, &all(), 80);
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
-    let r = line(&s, "Pick a side");
-    assert!(r.contains("needs you") && r.contains("game"), "{r}");
+    assert!(line(&s, "Pick a side").contains("game"), "{s}");
     assert!(line(&s, "Wide row").contains("unity-core"), "{s}");
     let s = text(&q, &all(), 40);
-    assert!(line(&s, "Pick a side").contains("needs you"), "{s}");
+    assert!(s.contains("Pick a side"), "{s}");
     assert!(s.lines().all(|l| l.chars().count() <= 40), "{s}");
 }
 
@@ -576,11 +582,8 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{tl}");
     assert_timeline_gaps(tl);
     assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
-    assert!(!s.contains("STATE "), "the detail replaces the table\n{s}");
-    assert!(
-        !s.contains("HISTORY"),
-        "a history not asked for draws nothing\n{s}"
-    );
+    // The detail replaces the table, and a history not asked for draws nothing.
+    assert!(!s.contains("in state ") && !s.contains("HISTORY"), "{s}");
     // The open detail asks for its history once; it says it reads, then draws the steps under
     // the timeline. A read for an item left since is dropped.
     assert_eq!(v.wants_history(Some(&q), now()), Some("shipped".into()));
@@ -610,7 +613,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     let esc = || KeyEvent::from(KeyCode::Esc);
     assert_eq!(v.key(esc(), Some(&q), &[], 10, now()), Ask::Done);
     assert!(!v.detail && v.table.view.q == "shipped");
-    assert!(text(&q, &v, 100).contains("STATE"));
+    assert!(text(&q, &v, 100).contains("in state"));
     assert_eq!(v.wants_history(Some(&q), now()), None);
     assert!(v.history.is_none(), "a shut detail holds no history");
 }
@@ -629,7 +632,12 @@ fn a_done_row_shows_its_pr_in_the_column_and_flags_a_finish_with_no_proof() {
     let s = text(&q, &all(), 200);
     assert!(line(&s, "Merged one").contains("r#7"), "{s}");
     assert!(line(&s, "Nothing shown").contains("! none"), "{s}");
-    assert!(line(&s, "Broke").contains("failed"), "{s}");
+    let mut done = QueueView::default();
+    done.table.view.state = "done".into();
+    assert!(
+        line(&text(&q, &done, 200), "Broke").contains("failed"),
+        "{s}"
+    );
     let mut v = all();
     v.table.view.q = "merged-one".into();
     v.key(KeyEvent::from(KeyCode::Enter), Some(&q), &[], 10, now());
@@ -671,7 +679,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             win,
         )
     };
-    let row = |l: &Line| plain(l).contains(" T");
+    let row = |l: &Line| plain(l).trim_start().starts_with('T');
     let (every, _) = frame(&v, None);
     let (top, at) = frame(&v, Some((0, 20)));
     assert_eq!(
@@ -834,13 +842,13 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         ..QueueView::default()
     };
     let s = text_with(&q, &shut, Some(&c), 200);
-    assert!(s.contains("+ CANDIDATES (2 auto)  C opens"), "{s}");
+    assert!(s.contains("+ CANDIDATES (2 auto)  C opens it"), "{s}");
     assert!(
         s.find("Sweep").unwrap() < s.find("CANDIDATES").unwrap(),
         "below the queue\n{s}"
     );
     assert!(!s.contains("bar-17"), "no row shows while folded\n{s}");
-    assert!(text(&q, &shut, 200).contains("+ CANDIDATES  reading"));
+    assert!(text(&q, &QueueView::default(), 200).contains("No candidates: not read"));
     let err = Err("no snapshot yet, the next dispatch pass writes one".to_string());
     assert!(text_with(&q, &QueueView::default(), Some(&err), 200)
         .contains("No candidates: no snapshot yet, the next dispatch pass writes one"));
@@ -852,7 +860,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
     stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
     let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
     assert!(
-        s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens"),
+        s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens it"),
         "{s}"
     );
 }
@@ -864,7 +872,8 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let v = QueueView::default();
     let s = text_with(&q, &v, Some(&c), 200);
     assert!(
-        s.contains("- CANDIDATES (2 auto)  C folds, p promotes"),
+        s.contains("- CANDIDATES (2 auto)  C folds it")
+            && s.contains("p promotes the selected row"),
         "{s}"
     );
     let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
@@ -896,6 +905,21 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
         "{s}"
     );
     assert!(s.contains("k-29") && !s.contains("k-30"), "{s}");
+}
+
+/// One task wider than the screen is clipped and hides no other: at 80 columns every row still
+/// shows the start of its task.
+#[test]
+fn a_long_task_never_hides_the_tasks_at_80_columns() {
+    let long = "a-task-with-a-long-title-".repeat(8);
+    let rows = [("k-1", long.as_str()), ("k-2", "a short task")]
+        .map(|(k, t)| format!(r#"{{"key":"{k}","owner":"agent","text":"- [ ] {t}"}}"#));
+    let c = Ok(hub_core::queue::parse_candidates(&rows.join("\n")));
+    let s = text_with(&fixture(), &QueueView::default(), Some(&c), 80);
+    assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
+    for t in ["a-task-with-a-long", "a short task"] {
+        assert!(s.contains(t), "80 columns hide {t}: {s}");
+    }
 }
 
 #[test]
@@ -1064,4 +1088,47 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);
     assert!(v.gates.is_none() && !v.wants_gates());
+}
+
+#[test]
+fn stats_tables_draw_as_hub_core_describes_them_and_nothing_before_the_snapshot() {
+    use hub_core::flow::{lanes, stats, StageRow};
+    let none = std::collections::HashMap::new();
+    let row = StageRow {
+        label: hub_core::display::Shown::name("running"),
+        in_24h: Some(4),
+        ..StageRow::default()
+    };
+    let draw = |sections: &[hub_core::view::Section]| {
+        super::stats(sections, Palette { no_color: true }, 100)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let read = [
+        stats::stages(
+            Ok(Some(vec![row])),
+            &hub_core::table::Keys::of(&none, stats::PRE),
+            false,
+        ),
+        lanes::section(
+            Err("bad json".into()),
+            &hub_core::table::Keys::of(&none, lanes::PRE),
+            now(),
+            false,
+        ),
+    ];
+    let t = draw(&read);
+    let at = t.find("STATS").expect(&t);
+    assert!(
+        t[at..].contains("in 24h") && t[at..].contains("top reason"),
+        "{t}"
+    );
+    assert!(
+        t[at..].contains("Items by time in stage") && t[at..].contains("Lanes not read: bad json"),
+        "{t}"
+    );
+    // NEGATIVE CONTROL: before the snapshot answers there is no Stats heading and no table.
+    assert_eq!(draw(&[]), "");
 }

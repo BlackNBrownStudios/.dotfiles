@@ -1,13 +1,15 @@
 //! A page described once: sections of lines, tiles, switches, tables, charts and folds. Each hub
-//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`), so a
-//! figure, a word or a column is written here and nowhere else. Costs is the first page built on it
-//! (`costs::page`).
+//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`, and
+//! `markdown` for a file such as the briefing's), so a figure, a word or a column is written here
+//! and nowhere else. Costs is the first page built on it (`costs::page`).
 
 use chrono::{Local, TimeZone};
 use serde::Serialize;
 
 use crate::display::Shown;
 use crate::table::Summary;
+
+pub mod markdown;
 
 /// One section of a page: its layout id (`layout.rs`), its head, and what is under it.
 #[derive(Serialize, Debug, Default)]
@@ -137,6 +139,37 @@ pub enum Part {
     },
     /// A control the web tab wires itself; the terminal has keys and draws none.
     Ctl(Ctl),
+    /// What each mark of a swimlane means: the terminal draws its character, the web its hue.
+    Legend {
+        marks: &'static [Mark],
+    },
+    Lanes(Box<Lanes>),
+}
+
+/// A key a swimlane segment carries, as each hub draws it: its words in a legend, its web hue,
+/// and its terminal character and tone.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub hue: &'static str,
+    pub ch: char,
+    pub tone: Tone,
+}
+
+/// Swimlanes over `[t0, t1]` (unix seconds) under their name and lane count, each segment in its
+/// key's mark; the terminal words the axis's ends `from` and `to` (the web ticks it itself), and
+/// `empty` says why there is no lane.
+#[derive(Serialize, Debug)]
+pub struct Lanes {
+    pub name: Shown,
+    pub t0: i64,
+    pub t1: i64,
+    pub from: String,
+    pub to: String,
+    pub marks: &'static [Mark],
+    pub lanes: Vec<crate::lanes::Lane>,
+    pub empty: Shown,
 }
 
 /// Where a tab's own button or form goes: its kind (the web tab's `VIEW_CTL` entry) and what it
@@ -154,6 +187,33 @@ pub struct Ctl {
     /// A watch's pause and quarantine, which pick its buttons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<WatchHold>,
+    /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardAt>,
+    /// A flag's switch: the value a click commits, and whether it asks first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip: Option<Flip>,
+}
+
+/// A flag switch's value to commit (`to`), and whether the flag guards auth or compliance, so the
+/// click asks to be confirmed (`app_flags::Item::confirm`).
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flip {
+    pub to: bool,
+    pub confirm: bool,
+}
+
+/// A board row as a board write finds it (profile, project, owner and its line), with the id a
+/// pending button is keyed by, its priority, and whether its `#at/` gate holds it from Start.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct BoardAt {
+    pub profile: String,
+    pub project: String,
+    pub owner: String,
+    pub raw: String,
+    pub id: String,
+    pub priority: String,
+    pub held: bool,
 }
 
 /// What a watch holds now: paused, quarantined, and whether it may be quarantined.
@@ -172,6 +232,8 @@ impl Ctl {
             pr: None,
             count: None,
             hold: None,
+            board: None,
+            flip: None,
         }
     }
 }
@@ -297,6 +359,9 @@ pub struct Col {
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
+    /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pill: bool,
 }
 
 impl Col {
@@ -317,6 +382,11 @@ impl Col {
     /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
     pub fn grows(self, cap: usize, grow: usize) -> Col {
         Col { cap, grow, ..self }
+    }
+
+    /// A state word, drawn as a pill on the web.
+    pub fn pill(self) -> Col {
+        Col { pill: true, ..self }
     }
 
     /// Takes the room the other columns leave, never under `least`.
@@ -353,6 +423,12 @@ pub struct Row {
     /// Whether it opens rows under it: Some(open) for one that does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opens: Option<bool>,
+    /// The record it stands for (a queue item's slug), which the tab's own click and keys act on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// It moves in the table's drag order, between the other rows that do.
+    #[serde(skip_serializing_if = "is_default")]
+    pub drag: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

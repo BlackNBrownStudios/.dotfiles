@@ -125,11 +125,11 @@ contract_board() {
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
     '[9,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
-  # Every row is in one of the six groups, and one with nothing in its way has no reason but its place in the queue: the
+  # Every row is in one of the four groups, and one with nothing in its way has no reason but its place in the queue: the
   # board and the bar count from these.
-  assert_equal "$(jq -c '[.rows[] | select((.group | IN("working", "next", "on you", "on other work", "on a date", "stuck") | not)
-    or ((.reason | IN("", "queued")) != (.group | IN("working", "next")))) | .key]' <<<"$output")" '[]'
-  assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["next"]'
+  assert_equal "$(jq -c '[.rows[] | select((.group | IN("ready", "blocked", "scheduled", "started") | not)
+    or ((.reason | IN("", "queued")) != (.group | IN("started", "ready")))) | .key]' <<<"$output")" '[]'
+  assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["ready"]'
 }
 
 # 2026-12-06 (ar-8230): with no item on their area, two rows of it both read ready while fill, which starts one row an
@@ -502,9 +502,9 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   run cmd_route
   assert_success
   # the line names the secret, with no # tag, so the human reads what to add
-  grep -q 'gk-1 (sheet): no ask puts its secret to the human: discord/bot_token not in rbw yet; feat(game): deploy the bot' "$HOME/.agent/asks/game/sheet1.md" ||
+  grep -q 'gk-1 (start): no ask puts its secret to the human: discord/bot_token not in rbw yet; feat(game): deploy the bot' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  grep -q 'gk-2 (sheet): no ask puts its secret to the human: sandbox_key not in rbw yet' "$HOME/.agent/asks/game/sheet1.md"
+  grep -q 'gk-2 (start): no ask puts its secret to the human: sandbox_key not in rbw yet' "$HOME/.agent/asks/game/sheet1.md"
   for k in gk-1 gk-2 gk-6; do grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet"; done
   # NEGATIVE CONTROL: the ready row and the row on a pending ask are not touched
   run grep -E 'ptask .* (gm-1|gk-3|gk-4|gk-5)$' "$NOTES_FIXTURE/calls.log"

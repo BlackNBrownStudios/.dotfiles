@@ -539,6 +539,5 @@ function stripInView(el) {
   }
 }
 
-// A folded Log section lists at most this many rows, then says how many older ones it left out.
-const LOG_ROWS = 50;
+// How many older rows a list left out, under it.
 const older = (n) => (n > 0 ? `<div class="muted more">+${n} older</div>` : "");

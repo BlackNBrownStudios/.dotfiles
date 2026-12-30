@@ -65,6 +65,9 @@ impl App {
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
                 self.read_settings()
             }
+            Tab::Scorecard if !tick || self.polls.scorecard.due(SCORECARD_REFRESH) => {
+                self.read_scorecard()
+            }
             _ => {}
         }
     }
@@ -78,6 +81,23 @@ impl App {
                 let _ = tx.send(Msg::Settings(Box::new(crate::settingstab::read(
                     runner.as_ref(),
                 ))));
+            });
+        }
+    }
+
+    /// The Scorecard tab reads on entering, on `r`, and on the tick while it is shown once
+    /// `SCORECARD_REFRESH` has passed: fleet-bench writes no file to watch.
+    pub fn read_scorecard(&mut self) {
+        if self.polls.scorecard.read.want() {
+            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            std::thread::spawn(move || {
+                let s = hub_core::scorecard::of(
+                    runner.as_ref(),
+                    hub_core::vitals::bench(),
+                    hub_core::kept::read::<hub_core::agent_lanes::Lanes>(),
+                    jobs::now(),
+                );
+                let _ = tx.send(Msg::Scorecard(Box::new(s)));
             });
         }
     }
@@ -649,8 +669,8 @@ impl App {
             self.scroll = 0;
         }
         self.log_inner = id;
-        self.log_work = false;
-        self.log_actions = false;
+        self.log.work = false;
+        self.log.actions = false;
         self.log_days = false;
         self.read_log_tab();
     }

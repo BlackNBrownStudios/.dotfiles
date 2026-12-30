@@ -3,7 +3,7 @@
 # and `tmux-close protected` answers from every manifest, hidden worlds too.
 #
 # integ tier: the tmux stub logs every call and serves list-sessions and list-panes from
-# fixtures. Why: one list-panes, one list-windows and one `close.sh protected` per session
+# fixtures. Why: one list-panes, one list-windows and one `tmux-close protected` per session
 # made Prefix+P take seconds to open on a loaded machine with thirty agent sessions on lab.
 
 bats_require_minimum_version 1.5.0
@@ -14,8 +14,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
-  CLOSE="$REPO_ROOT/.local/src/tmux/close.sh"
+  TMX="$(realpath "$REPO_ROOT/.local/bin/tmx")"  # its own path, as it names itself
+  CLOSE="$REPO_ROOT/.local/bin/tmux-close"
   export TMUX_SERVERS_DIR="$SANDBOX/manifests" TMUX_TMPDIR="$SANDBOX/sockets"
   mkdir -p "$TMUX_SERVERS_DIR" "$TMUX_TMPDIR"
   printf 'hub ~ nvim\nhub:board ~ board\n?dotfiles ~\n' > "$TMUX_SERVERS_DIR/hub.conf"

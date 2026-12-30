@@ -1011,6 +1011,7 @@ jobs:
           tests/docker.sh --run .local/src/target/release/fleet-dispatch --version
           tests/docker.sh --run .local/src/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/target/release/fleet-node --version
           tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
       # Debug, as the cases have always run them: notes with the fixtures its cases read, agent-panel only
       # for a run with a ui tier (none on a pull request). Each binary runs in the image of the job that

@@ -23,8 +23,8 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// A guard on one agent-core build, counted from when it holds the host's build slot. The wait for the slot has no limit:
-/// it ends when the holder exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
+/// A guard on one agent-core build, counted from when build-scope starts it. The wait for a build job has no limit:
+/// it ends when a running build exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
 /// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
@@ -32,7 +32,7 @@ const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
 
-/// How often the PR is read for a conflict with the base while the build waits for its slot or runs.
+/// How often the PR is read for a conflict with the base while the build waits for its turn or runs.
 /// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
 const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, about the pace of build-scope's own waiting line
 
@@ -202,6 +202,8 @@ struct Trees<'a> {
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
+    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
 
@@ -239,7 +241,12 @@ fn has_bats(v: &Path) -> bool {
 
 impl<'a> Trees<'a> {
     // gate: none
-    fn new(c: &'a Ctx, conf: &'a Conf, suites: BTreeSet<String>) -> Gate<Trees<'a>> {
+    fn new(
+        c: &'a Ctx,
+        conf: &'a Conf,
+        suites: BTreeSet<String>,
+        changed: Vec<String>,
+    ) -> Gate<Trees<'a>> {
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
@@ -254,6 +261,7 @@ impl<'a> Trees<'a> {
             dir,
             vendor: PathBuf::new(),
             suites,
+            changed,
             seen: HashMap::new(),
         };
         let clone = |from: &str, to: &str| {
@@ -393,11 +401,16 @@ impl<'a> Trees<'a> {
             // With no link no suite runs, which reads as red.
             let _ = std::os::unix::fs::symlink(&self.vendor, &link);
         }
-        let reds: BTreeSet<String> = self
+        let mut reds: BTreeSet<String> = self
             .suites
             .iter()
             .flat_map(|s| self.suite(s, &rows))
             .collect();
+        reds.extend(calls::missing(
+            &self.dir.join("pub"),
+            &self.dir.join("priv"),
+            &self.changed,
+        )?);
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -489,7 +502,7 @@ impl<'a> Trees<'a> {
     /// The agent-core a tests.yml run on REV or on the PR's head built (queue-bin's `fleet-bin` artifact) from the inputs
     /// REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and each must
     /// be REV's (`same_inputs`), so a CI build of other inputs is never taken. Why: the overlay gate waited 5 to 34 minutes
-    /// for the host's one build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
+    /// for the host's build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
     /// why none fits, and the gate builds as before. CI's is a release build and this gate's a dev one: the suites read
     /// only what its verbs print, which the profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
@@ -532,7 +545,7 @@ impl<'a> Trees<'a> {
         Ok(core)
     }
 
-    /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
+    /// The build, in its turn and scope on the host (`build-scope`), whose waiting line shows as it waits; cargo's
     /// own output is kept for the failure.
     fn build(&self, rev: &str, manifest: &str) -> Gate {
         let limit = &self.conf.build_timeout;
@@ -565,7 +578,7 @@ impl<'a> Trees<'a> {
         crate::signals::stop_if_caught();
         let why = match rc {
             0 => return Ok(()),
-            // build-scope's two: the slot or the room never came, so cargo did not run.
+            // build-scope's two: a build job or the room never came, so cargo did not run.
             // gate: al-overlay-gate
             75 | 76 => {
                 return die(format!(
@@ -776,7 +789,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
-/// main, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
+/// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
@@ -828,8 +841,8 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, suites)?;
-    // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
+    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
+    // Both builds, and any wait for their turn, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
@@ -924,7 +937,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     })?;
     let Some(ppr) = found else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing or one it drops is still listed: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
+        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
     let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
@@ -955,6 +968,8 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     // gate: al-overlay-gate
     die(format!("overlay: #{pr} is red against private main {at} until {ppr} lands: {reds}; land it first (agent-land {n} --repo {of} --item {item} --partial), then re-run this landing"))
 }
+
+mod calls;
 
 #[cfg(test)]
 mod flow;

@@ -196,6 +196,32 @@ const logQ = tblReads(logBench, {
   kinds: ["log"],
   shown: () => logShows("day"),
 });
+// Log's Changes section: fleet-state's transitions over the last day, newest first. /api/log/changes
+// answers the section hub-core describes (hub_core::changes::feed, the one the hub TUI draws too)
+// and page.js draws it; its switch sets `noisy`, which lists the sync and tree lines too.
+const chg = { data: null, err: null, noisy: "" };
+const changesPath = () => `/api/log/changes${chg.noisy ? "?noisy=1" : ""}`;
+function renderLogChanges() {
+  const el = $("log-changes"), head = pageHead("", "Changes");
+  if (!chg.data) { el.innerHTML = head + readPanel(chg.err, "Loading."); return; }
+  paint(el, head + stalePanel(chg.err) + chg.data.page.map((s) => viewParts(s.parts)).join(""));
+}
+$("log-changes").addEventListener("click", (e) => {
+  const c = viewClick(e, new URLSearchParams({ noisy: chg.noisy }));
+  if (!c || !("noisy" in c.patch)) return;
+  chg.noisy = c.patch.noisy;
+  changesQ.show();
+});
+// fleet-state writes every minute: Changes reads again on its event while it shows.
+const changesQ = queryTab("log", {
+  shown: () => logShows("changes"),
+  reads: () => [changesPath()],
+  got(p) { if (p.data !== undefined) chg.data = p.data; chg.err = p.err; },
+  draw: renderLogChanges,
+  kinds: ["watch"],
+});
+LOG_PARTS.push({ sec: "changes", show: changesQ.show, onEvent: changesQ.onEvent });
+
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS), one per record: the
 // strip first, each section in its inner tab's group. An inner tab reads its own sections' data
 // when it shows (dashboards rule 10), so opening Log reads Work alone.

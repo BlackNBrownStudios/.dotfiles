@@ -13,6 +13,8 @@ setup() {
   export AGENTCTL_CONF_DIR="$HOME/conf" AGENTCTL_CALLS="$HOME/calls.jsonl" FLEET_DISPATCH_DIR="$HOME/dispatch"
   # The findings record: empty unless review_fixture writes one, so no review lane by default.
   export REVIEW_FINDINGS="$HOME/findings.jsonl"
+  # No fleet peers unless a test names some: the machine's own roster is not the fixture's.
+  export JUDGE_EVAL_PEERS=true
   unset AGENT_ASK_DELAY_RULES
   mkdir -p "$AGENTCTL_CONF_DIR" "$FLEET_DISPATCH_DIR" "$HOME/.agent/asks/demo"
   echo 'ask policy v2' > "$HOME/ask-policy.md"; echo 'dispatch policy v1' > "$HOME/dispatch-policy.md"
@@ -509,7 +511,8 @@ shift; [ "\$1" = judge-eval ] && shift
 AGENTCTL_CALLS="$HOME/holder-calls.jsonl" FLEET_LEASE_STUB_RC=0 exec "$JUDGE_EVAL" "\$@"
 EOF
   chmod +x "$SANDBOX/bin/fleet-host-run"
-  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=holder-box
+  # JUDGE_EVAL_PEER_RUN runs every hop, a lease holder's and a peer's
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=holder-box JUDGE_EVAL_PEER_RUN=fleet-host-run
   run --separate-stderr "$JUDGE_EVAL" --all --json
   assert_success
   # the holder's two dispatch calls, not this machine's d1; ask-judge's is this machine's c1 (c0 is an older prompt's)
@@ -562,36 +565,35 @@ EOF
   assert_equal "$(jq -c '.agents[0] | [.total.verdicts, .calls.n]' <<<"$output")" '[1,1]'
 }
 
-@test "a store read that fails refuses the run by name, never a score from fewer calls (ar-11011)" {
-  # the entry in a checkout of its own, whose front fails the one store op JE_FAIL names
-  local l="$HOME/co/.local" op; mkdir -p "$l/src/judge-eval" "$l/bin"
-  cp "$REPO_ROOT/.local/src/judge-eval/judge-eval" "$l/src/judge-eval/judge-eval"
-  ln -s "$REPO_ROOT/.local/lib" "$l/lib"; ln -s "$REPO_ROOT/.local/bin/"* "$l/bin/"
-  rm "$l/bin/judge-eval"
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store $JE_FAIL" ] || exit 101\nexec "%s" "$@"\n' "$JUDGE_EVAL" > "$l/bin/judge-eval"
-  chmod +x "$l/bin/judge-eval"
-  for op in calls-where every-node; do
-    JE_FAIL="$op" run "$l/src/judge-eval/judge-eval" dispatch-judge --json
-    assert_failure 1
-    assert_output --partial 'could not read which machines make the calls of dispatch-judge'
-  done
-  JE_FAIL=calls run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+@test "a read that fails refuses the run by name, never a score from fewer calls (ar-11011)" {
+  # where the calls are made: a conf only a shell can read leaves the lane's lease unknown
+  printf 'KIND=call\nCALLER=fleet-dispatch\n' >> "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  echo 'SCOPE="$(hostname)"' > "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  run "$JUDGE_EVAL" dispatch-judge --json
   assert_failure 1
-  assert_output --partial "could not read this machine's calls of ask-judge"
-  JE_FAIL=shas run "$l/src/judge-eval/judge-eval" dispatch-judge --json
-  assert_failure 1
-  assert_output --partial 'could not read the lane prompts'
-  # an answer that could not be written, and a call log cut off inside a rotation, each fail their op
-  run bash -c '"$1" store shas dispatch-judge > /dev/full' _ "$JUDGE_EVAL"
-  assert_failure
-  assert_output --partial 'the answer was not written'
+  assert_output --partial 'could not read which machines make the calls of dispatch-judge'
+  rm "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  # this machine's calls: a call log cut off inside a rotation
   printf '\037\213\010' > "$AGENTCTL_CALLS.9.gz"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial "could not read this machine's calls of"
   run "$JUDGE_EVAL" calls dispatch-judge
   assert_failure 1
   assert_output --partial 'the call log does not read whole'
   rm "$AGENTCTL_CALLS.9.gz"
-  # negative control: with every op answering, the same checkout scores the lane's one call
-  JE_FAIL=none run --separate-stderr "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  # the lane prompts: a PROMPT only a shell can evaluate
+  printf 'PROMPT="$(ls)"\nSCORE=dispatch-queue\n' > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'could not read the lane prompts'
+  printf 'PROMPT="%s"\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  # an answer that could not be written fails the verb
+  run bash -c '"$1" dispatch-judge --json > /dev/full' _ "$JUDGE_EVAL"
+  assert_failure 1
+  assert_output --partial 'the answer was not written'
+  # negative control: with every read answering, the lane's one call is scored
+  run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
   assert_success
   assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
 }
@@ -1369,47 +1371,13 @@ m.bounded = broke'
   assert_equal "$(jq -c '[.review_precision["28d"], .review_recall["28d"]]' <<<"$output")" '[null,null]'
 }
 
-# held_run: start `judge-eval --json` in its own session under TMPDIR=$SANDBOX/scratch, held at its queue read,
-# its eval dir made; sets $pid, the session's leader. Waits for whichever comes first, the stub saying held or
-# judge-eval exiting, so a run that dies before the read (a stale agent-ask build: "no op setting") fails here
-# with its stderr instead of blocking forever on the fifo's open.
-held_run() {
+@test "a run writes no scratch: the sources are read in memory (ar-10138, ar-10035: killed runs' eval dirs filled tmpfs)" {
   mkdir -p "$SANDBOX/scratch"
-  mkfifo "$SANDBOX/held" "$SANDBOX/go"
-  printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>"$SANDBOX/held.err" &
-  pid=$!
-  { read -r _ < "$SANDBOX/held"; } 3>&- &
-  local reader=$!
-  wait -n "$pid" "$reader" || true
-  if ! kill -0 "$pid" 2>/dev/null; then
-    kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null || true
-    fail "judge-eval exited before its queue read: $(cat "$SANDBOX/held.err")"
-  fi
-}
-
-@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
-  local pid
-  held_run
-  run ls -A "$SANDBOX/scratch"
-  refute_output ''
-  kill -TERM -- "-$pid"
-  wait "$pid" || true
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" kpi --json
   run ls -A "$SANDBOX/scratch"
   assert_output ''
-}
-
-@test "a run removes the scratch of a run KILLed mid-read, and keeps a live run's (ar-10035: KILLed runs filled tmpfs)" {
-  local pid
-  held_run
-  kill -KILL -- "-$pid"
-  wait "$pid" || true
-  # A live run's dir, named as judge-eval names its own: this shell's pid is running.
-  mkdir "$SANDBOX/scratch/judge-eval.$$.live"
-  run ls -A "$SANDBOX/scratch"
-  assert_line --regexp "^judge-eval\.$pid\."
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$QUEUE" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
-  run ls -A "$SANDBOX/scratch"
-  assert_output "judge-eval.$$.live"
+  # negative control: the run did read its sources
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" ask-judge --json
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
 }

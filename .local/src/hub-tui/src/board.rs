@@ -6,7 +6,7 @@
 use hub_core::infra::Infra;
 use ratatui::text::{Line, Span};
 
-use crate::fit::{clip_line, wrap};
+use crate::fit::clip_line;
 use crate::fmt::Palette;
 use crate::infratables::InfraTables;
 
@@ -82,8 +82,8 @@ impl<'a> Board<'a> {
 /// A section of the Infra page: its `hub_core::layout` name and its lines.
 pub type Section = (&'static str, Vec<Line<'static>>);
 
-/// The Infra page as named sections in `hub_core::layout` order, less runs, pipelines, tests
-/// and jobs, which the app draws from its own reads; the app shows them by inner tab, and
+/// The Infra page as named sections, less runs, pipelines, tests and jobs, which the app draws
+/// from its own reads; the app shows them by inner tab in `hub_core::layout` order, and
 /// `inner` is the one shown, whose table has the keys (`infratables`). What is red is the
 /// Alerts tab's (`hub_core::alerts`); here the headline numbers lead the machines, then what
 /// runs, waits and failed locally. `failed` is the Runners head's (`Board::ci_head`). A failed
@@ -133,18 +133,14 @@ pub fn infra(
     ci.push(blank());
     ci.extend(table("runners"));
     let mut sections = machines(tables, inner, infra, now, p, w);
-    sections.extend([
-        ("ci", ci),
-        ("waiting", table("queued")),
-        ("local", local_line(infra, p)),
-    ]);
+    sections.extend([("ci", ci), ("local", local_line(infra, p))]);
     sections
         .into_iter()
         .map(|(n, ls)| (n, ls.into_iter().map(|l| clip_line(l, w)).collect()))
         .collect()
 }
 
-/// The sections `hub_core::infra::page` describes (Machines and Job kinds), each table under its
+/// The sections `hub_core::infra::page` describes (Machines, Job kinds and Waiting), each table under its
 /// own view, the one with the table keys marked with its query and its picked row.
 fn machines(
     tables: &InfraTables,
@@ -163,6 +159,7 @@ fn machines(
         space: view("space"),
         machines: view("machines"),
         pools: view("pools"),
+        queued: view("queued"),
     };
     let keyed = tables.focus(inner).and_then(|i| {
         let id = InfraTables::id(i)?;
@@ -204,67 +201,20 @@ fn machines(
         .collect()
 }
 
-/// Infra's Providers (`hub_core::providers`): the head with every open incident under it, then
-/// one aligned row a provider, problems first. Not read yet, or provider-status not answering,
-/// says so and draws no rows, so a missing answer never reads as all clear.
+/// Infra's Providers as `hub_core::infra::page::providers_section` describes it: no answer yet
+/// says so, never an all clear.
 pub fn providers(
     pr: Option<&hub_core::providers::Providers>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let Some(pr) = pr else {
-        return vec![Line::styled(
-            "PROVIDERS  reading provider-status...",
-            p.dim(),
-        )];
-    };
-    // The count is hub-core's `open`, the one agent-web's head and the waybar chip read.
-    let head = match pr.open().len() {
-        0 => "PROVIDERS".to_string(),
-        n => format!("PROVIDERS  {n}"),
-    };
-    let mut out = vec![Line::styled(head, p.hue(pr.level()).patch(p.head()))];
-    for l in wrap(&pr.says(), "; ", w.saturating_sub(2)) {
-        out.push(Line::styled(format!("! {l}"), p.hue(pr.level())));
+    let s = hub_core::infra::page::providers_section(pr, &hub_core::table::View::default());
+    let mut out = vec![];
+    crate::pagedraw::Draw::plain(p, w).section(&s, &mut out);
+    if out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
     }
-    // No rows: its `says` line is the whole answer, never an empty table.
-    if !pr.rows.is_empty() {
-        out.extend(provider_rows(&pr.rows, p, w));
-    }
-    out.into_iter().map(|l| clip_line(l, w)).collect()
-}
-
-/// The providers on the shared table (`fit::Table`): each row in its level's hue, `-` for no
-/// incident; the incident column takes the room left and the state drops last.
-fn provider_rows(
-    rows: &[hub_core::providers::Provider],
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
-    use crate::fit::{cell, Table};
-    let cells = rows
-        .iter()
-        .map(|r| {
-            let incident = match hub_core::table::Row::val(r, "incident") {
-                hub_core::table::Val::Text(t) if !t.is_empty() => t,
-                _ => "-".into(),
-            };
-            let st = p.hue(r.level());
-            vec![
-                cell(r.provider.clone(), st),
-                cell(r.state.clone(), st),
-                cell(incident, st),
-            ]
-        })
-        .collect();
-    Table {
-        header: vec!["provider", "state", "incident"],
-        rows: cells,
-        keep: vec![0, 1, 2],
-        flex: Some(2),
-        ..Default::default()
-    }
-    .fit(w, p.dim())
+    out
 }
 
 /// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
@@ -341,7 +291,14 @@ pub fn ci_runners(infra: &Infra, p: Palette, w: usize, pods: bool) -> Vec<Line<'
     out.extend(pool(&b, w));
     out.extend(crate::infratables::ci_machines(infra, p, w));
     out.push(Line::raw(""));
-    out.extend(t.draw(infra, "queued", "", p, w));
+    let waiting = hub_core::infra::page::queued_table(
+        &infra.ci.queue,
+        &hub_core::table::View::default(),
+        "Waiting for a runner",
+    );
+    out.extend(
+        crate::pagedraw::Draw::plain(p, w).parts_lines(&[hub_core::view::Part::table(waiting)]),
+    );
     if pods {
         out.push(Line::raw(""));
         out.extend(t.draw(infra, "runners", "", p, w));
@@ -786,12 +743,12 @@ pub(crate) mod tests {
         // The queue, its own section, names each job's wait, what it needs and who can take it.
         assert_line(
             &tab(&i, "waiting", 160),
-            "JOB POOL REF N WAIT NEEDS CAN RUN ON STARTS",
+            "job pool ref n wait needs can run on starts",
         );
     }
 
     #[test]
-    fn infra_sections_come_in_layout_order_and_ci_runners_leads_with_its_counts() {
+    fn infra_draws_each_layout_section_and_ci_runners_leads_with_its_counts() {
         let i = fixture();
         let names: Vec<_> = infra(
             &i,
@@ -806,7 +763,9 @@ pub(crate) mod tests {
         .map(|s| s.0)
         .collect();
         // Jobs, Runs, Tests and Providers are the app's, drawn from their own reads.
-        let want: Vec<_> = hub_core::layout::resolve("infra")
+        let mut names = names;
+        names.sort_unstable();
+        let mut want: Vec<_> = hub_core::layout::resolve("infra")
             .unwrap()
             .sections
             .iter()
@@ -823,6 +782,7 @@ pub(crate) mod tests {
                 .contains(s)
             })
             .collect();
+        want.sort_unstable();
         assert_eq!(names, want);
         let ci = tab(&i, "ci", 160);
         assert!(
@@ -831,7 +791,7 @@ pub(crate) mod tests {
         );
         assert!(has(&ci, "failed 24h 2"), "{ci}");
         // The queue is its own section after the slots; Local Unity is a count line, never a table.
-        assert!(tab(&i, "waiting", 160).starts_with("WAITING  all "));
+        assert!(tab(&i, "waiting", 160).starts_with("WAITING FOR A RUNNER ("));
         assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
     }
 
@@ -847,11 +807,11 @@ pub(crate) mod tests {
             .iter()
             .map(plain)
             .collect();
-        assert_eq!(l[0], "PROVIDERS  1");
-        assert_eq!(l[1], "! GitHub: Actions down (critical)");
-        assert_eq!(l[2], "provider  state     incident");
-        assert_eq!(l[3], "GitHub    incident  Actions down (critical)");
-        assert_eq!(l[4], "Claude    ok        -");
+        assert_eq!(l[0], "PROVIDERS (1)");
+        assert_eq!(l[1], "GitHub: Actions down (critical)");
+        let at = |name: &str| l.iter().position(|x| x.starts_with(name)).unwrap();
+        assert!(at("GitHub") < at("Claude"), "{l:?}");
+        assert!(l[at("Claude")].ends_with(" -"), "{l:?}");
         let unread = hub_core::providers::parse(127, "", 0);
         let l: Vec<String> = providers(Some(&unread), Palette::default(), 120)
             .iter()
@@ -861,10 +821,10 @@ pub(crate) mod tests {
             l,
             [
                 "PROVIDERS",
-                "! provider-status not read: provider-status exited 127"
+                "provider-status not read: provider-status exited 127"
             ]
         );
-        assert!(plain(&providers(None, Palette::default(), 80)[0]).contains("reading"));
+        assert!(plain(&providers(None, Palette::default(), 80)[1]).contains("Reading"));
     }
 
     #[test]
@@ -905,7 +865,9 @@ pub(crate) mod tests {
         );
         // An empty table is its title and why, on one line, with no header or chips.
         assert_line(&ci, "RUNNERS no runner is running a job");
-        assert_line(&section(Some(0), "waiting"), "WAITING nothing waiting");
+        let waiting = section(Some(0), "waiting");
+        assert!(waiting.starts_with("WAITING FOR A RUNNER"), "{waiting}");
+        assert_line(&waiting, "Nothing waiting.");
         assert!(!ci.contains("HOST") && !ci.contains("all 0"), "{ci}");
     }
 

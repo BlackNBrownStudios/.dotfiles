@@ -54,6 +54,8 @@ const ENVS: [&str; 6] = ["prod", "release", "beta", "alpha", "internal", "previe
 
 pub use crate::vocab::Level;
 
+pub mod page;
+
 /// One side of a channel: the version pinned there or the version running there.
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
