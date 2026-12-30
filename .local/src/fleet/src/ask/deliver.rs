@@ -210,6 +210,13 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
         .collect()
 }
 
+/// The queue item that records ask `id` as its merge ask (`merge_ask: <id> <head>`, dispatch's
+/// mergeask.rs): dispatch reads the approve from the ask itself (merge_approved), so that item carries
+/// the answer as a held item does, and a board row would be a second copy no door takes (ar-12461).
+fn carried_by(env: &Env, id: &str) -> Option<String> {
+    env.queue().carrier(id).map(str::to_string)
+}
+
 /// The answer released the queue items held on its ask, and a fleet-dispatch kick starts them now
 /// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
@@ -467,10 +474,17 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     let pick = pick_of(&run.answer);
     let gated =
         agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id, &pick);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
+    let carrier = carried_by(env, &id);
+    let nothing_takes =
+        takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated && carrier.is_none();
     if gated {
         run.went
             .push(format!("its board row gated #ask/{id} starts from it"));
+    }
+    if let Some(slug) = carrier {
+        run.went.push(format!(
+            "queue item {slug} carries it: dispatch reads the answer from its merge ask"
+        ));
     }
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
@@ -830,6 +844,22 @@ mod tests {
             answer_said(&g, "fix", "judge"),
             "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"
         );
+    }
+
+    /// A merge ask's answer is carried by the queue item that records it as `merge_ask: <id> <head>`
+    /// (ar-12461: 2SJFpI, ox203L and kTWhrv filed rows notes refused, logged "not delivered").
+    #[test]
+    fn a_merge_ask_is_carried_by_its_queue_item_and_an_ask_with_none_is_not() {
+        use crate::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("carried");
+        let queue = logging_stub(&s.0, 0, "rev\tM1\t\tmerge_ask\nheld\tH1\tgo\n");
+        let env = Env::for_test(s.0.join("asks"), &[("AGENT_ASK_QUEUE_CMD", &queue)]);
+        assert_eq!(carried_by(&env, "M1").as_deref(), Some("rev"));
+        // the carrier is not a hold: it releases nothing and starts no dispatch kick
+        assert!(released_by(&env, "M1", "approve").is_empty());
+        // NEGATIVE CONTROL: a held ask and an ask nothing records are carried by no merge ask
+        assert!(carried_by(&env, "H1").is_none());
+        assert!(carried_by(&env, "Z9").is_none());
     }
 
     #[test]
