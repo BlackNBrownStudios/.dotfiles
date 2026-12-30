@@ -51,12 +51,12 @@ pub fn cli(args: &[String]) -> i32 {
         ["rows", ..] => {
             let st = State::from_env();
             st.rows_build();
-            print_raw(&st.parked_filter(&st.rows_saved()));
+            crate::out(&st.parked_filter(&st.rows_saved()));
             return 0;
         }
         ["saved", ..] => {
             let st = State::from_env();
-            print_raw(&st.parked_filter(&st.rows_saved()));
+            crate::out(&st.parked_filter(&st.rows_saved()));
             return 0;
         }
         ["count", ..] => {
@@ -81,7 +81,7 @@ pub fn cli(args: &[String]) -> i32 {
     };
     match out {
         Ok(s) => {
-            print_raw(&s);
+            crate::out(&s);
             0
         }
         Err(e) => {
@@ -89,13 +89,6 @@ pub fn cli(args: &[String]) -> i32 {
             1
         }
     }
-}
-
-fn print_raw(s: &str) {
-    use std::io::Write;
-    let mut o = std::io::stdout().lock();
-    let _ = o.write_all(s.as_bytes());
-    let _ = o.flush();
 }
 
 /// kblab, the asks' front: `$QUESTIONS_KBLAB`, else the deployed one.
@@ -876,7 +869,7 @@ fn card(args: &[&str]) -> i32 {
             if crate::status(&mut cmd).is_ok_and(|s| s.success()) {
                 return 0;
             }
-            print_raw(&prompt_card(t));
+            crate::out(&prompt_card(t));
             0
         }
         None => {
