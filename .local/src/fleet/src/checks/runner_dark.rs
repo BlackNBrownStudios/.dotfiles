@@ -16,8 +16,8 @@
 //! exporter reading across the window. A reading the exporter did not give counts as nothing, never
 //! as offline, and the window must hold readings from its first minute. --at replays a past moment.
 //!
-//! Prometheus is read in process through `agent_core::prom` (what `.local/lib/prom.sh`'s prom_q and
-//! the retired prom_range ran as `agent-core prom`), which runs curl.
+//! Prometheus is read in process through `agent_core::prom` (what `.local/lib/prom.sh`'s prom_q runs
+//! as `agent-core prom`), which runs curl.
 
 use crate::json::{self, Value};
 use agent_core::prom;
