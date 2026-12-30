@@ -158,6 +158,19 @@ pub(super) fn want_channel(from: &str) -> &'static str {
     }
 }
 
+/// `--blocked-by <text>`: "<project> <id>" of the open row waiting on `text`'s item in the board
+/// JSON read from `input` (agentctl-inbox-plan keeps such a line); 1 when none waits or the JSON is bad.
+pub(super) fn blocked_by(text: &str, input: impl std::io::Read) -> i32 {
+    let board: Value = serde_json::from_reader(input).unwrap_or_default();
+    match blocker_of(text, &board) {
+        Some((p, id)) => {
+            println!("{p} {id}");
+            0
+        }
+        None => 1,
+    }
+}
+
 /// (project, id) of the open row a session returned gated on the line's item (`agent-queue return
 /// <item> --gate outbox/<item>`). An unmarked line is its blocker only while no line of the item
 /// marked `#why/blocks-work` waits in the board's inbox: a nice-to-have is never filed as it (ar-9166).
@@ -1355,6 +1368,9 @@ mod tests {
         let waits = json!({"rows": board["rows"], "inbox": {"lines": [{"raw": "- fix(a): c #from/s1 #why/blocks-work"}]}});
         assert_eq!(blocker_of(text, &waits), None);
         assert!(blocker_of("fix(a): c #from/s1 #why/blocks-work", &waits).is_some());
+        assert_eq!(blocked_by(text, board.to_string().as_bytes()), 0);
+        assert_eq!(blocked_by(text, "{\"rows\":[]}".as_bytes()), 1);
+        assert_eq!(blocked_by(text, "not json".as_bytes()), 1);
     }
 
     #[test]

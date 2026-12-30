@@ -547,7 +547,7 @@ blocker_and_nice() {
 }
 
 # A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
-# Line 2 is a dup of line 1, the half route.sh judges; the row's half is notes-cli's (inbox_tests/closest.rs).
+# Line 2 is a dup of line 1, the half the triage model judges (triage/route.rs); the row's half is notes-cli's (inbox_tests/closest.rs).
 @test "session lines: a systemd unit's second line on one red joins the row its first filed, a unit being no session" {
   sheet '- [ ] fix(asks): the watch store-sync-fresh is red again #agent #from/ask-deliver@home.service\n- [ ] fix(asks): store-sync-fresh tripped once more and waits on a call #agent #from/ask-deliver@home.service\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(asks): the watch store-sync-fresh is red again #high #why/runtime-fault #size/s"], "lane": "agent", "goal": "store-sync-fresh reads OK", "check": "the watch reads OK on two probes"}' \

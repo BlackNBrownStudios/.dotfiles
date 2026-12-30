@@ -21,7 +21,6 @@ pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX; // mechanis
 const ASK_PROJECT_MAX: u32 = 5; // limit(order): the human answers a few asks a sweep; the rest wait their turn unrecorded
 /// The open rows a line is shown as possible twins.
 const SIMILAR_TOP: usize = 10; // mechanism: the twins a prompt shows, its size not an operator choice
-const ROW_MARK: &str = "^  - \\[ \\] .*<!-- id:([a-z][a-z0-9]*-[0-9]+)";
 
 pub(super) fn is_session(text: &str) -> bool {
     Ere::new(SESSION_RE).is_match(text)
@@ -51,10 +50,9 @@ pub(super) fn opt_arg(flag: &str, args: &[String]) -> String {
 
 /// The first row id a written row's marker carries in `ptask` output.
 fn row_id(out: &str) -> String {
-    let re = Ere::new(ROW_MARK);
     out.lines()
-        .find(|l| re.is_match(l))
-        .map(|l| re.group(l, 1))
+        .filter(|l| l.starts_with("  - [ ] "))
+        .find_map(agent_core::sheet_rows::row_id)
         .unwrap_or_default()
 }
 

@@ -432,7 +432,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(dup[0][3], r#"{"action":"dup","id":"ar-7012"}"#);
+        assert_eq!(dup[0][4], r#"{"action":"dup","id":"ar-7012"}"#);
         // To sheet: the line filed on the human's sheet as it reads.
         let sheet = ran(
             "intake-change",
@@ -443,7 +443,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(sheet[0][3], r#"{"action":"file","lane":"human"}"#);
+        assert_eq!(sheet[0][4], r#"{"action":"file","lane":"human"}"#);
     }
 
     #[test]

@@ -570,14 +570,15 @@ impl Pass {
             .status();
         let handled =
             self.filed + self.routed + self.answered + self.asked + self.dropped + self.improved;
-        let mut verdict = if handled > 0 { "WORKED" } else { "NOOP" };
         if rc == fleet::EX_TEMPFAIL {
-            verdict = "BLOCKED";
             self.summary = format!("{}: {}", stop_word(), self.summary);
         }
-        if rc == 1 {
-            verdict = "FAILED";
-        }
+        let verdict = match rc {
+            1 => "FAILED",
+            fleet::EX_TEMPFAIL => "BLOCKED",
+            _ if handled > 0 => "WORKED",
+            _ => "NOOP",
+        };
         let chain = |what: &str, why: &str| {
             fleet::queue::itemevent::chain_event(
                 "intake",
