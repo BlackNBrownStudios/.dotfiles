@@ -384,8 +384,8 @@ skill_fixture() {
 }
 
 @test "list --json names a failed agentctl-run resolve in resolve_error, apart from a run that pins nothing (ar-12222)" {
-  # beta's resolve fails; alpha's prints a run that pins nothing.
-  stub_bin agentctl-run 'case "$2" in
+  # resolve HARNESS ROLE MODEL ROUTE: beta's role fails; alpha's prints a run that pins nothing.
+  stub_bin agentctl-run 'case "$3" in
     broken) echo "agentctl-run: harnesses.json unreadable" >&2; exit 3 ;;
     *) echo "{\"model\":null,\"route\":null}" ;;
   esac'
