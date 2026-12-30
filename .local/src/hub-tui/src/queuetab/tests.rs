@@ -139,10 +139,10 @@ fn the_table_opens_exceptions_first_with_its_states_columns() {
     let q = fixture();
     let s = text(&q, &all(), 200);
     // flow::items' columns for a mixed list, in capitals.
-    let header = line(&s, "IN STATE");
+    let header = line(&s, "in state");
     assert_eq!(
         header.split_whitespace().collect::<Vec<_>>(),
-        ["TITLE", "PROJECT", "STAGE", "RUN", "WAITING", "ON", "IN", "STATE", "PR", "CI", "LANDS"],
+        ["title", "project", "stage", "run", "waiting", "on", "in", "state", "pr", "ci", "lands"],
         "columns in order"
     );
     let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
@@ -151,7 +151,7 @@ fn the_table_opens_exceptions_first_with_its_states_columns() {
     // A row an ask holds: waiting on the ask, in its state for 2h55 (since started), no PR.
     let waiting = line(&s, "Pick a side");
     assert!(
-        waiting.contains("ask:a1") && waiting.contains("2h55"),
+        waiting.contains("ask a1") && waiting.contains("2h55"),
         "{waiting}"
     );
     // Running: 2h40 in state and run.
@@ -189,8 +189,8 @@ fn ready_leads_with_its_start_order_and_holds_nothing_held() {
     ready.table.view.state = "ready".into();
     let s = text(&q, &ready, 200);
     assert_eq!(
-        line(&s, "PRIORITY").split_whitespace().collect::<Vec<_>>(),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "WAITED", "LANDS"]
+        line(&s, "priority").split_whitespace().collect::<Vec<_>>(),
+        ["#", "title", "project", "priority", "waited", "lands"]
     );
     let next = line(&s, "Next");
     assert!(next.contains("urgent"), "{next}");
@@ -272,19 +272,19 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
         )));
     let heads = |w: usize| -> Vec<String> {
         let s = text(&q, &all(), w);
-        line(&s, "TITLE")
+        line(&s, "title ")
             .split_whitespace()
             .map(String::from)
             .collect()
     };
     let wide = heads(200);
-    assert!(wide.contains(&"CI".to_string()), "{wide:?}");
-    // CI gives way first; TITLE and STAGE never do.
+    assert!(wide.contains(&"ci".to_string()), "{wide:?}");
+    // ci gives way first; title and stage never do.
     let narrow = heads(80);
     assert!(
-        narrow.starts_with(&["TITLE".to_string()])
-            && narrow.contains(&"STAGE".to_string())
-            && !narrow.contains(&"CI".to_string()),
+        narrow.starts_with(&["title".to_string()])
+            && narrow.contains(&"stage".to_string())
+            && !narrow.contains(&"ci".to_string()),
         "{}",
         text(&q, &all(), 80)
     );
@@ -566,7 +566,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{tl}");
     assert_timeline_gaps(tl);
     assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
-    assert!(!s.contains("STATE "), "the detail replaces the table\n{s}");
+    assert!(!s.contains("in state "), "the detail replaces the table\n{s}");
     assert!(
         !s.contains("HISTORY"),
         "a history not asked for draws nothing\n{s}"
@@ -600,7 +600,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     let esc = || KeyEvent::from(KeyCode::Esc);
     assert_eq!(v.key(esc(), Some(&q), &[], 10, now()), Ask::Done);
     assert!(!v.detail && v.table.view.q == "shipped");
-    assert!(text(&q, &v, 100).contains("STATE"));
+    assert!(text(&q, &v, 100).contains("in state"));
     assert_eq!(v.wants_history(Some(&q), now()), None);
     assert!(v.history.is_none(), "a shut detail holds no history");
 }
@@ -666,7 +666,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             win,
         )
     };
-    let row = |l: &Line| plain(l).contains(" T");
+    let row = |l: &Line| plain(l).trim_start().starts_with('T');
     let (every, _) = frame(&v, None);
     let (top, at) = frame(&v, Some((0, 20)));
     assert_eq!(

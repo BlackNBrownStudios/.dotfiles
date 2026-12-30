@@ -863,7 +863,11 @@ mod tests {
         assert_eq!(t["cols"][0]["key"], "order");
         assert_eq!(t["rows"][0]["key"], "q1");
         assert_eq!(t["rows"][0]["drag"], true, "{t}");
-        assert_eq!(t["view"]["total"], 1, "the table's view is the bar's");
+        assert_eq!(
+            (&t["view"]["total"], &t["view"]["shown"]),
+            (&json!(8), &json!(1)),
+            "the table's view is the bar's: every task row, one shown under up next"
+        );
         assert!(
             up.get("table").is_none(),
             "the view is the table's, not a second copy"
