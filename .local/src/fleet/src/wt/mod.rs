@@ -7,6 +7,7 @@
 
 pub mod claim;
 pub mod merged;
+pub mod orphans;
 pub mod repo;
 pub mod state;
 

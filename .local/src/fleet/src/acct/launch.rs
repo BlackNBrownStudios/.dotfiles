@@ -282,7 +282,7 @@ fn user_manager() -> bool {
 /// each scope's CPU and memory with its project and queue item, and agent-host-budget's agent-.scope
 /// drop-in holds it to the agent CPUs. In a tmux pane the description reads as tmux's own, "tmux
 /// child pane <pid> ... launched by process <server pid>", so `wt orphans` ends what the session
-/// left once the pane closes (worktree.sh wt_closed_pane_scopes reads both pids by word position:
+/// left once the pane closes (`agent-core wt orphans` reads both pids by word position:
 /// keep the shape). A hand start outside tmux is the human's own terminal session: it stays in that
 /// terminal's scope, which agent-hold never lowers and the agent CPU cap never holds. With no user
 /// manager, or when the manager refuses the scope, the command runs unscoped, and says so. Either

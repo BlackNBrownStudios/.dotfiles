@@ -223,6 +223,16 @@ path = "src/bin/session-snapshot.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "dirty-mains"
+path = "src/bin/dirty-mains.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "dirty-park"
+path = "src/bin/dirty-park.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "wind-down"
 path = "src/bin/wind-down.rs"
 required-features = ["front"]

@@ -95,8 +95,6 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/forge-pr.sh
 . "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
-# shellcheck source=../../lib/agent-units.sh
-. "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../lib/crate-links.sh
 . "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
@@ -153,8 +151,6 @@ WT_LIB="${SELF%/*}/lib"
 . "$WT_LIB/worktree-archive.sh" || exit 1   # cmd_archive, cmd_bundle_state, wt_revive_bundle
 # shellcheck source=lib/worktree-done.sh
 . "$WT_LIB/worktree-done.sh" || exit 1      # cmd_done, wt_prune_branches, cmd_gc
-# shellcheck source=lib/worktree-orphans.sh
-. "$WT_LIB/worktree-orphans.sh" || exit 1   # wt_live_panes .. cmd_orphans
 # The repo plumbing is agent-core's: one built before its wt group answers every yes-or-no verb with
 # a usage error, which the editor, process and submodule checks would read as nothing there, so wt
 # refuses to run on it rather than reap a tree in use.
@@ -230,7 +226,7 @@ gc)
   ;;
 orphans)
   shift
-  cmd_orphans "$@"
+  agent-core wt orphans "$@"
   ;;
 preview)
   shift

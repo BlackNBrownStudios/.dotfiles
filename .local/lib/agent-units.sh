@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # agent-units.sh - which systemd user units are agent batch work: one list for agent-hold (unit_of,
-# lower), fleet-assess CAP_PROBE and worktree.sh wt_closed_pane_scopes. A pane scope is a tmux
+# lower), fleet-assess CAP_PROBE and `agent-core wt orphans` (fleet/src/wt/orphans.rs PANE_SCOPES carries the same two globs; worktree_orphans.bats pins them). A pane scope is a tmux
 # pane's (tmux-spawn-*) or one `claude-acct scope` moved an agent session into (agent-*); an
 # agentctl runner unit is batch work too, though no pane scope.
 # shellcheck disable=SC2034  # read by the scripts that source this

@@ -166,6 +166,23 @@ pub fn await_exit(pids: &[String]) {
 /// Ask the orphans in `path` to exit, once [`reap_reason`] has passed. False, with a warning, when
 /// one is still there afterwards, so the tree is kept and says why.
 pub fn end_orphans(path: &str) -> bool {
+    if try_end_orphans(path) {
+        return true;
+    }
+    let name = Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    crate::panel::warn(
+        PANEL,
+        &format!("kept {name}: an orphan daemon outlived SIGTERM"),
+    );
+    false
+}
+
+/// [`end_orphans`] without the warning: false when an orphan outlived SIGTERM. `wt orphans` names
+/// the failure in its own line.
+pub(crate) fn try_end_orphans(path: &str) -> bool {
     let pids = orphans_inside(path);
     if pids.is_empty() {
         return true;
@@ -178,18 +195,7 @@ pub fn end_orphans(path: &str) -> bool {
         .stderr(Stdio::null());
     let _ = crate::status(&mut c);
     await_exit(&pids);
-    if orphans_inside(path).is_empty() {
-        return true;
-    }
-    let name = Path::new(path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    crate::panel::warn(
-        PANEL,
-        &format!("kept {name}: an orphan daemon outlived SIGTERM"),
-    );
-    false
+    orphans_inside(path).is_empty()
 }
 
 /// Clear what dead runs left in `path`, once reap or recycle has judged it free: its orphan
