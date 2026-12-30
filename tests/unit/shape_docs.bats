@@ -107,12 +107,12 @@ grow() { run --separate-stderr "$SG" -C "$R" "$1" "$2"; }
   assert_line 'r_docs_over_cap=3'
 }
 
-@test "this repo's docs.conf parses and holds every doc outside tests" {
+@test "this repo's docs.conf parses and holds every doc but the tests' and the changelog" {
   run python3 -c "
 import sys; sys.path.insert(0, '$ROOT/.local/lib')
 from shape_docs import DOCS_CONF, doc_caps, parse_docs_conf
 conf = parse_docs_conf(open('$ROOT/' + DOCS_CONF).read())
-print(doc_caps(conf, '.local/src/docs/ci.md'), doc_caps(conf, 'tests/fixtures/a.md'))"
+print(doc_caps(conf, '.local/src/docs/ci.md'), doc_caps(conf, 'tests/fixtures/a.md'), doc_caps(conf, 'CHANGELOG.md'))"
   assert_success
-  assert_output '(3000, 150) None'
+  assert_output '(3000, 150) None None'
 }
