@@ -1,18 +1,20 @@
 //! The two link panels on the Flow tab, drawn under the rail while their link is picked ([`PANELS`]).
-//! Intake (agent-web's `#flow/gates`): per hour what came in, what the gate admitted and refused, and
-//! what was started and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows:
-//! the intake and queue settings (`hub_core::settings_page`'s intake groups) and each board paused
-//! or off. Every line's trace under them (`#flow/intake`) is agent-web's alone.
+//! Intake (agent-web's `#flow/gates`): the hours and the gates, both described once in
+//! `hub_core::flow::gates` and drawn here and in agent-web: per hour what came in, was admitted,
+//! refused, started and finished, then the intake and queue settings and each board's switches. Every line's trace under them (`#flow/intake`) is agent-web's alone.
 //! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
 //! project with dispatch off, core or backfill, or a focus. Read-only here: agent-web's Flow sets them, or
 //! `settings` and `notes projects`.
 
+use hub_core::flow::gates;
 use hub_core::intake_trace::{self, Hour};
 use hub_core::settings_page::{Page, ProjectRow, ProjectsGroup};
+use hub_core::view::Part;
 use ratatui::text::Line;
 
 use crate::fit::{cell, Table};
 use crate::fmt::Palette;
+use crate::pagedraw::Draw;
 use crate::settingstab::{failed, groups, heading, hint};
 
 /// Each Flow section a panel holds as (section, the rail link it draws under), as
@@ -76,74 +78,46 @@ pub fn lines(link: &str, g: Option<&Gates>, p: Palette, w: usize) -> Vec<Line<'s
     if dispatch {
         return controls(&g.page, p, w);
     }
-    let mut out = hours(g, p, w);
-    out.extend(gates(&g.page, p, w));
-    out
+    intake(g, p, w)
 }
 
-/// Newest hour first; the heading sums the hours shown.
-fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let sum = |f: fn(&Hour) -> usize| g.hours.iter().map(f).sum::<usize>();
-    let mut out = vec![heading(
-        format!(
-            "LAST {} HOURS  {} in, {} done",
-            g.hours.len(),
-            sum(|h| h.came_in),
-            sum(|h| h.done)
-        ),
-        p,
-        w,
-    )];
-    out.extend(g.errors.iter().map(|e| failed(e.text(), p, w)));
-    let n = |v: usize, warn: bool| {
-        cell(
-            v.to_string(),
-            match (v, warn) {
-                (0, _) => p.dim(),
-                (_, true) => p.warn(),
-                _ => ratatui::style::Style::new(),
-            },
-        )
-    };
-    out.extend(
-        Table {
-            header: vec!["HOUR", "CAME IN", "ADMITTED", "REFUSED", "STARTED", "DONE"],
-            rows: g
-                .hours
-                .iter()
-                .map(|h| {
-                    let at = chrono::DateTime::from_timestamp(h.at, 0)
-                        .unwrap_or_default()
-                        .with_timezone(&chrono::Local);
-                    vec![
-                        cell(at.format("%H:%M").to_string(), p.head()),
-                        n(h.came_in, false),
-                        n(h.admitted, false),
-                        n(h.refused, true),
-                        n(h.started, false),
-                        n(h.done, false),
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 1, 2, 3, 4, 5],
-            right: vec![1, 2, 3, 4, 5],
-            ..Default::default()
+/// Intake's panel: hub-core's hours and gates, the shared description agent-web draws too, with the
+/// registry groups spliced in where its `settings-group` control stands.
+fn intake(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
+    // The terminal lists the boards that need a look: agent-web's table has the search and the paging.
+    let all = &g.page.projects.rows;
+    let rows: Vec<&ProjectRow> = all
+        .iter()
+        .filter(|r| r.intake == "paused" || r.inbox == "off")
+        .collect();
+    let sections = [
+        gates::hours(&g.hours, &g.errors),
+        gates::gates(&rows, all.len(), g.page.projects.error.as_ref(), None),
+    ];
+    let draw = Draw::plain(p, w);
+    let mut out = vec![];
+    for mut s in sections {
+        let parts = std::mem::take(&mut s.parts);
+        draw.section(&s, &mut out);
+        // a section with no parts closes with a blank line; the parts bring their own
+        out.pop();
+        for part in &parts {
+            match part {
+                Part::Ctl(c) if c.ctl == gates::REGISTRY => {
+                    out.extend(registry(
+                        &g.page,
+                        &c.target,
+                        "No intake or queue group",
+                        p,
+                        w,
+                    ));
+                }
+                _ => out.extend(draw.parts_lines(std::slice::from_ref(part))),
+            }
         }
-        .fit(w, p.head()),
-    );
-    out.extend(hint(
-        "Each line counts once per column, in the hour it first did that; every line's trace is on agent-web, Flow, intake.",
-        p,
-        w,
-    ));
-    out.push(Line::raw(""));
-    out
-}
-
-/// The intake and queue settings, then the boards.
-fn gates(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = registry(page, "intake", "No intake or queue group", p, w);
-    out.extend(projects(page, p, w));
+        out.push(Line::raw(""));
+    }
+    out.extend(hint("Only paused or off boards are listed here. Set a board's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`.", p, w));
     out
 }
 
@@ -157,48 +131,6 @@ fn registry(page: &Page, inner: &str, none: &str, p: Palette, w: usize) -> Vec<L
         },
     };
     vec![failed(&why, p, w), Line::raw("")]
-}
-
-/// One row per project with its intake paused or its inbox off.
-fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if let Some(why) = &page.projects.error {
-        return vec![failed(&format!("Projects: {}", why.full()), p, w)];
-    }
-    let all = &page.projects.rows;
-    let rows: Vec<_> = all
-        .iter()
-        .filter(|r| r.intake == "paused" || r.inbox == "off")
-        .collect();
-    let mut out = vec![heading(
-        format!(
-            "PROJECTS  {} projects, {} paused or off",
-            all.len(),
-            rows.len()
-        ),
-        p,
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["PROJECT", "INTAKE", "INBOX"],
-            rows: rows
-                .iter()
-                .map(|r| {
-                    vec![
-                        cell(r.label(), p.head()),
-                        r.intake.to_string().into(),
-                        r.inbox.to_string().into(),
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 1, 2],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    out.push(Line::raw(""));
-    out.extend(hint("Set the admission window and a project's intake and inbox in agent-web's Flow, intake, or with `settings` and `notes projects`. Today's admitted and refused rows are the intake link's lines above.", p, w));
-    out
 }
 
 /// Dispatch's panel: the registry groups dispatch reads, then the projects with a switch set.
@@ -358,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_shows_the_hours_then_the_window_and_each_paused_or_off_board() {
+    fn the_panel_shows_the_hours_then_the_window_and_every_board() {
         let s = text(&lines(
             "intake",
             Some(&gates(page())),
@@ -366,7 +298,7 @@ mod tests {
             120,
         ));
         assert!(s.lines().all(|l| l.chars().count() <= 120), "{s}");
-        assert!(s.contains("LAST 2 HOURS  5 in, 2 done"), "{s}");
+        assert!(s.contains("LAST 2 HOURS (5 in, 2 done)"), "{s}");
         assert!(
             s.contains("CAME IN") && s.contains("REFUSED") && s.contains("DONE"),
             "{s}"
@@ -384,13 +316,14 @@ mod tests {
             !s.contains("dispatch.FILL_MAX"),
             "dispatch's group is its own panel's: {s}"
         );
-        assert!(s.contains("4 projects, 2 paused or off"), "{s}");
+        assert!(s.contains("GATES (4 boards)"), "{s}");
         assert!(
             s.contains("bnb/shape-city") && s.contains("bnb/demo"),
             "{s}"
         );
-        // the control: a project with nothing set and nothing counted is no row
+        // the control: a board with nothing paused or off is no row
         assert!(!s.contains("home/quiet"), "{s}");
+        assert!(s.contains("paused") && s.contains("off"), "{s}");
         assert!(!s.contains("No intake or queue group"), "{s}");
     }
 
