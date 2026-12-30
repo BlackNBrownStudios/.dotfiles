@@ -1,11 +1,16 @@
 //! judge-eval's reads, ported from its bash entry (`.local/src/judge-eval/judge-eval`): the runner
 //! confs a lane is read from, where a lane's calls are made (its lease) and this machine's calls of
 //! some lanes, and each lane's prompt files with their includes in place and their sha. `prompts`
-//! prints what each lane is told and held to; the scoring verbs stay bash until they move.
+//! prints what each lane is told and held to; the scoring (collect.rs reads the truth sources,
+//! score.rs scores them, text.rs and kpi.rs print them) is native, and log, cells and promote stay bash.
 //! The standard, each lane's truth and the formulas: ~/.local/src/docs/judges.md.
 
 pub mod cli;
+mod collect;
+mod kpi;
 mod prompts;
+mod score;
+mod text;
 
 use crate::hosts::lease_holder;
 use crate::prompt;
@@ -101,6 +106,22 @@ impl Confs {
             _ => std::env::var(n).ok(),
         };
         agent_core::conf::read(text, &known)
+    }
+
+    /// A lane's SCORE as sourcing its conf sets it, a command line in the conf left unrun: the
+    /// registry is the lanes that name a truth source, which a command does not change.
+    pub fn score(&self, lane: &str) -> Result<String, String> {
+        let refuse = |why: String| Err(format!("SCORE in {lane}.conf cannot be read: {why}"));
+        let conf = match self.text(lane) {
+            Ok(text) => self.read(&text),
+            Err(e) => return refuse(e.to_string()),
+        };
+        match conf.set.into_iter().rev().find(|a| a.key == "SCORE") {
+            Some(Assigned {
+                unread: Some(why), ..
+            }) => refuse(why),
+            set => Ok(set.map(|a| a.value).unwrap_or_default()),
+        }
     }
 
     /// The confs' lane names in the shell's glob order.

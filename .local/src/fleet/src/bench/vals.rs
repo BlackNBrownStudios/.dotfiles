@@ -31,10 +31,7 @@ pub(crate) fn ep(v: &Value) -> Result<Option<i64>, String> {
     }
 }
 
-/// A number value.
-pub(crate) fn n(x: f64) -> Value {
-    Value::Num(x)
-}
+pub(crate) use fleet_base::json::n;
 
 /// A count as a number value (`n` takes a float).
 pub(crate) fn cnt(x: usize) -> Value {

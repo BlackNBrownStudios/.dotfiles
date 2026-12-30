@@ -269,12 +269,29 @@ pub mod front {
         main_with(tool, store, &[])
     }
 
+    /// The verb of `verbs` a call `args` runs and the words it gets: the one its first word names
+    /// (`""` for a bare call), else `*`, a tool's default verb, with every word.
+    #[cfg(feature = "front")]
+    fn pick<'a>(
+        verbs: &'a [(&str, Verb)],
+        args: &'a [std::ffi::OsString],
+    ) -> Option<(&'a Verb, &'a [std::ffi::OsString])> {
+        let word = args
+            .first()
+            .map_or(std::ffi::OsStr::new(""), std::ffi::OsString::as_os_str);
+        let named = verbs.iter().find(|(name, _)| word == *name);
+        let named = named.map(|(_, verb)| (verb, args.get(1..).unwrap_or_default()));
+        let any = verbs.iter().find(|(name, _)| *name == "*");
+        named.or_else(|| any.map(|(_, verb)| (verb, args)))
+    }
+
     /// A tool's `main`: `store ...` goes to `store` (what the bash wrappers call, so it never checks
     /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
     /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
     /// natively, after the skew check (its port matches the bash it was built beside and no other,
     /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic),
-    /// the one named `""` for a bare call; every other call execs the bash entry with the same arguments, so the bash tool runs exactly
+    /// the one named `""` for a bare call, the one named `*` for any call no other verb names (`pick`;
+    /// it may return `ENTRY`); every other call execs the bash entry with the same arguments, so the bash tool runs exactly
     /// as it did when the link pointed at it.
     #[cfg(feature = "front")]
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
@@ -313,10 +330,9 @@ pub mod front {
             }
         }
 
-        let word = args.first().cloned().unwrap_or_default();
-        if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
+        if let Some((verb, rest)) = pick(verbs, &args) {
             match skew(&dir) {
-                Ok(None) => match verb(&text(args.get(1..).unwrap_or_default())) {
+                Ok(None) => match verb(&text(rest)) {
                     ENTRY => {}
                     rc => std::process::exit(rc),
                 },
