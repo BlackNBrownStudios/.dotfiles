@@ -100,6 +100,7 @@ SOURCES = re.compile(r'(?:^|\\n|[\n;&|{(]|\b(?:then|do|else)\b)\s*(?:\.|source)\
                      r'(?:[$~/]|\{[^}]*\}\\?["\']?\s*(?:[;&|\n]|\\n))')
 CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
 TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
+BRACE = re.compile(r'[{}]')  # brace matching jumps brace to brace, not byte to byte (ar-12203)
 TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
 
 
@@ -111,12 +112,12 @@ def test_spans(code):
         if m.group(2) == ';':
             files.add(m.group(1))
             continue
-        depth, i = 0, m.end() - 1
-        while i < len(code):
-            depth += {'{': 1, '}': -1}.get(code[i], 0)
+        depth, i = 0, len(code)
+        for b in BRACE.finditer(code, m.end() - 1):
+            depth += 1 if b.group() == '{' else -1
             if depth == 0:
+                i = b.start()
                 break
-            i += 1
         spans.append((m.start(), i + 1))
     return spans, files
 

@@ -518,6 +518,25 @@ PY
   [ ! -s "$CALLS" ]
 }
 
+@test "lint.sh --changed reads only the changed files for its per-file rules, and finds each of their faults there (ar-12203)" {
+  realrepo
+  stub sc 'exit 0'
+  # The base's own faults: a bare sleep, a pipe into head, stderr silenced after the file opens.
+  printf '@test "x" {\n  sleep 1\n  ls | head -1\n}\n' >"$W/tests/unit/old.bats"
+  printf '#!/usr/bin/env bash\nread -r x <"$f" 2>/dev/null\n' >"$W/old.sh"
+  git -C "$W" add -A && git -C "$W" commit -qm old && git -C "$W" update-ref refs/remotes/origin/main HEAD
+  LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
+  [[ "$stderr" == *"tests/unit/old.bats:2:sleep 1"* && "$stderr" == *"tests/unit/old.bats:3:"*"head -1"* && "$stderr" == *"old.sh:2:"* ]] || fail "$stderr"
+  # The branch adds the same three in its own files: --changed names those, and not the base's.
+  cp "$W/tests/unit/old.bats" "$W/tests/unit/new.bats"
+  cp "$W/old.sh" "$W/new.sh"
+  git -C "$W" add -A
+  run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh --changed' _ "$W"
+  assert_failure
+  [[ "$stderr" == *"tests/unit/new.bats:2:sleep 1"* && "$stderr" == *"tests/unit/new.bats:3:"*"head -1"* && "$stderr" == *"new.sh:2:"* ]] || fail "$stderr"
+  [[ "$stderr" != *old.bats* && "$stderr" != *old.sh* ]] || fail "$stderr"
+}
+
 @test "lint.sh reads the bats files for a pipe into grep -q or head, which a sourced pipefail makes a false no (ar-11554)" {
   realrepo
   stub sc 'exit 0'
