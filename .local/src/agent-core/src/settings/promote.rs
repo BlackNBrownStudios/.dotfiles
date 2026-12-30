@@ -25,55 +25,45 @@ pub fn edited(
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}"))?;
     match op {
         "line" | "line+" => conf_line_edit(&text, arg, val, op == "line+"),
-        "default" | "conf" => {
-            let doc: Value =
-                serde_json::from_str(&text).map_err(|_| "it is not JSON".to_string())?;
-            json_edit(&text, &doc, op, arg, key, val, ty)
-        }
+        "default" => default_edit(&text, &json(&text)?, key, val, ty),
+        "conf" => conf_edit(&text, &json(&text)?, key, arg),
         _ => Err(format!("no promote edit '{op}'")),
     }
 }
 
-/// The `default` and `conf` edits of a JSON file's TEXT (DOC its value).
-fn json_edit(
-    text: &str,
-    doc: &Value,
-    op: &str,
-    arg: &str,
-    key: &str,
-    val: &str,
-    ty: &str,
-) -> Result<String, String> {
-    let row = format!("\"key\": \"{key}\"");
-    match op {
-        "default" => {
-            let rows = doc.get("settings").and_then(Value::as_array);
-            let at = rows.and_then(|r| r.iter().position(|s| s["key"] == key));
-            let old = at
-                .and_then(|i| rows?[i].get("default"))
-                .unwrap_or(&Value::Null);
-            let jv = json_value(val, ty, old)?;
-            let mut want = doc.clone();
-            if let Some(s) = at.and_then(|i| want["settings"].get_mut(i)) {
-                s["default"] = jv.clone();
-            }
-            line_edit(text, &row, "default", &format!("\"default\": {jv}"), &want)
-        }
-        _ => {
-            let mut want = doc.clone();
-            if let Some(i) = want["settings"]
-                .as_array()
-                .and_then(|r| r.iter().position(|s| s["key"] == key))
-            {
-                if let Some(o) = want["settings"][i].as_object_mut() {
-                    o.remove("default");
-                    o.insert("conf".into(), Value::from(arg));
-                }
-            }
-            let to = format!("\"conf\": {}", Value::from(arg));
-            line_edit(text, &row, "default", &to, &want)
-        }
+fn json(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text).map_err(|_| "it is not JSON".to_string())
+}
+
+/// The registry row of KEY: its anchor in the text and its place in DOC's `settings`.
+fn row_of(doc: &Value, key: &str) -> (String, Option<usize>) {
+    let rows = doc.get("settings").and_then(Value::as_array);
+    let at = rows.and_then(|r| r.iter().position(|s| s["key"] == key));
+    (format!("\"key\": \"{key}\""), at)
+}
+
+/// The `default` edit of a JSON file's TEXT (DOC its value): the row's own default is VAL.
+fn default_edit(text: &str, doc: &Value, key: &str, val: &str, ty: &str) -> Result<String, String> {
+    let (row, at) = row_of(doc, key);
+    let old = at.map_or(&Value::Null, |i| &doc["settings"][i]["default"]);
+    let jv = json_value(val, ty, old)?;
+    let mut want = doc.clone();
+    if let Some(i) = at {
+        want["settings"][i]["default"] = jv.clone();
     }
+    line_edit(text, &row, "default", &format!("\"default\": {jv}"), &want)
+}
+
+/// The `conf` edit: the row's `default` gives way to the CONF it is read from.
+fn conf_edit(text: &str, doc: &Value, key: &str, conf: &str) -> Result<String, String> {
+    let (row, at) = row_of(doc, key);
+    let mut want = doc.clone();
+    if let Some(o) = at.and_then(|i| want["settings"][i].as_object_mut()) {
+        o.remove("default");
+        o.insert("conf".into(), Value::from(conf));
+    }
+    let to = format!("\"conf\": {}", Value::from(conf));
+    line_edit(text, &row, "default", &to, &want)
 }
 
 /// VALUE as JSON of the key's TYPE: a number or flag parsed, a list as an array when OLD (the JSON it
@@ -274,12 +264,12 @@ mod tests {
     fn a_registry_default_changes_or_becomes_its_conf() {
         let t = "{\"settings\": [\n  {\"key\": \"q.a\", \"default\": [\"x\"]},\n  {\"key\": \"q.b\", \"default\": 1}\n]}";
         let doc: Value = serde_json::from_str(t).unwrap();
-        let out = json_edit(t, &doc, "default", "", "q.a", "x,y", "list").unwrap();
+        let out = default_edit(t, &doc, "q.a", "x,y", "list").unwrap();
         assert!(
             out.contains("{\"key\": \"q.a\", \"default\": [\"x\",\"y\"]}"),
             "{out}"
         );
-        let out = json_edit(t, &doc, "conf", "runner", "q.b", "2", "int").unwrap();
+        let out = conf_edit(t, &doc, "q.b", "runner").unwrap();
         assert!(
             out.contains("{\"key\": \"q.b\", \"conf\": \"runner\"}"),
             "{out}"
@@ -290,7 +280,7 @@ mod tests {
     fn two_values_on_a_line_are_refused() {
         let t = "{\"settings\": [{\"key\": \"q.a\", \"default\": 1, \"x\": {\"default\": 2}}]}";
         let doc: Value = serde_json::from_str(t).unwrap();
-        let e = json_edit(t, &doc, "default", "", "q.a", "3", "int").unwrap_err();
+        let e = default_edit(t, &doc, "q.a", "3", "int").unwrap_err();
         assert_eq!(e, "its line 1 has 2 \"default\" values, not one");
     }
 }
