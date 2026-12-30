@@ -116,7 +116,6 @@ These files read a run type too. Their rows are checked for existence only, so a
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
 | `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
-| `.local/src/fleet/src/agentctl/help.txt` | `(top)` | name | the help text names claude, codex, opencode and binks | - | keep |
 | `.local/src/fleet/src/agentctl/list.rs` | `json_row` | branch | a codex harness with no source takes the codex source | harnesses | keep |
 | `.local/src/fleet/src/session_outcomes/inputs/metrics.rs` | `row_metrics` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/push/gateway.rs` | `on_gateway` | branch | prices a non-claude item at the gateway | harnesses | keep |
