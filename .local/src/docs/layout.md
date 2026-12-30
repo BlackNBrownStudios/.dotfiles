@@ -66,7 +66,7 @@ The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles r
 | `docs/` | These docs |
 ```
 
-`repo-layout-check` matches a tracked top-level entry to a row by its path with the trailing `/` dropped. A row may name a path at any depth, or a shell glob, and must match something git tracks. dotfiles runs the check in its lint (`tests/lint.sh` rule 19).
+`repo-layout-check` matches a tracked top-level entry to a row by its path with the trailing `/` dropped. A row may name a path at any depth, or a shell glob, and must match something git tracks. dotfiles runs the check as a Rust test, `layout_check::tests::this_repos_tree_meets_its_layout_table`, in CI's rust job.
 
 ## Changing this doc
 

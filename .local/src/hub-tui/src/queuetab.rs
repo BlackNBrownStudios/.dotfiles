@@ -445,16 +445,16 @@ impl QueueView {
     /// `m`: tick the selected inbox line for Apply, or untick it; a line with no kept answer, or
     /// one no sweep reads, says why it cannot be.
     fn approve(&mut self, q: &Queue, c: &[Candidate], now: i64) {
-        match self.selected_line(q, c, now) {
-            Some(l) if l.off || l.hash.is_none() => {
-                self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
-            }
-            Some(l) => {
-                let h = l.hash.clone().unwrap_or_default();
+        let picked = self
+            .selected_line(q, c, now)
+            .map(|l| (acts::unkept(l), l.hash.clone()));
+        match picked {
+            Some((None, Some(h))) => {
                 if !self.approved.remove(&h) {
                     self.approved.insert(h);
                 }
             }
+            Some((why, _)) => self.said = why.map(|w| Err(w.full().to_string())),
             None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
         }
     }
@@ -743,6 +743,23 @@ pub fn page(
     }
     let sel_at = at_line.or(folds(&mut out, rows.len(), (more, cand_at), v, cands, p, w));
     (out, menu_at.or(sel_at))
+}
+
+/// Stats' tables, drawn under the page's folds (`App::flow_stats`): the stages, then the lanes in
+/// their fold (open here, since it has no key), as hub-core describes them; nothing until the
+/// snapshot answers.
+pub fn stats(sections: &[hub_core::view::Section], p: Palette, w: usize) -> Vec<Line<'static>> {
+    if sections.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        Line::raw(""),
+        clip_line(heading("STATS", String::new(), p), w),
+    ];
+    for s in sections {
+        out.extend(Draw::plain(p, w).parts_lines(&s.parts));
+    }
+    out
 }
 
 /// An open menu stands where the status line does; its first line's index, which the page keeps

@@ -71,11 +71,17 @@ fn flow_draws_a_lane_a_workflow_with_its_runs_marked_by_state_and_says_why_relea
     let mut v = ReleasesView::default();
     v.flow_ask("flowprobe 24h");
     let f = v.flow(&b, &Releases::default(), AT);
-    let out: Vec<String> = flow_lines(&f, Palette { no_color: true }, AT, 100)
+    let narrow = flow_page(f.clone(), Palette { no_color: true }, AT, 80);
+    assert!(narrow.iter().all(|l| l.width() <= 80), "fits 80 columns");
+    let out: Vec<String> = flow_page(f, Palette { no_color: true }, AT, 100)
         .iter()
         .map(text)
         .collect();
-    assert!(out[0].starts_with("flowprobe  window 24h"), "{out:?}");
+    assert!(out[0].contains("flowprobe, window 24h"), "{out:?}");
+    assert!(
+        out.iter().any(|l| l.starts_with("X failed")),
+        "the legend: {out:?}"
+    );
     let lane = out
         .iter()
         .find(|l| l.starts_with("Checks"))
@@ -102,7 +108,7 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         ("flowprobe", "2000-01-01..2000-01-05")
     );
     let f = v.flow(&Default::default(), &Releases::default(), AT);
-    let out: Vec<String> = flow_lines(&f, Palette { no_color: true }, AT, 100)
+    let out: Vec<String> = flow_page(f, Palette { no_color: true }, AT, 100)
         .iter()
         .map(text)
         .collect();
@@ -123,7 +129,8 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         }],
         ..Default::default()
     };
-    let lines: Vec<String> = flow_lines(&ended, Palette { no_color: true }, AT, 100)
+    let t1 = ended.t1;
+    let lines: Vec<String> = flow_page(ended, Palette { no_color: true }, AT, 100)
         .iter()
         .map(text)
         .collect();
@@ -136,9 +143,9 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
     d.flow_next_window();
     assert_eq!(d.flow_window, "30d");
     assert!(
-        lines.iter().any(|l| l
-            .trim_end()
-            .ends_with(&crate::fmt::clock(ended.t1 - 60, AT))),
+        lines
+            .iter()
+            .any(|l| l.trim_end().ends_with(&crate::fmt::clock(t1 - 60, AT))),
         "a pair ends its axis on its last minute: {lines:?}"
     );
     v.flow_next_window();
@@ -267,6 +274,17 @@ fn pane(a: &App, others: bool, cl: Option<&Result<Changelog, String>>, w: usize)
         .collect()
 }
 
+/// The app's context lines as `app_status` builds them, each a link, for one tripped watch.
+fn firing_context() -> Vec<hub_core::session_page::Part> {
+    let w = hub_core::fleet::runner::Watch {
+        watch: "alpha-spend".into(),
+        project: "alpha".into(),
+        state: "TRIP".into(),
+        ..Default::default()
+    };
+    hub_core::app_status::context("alpha", &[w])
+}
+
 #[test]
 fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     use hub_core::app_status::{AppStatus, Check, Day, Incident};
@@ -283,7 +301,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
         banner: hub_core::display::Shown::note("Partial outage: api"),
         level: Level::Bad,
         newest: Some(AT - 120),
-        context: vec![hub_core::session_page::Part::new("Firing", "alpha-spend").warn(true)],
+        context: firing_context(),
         checks: vec![Check {
             check_name: "api".into(),
             gatus_group: "alpha".into(),
@@ -299,7 +317,6 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
             from: AT - 600,
             to: None,
             fails: 3,
-            text: hub_core::display::Shown::note("down, ongoing"),
         }],
         monitor: None,
         errors: vec![],
@@ -309,7 +326,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     let lines: Vec<String> = detail(
         app(&s, "binks"),
         false,
-        Palette::default(),
+        Palette { no_color: true },
         AT,
         100,
         None,
@@ -319,21 +336,20 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     .map(text)
     .collect();
     let all = lines.join("\n");
-    assert!(
-        all.contains("Checks    Partial outage: api, checked"),
-        "{all}"
-    );
-    assert!(
-        all.contains("api  Down  24h 50%  p50 80ms, p95 120ms"),
-        "{all}"
-    );
-    assert!(
-        all.contains("    .|x"),
-        "one mark a day, oldest first: {all}"
-    );
-    assert!(all.contains("no Gatus check yet: alpha-beta"), "{all}");
-    assert!(all.contains("    Firing  alpha-spend"), "{all}");
-    assert!(all.contains("api  down, ongoing"), "{all}");
+    for said in [
+        "STATUS  Partial outage: api",
+        "  Watches        1 watch, 1 firing",
+        "  Firing         alpha-spend",
+        "CHECKS (1)\nNo Gatus check yet: alpha-beta\napi alpha Down",
+        "  Uptime         24h 50%",
+        "  Latency        p50 80ms, p95 120ms",
+        "  Last 3 days\n        . \u{2588} x",
+        "No response times in 24 hours.",
+        "  ongoing       3",
+    ] {
+        assert!(all.contains(said), "{said}: {all}");
+    }
+    assert!(all.find("INCIDENTS") < all.find("CHANNELS"), "{all}");
     let unread: Vec<String> = detail(
         app(&s, "binks"),
         false,
@@ -352,66 +368,38 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
 }
 
 #[test]
-fn the_pane_shows_the_headline_env_and_folds_the_others_until_f() {
+fn the_pane_draws_the_app_page_then_its_changelog_and_flags_and_folds_each_channel_until_f() {
     let s = sample();
     let binks = app(&s, "binks");
     let shut = pane(binks, false, None, 80);
-    assert_eq!(shut[0], "> binks  v1.2.3 prod, ok");
-    assert_eq!(shut[1], "  channels 1 not read, 1 ok");
-    assert_eq!(shut[2], "  stage not read");
-    assert!(
-        shut.iter().any(|l| l.starts_with("  prod binks-prod")),
-        "{shut:?}"
-    );
-    let fold = shut
-        .iter()
-        .find(|l| l.starts_with("+ 1 other channel"))
-        .unwrap();
-    assert_eq!(fold, "+ 1 other channel (F)  beta 1 not read");
-    assert!(
-        !shut.iter().any(|l| l.contains("binks-steam-beta")),
-        "{shut:?}"
-    );
+    assert_eq!(shut[0], "BINKS  v1.2.3 prod, ok");
+    assert!(!shut.iter().any(|l| l.contains("Pinned")), "{shut:?}");
     let open = pane(binks, true, None, 80);
+    let at = |k: &str| open.iter().position(|l| l.contains(k)).unwrap();
+    assert!(at("Status reading") < at("CHANNELS") && at("CHANNELS") < at("Pinned"));
+    assert!(at("steam GetAppBetas failed") < at("HISTORY"), "{open:?}");
+    assert!(at("HISTORY") < at("BUILDS") && at("BUILDS") < at("Changelog"));
     assert!(
-        open.iter().any(|l| l.starts_with("- 1 other channel")),
-        "{open:?}"
-    );
-    let beta = open
-        .iter()
-        .position(|l| l.contains("binks-steam-beta"))
-        .unwrap();
-    assert!(open[beta].contains("not read"), "{}", open[beta]);
-    assert!(
-        open[beta..]
-            .iter()
-            .any(|l| l.contains("steam GetAppBetas failed")),
+        open[at("Flags")..]
+            .concat()
+            .contains("#releases/apps/binks"),
         "{open:?}"
     );
 }
 
 #[test]
-fn the_pane_says_both_sides_every_watch_and_the_deps() {
+fn a_long_name_never_hides_the_channels_on_an_app_page() {
     let s = sample();
-    let lines = pane(app(&s, "kenneth-black-portfolio"), false, None, 60);
-    assert!(lines.iter().any(|l| l.contains("drift since")), "{lines:?}");
-    assert!(lines
-        .iter()
-        .any(|l| l.contains("Pinned") && l.contains("v1.2.3 from manifest")));
-    assert!(lines
-        .iter()
-        .any(|l| l.contains("Live") && l.contains("image")));
-    assert!(lines
-        .iter()
-        .any(|l| l.contains("Watch") && l.contains("pmp-probe TRIP")));
-    assert!(lines
-        .iter()
-        .any(|l| l.contains("Deps") && l.contains("unity-core")));
-    assert!(
-        !lines.iter().any(|l| l.contains("other channel")),
-        "one env, no fold"
-    );
-    assert!(lines.iter().all(|l| l.chars().count() <= 60), "{lines:?}");
+    let mut a = app(&s, "binks").clone();
+    a.channels[1].id = "a-channel-id-that-runs-on-".repeat(4);
+    for w in [80, 120] {
+        let lines = pane(&a, true, None, w);
+        let all = lines.join("\n");
+        for n in ["binks-prod", "a-channel-id-that-run", "prod", "beta"] {
+            assert!(all.contains(n), "at {w} the pane hides {n}: {all}");
+        }
+        assert!(lines.iter().all(|l| l.chars().count() <= w), "{all}");
+    }
 }
 
 fn changelog(tag: &str, text: &str) -> Changelog {
@@ -444,91 +432,6 @@ fn the_pane_ends_in_the_changelog_of_the_tag_on_show_and_where_it_sits_in_the_pi
 }
 
 #[test]
-fn the_pane_lists_the_releases_with_when_the_one_before_and_where_each_reached() {
-    use hub_core::display::Shown;
-    use hub_core::release_graph::Shipment;
-    let s = sample();
-    let mut a = app(&s, "binks").clone();
-    assert!(pane(&a, false, None, 80)
-        .iter()
-        .any(|l| l.contains("Releases") && l.contains("no tags read")));
-    a.tag_line = "build".into();
-    a.history = (0..10)
-        .map(|i| Shipment {
-            tag: format!("v0.5.0-binks{}", 10 - i),
-            at_text: Shown::note("11-10"),
-            prev: (i < 9).then(|| format!("v0.5.0-binks{}", 9 - i)),
-            prev_text: Shown::sub(&if i < 9 {
-                format!("v0.5.0-binks{}", 9 - i)
-            } else {
-                "first tag".into()
-            }),
-            reached_text: Shown::note_kept(if i == 0 {
-                "binks-steam-beta 11-10"
-            } else {
-                "not recorded"
-            }),
-            ..Default::default()
-        })
-        .collect();
-    let lines = pane(&a, false, None, 80);
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("10 build tags (no release tag yet)")),
-        "{lines:?}"
-    );
-    assert!(
-        lines.iter().any(|l| l
-            .contains("v0.5.0-binks10  11-10  prev v0.5.0-binks9  reached binks-steam-beta 11-10")),
-        "{lines:?}"
-    );
-    assert!(lines.iter().any(|l| l.contains("and 2 older")), "{lines:?}");
-    let at = |k: &str| lines.iter().position(|l| l.contains(k)).unwrap();
-    assert!(
-        at("Releases") < at("Changelog"),
-        "the history sits above the changelog"
-    );
-}
-
-#[test]
-fn the_pane_lists_the_apps_build_runs_newest_first_and_counts_the_one_running() {
-    use hub_core::releases::AppBuild;
-    let s = sample();
-    let mut a = app(&s, "binks").clone();
-    assert!(pane(&a, false, None, 100)
-        .iter()
-        .any(|l| l.contains("Builds") && l.contains("no build run joined")));
-    let b = |tag: &str, state: &str, live: bool| AppBuild {
-        tag: tag.into(),
-        workflow: "Release builds".into(),
-        state_text: hub_core::display::Shown::note(state),
-        live,
-        started_text: hub_core::display::Shown::note("11-11 00:16"),
-        ended_text: hub_core::display::Shown::note(if live { "-" } else { "11-11 02:33" }),
-        ..Default::default()
-    };
-    a.builds = vec![b("v0.5.0-binks8", "in progress 4m", true)];
-    a.builds
-        .extend((0..7).map(|i| b(&format!("v0.5.0-binks{}", 7 - i), "success", false)));
-    let lines = pane(&a, false, None, 100);
-    assert!(
-        lines.iter().any(|l| l.contains("8 runs, 1 in progress")),
-        "{lines:?}"
-    );
-    assert!(
-        lines.iter().any(
-            |l| l.contains("v0.5.0-binks7  Release builds  success  11-11 00:16 - 11-11 02:33")
-        ),
-        "{lines:?}"
-    );
-    assert!(lines.iter().any(|l| l.contains("and 2 older")), "{lines:?}");
-    let at = |k: &str| lines.iter().position(|l| l.contains(k)).unwrap();
-    assert!(at("v0.5.0-binks8") < at("v0.5.0-binks7"), "newest first");
-    assert!(at("8 runs") < at("Changelog"));
-}
-
-#[test]
 fn a_changelog_still_being_read_or_refused_or_empty_says_so() {
     let s = sample();
     let a = app(&s, "binks");
@@ -558,57 +461,59 @@ fn the_picker_walks_older_and_newer_and_stops_at_the_ends() {
     assert_eq!(v.pick(1), None);
 }
 
+/// A version's page with a long row title and a long app name, as the pane draws it at `w`.
+fn version_page(w: usize) -> String {
+    use hub_core::display::Shown;
+    use hub_core::version_page as vp;
+    let long = "a-title-that-runs-on-and-on-".repeat(6);
+    let v = vp::Page {
+        project: "game".into(),
+        version: "0.5.4".into(),
+        rows: vec![vp::Row {
+            id: "game-12".into(),
+            title: Shown::title(&long),
+            state: "open".into(),
+            ..Default::default()
+        }],
+        apps: vec![vp::AppRelease {
+            app: "an-app-with-a-rather-long-name".into(),
+            tag: "v0.5.4-an-app-with-a-rather-long-name3".into(),
+            state: "green".into(),
+            cuts: 1,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    version("game/0.5.4", Some(&Ok(v)), Palette::default(), w)
+        .iter()
+        .map(|l| format!("{}\n", text(l)))
+        .collect()
+}
+
 #[test]
-fn the_pane_lists_the_history_and_its_runs_and_says_a_failed_read() {
-    use hub_core::releases::{Deploy, Deploys};
-    let mut s = sample();
-    let d = |version: &str, state: &str| Deploy {
-        version: version.into(),
-        state: state.into(),
-        at: AT,
-        url: Some("https://github.test/run/7".into()),
-        ..Default::default()
-    };
-    let at = s.apps.iter().position(|a| a.project == "binks").unwrap();
-    s.apps[at].channels[0].deploys = Deploys {
-        source: "o/r".into(),
-        prev: Some("v1".into()),
-        history: vec![d("v3", "fail"), d("v2", "ok")],
-        ..Default::default()
-    };
+fn a_long_title_never_hides_the_names_on_a_version_page() {
+    for w in [80, 120] {
+        let s = version_page(w);
+        for n in [
+            "game-12",
+            "a-title-that-runs",
+            "an-app-with-a-rather",
+            "v0.5.4-an-app",
+        ] {
+            assert!(s.contains(n), "at {w} the page hides {n}: {s}");
+        }
+        assert!(
+            s.lines().all(|l| l.chars().count() <= w),
+            "a line runs past {w}: {s}"
+        );
+    }
+}
+
+#[test]
+fn a_release_page_still_being_read_or_refused_says_so() {
     let p = Palette::default();
-    let lines = pane(&s.apps[at], false, None, 200);
-    assert!(
-        lines.iter().any(|l| l.contains("Prev") && l.contains("v1")),
-        "{lines:?}"
-    );
-    assert!(lines.iter().any(|l| l.contains("v2 ok")), "{lines:?}");
-    let failed = detail(&s.apps[at], false, p, AT, 200, None, None)
-        .into_iter()
-        .find(|l| text(l).contains("v3 fail"))
-        .unwrap();
-    assert!(
-        text(&failed).contains("https://github.test/run/7"),
-        "{}",
-        text(&failed)
-    );
-    let flags = detail(&s.apps[at], false, p, AT, 200, None, None)
-        .into_iter()
-        .map(|l| text(&l))
-        .find(|l| l.contains("Flags"))
-        .unwrap();
-    assert!(
-        flags.contains(&format!("#releases/apps/{}", s.apps[at].project)),
-        "{flags}"
-    );
-    s.apps[at].channels[0].deploys = Deploys {
-        source: "o/r".into(),
-        error: Some(hub_core::display::Shown::note("gh api failed")),
-        ..Default::default()
-    };
-    let lines = pane(&s.apps[at], false, None, 200);
-    assert!(
-        lines.iter().any(|l| l.contains("gh api failed (o/r)")),
-        "{lines:?}"
-    );
+    let reading = release("game/0.5.4", None, p, 80);
+    assert_eq!(text(&reading[0]), "> release game/0.5.4: reading...");
+    let refused = release("game/0.5.4", Some(&Err("no such cut".into())), p, 80);
+    assert_eq!(text(&refused[0]), "> release game/0.5.4: no such cut");
 }

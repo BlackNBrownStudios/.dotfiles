@@ -23,7 +23,7 @@ off_tools() {
 
 @test "no linked shell, settings or tmux file calls a tool the manifest does not list" {
   local f t bad=""
-  for f in .commonrc .zshrc .bashrc .zprofile .claude/core/settings.json work-machine/tmux.conf; do
+  for f in .commonrc .zshrc .bashrc .zprofile .claude/settings.json work-machine/tmux.conf; do
     for t in $(off_tools); do
       hits="$(awk -v t="$t" '
         { line[NR] = $0 }
@@ -46,6 +46,16 @@ off_tools() {
 @test "the manifest lists no fleet tool, skill or the wind-down hook" {
   run grep -nE '\.local/bin/(tmx|wt|pr-land|tmux-tags)$|skills/.*/(one-shot|go|wind-down)( |$)|tmux-servers' work-machine/manifest
   assert_failure
-  run grep -n 'wind-down' .claude/core/settings.json
+  run grep -n 'wind-down' .claude/settings.json
+  assert_failure
+}
+
+@test "every hook the linked settings call is a manifest row, and no fleet hook is" {
+  local f missing=""
+  for f in $(grep -oE '~/\.claude/hooks/[A-Za-z0-9_./-]+' .claude/settings.json | sed 's#^~/##' | sort -u); do
+    grep -qxF "$f" work-machine/manifest || missing+=" $f"
+  done
+  [ -z "$missing" ] || fail "called by .claude/settings.json but not linked:$missing"
+  run grep -nE 'pre-stop-checks|stop-post\.d|review-findings|^\.claude/hooks/$|^\.claude/hooks/ ' work-machine/manifest
   assert_failure
 }

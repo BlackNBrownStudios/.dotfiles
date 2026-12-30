@@ -1,0 +1,6 @@
+# .stow-local-links: deploy paths whose tracked source sits at another path in this repo.
+# dotfiles-deploy links each row on a personal machine (autopull's --apply --missing relinks one that
+# points elsewhere); stow never reads this file. Row form: <path under $HOME> -> <path in this repo>.
+
+# The fleet's Claude settings. The repo's own .claude/settings.json is the work-safe project file.
+.claude/settings.json -> .claude/fleet/settings.json

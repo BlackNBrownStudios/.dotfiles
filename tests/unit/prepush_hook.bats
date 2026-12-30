@@ -21,7 +21,7 @@ setup() {
   export AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds" # no hold in force unless a test stubs one
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
-  # The rust step's build slot and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
+  # The rust step's build dir and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
   load '../helpers/slice'
   export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/dropins"
   slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
@@ -102,7 +102,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
 }
 
-@test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
+@test "the rust step builds in its turn with a job cap, and is left to CI while other builds hold every job, the slice has no room or its cap killed it (ar-11404)" {
   mkrepo; stubs
   stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
@@ -111,13 +111,11 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_output --regexp '^rust jobs=[1-9][0-9]* \.local/src/c1$'
 
   : >"$CALLS"
-  mkdir -p "$DOTFILES_AUTOPULL_BUILD_DIR"
-  exec 8>"$DOTFILES_AUTOPULL_BUILD_DIR/build.lock"
-  flock 8
+  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  exec 8>&-
+  exec {HELD}>&-
   assert_success
-  [[ "$stderr" == *"rust left to CI (another build held the build slot"* ]] || fail "$stderr"
+  [[ "$stderr" == *"rust left to CI (other builds held the host's build jobs"* ]] || fail "$stderr"
   [ ! -s "$CALLS" ]
 
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
@@ -137,11 +135,11 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_failure 1
   [[ "$stderr" == *"rust fmt+clippy FAILED"* && "$stderr" == *"clippy: c1 FAILED"* ]] || fail "$stderr"
 
-  # a slot that cannot be taken says why and refuses
+  # a turn that cannot be taken says why and refuses
   rm -rf "$DOTFILES_AUTOPULL_BUILD_DIR" && : >"$DOTFILES_AUTOPULL_BUILD_DIR"
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
   assert_failure 1
-  [[ "$stderr" == *"rust: the build slot could not be taken (exit 1)"* ]] || fail "$stderr"
+  [[ "$stderr" == *"rust: the build's turn could not be taken (exit 1)"* ]] || fail "$stderr"
 }
 
 @test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
@@ -272,15 +270,13 @@ EOS
   assert_failure 1
   [[ "$stderr" == *"ledger build of this worktree's fleet-bench FAILED"* && "$stderr" == *"error[E0425]: the build"* ]] || fail "$stderr"
 
-  # a slot another build holds leaves the step to merge, running neither scan
+  # builds that hold every job leave the step to merge, running neither scan
   : >"$CALLS"
-  mkdir -p "$DOTFILES_AUTOPULL_BUILD_DIR"
-  exec 8>"$DOTFILES_AUTOPULL_BUILD_DIR/build.lock"
-  flock 8
+  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
   PREPUSH_CHANGED=$scan run --separate-stderr hook
-  exec 8>&-
+  exec {HELD}>&-
   assert_success
-  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (another build held the build slot"* ]] || fail "$stderr"
+  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (other builds held the host's build jobs"* ]] || fail "$stderr"
   [ ! -s "$CALLS" ]
 
   # a host with no cargo leaves it to merge too, and does not refuse the push
@@ -383,12 +379,9 @@ realrepo() {
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: skill-drift with its retired list (RULE 6)
-  local lib=(.config/fleet-dispatch/gates.tsv .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired .local/bin/repo-layout-check)
+  local lib=(.config/fleet-dispatch/gates.tsv .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
-  # the layout table (RULE 19): one glob row for whatever a test puts at the root
-  mkdir -p "$W/docs"
-  printf '## Layout\n\n| Path | Holds |\n| --- | --- |\n| `*` | the fixture |\n' >"$W/docs/architecture.md"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
   mkdir -p "$W/.config/shape-grow" "$W/.local/src/fleet/src"
   printf 'layer 1 agent-queue\nmodule agent-queue queue\n' >"$W/.config/shape-grow/coupling.conf"

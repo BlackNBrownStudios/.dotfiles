@@ -1,5 +1,5 @@
 // Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js) and
-// Flow's intake and dispatch panels drawn from the same read (flow-intake.js, flow-dispatch.js), run by `node --test`
+// Flow's intake and dispatch panels drawn from the same read (intake.js, flow-dispatch.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context; only the
 // DOM is a stub. What a key's value, source and schedule are is hub_core::settings_page, tested in
 // Rust; this checks the page draws the page it is sent, edits by the key's type, and posts what the
@@ -47,7 +47,10 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "settings-live.js", "setrow.js", "settings.js", "flow-intake.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "settings-live.js", "setrow.js", "page.js", "settings.js", "flow-dispatch.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+// intake.js reads queue.js's trace path; the panel under test needs only the constant.
+vm.runInContext('const INTAKE_TRACE_API = "/api/log/intake";', ctx);
+vm.runInContext(readFileSync(new URL("intake.js", dir), "utf8"), ctx, { filename: "intake.js" });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -78,10 +81,20 @@ const served = (p) => {
   const { projects, ...rest } = p;
   return rest.fleet ? rest : { ...rest, fleet: setTableOf(p, "fleet"), groups: p.groups.filter((g) => g.inner === "intake" || g.inner === "dispatch") };
 };
+// hub_core::flow::gates as agent-web sends it: the Gates section (the registry control, then the boards' table).
+const gateCell = (ctl, r, field, on, off) => ({ v: r[field] === on ? on : off, tone: r[field] === on ? "" : "warn", ctl: { ctl, target: `${r.profile}/${r.name}`, flip: { to: r[field] !== on, confirm: false } } });
+const gatesSection = (rows) => ({
+  id: "intake-gates", head: { name: lname("Gates"), count: `${rows.length} boards`, tone: "plain" },
+  parts: [{ kind: "ctl", ctl: "settings-group", target: "intake" }, {
+    kind: "table", pre: "gb", id: "flow-gb", hint: "search, or intake:paused", view: summary(rows.length, ["project", "intake", "inbox"]),
+    cols: [{ key: "project", name: "project" }, { key: "intake", name: "intake" }, { key: "inbox", name: "inbox" }],
+    rows: rows.map((r) => ({ cells: [{ v: `${r.profile}/${r.name}` }, gateCell("gate-intake", r, "intake", "open", "paused"), gateCell("gate-inbox", r, "inbox", "on", "off")] })),
+  }],
+});
 const servedProjects = (p) => {
   if (!p?.projects?.rows) return p?.projects;
   const { rows, ...g } = p.projects;
-  return { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "focus"]) };
+  return { ...g, intake: { page: [gatesSection(rows)] }, dispatch: cut(rows, ["project", "stage", "dispatch", "focus"]) };
 };
 const servedLive = (l) => (!l || l.holds.table ? l : {
   ...l,
@@ -362,7 +375,7 @@ test("Recent changes at the foot is every key's history, read when asked, newest
 });
 
 test("every setting is drawn through setRow: no other file writes a setting's input, a project's switch, a settings row or a fold per key (ratchet)", () => {
-  const files = ["settings.js", "flow-intake.js", "flow-dispatch.js", "settings-live.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
+  const files = ["settings.js", "flow-dispatch.js", "settings-live.js", "intake.js"].map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
   for (const [f, src] of files) {
     assert.doesNotMatch(src, /<(?:input|select|button)\b[^>]*data-sk=|cfold\("set:/, `${f} draws a setting's input or fold itself: draw the row with setRow`);
     assert.doesNotMatch(src, /data-pp="\$\{esc\(/, `${f} draws a project's switch itself: use setrow.js setProj with setToggle, setSeg or setPick`);
@@ -746,7 +759,19 @@ const intakePage = (o = {}) => page([item()], {
   ...o,
 });
 
-const hoursRead = (hours) => ({ errors: [], hours: hours.map(([at, came_in, admitted, refused, started, done]) => ({ at, came_in, admitted, refused, started, done })) });
+// hub_core::flow::gates::hours as agent-web sends it: error lines, then the hour table.
+const hoursRead = (hours, errors = []) => {
+  const fig = (n, warn) => ({ v: String(n), tone: n === 0 ? "dim" : warn ? "warn" : "" });
+  const sum = (i) => hours.reduce((t, h) => t + h[i], 0);
+  return { page: [{
+    id: "intake-hours", head: { name: lname(`Last ${hours.length} hours`), count: `${sum(1)} in, ${sum(5)} done`, tone: hours.some((h) => h[3]) ? "warn" : "plain" },
+    parts: [...errors.map((e) => ({ kind: "line", runs: [{ text: shown(e), tone: "bad" }] })), {
+      kind: "table", pre: "", id: "intake-hours", hint: "",
+      cols: ["hour", "came in", "admitted", "refused", "started", "done"].map((name, i) => ({ key: name.replace(" ", "_"), name, num: i > 0 })),
+      rows: hours.map(([at, ...n]) => ({ cells: [{ v: `${String(new Date(at * 1e3).getHours()).padStart(2, "0")}:00` }, ...n.map((v, i) => fig(v, i === 2))] })),
+    }],
+  }] };
+};
 // Flow's intake link picked: its panel is drawn from the settings read and the hours.
 const showGates = (p, hours = hoursRead([])) => {
   now = p;
@@ -760,22 +785,38 @@ const showGates = (p, hours = hoursRead([])) => {
 
 test("Flow's intake panel draws the admission window and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
   const h = showGates(intakePage());
-  assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3><div class="panel kb-scroll setrows">/, "the gates are setting rows");
+  assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3>/, "the head is the description's");
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
   assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.HANDOFF_KEEP_D"/, "Settings draws no intake group");
-  assert.match(h, /<tr class="setrow" data-key="queue\.HANDOFF_KEEP_D">.*?data-sf="value" value="14">.*?<td><span class="cchip state">Default<\/span><\/td>/s);
-  assert.match(h, /<tr class="setrow" data-key="p:personal\/demo">.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
-  assert.match(h, /<tr class="setrow" data-key="p:personal\/calm">.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.match(h, /<tr class="setrow" data-key="queue\.HANDOFF_KEEP_D">.*?data-sf="value" value="14">/s, "the registry rows are Settings' own");
+  assert.match(h, /<td>personal\/demo<\/td><td>open <button[^>]*data-pp="personal\/demo" data-pf="intake" data-pv="paused"[^>]*>Pause<\/button>/, "an open board offers to pause it");
+  assert.match(h, /<td>on <button[^>]*data-pp="personal\/demo" data-pf="inbox" data-pv="off"[^>]*>Turn off<\/button>/);
+  assert.match(h, /<td class="warn">paused <button[^>]*data-pp="personal\/calm" data-pf="intake" data-pv="open"[^>]*>Open<\/button>/, "a paused board offers to open it");
+  assert.match(h, /<td class="warn">off <button[^>]*data-pp="personal\/calm" data-pf="inbox" data-pv="on"[^>]*>Turn on<\/button>/);
+  run("sset.msg['p:intake'] = 'project-switch: locked'; intakePaint()");
+  assert.match(gates.innerHTML, /project-switch: locked/, "a refused switch click says why");
+  run("delete sset.msg['p:intake']");
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
 });
 
 test("Flow's intake panel says per hour what came in, what the gate did, and what started and finished, newest first", () => {
   const h = showGates(intakePage(), hoursRead([[7200, 3, 2, 1, 1, 0], [3600, 0, 0, 0, 0, 2]]));
   assert.match(h, /<h3 class="sec warn">Last 2 hours <span class="n">3 in, 2 done<\/span><\/h3>/, "a refused line hues the head");
-  const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
+  const rows = [...h.matchAll(/<tr><td>(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
   assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
   assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
+  assert.match(h, /<td class="n muted">0<\/td>/, "a zero is dim");
+});
+
+test("the registry rows stay when the projects read has failed", () => {
+  showGates(intakePage());
+  run("sset.projects = null; sset.projectsErr = 'projects: boom'");
+  run("st.tab = 'flow'; intakePaint(); st.tab = 'settings'");
+  assert.match(gates.innerHTML, /data-key="queue\.HANDOFF_KEEP_D"/);
+  assert.match(gates.innerHTML, /projects: boom/);
+  assert.doesNotMatch(gates.innerHTML, /data-pp=/, "no board switch without the boards");
+  run("sset.projectsErr = null");
 });
 
 test("a failed hours read says so and still draws the gates", () => {
@@ -794,7 +835,7 @@ test("a failed hours re-read keeps the last hours under a stale panel, and the r
   const h = gates.innerHTML;
   assert.match(h, /kb-card err">Last read kept, not read again: notes log: boom/);
   assert.match(h, /Last 1 hours/, "the hours read before stay drawn");
-  assert.match(h, /kb-card err">intake\.jsonl line 4: bad json/);
+  assert.match(showGates(intakePage(), hoursRead([[3600, 1, 1, 0, 0, 0]], ["intake.jsonl line 4: bad json"])), /bad json/, "the record's own errors lead the hours");
   run("fin.err = null");
 });
 

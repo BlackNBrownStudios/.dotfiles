@@ -29,6 +29,7 @@ pub mod events;
 pub mod front;
 pub mod gate;
 pub mod gateops;
+pub mod gatetag;
 pub mod glob;
 pub mod glue;
 pub mod handoffprune;

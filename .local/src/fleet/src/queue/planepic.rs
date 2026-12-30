@@ -110,6 +110,7 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         resume: &resume,
         task: "",
         blocker: "",
+        agent: "",
         question: &question,
     })
     .unwrap_or_else(|why| {

@@ -238,7 +238,9 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
                 (e.key().to_string(), serde_json::json!(parts))
             })
             .collect();
-        serde_json::json!({ "line": line, "figures": figures, "grafana": hub_core::infra::grafana() })
+        // Stats' verdict lines with their Run now, described once (`flow::stats::verdict`).
+        let said = hub_core::flow::stats::verdict(&line);
+        serde_json::json!({ "line": line, "said": said, "figures": figures, "grafana": hub_core::infra::grafana() })
     })
     .await
     .map(Json)
@@ -316,17 +318,17 @@ fn staged(
         "needs_you": needs_you,
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
     });
-    if !put_table(&mut v, stage, &kept, table, only, cands, now) {
+    if stage == "inbox" {
+        v["page"] = json!([inbox_section(r, &kept, table, now.timestamp())]);
+    } else if !put_table(&mut v, stage, &kept, table, only, cands, now) {
         return Some(v);
     }
     v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
     Some(v)
 }
 
-/// Puts a stage's table on its answer: the backlog's page (`flow::backlog`), the inbox's lines
-/// for triage.js's own table, or a queue state's table described once (`flow::items`). Returns
-/// whether the rows follow: a queue state's and the inbox's carry each item's view, which the
-/// opened row's detail and its actions read.
+/// Puts the backlog or a queue state's shared description on its answer. Queue states also
+/// carry each item's view for the opened row and its actions.
 fn put_table(
     v: &mut Value,
     stage: &str,
@@ -342,10 +344,6 @@ fn put_table(
             v["page"] = json!([backlog::section(kept, Some(table), cands, local)]);
             false
         }
-        "inbox" => {
-            v["table"] = json!(table);
-            true
-        }
         _ => {
             let parts = vec![Part::table(items::table(kept, stage, Some(table), only))];
             v["page"] = json!([Section {
@@ -356,6 +354,56 @@ fn put_table(
             true
         }
     }
+}
+
+fn inbox_section(r: &Read, kept: &[&Row], view: table::Summary, now: i64) -> Section {
+    let lines = inbox_rows(r, kept);
+    Section {
+        id: "inbox",
+        head: None,
+        parts: vec![Part::table(hub_core::flow::inbox::table(
+            &lines,
+            Some(view),
+            &Default::default(),
+            now,
+        ))],
+    }
+}
+
+type InboxAt<'a> = (&'a str, &'a str, Option<&'a str>, &'a str);
+
+fn inbox_index<'a>(r: &'a Read) -> HashMap<InboxAt<'a>, &'a Line> {
+    r.inbox
+        .iter()
+        .map(|l| {
+            (
+                (
+                    l.profile.as_str(),
+                    l.from.as_str(),
+                    l.owner.as_deref(),
+                    l.raw_line.as_str(),
+                ),
+                l,
+            )
+        })
+        .collect()
+}
+
+/// The waiting lines in the filtered task view, including their profile and sheet owner.
+fn inbox_rows<'a>(r: &'a Read, kept: &[&Row]) -> Vec<&'a Line> {
+    let lines = inbox_index(r);
+    kept.iter()
+        .filter_map(|t| {
+            lines
+                .get(&(
+                    t.profile.as_str(),
+                    t.project.as_deref().unwrap_or("outbox"),
+                    t.owner.as_deref(),
+                    t.raw_line.as_str(),
+                ))
+                .copied()
+        })
+        .collect()
 }
 
 /// The queue's rows by item slug, with each one's place in the queue.
@@ -418,19 +466,7 @@ fn rows_out(
     by_slug: &Slugs,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
-    let lines: HashMap<_, _> = (r.inbox.iter())
-        .map(|l| {
-            (
-                (
-                    l.profile.as_str(),
-                    l.from.as_str(),
-                    l.owner.as_deref(),
-                    l.raw_line.as_str(),
-                ),
-                l,
-            )
-        })
-        .collect();
+    let lines = inbox_index(r);
     (kept.iter())
         .map(|t| {
             let mut v = row_json(r, t);
@@ -520,6 +556,10 @@ pub async fn stage(
         let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
             .filter_map(|l| l.hash.as_deref())
             .collect();
+        let mut lead = json!(hub_core::flow::inbox::lead(i));
+        let parts = v["page"][0]["parts"].as_array_mut().expect("inbox page");
+        lead.as_array_mut().expect("parts").append(parts);
+        v["page"][0]["parts"] = lead;
         v["live"] = json!(live);
         v["runner_on"] = json!(i.runner_on);
         v["projects"] = json!(i.projects);
@@ -886,8 +926,12 @@ mod tests {
             run["rows"][0].get("drag").is_none(),
             "only up next drags: {run}"
         );
-        // NEGATIVE CONTROL: the inbox is triage's own table.
-        assert!(staged_answer("inbox", &[]).get("page").is_none());
+        let inbox = staged_answer("inbox", &[]);
+        assert_eq!(inbox["page"][0]["parts"][0]["id"], "qi");
+        assert!(
+            inbox.get("table").is_none(),
+            "the description owns the table"
+        );
     }
 
     #[test]
@@ -1010,7 +1054,7 @@ mod tests {
         assert_eq!(rows[0]["cells"][2]["v"], "ar-1");
         assert_eq!(rows[0]["cells"][4]["ctl"]["board"]["raw"], "- [ ] ar-1");
         let i = staged_answer("inbox", &[("iq", "thought")]);
-        assert_eq!(i["table"]["q"], "thought");
+        assert_eq!(i["page"][0]["parts"][0]["view"]["q"], "thought");
         assert_eq!(
             i["rows"][0]["detail"]["hash"], "h1",
             "the line, its kept answer with it"

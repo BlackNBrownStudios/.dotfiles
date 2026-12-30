@@ -10,6 +10,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  # `list --json` asks agentctl-run what each runner takes.
+  sandbox_agentctl_run
   mkdir -p "$HOME/.config/agentctl/agents"
   for n in alpha beta; do
     printf 'NAME=%s\nKIND=oneshot\nLANE=observe\nDESCRIPTION=\047purpose of %s\047\nEFFECT=none\nCOMMAND=true\nSCHEDULE=daily\n' "$n" "$n" \
