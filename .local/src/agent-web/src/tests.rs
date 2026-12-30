@@ -808,7 +808,7 @@ mod phone_routes {
         let cookie = format!(
             "{}={}",
             auth::SESSION_COOKIE,
-            sessions.create("kblack0610", auth::Role::Full).unwrap()
+            sessions.create("kblack0610").unwrap()
         );
         let state = Arc::new(state(
             sessions,

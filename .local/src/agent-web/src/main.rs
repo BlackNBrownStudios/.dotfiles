@@ -522,9 +522,14 @@ fn signed_in(s: &AppState, headers: &HeaderMap) -> Option<String> {
     session(s, headers).map(|(user, _)| user)
 }
 
-/// The signed-in user and role of the request's session cookie.
+/// The signed-in user and role of the request's session cookie. The role is read from the lists
+/// now, so a login moved to `AGENT_WEB_VIEWERS` is read-only at once and one taken off both lists
+/// is signed out, its open sessions included.
 fn session(s: &AppState, headers: &HeaderMap) -> Option<(String, auth::Role)> {
-    auth::cookie(cookie_header(headers), auth::SESSION_COOKIE).and_then(|id| s.sessions.get(id))
+    let user = auth::cookie(cookie_header(headers), auth::SESSION_COOKIE)
+        .and_then(|id| s.sessions.user(id))?;
+    let role = s.oauth.role(&user)?;
+    Some((user, role))
 }
 
 async fn require_auth(
@@ -539,17 +544,17 @@ async fn require_auth(
     }
 }
 
-/// A viewer session (`AGENT_WEB_VIEWERS`) reads and signs out, nothing else: any other method on
-/// any route is a 403, typing into a pane (`/api/send`) included. It reads all a full session
-/// reads (pane screens and transcripts too), apart from `/widget/setup`, whose widget key writes. Layered over every route, so a
-/// route added later is covered. A request with no viewer session passes to its own checks.
+/// A viewer session (`AGENT_WEB_VIEWERS`) reads, signs out and signs in again, nothing else:
+/// any other request on any route is a 403, `/api/send` included. Over every route, so a route
+/// added later is covered. What a viewer may read: README `AGENT_WEB_VIEWERS`.
 fn reads_only(app: Router<Shared>, state: &Shared) -> Router<Shared> {
     app.layer(middleware::from_fn_with_state(state.clone(), viewer_reads))
 }
 
 async fn viewer_reads(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let viewer = session(&s, req.headers()).is_some_and(|(_, role)| role == auth::Role::Viewer);
-    let read = [Method::GET, Method::HEAD].contains(req.method()) || req.uri().path() == "/logout";
+    let read = [Method::GET, Method::HEAD].contains(req.method())
+        || ["/logout", "/login/key"].contains(&req.uri().path());
     if viewer && !read {
         return (StatusCode::FORBIDDEN, "this sign-in is read-only").into_response();
     }
