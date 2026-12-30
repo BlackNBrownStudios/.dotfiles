@@ -715,16 +715,18 @@ impl Pass {
         }
     }
 
+    /// Whether the last exit 6 was the evidence gate's, by its words ([`crate::gate::GATE_MARK`]).
+    pub(super) fn no_evidence(&self) -> bool {
+        self.gate_why.contains(crate::gate::GATE_MARK)
+    }
+
     /// Exit 6 from file_line: the evidence gate's refusal keeps the line as an improvement (2),
     /// drops a session's line no one will ask about again (1), or fails (1); the board's own
     /// refusal (a pause) leaves it in its inbox (2).
-    fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
-        // The gate's words are gate.rs `GATE_MARK`, pinned by its test. Any other exit 6 is the
-        // board's own (a pause) and holds an admitted line in its inbox (ar-6777).
-        if !self
-            .gate_why
-            .contains("takes a session's row only as an evidenced fault")
-        {
+    pub(super) fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
+        // Any other exit 6 is the board's own (a pause) and holds an admitted line in its inbox
+        // (ar-6777).
+        if !self.no_evidence() {
             let last = or(&self.gate_why, "exit 6").lines().last().unwrap_or("");
             let words = clean(last, 160);
             self.left_why = if self.gate_why.contains("is paused for intake") {
