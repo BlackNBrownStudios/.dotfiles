@@ -178,11 +178,54 @@ fn set_enabled(env: &Env, name: &str, want: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The `agent-hold list` line (`resource<TAB>since<TAB>by<TAB>reason`) of the first hold whose
+/// resource is NAME or whose reason names it as a word, the way a session's preflight scopes a hold
+/// by the names in it.
+fn hold_naming(list: &str, name: &str) -> Option<String> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    list.lines()
+        .find(|l| {
+            let mut f = l.split('\t');
+            let res = f.next().unwrap_or("");
+            let reason = f.nth(2).unwrap_or("");
+            res == name || reason.split(|c| !word(c)).any(|w| w == name)
+        })
+        .map(String::from)
+}
+
+/// Err while a hold names NAME: a session enabled inbox-triage over the human's `inbox` hold,
+/// which it started before (ar-12550), so enable reads the holds itself. A list that cannot be read
+/// stops no enable, as a broken agent-hold stops no start ([`unit::runners_held`]).
+fn enable_free(name: &str) -> Result<(), String> {
+    let (rc, out) = crate::code_and_out(
+        Command::new(unit::hold_bin())
+            .arg("list")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
+    if rc != 0 {
+        eprintln!("agent-hold list failed (exit {rc}); enabling {name} without reading the holds");
+        return Ok(());
+    }
+    match hold_naming(&out, name) {
+        Some(l) => {
+            let res = l.split('\t').next().unwrap_or("");
+            Err(format!("{name} stays off: the {res} hold names it ({}); its setter releases it first (agent-hold release {res})", l.replace('\t', " ")))
+        }
+        None => Ok(()),
+    }
+}
+
 /// `enable NAME` / `disable NAME`: the switch, then a reload (whose errors fail neither); enable also
-/// starts a persistent runner.
+/// starts a persistent runner, and refuses while a hold names the runner.
 pub(crate) fn switch(name: &str, want: &str) -> i32 {
     let env = Env::from_env();
-    if let Err(e) = set_enabled(&env, name, want) {
+    let free = if want == "yes" {
+        enable_free(name)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = free.and_then(|()| set_enabled(&env, name, want)) {
         return die(&e);
     }
     let env = Env::from_env();
@@ -305,4 +348,22 @@ pub(crate) fn budget(env: &Env, args: &[String]) -> i32 {
         println!("{r}");
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hold_naming;
+
+    #[test]
+    fn a_hold_names_a_runner_by_its_resource_or_a_word_of_its_reason() {
+        let list = "cpu\t2026-12-30T08:00:00-0800\tcoordinator\tload is high\n\
+                    inbox\t2026-12-30T08:14:56-0800\thuman\tInbox triage stays off; do not enable or restart inbox-triage\n";
+        assert!(hold_naming(list, "inbox-triage").is_some_and(|l| l.starts_with("inbox\t")));
+        assert!(hold_naming(list, "inbox").is_some());
+        // a part of a longer name, or a word of the since or by column, is not the runner
+        assert!(hold_naming(list, "triage").is_none());
+        assert!(hold_naming(list, "inbox-plan").is_none());
+        assert!(hold_naming(list, "coordinator").is_none());
+        assert!(hold_naming("", "inbox-triage").is_none());
+    }
 }

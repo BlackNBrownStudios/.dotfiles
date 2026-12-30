@@ -14,7 +14,7 @@ Usage:
   agentctl busy <name>           Exit 0 while a run of <name> is in flight, its stop report not yet run (what a start with arguments waits on)
   agentctl stop <name>           Stop a running agent
   agentctl restart <name>        Restart agent
-  agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer)
+  agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer); refused while a hold names it
   agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
   agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
   agentctl stage-free <name>     Exit 0 unless the flow stage its conf names (STAGE=) is held (the unit's start check)
