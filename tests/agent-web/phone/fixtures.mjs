@@ -812,7 +812,7 @@ const builds = {
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,
 };
-// hub_core::jobs::page::jobs_page: one Jobs section over those rows, each keyed source|name|started.
+// hub_core::jobs::page::jobs_page: one Jobs section over those rows, each keyed source|name|started|finished|state.
 const JOB_COLS = [["state", "state"], ["source", "source"], ["name", "name"], ["runs", "runs", 1], ["started", "started", 1], ["took", "took", 1], ["result", "result"], ["host", "host"], ["detail", "detail"]];
 jobs.titles = jobs.jobs.map((j) => `${j.source} ${j.name}`);
 jobs.page = [{
@@ -821,7 +821,7 @@ jobs.page = [{
     { kind: "line", runs: [{ text: shown("note", "Read 10:00, over the last 1d0h."), tone: "dim" }] },
     { kind: "table", pre: "", id: "jobs", hint: "search, or source:unity result:fail host:workstation", view: jobs.table, empty: shown("note", "No job matches."),
       cols: JOB_COLS.map(([key, name, num]) => ({ key, name, ...(num ? { num: true } : {}) })),
-      rows: jobs.jobs.map((j) => vrow([{ v: j.state, tone: j.state === "running" ? "ok" : "plain" }, { v: j.source, tone: "dim" }, { v: j.name, href: `#infra/jobs/${encodeURIComponent(j.name)}` }, { v: "1" }, { v: "10:00" }, { v: "4m" }, { v: j.result || "-", tone: j.ok === false ? "bad" : "plain" }, { v: j.host, tone: "dim", href: `#infra/machines/${j.host}` }, { v: j.detail || "", tone: "dim" }], { key: `${j.source}|${j.name}|${j.started}` })) }],
+      rows: jobs.jobs.map((j) => vrow([{ v: j.state, tone: j.state === "running" ? "ok" : "plain" }, { v: j.source, tone: "dim" }, { v: j.name, href: `#infra/jobs/${encodeURIComponent(j.name)}` }, { v: "1" }, { v: "10:00" }, { v: "4m" }, { v: j.result || "-", tone: j.ok === false ? "bad" : "plain" }, { v: j.host, tone: "dim", href: `#infra/machines/${j.host}` }, { v: j.detail || "", tone: "dim" }], { key: `${j.source}|${j.name}|${j.started}|${j.finished ?? ""}|${j.state}` })) }],
 }];
 // hub_core::builds::runs_page: one Runs section over those rows, each keyed forge|repo|id|attempt.
 const BLD_COLS = [["started", "started"], ["state", "state"], ["repo", "repo"], ["workflow", "workflow"], ["class", "class"], ["branch", "branch"], ["took", "took"], ["usual", "usual"], ["eta", "eta"], ["owner", "owner"], ["release", "release"], ["title", "change"]];

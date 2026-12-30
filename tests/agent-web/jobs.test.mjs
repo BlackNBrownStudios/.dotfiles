@@ -50,7 +50,7 @@ const table = {
 };
 const job = (name, o = {}) => ({ source: "ci", name, state: "done", ok: true, result: "success", started: 1793942659, finished: null, secs: 60, detail: "", runs: 1, ...o });
 const sh = (text) => ({ role: "note", text });
-const key = (j) => `${j.source}|${j.name}|${j.started ?? ""}`;
+const key = (j) => `${j.source}|${j.name}|${j.started ?? ""}|${j.finished ?? ""}|${j.state === "queued" ? "waiting" : j.state}`;
 // One job as hub_core::jobs::page's row: toned words, its name and host links, its runs count a
 // link to its history when it ran more than once.
 const vrow = (j, o = {}) => ({
@@ -110,7 +110,7 @@ test("the table draws the server's rows, sort, chips and dropdowns", () => {
   assert.match(h, /id="jobs-q" data-tsearch placeholder="[^"]*" value="source:ci"/);
   assert.ok(h.indexOf("playground / Tests") < h.indexOf("platform / e2e"), "the server's order is kept");
   // The cells are hub-core's: a state is its word in its tone, as on Runs.
-  assert.match(h, /<tr class="click" data-key="ci\|playground \/ Tests\|1793942659"><td>done<\/td><td class="muted">ci<\/td><td><a [^>]*href="#infra\/jobs\/playground \/ Tests"/, "a row is keyed for its log and its name opens its history");
+  assert.match(h, /<tr class="click" data-key="ci\|playground \/ Tests\|1793942659\|\|done"><td>done<\/td><td class="muted">ci<\/td><td><a [^>]*href="#infra\/jobs\/playground \/ Tests"/, "a row is keyed for its log and its name opens its history");
   assert.match(h, /<td class="n">1m<\/td><td class="bad">failure<\/td>/, "a failed RESULT is red");
   assert.doesNotMatch(h, /cchip state/, "no hand-drawn pill");
 });
@@ -129,7 +129,7 @@ test("a job not started reads waiting in STATE, the word its chip and legend use
   Object.assign(jst, { data: body_of([waiting], { ...table, legend: { role: "note", text: "waiting: the job has not started" } }), err: null, hist: null, log: null });
   run("jst.render()");
   const h = box.innerHTML;
-  assert.match(h, /data-key="ci\|gate\|1793942659"><td class="warn">waiting<\/td><td class="muted">ci<\/td>/);
+  assert.match(h, /data-key="ci\|gate\|1793942659\|\|waiting"><td class="warn">waiting<\/td><td class="muted">ci<\/td>/);
   assert.match(h, /<td class="n">wait 1m<\/td><td class="warn">waiting<\/td>/, "a job not started is an amber RESULT");
   assert.doesNotMatch(h, />queued</);
   assert.match(h, /<summary>Legend<\/summary><div class="muted">waiting: the job has not started<\/div>/, "the legend is a fold under the table");
@@ -151,13 +151,13 @@ test("a click on a row opens its log, titled by the server, and keeps the row se
   asked = [];
   body = "the log";
   Object.assign(jst, { data: body_of([job("gate", { log: { file: "x" } })]), err: null, hist: null, log: null, sel: null });
-  const row = { dataset: { key: "ci|gate|1793942659" } };
+  const row = { dataset: { key: "ci|gate|1793942659||done" } };
   fire({ type: "click", target: { closest: (sel) => (sel === "tr[data-key]" ? row : null) } });
   await new Promise((r) => setImmediate(r));
   assert.equal(jst.log.title, "ci gate 10:00");
   assert.ok(asked.some((u) => u.startsWith("/api/jobs/log?ref=")), "the log is read from the row's job");
   run("jst.render()");
-  assert.match(box.innerHTML, /<tr class="sel click" data-key="ci\|gate\|1793942659">/, "the open row is drawn selected");
+  assert.match(box.innerHTML, /<tr class="sel click" data-key="ci\|gate\|1793942659\|\|done">/, "the open row is drawn selected");
   Object.assign(jst, { log: null, sel: null });
 });
 

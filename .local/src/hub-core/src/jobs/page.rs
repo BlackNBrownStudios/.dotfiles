@@ -15,10 +15,12 @@ pub const HINT: &str = "search, or source:unity result:fail host:workstation";
 pub const ID: &str = "jobs";
 
 /// A job's key in a table row (`data-key` on the web, the terminal's selection): its source,
-/// name and when it ran, so a refresh keeps the same row picked.
+/// name, start, finish and state, so two runs of one job (a history lists every run) differ and a
+/// refresh keeps the same row picked.
 pub fn key(j: &Job) -> String {
-    let at = j.started.or(j.finished).map_or(String::new(), |t| t.to_string());
-    format!("{}|{}|{at}", j.source.name(), j.job)
+    let t = |at: Option<i64>| at.map_or(String::new(), |t| t.to_string());
+    let (s, f) = (t(j.started), t(j.finished));
+    format!("{}|{}|{s}|{f}|{}", j.source.name(), j.job, j.state.name())
 }
 
 /// The title of one row's log: its source, name and start.
@@ -267,7 +269,20 @@ mod tests {
             "a row of several runs links them"
         );
         assert_eq!(t.rows[3].cells[6].tone, Tone::Bad, "a failure is red");
-        assert_eq!(t.rows[3].key.as_deref(), Some("unity|editmode|1000"));
+        assert_eq!(t.rows[3].key.as_deref(), Some("unity|editmode|1000||done"));
+    }
+
+    #[test]
+    fn two_runs_of_one_job_have_two_keys() {
+        // A history lists every run: a queued run and a finished one of the same job never share
+        // a key, or a click opens the other's log.
+        let mut queued = job(Source::Unity, "gate", State::Queued, None);
+        queued.started = None;
+        let mut done = job(Source::Unity, "gate", State::Done, Some(true));
+        done.started = None;
+        done.finished = Some(2000);
+        assert_ne!(key(&queued), key(&done));
+        assert_eq!(key(&done), "unity|gate||2000|done");
     }
 
     #[test]
