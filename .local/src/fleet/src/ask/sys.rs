@@ -502,6 +502,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_finished_child_reads_its_exit_or_128_plus_its_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |raw| std::process::Output {
+            status: std::process::ExitStatus::from_raw(raw),
+            stdout: b"o".to_vec(),
+            stderr: b"e".to_vec(),
+        };
+        let r = ran_of(out(3 << 8));
+        assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (3, "o", "e"));
+        assert_eq!(ran_of(out(9)).code, 137, "killed by signal 9");
+    }
+
+    #[test]
     fn defaults_fill_paths_and_earlier_keys_and_keep_quoted_edge_spaces() {
         let paths = vec![("home".to_string(), "/h".to_string())];
         let got = parse_defaults(

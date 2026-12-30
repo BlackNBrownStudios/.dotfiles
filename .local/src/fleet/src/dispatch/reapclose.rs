@@ -22,6 +22,7 @@ use crate::ere::{Ere, Grep};
 use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::queue::redclose::{self, json_watch, sentinel_state, watch_close_held};
+use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-close-ok", &["--watch-wait"], 4, |c| {
@@ -33,7 +34,7 @@ pub(crate) const OPS: &Ops = &[
             w(3, "what settled it")?,
         );
         let (shut, said) =
-            reap_close_ok(slug, &item(c)?, sess, st, what, need(c, "--watch-wait")?);
+            reap_close_ok(&sys::dir(), slug, &item(c)?, sess, st, what, need(c, "--watch-wait")?);
         text_out(&said.unwrap_or_default());
         Ok(match shut {
             Shut::Closed => 0,
@@ -65,7 +66,7 @@ pub(crate) const OPS: &Ops = &[
         },
     ),
     ("watch-wait", &[], 1, |c| {
-        Ok(verdict(watch_wait(c.word(0, "the item's slug")?)))
+        Ok(verdict(watch_wait(&sys::dir(), c.word(0, "the item's slug")?)))
     }),
 ];
 
@@ -94,9 +95,9 @@ fn noted(was: &str, note: &str) -> String {
 }
 
 /// watch_wait: reap holds the item for its watch (reap_stuck wrote its marker under a fix(red) title, the
-/// marker's second line), a wait a merged PR does not end.
-pub(super) fn watch_wait(slug: &str) -> bool {
-    let mark = std::fs::read_to_string(sys::dir().join("stuck").join(slug)).unwrap_or_default();
+/// marker's second line, under the dispatch dir `dir`), a wait a merged PR does not end.
+pub(super) fn watch_wait(dir: &Path, slug: &str) -> bool {
+    let mark = std::fs::read_to_string(dir.join("stuck").join(slug)).unwrap_or_default();
     mark.lines().nth(1).is_some_and(|t| t.starts_with("fix(red): "))
 }
 
@@ -121,8 +122,9 @@ const EX_VALIDATE_OPEN: i32 = 7;
 /// since that hold began still trips (watch_close_held): each pass's recheck of one cost 85 s of a 165 s reap
 /// (2026-12-12, ar-9334). The hold's start (reap_stuck's first epoch) is a live close refused after the merge,
 /// so a red reading taken before the fix merged never skips the recheck. The close waits `wait` seconds for
-/// the Sentinel loop's lock; the line it prints is reap_stuck's, once asked.
+/// the Sentinel loop's lock; the line it prints is reap_stuck's, once asked. `dir` is the dispatch dir.
 pub(super) fn reap_close_ok(
+    dir: &Path,
     slug: &str,
     it: &Value,
     sess: &str,
@@ -130,12 +132,12 @@ pub(super) fn reap_close_ok(
     what: &str,
     wait: &str,
 ) -> (Shut, Option<String>) {
-    let (rc, out) = if st == "review" && watch_wait(slug) && held_for_watch(slug, it) {
+    let (rc, out) = if st == "review" && watch_wait(dir, slug) && held_for_watch(dir, slug, it) {
         (EX_WATCH_OPEN, String::new())
     } else {
         let why = format!("reaped: {}", what.replace('\n', " "));
         let close = reap_move(&[slug, "done", "--status", "ok", "--if", st, "--why", &why])
-            .env("RED_CAUSES_FILE", &red_causes(it))
+            .env("RED_CAUSES_FILE", &red_causes(dir, it))
             .env("SENTINEL_LOCK_WAIT", wait);
         let r = close.run();
         (r.rc, r.err)
@@ -161,10 +163,10 @@ pub(super) fn reap_close_ok(
             }
             return (Shut::Busy, None);
         }
-        EX_VALIDATE_OPEN if st != "review" => {
-            if sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) == 0 {
-                note_add(slug, it, &format!("session {sess} ended; {what} and its open PR waits on its validate item's verdict, whose agent-land closes it"));
-            }
+        EX_VALIDATE_OPEN
+            if st != "review" && sys::queue_quiet(reap_move(&[slug, "review", "--if", st])) == 0 =>
+        {
+            note_add(slug, it, &format!("session {sess} ended; {what} and its open PR waits on its validate item's verdict, whose agent-land closes it"));
         }
         _ => {}
     }
@@ -198,8 +200,8 @@ fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut,
 }
 
 /// The loop's own reading since reap's hold on the item began (its stuck marker's first epoch) still trips its watch.
-fn held_for_watch(slug: &str, it: &Value) -> bool {
-    let mark = std::fs::read_to_string(sys::dir().join("stuck").join(slug)).unwrap_or_default();
+fn held_for_watch(dir: &Path, slug: &str, it: &Value) -> bool {
+    let mark = std::fs::read_to_string(dir.join("stuck").join(slug)).unwrap_or_default();
     let Some(epoch) = mark.lines().next().map(|l| l.split(' ').next().unwrap_or("")) else {
         return false;
     };
@@ -210,8 +212,8 @@ fn held_for_watch(slug: &str, it: &Value) -> bool {
 /// RED_CAUSES_FILE; empty for any other item. The first such close of a pass reads the list there, which
 /// cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N. A list that cannot be read
 /// is said and left empty: the pass's closes find no cause listed, as one close that cannot read it goes through.
-fn red_causes(it: &Value) -> String {
-    let f = sys::dir().join("red-causes");
+fn red_causes(dir: &Path, it: &Value) -> String {
+    let f = dir.join("red-causes");
     match redclose::causes_file(it, &f) {
         Ok(None) => String::new(),
         Ok(Some(true)) => f.display().to_string(),
@@ -416,6 +418,7 @@ fn answer_word(shown: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_util::calls::Script;
+    use crate::test_util::{write, Scratch};
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -448,6 +451,11 @@ mod tests {
         assert_eq!(close_comment(&read, 0).ok().unwrap(), "");
         assert_eq!(close_comment(&v(r#"{"closedAt":null,"comments":[]}"#), 300).ok().unwrap(), "");
         assert!(close_comment(&v(r#"{"closedAt":"yesterday","comments":[]}"#), 300).is_err());
+        // a tie goes to the first comment listed, and a comment at the window's edge is in it
+        let tie = v(r#"{"closedAt":"2026-11-28T14:25:05Z","comments":[
+            {"body":"first","createdAt":"2026-11-28T14:25:00Z"},
+            {"body":"second","createdAt":"2026-11-28T14:25:00Z"}]}"#);
+        assert_eq!(close_comment(&tie, 5).ok().unwrap(), "first");
     }
 
     #[test]
@@ -567,17 +575,23 @@ mod tests {
 
     #[test]
     fn reap_close_ok_closes_parks_on_a_validate_and_says_a_busy_lock() {
+        let scratch = Scratch::new("reapclose-ok");
+        let d = scratch.0.clone();
         let s = Script::new();
         quiet(&s);
         let it = v(r#"{"slug":"t-rc-1","project":"game"}"#);
-        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12\nmerged", "30");
+        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12\nmerged", "30");
         assert!(matches!(shut, Shut::Closed));
         assert_eq!(s.count("agent-queue move t-rc-1 done --status ok --if running --why reaped: PR o/game#12 merged"), 1, "{:?}", s.log());
+        // in review with no watch hold under `d`, the close is tried as from running
+        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "review", "report r", "30");
+        assert!(matches!(shut, Shut::Closed));
+        assert_eq!(s.count("agent-queue move t-rc-1 done --status ok --if review --why reaped: report r"), 1);
         drop(s);
         let s = Script::new();
         s.on("agent-queue move t-rc-1 done", EX_VALIDATE_OPEN, "", "waits on its validate item");
         quiet(&s);
-        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
+        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
         assert!(matches!(shut, Shut::Not));
         assert_eq!(s.count("agent-queue move t-rc-1 review --if running"), 1);
         assert_eq!(s.count("its open PR waits on its validate item's verdict"), 1);
@@ -585,10 +599,10 @@ mod tests {
         let s = Script::new();
         s.on("agent-queue move", crate::EX_TEMPFAIL, "", "");
         quiet(&s);
-        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
+        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "30");
         assert!(matches!(shut, Shut::Busy));
         assert_eq!(s.count("logger"), 1, "the first busy close of a pass says so");
-        let (shut, _) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "0");
+        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged", "0");
         assert!(matches!(shut, Shut::Busy));
         assert_eq!(s.count("logger"), 1, "a later busy close of the pass said it again");
         drop(s);
@@ -596,8 +610,49 @@ mod tests {
         let s = Script::new();
         s.on("agent-queue move", 1, "", "refused");
         quiet(&s);
-        let (shut, said) = reap_close_ok("t-rc-1", &it, "lab:s1", "running", "report r", "30");
+        let (shut, said) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "report r", "30");
         assert!(matches!(shut, Shut::Not) && said.is_none());
         assert_eq!(s.count("agent-queue move"), 1);
+    }
+
+    #[test]
+    fn the_stuck_marker_under_the_dir_says_a_watch_hold() {
+        let scratch = Scratch::new("reapclose-mark");
+        let d = &scratch.0;
+        assert!(!watch_wait(d, "t-rc-1"), "no marker held it");
+        write(&d.join("stuck/t-rc-1"), "100 0\nfix(red): x merged but red item t-rc-1 is still red\n");
+        assert!(watch_wait(d, "t-rc-1"));
+        // NEGATIVE CONTROL: a marker under another title is no watch hold
+        write(&d.join("stuck/t-rc-1"), "100 0\nchore(review): probe\n");
+        assert!(!watch_wait(d, "t-rc-1"));
+        // an item with no watch is never held, and one with a watch is not held without a marker
+        assert!(!held_for_watch(d, "t-rc-1", &v(r#"{"tags":"red","title":"fix: y"}"#)));
+        let watched = v(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
+        assert!(!held_for_watch(d, "t-rc-2", &watched));
+    }
+
+    #[test]
+    fn red_causes_names_the_pass_list_only_for_an_item_whose_close_reads_one() {
+        let scratch = Scratch::new("reapclose-causes");
+        let (d, f) = (&scratch.0, scratch.0.join("red-causes"));
+        let plain = v(r#"{"tags":"red","title":"fix: y"}"#);
+        assert_eq!(red_causes(d, &plain), "");
+        assert_eq!(redclose::causes_file(&plain, &f), Ok(None));
+        write(&f, "red cause:gw\tk\n");
+        let caused = v(r#"{"tags":"red cause:gw","title":"fix: y"}"#);
+        assert_eq!(redclose::causes_file(&caused, &f), Ok(Some(true)), "a list this pass wrote is read again");
+        assert_eq!(red_causes(d, &caused), f.display().to_string());
+    }
+
+    #[test]
+    fn still_red_moves_to_review_and_a_refused_move_notes_nothing() {
+        let s = Script::new();
+        s.on("agent-queue move t-rc-1 review", 1, "", "not running");
+        quiet(&s);
+        let it = v(r#"{"tags":"red","title":"fix: y"}"#);
+        let (shut, said) = still_red("t-rc-1", &it, "lab:s1", "running", "PR o/game#12 merged");
+        assert!(matches!(shut, Shut::Not) && said.is_none());
+        assert_eq!(s.count("agent-queue move t-rc-1 review --if running"), 1, "{:?}", s.log());
+        assert_eq!(s.count("note="), 0);
     }
 }
