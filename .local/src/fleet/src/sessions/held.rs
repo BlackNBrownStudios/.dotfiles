@@ -52,7 +52,7 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
     let (mut dirty, mut ahead) = (0, 0);
     if Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]) {
         let base = origin_base(&cwd);
-        (dirty, ahead) = gitfacts::unlanded_here(conf.lib_dir(), &cwd, &base, origin_base);
+        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, origin_base);
         row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
     }
     let mut row = items_now(row, me);
