@@ -247,7 +247,7 @@ To look at a change without touching the live service, run a second instance aga
 d=$(mktemp -d); mkdir -p $d/agent-web
 echo '{"client_id":"x","client_secret":"x"}' > $d/agent-web/oauth.json
 echo '{"dev":{"user":"me","expires":4102444800}}' > $d/agent-web/sessions.json
-XDG_CONFIG_HOME=$d AGENT_WEB_ADDR=127.0.0.1:8799 AGENT_WEB_FORGEJO_URL=http://x AGENT_WEB_BASE_URL=http://127.0.0.1:8799 ./target/debug/agent-web
+XDG_CONFIG_HOME=$d AGENT_WEB_VIEWERS=me AGENT_WEB_ADDR=127.0.0.1:8799 AGENT_WEB_FORGEJO_URL=http://x AGENT_WEB_BASE_URL=http://127.0.0.1:8799 ./target/debug/agent-web
 curl -s -b __Host-agent_web=dev 127.0.0.1:8799/api/watch | jq '.state.sessions | length'
 ```
 
