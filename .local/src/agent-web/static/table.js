@@ -283,7 +283,8 @@ function tblAround(ts) {
 //          (data.table); shown(): whether it is on screen (the tab is open)
 //   got(t) after a good read; after(t): after every read, once drawn; reset(t): on a view change
 //   open() the fold map paint keeps (ui.js); draw(html): the whole paint, when it is more than paint(el, html);
-//          render(): the tab's own, for a table drawn inside a tab that draws itself (Home)
+//          render(): the tab's own, for a table drawn inside a tab that draws itself (Home);
+//          tables(): the other tables drawn in this one's paint, which a read redraws around a busy one (tblAround)
 //   state  the tab's own fields, kept beside data, err and sel on the object this returns, which
 //          also carries refresh(), render(), view(patch), top(), repaint(), redraw(), html() and moved().
 function tblTab(o) {
@@ -377,7 +378,7 @@ function tblTab(o) {
       paint(el, (o.lead ? o.lead() : "") + (why ? errPanel(why, { card: true }) : `<div class="empty">${o.wait || "Loading..."}</div>`));
       return;
     }
-    if (t.repaint()) return;
+    if (tblAround([t, ...(o.tables ? o.tables() : [])])) return;
     const box = o.scroller && $(o.scroller), y = box && box.scrollTop;
     if (o.draw) o.draw(t.html()); else paint(el, t.html(), open());
     if (box) box.scrollTop = y;

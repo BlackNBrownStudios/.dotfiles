@@ -273,6 +273,18 @@ test("a read while Watches' search has focus repaints that table around it and r
   delete parts["al-tail"];
 });
 
+test("a read while Firing's own search has focus repaints its rows around it and redraws the tables after it", () => {
+  show(data(), "watches");
+  box.innerHTML = "whole tab";
+  doc.activeElement = { id: "al-q" };
+  alst.take({ data: data({ firing: [frow("newly-red")], watches: [wrow("disk", "OK")] }), err: null, path: alst.path() });
+  run("alst.render()");
+  assert.equal(box.innerHTML, "whole tab", "the tab is not redrawn around the search box");
+  assert.match(parts["al-body"].innerHTML, /newly-red/, "Firing's rows repaint");
+  assert.match(parts["al-w-body"].innerHTML, /disk/, "Watches is redrawn, never left stale");
+  doc.activeElement = null;
+});
+
 test("a page pick or a search in Fixes or the spooled pages asks the server by their own keys, beside the other keys", async () => {
   const asked = [];
   ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data({ pending: 1 }) }; };

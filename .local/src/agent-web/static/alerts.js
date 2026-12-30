@@ -45,13 +45,15 @@ const alst = tblTab({
   tail: (t) => viewPage("alerts", alertSplit(t.data).after, alertsOpen),
   // Each other table under its prefix, made the first time a page holds it.
   got: (t) => viewTables(t.data.page || []).forEach(alertsTable),
+  // A search or dropdown in use in any table keeps its focus: that table's rows repaint around it
+  // and every other table's rows, tiles, head and tail redraw (tblAround). Firing's section head and
+  // says line catch up on the next read after the box loses focus.
+  tables: () => [...ALERT_TABLES.values()],
   // A PR being typed into Resolve, or a quarantine's reason, keeps its box: the next read after it
-  // loses focus draws. A search or dropdown in use in a table keeps its focus: that table's rows
-  // repaint around it and every other table, Firing's included, redraws (tblAround).
+  // loses focus draws.
   draw: (html) => {
     const typing = document.activeElement;
     if (typing?.hasAttribute?.("data-al-pr") || typing?.dataset?.wf === "qWhy") return;
-    if (tblAround([alst, ...ALERT_TABLES.values()])) return;
     paint($("alerts"), html, alertsOpen);
   },
 });
