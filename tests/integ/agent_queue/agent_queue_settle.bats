@@ -630,7 +630,7 @@ tags: validate" --project game --from shepherd "validate a"
   a="$(asks)"
   [ "$(wc -l <<<"$a")" -eq 1 ]
   grep -q "^recommend: drop" "$a"
-  grep -q "retry=queue xa again" "$a"
+  grep -qx "options: retry|drop" "$a"
   [ -n "$(field "$(item queued xn)" dead_ask)" ]
   run "$AQ" settle-after --all
   assert_success
