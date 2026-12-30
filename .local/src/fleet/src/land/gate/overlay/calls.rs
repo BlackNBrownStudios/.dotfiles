@@ -1,0 +1,187 @@
+//! A public PR that deletes a `.local/bin` command the private repo still calls waits for the private half (ar-12262).
+//! Why: #7484 deleted agentctl-inbox-triage while the private inbox-triage.conf COMMAND and agentctl-project-index
+//! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). A crate's
+//! bin is a tracked `.local/bin` link into its target, so a name either `.local/bin` still has is never missing. A name
+//! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
+//! and the public PR lands first, its private half next, never the private half first onto a command not yet live.
+
+use std::io::ErrorKind;
+use std::path::Path;
+
+use super::{cut, fail, git, Gate};
+
+/// The private paths read for callers: runner confs (their COMMAND lines) and the shell scripts under `.local`.
+const CONFS: &str = ".config/agentctl/";
+const SCRIPTS: &str = ".local/";
+
+/// The `.local/bin` names that one of BASE and HEAD has and the other does not, in the repo at DIR.
+// gate: none
+pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
+    let out = git(&[
+        "-C",
+        dir,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=AD",
+        base,
+        head,
+        "--",
+        ".local/bin/",
+    ])
+    // gate: none
+    .or_else(|e| {
+        fail(
+            "overlay",
+            format!(
+                "reading the .local/bin names {} adds or deletes: {e}",
+                cut(head)
+            ),
+        )
+    })?;
+    Ok(out
+        .lines()
+        .filter_map(|p| p.strip_prefix(".local/bin/"))
+        .filter(|n| !n.is_empty() && !n.contains('/'))
+        .map(str::to_string)
+        .collect())
+}
+
+/// One red for each file of the private checkout PRIVATE that calls a CHANGED name which neither it nor the public
+/// checkout PUBLIC has in `.local/bin`. A red names the file and the command, so the refusal says which caller to fix.
+/// A private tree that cannot be read refuses: a scan that saw no file would pass the deletion unchecked.
+// gate: none
+pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate<Vec<String>> {
+    let has = |tree: &Path, name: &str| {
+        tree.join(".local/bin")
+            .join(name)
+            .symlink_metadata()
+            .is_ok()
+    };
+    let lost: Vec<&str> = changed
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !has(public, n) && !has(private, n))
+        .collect();
+    if lost.is_empty() {
+        return Ok(Vec::new());
+    }
+    let at = private.display().to_string();
+    // gate: none
+    let files = git(&["-C", &at, "ls-files", "--", CONFS, SCRIPTS])
+        .or_else(|e| fail("overlay", format!("listing the private callers: {e}")))?;
+    let mut out = Vec::new();
+    for rel in files.lines() {
+        let conf = rel.starts_with(CONFS) && rel.ends_with(".conf");
+        if !conf && (!rel.starts_with(SCRIPTS) || is_doc(rel)) {
+            continue;
+        }
+        let text = match std::fs::read_to_string(private.join(rel)) {
+            Ok(text) => text,
+            // A binary file or a dangling link runs no command by name.
+            Err(e) if matches!(e.kind(), ErrorKind::InvalidData | ErrorKind::NotFound) => continue,
+            // gate: none
+            Err(e) => return fail("overlay", format!("reading private {rel}: {e}")),
+        };
+        if !conf && !shell(rel, &text) {
+            continue;
+        }
+        for name in &lost {
+            if text.lines().any(|l| calls(l, name, conf)) {
+                out.push(format!("calls: private {rel} runs .local/bin/{name}, which neither repo's .local/bin has with this pair"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A doc, a test or a build output under `.local`, which runs nothing on the host.
+fn is_doc(rel: &str) -> bool {
+    rel.ends_with(".md")
+        || rel
+            .split('/')
+            .any(|d| matches!(d, "tests" | "docs" | "target" | "node_modules"))
+}
+
+/// Whether the file REL holding TEXT is a shell script: a `.sh` or `.bash` name, or a shell on its `#!` line. A
+/// Rust, Python or data file that names a command only mentions it.
+fn shell(rel: &str, text: &str) -> bool {
+    let first = text.lines().next().unwrap_or_default();
+    rel.ends_with(".sh")
+        || rel.ends_with(".bash")
+        || first.starts_with("#!")
+            && first
+                .split(['/', ' '])
+                .any(|w| matches!(w, "sh" | "bash" | "zsh" | "dash"))
+}
+
+/// Whether LINE runs NAME: a whole word of the line before any comment, and in a conf only its COMMAND.
+fn calls(line: &str, name: &str, conf: bool) -> bool {
+    let l = line.trim_start();
+    if l.starts_with('#') || conf && !l.starts_with("COMMAND=") {
+        return false;
+    }
+    // A `#` after a blank opens a comment in shell, as in a conf.
+    let l = l
+        .match_indices('#')
+        .find(|(i, _)| l[..*i].ends_with([' ', '\t']))
+        .map_or(l, |(i, _)| &l[..i]);
+    let part = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+    l.match_indices(name).any(|(i, _)| {
+        !l[..i].chars().next_back().is_some_and(part)
+            && !l[i + name.len()..].chars().next().is_some_and(part)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_is_a_whole_word_of_a_live_line_and_in_a_conf_its_command() {
+        let n = "agentctl-inbox-triage";
+        assert!(calls(
+            r#"COMMAND="$HOME/.local/bin/agentctl-inbox-triage --watch""#,
+            n,
+            true
+        ));
+        assert!(calls(
+            r#"  "$HOME/.local/bin/agentctl-inbox-triage" --backlog || true"#,
+            n,
+            false
+        ));
+        assert!(calls("agentctl-inbox-triage --link", n, false));
+        assert!(!calls("# agentctl-inbox-triage --watch", n, false));
+        assert!(!calls("echo done # agentctl-inbox-triage", n, false));
+        assert!(!calls(
+            "DESCRIPTION='agentctl-inbox-triage files rows'",
+            n,
+            true
+        ));
+        assert!(!calls("agentctl-inbox-triage-old", n, false));
+        assert!(!calls("x agentctl-inbox-triage.log", n, false));
+        assert!(!calls("notes agentctl-inbox-triagex", n, false));
+    }
+
+    #[test]
+    fn a_word_inside_a_longer_name_is_no_call() {
+        assert!(!calls(
+            "agentctl-inbox-triage --watch",
+            "inbox-triage",
+            false
+        ));
+        assert!(calls("notes inbox-triage --watch", "inbox-triage", false));
+    }
+
+    #[test]
+    fn only_shell_scripts_outside_docs_tests_and_builds_are_callers() {
+        assert!(is_doc(".local/src/x/README.md"));
+        assert!(is_doc(".local/src/x/tests/a.sh"));
+        assert!(is_doc(".local/src/x/target/release/x"));
+        assert!(!is_doc(".local/bin/agentctl-project-index"));
+        assert!(shell(".local/bin/x", "#!/usr/bin/env bash\n"));
+        assert!(shell(".local/lib/x.sh", "f() { :; }\n"));
+        assert!(!shell(".local/src/x/main.py", "#!/usr/bin/env python3\n"));
+        assert!(!shell(".local/src/x/src/main.rs", "fn main() {}\n"));
+    }
+}
