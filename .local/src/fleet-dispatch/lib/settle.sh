@@ -442,6 +442,14 @@ ask_home() { dispatch_store ask-home --tag "$3" --state "$4" --why "$5" -- "$1" 
 # (trainee_verbs.rs requeue), else nothing: the ladder takes a row once, so one left on its harness never starts (ar-11292).
 lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent=claude model= pin= routed="' <<<"$1"; }
 
+# settle_closed SLUG SESSION ITEM PR STATE [WHY]: settle-closed (reapclose.rs) once peer_ahead passes. A running
+# item was asked in reap_settle; this asks before settle-closed ends any wait its stuck marker holds.
+settle_closed() {
+  [ "$5" = running ] || ! peer_ahead "$1" "$(jq -r '.host // ""' <<<"$3")" "$5" "$3" || return 0
+  dispatch_store settle-closed --decision "$DISPATCH_CLOSE_DECISION" --answers "$DISPATCH_CLOSE_ANSWERS" \
+    --comment-s "$DISPATCH_CLOSE_COMMENT_S" ${6:+--end "$6"} -- "$1" "$2" "$4" "$5" <<<"$3"
+}
+
 # settle_item <slug> <session> [lost host] [why host_down gave] [item json] -- its session is gone. The item json, when given,
 # is the caller's read of it (reap_settle, settle_sessionless), so the state and fields come from that one read. Closed by the session: nothing to do.
 # Still open, it goes by its PR's state (merged: when the item has one, else item_pr_state): MERGED records merged: and is done ok, unless agent-land holds its landing (merged_handoff) (and
@@ -569,10 +577,7 @@ settle_item() {
       logline "reaped $2: session gone, queue item $1 in review on its open PR $pr"; echo "review queue item $1 (PR $pr open, $2 ended)" ;;
     CLOSED)
       set_end
-      # A running item was asked in reap_settle; this asks before settle-closed ends any wait its stuck marker holds.
-      [ "$st" = running ] || ! peer_ahead "$1" "$(jq -r '.host // ""' <<<"$it")" "$st" "$it" || return 0
-      dispatch_store settle-closed --decision "$DISPATCH_CLOSE_DECISION" --answers "$DISPATCH_CLOSE_ANSWERS" \
-        --comment-s "$DISPATCH_CLOSE_COMMENT_S" ${why:+--end "$why"} -- "$1" "$2" "$pr" "$st" <<<"$it" ;;
+      settle_closed "$1" "$2" "$it" "$pr" "$st" "$why" ;;
     esac
   elif [ -n "$report" ]; then
     reap_close_ok "$1" "$it" "$2" "$st" "report $report" || return 0

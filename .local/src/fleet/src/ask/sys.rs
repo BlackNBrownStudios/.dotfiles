@@ -119,11 +119,7 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         });
     #[cfg(test)]
     if let Some(o) = crate::test_util::calls::ran(&mut cmd) {
-        return Ran {
-            code: crate::rc_of(o.status),
-            out: String::from_utf8_lossy(&o.stdout).into_owned(),
-            err: String::from_utf8_lossy(&o.stderr).into_owned(),
-        };
+        return ran_of(o);
     }
     let Ok(mut child) = crate::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
@@ -139,20 +135,16 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
     if let Some(t) = feeder {
         let _ = t.join();
     }
-    match done {
-        Ok(o) => {
-            use std::os::unix::process::ExitStatusExt;
-            Ran {
-                code: o
-                    .status
-                    .code()
-                    .or_else(|| o.status.signal().map(|s| 128 + s))
-                    .unwrap_or(1),
-                out: String::from_utf8_lossy(&o.stdout).into_owned(),
-                err: String::from_utf8_lossy(&o.stderr).into_owned(),
-            }
-        }
-        Err(_) => Ran::none(EX_NO_RUN),
+    done.map_or(Ran::none(EX_NO_RUN), ran_of)
+}
+
+/// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
+fn ran_of(o: std::process::Output) -> Ran {
+    use std::os::unix::process::ExitStatusExt;
+    Ran {
+        code: o.status.code().or_else(|| o.status.signal().map(|s| 128 + s)).unwrap_or(1),
+        out: String::from_utf8_lossy(&o.stdout).into_owned(),
+        err: String::from_utf8_lossy(&o.stderr).into_owned(),
     }
 }
 

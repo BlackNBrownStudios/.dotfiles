@@ -136,8 +136,8 @@ pub(super) fn item_with_branch_pr(
 /// `salvage:` on that head, so its next start begins there (start.rs salvage_line, resume_thread),
 /// `max` (DISPATCH_FIX_TRIES) times, counted on `takeover_tries:` across heads, since a run that pushes and
 /// stops again is not converging. None, and the item fails as before, for a branch with nothing to land (its
-/// head on the trunk), one the checkout cannot fetch, or spent tries; Some(line) once taken, the line
-/// None when someone else moved the item meanwhile.
+/// head on the trunk), one the checkout cannot fetch, or spent tries; Some(Some(line)) once taken, with the
+/// line for reap to print; Some(None) when someone else moved the item meanwhile.
 pub(super) fn takeover_branch(
     slug: &str,
     sess: &str,
@@ -156,24 +156,7 @@ pub(super) fn takeover_branch(
     if tries >= max {
         return None;
     }
-    let dir = sys::checkout(&key_text(it, "project"))?;
-    // The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item
-    // pushes it. A checkout on GitHub, or Forgejo-canonical with no listed host, proves on origin.
-    let remote = forge_remote(&dir, &Hosts::from_env(), &state_dir()).map_or(String::new(), |(r, _)| r);
-    let trunk = merge_proof_ref(&dir, &remote, &env_branch())?;
-    let (rem, b) = trunk.split_once('/').unwrap_or((&trunk, ""));
-    // Offline judges against the last fetch; a head this checkout never sees is no work to hand over.
-    git(&dir, &["fetch", "-q", rem, &format!("+refs/heads/{b}:refs/remotes/{trunk}")]);
-    let commit = format!("{sha}^{{commit}}");
-    if !git(&dir, &["cat-file", "-e", &commit]).0 {
-        git(&dir, &["fetch", "-q", "origin", &format!("refs/heads/{name}")]);
-        if !git(&dir, &["cat-file", "-e", &commit]).0 {
-            return None;
-        }
-    }
-    if git(&dir, &["merge-base", "--is-ancestor", &sha, &trunk]).0 {
-        return None;
-    }
+    let trunk = unlanded(&sys::checkout(&key_text(it, "project"))?, &name, &sha)?;
     let n = tries + 1;
     let br = key_text(it, "branch");
     let stamp = |salvage: &str, tries: &str| {
@@ -195,6 +178,31 @@ pub(super) fn takeover_branch(
         stamp(&key_text(it, "salvage"), &was);
         return Some(None);
     }
+    Some(Some(announce(slug, sess, it, (&name, &sha, &trunk), n, max)))
+}
+
+/// The trunk ref (`remote/branch`) when the checkout has `sha`, fetching the branch for it, and the trunk
+/// lacks it; None for a head it cannot see or one already on the trunk.
+fn unlanded(dir: &str, name: &str, sha: &str) -> Option<String> {
+    // The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item
+    // pushes it. A checkout on GitHub, or Forgejo-canonical with no listed host, proves on origin.
+    let remote = forge_remote(dir, &Hosts::from_env(), &state_dir()).map_or(String::new(), |(r, _)| r);
+    let trunk = merge_proof_ref(dir, &remote, &env_branch())?;
+    let (rem, b) = trunk.split_once('/').unwrap_or((&trunk, ""));
+    // Offline judges against the last fetch; a head this checkout never sees is no work to hand over.
+    git(dir, &["fetch", "-q", rem, &format!("+refs/heads/{b}:refs/remotes/{trunk}")]);
+    let commit = format!("{sha}^{{commit}}");
+    if !git(dir, &["cat-file", "-e", &commit]).0 {
+        git(dir, &["fetch", "-q", "origin", &format!("refs/heads/{name}")]);
+        if !git(dir, &["cat-file", "-e", &commit]).0 {
+            return None;
+        }
+    }
+    (!git(dir, &["merge-base", "--is-ancestor", sha, &trunk]).0).then_some(trunk)
+}
+
+/// A taken item's note, chain event and log line, and the line reap prints for it.
+fn announce(slug: &str, sess: &str, it: &Value, (name, sha, trunk): (&str, &str, &str), n: i64, max: i64) -> String {
     let short = &sha[..sha.len().min(12)];
     note_add(
         slug,
@@ -202,7 +210,7 @@ pub(super) fn takeover_branch(
         &format!("session {sess} ended with its work on branch {name} at {short}, not on {trunk}; requeued from it (takeover {n} of {max})"),
     );
     let key = sys::show(slug).map(|q| row_key(&q)).unwrap_or_default();
-    let mut flags = vec![("--item", slug), ("--sha", sha.as_str()), ("--by", sys::TOOL)];
+    let mut flags = vec![("--item", slug), ("--sha", sha), ("--by", sys::TOOL)];
     if !key.is_empty() {
         flags.push(("--id", &key));
     }
@@ -216,9 +224,7 @@ pub(super) fn takeover_branch(
     logline(&format!(
         "reaped {sess}: queue item {slug} requeued from branch {name} at {short} (takeover {n} of {max})"
     ));
-    Some(Some(format!(
-        "takeover queue item {slug} (branch {name} at {short}, try {n} of {max})"
-    )))
+    format!("takeover queue item {slug} (branch {name} at {short}, try {n} of {max})")
 }
 
 #[cfg(test)]

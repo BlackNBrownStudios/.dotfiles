@@ -171,6 +171,11 @@ pub(super) fn reap_close_ok(
     if rc != EX_WATCH_OPEN {
         return (Shut::Not, None);
     }
+    still_red(slug, it, sess, st, what)
+}
+
+/// A close refused because the item is still red: it moves to review, noted, and reap_stuck's line for it.
+fn still_red(slug: &str, it: &Value, sess: &str, st: &str, what: &str) -> (Shut, Option<String>) {
     // A watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check).
     let still = match json_watch(it).filter(|w| !w.is_empty()) {
         Some(_) => "its watch still trips",
