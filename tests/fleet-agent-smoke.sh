@@ -92,12 +92,21 @@ docker exec -u kblack0610 "$run" test -e /home/kblack0610/.agent/.sync/no-lease 
 
 # shellcheck source=../.local/lib/fleet-hosts.sh
 . "$repo/.local/lib/fleet-hosts.sh"
-# The node's login shell is zsh, so each argument goes over single-quoted (_fh_sq); the runner has no agent-core,
+# sq <args...> -> each argument in POSIX single quotes, space-separated, which sh, bash and zsh
+# all read back literally. Not bash's %q: it leaves a leading = bare, which zsh expands to a
+# command's path, so `has-session -t =<name>` exited 1 on a zsh worker and reap read every session
+# there as gone (razer-laptop, 2026-11-18).
+sq() {
+  local a q="'" out=''
+  for a in "$@"; do out+="'${a//$q/$q\\$q$q}' "; done
+  printf '%s' "$out"
+}
+# The node's login shell is zsh, so each argument goes over single-quoted (sq); the runner has no agent-core,
 # so this is plain ssh and not _fh_ssh.
 on_node() {
   ssh -n kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    "PATH=\"\$HOME/.local/bin:\$PATH\" LANG=\"\${LANG:-C.UTF-8}\" exec env $(_fh_sq "$@")"
+    "PATH=\"\$HOME/.local/bin:\$PATH\" LANG=\"\${LANG:-C.UTF-8}\" exec env $(sq "$@")"
 }
 
 # check_probe <label> <ready 0|1> <claude in kit: yes|no> -- run the probe once and hold it to both:

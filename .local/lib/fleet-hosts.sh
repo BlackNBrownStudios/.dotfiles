@@ -200,13 +200,4 @@ fleet_ssh_bound() {
   trap 'rm -rf "$FLEET_SSH_WEDGED_DIR"' EXIT
 }
 
-# _fh_sq <args...> -> each argument in POSIX single quotes, space-separated, which sh, bash and zsh
-# all read back literally. Not bash's %q: it leaves a leading = bare, which zsh expands to a
-# command's path, so `has-session -t =<name>` exited 1 on a zsh worker and reap read every session
-# there as gone (razer-laptop, 2026-11-18).
-_fh_sq() {
-  local a q="'" out=''
-  for a in "$@"; do out+="'${a//$q/$q\\$q$q}' "; done
-  printf '%s' "$out"
-}
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

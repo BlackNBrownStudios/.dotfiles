@@ -315,7 +315,7 @@ judge_n() {
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
   . "$REPO_ROOT/.local/lib/end-reasons.sh"
-  assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff","landed_by_other"]'
+  assert_equal "$UNRATED_ENDS" 'refused limit provider cut handoff landed_by_other'
 }
 
 @test "judged_keys: a failure expires the row's verdicts; DISPATCH_FIX_TRIES since its last cleared hold it" {

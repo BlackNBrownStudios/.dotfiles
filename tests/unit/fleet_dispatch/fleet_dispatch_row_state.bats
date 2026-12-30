@@ -502,9 +502,9 @@ why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r -
   run cmd_route
   assert_success
   # the line names the secret, with no # tag, so the human reads what to add
-  grep -q 'gk-1 (sheet): no ask puts its secret to the human: discord/bot_token not in rbw yet; feat(game): deploy the bot' "$HOME/.agent/asks/game/sheet1.md" ||
+  grep -q 'gk-1 (start): no ask puts its secret to the human: discord/bot_token not in rbw yet; feat(game): deploy the bot' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  grep -q 'gk-2 (sheet): no ask puts its secret to the human: sandbox_key not in rbw yet' "$HOME/.agent/asks/game/sheet1.md"
+  grep -q 'gk-2 (start): no ask puts its secret to the human: sandbox_key not in rbw yet' "$HOME/.agent/asks/game/sheet1.md"
   for k in gk-1 gk-2 gk-6; do grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet"; done
   # NEGATIVE CONTROL: the ready row and the row on a pending ask are not touched
   run grep -E 'ptask .* (gm-1|gk-3|gk-4|gk-5)$' "$NOTES_FIXTURE/calls.log"

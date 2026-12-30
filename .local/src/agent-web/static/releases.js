@@ -1,7 +1,8 @@
 "use strict";
 // The Releases tab: every app, what is deployed where it matters most and its worst status, from
-// /api/releases (hub_core::releases). The table is the shared one (table.js): the server filters
-// and sorts by the view in the URL. A row opens the app's page, `#releases/apps/<name>`
+// /api/releases: the Apps page hub-core describes (hub_core::releases::page, the one the hub TUI
+// draws too), drawn by page.js through the shared table (table.js); the server filters and sorts by
+// the view in the URL. A row opens the app's page, `#releases/apps/<name>`
 // (links::Kind::App), in place of the table: its status (Gatus checks, uptime, incidents), its
 // channels, its releases, builds and changelog, and its flags. Every list on a page is a shared
 // table too (relTable, hub_core::release_lists), its view keys under its own prefix (REL_TABLES).
@@ -9,7 +10,7 @@
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the table or an
 // app's page), Flow (swimlanes, hub_core::lanes) and Flags, the strip above them; each draws its own
 // pageHead (ui.md rule 7). Release runs
-// are Infra's Runs with the release facet: the Apps footer counts them and links there.
+// are Infra's Runs with the release facet: the Apps page ends in their count, linking there.
 // CI runs and Tests are Infra's.
 
 // Which folds on the tab are open (an app's other envs), so a repaint keeps them as they were.
@@ -28,7 +29,9 @@ const relVersionOf = () => splitId(relVersion());
 // Any page in place of the table: an app's, a release's or a version's.
 const relDetail = () => relPage() || relVersion();
 const relst = tblTab({
-  tab: "releases", id: "rel", el: "releases", api: "/api/releases", hint: "search, or stage:alpha channel:prod status:drift",
+  tab: "releases", id: "rel", el: "releases", api: "/api/releases",
+  get hint() { return viewSplit(relst.data).table?.hint || ""; },
+  table: (t) => { const v = viewSplit(t.data).table; return v && viewSummary(v); },
   open: () => REL_OPEN,
   // The open page's app is read whatever the view hides; its changelog is read each time its
   // page opens (a read with no app closes it), so a reopened app shows its newest tags. The read
@@ -38,42 +41,22 @@ const relst = tblTab({
   draw: (html) => relListRepaint() || paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
-  body: (t) => releasesBody(t.data),
-  wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data) + relReadLine(relst.data)),
+  body: (t) => { const m = viewSplit(t.data).table; return m ? viewRows(m) : ""; },
+  // The parts under the apps: Coverage, then the Release runs count linking to Infra's Runs.
+  wrap: (html) => innerWrap("releases", "table", html + viewParts(viewSplit(relst.data).rest, REL_OPEN)),
   tail: () => innerWrap("releases", "swimlanes", relFlowBlock()) + innerWrap("releases", "flags", relFlagsBlock()),
 });
-// The apps table's footer: the Release runs count, served (Releases::release_runs, hub_core::builds
-// release_line) and linking to Infra's Runs with the release facet, which owns the runs. A failed
-// builds read comes as an unread line, never a zero.
-const relRunsLine = (d) => (d?.release_runs ? countLine(d.release_runs) : "");
 // The sections needing a look, the strip's counts: Releases::needs_look on the apps table.
 const relFlagged = () => [relst.data?.look && "table"].filter(Boolean);
 
-const relKey = (a) => a.project;
-// A cell whose words say the fact is absent (releases::BLANKS, sent as `blanks`) is dimmed.
-const relDim = (text, cls = "") => [cls, (relst.data?.blanks || []).includes(text) ? "muted" : ""].filter(Boolean).join(" ");
 // The app whose page last opened, so its changelog is read once per opening.
 let relOpened = null;
 // The channel whose detail is open inside an opened app, `project|id`.
 let relCh = null;
 const chKey = (r) => `${r.project}|${r.id}`;
 
-const REL_COLS = { project: ["app"], stage: ["stage"], live: ["deployed"], status: ["status"], checks: ["checks"], channels: ["channels"], released: ["released"], last_deploy: ["last deploy"] };
-
 // A hub level as statePill takes it (ok, warn, bad), "" for the rest: a word with no hue is a grey pill.
 const relPill = (level) => (["ok", "warn", "bad"].includes(level) ? level : "");
-
-// One app; the name goes to its Projects card, the rest of the row to its page.
-function releaseRow(a, i) {
-  const project = tblLinks(relst.data?.table, i).project;
-  const live = shownFull(a.live_text), released = shownFull(a.released_text), deploy = shownFull(a.last_deploy_text);
-  return `<tr class="jr" data-key="${esc(relKey(a))}"><td>${tblLink(project, a.project)}</td>` +
-    `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(shownFull(a.stage_text))}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
-    `<td class="${relDim(live, "wrap")}">${esc(live)}</td><td>${statePill(shownFull(a.status_text), relPill(a.level))}</td>` +
-    ((c) => `<td${c === "no check" ? ` class="muted"` : ""}>${c === "no check" ? esc(c) : statePill(c, relPill(a.checks.level))}</td>`)(shownFull(a.checks.says)) +
-    `<td class="wrap${a.unread ? " warn" : ""}">${esc(shownFull(a.channels_text))}</td><td class="${relDim(released)}">${esc(released)}</td>` +
-    `<td class="${relDim(deploy, levelClass(a.deploy_level))}">${esc(deploy)}</td></tr>`;
-}
 
 // The lists on an app's, a release's and a version's page, each a shared table whose view keys
 // carry its prefix (agent-web releases::TABLES): the channels table reads rcq, rcs, rcsort, rcdir, rcpg.
@@ -275,27 +258,15 @@ function releaseDetail(r, n) {
     kvLine("Watches", r.telemetry.map(releaseWatch).join("")) + kvLine("Deps", r.deps.length ? esc(shownFull(r.deps_text)) : "") + `</div></td></tr>`;
 }
 
-// The apps, then how full each history column is (Releases::coverage) in a fold that starts shut.
-function releasesBody(d) {
-  const t = d.table, rows = d.rows || [];
-  const coverage = shownFull(d.coverage);
-  const cover = coverage ? cfold("rel-coverage", "Coverage", `<div class="cline">${esc(coverage)}</div>`, REL_OPEN) : "";
-  if (rows.length) return tblPanel(tblHead(t, REL_COLS), rows.map(releaseRow)) + cover;
-  return `<div class="panel">${t && t.total ? "No apps match." : "No apps."}</div>${cover}`;
-}
-
-// A snapshot older than the collector's cadence is stale (hub-core `Releases::state`).
-const relStale = (d) => d.reading?.state === "stale";
-// When the snapshot was taken, at the apps table's foot.
-const relReadLine = (d) => (d ? readLine(d.at, d.at ? `${ago(d.at)} ago` : "no snapshot read") : "");
-
+// The Apps page's head and the parts over the table (hub_core::releases::page): the section's head
+// drawn as the tab's pageHead with the Queue build button, then its question, the summary and what
+// could not be read.
 function releasesHead(d) {
-  const t = d.table, gaps = shownFull(d.gaps);
-  let html = pageHead("releases", "Apps", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), gaps || relStale(d) ? "warn" : "");
+  const s = viewSplit(d), h = d?.page?.find((x) => x.id === "table")?.head;
+  if (!h) return viewParts(s.lead, REL_OPEN);
+  let html = pageHead("releases", "Apps", h.count, dialogButton(REL_DLG, "Queue build"), viewLevel(h) || "") + viewSays(h);
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
-  if (gaps) html += `<div class="cline warn">${esc(gaps)}</div>`;
-  if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
-  return html + errPanels(d.errors);
+  return html + viewParts(s.lead, REL_OPEN);
 }
 
 // Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
@@ -324,8 +295,6 @@ function relBuildTags(b) {
   const when = b.when === "night" ? ["night"] : b.when === "at" ? [`at:${b.at}`] : [];
   return [...when, "hold:unity"].join(" ");
 }
-// The tags the page has seen on its apps' histories, newest first, for the resend field's list.
-const relBuildTagList = (d) => [...new Set((d.rows || []).flatMap((a) => (a.history || []).slice(0, 6).map((h) => h.tag)))];
 
 // The dialog's fields, from relBuild, so a close and reopen keeps what was typed. A cut asks for its
 // version and sha, a resend for its tag (the tags the page has seen offered) and players.
@@ -336,7 +305,7 @@ function relBuildFields() {
   const field = cut
     ? `<div class="kb-dlg-row">${inp("version", "Version", "0.5.6", " autofocus")}${inp("sha", "Commit", "newest green main")}</div>`
     : inp("tag", "Tag", "v0.5.5", ' list="rel-build-tags" autofocus') +
-      `<datalist id="rel-build-tags">${relBuildTagList(relst.data || {}).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
+      `<datalist id="rel-build-tags">${(relst.data?.tags || []).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
       `<fieldset class="kb-dlg-checks"><legend>Players</legend>${REL_BUILD_PLAYERS.map((p) => `<label><input type="checkbox" data-bplayer="${p}"${b.players.includes(p) ? " checked" : ""}> ${p}</label>`).join("")}</fieldset>`;
   const hint = cut
     ? "A cut tags the newest green Tests (all) commit of main (or the commit), then builds every player and uploads."
@@ -357,7 +326,7 @@ function relDialog() {
     dlg.addEventListener("change", relBuildChange);
     dlg.addEventListener("close", relDialog);
   }
-  const key = relBuildTagList(relst.data || {}).join(",");
+  const key = (relst.data?.tags || []).join(",");
   if ((key === relBuild.key && $(REL_DLG + "-body").innerHTML) || dlg.open) return;
   relBuild.key = key;
   $(REL_DLG + "-body").innerHTML = relBuildFields();
@@ -731,11 +700,11 @@ $("releases").addEventListener("click", (e) => {
   if (rh) { loadChangelog(rh.dataset.project, rh.dataset.tag); return; }
   const ch = t.closest("tr.rc");
   if (ch) { relCh = relCh === ch.dataset.ch ? null : ch.dataset.ch; relst.render(); return; }
-  const tr = t.closest("tr.jr");
+  const tr = t.closest('tr[data-vk="app"]');
   if (!tr) return;
   // An in-app link: Back returns to the table as it was; the app's lists open plain.
   relCh = null;
-  location.hash = withQuery(hrefTo("app", tr.dataset.key), relMainView());
+  location.hash = withQuery(hrefTo("app", tr.dataset.vv), relMainView());
 });
 
 $("releases").addEventListener("change", (e) => {

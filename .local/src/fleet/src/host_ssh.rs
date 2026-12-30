@@ -259,38 +259,38 @@ pub fn run(worker: &str, cmd: Vec<String>, e: &Env) -> i32 {
 
 /// [`run`] against `roster`, read from FLEET_HOSTS_JSON or the inventory when none is given.
 fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> i32 {
-    let cmd = legacy(cmd);
-    if !has_command(&cmd) {
-        eprintln!("{NO_COMMAND}");
-        return 2;
-    }
-    if worker == hosts::this_host() {
-        return spawn(&here_argv(&cmd, e), e);
-    }
-    match dest(worker, roster) {
-        Ok((dest, opts)) => ssh(&dest, &opts, &cmd, e),
+    match route(worker, cmd, roster) {
+        Ok((cmd, None)) => spawn(&here_argv(&cmd, e), e),
+        Ok((cmd, Some((dest, opts)))) => ssh(&dest, &opts, &cmd, e),
         Err(rc) => rc,
     }
 }
 
-/// The argv that runs `cmd` on `worker` as [`run`] would, for a caller that reads its output itself; the
-/// exit to return when the worker cannot be reached is the error.
+/// The argv [`run`] starts for `worker`, with no deadline: for a caller that runs it itself (tmx
+/// attaches over it, and reads a reply back). The exit when there is none to start.
 pub fn argv(worker: &str, cmd: Vec<String>, e: &Env) -> Result<Vec<String>, i32> {
+    Ok(match route(worker, cmd, None)? {
+        (cmd, None) => here_argv(&cmd, e),
+        (cmd, Some((dest, opts))) => ssh_argv(&dest, &opts, &cmd, e),
+    })
+}
+
+/// The command as it runs, and the worker's ssh dest and options (None: this machine); the exit when
+/// there is no command or no such worker.
+#[allow(clippy::type_complexity)]
+fn route(
+    worker: &str,
+    cmd: Vec<String>,
+    roster: Option<&[Value]>,
+) -> Result<(Vec<String>, Option<(String, Vec<String>)>), i32> {
     let cmd = legacy(cmd);
     if !has_command(&cmd) {
         eprintln!("{NO_COMMAND}");
         return Err(2);
     }
     if worker == hosts::this_host() {
-        return Ok(here_argv(&cmd, e));
+        return Ok((cmd, None));
     }
-    let (dest, opts) = dest(worker, None)?;
-    Ok(ssh_argv(&dest, &opts, &cmd, e))
-}
-
-/// The ssh dest and options of `worker`'s row in `roster`, read from FLEET_HOSTS_JSON or the inventory
-/// when none is given.
-fn dest(worker: &str, roster: Option<&[Value]>) -> Result<(String, Vec<String>), i32> {
     let read;
     let roster = match roster {
         Some(r) => r,
@@ -304,10 +304,8 @@ fn dest(worker: &str, roster: Option<&[Value]>) -> Result<(String, Vec<String>),
         eprintln!("fleet-hosts: {worker} is not in {group}");
         return Err(hosts::SSH_LOST);
     };
-    Ok((
-        row.str_at("dest").to_string(),
-        vec!["-p".to_string(), row.at("port").text()],
-    ))
+    let opts = vec!["-p".to_string(), row.at("port").text()];
+    Ok((cmd, Some((row.str_at("dest").to_string(), opts))))
 }
 
 /// The worker side of [`put`]: stdin to `<root>/<path>.tmp`, renamed over `<root>/<path>` only when it
