@@ -3,7 +3,7 @@
 # a message.
 #
 #   agent-hold set <resource> [--roster a,b,c] [--by name] [--kind load|resource]
-#                  [--until <time>] [--quote '<words>'] [--scope <repo>[:<path>],...] "<reason>"
+#                  [--until <time>] [--quote '<words>' | --pause-ask <id>] [--scope <repo>[:<path>],...] "<reason>"
 #                                   --scope: the repos or paths the hold locks for every project's
 #                                   work, not only rows tagged #hold/<resource>: dispatch skips a row
 #                                   that lands there (fleet-dispatch, rowfacts.rs scope_off) and agent-land
@@ -24,12 +24,18 @@
 #                                   writes no end. --by human needs --until (a time or released), and
 #                                   from an agent session --quote, the human's words typed in this
 #                                   session in the last hour (agent-ask said)
+#                                   or --pause-ask <id>, an ask the human answered pause, hold or stop in the
+#                                   last day (agent-ask paused: its asker or relayer, once), recorded as pause_ask:,
+#                                   the way a session resumed on that answer sets their pause (--until released)
 #   agent-hold claim <resource> [--by name] [--class c] "<what>"   one session's exclusive
 #                                   use: fails while another session holds it, and the
 #                                   holder's own `check` passes (the agent machine's desktop:
 #                                   mac-desktop); --class says why it needs it (`classes`)
 #   agent-hold classes              class<TAB>rank<TAB>meaning, best first: who takes a
 #                                   claimed resource next (agent-queue desk:<class>)
+#   agent-hold desks                the desks, one a line: resources sessions claim one at a
+#                                   time, which agent-queue hands to one waiter per release; a
+#                                   set hold's waiters all start on its release (ar-11679)
 #   agent-hold grant <resource> [--ask <id>] <name>...   GO for those names while the hold stays, keeping since:
 #                                   a session by its Claude session id (stable), or its fleet-sessions
 #                                   target (hub/dotfiles:3, or dotfiles:3) until windows renumber (a
@@ -62,6 +68,11 @@
 #                                   --expired lists only the holds past their until, which
 #                                   release ends (the shepherd's pace line names them)
 #   agent-hold show <resource>      print the hold file
+#   agent-hold set|release|show <group>   a group of `.config/agent-hold/groups.conf` (fleet: kblab fleet hold,
+#                                   release, show): set holds each member the human does not hold yet, release
+#                                   ends each one the human holds and names the rest, and both then sync every
+#                                   machine in the roster and print what each reads; exit 1 when one did not confirm.
+#                                   A session passes --by human --quote '<their words>', and the words may name the group
 #   agent-hold scopes               resource<TAB>repo<TAB>path<TAB>granted, one line per --scope entry of
 #                                   each hold in force (path - for a whole repo, granted comma-separated)
 #   agent-hold covers <repo> [--for <id>...] < changed paths   exit 1, one held: line each, while a hold
@@ -128,6 +139,12 @@ legal	2	partner and developer program sign-ups, agreements, tax, bank, content r
 release	3	console steps a release waits on: first upload, app record, depot or branch, review submit
 listing	4	store text, art, screenshots
 other	5	setup, exploration, anything else (the default)'
+
+# Desks, one a line: resources a session claims for its own use, one at a time, so agent-queue
+# hands each to one waiter per release (desk turn, by class above). Any other resource's hold is a
+# pause, and all its waiters start on release: 38 items requeued behind the dispatch pause on
+# 2026-12-24 started one per turn behind a head dispatch never started (ar-11679).
+DESK_RESOURCES='mac-desktop'
 
 # class_rank <class> -> its rank, nothing for an unknown class
 class_rank() { awk -F'\t' -v c="$1" '$1 == c { print $2 }' <<<"$DESK_CLASSES"; }
@@ -271,15 +288,44 @@ need_until_in_session() {
   exit 2
 }
 
+# cover <hold file> -> the under: value of the hold about to replace it. A group set covers another holder's
+# hold, a claim aside (it may end first, and that stage would start alone): the covered one is kept whole, and the
+# release that ends the cover puts it back (end_hold). A re-set of a cover carries it on.
+cover() {
+  local f=$1 under
+  under="$(field "$f" under)"
+  if [ -z "$under" ] && [ -n "$GROUP" ] && [ -f "$f" ] && [ "$(field "$f" by)" != human ] &&
+    [ "$(hold_kind "$f")" != claim ] && ! expired "$f"; then
+    under="$(sed '/^lowered: /d' "$f" | base64 | tr -d '\n')"
+    echo "covered: ${f##*/}, held by $(field "$f" by): $(field "$f" reason); it stands again on release" >&2
+  fi
+  printf '%s' "$under"
+}
+
+# set_word <resource> <by> <in_agent> <quote> <quoted> <ask> <end> <now>: the checks on whose word a set is,
+# before anything is written: --quote and --ask go only with --by human, and a hold by the human says when it
+# ends (<end>: its until or released) and is their word by human_word, or on --pause-ask by `agent-ask paused`:
+# an ask they answered pause, used once by its asker or relayer (ar-12182). It stamps the ask before the hold is
+# written, so a write that fails after it leaves the ask spent: ask again. Exits 1 or 2 with why on stderr.
+set_word() {
+  local res=$1 by=$2 in_agent=$3 quote=$4 quoted=$5 ask=$6 end=$7 now=$8
+  [ -z "$quoted" ] || { [ "$by" = human ] && [ -n "$in_agent" ] && [ -n "$quote" ]; } || { echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2; }
+  [ -z "$ask" ] || { [ "$by" = human ] && [ -z "$quoted" ]; } || { echo "agent-hold set: --pause-ask is the human's answer standing for their word, with --by human and no --quote" >&2; exit 2; }
+  [ "$by" = human ] || return 0
+  [ -n "$end" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
+  [ -z "$ask" ] || { "${AGENT_ASK:-agent-ask}" paused "$ask" "$res" >/dev/null || exit 1; return 0; }
+  human_word set "$res" "$quote" "$now"
+}
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
-  local roster="" by="" reason="" kind="" until="" quote="" quoted="" scope=""
+  local roster="" by="" reason="" kind="" until="" quote="" quoted="" scope="" ask=""
   # gate: none
   while [ $# -gt 0 ]; do
     case "$1" in
-      --roster|--by|--kind|--until|--quote|--scope) [ $# -ge 2 ] || { echo "agent-hold set: $1 needs a value" >&2; exit 2; }
-        case "$1" in --roster) roster="$2" ;; --by) by="$2" ;; --kind) kind="$2" ;; --until) until="$2" ;;
+      --roster|--by|--kind|--until|--quote|--scope|--pause-ask) [ $# -ge 2 ] || { echo "agent-hold set: $1 needs a value" >&2; exit 2; }
+        case "$1" in --roster) roster="$2" ;; --by) by="$2" ;; --kind) kind="$2" ;; --until) until="$2" ;; --pause-ask) ask="$2" ;;
           --scope) scope="$(scope_norm "$2")" || exit 2 ;;
           --quote) quote="$(oneline "$2")" quoted=1 ;; esac; shift 2 ;;
       --) shift; reason="$*"; break ;;
@@ -307,16 +353,11 @@ cmd_set() {
   # The human's word is checked the way agent-ask checks a relayed answer: outside an agent session
   # (no claude ancestor and no queue item: agent-panel caller) it is the human's own shell; inside one it takes
   # --quote, words the transcript shows the human typed here in the last hour (agent-ask said, the
-  # relay's check, shared). A dispatched session has no human at it, so it never sets one.
+  # relay's check, shared), or --pause-ask, an ask they answered pause (set_word). A dispatched session
+  # has no human at it, so it sets one only on such an ask.
   local in_agent=""
   ! caller_in_session || in_agent=1; need_until_in_session "$in_agent" "$kind" "$u" "$by"
-  if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
-    echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
-  fi
-  if [ "$(oneline "$by")" = human ]; then
-    [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
-    human_word set "$resource" "$quote" "$now"
-  fi
+  set_word "$resource" "$(oneline "$by")" "$in_agent" "$quote" "$quoted" "$ask" "$u$released" "$now"
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
 
   local f="$HOLD_ROOT/$resource" tmp lowered since=""
@@ -344,7 +385,7 @@ cmd_set() {
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
     set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
-      quote "${quote:+$(cut -c1-300 <<<"$quote")}"
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}" pause_ask "$(oneline "$ask")" under "$(cover "$f")"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
@@ -397,9 +438,7 @@ cmd_claim() {
   class="${class:-other}"
   body="$(printf 'resource: %s\nkind: claim\nclass: %s\nsince: %s\nby: %s\n%sroster: \ngranted: \nreason: %s\n' \
     "$resource" "$class" "$(now_iso)" "$by" "$sidline" "$(oneline "$reason")")"
-  if [ -n "$own" ]; then
-    printf '%s\n' "$body" > "$f"; echo "claimed: $resource (refreshed)"; return 0
-  fi
+  [ -z "$own" ] || { printf '%s\n' "$body" > "$f"; echo "claimed: $resource (refreshed)"; return 0; }
   # A hold past its until is over: its release, which restores what it lowered, makes way for the claim.
   if [ -f "$f" ] && expired "$f"; then cmd_release "$resource" >/dev/null || return 1; fi
   if ( set -o noclobber; printf '%s\n' "$body" > "$f" ) 2>/dev/null; then
@@ -598,7 +637,7 @@ descendants() {
 quote_is_human() {
   local verb=$1 res=$2 quote=$3 now=$4 why
   # The words must be about this hold, so a stray "the" or "yes" from any message cannot stand for it.
-  names_word "$res" "$quote" || { echo "agent-hold $verb: the quote does not name $res; quote the human's words that $verb it" >&2; exit 1; }
+  names_word "$res" "$quote" || { [ -n "$GROUP" ] && names_word "$GROUP" "$quote"; } || { echo "agent-hold $verb: the quote does not name $res; quote the human's words that $verb it" >&2; exit 1; }
   why="$("${AGENT_ASK:-agent-ask}" said --since "@$((now - HUMAN_QUOTE_SECS))" "$quote" 2>&1)" \
     || { echo "agent-hold $verb: cannot $verb $res as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
 }
@@ -625,15 +664,32 @@ human_word() {
 # cut at 200 chars: a long reason cut the human's words off, and a session set the hold again (ar-7393).
 human_release() {
   local f=$1 resource=$2 by=$3 quote=$4 quoted=$5
-  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ] || ! caller_in_session; }; then
-    echo "agent-hold release: --quote is the human's words a session relays, with --by human, from inside a session" >&2; exit 2
-  fi
+  [ -z "$quoted" ] || { [ "$by" = human ] && [ -n "$quote" ] && caller_in_session; } || { echo "agent-hold release: --quote is the human's words a session relays, with --by human, from inside a session" >&2; exit 2; }
   [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f" || return 0
   [ "$by" = human ] ||
     { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
   human_word release "$resource" "$quote" "$(date +%s)"
   caller_in_session || { note=" (--by human, outside any session)"; return 0; }
   note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
+}
+
+# end_hold <file> <resource> <audit note>: remove the hold; rc 1 when it covered one still in force (cover), which
+# stands again in its place and is named.
+end_hold() {
+  local f=$1 res=$2 under tmp was
+  under="$(field "$f" under)" was="$(field "$f" reason)"
+  if [ -n "$under" ] && tmp="$(mktemp "$HOLD_ROOT/.$res.XXXXXX")"; then
+    if base64 -d <<<"$under" >"$tmp" 2>/dev/null && [ "$(field "$tmp" resource)" = "$res" ] && ! expired "$tmp"; then
+      hold_locked mv "$tmp" "$f"
+      notify clear -i "hold:$res"
+      audit_append "$(default_by)" hold.released "$res" ok "${3:+${3# }; }$(field "$f" by)'s hold stands again; was: $was"
+      echo "kept: $res, held by $(field "$f" by): $(field "$f" reason) (kblab hold release $res)"
+      return 1
+    fi
+    rm -f "$tmp"
+  fi
+  hold_locked rm -f "$f"
+  return 0
 }
 
 cmd_release() {
@@ -686,9 +742,9 @@ cmd_release() {
     echo "agent-hold release: could not restore $failed; $resource stays held, release it again" >&2
     return 1
   fi
-  hold_locked rm -f "$f"
-  # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
-  dispatch_wake "agent-hold release $resource"
+  end_hold "$f" "$resource" "$note" || return 0
+  # A lifted hold is what held starts back: wake dispatch rather than wait for the timer.
+  release_wake "$resource"
   notify clear -i "hold:$resource"
   notify -p low -t "go: $resource" "released (was: $reason)"
   audit_append "$(default_by)" hold.released "$resource" ok "${note:+${note# }; }was: $reason"
@@ -770,7 +826,7 @@ cmd_list() {
   done
 }
 
-# aged [--days N] -> one line per standing hold set N days ago or longer (--days, else AGENT_HOLD_AGE_DAYS, else 1), its
+# aged [--days N] -> one line per standing hold set N days ago or longer (--days, else 1), its
 # age, who set it and why, then how to end it and `page: high`; exit 1 when any, 0 when none. A
 # standing hold is one only the human ends: a resource hold, or any hold `by: human`. A load hold
 # (the shepherd lifts it once the machine reads CLEAR) and a claim (it ends with its skill) are
@@ -778,11 +834,11 @@ cmd_list() {
 # (a resource hold an agent session sets now always has one, so a hold here is the human's own, one
 # set outside a session, or one standing from before ar-8461).
 # A hold by: human with no until is one set --until released, which ages to HUMAN_RELEASED_AGE_DAYS
-# before it pages (--days or AGENT_HOLD_AGE_DAYS sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
+# before it pages (--days sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
 cmd_aged() {
-  local days="${AGENT_HOLD_AGE_DAYS:-1}" hdays="${AGENT_HOLD_AGE_DAYS:-$HUMAN_RELEASED_AGE_DAYS}" f since s age now n=0 kind
+  local days=1 hdays=$HUMAN_RELEASED_AGE_DAYS f since s age now n=0 kind
   case "${1:-}" in
     '') ;;
     --days) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "agent-hold aged: --days takes a whole number" >&2; exit 2; }; days="$2" hdays="$2" ;;
@@ -872,35 +928,162 @@ cmd_show() {
 }
 
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
+cmd_desks() { printf '%s\n' "$DESK_RESOURCES"; }
+
+# holds_shared: rc 0 when a write here goes to the other machines: these holds are the store's, and this is no
+# write under the store hook's own sync.
+holds_shared() { [[ "$HOLD_ROOT/" == "$(store_root)/"* ]] && [ -z "${AGENT_STORE_HOOK:-}" ]; }
+
+# release_wake <resource>: wake dispatch here and, when another machine holds the fleet lease, there (a kick skips
+# itself off the holder).
+release_wake() {
+  dispatch_release_wake "agent-hold release $1"
+  ! holds_shared || dispatch_release_holder
+}
+
+# --- groups -------------------------------------------------------------------
+# A pause of the whole fleet was up to 12 hand-typed calls over ssh: a write is pushed at once, but an idle
+# machine pulls it only on its store-sync timer, 15 minutes at most, and nothing said which had read it (2026-12-28).
+GROUPS_CONF="${AGENT_HOLD_GROUPS:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/agent-hold/groups.conf}"
+# mechanism: the bound the other callers of a whole-store `fresh` put on it (WORKER_PULL_SECS), whose own lock
+# wait is half of it. Past it the machine is read as it stands, and its own timer still brings the change.
+GROUP_SYNC_SECS=60
+
+# group_members <name> -> its resources, one a line; nothing for a name that is no group.
+group_members() { sed -n "s/^$1: *//p" "$GROUPS_CONF" 2>/dev/null | tr -s ' ' '\n'; }
+
+# members_held <member>... , `agent-hold list` on stdin -> the members held, space-separated.
+members_held() { awk -F'\t' -v m=" $* " 'index(m, " " $1 " ") { print $1 }' | sort | paste -sd' ' -; }
+
+# group_host <host> <sync|read>: that machine's `agent-hold list`, after a sync there when asked.
+group_host() {
+  # shellcheck disable=SC2016 # the worker's shell expands these
+  fleet_host_run "$1" bash -c '[ "$1" != sync ] || timeout "$2" store-sync fresh >/dev/null 2>&1; agent-hold list' group-host "$2" "$GROUP_SYNC_SECS"
+}
+
+# group_report <sync|read>: one line per machine, what it reads of the group; rc 1 when one did not answer or
+# reads other than this machine does.
+group_report() {
+  local how=$1 want got peers=() p rc=0 word
+  # shellcheck source=../lib/fleet-hosts.sh
+  . "${FLEET_HOSTS_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh}"
+  want="$(cmd_list | members_held "${MEMBERS[@]}")"
+  word="${want:+held: $want}"
+  printf '%-20s %s\n' "$FLEET_HOST" "${word:-released}"
+  fleet_hosts >/dev/null   # reads the roster once, here, so the calls below (each in a subshell) reuse it
+  readarray -t peers < <(fleet_peers)
+  # A roster that did not read is empty too, and rc 0 there would call a pause confirmed that nobody confirmed.
+  [ "${#peers[@]}" -gt 0 ] || { echo "agent-hold: the roster names no other machine, so none was asked" >&2; return 1; }
+  dir="$(mktemp -d)" || return 1
+  trap 'rm -rf "$dir"' EXIT
+  for p in "${peers[@]}"; do
+    { group_host "$p" "$how" >"$dir/$p" 2>/dev/null && : >"$dir/$p.ok"; } &
+  done
+  wait
+  for p in "${peers[@]}"; do
+    if [ ! -e "$dir/$p.ok" ]; then
+      printf '%-20s %s\n' "$p" "no answer; it reads the change on its next sync, within 15 minutes of being up"; rc=1; continue
+    fi
+    got="$(members_held "${MEMBERS[@]}" <"$dir/$p")"
+    word="${got:+held: $got}"
+    [ "$got" = "$want" ] || { rc=1; word="${word:-released} (behind; it catches up on its next sync)"; }
+    printf '%-20s %s\n' "$p" "${word:-released}"
+  done
+  return "$rc"
+}
+
+# group_sync: push this machine's holds now, so the machines asked next can pull them.
+group_sync() {
+  AGENT_STORE_HOOK=1 store-sync --now >/dev/null 2>&1 && return 0
+  echo "agent-hold: the change is written here but store-sync did not push it (store-sync --now says why)" >&2
+  return 1
+}
+
+# store_fresh: bring the other machines' holds and answers here; rc 1 when origin's tip could not be read.
+store_fresh() { timeout "$GROUP_SYNC_SECS" store-sync fresh >/dev/null 2>&1; }
+
+# resume_answers: start what a dispatch or runners hold kept back, the answers given while held (ask-resume). Each
+# release of one runs it, whatever surface released it, so no answer waits on somebody typing --all.
+resume_answers() {
+  ask-resume --all && return 0
+  echo "agent-hold: the release stands, but an answer given while held did not resume (above); ask-resume --all tries it again" >&2
+  return 1
+}
+
+# cmd_group <set|release|show> [args...]: the verb over $GROUP's MEMBERS. Each member runs in a subshell, since
+# cmd_set and cmd_release exit on a refusal.
+cmd_group() {
+  local v=$1 r f rc=0; shift
+  # A hold set elsewhere up to a timer ago is not here yet: without this a release says released and leaves it.
+  store_fresh || { rc=1; echo "agent-hold: this machine could not read the newest holds first, so one set elsewhere may be missing here" >&2; }
+  for r in "${MEMBERS[@]}"; do
+    f="$HOLD_ROOT/$r"
+    case "$v" in
+      set)
+        # The human's own standing hold stays as it is: a re-set would drop its grants. One with an end is set
+        # again, or that stage would start by itself while the rest stay held.
+        if [ -f "$f" ] && [ "$(field "$f" by)" = human ] && [ -z "$(field "$f" until)" ]; then echo "already held: $r"; continue; fi
+        ( cmd_set "$r" "$@" ) || rc=1 ;;
+      release)
+        [ -f "$f" ] || continue
+        if [ "$(field "$f" by)" != human ] && ! expired "$f"; then
+          echo "kept: $r, held by $(field "$f" by): $(field "$f" reason) (kblab hold release $r)"; continue
+        fi
+        ( cmd_release "$r" "$@" ) || rc=1 ;;
+    esac
+  done
+  if [ "$v" = show ]; then group_report read || rc=1; return "$rc"; fi
+  group_sync || rc=1
+  group_report sync || rc=1
+  [ "$v" != release ] || resume_answers || rc=1
+  return "$rc"
+}
 
 # usage: the header up to its second blank comment line, the summary and the verbs (a line count went stale).
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 verb="${1:-}"; shift || true
+GROUP="" MEMBERS=()
+case "$verb" in
+  set | release | show)
+    [[ "${1:-}" =~ ^[a-z]+$ ]] && readarray -t MEMBERS < <(group_members "$1")
+    if [ "${#MEMBERS[@]}" -gt 0 ]; then
+      GROUP=$1; shift
+      out="$(cmd_group "$verb" "$@" 2>&1)"; rc=$?
+      # A failed run says all of it on stderr: kblab and the Flow tab show a failure's stderr, else one stdout line.
+      if [ "$rc" = 0 ]; then printf '%s\n' "$out"; else printf '%s\n' "$out" >&2; fi
+      exit "$rc"
+    fi ;;
+esac
 # A write here reaches the other machines at once: store-sync pushes the holds as agent-hold exits (it
 # does nothing when they are clean, or when these holds are not the store's). Before this a release sat
 # uncommitted until the bulk pass, which --now traffic starved for an hour on 2026-12-08, so hold-age
 # stayed red on the lease holder (ar-8390). AGENT_STORE_HOOK: as in agent-queue, a write under the hook's
 # own sync starts none.
+pushes=""
 case "$verb" in
   set | claim | grant | lower | release)
-    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
-      trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT ;;
+    if holds_shared; then
+      pushes=1; trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
+    fi ;;
 esac
 case "$verb" in
   set)     cmd_set "$@" ;;
   claim)   cmd_claim "$@" ;;
   grant)   cmd_grant "$@" ;;
   lower)   cmd_lower "$@" ;;
-  release) cmd_release "$@" ;;
+  release) cmd_release "$@" || exit
+    case "$1" in dispatch | runners | runners.*) [ -z "$pushes" ] || { store_fresh; resume_answers || true; } ;; esac ;;
   check)   cmd_check "$@" ;;
   grants)  cmd_grants "$@" ;;
   list)    cmd_list "$@" ;;
   aged)    cmd_aged "$@" ;;
   classes) cmd_classes ;;
+  desks)   cmd_desks ;;
   show)    cmd_show "$@" ;;
   scopes)  cmd_scopes "$@" ;;
   covers)  cmd_covers "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

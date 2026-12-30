@@ -161,10 +161,6 @@ impl Setting {
     }
 }
 
-pub(crate) fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.is_empty())
-}
-
 fn flag(b: bool) -> String {
     if b { "1" } else { "" }.into()
 }
@@ -313,23 +309,21 @@ pub(super) fn prio_list() -> String {
 }
 
 /// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
-/// process: the plan, the phases the item holds, their keys, the rows filed so far, the rows the
+/// process: the plan, the phases the item holds, the rows filed so far, the rows the
 /// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
 pub(super) struct Phase {
     pub(super) plan: String,
     pub(super) phases: String,
-    pub(super) keys: String,
     pub(super) rows: String,
     pub(super) takes: String,
     pub(super) held: String,
 }
 
 /// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
-pub(super) const PHASE_ENV: [&str; 5] = [
+pub(super) const PHASE_ENV: [&str; 4] = [
     "AQ_ITEM_PLAN",
     "AQ_ITEM_PHASES",
-    "AQ_ITEM_PHASE_KEYS",
     "AQ_ROWS_FILED",
     "AQ_ITEM_TAKES",
 ];
@@ -352,18 +346,23 @@ fn drop_phase_env() {
 /// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
 /// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    let exe = front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    let bin = front::local_of(&exe)?.join("bin");
+    entry_of(&front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+}
+
+/// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
+/// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
+fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let bin = front::local_of(exe)?.join("bin");
     let name = super::TOOL.name;
     if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
-        return Ok((exe, bin));
+        return Ok((exe.to_path_buf(), bin));
     }
     Ok((bin.join(name), bin))
 }
 
 /// The queue's directory: AGENT_QUEUE_DIR, else the store's.
 pub(crate) fn queue_dir() -> Result<PathBuf, String> {
-    match env("AGENT_QUEUE_DIR") {
+    match crate::env_set("AGENT_QUEUE_DIR") {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
     }
@@ -373,7 +372,8 @@ pub(crate) fn queue_dir() -> Result<PathBuf, String> {
 pub(super) fn settings() -> Result<Setting, String> {
     let dir = queue_dir()?;
     let (entry, bin) = own_entry()?;
-    let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
+    let map =
+        crate::env_set("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
         entry,
@@ -386,9 +386,9 @@ pub(super) fn settings() -> Result<Setting, String> {
 /// The open-PR list cache the PR holds read (AGENT_QUEUE_PR_CACHE, else the user cache's
 /// `agent-queue/pr`).
 pub(super) fn pr_cache() -> PathBuf {
-    env("AGENT_QUEUE_PR_CACHE").map_or_else(
+    crate::env_set("AGENT_QUEUE_PR_CACHE").map_or_else(
         || {
-            env("XDG_CACHE_HOME")
+            crate::env_set("XDG_CACHE_HOME")
                 .map_or_else(|| agent_core::session::home().join(".cache"), PathBuf::from)
                 .join("agent-queue/pr")
         },
@@ -398,7 +398,7 @@ pub(super) fn pr_cache() -> PathBuf {
 
 /// Seconds a PR state and an open-PR list stay fresh (AGENT_QUEUE_PR_TTL).
 pub(super) fn pr_ttl() -> String {
-    env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
+    crate::env_set("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
 }
 
 /// The lock's flags every store op takes (`cli::COMMON`): the store, the lock wait, the miss log
@@ -409,12 +409,12 @@ pub(super) fn common_args(s: &Setting) -> Vec<String> {
         ("--dir", path(s.dir.clone())),
         (
             "--wait",
-            env("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
+            crate::env_set("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
         ),
         ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
         (
             "--proc-locks",
-            env("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
+            crate::env_set("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
         ),
         ("--cmd-pid", std::process::id().to_string()),
         (
@@ -443,7 +443,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
         ("--hold-bin", path(s.bin.join("agent-hold"))),
         (
             "--presence",
-            env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
+            crate::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
         // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
@@ -454,7 +454,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
     ];
-    if let Some(now) = env("AGENT_QUEUE_NOW") {
+    if let Some(now) = crate::env_set("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
     }
     if s.stale_pr {
@@ -510,7 +510,7 @@ pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
 
 /// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
 pub(super) fn take_by() -> String {
-    let by = env("AGENT_QUEUE_BY").unwrap_or_default();
+    let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
     std::env::remove_var("AGENT_QUEUE_BY");
     by
 }
@@ -554,6 +554,10 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         Ok(r) => r,
         Err(End::Exit(rc)) => return kept_exit(rc),
         Err(End::Fail(e)) => return die(e),
+        Err(End::Reopen(p)) => match super::reopen::reopen_promoted(s, &p) {
+            Ok(r) => r,
+            Err(rc) => return rc,
+        },
     };
     overlap_settle(&rec, &a, s);
     if starts_at_add(&a, &caller, &phase, &rec) {
@@ -610,7 +614,7 @@ fn starts_at_add(a: &Args, caller: &Caller, phase: &Phase, rec: &Record) -> bool
         || (caller.at_hand(&rec.from)
             && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
     !a.running
-        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
+        && crate::env_set("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
         && phase.plan.is_empty()
         && start
 }
@@ -657,6 +661,9 @@ fn check(
         return no(format!("--epic is a row id, <code>-<N>, not {}", a.epic));
     }
     if let Err(e) = admit::row_guard(&a.row, &format!("{}{}", a.epic, a.want), &a.from) {
+        return no(e);
+    }
+    if let Err(e) = admit::deploy_job(&a.slug, &a.mode) {
         return no(e);
     }
     let promote = row_promote(&a.row, &a.project, reg);
@@ -831,10 +838,12 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--pull-ok", flag(x.pull_ok)),
         ("--queue-holds", flag(queue_holds(a, caller, phase))),
         ("--caller-item", caller.item.clone()),
-        ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
+        (
+            "--me",
+            crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        ),
         ("--plan", phase.plan.clone()),
         ("--phases", phase.phases.clone()),
-        ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
         ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
@@ -843,7 +852,10 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
         ),
-        ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
+        (
+            "--sid",
+            crate::env_set("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
+        ),
         ("--aq-by", x.aq_by.clone()),
         ("--wake-lib", s.wake_lib()),
     ];
@@ -925,6 +937,31 @@ fn pane_of(sid: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// ar-11429: a deploy removed the target folder under an hour-long merge queue wait, and the stall stamp's
+    /// in-process agent-queue could not find its checkout, so the item was left without one. `/proc/self/exe`'s text for
+    /// a removed file is `front::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
+    #[test]
+    fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
+        let s = crate::test_util::Scratch::new("own-entry");
+        let (release, bin) = (
+            s.0.join(".local/src/target/release"),
+            s.0.join(".local/bin"),
+        );
+        std::fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        let (land, queue) = (release.join("agent-land"), release.join("agent-queue"));
+        crate::test_util::write(&queue, "");
+        let want = Ok((bin.join("agent-queue"), bin.clone()));
+        // a live agent-queue is its own entry; any other tool runs its checkout's
+        assert_eq!(entry_of(&queue), Ok((queue.clone(), bin.clone())));
+        assert_eq!(entry_of(&land), want);
+        std::fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        // gone: agent-land and agent-queue both find the checkout's agent-queue, never the removed file
+        assert_eq!(entry_of(&land), want);
+        assert_eq!(entry_of(&queue), want);
+        // NEGATIVE CONTROL: a binary under no checkout finds none
+        assert!(entry_of(std::path::Path::new("/usr/bin/agent-queue")).is_err());
+    }
+
     fn words(s: &[&str]) -> Vec<String> {
         s.iter().map(|w| w.to_string()).collect()
     }
@@ -973,6 +1010,21 @@ mod tests {
         assert!(!from_known("bot"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
+    }
+
+    #[test]
+    fn a_promotes_brief_loses_its_item_lines_and_another_adds_task_keeps_them() {
+        let text = |from: &str| {
+            let a = Args {
+                mode: "oneshot".into(),
+                from: from.into(),
+                task: words(&["Paint it.\nitem: old-item"]),
+                ..Args::default()
+            };
+            task_text(&a).unwrap()
+        };
+        assert_eq!(text("board:game:g-9"), "Paint it.");
+        assert_eq!(text("human"), "Paint it.\nitem: old-item");
     }
 
     #[test]

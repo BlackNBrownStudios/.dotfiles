@@ -208,3 +208,4 @@ case "${1:-}" in
     kill "$tailpid" 2>/dev/null || true
     exit "$rc" ;;
 esac
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

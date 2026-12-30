@@ -163,9 +163,6 @@ forge_repo_name() { fleet_forge repo-name "$1"; }
 # forge-failover; it exists exactly while the repo lands on GitHub.
 forge_failover_file() { fleet_forge failover-file "$1"; }
 
-# forge_failover_on <checkout> -- exit 0 while forge-failover has the repo landing on GitHub.
-forge_failover_on() { fleet_forge failover-on "$1"; }
-
 # forge_canonical <checkout> -- exit 0 when the repo's canonical forge is Forgejo: it commits the
 # mirror workflow and forge-failover is not on. With failover on, every reader (agent-land,
 # forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
@@ -306,3 +303,4 @@ so_forgejo_git_env() {
 so_checkout_store_key() {
   [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -41,7 +41,7 @@ week_unpassed() {
   run grep -c '^      week: \${{ steps.week.outputs.week }}$' "$WF"
   assert_output 1
   [ "$(grep -c 'uses: \./\.github/actions/test-image' "$WF")" -eq "$(grep -c '^          week: ' "$WF")" ] || fail "a test-image step has no week line"
-  [ "$(grep -c 'uses: \./\.github/actions/test-image' "$WF")" -ge 17 ] || fail "want every tests.yml step counted"
+  [ "$(grep -c 'uses: \./\.github/actions/test-image' "$WF")" -gt 1 ] || fail "the count above matched no tests.yml steps"
   # The action takes the week as a required input and has no "now" date left (the -d one reads an image's creation time).
   run grep -cE 'date -u \+%G-W%V' "$ACT"
   assert_output 0

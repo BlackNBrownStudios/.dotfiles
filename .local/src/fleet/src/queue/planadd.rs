@@ -42,12 +42,16 @@ fn flags_ok(a: &Args) -> Result<(), i32> {
     Ok(())
 }
 
-/// `--phase P<n>[,P<m>]` as phase numbers: the commas spaces, a leading P cut.
+/// `--phase P<n>[,P<m>]` as phase numbers: the commas spaces, a leading P cut. A lettered sub-phase
+/// (`P236b`) keeps its letters.
 fn picked(raw: &str) -> Result<Vec<String>, i32> {
     let mut out = Vec::new();
     for w in raw.replace(',', " ").split_whitespace() {
-        let n = w.strip_prefix(['P', 'p']).unwrap_or(w);
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        let n = w.strip_prefix(['P', 'p']).unwrap_or(w).to_ascii_lowercase();
+        let n = n.as_str();
+        let digits = n.bytes().take_while(u8::is_ascii_digit).count();
+        let lettered = n.bytes().skip(digits).all(|b| b.is_ascii_lowercase());
+        if digits == 0 || !lettered {
             return Err(die(format!(
                 "--phase is a phase number, P<N> or <N>, not {w}"
             )));
@@ -59,7 +63,7 @@ fn picked(raw: &str) -> Result<Vec<String>, i32> {
 
 /// The calling session's running item file, when it has one.
 fn running_item(s: &add::Setting) -> Option<std::path::PathBuf> {
-    let item = add::env("AGENT_QUEUE_ITEM")?;
+    let item = crate::env_set("AGENT_QUEUE_ITEM")?;
     let f = gate::find_item(&s.dir, &item).ok()??;
     f.to_string_lossy().contains("/running/").then_some(f)
 }
@@ -83,6 +87,38 @@ fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
     };
     let body = hold::body(&f);
     hold::phase_brief(&body).is_some_and(|p| realpath_m(p) == realpath_m(plan))
+}
+
+/// The session's running item has an own plan file `~/.claude/plans/<item>.md` whose "Plan: <path>" or
+/// "Phase N of <path>" line names `plan`: it builds a phase of that plan though its item has no `plan:`
+/// field and no phase brief (ar-12109: a board-row brief "(P236)").
+fn own_plan_names(s: &add::Setting, plan: &str) -> bool {
+    let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") else {
+        return false;
+    };
+    if running_item(s).is_none() {
+        return false;
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    std::fs::read_to_string(format!("{home}/.claude/plans/{item}.md"))
+        .is_ok_and(|t| names_plan(&t, &home, plan))
+}
+
+/// A "Plan:" line or a line with "Phase" in `text` carries a `.md` path that is `plan` (`~/` expanded,
+/// symlinks resolved), as a whole word: a path that only starts with it, or a mention in prose, is not it.
+fn names_plan(text: &str, home: &str, plan: &str) -> bool {
+    text.lines()
+        .filter(|l| l.trim_start().starts_with("Plan:") || l.contains("Phase"))
+        .flat_map(|l| l.split(|c: char| c.is_whitespace() || c == ','))
+        .map(|w| w.trim_matches(|c| matches!(c, '`' | '"' | '\'' | '(' | ')' | ':' | ';' | '.')))
+        .filter(|w| w.contains(".md"))
+        .any(|w| {
+            let w = w.strip_suffix('.').unwrap_or(w);
+            let w = w
+                .strip_prefix("~/")
+                .map_or(w.to_string(), |r| format!("{home}/{r}"));
+            realpath_m(&w) == plan
+        })
 }
 
 /// Whether `plan` was modified after `started` (find -newermt).
@@ -114,7 +150,7 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
 /// kept as `<file>.queued`. The stub names the first open phase this add queued: with `--phase` that is the
 /// first of `queued_phases`, not the plan's first open phase (ar-10606: P117 was queued and the stub read Phase 89).
 fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
-    let Some(item) = add::env("AGENT_QUEUE_ITEM") else {
+    let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") else {
         return;
     };
     let home = std::env::var("HOME").unwrap_or_default();
@@ -190,7 +226,7 @@ fn run_retries(
     from: &str,
     picked: &[String],
 ) -> Result<(), i32> {
-    let tries: u32 = add::env("AGENT_QUEUE_PLAN_LOCK_TRIES")
+    let tries: u32 = crate::env_set("AGENT_QUEUE_PLAN_LOCK_TRIES")
         .and_then(|v| v.parse().ok())
         .filter(|n| *n > 0)
         .unwrap_or(6);
@@ -268,9 +304,13 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     if let Err(rc) = run_retries(setup, &planf, &plan_row, &from, &picked) {
         return rc;
     }
-    // A --phase add from a session that works a phase of this plan is that session splitting its own
-    // phase, which it still works: its plan stays its own.
-    if !a.dry && !(!picked.is_empty() && own_phase_session(s, &planf)) {
+    // A session that works a phase of this plan and queues more of it is splitting its own phase, which it
+    // still works: its plan stays its own. It is that when its item says so (a --phase add) or its own plan
+    // file names the queued plan's path, with or without --phase.
+    if !a.dry
+        && !(!picked.is_empty() && own_phase_session(s, &planf))
+        && !own_plan_names(s, &realpath_m(&planf))
+    {
         own_plan_pointer(s, &realpath_m(&planf), &picked);
     }
     0
@@ -290,6 +330,25 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_add_refuses_a_channel_and_a_row_of_its_own() {
+        let plan = || Args {
+            mode: "oneshot".into(),
+            ..Args::default()
+        };
+        assert!(flags_ok(&plan()).is_ok());
+        let want = Args {
+            want: "voice".into(),
+            ..plan()
+        };
+        assert!(flags_ok(&want).is_err());
+        let row = Args {
+            row: "lv-2".into(),
+            ..plan()
+        };
+        assert!(flags_ok(&row).is_err());
+    }
+
+    #[test]
     fn the_stub_names_the_queued_phase_else_the_first_open_one() {
         let want = |q: &[&str]| {
             let q: Vec<String> = q.iter().map(|s| s.to_string()).collect();
@@ -301,6 +360,17 @@ mod tests {
     }
 
     #[test]
+    fn an_own_plan_names_the_plan_by_its_path_line_only() {
+        let plan = "/h/.agent/plans/p/foo.md";
+        let names = |t: &str| names_plan(t, "/h", plan);
+        assert!(names("# x\n\nPlan: /h/.agent/plans/p/foo.md, Phase 236.\n"));
+        assert!(names("Phase 40 of ~/.agent/plans/p/foo.md\n"));
+        assert!(!names("Read ~/.agent/plans/p/foo.md for context\n"));
+        assert!(!names("Plan: /h/.agent/plans/p/foo.md.queued, Phase 2.\n"));
+        assert!(!names("Plan: /h/.agent/plans/p/foo.mdx\n"));
+    }
+
+    #[test]
     fn phases_are_numbers_with_or_without_a_p() {
         assert_eq!(picked("P4, 5 p6").unwrap(), ["4", "5", "6"]);
         assert_eq!(picked("").unwrap(), Vec::<String>::new());
@@ -308,7 +378,10 @@ mod tests {
 
     #[test]
     fn a_phase_that_is_no_number_is_refused() {
+        assert_eq!(picked("P236b, 236c").unwrap(), ["236b", "236c"]);
         assert!(picked("PX").is_err());
+        assert_eq!(picked("P236B").unwrap(), ["236b"]);
+        assert!(picked("P2-b").is_err());
         assert!(picked("P").is_err());
     }
 }

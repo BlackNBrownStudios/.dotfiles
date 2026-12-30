@@ -4,8 +4,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
 //! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
-//! merge-approved --head SHA    exit 0 when the human answered approve on the merge ask the item records for SHA (adopt.sh human_merges_pr)
-//! partial-landed               the PRs a partial has merged, space-joined (adopt.sh, settle.sh)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -13,7 +11,7 @@ use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
-use super::op::{item, item_is, text_out, verdict, Ops};
+use super::op::{item, text_out, verdict, Ops};
 use super::routing::{is_canary, last_thread};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
@@ -51,15 +49,6 @@ pub(super) const OPS: &Ops = &[
             Ok(text_out(&s.brief()?.join("\n")))
         },
     ),
-    ("merge-approved", &["--head"], 0, |c| {
-        let head = need(c, "--head")?;
-        Ok(verdict(item_is(c, |it| {
-            merge_approved(it, head).is_some()
-        })?))
-    }),
-    ("partial-landed", &[], 0, |c| {
-        Ok(text_out(&partial_landed(&item(c)?).join(" ")))
-    }),
     ("partial-waits", &[], 0, |c| {
         let rest = partial_rest(&item(c)?);
         text_out(&rest.join(" "));
@@ -104,28 +93,37 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// One line per ask: tag naming what the human decided. The ask that released an item has no session
-/// left to hear its answer, so the brief is where the answer reaches the work.
-fn ask_decisions(tags: &str) -> Vec<String> {
-    let root = agent_core::asks::root();
+/// The id of each ask: tag.
+fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
     tags.split_whitespace()
         .filter_map(|t| t.strip_prefix("ask:"))
         .map(|t| t.split('=').next().unwrap_or(""))
-        .filter_map(|id| {
-            let line = cli::human_decision(&root, id);
-            let line = line.trim_end_matches('\n');
-            (!line.is_empty()).then(|| {
-                format!("The human already decided this in ask {id}, so follow it: {line}")
-            })
-        })
+        .filter(|id| !id.is_empty())
+}
+
+/// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
+/// that released an item has no session left to hear its answer, so the brief is where the answer
+/// reaches the work; a judge's answer releases one too (ar-10766).
+fn ask_decisions(tags: &str) -> Vec<String> {
+    let root = agent_core::asks::root();
+    tag_asks(tags)
+        .map(|id| cli::brief_decision(&root, id))
+        .map(|line| line.trim_end_matches('\n').to_string())
+        .filter(|line| !line.is_empty())
         .collect()
+}
+
+/// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
+fn human_decided(tags: &str) -> bool {
+    let root = agent_core::asks::root();
+    tag_asks(tags).any(|id| !cli::human_decision(&root, id).is_empty())
 }
 
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
 /// approve (or approved) and nothing else but case and closing punctuation: the word anywhere in free
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
-fn merge_approved(it: &Value, head: &str) -> Option<String> {
+pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
@@ -133,10 +131,14 @@ fn merge_approved(it: &Value, head: &str) -> Option<String> {
         return None;
     }
     let said = cli::human_answer(&agent_core::asks::root(), id)?;
-    let said = said.strip_prefix("in session: ").unwrap_or(&said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$")
-        .is_match(&said.to_lowercase())
-        .then(|| id.to_string())
+    approve_said(&said).then(|| id.to_string())
+}
+
+/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
+/// prefix of an answer typed in a session.
+pub(super) fn approve_said(said: &str) -> bool {
+    let said = said.strip_prefix("in session: ").unwrap_or(said);
+    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
@@ -260,7 +262,10 @@ fn pr_line(it: &Value) -> Option<String> {
     };
     let pr = pr.split(' ').next().filter(|p| !p.is_empty())?;
     if key_text(it, "partial") != "yes" {
-        return Some(format!("An earlier run of this item already opened {pr}: check out its head branch ({}), continue the work there and push to it. Do not open a second PR.", checkout_words(it, pr)));
+        let now = now_head(it, pr).map_or(String::new(), |h| {
+            format!(" Its head is at {} now.", short(&h))
+        });
+        return Some(format!("An earlier run of this item already opened {pr}: check out its head branch ({}), continue the work there and push to it.{now} Do not open a second PR.", checkout_words(it, pr)));
     }
     let (landed, left) = (partial_landed(it), partial_left(it));
     if let Some(first) = left.first() {
@@ -286,6 +291,8 @@ struct Try {
     n: String,
     head: String,
     conflict: bool,
+    /// The head its forge read at this start, when it moved off the stamped one (now_head).
+    moved: Option<String>,
 }
 
 impl Try {
@@ -294,17 +301,44 @@ impl Try {
         let stamp = key_text(it, key);
         let mut w = stamp.split(' ');
         let mut next = || w.next().unwrap_or("").to_string();
+        let (n, head, conflict) = (next(), next(), next() == "conflict");
+        let pr = if own.is_empty() {
+            key_text(it, "pr")
+        } else {
+            own
+        };
+        let moved = now_head(it, &pr).filter(|now| *now != head);
         Try {
-            n: next(),
-            head: next(),
-            conflict: next() == "conflict",
-            pr: if own.is_empty() {
-                key_text(it, "pr")
-            } else {
-                own
-            },
+            pr,
+            n,
+            head,
+            conflict,
+            moved,
         }
     }
+
+    /// The head the PR is at: its forge's at this start, else the stamped one.
+    fn now(&self) -> &str {
+        self.moved.as_deref().unwrap_or(&self.head)
+    }
+
+    /// The sentence that says its head moved since the try was stamped, or nothing.
+    fn moved_line(&self) -> String {
+        self.moved.as_ref().map_or(String::new(), |now| {
+            format!(
+                " Its head has moved since that try was stamped{}: it is at {} now, so read its checks and diff there.",
+                at_head(&self.head),
+                short(now)
+            )
+        })
+    }
+}
+
+/// The head of `pr` its forge read when this start loaded the item (startload.rs pr_head: `<pr> <head>`).
+fn now_head(it: &Value, pr: &str) -> Option<String> {
+    let v = key_text(it, "pr_head");
+    let (of, head) = v.split_once(' ')?;
+    (of == pr && !head.is_empty()).then(|| head.to_string())
 }
 
 /// A `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came back after
@@ -421,7 +455,7 @@ fn no_human(slug: &str) -> String {
 /// answer resumes the run with the decision in its brief, where a Claude plan item waits in its pane at
 /// the plan. A start that cannot resume, after the human decided, builds on that decision instead.
 fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
-    if !ask_decisions(tags).is_empty() {
+    if human_decided(tags) {
         return vec![
             format!("This is a plan item whose plan, ~/.claude/plans/{slug}.md, the human has decided on below: build it if they approved it, or revise it and post it for approval again if they asked for changes."),
             String::new(),
@@ -498,9 +532,9 @@ impl Start<'_> {
         self.it.at("task").text()
     }
 
-    /// What the human told this item since it last ran: the answers of the asks that released it,
-    /// then its comments.
-    fn human_words(&self) -> Vec<String> {
+    /// What this item was told since it last ran: the answers of the asks that released it, then its
+    /// comments.
+    fn brief_words(&self) -> Vec<String> {
         let mut out = ask_decisions(&self.tags);
         out.extend(comments(self.it));
         out
@@ -560,7 +594,7 @@ impl Start<'_> {
         let key = Self::row_key(&row);
         let slug = &self.slug;
         let mut out = vec![self.task(), String::new()];
-        out.extend(self.human_words());
+        out.extend(self.brief_words());
         out.extend([
             "This runs in a Claude Code cloud session on a fresh clone of the repo: no local skills, hooks, agent-queue or agent-land. Follow the repo's own CLAUDE.md and tooling.".to_string(),
             "Work on a new branch, run the repo's own tests for what you changed, push, and open a pull request. Never merge it.".to_string(),
@@ -582,7 +616,7 @@ impl Start<'_> {
         };
         let first = format!("This is agent-queue item {slug}. Your last run on it {why}");
         let mut out = vec![first];
-        out.extend(self.human_words());
+        out.extend(self.brief_words());
         if key_text(it, "mode") == "plan" {
             out.push("If the human approved your plan, build it now. If they asked for changes, revise the plan and post it for approval again, the same way.".into());
         }
@@ -630,7 +664,7 @@ impl Start<'_> {
                 format!("/fix-ci {pr}")
             },
             String::new(),
-            format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{first}"),
+            format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{}{first}", t.moved_line()),
             format!("Work on the PR's own branch, never a new one: {checkout} (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."),
             format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."),
             if self.headless() { no_human(slug) } else { ask_rule("") },
@@ -643,7 +677,7 @@ impl Start<'_> {
     fn land(&self) -> Vec<String> {
         let (it, slug) = (self.it, &self.slug);
         let t = Try::of(it, "land_tries");
-        let (pr, n, head, tries) = (&t.pr, &t.n, &t.head, self.tries);
+        let (pr, n, head, tries) = (&t.pr, &t.n, t.now(), self.tries);
         let num = number(pr);
         let (repo, land_repo) = (repo_flag(pr, " -R "), repo_flag(pr, " --repo "));
         let (how, checkout, close) = match Forge::of(it, pr) {
@@ -666,17 +700,18 @@ impl Start<'_> {
                 String::new(),
             ),
         };
-        let at = at_head(head);
+        let at = at_head(&t.head);
+        let moved = t.moved_line();
         let mut out = vec![if t.conflict {
-            format!("This is agent-queue item {slug}. Its PR {pr} is open and in conflict with its base{at}, so its checks cannot run, and the session that opened it has ended without merging it, so this session decides it: merge its base into its branch and resolve the conflicts (never a rebase or a force push), then land it, or close it (try {n} of {tries}).")
+            format!("This is agent-queue item {slug}. Its PR {pr} is open and in conflict with its base{at}, so its checks cannot run, and the session that opened it has ended without merging it, so this session decides it: merge its base into its branch and resolve the conflicts (never a rebase or a force push), then land it, or close it (try {n} of {tries}).{moved}")
         } else {
-            format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).")
+            format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).{moved}")
         }];
         if human_approves(&self.tags) {
             out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
             } else {
-                format!("This PR is the human's to approve, and they have not approved it{at}: no agent merges it, so fix what blocks it and leave it parked for their approval.")
+                format!("This PR is the human's to approve, and they have not approved it{}: no agent merges it, so fix what blocks it and leave it parked for their approval.", at_head(head))
             });
         }
         out.extend([
@@ -713,7 +748,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
+        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
         reads::item_tier(self.it, &cleanup) == 3
     }
 
@@ -729,7 +764,9 @@ impl Start<'_> {
             human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let kinds = Kinds::load(Path::new(&sys::var("DISPATCH_KINDS").unwrap_or_default()))?;
+        let kinds = Kinds::load(Path::new(
+            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+        ))?;
         let mut kind = kind_or(self.it, |text| row_head(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
@@ -784,7 +821,7 @@ impl Start<'_> {
             task = format!("{}{} {task}", s.entry, s.pr_only);
         }
         out.extend([task, String::new()]);
-        out.extend(self.human_words());
+        out.extend(self.brief_words());
         out.extend(handoff_line(it));
         out.extend(salvage_line(it));
         out.extend(lost_line(it));
@@ -1037,6 +1074,35 @@ mod tests {
         // pr: and merged: out of step prove none of the pr: list
         let it = v(r#"{"partial":"yes","pr":"o/a#1 o/b#2","merged":"x"}"#);
         assert!(partial_landed(&it).is_empty());
+    }
+
+    #[test]
+    fn a_verify_item_starts_on_its_own_task_and_closes_on_proof_whatever_its_title_parses_as() {
+        let it = r#"{"slug":"verify-gm-5-3","mode":"oneshot","project":"agent-runtime","title":"check(ui): verify gm-5 ranked matches","task":"Verify epic gm-5 on game.","type":"check","tags":"verify","row":"game:gm-9","owner":"agent"}"#;
+        let out = said(it, "claude", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(out.contains("a verify row: it ends on live proof, never a PR or agent-land"));
+        assert!(out.contains(r#"agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok"#));
+        for absent in ["/one-shot", "red-fix gate", "already opened"] {
+            assert!(!out.contains(absent), "{absent}");
+        }
+        // A headless harness gets no entry skill to read either.
+        let out = said(it, "codex", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(!out.contains("SKILL.md"));
+        // NEGATIVE CONTROL: without the tag the same check item is a /one-shot that lands a PR.
+        let plain = it.replace(r#""tags":"verify","#, "");
+        assert!(said(&plain, "claude", |s| s.brief().unwrap()).starts_with("/one-shot"));
+    }
+
+    #[test]
+    fn a_cloud_brief_names_the_item_and_task_lines_and_leaves_out_local_tooling() {
+        let it = r#"{"slug":"cloud-fix","mode":"oneshot","project":"game","title":"fix(game): x","task":"fix(game): x"}"#;
+        let out = said(it, "claude-cloud", |s| s.brief().unwrap());
+        assert!(out.starts_with("fix(game): x\n"), "{out}");
+        assert!(out.contains(r#"The PR body carries the line "Item: cloud-fix""#));
+        assert!(out.contains("Never merge it"));
+        assert!(!out.contains("/one-shot") && !out.contains("agent-land <N>"));
     }
 
     #[test]

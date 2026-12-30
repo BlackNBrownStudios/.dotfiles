@@ -1169,17 +1169,10 @@ pub fn night(i: &Inputs) -> Night {
 /// The newest `system-health-*.md` written at or after `since`: its "## Issues Detected"
 /// bullets, each without its "-> do:" hint.
 pub fn host_issues(dir: &Path, since: i64) -> Vec<String> {
-    let newest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("system-health-") && n.ends_with(".md"))
-        })
-        .max();
+    let newest = agent_core::paths::files_named(dir, |n| {
+        n.starts_with("system-health-") && n.ends_with(".md")
+    })
+    .pop();
     let Some(f) = newest else { return vec![] };
     let fresh = std::fs::metadata(&f)
         .and_then(|m| m.modified())

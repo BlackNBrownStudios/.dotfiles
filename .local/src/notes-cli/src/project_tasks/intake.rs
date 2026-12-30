@@ -73,7 +73,7 @@ pub(crate) fn file(
         path,
         content,
     };
-    if d.joins_twin(p, writer) || owned_elsewhere(name, &d.content, writer) {
+    if d.refused(p, writer) {
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)
@@ -88,6 +88,7 @@ pub(super) fn row_line<'a>(typed: &'a str, details: &[String]) -> Result<(&'a st
     if text.is_empty() {
         bail!("nothing to add (provide task text)");
     }
+    projects::refuse_retired_tag("", text)?;
     let mut row_details = details.to_vec();
     if !more.trim().is_empty() {
         row_details.insert(0, md::dedent(more));
@@ -139,6 +140,35 @@ impl Draft<'_> {
                 eprintln!("could not mark the open row #requested: {e}");
             }
         }
+        true
+    }
+}
+
+impl Draft<'_> {
+    /// Whether the add exits 3 with nothing written: the row twins an open one, files again one
+    /// the human dropped, or is owned by another live item.
+    fn refused(&self, p: &Profile, writer: &Writer) -> bool {
+        self.joins_twin(p, writer)
+            || self.refiles_human_drop(writer)
+            || owned_elsewhere(self.name, &self.content, writer)
+    }
+
+    /// Whether the row files again one the human dropped ([`human_dropped_twin`]), refused (exit 3)
+    /// unless the words are the human's: a person at a terminal, or a human `--want` channel.
+    fn refiles_human_drop(&self, writer: &Writer) -> bool {
+        if writer.person || self.want.is_some_and(crate::projects::human_channel) {
+            return false;
+        }
+        let Some((at, row)) =
+            human_dropped_twin(&self.proj_dir, &self.path, &self.content, self.text)
+        else {
+            return false;
+        };
+        eprintln!(
+            "the human dropped this row on {}: {}; only the human files it again, so nothing was added",
+            at.display(),
+            row.trim()
+        );
         true
     }
 }
@@ -267,7 +297,11 @@ fn inbox_block(
     }
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    let path = inbox_put(p, proj_dir, name, &block)?;
+    let (path, held) = inbox_put(p, proj_dir, name, &block)?;
+    // A twin kept by its cause is the line the inbox holds, so it is what is printed and recorded.
+    if held != block[0].trim_end() {
+        block = vec![held];
+    }
     log.info(
         "ptask",
         &format!("inboxed in {} ({name}){note}", path.display()),

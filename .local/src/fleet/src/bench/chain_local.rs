@@ -5,6 +5,7 @@
 use super::reds::key as idx;
 use super::vals::each;
 use crate::json::{self, Value};
+use crate::text::records;
 use std::process::{Command, Stdio};
 
 /// items_owned: each item, a review item marked `validate_live: true` when its validator is a live
@@ -59,14 +60,6 @@ pub fn prio_text(pd: &Value) -> Result<String, String> {
     Ok(out)
 }
 
-/// The lines of a text as awk reads them: a last line with no newline still counts.
-fn lines(text: &str) -> Vec<&str> {
-    match text {
-        "" => Vec::new(),
-        t => t.strip_suffix('\n').unwrap_or(t).split('\n').collect(),
-    }
-}
-
 /// A `key=value` line's key, as awk -F= reads `$1`.
 fn key_of(line: &str) -> &str {
     line.split('=').next().unwrap_or_default()
@@ -78,15 +71,12 @@ pub fn kv_overlay(keys: &str, over: &str, base: &str) -> String {
     let fix: Vec<&str> = keys.split_whitespace().collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = String::new();
-    for l in lines(over).into_iter().filter(|l| fix.contains(&key_of(l))) {
+    for l in records(over).filter(|l| fix.contains(&key_of(l))) {
         seen.insert(key_of(l));
         out.push_str(l);
         out.push('\n');
     }
-    for l in lines(base)
-        .into_iter()
-        .filter(|l| !seen.contains(key_of(l)))
-    {
+    for l in records(base).filter(|l| !seen.contains(key_of(l))) {
         out.push_str(l);
         out.push('\n');
     }
@@ -128,7 +118,7 @@ fn dup_pairs(text: Option<&str>) -> String {
 /// from before shape-grow printed it.
 fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     let at = text.and_then(|s| {
-        let first = *lines(s).first()?;
+        let first = records(s).next()?;
         let rest = first.strip_prefix("# scanned ")?;
         let (n, _) = rest.split_once(' ')?;
         n.bytes()
@@ -141,12 +131,9 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     if t - at > max_s {
         return "copy_stock_over=?\nfn_over_cap=?\n".into();
     }
-    let over = lines(text)
-        .iter()
-        .filter(|l| l.starts_with("over "))
-        .count();
+    let over = records(text).filter(|l| l.starts_with("over ")).count();
     let mut caps = None;
-    for l in lines(text) {
+    for l in records(text) {
         let Some((k, n)) = l.split_once('=') else {
             continue;
         };
@@ -160,9 +147,9 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     format!("copy_stock_over={over}\nfn_over_cap={caps}\n")
 }
 
-/// The dups command's answer (BENCH_DUPS_CMD, words split on blanks), none when it fails or
-/// cannot start.
-pub fn dups(cmd: &str) -> Option<String> {
+/// A count command's answer (BENCH_DUPS_CMD, BENCH_BASH_LEFT_CMD; words split on blanks), none when
+/// it fails or cannot start.
+pub fn command_text(cmd: &str) -> Option<String> {
     let mut words = cmd.split_whitespace();
     let prog = words.next()?;
     let out = crate::output(
@@ -175,6 +162,21 @@ pub fn dups(cmd: &str) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// bash_left and its note from `lint-port-ratchet.py --bash-left`'s answer (tests/lint-port-ratchet.py
+/// holds the one definition of a bash code line): its `bash_left=` line when that is a whole number,
+/// and its `bash_left_note=` line; `bash_left=?` alone when the command failed or printed no count.
+pub fn bash_left_lines(text: Option<&str>) -> String {
+    let text = text.unwrap_or_default();
+    let line = |key: &str| records(text).find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
+    match line("bash_left") {
+        Some(n) if agent_core::digits(n) => match line("bash_left_note") {
+            Some(note) => format!("bash_left={n}\nbash_left_note={note}\n"),
+            None => format!("bash_left={n}\n"),
+        },
+        _ => "bash_left=?\n".into(),
+    }
 }
 
 /// The FAIL lines of the last notes doctor run that doctor_fail counts, as written. A stage-gate
@@ -344,6 +346,24 @@ mod tests {
         assert!(local_figures(&l(Some(doc))).starts_with("doctor_fail=4\ndup_pairs="));
         assert!(local_figures(&l(Some(""))).starts_with("doctor_fail=0\n"));
         assert!(local_figures(&l(None)).starts_with("doctor_fail=?\n"));
+    }
+
+    #[test]
+    fn bash_left_takes_the_count_and_its_note_and_reads_unread_as_a_question_mark() {
+        let out = "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\nunmarked 9 a.sh\n";
+        assert_eq!(
+            bash_left_lines(Some(out)),
+            "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\n"
+        );
+        assert_eq!(bash_left_lines(Some("bash_left=5\n")), "bash_left=5\n");
+        for unread in [
+            None,
+            Some(""),
+            Some("bash_left=\n"),
+            Some("bash_left=1.5\nbash_left_note=x\n"),
+        ] {
+            assert_eq!(bash_left_lines(unread), "bash_left=?\n", "{unread:?}");
+        }
     }
 
     #[test]

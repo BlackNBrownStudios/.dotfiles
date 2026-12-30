@@ -1,14 +1,14 @@
-//! The queue reads of fleet-dispatch that ASK_JQ (lib/human-ask.sh's `fresh_ask`, plus `runs_now`) and
-//! the chain test decided in jq (plan P130): the order a pass starts items in, the sessions a run-now
-//! item may park, and the high items queued too long.
+//! The queue reads of fleet-dispatch that jq decided (lib/human-ask.sh's `fresh_ask`, `runs_now`) and
+//! the chain test (plan P130): the order a pass starts items in and the high items queued too long.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); each reads the queue
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
 //! pass-order --now N --fresh-h H            the items in the order a pass tries them, one JSON line each (queue.sh pass_order)
-//! preempt-victims --now N --fresh-h H --me HOST --units U   `<slug> <server> <session> <sessions>` of each runner session a run-now item of U units may park (queue.sh)
-//! starved-items --now N --fresh-h H --cut EPOCH             `<slug> (<priority>[, red][, ask], queued <time>)` of each urgent, high or run-now item queued (`t`) before EPOCH (`starved`, starved.rs)
+//! run-now-label < item                      `urgent` or `ask`, the word the run log names an item that runs now by (queue.sh prep_floor)
+//! item-without [--slug S] [--slugs-file F] [--items-file F] < items   the items whose slug none of those name (queue.sh round_picks, claude_only_skip)
+//! round-pool --pick S [--reserved R] < pool the pool behind the pick S: the items after it and the one R reserved units for (queue.sh round_picks)
 
-use super::op::{lines, Ops};
+use super::op::{item, lines, text_out, Ops};
 use crate::call::{need, whole, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -32,9 +32,60 @@ pub(crate) fn fresh_ask(it: &Value, now: i64, h: f64) -> Result<bool, String> {
     human_ask(it)
 }
 
-/// ASK_JQ's `runs_now`: what preempts and reserves run units: urgent, or a fresh ask.
+/// ASK_JQ's `runs_now`: what reserves run units: urgent, or a fresh ask.
 pub(crate) fn runs_now(it: &Value, now: i64, h: f64) -> Result<bool, String> {
     Ok(it.at("priority").as_str() == Some("urgent") || fresh_ask(it, now, h)?)
+}
+
+/// `urgent` or `ask`: the word the run log names an item that runs now by.
+pub(crate) fn runs_now_label(it: &Value) -> &'static str {
+    if it.at("priority").as_str() == Some("urgent") {
+        "urgent"
+    } else {
+        "ask"
+    }
+}
+
+/// The slugs a call names: `--slug`, and the lines of `--slugs-file` and the items of `--items-file`.
+fn named(c: &Call) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = c.flag("--slug").map(String::from).into_iter().collect();
+    if let Some(f) = c.flag("--slugs-file") {
+        let text = c.read_file("--slugs-file", f)?;
+        out.extend(text.lines().filter(|l| !l.is_empty()).map(String::from));
+    }
+    if let Some(f) = c.flag("--items-file") {
+        let text = c.read_file("--items-file", f)?;
+        out.extend(json::slurp(&text, f)?.iter().map(|i| i.at("slug").text()));
+    }
+    Ok(out)
+}
+
+/// `select(.slug as $s | any($d[]; .slug == $s) | not)`: the items none of `gone` names.
+pub(crate) fn item_without<'a>(items: &'a [Value], gone: &[String]) -> Vec<&'a Value> {
+    items
+        .iter()
+        .filter(|it| {
+            it.at("slug")
+                .as_str()
+                .is_none_or(|s| !gone.iter().any(|g| g == s))
+        })
+        .collect()
+}
+
+/// round_picks' pool once `pick` is taken: the items behind it, and the one `reserved` units for;
+/// with `pick` not in the pool, every item but it.
+pub(crate) fn round_pool<'a>(pool: &'a [Value], pick: &str, reserved: &str) -> Vec<&'a Value> {
+    let at = pool
+        .iter()
+        .position(|it| it.at("slug").as_str() == Some(pick));
+    pool.iter()
+        .enumerate()
+        .filter(|(i, it)| {
+            let slug = it.at("slug").as_str();
+            slug != Some(pick) && (at.is_none_or(|k| *i > k) || slug == Some(reserved))
+        })
+        .map(|(_, it)| it)
+        .collect()
 }
 
 /// `(" " + (.tags // "") + " ") | contains(" <t> ")`: a tags string that is no string is jq's error.
@@ -125,66 +176,6 @@ pub fn pass_order(items: &[Value], now: i64, h: f64) -> Result<Vec<String>, Stri
         .collect())
 }
 
-/// The units a weight takes in a preempt's sort key: heavy is 2, any other weight 1.
-fn weight_key(it: &Value) -> f64 {
-    if it.or("weight", &Value::Str("light".into())).as_str() == Some("heavy") {
-        2.0
-    } else {
-        1.0
-    }
-}
-
-/// queue.sh `preempt_victims`: the runner sessions of this host's claude items (state past
-/// queued, started by dispatch, in a `<server>:<session>` form, not themselves run-now), biggest
-/// weight at or over `units` first, then the lowest priority, then the newest start.
-pub fn preempt_victims(
-    items: &[Value],
-    me: &str,
-    units: f64,
-    now: i64,
-    h: f64,
-) -> Result<Vec<String>, String> {
-    let mut mine = Vec::new();
-    for it in items {
-        let (empty, claude) = (Value::Str(String::new()), Value::Str("claude".into()));
-        let host = it.or("host", &empty);
-        let agent = it.or("agent", &claude);
-        let session = it.or("session", &empty).as_str();
-        if it.at("state").as_str() != Some("queued")
-            && it.at("by").as_str() == Some("dispatch")
-            && (host.as_str() == Some("") || host.as_str() == Some(me))
-            && agent.as_str() == Some("claude")
-            && !runs_now(it, now, h)?
-            && session.is_some_and(|s| s.contains(':'))
-        {
-            mine.push(it);
-        }
-    }
-    let rank = |it: &Value| match it.or("priority", &Value::Str("high".into())).as_str() {
-        Some("normal") => 2.0,
-        Some("low") => 3.0,
-        _ => 1.0,
-    };
-    let key = |it: &&Value| {
-        json::Value::Arr(vec![
-            Value::Bool(weight_key(it) >= units),
-            Value::Num(rank(it)),
-            it.or("started", &Value::Str(String::new())).clone(),
-        ])
-    };
-    let mut sorted = json::sort_by(mine, key);
-    sorted.reverse();
-    Ok(sorted
-        .into_iter()
-        .map(|it| {
-            let s = it.at("session").as_str().unwrap_or("");
-            let (server, session) = s.split_once(':').unwrap_or((s, ""));
-            let sessions = it.or("sessions", &Value::Str(String::new())).text();
-            format!("{} {server} {session} {sessions}", it.at("slug").text())
-        })
-        .collect())
-}
-
 /// The former bash `starved_items`: the urgent, high and run-now items whose `t` is before `cut`, oldest
 /// first, each as its slug, priority, the red or ask mark and its queued time.
 pub fn starved_items(
@@ -229,26 +220,33 @@ pub(crate) const OPS: &Ops = &[
         let (now, h) = fresh(c)?;
         lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
     }),
+    ("run-now-label", &[], 0, |c| {
+        Ok(text_out(runs_now_label(&item(c)?)))
+    }),
     (
-        "preempt-victims",
-        &["--now", "--fresh-h", "--me", "--units"],
+        "item-without",
+        &["--slug", "--slugs-file", "--items-file"],
         0,
         |c| {
-            let (now, h) = fresh(c)?;
-            let units = whole(c, "--units")?;
-            lines(preempt_victims(
-                &slurp(&c.stdin_text()?)?,
-                need(c, "--me")?,
-                units,
-                now,
-                h,
-            )?)
+            let items = slurp(&c.stdin_text()?)?;
+            let gone = named(c)?;
+            lines(
+                item_without(&items, &gone)
+                    .iter()
+                    .map(|i| i.to_json())
+                    .collect(),
+            )
         },
     ),
-    ("starved-items", &["--now", "--fresh-h", "--cut"], 0, |c| {
-        let (now, h) = fresh(c)?;
-        let cut = json::parse(need(c, "--cut")?).ok_or("starved-items: --cut is no JSON value")?;
-        lines(starved_items(&slurp(&c.stdin_text()?)?, &cut, now, h)?)
+    ("round-pool", &["--pick", "--reserved"], 0, |c| {
+        let pool = slurp(&c.stdin_text()?)?;
+        let reserved = c.flag("--reserved").unwrap_or_default();
+        lines(
+            round_pool(&pool, need(c, "--pick")?, reserved)
+                .iter()
+                .map(|i| i.to_json())
+                .collect(),
+        )
     }),
 ];
 
@@ -302,6 +300,39 @@ mod tests {
     }
 
     #[test]
+    fn a_red_with_a_pos_stays_a_red_and_only_a_whole_cause_tag_owns_one() {
+        let q = items(&[
+            r#"{"slug":"r1","tags":"red"}"#,
+            r#"{"slug":"b2","pos":2}"#,
+            r#"{"slug":"b1","pos":1}"#,
+            r#"{"slug":"r2","tags":"red","pos":3}"#,
+        ]);
+        assert_eq!(
+            slugs(pass_order(&q, NOW, 24.0).unwrap()),
+            ["r1", "r2", "b1", "b2"]
+        );
+        // NEGATIVE CONTROL: a tag that only starts with "cause", or a bare "cause:", owns no red
+        let q = items(&[
+            r#"{"slug":"z","priority":"high"}"#,
+            r#"{"slug":"o1","tags":"caused-by-x"}"#,
+            r#"{"slug":"o2","tags":"needs:cluster cause:"}"#,
+            r#"{"slug":"o3","tags":"needs:cluster cause:ff3d2046"}"#,
+        ]);
+        assert_eq!(
+            slugs(pass_order(&q, NOW, 24.0).unwrap()),
+            ["o3", "z", "o1", "o2"]
+        );
+        // with no red, place, run-now, cause, chain or short item the order is the queue's
+        let q = items(&[
+            r#"{"slug":"b"}"#,
+            r#"{"slug":"a","tags":""}"#,
+            r#"{"slug":"c","priority":"high","plan":"/p.md"}"#,
+        ]);
+        assert_eq!(slugs(pass_order(&q, NOW, 24.0).unwrap()), ["b", "a", "c"]);
+        assert!(pass_order(&[], NOW, 24.0).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_fresh_ask_is_a_human_ask_asked_inside_the_window() {
         let ask = |asked: &str, extra: &str| {
             parse(&format!(
@@ -316,24 +347,6 @@ mod tests {
         assert!(!fresh_ask(&ask("2027-01-15", ""), NOW, 0.0).unwrap());
         assert!(!fresh_ask(&parse(r##"{"tags":"#requested"}"##).unwrap(), NOW, 24.0).unwrap());
         assert!(runs_now(&parse(r#"{"priority":"urgent"}"#).unwrap(), NOW, 0.0).unwrap());
-    }
-
-    #[test]
-    fn preempt_victims_take_the_big_low_and_newest_first() {
-        let q = items(&[
-            r#"{"slug":"a","state":"running","by":"dispatch","session":"s:a","priority":"normal","started":"1","sessions":"x y"}"#,
-            r#"{"slug":"b","state":"running","by":"dispatch","session":"s:b","priority":"low","started":"2","weight":"heavy"}"#,
-            r#"{"slug":"c","state":"running","by":"dispatch","session":"s:c","priority":"low","started":"3"}"#,
-            r#"{"slug":"q","state":"queued","by":"dispatch","session":"s:q"}"#,
-            r#"{"slug":"h","state":"running","by":"dispatch","session":"s:h","host":"other"}"#,
-            r#"{"slug":"u","state":"running","by":"dispatch","session":"s:u","priority":"urgent"}"#,
-            r#"{"slug":"n","state":"running","by":"dispatch","session":"nocolon"}"#,
-            r#"{"slug":"g","state":"running","by":"dispatch","session":"s:g","agent":"codex"}"#,
-            r#"{"slug":"m","state":"running","by":"hand","session":"s:m"}"#,
-        ]);
-        let out = preempt_victims(&q, "me", 2.0, NOW, 24.0).unwrap();
-        // heavy meets 2 units, so b first; then the light ones, low before normal
-        assert_eq!(out, ["b s b ", "c s c ", "a s a x y"]); // u is itself run-now, so no victim
     }
 
     #[test]
@@ -357,6 +370,60 @@ mod tests {
         );
         // NEGATIVE CONTROL: with no ask window the normal ask is not starved
         assert_eq!(starved_items(&q, &cut, NOW, 0.0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_run_log_names_an_item_that_runs_now_urgent_or_ask() {
+        assert_eq!(
+            runs_now_label(&parse(r#"{"priority":"urgent"}"#).unwrap()),
+            "urgent"
+        );
+        // NEGATIVE CONTROL: any other priority is the human's ask
+        assert_eq!(
+            runs_now_label(&parse(r#"{"priority":"high"}"#).unwrap()),
+            "ask"
+        );
+        assert_eq!(runs_now_label(&Value::Null), "ask");
+    }
+
+    #[test]
+    fn items_without_drops_each_named_slug_and_keeps_the_order() {
+        let q = items(&[r#"{"slug":"a"}"#, r#"{"slug":"b"}"#, r#"{"slug":"c"}"#]);
+        let left = |gone: &[&str]| -> Vec<String> {
+            let gone: Vec<String> = gone.iter().map(|s| s.to_string()).collect();
+            item_without(&q, &gone)
+                .iter()
+                .map(|i| i.at("slug").text())
+                .collect()
+        };
+        assert_eq!(left(&["b"]), ["a", "c"]);
+        assert_eq!(left(&["a", "c"]), ["b"]);
+        // NEGATIVE CONTROL: none named, or one not in the queue, drops nothing
+        assert_eq!(left(&[]), ["a", "b", "c"]);
+        assert_eq!(left(&["z"]), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_round_pool_is_what_follows_the_pick_and_the_item_that_reserved_units() {
+        let q = items(&[
+            r#"{"slug":"a"}"#,
+            r#"{"slug":"b"}"#,
+            r#"{"slug":"c"}"#,
+            r#"{"slug":"d"}"#,
+        ]);
+        let pool = |pick: &str, reserved: &str| -> Vec<String> {
+            round_pool(&q, pick, reserved)
+                .iter()
+                .map(|i| i.at("slug").text())
+                .collect()
+        };
+        assert_eq!(pool("b", ""), ["c", "d"]);
+        // the reserved item ahead of the pick stays
+        assert_eq!(pool("c", "a"), ["a", "d"]);
+        // NEGATIVE CONTROL: a pick outside the pool leaves every other item, and the reserved one
+        // is not the pick itself
+        assert_eq!(pool("z", ""), ["a", "b", "c", "d"]);
+        assert_eq!(pool("c", "c"), ["d"]);
     }
 
     #[test]

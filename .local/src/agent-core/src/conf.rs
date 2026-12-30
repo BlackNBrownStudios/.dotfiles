@@ -3,7 +3,7 @@
 //! and `agent-ask trace` read them here.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `s` trimmed, with one level of matching `"` or `'` quotes removed.
 pub fn unquote(s: &str) -> &str {
@@ -446,6 +446,30 @@ pub fn kv(text: &str, keys: &[&str], home: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// The runner confs: `$AGENTCTL_CONF_DIR`, else `~/.config/agentctl/agents`.
+pub fn runner_dir() -> PathBuf {
+    crate::paths::env_path("AGENTCTL_CONF_DIR")
+        .unwrap_or_else(|| crate::session::home().join(".config/agentctl/agents"))
+}
+
+/// `name` in runner `id`'s conf (`<runner_dir>/<id>.conf`), read as sourcing it sets it, a later
+/// line winning. The conf line is a runner tunable's one home, changed by a PR to it. Err names the
+/// file, so a missing conf or line never becomes a value the reader made up.
+pub fn runner_value(id: &str, name: &str) -> Result<String, String> {
+    runner_value_in(&runner_dir(), id, name)
+}
+
+/// `runner_value` over the confs in `dir`.
+pub fn runner_value_in(dir: &Path, id: &str, name: &str) -> Result<String, String> {
+    let path = dir.join(format!("{id}.conf"));
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let home = crate::session::home();
+    kv(&text, &[name], &home.to_string_lossy())
+        .remove(name)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("{} sets no {name}", path.display()))
+}
+
 /// `<SO_LF_URL>/project/<SO_LF_PROJECT>/sessions/` from nightly-measure.conf; empty when either
 /// is unset. A session's page is this plus its id.
 pub fn langfuse_sessions(conf: &Path) -> String {
@@ -495,6 +519,25 @@ mod tests {
         let kv = kv_of("A=\"a \\\" b\nc\"\nB=1\n");
         assert_eq!(kv["A"], "a \" b\nc");
         assert_eq!(kv["B"], "1");
+    }
+
+    #[test]
+    fn a_runner_value_is_its_conf_line_and_a_missing_one_names_the_file() {
+        let dir = std::env::temp_dir().join(format!("conf-runner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("shepherd.conf"), "X=1\nX='60'\nE=\n").unwrap();
+        assert_eq!(runner_value_in(&dir, "shepherd", "X").unwrap(), "60");
+        // negative controls: no line, an empty line and no conf are errors naming the file
+        let e = runner_value_in(&dir, "shepherd", "Y").unwrap_err();
+        assert!(
+            e.contains("shepherd.conf") && e.contains("sets no Y"),
+            "{e}"
+        );
+        assert!(runner_value_in(&dir, "shepherd", "E").is_err());
+        assert!(runner_value_in(&dir, "gone", "X")
+            .unwrap_err()
+            .contains("gone.conf"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn kv_of(t: &str) -> HashMap<String, String> {

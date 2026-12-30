@@ -1,10 +1,9 @@
-//! Sessions' Lanes inner tab: each harness and model's canary grade beside its real work, from
-//! hub-core's `agent_lanes` (the reader agent-web draws too). Every cell is `Lane::cell`, so the
-//! two surfaces word each number the same; this file only lays the rows out.
+//! Sessions' Lanes inner tab: each harness and model's real work, from hub-core's `agent_lanes`
+//! (the reader agent-web draws too). Every cell is `Lane::cell`, so the two surfaces word each
+//! number the same; this file only lays the rows out.
 
 use hub_core::agent_lanes::{Lane, Lanes};
 use hub_core::table::Row;
-use hub_core::vocab::Level;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -13,23 +12,9 @@ use crate::fit::{cell, clip_line, Table};
 use crate::fmt::{heading, Palette};
 
 /// Every column, most important first, so the last drop first as the terminal narrows (a column
-/// not listed never shows): the lane, its canary pass rate beside claude's, and its real work.
-const KEEP: [&str; 13] = [
-    "harness",
-    "model",
-    "pass",
-    "claude",
-    "vs_claude",
-    "landed",
-    "items",
-    "per_pr",
-    "effort",
-    "context",
-    "runs",
-    "redo",
-    "min_run",
-];
-const RIGHT: [&str; 5] = ["runs", "items", "redo", "per_pr", "min_run"];
+/// not listed never shows): the lane, then its real work.
+const KEEP: [&str; 6] = ["harness", "model", "landed", "items", "per_pr", "redo"];
+const RIGHT: [&str; 3] = ["items", "redo", "per_pr"];
 
 fn cols(names: &[&str]) -> Vec<usize> {
     names
@@ -44,13 +29,12 @@ fn cols(names: &[&str]) -> Vec<usize> {
 }
 
 /// The page: the head with the lane count and fleet-bench's real-work window, each source that
-/// could not be read, the chips and the legend, then one row a lane the view keeps, a lane `below`
-/// claude in the bad hue. Not read yet says so and draws no rows, so a missing read never reads as
+/// could not be read, the chips and the legend, then one row a lane the view keeps. Not read yet says so and draws no rows, so a missing read never reads as
 /// no lanes.
 pub fn page(l: Option<&Lanes>, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'static>> {
     let Some(l) = l else {
         return vec![Line::styled(
-            "LANES  reading fleet-bench canary list and models...",
+            "LANES  reading fleet-bench models...",
             p.dim(),
         )];
     };
@@ -74,7 +58,7 @@ pub fn page(l: Option<&Lanes>, t: &DataTable, p: Palette, w: usize) -> Vec<Line<
     out.extend(DataTable::legend::<Lane>(p, w));
     if shown.is_empty() {
         let why = if l.rows.is_empty() {
-            "no lanes in either read"
+            "no lanes in the read"
         } else {
             "no lane matches (/ query, f state, x clears)"
         };
@@ -84,12 +68,9 @@ pub fn page(l: Option<&Lanes>, t: &DataTable, p: Palette, w: usize) -> Vec<Line<
     let rows = shown
         .iter()
         .map(|r| {
-            let st = if r.in_state("below") {
-                p.hue(Level::Bad)
-            } else {
-                Style::default()
-            };
-            Lane::COLUMNS.iter().map(|c| cell(r.cell(c), st)).collect()
+            (Lane::COLUMNS.iter())
+                .map(|c| cell(r.cell(c), Style::default()))
+                .collect()
         })
         .collect();
     out.extend(
@@ -120,21 +101,14 @@ mod tests {
                 Lane {
                     harness: "codex".into(),
                     model: "sol".into(),
-                    effort: "high".into(),
-                    runs: Some(162),
-                    pass: Some(0.691),
-                    claude: Some(0.65),
-                    vs_claude: "overlap".into(),
                     items: Some(4),
                     landed: Some(0.75),
                     redo: Some(1),
                     ..Lane::default()
                 },
                 Lane {
-                    harness: "codex".into(),
-                    model: "astra".into(),
-                    items: Some(1),
-                    landed: Some(1.0),
+                    harness: "opencode".into(),
+                    model: "glm".into(),
                     ..Lane::default()
                 },
             ],
@@ -153,22 +127,19 @@ mod tests {
             "{text:?}"
         );
         let sol = text.iter().find(|t| t.contains("sol")).expect("a sol row");
-        for want in ["codex", "high", "162", "69%", "65%", "overlap", "75%"] {
+        for want in ["codex", "4", "75%", "1"] {
             assert!(sol.contains(want), "{want} in {sol}");
         }
-        // A lane only real work knows: its canary columns are `-`, never 0.
-        let astra = text
-            .iter()
-            .find(|t| t.contains("astra"))
-            .expect("an astra row");
-        assert!(astra.contains(" - ") && !astra.contains(" 0 "), "{astra}");
+        // A lane with no done items: its work columns are `-`, never 0.
+        let glm = text.iter().find(|t| t.contains("glm")).expect("a glm row");
+        assert!(glm.contains(" - ") && !glm.contains(" 0 "), "{glm}");
     }
 
     #[test]
     fn the_state_chip_keeps_only_its_lanes() {
         let l = lanes();
         let t = DataTable {
-            view: hub_core::table::View::new::<Lane>("", "canary", "", ""),
+            view: hub_core::table::View::new::<Lane>("", "work", "", ""),
             ..Default::default()
         };
         let text: Vec<String> = page(Some(&l), &t, Palette::default(), 160)
@@ -177,7 +148,7 @@ mod tests {
             .collect();
         assert!(text.iter().any(|t| t.contains("1 of 2")), "{text:?}");
         assert!(text.iter().any(|t| t.contains("sol")), "{text:?}");
-        assert!(!text.iter().any(|t| t.contains("astra")), "{text:?}");
+        assert!(!text.iter().any(|t| t.contains("glm")), "{text:?}");
     }
 
     #[test]

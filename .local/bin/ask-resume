@@ -17,8 +17,9 @@
 # refuses a bare fleet command, which would reach the model as a prompt.
 #
 # `agent-ask answer` calls it with an id, so answering IS starting from any surface.
-# `--all` is the manual backstop for an answer recorded while runner.ask-resume.ENABLED was no or
-# whose resume could not start.
+# `--all` picks up an answer recorded while a hold stood (agent-hold runs it on each release of dispatch or
+# runners), while runner.ask-resume.ENABLED was no, or whose resume could not start; it exits 1 when one
+# still could not.
 #
 # Marking happens BEFORE running (`agent-ask mark-resumed`), so a resume that dies part
 # way is not retried forever. These commands create tickets and cut branches; re-running
@@ -49,10 +50,32 @@ command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PAT
 # A switched-off runner starts no MODEL resume and marks none resumed: `agentctl-run` would refuse the call
 # after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone. A `run:`
 # resume makes no model call, never reaches agentctl-run, and runs with the runner off.
+# The runners hold stops them too, so a fleet pause needs no switch of its own here.
+# shellcheck source=../lib/runners-hold.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/runners-hold.sh"
 model_resume_off() { # $1=id
+  local held
+  if held="$(runners_held)"; then
+    echo "ask-resume: $1: $held; nothing resumed (the release picks it up)" >&2; return 0
+  fi
   [ "$(agent-core settings runner-enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" = yes ] && return 1
   echo "ask-resume: $1: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
 }
+
+# start_held <ask id> <run: command>: a dispatch hold stands and grants neither the item the command starts nor
+# its row, so the start waits, unmarked, for the release: it opens a session, which is what the hold stops.
+start_held() {
+  local slug row held
+  [[ "$2" =~ $START_RE ]] || return 1
+  slug="${BASH_REMATCH[2]}"
+  row="$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.row // empty')"
+  held="$("$RUNNERS_HOLD_BIN" check dispatch --no-caller --for "$slug" ${row:+"${row##*:}"} 2>/dev/null)"
+  [ $? = 1 ] || return 1   # only exit 1 is a hold, as in runners_held
+  echo "ask-resume: $1: $held; nothing started (the release picks it up)" >&2
+}
+
+# resume_off <ask id> <command>: a hold or the runner's switch stops this resume now; why on stderr.
+resume_off() { if [[ "$2" == run:* ]]; then start_held "$@"; else model_resume_off "$1"; fi; }
 
 # Run one resume command, headless as the ask-resume agent (its conf: build role, its own
 # budget, never the answering runner's). agentctl-run
@@ -75,7 +98,7 @@ run_resume() { # $1=id $2=project $3=command
       *) echo "ask-resume: $id: the queue could not be read for its start target; ask-resume --all retries it" >&2; return 1 ;;
     esac
   fi
-  [[ "$cmd" == run:* ]] || ! model_resume_off "$id" || return 75   # EX_TEMPFAIL: not run, try again once it is on
+  ! resume_off "$id" "$cmd" || return 75   # EX_TEMPFAIL: not run, try again once it is on
   if [ "$DRY" = 1 ]; then
     if [[ "$cmd" == run:* ]]; then echo "would run: ${cmd#run:} $id   (ask $id)"; else echo "would run: agentctl-run --agent ask-resume -p '$cmd'   (ask $id, item $slug)"; fi
     return 0
@@ -105,11 +128,11 @@ run_resume() { # $1=id $2=project $3=command
   # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from agent-ask-due.service), so
   # under one the run gets its own scope. systemd sets INVOCATION_ID for a unit's processes.
   local detach=(setsid -f)
-  [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --quiet setsid -f)
+  [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --expand-environment=no --quiet setsid -f)
   if [[ "$cmd" == run:* ]]; then
     # shellcheck disable=SC2016 # $0 and $1 are the inner shell's: the label and the ask id
-    # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1.
-    if [ "$start" = 1 ]; then "${detach[@]}" bash -c "${cmd#run:}" ask-resume >>"$log/${project}.log" 2>&1 </dev/null
+    # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1. Detached, it would read as the human's own, so it names the ask.
+    if [ "$start" = 1 ]; then START_ORIGIN=ask "${detach[@]}" bash -c "${cmd#run:}" ask-resume >>"$log/${project}.log" 2>&1 </dev/null
     else "${detach[@]}" bash -c "${cmd#run:}"' "$1"' ask-resume "$id" >>"$log/${project}.log" 2>&1 </dev/null; fi
     return 0
   fi
@@ -128,7 +151,7 @@ run_resume() { # $1=id $2=project $3=command
     if [ -n "$(jq -r ".pr // empty" <<<"$it")" ]; then close review
     elif [ "$rc" = 0 ]; then close done --status ok --why "ask answered, the session ended clean with no PR"
     else close done --status failed --why "ask-resume run exited $rc with the item still running"; fi
-    exit "$rc"' ask-resume "$cmd" "${ASK_RESUME_MAX_TURNS:-60}" "$slug" "$sid" \
+    exit "$rc"' ask-resume "$cmd" 60 "$slug" "$sid" \
     >>"$log/${project}.log" 2>&1 </dev/null
 }
 
@@ -168,8 +191,8 @@ live_start_item() { # $1=command
   case "$state" in queued | running | review | '') printf '%s\n' "$cmd"; return 0 ;; esac
   row="$(jq -r '.row // empty' <<<"$it")"
   # Only a queued item is started: a running one is already on its way.
-  [ -n "$row" ] && live="$(agent-queue list --json --state queued)" || return 3
-  live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
+  [ -n "$row" ] && live="$(agent-queue list --json --state active)" || return 3
+  live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.state == "queued" and .slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
   [ -n "$live" ] || return 3
   printf '%s\n' "${cmd/--item $slug/--item $live}"
 }
@@ -188,11 +211,12 @@ if [ "$TARGET" != "--all" ]; then
 fi
 
 # --- drain everything -------------------------------------------------------
-n=0
+n=0 failed=0
 while IFS=$'\t' read -r id project cmd _answer; do
   [ -n "$id" ] || continue
   rc=0; run_resume "$id" "$project" "$cmd" || rc=$?
-  [ "$rc" = 75 ] || n=$((n + 1))
+  case "$rc" in 0) n=$((n + 1)) ;; 75) ;; *) failed=1 ;; esac
 done < <(agent-ask resumable --all 2>/dev/null)
 [ "$n" -gt 0 ] && echo "ask-resume: resumed $n" >&2
-exit 0
+exit "$failed"
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

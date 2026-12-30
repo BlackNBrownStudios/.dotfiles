@@ -12,8 +12,8 @@ fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
             Some(("agent".into(), "ag-1".into(), "open", 1))
         );
     assert_eq!(
-        w(&format!("{at}- [ ] fix(x): y #pts/5 <!-- id:ar-1 -->")),
-        Some(("agent-runtime".into(), "ar-1".into(), "open", 5))
+        w(&format!("{at}- [ ] fix(x): y #size/l <!-- id:ar-1 -->")),
+        Some(("agent-runtime".into(), "ar-1".into(), "open", 8))
     );
     assert_eq!(
         w(&format!("{at}- [/] fix(x): y #size/s <!-- id:ar-2 -->")).map(|t| t.2),
@@ -21,7 +21,7 @@ fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
     );
     assert_eq!(
         w(&format!(
-            "{at}- [x] fix(x): y #pts/3 <!-- id:ar-3 pr:12 -->"
+            "{at}- [x] fix(x): y #size/m <!-- id:ar-3 pr:12 -->"
         ))
         .map(|t| (t.2, t.3)),
         Some(("done", 3))
@@ -48,7 +48,7 @@ fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
     // A version note's rows have no checkbox and are closed: done, or dropped by marker.
     let v = "abc:personal/projects/current/agent-runtime/agent/versions/v0.2.0.md:";
     assert_eq!(
-        w(&format!("{v}- fix(x): y #pts/8 <!-- id:ar-5 -->")).map(|t| (t.2, t.3)),
+        w(&format!("{v}- fix(x): y #size/l <!-- id:ar-5 -->")).map(|t| (t.2, t.3)),
         Some(("done", 8))
     );
     assert_eq!(

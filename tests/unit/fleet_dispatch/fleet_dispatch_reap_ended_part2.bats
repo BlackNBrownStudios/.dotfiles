@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 150 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -113,7 +112,8 @@ load 'fleet_dispatch_reap_ended'
 
 # ar-6520: its partial (#3915) waited on ask KchbZD, and reap requeued it into a session with nothing to do;
 # that run's end would have parked it in review with a stuck row.
-@test "reap: a partial whose final landing waits on a pending ask waits queued on it, and the answer releases it with the partial kept" {
+# ar-11992: the next pass's sweep sends it back to its row behind the ask, and the row's promote reopens it, partial kept.
+@test "reap: a partial whose final landing waits on a pending ask goes back to its row behind it, and the answer and promote bring it back with the partial kept" {
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
   id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
@@ -121,12 +121,14 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .tags] | join(" ")')" "queued yes ask:$id=a+b"
-  # Held, it is settled: no second note, no stuck row.
+  # Held, it is settled: no second note, no stuck row; its row carries the wait, so the sweep returns it there.
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .end_reason, .partial, .pr] | join(" ")')" "done returned yes o/game#12"
   assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c "queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back "ask:$id=a+b"
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
   # NEGATIVE CONTROL: with the ask answered, an ended run goes back for its final landing as before.

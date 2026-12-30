@@ -116,6 +116,46 @@ outcome() {
   assert_output --partial 'result=exec-condition'
 }
 
+# ar-11646: project-index skipped every start from 2026-12-23 to 12-28 under a runners hold, and liveness read
+# each skip as the hold working.
+@test "every start skipped for LIVENESS_SKIP_AGE_S is a fault: its own line, or one fleet line under a runners hold" {
+  runner beta 'SCHEDULE=daily'
+  local r
+  for r in alpha beta; do
+    show "agentctl@$r.service" Result exec-condition
+    outcome "$r" WORKED 300000
+    show "agentctl-$r.timer" LastTriggerUSec "$(stamp 3600)"
+  done
+  sandbox_hold_runners
+  # A day of skips is the hold working.
+  for r in alpha beta; do printf '%s' "$((NOW - 86400))" > "$AGENTCTL_STATE_DIR/$r/skip_since"; done
+  liveness_run
+  assert_success
+  # Two days: one fleet line names the hold and each runner it held, and no runner line.
+  for r in alpha beta; do printf '%s' "$((NOW - 180000))" > "$AGENTCTL_STATE_DIR/$r/skip_since"; done
+  liveness_run
+  assert_failure
+  assert_line --partial 'fleet: 2 runner(s) skipped every start for 2 days or more under a runners hold (held: runners since'
+  assert_output --partial 'alpha ('
+  assert_output --partial 'beta ('
+  refute_line --partial 'alpha: '
+  # Released, each runner its own line, naming why its last start skipped.
+  sandbox_release_runners
+  printf 'state=idle\ndetail=held: runners\n' > "$AGENTCTL_STATE_DIR/alpha/status"
+  liveness_run
+  assert_failure
+  assert_line --partial 'alpha: every start skipped on exec-condition for'
+  assert_output --partial '(held: runners; its start checks:'
+  refute_output --partial 'fleet: '
+  # A start since then (its result no longer a skip) reads nothing from a stamp left over.
+  show agentctl@alpha.service Result success
+  show agentctl@beta.service Result success
+  outcome alpha WORKED 60
+  outcome beta WORKED 60
+  liveness_run
+  assert_success
+}
+
 @test "a unit waiting to restart is not running" {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   show agentctl@alpha.service ActiveState activating
@@ -160,6 +200,105 @@ outcome() {
   liveness_run
   assert_failure
   assert_output 'alpha: FAILED'
+}
+
+# filed <name> <seconds after its last-outcome> <queue item json> - job_fail_session's record of the run, and its item.
+filed() {
+  echo "$(($(stat -c %Y "$AGENTCTL_STATE_DIR/$1/last-outcome") + $2)) $1-fix" > "$AGENTCTL_STATE_DIR/$1/fail_filed"
+  printf '%s\n' "$3" > "$NOTES_FIXTURE/item.$1-fix"
+  printf '#!/bin/sh\ncat "$NOTES_FIXTURE/item.$2" 2>/dev/null\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
+# ar-2940: game-build has no schedule, so a red release's FAILED stood until the next release.
+@test "a FAILED run a session item was filed for is that item's; the same run STALLED is a fault" {
+  runner release
+  streak release 3
+  outcome release FAILED 0
+  local item
+  for item in '{"state":"queued"}' '{"state":"running"}' '{"state":"done","status":"ok"}'; do
+    filed release 1 "$item"
+    liveness_run
+    assert_success
+    assert_output ''
+  done
+  outcome release STALLED 0
+  filed release 1 '{"state":"running"}'
+  liveness_run
+  assert_failure
+  assert_output 'release: STALLED'
+}
+
+@test "a FAILED run no session item owns is a fault: written after the filed run, its item failed or unread, or none filed" {
+  local n
+  for n in later dropped unread none; do
+    runner "$n" 'JOB_FAIL=session'
+    outcome "$n" FAILED 0
+    streak "$n" 2
+  done
+  filed later -1 '{"state":"running"}'
+  filed dropped 1 '{"state":"done","status":"failed"}'
+  filed unread 1 ''
+  liveness_run
+  assert_failure
+  for n in later dropped unread none; do assert_line "$n: FAILED"; done
+}
+
+# notes_stub <exit> - `notes` records each call's args in $NOTES_FIXTURE/notes.calls and exits <exit>.
+notes_stub() {
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$NOTES_FIXTURE/notes.calls"\nexit %s\n' "$1" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+}
+
+# ar-11940: game-build's FAILED of 2026-12-22 had no item and no schedule to run it again, so it paged for days.
+@test "a day-old FAILED on a runner with no schedule is handed to a board row once; a fresh one, or one a timer or autostart reruns, still pages" {
+  local n
+  runner aged
+  runner fresh
+  runner timed 'SCHEDULE=daily'
+  runner auto 'AUTOSTART=yes'
+  sed -i 's/^KIND=oneshot/KIND=persistent/' "$AGENTCTL_CONF_DIR/auto.conf"
+  show agentctl@auto.service ActiveState active
+  for n in aged fresh timed auto; do
+    outcome "$n" FAILED 90000
+    streak "$n" 3
+  done
+  outcome fresh FAILED 0
+  printf '[2026-12-22T06:00:14-08:00] outcome=FAILED why: cut 0.6.2: red\n' > "$AGENTCTL_STATE_DIR/aged/activity.log"
+  notes_stub 4
+  run "$AGENTCTL_BIN" liveness --peek
+  assert_line 'aged: FAILED'
+  [ ! -e "$NOTES_FIXTURE/notes.calls" ] || fail "--peek filed a row"
+  liveness_run
+  assert_failure
+  refute_line --partial 'aged:'
+  assert_line 'fresh: FAILED'
+  assert_line 'timed: FAILED'
+  assert_line 'auto: FAILED'
+  run cat "$NOTES_FIXTURE/notes.calls"
+  assert_output --partial 'agent-runtime --owner agent add fix(runner): aged FAILED on'
+  assert_output --partial 'why: cut 0.6.2: red'
+  assert_output --partial '--origin agentctl --cause runner-failed:aged'
+  [ "$(wc -l < "$NOTES_FIXTURE/notes.calls")" = 1 ] || fail "filed the same run twice: $(cat "$NOTES_FIXTURE/notes.calls")"
+  # a later run's FAILED is a fault again until it ages
+  outcome aged FAILED 0
+  liveness_run
+  assert_line 'aged: FAILED'
+}
+
+@test "a refused handoff leaves the day-old FAILED a fault, and the next pass tries again" {
+  runner aged
+  outcome aged FAILED 90000
+  streak aged 3
+  notes_stub 1
+  liveness_run
+  assert_failure
+  assert_line 'aged: FAILED'
+  [ ! -e "$AGENTCTL_STATE_DIR/aged/fail_posted" ] || fail "a refused filing was recorded"
+  notes_stub 0
+  liveness_run
+  assert_success
+  assert_output ''
 }
 
 @test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
@@ -273,6 +412,27 @@ outcome() {
   runner beta 'SCHEDULE=hourly' 'EFFECT=acts'
   liveness_run
   assert_success
+}
+
+@test "only fleet-dispatch may read the runners hold itself (HOLD_SELF=yes), and list names it under the hold (ar-11644)" {
+  runner beta 'SCHEDULE=hourly' 'HOLD_SELF=yes'
+  liveness_run
+  assert_failure
+  assert_output --partial "beta: invalid conf (HOLD_SELF=yes is fleet-dispatch's alone, not beta"
+  runner beta 'SCHEDULE=hourly' 'HOLD_SELF=maybe'
+  liveness_run
+  assert_output --partial 'beta: invalid conf (invalid HOLD_SELF=maybe'
+  rm "$AGENTCTL_CONF_DIR/beta.conf"
+  # Negative control: fleet-dispatch's own conf takes it, model effect and all.
+  runner fleet-dispatch 'SCHEDULE=hourly' 'EFFECT=acts' 'HOLD_SELF=yes'
+  liveness_run
+  refute_output --partial 'invalid conf'
+  run "$AGENTCTL_BIN" list
+  refute_output --partial 'reading the hold itself'
+  sandbox_hold_runners
+  run "$AGENTCTL_BIN" list
+  assert_success
+  assert_output --partial 'still starting, reading the hold itself (HOLD_SELF=yes): fleet-dispatch'
 }
 
 @test "on a machine that does not hold the fleet lease a singleton's skipped fires are no fault, an every-node lane's still are, and no known holder is one fault" {

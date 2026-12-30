@@ -129,6 +129,16 @@ impl FleetSwitch {
 mod tests {
     use super::*;
 
+    /// `kblab fleet hold` sets this group, so the chip must read each resource in it.
+    #[test]
+    fn the_chip_reads_every_resource_of_the_fleet_group() {
+        let conf = include_str!("../../../../.config/agent-hold/groups.conf");
+        let line = conf.lines().find_map(|l| l.strip_prefix("fleet:")).unwrap();
+        let group: Vec<&str> = line.split_whitespace().collect();
+        assert!(PAUSE.iter().all(|r| group.contains(r)), "{group:?}");
+        assert!(group.iter().all(|r| RUNS.contains(r)), "{group:?}");
+    }
+
     const NOW: i64 = 1_794_000_000; // mechanism: a fixed clock for the tests
 
     fn hold(resource: &str, kind: &str, until: Option<i64>) -> Hold {

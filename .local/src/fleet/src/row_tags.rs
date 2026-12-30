@@ -31,7 +31,13 @@ pub fn tag_of<'a>(text: &'a str, ns: &str) -> &'a str {
 
 /// `row_size_set`: S, M, L or XL from the row's `#size/` tag in any case, "" for none or another word.
 pub fn size(text: &str) -> &'static str {
-    match tag_of(text, "size").to_ascii_lowercase().as_str() {
+    size_word(tag_of(text, "size"))
+}
+
+/// S, M, L or XL from a size word in any case (a `#size/` tag's value, a board row's `size`), "" for
+/// another word.
+pub fn size_word(word: &str) -> &'static str {
+    match word.to_ascii_lowercase().as_str() {
         "s" => "S",
         "m" => "M",
         "l" => "L",
@@ -40,7 +46,7 @@ pub fn size(text: &str) -> &'static str {
     }
 }
 
-/// `row_owner_set`: human or agent from the row's `#owner/` tag in any case, else `lane`, the
+/// A row's owner: human or agent from the row's `#owner/` tag in any case, else `lane`, the
 /// sheet the row sits on (notes-cli's agent_sheet::owner_of reads it the same way).
 pub fn owner(text: &str, lane: &str) -> String {
     match tag_of(&text.to_lowercase(), "owner") {

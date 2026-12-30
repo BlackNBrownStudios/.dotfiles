@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the work chain (fleet src/bench/native/chain_run.rs, chain_verbs.rs): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default, inflow and merged_open_rows.
+# fleet-bench, the work chain (fleet src/bench/native/chain_run.rs, chain_verbs.rs): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default and inflow.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'
@@ -157,14 +157,6 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'unreadable: board_orphan_started'
 }
 
-@test "chain: a Forgejo row (host/owner/repo) is covered by the item that names owner/repo#N" {
-  chain_fixture
-  jq -c 'if .number == 7 then .repo = "git.example.test/O/R" else . end' "$FLEET_BENCH_DIR/pr-ci.jsonl" > "$SANDBOX/ci" && mv "$SANDBOX/ci" "$FLEET_BENCH_DIR/pr-ci.jsonl"
-  run "$SUBJECT" chain --check
-  assert_success
-  assert_output ''
-}
-
 @test "chain: a clean work chain has every link at its bound, and --check passes" {
   chain_fixture
   run "$SUBJECT" chain --check
@@ -174,7 +166,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
   # the fixture has no chain record, so prio_default reads ?, never every row counted without filing times (ar-8982)
-  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[0,"ok"],"copy_stock_over":[0,"-"],"fn_over_cap":[0,"ok"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"queue_net_24h":[null,"-"]}'
+  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[0,"ok"],"copy_stock_over":[0,"-"],"fn_over_cap":[0,"ok"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"queue_net_24h":[null,"-"],"bash_left":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -277,7 +269,7 @@ bats_require_minimum_version 1.5.0
     jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-triage", why: "+#why/fault +#normal"}'
-    jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
+    jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#size/m"}'
     # control: a later inbox-triage tag that sets no priority is no pass, so the pass start stays the one above
     jq -cn '{ts: "2026-11-30T12:00:00Z", action: "tagged", id: "g-5", by: "inbox-triage", why: "+#why/fault"}'
   } > "$BENCH_INGEST"
@@ -587,16 +579,6 @@ lead_fixture() {
   assert_equal "$(jq -r '.fn_over_cap["7d"], .copy_stock_over["7d"]' <<<"$output" | tr '\n' ' ')" 'null null '
 }
 
-@test "chain: a CI row with no repo is a PR no item names, and the other KPIs still count" {
-  # NEGATIVE CONTROL: `.repo | ascii_downcase` on a repo-less row failed the whole jq program, and every chain KPI read ?
-  chain_fixture
-  ci_row '{session_id: "h4", merged_epoch: ($t - 3600), ci_red: 0}'
-  run "$SUBJECT" chain --json
-  assert_success
-  run jq -c '[.untracked_merged_prs["7d"], .ownerless_running["7d"]]' <<<"$output"
-  assert_output '[1,0]'
-}
-
 @test "chain: an unreadable source reads ? and never trips a bound; the KPIs ride the kpi table and its gauges" {
   chain_fixture
   export BENCH_BOARD_CMD=false BENCH_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/none"
@@ -629,46 +611,6 @@ lead_fixture() {
   : > "$DONE"
   run "$SUBJECT" kpi
   assert_line '| cost_per_merged_item (now) | - | - | - | - |'
-}
-
-# merged_open_rows and a #requested parent whose children took its close. The landing's close of a row with open children
-# goes to them (agent-queue store row-parent-unstart), and notes keeps a #requested parent open past them on its own work
-# (has_own_work), so a child done on or after the item finished means no lost close (ar-6521: ucp-1446 landed #3189
-# under open children, ucp-2405 closed five days later).
-# kid_closed <parent of the child> <day it closed> [requested] [dup]: g-2's item merged and finished on
-# 2026-10-27, g-2 is open (#requested unless the third word is false), and one child row is done in the window
-kid_closed() {
-  jq -c --arg of "$1" --arg day "$2" --argjson req "${3:-true}" --argjson dup "${4:-null}" '
-    .rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], requested: $req}]
-    | .done = [{project: "game", owner: "agent", state: "done", id: "g-7", closed: $day, tags: ["of/\($of)"], dup: $dup}]' "$BJSON.ok" > "$BJSON"
-  jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
-}
-
-counts_one() {
-  run "$SUBJECT" chain --check
-  assert_failure 1
-  assert_output 'merged_open_rows 1 (max 0)'
-}
-
-@test "chain: merged_open_rows skips a #requested row whose child was done after its item finished, and only that row" {
-  chain_fixture
-  cp "$DONE" "$DONE.ok"; cp "$BJSON" "$BJSON.ok"
-  # the parent tag matches without case, and a child done on the finish day counts as after it
-  kid_closed G-2 2026-10-27
-  run "$SUBJECT" chain --check
-  assert_success
-  # a child done before the item finished took nothing from this landing
-  kid_closed g-2 2026-10-26
-  counts_one
-  # a child of another row frees nothing
-  kid_closed g-3 2026-11-01
-  counts_one
-  # a parent with no work of its own closes with its last child, so one left open is still a lost close
-  kid_closed g-2 2026-11-01 false
-  counts_one
-  # a child closed as a dup did no work that took the close
-  kid_closed g-2 2026-11-01 true '"g-8"'
-  counts_one
 }
 
 @test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {

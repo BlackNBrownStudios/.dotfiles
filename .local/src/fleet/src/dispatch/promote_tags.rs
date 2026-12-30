@@ -10,12 +10,11 @@ use crate::ere::Ere;
 /// (classes.json); `#needs/cluster` routes it to the machine with the cluster login and rbw; the other
 /// needs: tags go the same way. An add writes each needs: tag on the row it files, so a row inboxed through
 /// the outbox keeps it (ar-9651).
-const ROW_TAGS: [(&str, &str); 5] = [
+const ROW_TAGS: [(&str, &str); 4] = [
     ("requested", "requested"),
     ("needs/cluster", "needs:cluster"),
     ("needs/workflow-scope", WORKFLOW_SCOPE),
     ("needs/fleet-ssh", "needs:fleet-ssh"),
-    ("needs/lease", "needs:lease"),
 ];
 
 /// `text` past its leading #tags, nothing cut from one that is only tags.
@@ -149,8 +148,8 @@ mod tests {
     fn item_tags_come_from_the_rows_words_once_each_never_its_comment() {
         let t = |tags, line| row_item_tags(tags, line, "");
         assert_eq!(
-            t("x", "- [ ] a #requested #needs/cluster #needs/lease"),
-            "x requested needs:cluster needs:lease"
+            t("x", "- [ ] a #requested #needs/cluster #needs/fleet-ssh"),
+            "x requested needs:cluster needs:fleet-ssh"
         );
         assert_eq!(t("requested", "- [ ] a #requested"), "requested");
         assert_eq!(t("", "- [ ] a <!-- #requested id:a-1 -->"), "");

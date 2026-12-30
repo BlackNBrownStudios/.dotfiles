@@ -56,13 +56,15 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   main.open.side-open:has(> #detail:not([hidden])) > #side { display: block; position: fixed; z-index: 31; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); overflow-y: auto; padding: var(--sp-2); padding-top: calc(var(--sp-2) + env(safe-area-inset-top, 0px)); border-right: 1px solid var(--line); background: var(--panel); }
   main.open.side-open:has(> #detail:not([hidden])) > #side-scrim { display: block; position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--ink) 40%, transparent); }
 }
-@media (max-width: 760px) { .srow { min-height: 44px; } }
 #side .fseg { margin: 0 0 var(--sp-2); }
-.srow { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-half) var(--sp-2); align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: var(--sp-2); cursor: pointer; }
-.srow:hover { background: var(--fill); }
-.srow.on { background: var(--accent-bg); }
-.srow .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-.srow .sx { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+/* The session list beside an open session, dense from 761px; on a phone each is web-kit's .kb-rowcard. */
+@media (min-width: 761px) {
+  .srow { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-half) var(--sp-2); align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: var(--sp-2); cursor: pointer; }
+  .srow:hover { background: var(--fill); }
+  .srow.on { background: var(--accent-bg); }
+  .srow .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+  .srow .sx { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+}
 #detail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .bar { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--panel); }
 .bar .name { font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -157,6 +159,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
 .cline.vital b { display: inline-block; min-width: 5em; }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
+.cline.cbody { color: var(--ink); }
 .cline a { color: var(--accent); }
 .cline select { max-width: 100%; } .cline select + a { white-space: nowrap; }
 .cfold dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0 0 var(--sp-2); font-size: var(--fs-xs); font-family: var(--mono); }
@@ -213,23 +216,13 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .rnode.sel .rdot { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rcount { font-size: var(--fs-md); font-weight: 650; } .rnode.hot .rcount { color: var(--b-stalled); } .rnode.stopped .rcount { color: var(--b-needs); }
 .rlabel { font-size: var(--fs-sm); } .rnode.sel .rlabel { font-weight: 650; } .rsub { font: var(--fs-xs) var(--mono); color: var(--muted); } .rsub.hot { color: var(--b-stalled); }
-/* The picked entry's panel under the rail: a card with the Stack flow head (.fhead), its controls' row, facts grid, moves and problems; the one table follows it. */
+/* The picked entry's panel under the rail on Work: a card with the Stack flow head (.fhead) and its controls' row; the one table follows it. */
 .spanel { margin: var(--sp-3) 0 var(--sp-3); max-width: none; font-size: var(--fs-sm); }
-.rlines { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); }
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); }
 .spanel .rstop { margin: 0 0 var(--sp-2); }
-.rfacts { margin: 0 0 var(--sp-3); }
-.rmoves { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: var(--sp-half) var(--sp-6); font-size: var(--fs-xs); margin: 0 0 var(--sp-3); }
-.rmh { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: var(--sp-half); } .rmn { text-align: right; font-family: var(--mono); }
 .spanel details.cfold > summary { font-weight: 600; } .spanel details.cfold > summary .n { color: var(--muted); font-weight: 400; }
-.rprobs { display: grid; gap: var(--sp-half); margin-top: var(--sp-1); }
 #flow tr.qr.warn .bt { color: var(--b-stalled); }
 .rstop { color: var(--b-needs); font-weight: 600; }
-/* A problem row: time, what and why, then what it was about, each one line; the whole sentence is the title. */
-.rprob { display: grid; grid-template-columns: 5ch minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-3); font-size: var(--fs-xs); color: inherit; text-decoration: none; padding: var(--sp-half) 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
-.rprob > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rprob .rpt { font-family: var(--mono); color: var(--muted); } .rprob .rps { color: var(--muted); }
-a.rprob:hover .rpw { text-decoration: underline; }
-@media (max-width: 760px) { .rprob { grid-template-columns: 5ch minmax(0, 1fr); } .rprob .rps { grid-column: 2; } .rfacts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .rfacts dd { margin-bottom: var(--sp-2); } }
 /* A link (stage) is a square on the rail where a state is a dot; held reads red (a deliberate hold plain), paused amber. */
 .rnode.arrow .rdot { border-radius: 2px; width: 10px; height: 10px; top: 4px; }
 .rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
@@ -282,7 +275,10 @@ a.rprob:hover .rpw { text-decoration: underline; }
 .pgv { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .ovsec > summary { cursor: pointer; list-style-position: inside; }
 .ovsec > summary h2.sec { display: inline-flex; gap: var(--sp-3); align-items: baseline; margin: var(--sp-4) 0 var(--sp-2); }
-.capline { font: var(--fs-xs) var(--mono); margin-bottom: var(--sp-2); }
+.capline { display: flex; align-items: center; gap: var(--sp-2); font: var(--fs-xs) var(--mono); margin-bottom: var(--sp-2); }
+/* A header line's words: one row, cut with an ellipsis, the whole words in its title; its action bar keeps its size. */
+.captext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capline > .abar { flex: none; max-width: 100%; }
 .capwarn { color: var(--b-stalled); font-weight: 600; }
 .capask { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
 /* The Settings toast of a mode, hold or Resume click (settings.js): pinned under the strip while it lasts. */
@@ -392,12 +388,22 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
    case. Here and not in web-kit, since trader's tiles are sentence case on purpose. */
 .kb-tile .tl { text-transform: uppercase; }
 .tqbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-2) var(--sp-4); }
+@media (min-width: 761px) {
 .tqbar:has(+ [id$="-body"] > .panel:first-child) { border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .tqbar + [id$="-body"] > .panel:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }
+}
 .tqbar input[data-tsearch] { flex: 1 1 10em; min-width: 0; padding: var(--sp-2) var(--sp-3); }
 .tqbar input[data-tsearch]:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .tqf:empty { display: none; }
+/* The filter sheet (table.js tblBar): on a desk it is never opened, so its frame goes and its sort, facets and
+   window sit in the bar, less the facets the header row already drew (.thd). On a phone the bar is the search and
+   the Filters button, and the sheet (kbUi.sheet) is web-kit's bottom sheet. */
+.tqfb { display: none; }
+@media (min-width: 761px) {
+  dialog.tqsheet:not([open]), dialog.tqsheet:not([open]) > .kb-dlg-sb { display: contents; }
+  dialog.tqsheet:not([open]) > :is(.kb-dlg-h, .kb-dlg-foot), .tqf > .thd { display: none; }
+}
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .kb-tiles.stats { margin-bottom: var(--sp-2); }
 .kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
@@ -521,41 +527,44 @@ span.warn { color: var(--b-stalled); }
 .tbl tr[data-drag] { cursor: grab; }
 .tbl tr.drop-above td { border-top: 2px solid var(--accent); }
 .tbl tr.drop-below td { border-bottom: 2px solid var(--accent); }
-/* Board and Queue title cells wrap, breaking a long word or PR ref anywhere, so the table never outgrows the screen. */
-.tbl td.btitle, .tbl td.bepic, .tbl td.bwhen { white-space: normal; overflow-wrap: anywhere; }
-.tbl td.btitle { min-width: 28ch; }
-/* The tree chip: a story under its epic, a subtask under its story (--d is the row's depth, board.rs). */
-.tbl td.btitle[style] { padding-left: calc(var(--sp-3) + 3ch * var(--d)); }
-.tbl td.bepic { min-width: 12ch; max-width: 28ch; }
-.tbl td.bwhen { min-width: 9ch; max-width: 18ch; }
+/* Column widths of the desktop table: on a phone the cell is part of a card, which sizes it. */
+@media (min-width: 761px) {
+  /* Board and Queue title cells wrap, breaking a long word or PR ref anywhere, so the table never outgrows the screen. */
+  .tbl td.btitle, .tbl td.bepic, .tbl td.bwhen { white-space: normal; overflow-wrap: anywhere; }
+  .tbl td.btitle { min-width: 28ch; }
+  /* The tree chip: a story under its epic, a subtask under its story (--d is the row's depth, board.rs). */
+  .tbl td.btitle[style] { padding-left: calc(var(--sp-3) + 3ch * var(--d)); }
+  .tbl td.bepic { min-width: 12ch; max-width: 28ch; }
+  /* A blocked row says why in words, so this one breaks between them unless a word is wider than the column. */
+  .tbl td.bwhen { min-width: 9ch; max-width: 18ch; overflow-wrap: break-word; }
+}
 .tbl .bt { font-weight: 600; font-size: var(--fs-md); }
 .tbl .bsum { font-size: var(--fs-xs); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Projects: the opened row, under its line (board.js). The record stays in view when the table scrolls sideways. */
 .tbl tr.bopen > td { white-space: normal; padding: 0; }
 .bopen .kb-card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
 .tbl tr.rc, .tbl tr.rh { cursor: pointer; }
-.tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.qr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+@media (min-width: 761px) { .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.qr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); } }
 /* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
 .tbl tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .tbl tr.wdet .tbl { margin-top: var(--sp-2); }
-/* Schedules (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
-.sched { container-type: inline-size; }
+/* An open row's detail reads at the box's width, however far the table is scrolled. */
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 .sdet .why { white-space: pre-line; }
-/* An opened row's head (flow.js, queue.js): its identity and facts. */
+/* The picked entry's panel head (flow.js, queue.js): its title and question. */
 .fhead { margin: var(--sp-half) 0 var(--sp-3); }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
 .ftitle h3.sec { margin: 0; }
 .fhead .fq { margin: var(--sp-half) 0 var(--sp-2); }
-.fhead dl, .rfacts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
-.fhead dt, .rfacts dt { color: var(--muted); } .fhead dd, .rfacts dd { margin: 0; overflow-wrap: anywhere; }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone
    drops the From column. */
+@media (min-width: 761px) {
 table.rrep { table-layout: fixed; }
 table.rrep tr > :nth-child(2) { width: 9em; } table.rrep tr > :nth-child(3) { width: 7.5em; } table.rrep tr > :nth-child(4) { width: 8em; }
+}
 /* When fits the longest ui.js when() output, MM-DD HH:MM, which a locale's short weekday plus a clock does not pass. */
 table.rrep td .c1 { max-width: none; }
 /* A long From (a queue slug) ends in ... inside its column, its whole text on hover. */
@@ -566,6 +575,8 @@ table.rrep tr.wdet > td { overflow-wrap: anywhere; }
 .dref { display: block; margin: var(--sp-2) 0; text-decoration: none; color: var(--ink); }
 /* Releases: a long changelog scrolls inside the opened row. */
 .rel-cl { max-height: 320px; overflow: auto; margin-top: var(--sp-1); }
+/* A project's Changelog tab is all changelog, so the page scrolls and the text is whole. */
+[data-pin="changelog"] .rel-cl { max-height: none; }
 /* Run page: its sections, and the Jobs stage graph (a column per depth of needs:, scrolls sideways). */
 .rsec { margin-bottom: var(--sp-4); }
 .rhead { font-size: var(--fs-sm); margin-bottom: var(--sp-2); padding-bottom: var(--sp-1); border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
@@ -618,33 +629,45 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
   .kb-tiles.stats .kb-tile { padding: var(--sp-2) var(--sp-3); }
   .kb-tiles.stats .tv { font-size: var(--fs-lg); }
-  /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
-     tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
+  /* A row on a phone is web-kit's .kb-rowcard; table.js stamps its roles. The panel round the cards draws no
+     box, since a box never sits inside a box (ui.md rule 10). Direct children only, so a table nested in a
+     detail is left alone. */
   .tsort { display: inline-block; }
   .tbl.tphone, .tbl.tphone > tbody { display: block; font-size: var(--fs-md); }
-  .tbl.tphone > * > tr[data-phone=head] { display: none; }
-  /* The filter row folds to a strip of pills over the rows, empty cells gone, the menu full width. */
-  .tbl.tphone > * > tr[data-phone=filters] { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
-  .tbl.tphone > * > tr[data-phone=filters] > td { display: none; }
-  .tbl.tphone > * > tr[data-phone=filters] > th { border: 0; padding: 0; }
+  /* The header's filter row goes with the header: its facets are in the bar's filter sheet. */
+  .tbl.tphone > * > tr:is([data-phone=head], [data-phone=filters]) { display: none; }
+  /* The bar is one line, the search and the Filters button; the state chips are one line that scrolls. */
+  .tqbar { flex-wrap: nowrap; }
+  .tqfb { display: contents; }
+  .tqfbtn { flex: none; }
+  .tqfbtn .n { font: var(--fs-xs) var(--mono); }
+  .tqsheet .tqf { flex-direction: column; align-items: stretch; }
+  .fseg.kb-scroll:not(.istrip) { flex-wrap: nowrap; scrollbar-width: none; }
+  .fseg.kb-scroll:not(.istrip) > * { flex: none; white-space: nowrap; }
   .tfacet > summary { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; font-size: var(--fs-md); }
   .tfmenu { left: 4px !important; right: 4px; max-width: none; }
   .tfmenu label, .tfclear { min-height: 44px; box-sizing: border-box; font-size: var(--fs-md); }
   .tfclear { display: flex; align-items: center; }
-  .tbl.tphone > * > tr[data-phone=row] { display: flex; flex-wrap: wrap; gap: var(--sp-half) var(--sp-3); padding: var(--sp-2); border-bottom: 1px solid var(--line); }
-  .tbl.tphone > * > tr[data-phone=row] > td { border: 0; padding: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-  .tbl.tphone > * > tr.sel[data-phone=row] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-  .tbl.tphone > * > tr.sel[data-phone=row] > td { background: none; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=lead] { flex: 0 0 100%; order: -1; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance] { color: var(--muted); font-size: var(--fs-sm); }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance][data-empty] { display: none; }
-  .tbl.tphone > * > tr[data-phone=row] > td.warn { color: var(--b-stalled); } .tbl.tphone > * > tr[data-phone=row] > td.bad { color: var(--b-needs); }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-named]::before { content: attr(data-label) " "; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=rest] { display: none; }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest] { display: block; flex: 0 0 100%; font-size: var(--fs-sm); }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest]::before { content: attr(data-label) ": "; color: var(--muted); }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest][data-label=""]::before { content: none; }
+  .panel:has(> .tbl.tphone) { padding: 0; border: 0; background: none; }
+  .tqbar { padding: 0 0 var(--sp-2); border: 0; background: none; }
+  .tbl tr.allrow.kb-rowcard > td { border: 0; }
+  .tbl tr.kb-rowcard > td.wrap { min-width: 0; }
+  .tbl tr.kb-rowcard:not(.tx) > td.wrap[data-role=glance] { white-space: nowrap; }
+  .tbl tr.sel.kb-rowcard > td:not([data-role=status]) { background: none; }
+  /* A pill is the state's look, so a fact drawn as one is plain words; late and broken keep their hue. A fact's
+     two-line cell runs on as one line. */
+  .kb-rowcard:not(.tx) > [data-role=glance] :is(.chip, .cchip) { padding: 0; border: 0; background: none; font: inherit; color: inherit; }
+  .kb-rowcard:not(.tx) > [data-role=glance] .cchip:is(.warn, .prio.high) { color: var(--b-stalled); }
+  .kb-rowcard:not(.tx) > [data-role=glance] .cchip:is(.bad, .waiting, .prio.urgent) { color: var(--b-needs); }
+  .kb-rowcard:not(.tx) > [data-role=glance] .cchip.state::before { display: none; }
+  .kb-rowcard:not(.tx) > [data-role=glance] :is(div, .c1, .c2, .c12) { display: inline; white-space: nowrap; }
+  .kb-rowcard:not(.tx) > [data-role=glance] > div + div { margin-left: var(--sp-1); }
+  .tbl tr.kb-rowcard > td.warn { color: var(--b-stalled); } .tbl tr.kb-rowcard > td.bad { color: var(--b-needs); }
   .tbl.tphone > * > tr:not([data-phone]), .tbl.tphone > * > tr:not([data-phone]) > td { display: block; white-space: normal; overflow-wrap: anywhere; }
+  /* An opened record's detail is the lower half of its card. */
+  .tbl.tphone > * > tr.kb-rowcard:has(+ tr:not([data-phone])) { margin-bottom: 0; border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  .tbl.tphone > * > tr.kb-rowcard + tr:not([data-phone]) { margin-bottom: var(--sp-2); padding: 0 var(--sp-3) var(--sp-3); background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); }
+  .tbl.tphone > * > tr.kb-rowcard + tr:not([data-phone]) > td { padding: 0; border: 0; }
   .board { padding: var(--sp-3); }
   .thsort { display: inline-block; padding: var(--sp-3) var(--sp-half); }
   .lane { grid-template-columns: 122px minmax(0, 1fr); gap: var(--sp-2); }

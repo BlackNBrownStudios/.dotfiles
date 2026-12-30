@@ -2,14 +2,16 @@
 //! each open agent row's state, the owner that moves it, whether that owner is live, and why, over
 //! the board and the facts rowstate_facts.rs reads. The first fit wins, in the order of `state`.
 //!
-//! A row route moves carries `move` (shape, sheet, project, gate, ungate, link or settle) and reads
+//! A row route moves carries `move` (shape, sheet, gate, ungate, link or settle) and reads
 //! not live until it has moved. A row a triage pass filed by key, and check(epics), is its own
 //! writer's: no move (ar-6265).
 
 use super::candidates::Gates;
+use super::locks::file_changer;
 use super::picks::unsigned_rule;
+use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
-use super::suggest::{word, Keys};
+use super::suggest::Keys;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{started_owner, Started};
@@ -56,8 +58,6 @@ pub(super) struct Facts {
     /// Why dispatch is off a project, or does not list it.
     pub(super) off: HashMap<String, String>,
     pub(super) unlisted: HashMap<String, String>,
-    /// The decision sheets the human answered among the gates of those projects' rows.
-    pub(super) sheets: HashSet<String>,
     /// Every row suggest lists, verdicts aside.
     pub(super) candidates: HashMap<Id, Value>,
     /// The row that ranks ahead of this one in its free area, and that area.
@@ -87,6 +87,8 @@ struct State {
     after: Vec<String>,
     /// The gated phase rows that own a started row: unowned once no one of them is live (ar-9104).
     after_any: Option<Vec<String>>,
+    /// How the board counts it, read once the state is decided.
+    group: Option<Group>,
 }
 
 fn st(state: &'static str, owner: &'static str, live: bool, why: impl Into<String>) -> State {
@@ -98,6 +100,7 @@ fn st(state: &'static str, owner: &'static str, live: bool, why: impl Into<Strin
         more: Vec::new(),
         after: Vec::new(),
         after_any: None,
+        group: None,
     }
 }
 
@@ -112,23 +115,34 @@ impl State {
         self
     }
 
-    fn moves(&self) -> Option<&str> {
-        let m = self.more.iter().find(|(k, _)| *k == "move");
+    fn with_group(mut self, group: Group) -> State {
+        self.group = Some(group);
+        self
+    }
+
+    fn said(&self, key: &str) -> Option<&str> {
+        let m = self.more.iter().find(|(k, _)| *k == key);
         m.map(|(_, v)| v.as_str())
     }
+
+    fn moves(&self) -> Option<&str> {
+        self.said("move")
+    }
 }
+
+/// Who ends the hold of a project that is off or not started.
+const STARTS_PROJECT: &str = "the human, by starting its project";
 
 fn human(live: bool, why: impl Into<String>) -> State {
     st("human", "the human, by one ask", live, why)
 }
 
-/// The recommendation on a sheet line is the human sheet only for an act the human must do: a
-/// capabilities.md key, or a secret only the human adds. Any other row recommends leave (ar-7830).
+/// A line on the decision sheet recommends the human sheet, naming the capabilities.md key when the
+/// act has one (ar-7830).
 fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
-    let rec = match (capability, rule) {
-        ("", "rbw") => "sheet".to_string(),
-        ("", _) => "leave".to_string(),
-        (c, _) => format!("sheet, capability: {c}"),
+    let rec = match capability {
+        "" => "sheet".to_string(),
+        c => format!("sheet, capability: {c}"),
     };
     st("human", "the decision sheet, by route", false, why)
         .with("move", "sheet")
@@ -139,13 +153,6 @@ fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
 
 fn shape(why: impl Into<String>) -> State {
     st("shaping", "a shaping item, by route", false, why).with("move", "shape")
-}
-
-/// `ask/<id>` or `ask/<id>/left`: the id, and whether it is the human's leave.
-fn ask_gate(tag: &str) -> Option<(&str, bool)> {
-    let rest = tag.strip_prefix("ask/")?;
-    let id = rest.strip_suffix("/left").unwrap_or(rest);
-    (!id.is_empty() && !id.contains('/')).then(|| (id, id != rest))
 }
 
 /// `#a, #b`
@@ -207,14 +214,24 @@ impl<'a> Contract<'a> {
     /// and owner, and every row, those with no live owner first.
     pub(super) fn report(&self) -> Value {
         let rows = self.board.at("rows").items().iter();
-        let mut rows: Vec<(&Value, State)> = rows
-            .filter(|r| self.reads(r))
-            .map(|r| (r, Row::new(self, r).placed()))
-            .collect();
+        let rows = rows.filter(|r| self.reads(r)).map(|r| {
+            let row = Row::new(self, r);
+            let state = row.placed();
+            let group = row.group(&state);
+            (r, state.with_group(group))
+        });
+        let mut rows: Vec<(&Value, State)> = rows.collect();
         chain(&mut rows);
         let unowned = rows.iter().filter(|(_, s)| !s.live).count();
         let counts = counts(&rows);
-        rows.sort_by_key(|(r, s)| (s.live, s.state, word(r, "project"), word(r, "id")));
+        rows.sort_by_key(|(r, s)| {
+            (
+                s.live,
+                s.state,
+                json::field(r, "project"),
+                json::field(r, "id"),
+            )
+        });
         Value::obj(vec![
             ("board_unowned_rows", json::count(unowned)),
             ("counts", counts),
@@ -226,14 +243,14 @@ impl<'a> Contract<'a> {
     }
 
     fn reads(&self, row: &Value) -> bool {
-        word(row, "owner") == "agent"
-            && matches!(word(row, "state"), "open" | "doing")
+        json::field(row, "owner") == "agent"
+            && matches!(json::field(row, "state"), "open" | "doing")
             && row.at("id") != &Value::Null
             && self
                 .facts
                 .profiles
                 .iter()
-                .any(|p| p == word(row, "profile"))
+                .any(|p| p == json::field(row, "profile"))
     }
 
     /// The gate a waits skip names: `pr/<owner>/<repo>/<N>` for the first `<owner>/<repo>#<N>`, else
@@ -259,9 +276,8 @@ struct Row<'a> {
     listed: Option<&'a Value>,
     off: &'a str,
     nobody: &'a str,
-    tags: Vec<&'a str>,
     open: Vec<Open<'a>>,
-    /// The human answered an ask on the row, or left it there.
+    /// The human answered an ask on the row.
     asked: bool,
     /// Its secrets no open ask names.
     unasked: Vec<&'a str>,
@@ -280,25 +296,15 @@ fn tags_of(row: &Value) -> Vec<&str> {
     tags.items().iter().filter_map(Value::as_str).collect()
 }
 
-/// The bare `#ask/<id>` gates of a row: a decision sheet's start clears one.
-pub(super) fn bare_asks(row: &Value) -> impl Iterator<Item = &str> {
-    let named = |id: &str| {
-        !id.is_empty()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-    };
-    let tags = tags_of(row).into_iter();
-    tags.filter_map(|t| t.strip_prefix("ask/"))
-        .filter(move |id| named(id))
-}
-
 impl<'a> Row<'a> {
     fn new(on: &'a Contract<'a>, row: &'a Value) -> Row<'a> {
         let f = on.facts;
-        let id: Id = (word(row, "project").into(), word(row, "id").into());
+        let id: Id = (
+            json::field(row, "project").into(),
+            json::field(row, "id").into(),
+        );
         let listed = f.candidates.get(&id);
-        let field = |k: &str| listed.map_or("", |r| word(r, k));
+        let field = |k: &str| listed.map_or("", |r| json::field(r, k));
         let tags = tags_of(row);
         let gate = |t: &str| f.gates.of(t, &id.1);
         let open = tags.iter().filter_map(|&tag| {
@@ -306,15 +312,15 @@ impl<'a> Row<'a> {
             let dead = state == "dead";
             Some(Open { tag, dead, why })
         });
-        let asked = tags.iter().any(|t| {
-            ask_gate(t).is_some_and(|(_, left)| left || gate(t).is_some_and(|g| g.0 == "clear"))
-        });
-        let area = format!("{}({})", word(row, "type"), row.at("area").text());
+        let bare = |t: &&&str| t.strip_prefix("ask/").is_some_and(|id| !id.contains('/'));
+        let mut asks = tags.iter().filter(bare);
+        let asked = asks.any(|t| gate(t).is_some_and(|g| g.0 == "clear"));
+        let area = format!("{}({})", json::field(row, "type"), row.at("area").text());
         let raw = row.or("raw", row.at("text")).as_str().unwrap_or("");
         let keyed = on.keys.keyed(raw);
         let mut out = Row {
             open: open.collect(),
-            movable: word(row, "type") != "epic" && !keyed && area != "check(epics)",
+            movable: json::field(row, "type") != "epic" && !keyed && area != "check(epics)",
             shape: shape_needs(row, listed, &tags),
             off: field("off"),
             nobody: field("nobody"),
@@ -326,7 +332,6 @@ impl<'a> Row<'a> {
             row,
             id,
             listed,
-            tags,
             asked,
             keyed,
         };
@@ -342,7 +347,7 @@ impl<'a> Row<'a> {
         let Some(j) = self.on.facts.judged.get(&self.id) else {
             return;
         };
-        let covers = |said: &str, k: &str| said == "*" || said == word(r, k);
+        let covers = |said: &str, k: &str| said == "*" || said == json::field(r, k);
         let in_force = covers(&j.line, "line") && covers(&j.dsig, "dsig");
         self.failed = in_force && j.skip.is_none();
         self.skip = j.skip.as_ref().filter(|s| {
@@ -368,9 +373,7 @@ impl<'a> Row<'a> {
         let unasked: Vec<&str> = secrets.map(|g| g.tag).collect();
         let shut = self.open.iter().filter_map(|g| {
             let t = g.tag;
-            if ask_gate(t).is_some_and(|(_, left)| left) {
-                None
-            } else if g.dead {
+            if g.dead {
                 Some(format!("#{t} never clears: {}", g.why))
             } else if t.starts_with("hold/row-") {
                 let why = "holds this one row, and no ask puts it to the human";
@@ -422,7 +425,7 @@ impl<'a> Row<'a> {
             let why = format!("{} open child row(s)", children.text());
             return Some(st("parent", "its child rows", true, why));
         }
-        if word(self.row, "state") != "doing" {
+        if json::field(self.row, "state") != "doing" {
             return None;
         }
         Some(match started_owner(self.row, &f.items, &f.gated) {
@@ -445,8 +448,7 @@ impl<'a> Row<'a> {
     fn not_listed(&self) -> Option<State> {
         let (f, project) = (self.on.facts, &self.id.0);
         if let Some(off) = f.off.get(project) {
-            let then = "dispatch takes it once the project is back on";
-            return Some(self.on_line("project off", off, then));
+            return Some(self.held_by("project off", STARTS_PROJECT, off));
         }
         if self.listed.is_some() {
             return None;
@@ -454,8 +456,7 @@ impl<'a> Row<'a> {
         Some(match f.unlisted.get(project) {
             Some(why) => {
                 let why = format!("dispatch does not list project {project}: {why}");
-                let then = "dispatch lists it once the project starts";
-                self.on_line("human", &why, then)
+                self.held_by("human", STARTS_PROJECT, &why)
             }
             None => {
                 let why = "dispatch does not list it, though it lists its project";
@@ -495,12 +496,9 @@ impl<'a> Row<'a> {
     /// a gate. A `why` names a tag without its #, since a sheet line drops #words.
     fn unread(&self) -> Option<State> {
         if let Some(m) = self.nobody.strip_prefix("tier3 skip: ") {
-            let named = if let Some(tag) = m.strip_prefix('#') {
-                format!("its row is tagged {tag}")
-            } else if let Some(kind) = m.strip_prefix("kind/") {
-                format!("its row is kind {kind}")
-            } else {
-                format!("its text names {m}")
+            let named = match m.strip_prefix('#') {
+                Some(tag) => format!("its row is tagged {tag}"),
+                None => format!("its row is kind {}", m.trim_start_matches("kind/")),
             };
             let why = format!("{named}, on the human-merge list (DISPATCH_T3_SKIP)");
             return Some(self.to_sheet(&why, "human-merge"));
@@ -513,7 +511,7 @@ impl<'a> Row<'a> {
         }
         self.off.starts_with("kind ").then(|| {
             let why = format!("{}, so no worker or judge reads it on the lane", self.off);
-            self.to_sheet(&why, "kind")
+            self.held_by("human", "the human, by turning its kind on", &why)
         })
     }
 
@@ -543,7 +541,7 @@ impl<'a> Row<'a> {
             Some(st("none", "none", false, self.off))
         } else if !self.nobody.is_empty() && !self.nobody.starts_with("tier3 only:") {
             let why = format!("no worker takes it: {}", self.nobody);
-            Some(self.to_sheet(&why, "nobody"))
+            Some(self.held_by("human", "the human, by giving it a worker", &why))
         } else if !self.open.is_empty() {
             Some(self.gated())
         } else if !self.off.is_empty() {
@@ -577,6 +575,11 @@ impl<'a> Row<'a> {
     }
 
     fn ready(&self) -> State {
+        // promote refuses the row while another item changes its file (past_files)
+        let wait = self.listed.map_or("", |r| json::field(r, "gate_wait"));
+        if let Some(by) = file_changer(wait) {
+            return st("waits", "the item that changes its file", true, wait).with("file", by);
+        }
         match self.on.facts.ahead.get(&self.id) {
             Some((ahead, area)) => {
                 let project = self.id.0.to_ascii_lowercase();
@@ -683,29 +686,17 @@ impl<'a> Row<'a> {
         sheet(why, "rbw", "")
     }
 
-    /// A row the one line of its project on the decision sheet decides: the line asks the human to
-    /// start the project or send its rows to its Inbox. Gated, it reads that gate; a leave, or a
-    /// start (the sheet's bare gate, cleared), is the human's answer and live. Any other cleared
-    /// #ask/ is no start.
-    fn on_line(&self, state: &'static str, why: &str, then: &str) -> State {
-        let theirs = |why: String| st(state, "the human, by one ask", true, why);
-        let mut said = self.tags.iter().filter_map(|t| ask_gate(t));
-        if said.clone().any(|(_, left)| left) {
-            theirs(format!("{why}; the human left its rows on the agent board"))
-        } else if !self.open.is_empty() {
-            self.gated()
-        } else if said.any(|(id, _)| self.on.facts.sheets.contains(id)) {
-            theirs(format!("{why}; the human answered start, so {then}"))
+    /// A row its project, its kind or the worker list holds: it waits on nothing but that, or on a gate
+    /// of its own, and no answer on a decision sheet starts it, so it joins none (ar-12140).
+    fn held_by(&self, state: &'static str, owner: &'static str, why: &str) -> State {
+        if self.open.is_empty() {
+            st(state, owner, true, why)
         } else {
-            let owner = "its project line on the decision sheet, by route";
-            let bare = self.row.at("unbriefed") == &Value::Bool(true);
-            st(state, owner, false, why)
-                .with("move", "project")
-                .with("rec", if bare { "inbox" } else { "leave" })
+            self.gated()
         }
     }
 
-    /// A row of a listed project no worker or judge reads goes to the human (ar-7864): its gates
+    /// A row whose merge is the human's goes to them (ar-7864): its gates
     /// first, and an answer on its sheet line is theirs, so a start that cannot start is not sheeted
     /// again.
     fn to_sheet(&self, why: &str, rule: &str) -> State {
@@ -733,9 +724,11 @@ impl<'a> Row<'a> {
         let details = self.row.at("details").items().iter().rev();
         let mut named = details.filter_map(|d| d.as_str()?.strip_prefix("item: "));
         let item = named.next().filter(|i| f.story.contains(*i));
-        let (Some(item), "open", false) =
-            (item, word(self.row, "state"), f.linked.contains(&self.id))
-        else {
+        let (Some(item), "open", false) = (
+            item,
+            json::field(self.row, "state"),
+            f.linked.contains(&self.id),
+        ) else {
             return s;
         };
         let s = match s.moves() {
@@ -747,6 +740,55 @@ impl<'a> Row<'a> {
             Some(_) => return s,
         };
         s.with("move", "link").with("item", item)
+    }
+
+    fn group(&self, s: &State) -> Group {
+        group::of(&group::Facts {
+            state: s.state,
+            open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
+            coming: s.said("gate"),
+            ahead: s.said("ahead"),
+            file: s.said("file"),
+            besides: self.besides(s),
+        })
+    }
+
+    /// The judge's skip outlives its gates: only a person's word lifts it.
+    fn unsigned(&self) -> bool {
+        let rule = self.skip.map(|s| s.rule.as_str());
+        self.listed
+            .zip(rule)
+            .is_some_and(|(r, rule)| unsigned_rule(r, rule))
+    }
+
+    /// What would still keep the row from starting with its gates clear, for its group's reason.
+    fn besides(&self, s: &State) -> Option<(&'static str, &'a str)> {
+        let f = self.on.facts;
+        let project = &self.id.0;
+        if f.off.contains_key(project)
+            || (self.listed.is_none() && f.unlisted.contains_key(project))
+        {
+            Some(("project", ""))
+        } else if self.listed.is_none() {
+            Some(("unlisted", ""))
+        } else if !self.shape.is_empty() || s.state == "shaping" {
+            Some(("plan", ""))
+        } else if s.moves() == Some("sheet") {
+            Some(("ask", ""))
+        } else if self.failed {
+            Some(("failed", ""))
+        } else if let Some(hold) = self.off.strip_prefix("held by the ") {
+            Some(("hold", hold.split(' ').next().unwrap_or("")))
+        } else if s.state == "skipped" || self.unsigned() {
+            Some(("judge", ""))
+        } else if s.state == "human"
+            || self.off.starts_with("kind ")
+            || !(self.nobody.is_empty() || self.nobody.starts_with("tier3 only:"))
+        {
+            Some(("yours", ""))
+        } else {
+            None
+        }
     }
 }
 
@@ -761,10 +803,10 @@ fn shape_needs(row: &Value, listed: Option<&Value>, tags: &[&str]) -> Vec<String
     if planned || tags.contains(&"plan") {
         out.push("#plan".to_string());
     }
-    if word(row, "type") == "epic" {
+    if json::field(row, "type") == "epic" {
         return out;
     }
-    let size = word(row, "size").to_ascii_uppercase();
+    let size = json::field(row, "size").to_ascii_uppercase();
     if matches!(size.as_str(), "L" | "XL") {
         out.push(format!("size {size}"));
     }
@@ -800,7 +842,7 @@ fn chain(rows: &mut [(&Value, State)]) {
     let by: HashMap<&str, usize> = rows
         .iter()
         .enumerate()
-        .map(|(n, (r, _))| (word(r, "id"), n))
+        .map(|(n, (r, _))| (json::field(r, "id"), n))
         .collect();
     let mut ok: HashSet<&str> = HashSet::new();
     let here = |ids: &[String]| -> Vec<String> {
@@ -828,7 +870,7 @@ fn chain(rows: &mut [(&Value, State)]) {
         ok.extend(grown);
     }
     for (row, s) in rows.iter_mut() {
-        if !s.live || ok.contains(word(row, "id")) {
+        if !s.live || ok.contains(json::field(row, "id")) {
             continue;
         }
         let any = s.after_any.as_deref().unwrap_or_default();
@@ -867,13 +909,17 @@ fn shown(row: &Value, s: &State) -> Value {
     let mut out = vec![
         ("project", row.at("project").clone()),
         ("key", row.at("id").clone()),
-        ("profile", str(word(row, "profile"))),
+        ("profile", str(json::field(row, "profile"))),
         ("text", str(text)),
         ("state", str(s.state)),
         ("owner", str(s.owner)),
         ("live", Value::Bool(s.live)),
         ("why", str(&s.why)),
     ];
+    if let Some(g) = &s.group {
+        let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
+        out.extend(said.map(|(k, v)| (k, str(v))));
+    }
     out.extend(s.more.iter().map(|(k, v)| (*k, str(v))));
     Value::obj(out)
 }
@@ -881,6 +927,7 @@ fn shown(row: &Value, s: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::field;
 
     /// `key state live move` of each row, in the report's order.
     fn read(facts: &Facts, rows: &str) -> Vec<String> {
@@ -888,7 +935,7 @@ mod tests {
         let report = Contract::new(facts, &board).report();
         let rows = report.at("rows").items().iter();
         rows.map(|r| {
-            let of = |k| word(r, k);
+            let of = |k| json::field(r, k);
             let (key, state, live) = (of("key"), of("state"), r.at("live").truthy());
             format!("{key} {state} {live} {}", of("move"))
         })
@@ -941,9 +988,90 @@ mod tests {
                 "gm-3 none false ",
                 "gm-5 shaping false shape",
                 "gm-9 parent true ",
-                "of-1 project off false project",
+                "of-1 project off true ",
             ]
         );
+    }
+
+    #[test]
+    fn each_row_carries_its_group_and_a_date_is_scheduled_only_when_it_is_all_that_is_left() {
+        let at = ["at/2026-12-31/0900", "pending", "waits"];
+        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7"], &[at]);
+        f.linked.insert(("game".into(), "gm-2".into()));
+        // a skip only a person lifts outlives the date (ar-10537)
+        let skip = Skip {
+            rule: "compliance".into(),
+            capability: String::new(),
+            agent_only: false,
+            fits: true,
+            reason: None,
+            call: "c1".into(),
+        };
+        let judged = Judged {
+            line: "*".into(),
+            dsig: "*".into(),
+            skip: Some(skip),
+        };
+        f.judged.insert(("game".into(), "gm-7".into()), judged);
+        f.ahead.insert(
+            ("game".into(), "gm-5".into()),
+            ("gm-1".into(), "jump".into()),
+        );
+        f.off.insert("off".into(), "switched off".into());
+        let dated = r#","tags":["at/2026-12-31/0900"]"#;
+        let rows = [
+            row("gm-1", ""),
+            row("gm-2", dated),
+            row("gm-3", dated),
+            row("gm-4", &format!(r#"{dated},"size":"L""#)),
+            row("gm-5", ""),
+            // dispatch lists its project and not the row
+            row("gm-6", dated),
+            row("gm-7", dated),
+            row("of-1", dated).replace(r#""game""#, r#""off""#),
+        ];
+        let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said = |r: &Value| ["key", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let mut read: Vec<String> = report
+            .at("rows")
+            .items()
+            .iter()
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(
+            read,
+            [
+                "gm-1 ready  ",
+                "gm-2 started  ",
+                "gm-3 scheduled date 2026-12-31/0900",
+                "gm-4 blocked plan ",
+                "gm-5 blocked area gm-1",
+                "gm-6 blocked unlisted ",
+                "gm-7 blocked judge ",
+                "of-1 blocked project ",
+            ]
+        );
+    }
+
+    /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
+    #[test]
+    fn a_row_whose_file_another_item_changes_is_blocked_on_that_item_and_not_ready() {
+        let mut f = facts(&["gm-1", "gm-2"], &[]);
+        let wait = "waits on file a/b.rs, which gm-9 changes";
+        let listed = Value::obj(vec![("gate_wait", Value::Str(wait.into()))]);
+        f.candidates.insert(("game".into(), "gm-1".into()), listed);
+        let rows = [row("gm-1", ""), row("gm-2", "")].join(",");
+        let board = json::parse(&format!(r#"{{"rows":[{rows}]}}"#)).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said =
+            |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let mut read: Vec<String> = (report.at("rows").items().iter())
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
     }
 
     #[test]

@@ -220,7 +220,13 @@ pub fn utc_of(spec: &str) -> Option<String> {
 }
 
 /// The conf keys the verbs read: ask-judge.conf's ([`crate::judge::conf`]).
-pub const CONF: &[&str] = &["DELAY_RULES", "PROMPT", "STANDING_BAR", "STANDING_DAYS"];
+pub const CONF: &[&str] = &[
+    "DELAY_RULES",
+    "GRACE_RULES",
+    "PROMPT",
+    "STANDING_BAR",
+    "STANDING_DAYS",
+];
 
 /// A command line a conf holds (`AGENT_ASK_QUEUE_CMD=agent-queue`, a word list) as its words.
 pub fn words(line: &str) -> Vec<&str> {
@@ -294,6 +300,7 @@ impl Ctx {
         let shared = [
             ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
+            ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
             ("FLEET_HOST", crate::hosts::this_host()),
             (

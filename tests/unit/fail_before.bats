@@ -149,7 +149,7 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 }
 
 @test "a comment changed outside every case counts no case, a bats directive counts each (ar-7879)" {
-  printf '# shard-seconds: 5\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
+  printf '# a note\n' | cat - "$FIX/tests/unit/old.bats" >"$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$FIX/tests/unit/old.bats"
   commit "a declaration only"
   run fail_before
   assert_success
@@ -210,6 +210,7 @@ fix_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests" "$w/.github/actions/fleet-bin"
   cp "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" "$w/.github/actions/fleet-bin/"
+  cp "$SRC/needs.sh" "$w/tests/"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["image"]["steps"]
 print([s for s in steps if s.get("id") == "fix"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/fix.sh"
@@ -222,8 +223,14 @@ print([s for s in steps if s.get("id") == "fix"][0]["run"])' "$SRC/../.github/wo
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
   { printf '%s\n' diff --quiet 'HEAD^1' HEAD --; "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" inputs; } >"$BATS_TEST_TMPDIR/git-want"
   rm -f "$BATS_TEST_TMPDIR/git-args"
-  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
-    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/git"
+  # Each tree's docker.sh --image names its stage's tag: the head's is "same", the base's STUB_BASE_TAG.
+  mkdir -p "$BATS_TEST_TMPDIR/base/tests"
+  printf '#!/bin/sh\necho same\n' >"$w/tests/docker.sh"
+  printf '#!/bin/sh\necho "${STUB_BASE_TAG:-same}"\n' >"$BATS_TEST_TMPDIR/base/tests/docker.sh"
+  chmod +x "$w/tests/docker.sh" "$BATS_TEST_TMPDIR/base/tests/docker.sh"
+  # git archive -o <tar> HEAD^1 -- ... packs the base's copy; any other call must be the fronts diff.
+  printf '#!/bin/sh\nif [ "$1" = archive ] && [ "$2" = -o ] && [ "$4" = "HEAD^1" ]; then tar -cf "$3" -C "%s/base" tests; exit; fi\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
+    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/git"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/git" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_TITLE=$1 STUB_FILES=$2 \
@@ -302,16 +309,29 @@ print([s for s in steps if s.get("id") == "fix"][0]["run"])' "$SRC/../.github/wo
   # t.bats checks for the toolchain as prepush_hook.bats does; q.bats only quotes the call in a comment.
   printf 'have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }\n' >"$w/tests/unit/t.bats"
   printf '# "$REPO/tests/rust.sh" --toolchain-ready\n' >"$w/tests/unit/q.bats"
-  export FIX_OUT='^(fail-before|toolchain)='
+  export FIX_OUT='^(fail-before|kind)='
   run fix_step 'fix: a' tests/unit/t.bats
-  assert_output "$(printf '%s\n' fail-before=true toolchain=true)"
+  assert_output "$(printf '%s\n' fail-before=true kind=rust)"
   run fix_step 'fix: a' "$(printf 'tests/unit/q.bats\ntests/unit/t.bats')"
-  assert_output "$(printf '%s\n' fail-before=true toolchain=true)"
+  assert_output "$(printf '%s\n' fail-before=true kind=rust)"
   # Negative controls: a file that only quotes the call, a title that is not a fix.
   run fix_step 'fix: a' tests/unit/q.bats
-  assert_output "$(printf '%s\n' fail-before=true toolchain=)"
+  assert_output "$(printf '%s\n' fail-before=true kind=editors)"
   run fix_step 'feat: a' tests/unit/t.bats
-  assert_output "$(printf '%s\n' fail-before= toolchain=)"
+  assert_output "$(printf '%s\n' fail-before= kind=editors)"
+}
+
+@test "the image job flags a fix whose base names another tag for its stage, so fail-before runs the base in its own image (ar-11846)" {
+  mkdir -p "$BATS_TEST_TMPDIR/w/tests/unit"
+  : >"$BATS_TEST_TMPDIR/w/tests/unit/x.bats"
+  export FIX_OUT='^(fail-before|image|base-tree)='
+  STUB_BASE_TAG=old run fix_step 'fix: a' tests/unit/x.bats
+  assert_output "$(printf '%s\n' fail-before=true image=true "base-tree=$BATS_TEST_TMPDIR/fail-before-base")"
+  # Negative controls: the same tag, and a title that is not a fix (no base copy is made).
+  run fix_step 'fix: a' tests/unit/x.bats
+  assert_output "$(printf '%s\n' fail-before=true image= "base-tree=$BATS_TEST_TMPDIR/fail-before-base")"
+  STUB_BASE_TAG=old run fix_step 'feat: a' tests/unit/x.bats
+  assert_output "$(printf '%s\n' fail-before= image= base-tree=)"
 }
 
 @test "the image job asks for the base's fronts only for a fix that touches what they build from (ar-8489)" {

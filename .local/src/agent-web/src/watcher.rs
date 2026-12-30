@@ -187,7 +187,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
         Some(boards::daylog_dir()),
         // Sessions' Runners run ledger, and fleet-dispatch's verdicts.
         Some(hub_core::jobs::Paths::from_env().agentctl),
-        Some(boards::dispatch_dir()),
+        Some(agent_core::store::dispatch_dir()),
         // agent-notify's ledger, for Log's Actions section.
         hub_core::actions::Paths::from_env()
             .notify_log
@@ -409,7 +409,7 @@ pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
 /// A runner ledger moved: Runners, a runner's page and the judge-eval cache read afresh.
 pub(super) const FLEET_EVENT: &str = r#"{"kind":"fleet"}"#;
-/// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
+/// `settings` wrote the overrides file: the Settings tab reads afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
 pub(super) const PIPELINES_EVENT: &str = r#"{"kind":"pipelines"}"#;

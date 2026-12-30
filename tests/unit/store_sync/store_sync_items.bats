@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # store-sync, queue items and recovery: item close and move merges, lessons, asks, a lost HEAD and the dispatch kick.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 57 (estimated by test share of the old store_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -47,17 +46,6 @@ set_key() {
   local f="$SANDBOX/$1/queue/running/r.md"
   awk -v k="$2" -v v="$3" '!d && $0 == "---" {if (!s) print k ": " v; d = 1; print; next}
     !d && index($0, k ":") == 1 {print k ": " v; s = 1; next} {print}' "$f" > "$f.t" && mv "$f.t" "$f"
-}
-
-# run_item <machine> <slug>: a running item with a run header, as a worker's start writes it. The body
-# is load-bearing: it keeps a requeued copy above git's 50% rename similarity, so the driver sees one item.
-run_item() {
-  mkdir -p "$SANDBOX/$1/queue/running"
-  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
-    printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
-    printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
-    printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
-  on "$1" --now >/dev/null
 }
 
 # requeue_item <machine> <slug>: what agent-queue move <slug> queued does after a run, plus the route reset.
@@ -1205,6 +1193,34 @@ hold() {
   run on a
   refute_output --partial "trees missing"
   git -C "$SANDBOX/a" cat-file -e 'HEAD:new.md'
+}
+
+# 2026-12-28: a pause lifted on the workstation reached the lease holder's store and woke nothing there. `fresh` is
+# what the release runs on the holder (dispatch_release_holder), whose clone has nothing of its own to push.
+@test "a pull of a peer's hold release wakes dispatch and promote on the lease holder only; a pull of a new hold wakes nothing" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  local flag="$HOME/.local/state/notes/board.changed"
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/b/holds"
+  echo 'by: human' > "$SANDBOX/b/holds/dispatch"; echo 'by: human' > "$SANDBOX/b/holds/runners"
+  run on b
+  run on a fresh
+  assert_success
+  [ -e "$SANDBOX/a/holds/dispatch" ] || fail "the pull did not bring the hold in"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a new hold wrote a wake"
+  rm "$SANDBOX/b/holds/runners"
+  run on b
+  LEASE_RC=1 run on a fresh
+  [ ! -e "$SANDBOX/a/holds/runners" ] || fail "the pull did not lift the hold"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a peer without the lease wrote a wake"
+  rm "$SANDBOX/b/holds/dispatch"
+  run on b
+  run on a fresh
+  assert_success
+  [ ! -e "$SANDBOX/a/holds/dispatch" ] || fail "the pull did not lift the hold"
+  grep -q 'pulled a hold release: holds/dispatch' "$FLEET_DISPATCH_DIR/.wake" || fail "the holder's pull of a release wrote no wake"
+  [ -e "$flag" ] || fail "the holder's pull of a release woke no promote"
 }
 
 # plan dispatch-event-wake, step 5: an add or close made in a worker's clone reaches the lease holder only

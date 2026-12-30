@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: a re-run GitHub took but never started (rerun_stuck), a first run whose job never starts on a workflow the base has since fixed (stale_workflow_run), and no "checks: green" while the base's required check is missing (green_held).
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 11
 
 load 'common'
 
@@ -103,7 +102,8 @@ old_jobs() {
 # skill_lint_run: run 48000000001 of skill lint on the head, created 20 minutes ago at attempt 1 with its
 # one job still queued, as a PR cut before #5113 waited on it (ar-8382). The rollup lists that job
 # pending; gh run view lists it queued, gh api names its workflow file, and gh run cancel turns the
-# rollup green, as the merged-up head's new run would.
+# rollup green, as the merged-up head's new run would. merged_at: the merged_at gh api prints for a base
+# commit's PR (no merged PR when absent); pulls.fail: that read fails.
 skill_lint_run() {
   local made
   made=$(date -u -d '-20 min' +%FT%TZ)
@@ -117,6 +117,9 @@ case "$1 $2" in
 'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/run.jobs"; exit 0 ;;
 'run cancel') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cp "$NOTES_FIXTURE/rollup.after" "$NOTES_FIXTURE/checks.rollup"; exit 0 ;;
 'api repos/o/r/actions/runs/48000000001') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; echo .github/workflows/skill-lint.yml; exit 0 ;;
+'api repos/o/r/commits/'*'/pulls') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  [ ! -f "$NOTES_FIXTURE/pulls.fail" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+  cat "$NOTES_FIXTURE/merged_at" 2>/dev/null; exit 0 ;;
 esac
 . "$NOTES_FIXTURE/gh.main"
 EOF
@@ -129,6 +132,7 @@ EOF
   # git log HEAD..origin/main -- <the workflow>: #5113, committed 5 minutes ago, after the run was created
   mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
   printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): skill lint runs on the ubuntu-24.04 label (#5113)\n' "$(date -d '-5 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  date -u -d '-5 min' +%FT%TZ >"$NOTES_FIXTURE/merged_at"
   printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
   fake_sleep
   run "$LAND" 42 --item ship
@@ -161,5 +165,69 @@ EOF
   run grep -c '^git log --format=%H %ct %s HEAD..origin/main -- .github/workflows/skill-lint.yml$' "$LOG"
   assert_output 1
   run grep -cE '^gh run cancel|^git merge -q|^git push|^gh pr merge' "$LOG"
+  assert_output 0
+}
+
+# PR #6990 (shape of ar-11458): the merge queue built the fix 30 minutes ago, before the run was created 20 minutes
+# ago, and merged it 5 minutes ago. Its commit time reads as before the run; its PR's merged_at is after it.
+@test "a workflow fix the merge queue built before the run and merged after it counts: the run is cancelled and the base merged up (ar-11462)" {
+  skill_lint_run
+  mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
+  printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)\n' "$(date -d '-30 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  date -u -d '-5 min' +%FT%TZ >"$NOTES_FIXTURE/merged_at"
+  printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  # bounded, so on the base, where the fix reads as before the run, the case fails rather than waits on
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=30 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'and origin/main changed .github/workflows/skill-lint.yml after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)): merging origin/main up'
+  assert_line 'checks: pushed the merge 0123456789abcdef of origin/main for skill lint run 48000000001, and cancelled it'
+  assert_line 'landed #42'
+  refute_output --partial 'dating it by its commit time'
+  run grep -c '^gh api repos/o/r/commits/9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pulls' "$LOG"
+  assert_output 1
+  run grep -c '^gh run cancel 48000000001' "$LOG"
+  assert_output 1
+}
+
+@test "a failed read of a base commit's PR is named and counts as no fix, never dated by its commit time: no cancel, it waits on (ar-11462)" {
+  skill_lint_run
+  mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
+  printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)\n' "$(date -d '-5 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  touch "$NOTES_FIXTURE/pulls.fail"
+  printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks: reading the PR of base commit 9a07c38c69 for a stale workflow failed: gh: Server Error (HTTP 502)'
+  refute_output --partial 'merging origin/main up'
+  run grep -cE '^gh run cancel|^git merge -q|^gh pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a base commit with no PR and no (#N) in its subject is a direct push, dated by its commit time and said so (ar-11462)" {
+  skill_lint_run
+  mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
+  printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): skill lint runs on the ubuntu-24.04 label\n' "$(date -d '-5 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'checks: base commit 9a07c38c69 has no merged PR; dating it by its commit time'
+  assert_line 'checks: pushed the merge 0123456789abcdef of origin/main for skill lint run 48000000001, and cancelled it'
+  assert_line 'landed #42'
+}
+
+@test "a (#N) commit GitHub lists no merged PR for yet is a failed read, never dated by its commit time: no cancel (ar-11462)" {
+  skill_lint_run
+  mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
+  printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)\n' "$(date -d '-5 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks: reading the PR of base commit 9a07c38c69 for a stale workflow failed: GitHub lists no merged PR for it yet'
+  refute_output --partial 'dating it by its commit time'
+  run grep -cE '^gh run cancel|^git merge -q|^gh pr merge' "$LOG"
   assert_output 0
 }

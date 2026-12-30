@@ -5,27 +5,25 @@
 load 'run'
 
 # Plan ar-3741-takeover P5: a session waiting on the human holds no slot; one carrying on past its ask is busy.
-@test "NEEDS sessions waiting on the human do not count toward the pace target, a STALLED or carrying-on one does" {
+@test "NEEDS sessions waiting on the human are not counted live, a STALLED or carrying-on one does" {
   two_items
-  export ACCT_FLEET_CAP=6
   fleet_state 4
   jq -c '.sessions += [{target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}, {target: "lab/n2", bucket: "NEEDS", reason: "plan awaiting approval"},
     {target: "lab/n3", bucket: "NEEDS", reason: "1 pending ask(s), carrying on"}, {target: "lab/s1", bucket: "STALLED"}]' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs, .could_start, .held] | @tsv' <<<"$output")" $'6\t2\t0\tpace target: 6 live sessions, the pace target is 6'
+  assert_equal "$(jq -r '[.total_live, .needs, .could_start, .held] | @tsv' <<<"$output")" $'6\t2\t2\t'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'pace:      6 of 6 live Claude sessions (2 more wait on the human, not counted)'
+  assert_output --partial 'sessions:  6 live Claude sessions, 2 more wait on the human'
   # Answering one of the two returns it to the count; with none waiting, the count is what it was.
   fleet_state 5
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.total_live, .needs, .could_start] | @tsv' <<<"$output")" $'5\t0\t1'
+  assert_equal "$(jq -r '[.total_live, .needs, .could_start] | @tsv' <<<"$output")" $'5\t0\t2'
 }
 
-# ar-4662: a CHAT session idle in plan mode waits on the human, as a NEEDS one does, and holds no pace slot.
-@test "a CHAT session idle in plan mode past the idle line holds no pace slot; one under it, one not in plan mode, or no line still counts" {
+# ar-4662: a CHAT session idle in plan mode waits on the human, as a NEEDS one does, and is not counted live.
+@test "a CHAT session idle in plan mode past the idle line is not counted live; one under it, one not in plan mode, or no line still counts" {
   two_items
-  export ACCT_FLEET_CAP=9
   fleet_state 4
   jq -c '.vocab.idle_min = 20 | .sessions += [{target: "lab/pm", bucket: "CHAT", in_plan_mode: true, idle_min: 2655},
     {target: "lab/pm-new", bucket: "CHAT", in_plan_mode: true, idle_min: 5}, {target: "lab/chat", bucket: "CHAT", in_plan_mode: false, idle_min: 900}]' \
@@ -39,10 +37,9 @@ load 'run'
 }
 
 # ar-8000: a STALLED session the shepherd paged after a failed takeover (fleet-sessions' takeover_paged) waits on the human
-# until it acts, as a NEEDS one does, and holds no pace slot; nothing closes it, so it would hold one for hours.
-@test "a STALLED session paged after a failed takeover holds no pace slot; one not paged, or a stale mark off STALLED, still counts (ar-8000)" {
+# until it acts, as a NEEDS one does, and is not counted live.
+@test "a STALLED session paged after a failed takeover is not counted live; one not paged, or a stale mark off STALLED, still counts (ar-8000)" {
   two_items
-  export ACCT_FLEET_CAP=9
   fleet_state 4
   jq -c '.sessions += [{target: "lab/paged", bucket: "STALLED", takeover_paged: true}, {target: "lab/stalled", bucket: "STALLED", takeover_paged: false}]' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
@@ -67,7 +64,7 @@ load 'run'
   # fleet-sessions writes .item as {slug, is, row}: the shape the read must match (a bare string matched in tests only, ar-4554).
   add_sessions '[{target: "lab/h1", bucket: "NEEDS", reason: "1 pending ask(s)", item: {slug: "h1", is: "own", row: null}}]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .slots_free, .needs] | @tsv' <<<"$output")" $'3\t3\t1'
+  assert_equal "$(jq -r '[.live_runs, .units_max, .needs] | @tsv' <<<"$output")" $'3\t4\t1'
   jq -c '(.sessions[] | select(.item.slug == "h1") | .reason) = "1 pending ask(s), carrying on"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.live_runs, .needs] | @tsv' <<<"$output")" $'5\t0'
@@ -80,19 +77,18 @@ load 'run'
   add_sessions '[{target: "lab/h2", bucket: "WORKING", open_job: "queue", item: {slug: "h2", is: "own", row: null}},
     {target: "lab/l1", bucket: "WORKING", open_job: "gate", item: {slug: "l1", is: "own", row: null}}]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .slots_free] | @tsv' <<<"$output")" $'3\t3'
+  assert_equal "$(jq -r '[.live_runs, .units_max] | @tsv' <<<"$output")" $'3\t4'
   jq -c '(.sessions[] | select(.item.slug == "h2") | .open_job) = "gate"' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .slots_free] | @tsv' <<<"$output")" $'5\t1'
+  assert_equal "$(jq -r '[.live_runs, .units_max] | @tsv' <<<"$output")" $'5\t6'
 
   # A row whose item moved on to another session frees nothing: the slug is that other session's now.
   jq -c '(.sessions[] | select(.item.slug == "h2")) |= (.open_job = "queue" | .item.is = "moved")' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .slots_free] | @tsv' <<<"$output")" $'5\t1'
+  assert_equal "$(jq -r '[.live_runs, .units_max] | @tsv' <<<"$output")" $'5\t6'
 }
 
 @test "headroom counts the busy sessions: WORKING, and a NEEDS one carrying on past its own ask; a waiting NEEDS is not counted" {
-  export ACCT_FLEET_CAP=6
   fleet_state 3
   # A waiting NEEDS and the parked, finished, shepherd, codex and opencode rows fleet_state adds are not counted.
   add_sessions '[{target: "lab/s1", bucket: "STALLED", reason: "PR #9 open, CI FAIL"}, {target: "lab/c1", bucket: "CHAT"}, {target: "lab/n1", bucket: "NEEDS", reason: "1 pending ask(s)"}, {target: "lab/s2", bucket: "STALLED"}]'
@@ -105,7 +101,7 @@ load 'run'
 
 @test "a heavy item waits at 5 of 6 run units while a light one behind it starts" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
+  run_room 1
   # Two heavy and one light live session: 2 + 2 + 1 = 5 units.
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
@@ -133,7 +129,7 @@ load 'run'
 
 @test "a heavy item alone at 5 of 6 run units is a full fleet: NOOP, not BLOCKED" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
+  run_room 1
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
@@ -174,7 +170,7 @@ load 'run'
 }
 
 @test "run starts the queue head before any board row, on its repo, and the item records the session" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   game_ready
   agent-queue add --project game --slug low-one --priority low "low"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides"

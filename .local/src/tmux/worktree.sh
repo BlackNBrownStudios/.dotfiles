@@ -155,7 +155,7 @@ WT_LIB="${SELF%/*}/lib"
 # shellcheck source=lib/worktree-new.sh
 . "$WT_LIB/worktree-new.sh" || exit 1       # wt_ensure_session, cmd_new, wt_prepare, cmd_prepare
 # shellcheck source=lib/worktree-reap.sh
-. "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, cmd_reap, cmd_revive
+. "$WT_LIB/worktree-reap.sh" || exit 1      # wt_land, wt_reap, cmd_reap, cmd_revive
 # shellcheck source=lib/worktree-archive.sh
 . "$WT_LIB/worktree-archive.sh" || exit 1   # cmd_archive, cmd_bundle_state, wt_revive_bundle
 # shellcheck source=lib/worktree-done.sh
@@ -213,7 +213,7 @@ done)
   ;;
 reap)
   shift
-  cmd_reap "$@"
+  wt_reap "$@"
   ;;
 revive)
   shift
@@ -243,3 +243,4 @@ preview)
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

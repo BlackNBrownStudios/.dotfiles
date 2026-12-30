@@ -190,6 +190,28 @@ fn the_transcript_is_read_only_for_an_idle_local_session_or_the_one_asking() {
 }
 
 #[test]
+fn the_panels_asks_human_reaches_the_bucket() {
+    // hub %1014 slippi, 2026-12-23: idle 4.2h with its item running and a step handed to the human.
+    let r = rule();
+    let f = Fake::default();
+    let b = |asked: &str| {
+        let w = words(&[
+            ("phases", "-"),
+            ("bidle", "252"),
+            ("bitem", "own:slippi"),
+            ("asked", asked),
+        ]);
+        bucket_step(&Cells::parse(&w).unwrap(), "", &tail(&r), &f).bucket
+    };
+    assert!(b("0").starts_with("STALLED "), "{}", b("0"));
+    let needs = b("1");
+    assert!(
+        needs.starts_with("NEEDS its last turn hands you a question or a step ("),
+        "{needs}"
+    );
+}
+
+#[test]
 fn a_parked_ask_names_the_humans_later_step_only_when_every_ask_is_parked() {
     let r = rule();
     let f = Fake::default();
@@ -416,6 +438,30 @@ fn a_held_reason_in_the_bucket_is_reworded_there_and_in_the_blockers() {
     }
     // The split keeps each half: the text the reword reads is "<blk>\x1f<bucket>".
     assert!(!v.blk.contains('\x1f') && !v.bucket.contains('\x1f'));
+}
+
+#[test]
+fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
+    let w = words(&[
+        ("pr", "9"),
+        ("state", "OPEN"),
+        ("branch", "b"),
+        ("oid", "0123456789abcdef"),
+        ("fork", "fedcba9876543210"),
+    ]);
+    let v = Verdict {
+        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch".into(),
+        fin: false,
+        blk: String::new(),
+        stopat: String::new(),
+        wake: "-".into(),
+        cron: "-".into(),
+    };
+    let c = Cells::parse(&w).unwrap();
+    assert_eq!(
+        fact_step(&c, &v, &Fake::default()).fact,
+        "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @b base fedcba987654"
+    );
 }
 
 #[test]

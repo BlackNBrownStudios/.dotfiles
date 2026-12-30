@@ -24,19 +24,6 @@ pub(crate) const MAX_DEPTH: usize = 3;
 /// appetite and belongs on epic rows only (doctor flags it elsewhere).
 pub(crate) const WEIGHTS: &[(&str, u32)] = &[("xs", 1), ("s", 1), ("m", 3), ("l", 8), ("xl", 21)];
 
-/// The `#pts/<n>` scale: a row's effort estimate, and the `#size/` band each count falls in.
-/// Points are the source; the size is derived from them (`ptask tag --add pts/<n>` rewrites
-/// it), so a row's two never disagree. What each count means: `agentctl-inbox-triage`
-/// the size rubric (`~/.config/inbox-size/rubric.md`), the one rubric a filing session reads. It stops at 13:
-/// an epic's appetite is `#size/xl`, never points, so a leaf cannot reach xl.
-pub(crate) const POINTS: &[(u32, &str)] =
-    &[(1, "s"), (2, "s"), (3, "m"), (5, "m"), (8, "l"), (13, "l")];
-
-/// The `#size/` band `pts` falls in, `None` for a count off the scale.
-pub(crate) fn band(pts: u32) -> Option<&'static str> {
-    POINTS.iter().find(|(n, _)| *n == pts).map(|&(_, b)| b)
-}
-
 /// One `WEIGHTS` entry as `--stats --json` prints it, so a legend never hard-codes the scale.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct Weight {
@@ -273,6 +260,40 @@ pub(crate) fn in_some_version(line: &str) -> bool {
     !is_epic(line) || sheet::target(line).is_some()
 }
 
+/// What an open live row's brief says, as (own work, parked). Only an open live row reads its
+/// brief: a closed one has no children left to wait on. `n` is the row's 1-based line in `all`.
+fn brief_flags(
+    l: &str,
+    live: bool,
+    named: &HashSet<String>,
+    all: &[&str],
+    n: usize,
+) -> (bool, bool) {
+    if !live || !md::is_open_task(l) {
+        return (false, false);
+    }
+    let details = md::brief_details(all, n - 1);
+    let own = md::row_id(l).is_some_and(|id| named.contains(&id)) && has_own_work(l, &details);
+    (own, is_epic(l) && has_park_line(&details))
+}
+
+/// Whether the lines under an epic row hold the human's park: a top-level detail line starting
+/// `parked <YYYY-MM-DD> (ask `. Only this text counts; a `#parked` tag or a `#hold/` is another
+/// mechanism and is not read. An indented line (a quote or sub-bullet) is not a park.
+pub(crate) fn has_park_line(details: &[String]) -> bool {
+    details.iter().any(|d| {
+        d.strip_prefix("parked ").is_some_and(|r| {
+            let b = r.as_bytes();
+            r.starts_with(|c: char| c.is_ascii_digit())
+                && r.get(10..).is_some_and(|rest| rest.starts_with(" (ask "))
+                && (0..10).all(|i| match i {
+                    4 | 7 => b[i] == b'-',
+                    _ => b[i].is_ascii_digit(),
+                })
+        })
+    })
+}
+
 /// The open feature epics of the human sheet at `dir` as (aimed, backlog): aimed carries a
 /// release tag, backlog does not ([`in_some_version`]). A standing epic (`<system> to standard`)
 /// is upkeep, not a feature, so neither counts it, the rule Deliverables uses (hub-core
@@ -323,6 +344,8 @@ struct Node {
     /// The row carries work of its own beside its children ([`has_own_work`]), so its last
     /// child closing does not close it.
     own_work: bool,
+    /// An open epic row carries a park line ([`has_park_line`]).
+    parked: bool,
     /// What closed the row, empty while open.
     proof: String,
     /// Where the row is, for a doctor line: `sheet line 12`.
@@ -352,6 +375,10 @@ pub(crate) struct EpicProgress {
     /// Its system's standing epic (`<system> to standard`): upkeep that stays open with every
     /// leaf done, so no reader takes it for a feature landed and waiting on proof.
     pub standing: bool,
+    /// The human parked it: a detail line `parked <date> (ask <id>` ([`has_park_line`]). A parked
+    /// epic waits on a decision, so no verify item is filed for it and no gap row against the
+    /// park. Why: verify-ar-3691-74 filed a supply gap on a parked epic (ar-12001).
+    pub parked: bool,
     /// What closed it, empty on an open epic.
     pub proof: String,
     /// Closed on proof of the outcome ([`proves_outcome`]), not on landed work alone.
@@ -438,12 +465,8 @@ impl Index {
                             .then(|| sheet::version_of(l, cur))
                             .flatten()
                     });
-                    // Only an open live row reads its brief: a closed one has no children left to wait on.
-                    let own = note.is_none()
-                        && md::is_open_task(l)
-                        && md::row_id(l).is_some_and(|id| named.contains(&id))
-                        && has_own_work(l, &md::brief_details(&all, n - 1));
-                    ix.add(l, v, note.is_none(), format!("{label} line {n}"), own);
+                    let flags = brief_flags(l, note.is_none(), &named, &all, n);
+                    ix.add(l, v, note.is_none(), format!("{label} line {n}"), flags);
                 }
             }
         }
@@ -458,7 +481,14 @@ impl Index {
     /// Record one row. A row with no id can be nobody's parent, so it is kept only when it
     /// names one, and only from a live sheet: a note copy of an id-less row cannot be told
     /// from the live one.
-    fn add(&mut self, line: &str, version: Option<V>, live: bool, at: String, own_work: bool) {
+    fn add(
+        &mut self,
+        line: &str,
+        version: Option<V>,
+        live: bool,
+        at: String,
+        (own_work, parked): (bool, bool),
+    ) {
         let id = md::row_id(line);
         let parent = parent_of(line).filter(|_| !is_epic_check(line));
         match &id {
@@ -486,6 +516,7 @@ impl Index {
                 String::new()
             },
             own_work,
+            parked,
             proof: proof_of(line),
             at,
             prio: md::priority_index(line).unwrap_or(md::DEFAULT_PRIORITY),
@@ -512,7 +543,7 @@ impl Index {
     pub(crate) fn adopt(&mut self, rows: Vec<(String, String)>) {
         for (at, line) in rows {
             let i = self.nodes.len();
-            self.add(&line, None, true, at, false);
+            self.add(&line, None, true, at, (false, false));
             if let Some(Node {
                 parent: Some(q),
                 dropped: false,
@@ -721,6 +752,7 @@ impl Index {
                 .title
                 .as_deref()
                 .is_some_and(|t| crate::standing::is_standing(&e.system, t)),
+            parked: e.parked,
             proof: if e.open {
                 String::new()
             } else {
@@ -1206,6 +1238,30 @@ Version: v1.4.0 #alpha
         );
         let ids: Vec<String> = ix.epics_in(V15).into_iter().map(|e| e.id).collect();
         assert_eq!(ids, vec!["dm-2"]);
+    }
+
+    #[test]
+    fn an_epic_with_a_park_line_is_parked_and_one_without_is_not() {
+        let dir = project(
+            "parked",
+            &[(
+                "README.md",
+                "# demo\nVersion: v1.4.0\n\n## Tasks\n\
+                 - [ ] epic(spread): waits on the human #size/xl <!-- id:dm-1 -->\n  \
+                 parked 2026-12-17 (ask dYWYNu, the human: park): no supply\n\
+                 - [ ] epic(soon): keeps going #size/xl <!-- id:dm-2 -->\n  \
+                 parked works fine as a word, not a park\n    parked 2026-12-17 (ask x) quoted\n",
+            )],
+        );
+        let parked: Vec<(String, bool)> = Index::of(&dir, V14)
+            .epics()
+            .into_iter()
+            .map(|e| (e.id, e.parked))
+            .collect();
+        assert_eq!(
+            parked,
+            vec![("dm-1".to_string(), true), ("dm-2".to_string(), false)]
+        );
     }
 
     #[test]

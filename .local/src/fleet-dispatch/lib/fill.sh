@@ -33,8 +33,7 @@ fill_op() {
   st=$(scratch_mktemp) || { say "fill: no temp file"; return 1; }
   (walk_env; export TRIAGE_ROUTES; [ -z "${ACTIVE_SNAP+x}" ] || export ACTIVE_SNAP
    printf '%s\x1d\x1d%s\x1d' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store "$op" --state "$st" --dry "$dry" \
-     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --batch "$JUDGE_BATCH" \
-     --entry "$SPLIT_DIR/fleet-dispatch" --pull-secs "$WORKER_PULL_SECS" --wake-file "$DISPATCH_PROMOTE_WAKE" \
+     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --pull-secs "$WORKER_PULL_SECS" --wake-file "$DISPATCH_PROMOTE_WAKE" \
      --rounds "$DISPATCH_PROMOTE_ROUNDS" --scratch "${SCRATCH:-}" "$@"); rc=$?
   IFS=$'\x1f' read -r ran filled held short drained jrc why fresh moved <"$st" || :
   rm -f "$st"
@@ -47,7 +46,7 @@ fill_op() {
 }
 
 # fill_day -- promote every row the day picks offer into the queue (fill.rs): the pass calls it once, early, so a requested
-# or sprint row is queued before the preempt and the queue pass read the queue. promote_ready, judge_once and
+# or sprint row is queued before the queue pass reads the queue. promote_ready, judge_once and
 # fill_held_record are its other entries, and `fill` the verb by hand.
 fill_day() { fill_op fill-day; }
 promote_ready() { fill_op promote-ready --drained "${FILL_DRAINED:-}" --started "${STARTED:-}"; }
@@ -127,3 +126,4 @@ pull_closed_after() {
 
 # take_approved_rows -- the human's rows whose #ask/<id>/<option> gate cleared become the agent's (approved.rs), said and logged.
 take_approved_rows() { picks_store take-approved; }
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

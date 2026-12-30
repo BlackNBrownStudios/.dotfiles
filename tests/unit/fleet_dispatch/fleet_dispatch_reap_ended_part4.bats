@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 156 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -23,6 +22,17 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a closed item left its stuck marker"
+}
+
+
+@test "reap: a merged red alert item whose close cannot ask Prometheus for its CronJob's run closes ok, and the log says so (ar-10954)" {
+  pr_item MERGED
+  agent-queue set fix-crash "tags=red alert" "title=check(alert): HomelabCronJobFailed pg-backup firing since 2026-12-20" >/dev/null
+  export CC_PROM_URL=http://prom.test
+  stub curl 'exit 7'
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  assert_equal "$(grep -c 'reap: queue item fix-crash closed: .*fix-crash: proves_at not set, since Prometheus could not be asked' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 
 
@@ -103,7 +113,7 @@ load 'fleet_dispatch_reap_ended'
   rm "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_not_called 'ptask game --owner agent add'

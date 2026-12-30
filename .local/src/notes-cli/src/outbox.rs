@@ -323,6 +323,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     crate::project_tasks::refuse_carried_origin(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
     crate::at_gate::refuse_unread("", text)?;
+    crate::projects::refuse_retired_tag("", text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
@@ -524,7 +525,7 @@ pub fn move_line(
     };
     let mut block = vec![md::without_project_tag(&line.raw)];
     block.extend(md::detail_lines("", &line.details));
-    let sheet = project_tasks::inbox_put(p, &dir, project, &block)?;
+    let (sheet, held) = project_tasks::inbox_put(p, &dir, project, &block)?;
     md::write_atomic(&p.outbox, &rest)?;
     let text = md::without_project_tag(&line.text);
     ingest::record(
@@ -535,9 +536,9 @@ pub fn move_line(
         },
     );
     log.info("outbox", &format!("moved to {}", sheet.display()));
-    // The last line is the line as the inbox now holds it (its `#p:` word is gone), which the
-    // sweep needs to file it from there.
-    println!("moved {text}\n  -> {project} inbox\n  line: {}", block[0]);
+    // The last line is the line as the inbox now holds it (its `#p:` word is gone, or the line
+    // with its cause that was already there), which the sweep needs to file it from there.
+    println!("moved {text}\n  -> {project} inbox\n  line: {held}");
     Ok(0)
 }
 

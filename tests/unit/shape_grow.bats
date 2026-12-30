@@ -578,6 +578,16 @@ EOF
   assert_output ''
 }
 
+@test "copy: the #[cfg(test)] over each out-of-line test module goes with its mod line, so a run of them is no copy" {
+  cnf 'block-lines 6'
+  mods() { for m in "$@"; do printf '#[cfg(test)]\nmod %s;\n' "$m"; done; }
+  mods a b c d e f >"$R/a.rs"; a=$(commit)
+  mods g h i j k l >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
@@ -699,13 +709,109 @@ tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1";
   assert_line 'demo_blocks=0'
 }
 
+# same <file> <name> <param> <literal> -> a Rust fn whose body is the same whatever its name and its parameter's are
+same() { printf 'pub fn %s(%s: &str) -> String {\n    %s.trim().trim_end_matches("%s").to_lowercase()\n}\n' "$2" "$3" "$3" "$4" >"$R/$1"; }
+
+@test "stock: one body under two names is a bodies group, listed by --bodies; another literal or a one-word body is not (ar-12028)" {
+  same a.rs clean s /; same b.rs tidy path /; same c.rs strip s :
+  printf 'fn one(v: u8) -> u8 {\n    v + 1\n}\n' >"$R/d.rs"; printf 'fn next(n: u8) -> u8 {\n    n + 1\n}\n' >"$R/e.rs"
+  commit
+  run "$SG" --stock --name r "$R"
+  assert_success
+  assert_line 'r_bodies=1'
+  assert_line 'r_functions=0'
+  assert_line 'r_sites=0'
+  run "$SG" --bodies "$R"
+  assert_output 'a.rs:1 clean = b.rs:1 tidy'
+}
+
+@test "stock: a bodies count over its baseline line, or with none, fails --check (ar-12028)" {
+  same a.rs clean s /; same b.rs tidy path /; commit
+  printf 'r_functions=0\nr_constants=0\nr_blocks=0\nr_sites=0\n' >"$BATS_TEST_TMPDIR/base"
+  run "$SG" --stock --name r --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_failure 1
+  assert_line 'over r_bodies 1 (no baseline line)'
+  echo 'r_bodies=1' >>"$BATS_TEST_TMPDIR/base"
+  run "$SG" --stock --name r --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+}
+
+@test "stock: a TypeScript function whose signature holds a multi-line type is read to its own end, so two bodies stay two (ar-12028)" {
+  printf 'export function put({\n  url,\n}: {\n  url: string;\n}) {\n  return send("PUT", url, headers(), timeout);\n}\n' >"$R/a.ts"
+  printf 'export function post({\n  url,\n}: {\n  url: string;\n}) {\n  return send("POST", url, headers(), timeout);\n}\n' >"$R/b.ts"
+  commit
+  run "$SG" --bodies "$R"
+  assert_success
+  assert_output ''
+  printf 'export function push({\n  url,\n}: {\n  url: string;\n}) {\n  return send("PUT", url, headers(), timeout);\n}\n' >"$R/c.ts"
+  commit
+  run "$SG" --bodies "$R"
+  assert_output 'a.ts:1 put = c.ts:1 push'
+}
+
+@test "copy: a function with the body of one under another name is listed, in its own file too; a move or a rename is not (ar-12028)" {
+  cnf 'block-lines 6'; same a.rs clean s /; a=$(commit)
+  same b.rs tidy path /; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'b.rs:1 copy function tidy, the same body as clean at a.rs:1'
+  git -C "$R" rm -q a.rs; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  same t tidy2 path /; { cat "$R/b.rs"; cat "$R/t"; } >"$R/n"; mv "$R/n" "$R/b.rs"; rm "$R/t"; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'b.rs:4 copy function tidy2, the same body as tidy at b.rs:1'
+}
+
+@test "stock: a word that is a parameter's name elsewhere (a string, a keyword, a field, a path) tells two bodies apart; a formatted one does not (ar-12028)" {
+  printf 'def find_user(user):\n    log.warning("no user found for the request")\n    return None\n' >"$R/a.py"
+  printf 'def find_group(group):\n    log.warning("no group found for the request")\n    return None\n' >"$R/b.py"
+  printf 'def by_owner(rows, owner):\n    return search(rows, owner=owner, limit=100)\n' >"$R/c.py"
+  printf 'def by_project(rows, project):\n    return search(rows, project=project, limit=100)\n' >"$R/d.py"
+  printf 'fn named(name: String) -> Filter {\n    Filter { name, ..Filter::default_with_limit(100) }\n}\n' >"$R/a.rs"
+  printf 'fn titled(title: String) -> Filter {\n    Filter { title, ..Filter::default_with_limit(100) }\n}\n' >"$R/b.rs"
+  printf 'fn as_json(json: &str) -> Doc {\n    json::parse(json).unwrap_or_default().into_document()\n}\n' >"$R/c.rs"
+  printf 'fn as_toml(toml: &str) -> Doc {\n    toml::parse(toml).unwrap_or_default().into_document()\n}\n' >"$R/d.rs"
+  commit
+  run "$SG" --bodies "$R"
+  assert_success
+  assert_output ''
+  printf 'def greet(user):\n    return send(f"hello {user.name}, welcome back", retries=3)\n' >"$R/e.py"
+  printf 'def hail(guest):\n    return send(f"hello {guest.name}, welcome back", retries=3)\n' >"$R/f.py"
+  commit
+  run "$SG" --bodies "$R"
+  assert_output 'e.py:1 greet = f.py:1 hail'
+}
+
+@test "stock: a shell body is read to its closing brace past its # bounded: lines (ar-12028)" {
+  local m='  # bounded: a count\n' top='  first_step "$1" --with-a-flag\n  second_step "$1" --with-a-flag\n'
+  printf "one() {\n$m$m$top  echo last\n}\n" >"$R/a.sh"; printf "two() {\n$m$m$top  echo other\n}\n" >"$R/b.sh"; commit
+  run "$SG" --bodies "$R"
+  assert_output ''
+  printf "three() {\n$top  echo last\n}\n" >"$R/c.sh"; commit
+  run "$SG" --bodies "$R"
+  assert_output 'a.sh:1 one = c.sh:1 three'
+}
+
+@test "copy: two functions with one body edited alike are no new copy; a third is (ar-12028)" {
+  cnf 'block-lines 6'; same a.rs clean s /; same b.rs tidy path /; a=$(commit)
+  same a.rs clean s :; same b.rs tidy path :; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  same c.rs trim3 t :; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'c.rs:1 copy function trim3, the same body as clean at a.rs:1'
+}
+
 @test "stock: --check holds the counts to the baseline: over fails, under says lower, no line fails" {
   stock_repo
-  printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\n' >"$BATS_TEST_TMPDIR/base"
+  printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
   refute_output --partial 'over '
-  printf 'demo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=5\n' >"$BATS_TEST_TMPDIR/base"
+  printf 'demo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=5\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
   assert_line 'lower demo_sites to 3'
@@ -732,7 +838,7 @@ tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1";
   assert_success
   assert_line 'demo_fn_over_cap=2'
   # no baseline line for it is no `over`: its bar is kpi.rs FN_OVER_CAP
-  printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
+  printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
   refute_output --partial 'over demo_fn_over_cap'
@@ -911,20 +1017,20 @@ sg() {
 }
 
 @test "coupling: a line of shell code added to a fleet tool is listed; a comment, a blank line or a shrink is not" {
-  real; fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok'; a=$(commit)
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' 'echo more'; b=$(commit)
+  real; fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok'; a=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok' 'echo more'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output "fleet-dispatch fleet_bash_lines grew 4->5 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash"
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' '# why it is so' '' 'cat <<EOF' 'text' 'EOF'; c=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok' '# why it is so' '' 'cat <<EOF' 'text' 'EOF'; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$c"
   assert_failure 1
   assert_output --partial 'fleet-dispatch fleet_bash_lines grew 4->7 code lines'
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' '# why it is so' ''; d=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'agent-queue list' 'echo ok' '# why it is so' ''; d=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$d"
   assert_success
   assert_output ''
-  fn .local/src/fleet-dispatch/lib/pick.sh pick 'echo ok'; e=$(commit)
+  fn .local/src/fleet-dispatch/lib/choose.sh pick 'echo ok'; e=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$e"
   assert_success
   assert_output ''
@@ -997,4 +1103,43 @@ partial_clone() {
   run --separate-stderr "$SG" -C "$C" "$a" "$b"
   assert_failure 2
   assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
+}
+
+# tst <file> <name> <word>... -> a bats file whose helper <name> echoes each word, and one case that calls it
+tst() { mkdir -p "$R/$(dirname "$1")"; { printf '#!/usr/bin/env bats\n\n%s() {\n' "$2"; for w in "${@:3}"; do printf '  echo "%s"\n' "$w"; done; printf '}\n\n@test "x %s" {\n  %s\n}\n' "$1" "$2"; } >"$R/$1"; }
+
+@test "copy: under a test line a helper pasted between .bats files is listed; a differing namesake, a setup and a tool's namesake are not (ar-11785)" {
+  cnf 'block-lines 6' 'test tests/unit/*'
+  tst tests/unit/a.bats row alpha beta gamma; tst tests/unit/s.bats setup alpha beta gamma; shf lib.sh go 3; a=$(commit)
+  tst tests/unit/b.bats row alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function row, also tests/unit/a.bats:3'
+  # negative controls: another body under the name, bats' own hook, and a tool's function
+  tst tests/unit/c.bats row one two three; tst tests/unit/d.bats setup alpha beta gamma; tst tests/unit/e.bats go 1 2 3; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: the shipped conf lists a shared test helper pasted into a test (ar-11785)" {
+  mapfile -t lines <"$BATS_TEST_DIRNAME/../../.config/shape-grow/copy.conf"
+  cnf "${lines[@]}"; tst tests/helpers/repo.bash make_repo alpha beta gamma; a=$(commit)
+  tst tests/unit/b.bats make_repo alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function make_repo, also tests/helpers/repo.bash:3'
+}
+
+@test "copy: a block in test code passes at its second standing and is listed at its third (ar-11785)" {
+  cnf 'block-lines 6' 'test tests/unit/*'; mkdir -p "$R/tests/unit"
+  { echo '@test "a" {'; blk; echo '}'; } >"$R/tests/unit/a.bats"; a=$(commit)
+  { echo '@test "b" {'; blk; echo '}'; } >"$R/tests/unit/b.bats"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '@test "c" {'; blk; echo '}'; } >"$R/tests/unit/c.bats"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'tests/unit/c.bats:2 copy block of 6 lines'
 }

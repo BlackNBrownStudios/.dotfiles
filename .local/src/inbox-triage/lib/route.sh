@@ -175,7 +175,7 @@ own_words_win() {
 }
 
 # own_row <text>: a line's own words as its row when they can be one: they lead with a row type and lose
-# nothing to the row's length cut (ROW_CHARS), which could halve a gate tag at the end. Any other line gets
+# nothing to the row's length cut (ROW_CHARS), which could drop a gate tag at the end. Any other line gets
 # a #plan ahead of them, so route leaves it for the planner, which writes its row.
 own_row() {
   local types; types="$(row_types)" || types=none
@@ -399,7 +399,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(blocker_row "$(row_checked "$(clean "$ROW_CHARS" <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
+            r="$(blocker_row "$(row_checked "$(clean "$ROW_CHARS" <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }
@@ -463,3 +463,4 @@ route() {
   for raw in "${raws[@]}"; do [ -n "$raw" ] && KEPT=$((KEPT + 1)); done
   return 0
 }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes

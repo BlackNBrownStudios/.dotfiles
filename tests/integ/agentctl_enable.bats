@@ -181,15 +181,15 @@ setup() {
   sandbox_hold_runners
   run "$AGENTCTL_BIN" list
   assert_success
-  assert_line --index 0 --regexp '^held: runners since .* by test: hot box - no oneshot runner starts until: agent-hold release runners$'
+  assert_line --index 0 --regexp '^held: runners since .* by test: hot box - no oneshot runner starts until: kblab hold release runners$'
   sandbox_release_runners
   run "$AGENTCTL_BIN" list
-  refute_output --partial 'agent-hold release runners'
+  refute_output --partial 'kblab hold release runners'
   # A hold past its until is free: agent-hold check reads it as expired.
   sandbox_hold_runners --until '+1 hour'
   sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$HOME/.agent/holds/runners"
   run "$AGENTCTL_BIN" list
-  refute_output --partial 'agent-hold release runners'
+  refute_output --partial 'kblab hold release runners'
 }
 
 @test "a start skipped by the runners hold reports idle, not an error" {
@@ -248,7 +248,8 @@ setup() {
   assert_output --partial 'skipping invalid config beta: invalid START_LIMIT=bogus'
   grep -qx 'StartLimitIntervalSec=0' "$TIMERS/agentctl@alpha.service.d/agentctl-oneshot.conf"
   grep -qx 'Restart=no' "$TIMERS/agentctl@alpha.service.d/agentctl-oneshot.conf"
-  # Negative control: a runner without the key keeps the template's limit.
+  # Negative control: a runner without the key keeps the template's limit (beta made valid, so reload succeeds).
+  sed -i '/^START_LIMIT=bogus/d' "$AGENTCTL_CONF_DIR/beta.conf"
   sed -e 's/^NAME=.*/NAME=eps/' -e '/^START_LIMIT=/d' "$AGENTCTL_CONF_DIR/alpha.conf" > "$AGENTCTL_CONF_DIR/eps.conf"
   run "$AGENTCTL_BIN" reload
   assert_success

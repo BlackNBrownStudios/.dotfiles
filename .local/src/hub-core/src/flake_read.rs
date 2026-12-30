@@ -92,6 +92,7 @@ impl Row for Entry {
     const FACETS: &'static [&'static str] = &["verdict", "cause"];
     const LEAD: &'static str = "case";
     const GLANCE: &'static [&'static str] = &["verdict", "fails", "cause"];
+    const STATUS: &'static str = "verdict";
 
     fn val(&self, col: &str) -> Val {
         match col {

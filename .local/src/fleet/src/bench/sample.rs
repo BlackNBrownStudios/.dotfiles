@@ -3,8 +3,8 @@
 //! `scores` scores each estimate whose session has since finished, `window` sums a window of
 //! samples per session, and `live` joins the newest sample with each session's newest estimate.
 //! The arithmetic of one ETA (`shown_eta`, `phase_s`, `basis_label`, `eta_cell`), the pace pick
-//! and the calibration (`accuracy`) live here once; `eta` and `forecast` (forecast.rs) both read
-//! them. Each prints what the jq it replaced printed, line for line.
+//! and the calibration (`accuracy`) live here once, for `eta` and the bench report. Each prints
+//! what the jq it replaced printed, line for line.
 
 use super::{board, flow};
 use crate::clock;
@@ -19,17 +19,6 @@ pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{}: {e}", f.display())),
         Ok(b) => board::values_in(&String::from_utf8_lossy(&b), &f.display().to_string()),
-    }
-}
-
-/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
-pub fn median(mut v: Vec<f64>) -> Option<f64> {
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = v.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(v[(n - 1) / 2]),
-        _ => Some((v[n / 2 - 1] + v[n / 2]) / 2.0),
     }
 }
 
@@ -149,7 +138,7 @@ pub fn accuracy(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
 }
 
 /// The accuracy rows with their error medians null: all an estimate's factor reads, so a score
-/// with no error_min does not stop the sampler or the forecast.
+/// with no error_min does not stop the sampler.
 pub(crate) fn factors(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
     accuracy_rows(scores, cal, false)
 }
@@ -169,7 +158,7 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                 .map(Value::f)
                 .collect();
             let n = ratios.len();
-            let mr = median(ratios).map(|m| (m * 100.0).round() / 100.0);
+            let mr = agent_core::median(&ratios).map(|m| (m * 100.0).round() / 100.0);
             let factor =
                 (n as f64 >= cal.min_n).then(|| mr.map_or(cal.lo, |m| m.max(cal.lo)).min(cal.hi));
             let errs = g
@@ -181,16 +170,21 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                     })
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
-            let abs = errs.iter().map(|e| e.abs()).collect();
-            let opt = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
+            let abs: Vec<f64> = errs.iter().map(|e| e.abs()).collect();
             Ok(Value::obj(vec![
                 ("basis", g[0].0.clone()),
                 ("n", Value::Num(g.len() as f64)),
                 ("n_ratio", Value::Num(n as f64)),
-                ("median_ratio", opt(mr)),
-                ("median_error_min", opt(median(errs))),
-                ("median_abs_error_min", opt(median(abs))),
-                ("factor", opt(factor)),
+                ("median_ratio", crate::json::num_or_null(mr)),
+                (
+                    "median_error_min",
+                    crate::json::num_or_null(agent_core::median(&errs)),
+                ),
+                (
+                    "median_abs_error_min",
+                    crate::json::num_or_null(agent_core::median(&abs)),
+                ),
+                ("factor", crate::json::num_or_null(factor)),
             ]))
         })
         .collect()
@@ -226,7 +220,7 @@ pub(crate) fn pace_pick(
 ) -> Result<(f64, String), String> {
     match cands.iter().find(|(_, v)| v.len() as f64 >= min_basis) {
         None => Ok((def, "default".into())),
-        Some((label, v)) => median(v.to_vec())
+        Some((label, v)) => agent_core::median(v)
             .map(|m| (m, format!("{label}({})", v.len())))
             .ok_or_else(|| format!("{label}: no phase measured")),
     }
@@ -368,14 +362,11 @@ pub fn shown_eta(est: &Value) -> Value {
     }
 }
 
-/// The JQ_LIB `phase_s` (`raw` false) and `phase_raw_s` (`raw` true): the seconds a phase takes
-/// as the estimate shows it and as measured, both read off its own ETA, so eta and the forecast
-/// never rebuild it from the floored per_phase_min. With no phases left it is the whole rest.
-pub fn phase_s(est: &Value, raw: bool) -> f64 {
-    let eta = match raw {
-        true => est.at("eta_epoch").clone(),
-        false => shown_eta(est),
-    };
+/// The JQ_LIB `phase_s`: the seconds a phase takes as the estimate shows it, read off its own
+/// ETA, so eta never rebuilds it from the floored per_phase_min. With no phases left it is the
+/// whole rest.
+pub fn phase_s(est: &Value) -> f64 {
+    let eta = shown_eta(est);
     let left = (est.at("phases_total").f() - est.at("phases_done").f()).max(1.0);
     (eta.f() - est.at("made_epoch").f()) / left
 }
@@ -450,7 +441,7 @@ pub fn eta_json(r: &Value) -> Value {
     let phase_min = match est {
         Value::Null => Value::Null,
         e if json::cmp(e.at("phases_total"), e.at("phases_done")).is_gt() => {
-            Value::Num((phase_s(e, false).round() / 60.0).floor())
+            Value::Num((phase_s(e).round() / 60.0).floor())
         }
         e => e.at("per_phase_min").clone(),
     };
@@ -876,7 +867,7 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String
         .collect())
 }
 
-/// The session fields a state row names it by, as a progress line and the forecast copy them.
+/// The session fields a state row names it by, as a progress line copies them.
 pub(super) const SESSION_KEYS: [&str; 6] = [
     "session_id",
     "target",
@@ -1013,10 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn median_and_pace_pick_follow_jq_lib() {
-        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
-        assert_eq!(median(vec![4.0, 1.0]), Some(2.5));
-        assert_eq!(median(vec![]), None);
+    fn pace_pick_follows_jq_lib() {
         let (s, j) = (vec![10.0], vec![20.0, 40.0]);
         let c = [("session-median", &s[..]), ("project-median", &j[..])];
         assert_eq!(
@@ -1027,24 +1015,19 @@ mod tests {
     }
 
     #[test]
-    fn eta_and_forecast_read_one_pace_off_the_estimate() {
+    fn eta_reads_its_pace_off_the_estimate() {
         let e = json::parse(
             r#"{"made_epoch":1000,"eta_epoch":4600,"cal_eta_epoch":8200,"phases_done":1,"phases_total":3,"basis":"session-median(4)","factor":2,"factor_n":5}"#,
         )
         .unwrap();
-        assert_eq!(phase_s(&e, false), 3600.0, "shown: the calibrated ETA");
-        assert_eq!(phase_s(&e, true), 1800.0, "raw: the measured ETA");
+        assert_eq!(phase_s(&e), 3600.0, "shown: the calibrated ETA");
         assert_eq!(
             basis_label(&e),
             Value::Str("session-median(4) x2 (n=5)".into())
         );
         assert_eq!(basis_label(&Value::Null), Value::Null);
         let done = json::parse(r#"{"made_epoch":1000,"eta_epoch":1600,"phases_done":3,"phases_total":3,"basis":"default"}"#).unwrap();
-        assert_eq!(
-            phase_s(&done, false),
-            600.0,
-            "no phases left: the whole rest"
-        );
+        assert_eq!(phase_s(&done), 600.0, "no phases left: the whole rest");
         assert_eq!(basis_label(&done), Value::Str("default".into()));
     }
 
@@ -1158,6 +1141,29 @@ mod tests {
             Ok(Vec::new()),
             "no estimates, nothing keyed"
         );
+    }
+
+    #[test]
+    fn a_finish_after_the_first_sample_scores_error_and_ratio_against_the_sampled_finish() {
+        let e = vals(r#"{"session_id":"s","made_epoch":0,"eta_epoch":7200,"basis":"default"}"#);
+        let late = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":10800,"session_id":"s","finished":true}
+{"epoch":11400,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&late, &e, &[]).unwrap();
+        assert_eq!(sc.len(), 1, "scored once, off the first finished sample");
+        assert_eq!(sc[0].at("done_bound").text(), "sampled");
+        assert_eq!(sc[0].at("horizon_min").f(), 120.0);
+        assert_eq!(sc[0].at("error_min").f(), 60.0);
+        assert_eq!(sc[0].at("ratio").f(), 1.5);
+        let right = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":7200,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&right, &e, &[]).unwrap();
+        assert_eq!(sc[0].at("error_min").f(), 0.0, "an ETA that was right");
+        assert_eq!(sc[0].at("ratio").f(), 1.0);
     }
 
     #[test]

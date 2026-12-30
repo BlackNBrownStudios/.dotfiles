@@ -58,11 +58,11 @@ fn curl(url: &str) -> Option<String> {
 }
 
 fn queued_items() -> Vec<Value> {
-    json::values(&sys::queue_read(&["list", "--json", "--state", "queued"]).out)
+    json::values(&sys::queue_read(&["list", "--json", "--state", "queued,held"]).out)
 }
 
 /// `agent-queue set <slug> <pairs>`, silent: whether it took.
-fn set(slug: &str, pairs: &[&str]) -> bool {
+pub(super) fn set(slug: &str, pairs: &[&str]) -> bool {
     let mut args = vec!["set", slug];
     args.extend_from_slice(pairs);
     sys::call_ran(sys::queue(&args)).code == 0

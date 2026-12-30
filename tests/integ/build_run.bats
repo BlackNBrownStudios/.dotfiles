@@ -34,13 +34,13 @@ setup() {
   [ -e "$T/ran" ]
 }
 
-@test "a slice with no room past the limit runs nothing and says why" {
+@test "a slice with no room for a test build past the limit runs nothing and says why (hc-2417)" {
   slice_fixture "$T/cg" 9216 8156
   sleep() { SECONDS=999999; } # the wait's clock moves, not the test's
   export -f sleep
   run "$RUN" touch "$T/ran"
   assert_failure 76
-  assert_output --partial 'waiting for memory: a build needs 3072 MiB'
+  assert_output --partial 'waiting for memory: a build needs 5002 MiB'
   assert_output --partial "build-run: the user slice had no room for a build, not run: touch $T/ran"
   [ ! -e "$T/ran" ]
 }

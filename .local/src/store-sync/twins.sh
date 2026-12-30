@@ -264,3 +264,4 @@ merge_settle() {
     log "ERROR: a merge kept a queue twin it could not drop (${twins//$'\n'/ }); agent-queue refuses its slug until one copy goes"
   fi
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

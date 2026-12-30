@@ -10,15 +10,10 @@
 //! of a split item (another open PR names the item): the brief's agent-land lands it with
 //! --partial, and with no --plan/--phase, which agent-land refuses beside it.
 //!
-//! The store ops the bash still calls (`fleet-dispatch store <op>`):
-//! - `plan-land-args` < item: ` --plan <file> --phase '<line>'` for an item holding one open
-//!   phase of a plan (agent-land ticks that box when it lands), else nothing (reap, brief.rs land).
-//!
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
 use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
 use crate::call::say;
-use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 
@@ -126,9 +121,7 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
-    // A review that ruled is asked for again only once its fail stopped holding (the validate
-    // gate's `ruled`): on an unchanged head that is new work under a finished slug.
-    words.extend((was("verdict") == "fail").then_some("--repeat"));
+    words.extend((prior.is_some() && asks_again(&was("verdict"))).then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
     let r = call_ran(add);
     if !r.ok() {
@@ -142,6 +135,14 @@ fn file(a: &Ask) -> i32 {
     ));
     say(TOOL, &format!("validate: queued {vslug}"));
     0
+}
+
+/// Whether a finished review of this head is filed again, as new work under its slug: once its fail
+/// stopped holding (the validate gate's `ruled`), or when its session closed it with no verdict at
+/// all, so no `review` status will ever come. Why: a review closed ok without ruling held its PR
+/// unmergeable, every re-file refused as finished ok (ar-11744).
+fn asks_again(verdict: &str) -> bool {
+    matches!(verdict, "fail" | "")
 }
 
 /// validate-<item>-<head:0:8>, the second agent's review of <item>'s PR at <head>; given no head,
@@ -225,16 +226,12 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
     format!(
         "This is agent-queue item {vslug}: a review by a second agent of PR {pr}, the work of queue item {slug}, before it lands. It needs one ({why}), so agent-land merges it only on your pass, posted as the `review` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.\n\n\
          {}\n\
-         3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.\n\
+         3. Judge the design too: does the diff fix the cause in the module that owns it, or special-case where it surfaced? A shortcut the PR body does not name, with the board row that replaces it, is a finding. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.\n\
          4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, on a fail it leaves the PR open and sends {slug} back to the queue with your note. Add `--body-only` to a fail when every finding is in the PR body's text and none is in the diff: the author then clears it by editing the body, with no new head.\n\
          5. Run `agent-queue move {vslug} done --status ok --why \"review verdict posted on PR {pr}, no PR of its own\"`, then wind down.\n",
         read_steps(a)
     )
 }
-
-pub(crate) const OPS: &Ops = &[("plan-land-args", &[], 0, |c| {
-    Ok(text_out(&plan_land_args(&item(c)?)))
-})];
 
 #[cfg(test)]
 mod tests {
@@ -267,6 +264,13 @@ mod tests {
             format!("{pre}01234567")
         );
         assert_eq!(validate_slug("crit", ""), "validate-crit-");
+    }
+
+    #[test]
+    fn a_fail_or_no_ruling_is_asked_again_and_a_pass_is_not() {
+        assert!(asks_again("fail"));
+        assert!(asks_again(""));
+        assert!(!asks_again("pass"));
     }
 
     #[test]
@@ -354,6 +358,7 @@ mod tests {
             "{b}"
         );
         assert!(b.ends_with("then wind down.\n"));
+        assert!(b.contains("Judge the design too"), "{b}");
         let a = Ask {
             fj: String::new(),
             partial: false,
@@ -361,6 +366,7 @@ mod tests {
         };
         let b = brief(&a, "validate-ar-1-01234567", " --plan p --phase 'x'");
         assert!(b.contains("`gh pr checkout 5 -R o/r --detach`"), "{b}");
+        assert!(b.contains("Judge the design too"), "{b}");
         assert!(
             b.contains("--item ar-1 --plan p --phase 'x' --verdict"),
             "{b}"

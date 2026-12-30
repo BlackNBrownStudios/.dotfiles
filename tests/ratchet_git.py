@@ -1,5 +1,6 @@
 """The git reads the ratchet lints (tests/lint-port-ratchet.py, tests/lint-old-names.py) share: a git
-command's output in a checkout, a tracked file's text at head or at a revision, and the scratch repo their controls run in."""
+command's output in a checkout, a tracked file's text at head or at a revision, every tracked file's text at a
+revision in one read (texts_at), and the scratch repo their controls run in."""
 import os
 import subprocess
 import sys
@@ -22,6 +23,32 @@ def read_at(root, path, rev=None):
             return f.read()
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+# No bash file is near this size; the tree's fonts are, and reading them would only be thrown away.
+BLOB_MAX = 1 << 20
+
+
+def texts_at(root, rev):
+    """(path, text) of each tracked file at <rev> up to BLOB_MAX bytes, links and submodules left out, read in one git call."""
+    blobs = []
+    for ln in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-l", "--full-tree", rev).splitlines():
+        meta, path = ln.split("\t", 1)
+        mode, _, sha, size = meta.split()
+        if mode in ("100644", "100755") and int(size) <= BLOB_MAX:
+            blobs.append((path, sha))
+    out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], check=True, capture_output=True,
+                         input="".join(f"{sha}\n" for _, sha in blobs).encode()).stdout
+    i = 0
+    for path, _ in blobs:
+        nl = out.index(b"\n", i)
+        head = out[i:nl].split()
+        if head[-1] == b"missing":  # a partial clone's blob: no text to read
+            i = nl + 1
+            continue
+        size = int(head[2])
+        yield path, out[nl + 1:nl + 1 + size].decode("utf-8", errors="replace")
+        i = nl + 2 + size
 
 
 def scratch_put(d, path, text):

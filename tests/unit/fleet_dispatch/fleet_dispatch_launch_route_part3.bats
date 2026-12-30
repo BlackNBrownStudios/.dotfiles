@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_launch_route.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 134 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_launch_route.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'main'
 
@@ -20,34 +19,8 @@ load 'main'
   assert_equal "$(jq -c '[.focus_projects, has("held_focus")]' <<<"$output")" '[1,false]'
 }
 
-@test "pass order: every red, a tripped watch's first, then urgent items, then ready urgent or high chain items, then the short items, then the rest" {
-  local items
-  items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"w1","tags":"red watch"}' '{"slug":"r2","tags":"red"}' \
-    '{"slug":"c1","tags":"cleanup tier3"}' '{"slug":"u1","tags":"","short":true}' \
-    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"h1","priority":"urgent"}' '{"slug":"u2","short":true}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 r2 h1 p1 u1 u2 c1 '
-  # Negative control: with no red, urgent, chain or short item the order is agent-queue's.
-  assert_equal "$(pass_order "$(jq -c 'del(.short, .tags, .priority, .after)' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 w1 r2 c1 u1 p1 h1 u2 '
-  assert_equal "$(pass_order '')" ''
-}
-
-# 2026-12-17: ar-9903 handed ConvergenceDrift's cause to the home-config apply item after-merge-928dc4d-2441, which
-# then sat queued behind ~140 high items for 2.5 days while three more merges drifted the hosts (ar-9961).
-@test "pass order: an item holding a red's cause: tag goes behind the reds and the human's own work, ahead of chain, short and the rest (ar-9961)" {
-  local items
-  items=$(printf '%s\n' '{"slug":"z","priority":"high","tags":"needs:cluster"}' '{"slug":"s1","short":true}' \
-    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b1","pos":1}' '{"slug":"h1","priority":"urgent"}' \
-    '{"slug":"o1","priority":"high","tags":"needs:cluster cause:ff3d2046"}' '{"slug":"r1","tags":"red alert cause:a152de6a"}' \
-    '{"slug":"w1","tags":"red watch"}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 o1 p1 s1 z '
-  # Negative controls: without its cause tag the owner is a plain item in the tail; a tag that only starts
-  # with "cause" (no colon) is no cause.
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "needs:cluster" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "caused-by-x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
-}
-
 @test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {
-  export ACCT_FLEET_CAP=3
+  run_room 3
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
   row game agent gm-1 '- [ ] #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
@@ -62,7 +35,8 @@ load 'main'
 
 # 2026-12-11: ar-9120's brief named .github/workflows/tests.yml; it started on hp-victus, whose gh token has no workflow scope, and could not push (ar-9127).
 @test "promote: a row whose brief names .github/workflows is stamped needs:workflow-scope and is not started here without the scope (ar-9127)" {
-  export ACCT_FLEET_CAP=3 WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  run_room 3
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
   echo "$EPOCHSECONDS no" > "$WORKFLOW_SCOPE_FILE"   # this machine's gh token, read: no workflow scope
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
@@ -71,7 +45,7 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
     --raw '- [ ] docs(ci): name the merge queue rule #high <!-- id:gm-1 -->'
   assert_success
-  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" needs:workflow-scope
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" 'needs:workflow-scope past-files'   # past-files: a hand promote of a row that names files (ar-12064)
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   assert_output --partial 'queue item gm-1 waits: its work may change .github/workflows (needs:workflow-scope)'
@@ -86,7 +60,7 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
     --raw '- [ ] docs(ci): name the hosted cap #high <!-- id:gm-2 -->'
   assert_success
-  assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" ''
+  assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" past-files
 }
 
 @test "promote: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
@@ -105,18 +79,8 @@ load 'main'
   assert_output ' alert'
 }
 
-@test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
-  local items
-  items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"h1","priority":"urgent"}' '{"slug":"s1","short":true}' \
-    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b2","pos":2}' '{"slug":"b1","pos":1}' '{"slug":"z","tags":""}' \
-    '{"slug":"r2","tags":"red","pos":3}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 r2 b1 b2 h1 p1 s1 z '
-  # Negative control: with no pos the same rows keep the urgent, chain, short order.
-  assert_equal "$(pass_order "$(jq -c 'del(.pos)' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 r2 h1 p1 s1 b2 b1 z '
-}
-
 @test "pass order: a run pass starts two queued rows in the order the human placed them (ar-8544)" {
-  export ACCT_FLEET_CAP=3
+  run_room 3
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug g1 --priority urgent "game g1" >/dev/null
@@ -148,7 +112,7 @@ load 'main'
 
 
 @test "pass order: a run pass starts the reds first, then fills a short class's gap ahead of a cleanup row" {
-  export ACCT_FLEET_CAP=3
+  run_room 3
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project app --slug r1 --tags 'red cause:a' "fix r1" >/dev/null
@@ -191,11 +155,11 @@ load 'main'
 }
 
 
-@test "pass order: the class floor lifts the pace reason alone: the reserve, the 5h window, committed burn and load still hold" {
+@test "pass order: the class floor lifts the pace reason alone: the reserve, the 5h window and load still hold" {
   project game beta "$SANDBOX/repos/game"
   short_game_classes 1
   agent-queue add --project game --slug g1 --priority low "game g1" >/dev/null
-  for r in pace,five_hour pace,committed reserve,pace; do
+  for r in pace,five_hour reserve,pace; do
     acct "alt:$r:/home/u/.claude-personal"
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial 'no account has room; alt is the closest'

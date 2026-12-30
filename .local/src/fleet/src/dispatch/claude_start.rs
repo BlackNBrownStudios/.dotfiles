@@ -186,7 +186,7 @@ pub(super) fn mode_flags(mode: &str) -> String {
 /// as before): built here, or on the worker `host`, from its own HOME, repo and token file, since the
 /// session runs there. Refused when the profile cannot be applied (the item stays queued).
 fn lane_sandbox(cwd: &str, host: &str) -> Result<(String, String), i32> {
-    let knob = |k: &str| sys::var(k).unwrap_or_default();
+    let knob = |k: &str| crate::env_set(k).unwrap_or_default();
     let name = knob("DISPATCH_SANDBOX_PROFILE");
     let token = knob("DISPATCH_SANDBOX_GH_TOKEN_FILE");
     if name.is_empty() {
@@ -250,6 +250,26 @@ pub(super) fn open_mode(own: &str) -> String {
     .into()
 }
 
+/// The model pin (`Conf::model_env`) on the launch line: every fresh start, and a resume of an item
+/// a fleet start opened (`fleet_started`), so a resumed fleet session stays on the conf's models; a
+/// resume of the human's own conversation is never pinned.
+fn model_pin(
+    it: &Value,
+    resume: &str,
+    conf: impl FnOnce() -> Result<Conf, String>,
+) -> Result<String, String> {
+    if is_humans(it, resume) {
+        Ok(String::new())
+    } else {
+        conf()?.model_env()
+    }
+}
+
+/// Whether a launch re-opens the human's own conversation: a resume of no item a fleet start opened.
+fn is_humans(it: &Value, resume: &str) -> bool {
+    !resume.is_empty() && !fleet_started(&key_text(it, "origin"))
+}
+
 fn claude_start(c: &Call) -> Result<i32, String> {
     let (it, cwd, model) = (item(c)?, need(c, "--cwd")?, need(c, "--model")?);
     Ok(match start(c, &it, cwd, model) {
@@ -262,7 +282,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let (host, resume, brief) = (of("--host"), of("--resume"), of("--brief"));
     let slug = key_text(it, "slug");
-    let sandbox = sys::var("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
+    let sandbox = crate::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
     let said = |why: String| {
         say(TOOL, &why);
         2
@@ -286,10 +306,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
         flags += &dropped_tools(it);
     }
     cmd += &telemetry_env(cwd, &slug);
-    if resume.is_empty() || fleet_started(&key_text(it, "origin")) {
-        let pin = Conf::load().and_then(|c| c.model_env());
-        cmd += &pin.map_err(|why| refuse(EX_CONFIG, &why))?;
-    }
+    cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
     cmd += &token_env(&dir);
     cmd += &account_env(&dir);
     cmd += &format!("{sbx_env}claude");
@@ -303,6 +320,12 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     cmd += &format!("{sbx_flags} {}", mode_flags(&mode));
     if !resume.is_empty() {
         cmd += &format!(" --resume {}", q(resume));
+    }
+    // The human's own conversation (a reboot restore, a scratch send) keeps the hand window it had.
+    if is_humans(it, resume) && sbx_flags.is_empty() {
+        let local = crate::front::local().map_err(said)?;
+        let file = crate::acct::launch::hand_settings(&local);
+        cmd += &format!(" --settings {}", q(&file.to_string_lossy()));
     }
     if !brief.is_empty() {
         cmd += &format!(" {}", q(brief));
@@ -428,6 +451,35 @@ mod tests {
         assert_eq!(mode_in("{\"type\":\"user\"}\n"), None);
         assert_eq!(open_mode("plan"), "plan");
         assert_eq!(open_mode("oneshot"), "bypassPermissions");
+    }
+
+    // ar-11643: 4d42bcf6, an origin=run item, ran on opus-5-6 once resumed; and a second resume
+    // read the origin=resume the first one recorded, which took no pin.
+    #[test]
+    fn a_resume_of_a_fleet_item_keeps_the_model_pin_and_the_humans_own_takes_none() {
+        let conf = || {
+            let live = vec![("DISPATCH_OPUS_MODEL".into(), "claude-opus-5-5".into())];
+            Ok(Conf::from(std::path::Path::new("/nonexistent"), live))
+        };
+        let item = |origin: &str| {
+            json::parse(&format!("{{\"slug\":\"s\",\"origin\":\"{origin}\"}}")).unwrap()
+        };
+        let pinned = "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ";
+        for origin in ["run", "hand", "ask", "resume"] {
+            assert_eq!(
+                model_pin(&item(origin), "4d42bcf6", conf).unwrap(),
+                pinned,
+                "{origin}"
+            );
+        }
+        assert_eq!(model_pin(&item(""), "", conf).unwrap(), pinned);
+        for origin in ["", "scratch"] {
+            assert_eq!(
+                model_pin(&item(origin), "4d42bcf6", conf).unwrap(),
+                "",
+                "{origin}"
+            );
+        }
     }
 
     #[test]

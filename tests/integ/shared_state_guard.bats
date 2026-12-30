@@ -8,10 +8,11 @@ setup() {
   load '../vendor/bats-assert/load'
   # It has no main: walker-guards runs it with forge-guard's walker, as on every Bash call.
   WALKER="$BATS_TEST_DIRNAME/../../.claude/hooks/walker-guards.py"
-  mkdir -p "$BATS_TEST_TMPDIR/work"
+  # Not scratch, and need not exist: a repo under the test dir is scratch, which the git rules pass.
+  W=/srv/shared-state-guard-fake
 }
 
-at() { jq -nc --arg c "$1" --arg d "$BATS_TEST_TMPDIR/work" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$WALKER"; }
+at() { jq -nc --arg c "$1" --arg d "${2:-$W}" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$WALKER"; }
 
 denied() { assert_success; assert_output --partial '"deny"'; assert_output --partial 'shared-state-guard:'; }
 allowed() { assert_success; assert_output ''; }
@@ -84,6 +85,23 @@ allowed() { assert_success; assert_output ''; }
     run at "$c"
     allowed
   done
+}
+
+@test "the git rules pass in a scratch repo, a worktree of one, and a scratch dir git init makes; a cd out of it is denied again (ar-11899)" {
+  local T="$BATS_TEST_TMPDIR" c
+  git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$T/repo" worktree add -q "$T/wt" -b x
+  for c in 'git config user.name t' 'git stash pop' 'git stash'; do
+    run at "$c" "$T/repo"
+    allowed
+    run at "$c" "$T/wt"
+    allowed
+  done
+  # A dir with no repo yet is not a scratch repo: git config there reaches ~/.gitconfig's includes and the caller's repo.
+  run at "git init -q $T/new && git -C $T/new config user.email t@t"
+  denied
+  run at "cd $W && git config user.name v" "$T/repo"
+  denied
 }
 
 @test "a payload for another tool is allowed" {

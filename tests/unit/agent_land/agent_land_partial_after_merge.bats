@@ -176,6 +176,8 @@ if [ "\$1" = add ]; then
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
   # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
   [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
+  # aq.afterfail: an item the add waits on is gone, so the queue refuses its --after (hc-2345)
+  [ ! -e "$SANDBOX/aq.afterfail" ] || ! printf '%s\n' "\$@" | grep -qx -- --after || { echo "agent-queue: --after gone: no item has that slug" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
   printf '%s\n---\n' "\${@: -1}" >>"$SANDBOX/aq.task"
   agent-panel caller --json | jq -r .kind >>"$SANDBOX/aq.pull"
@@ -193,7 +195,8 @@ EOS
 # It also makes the PR one of o/.dotfiles, whose slugs the tests below spell out.
 step_cmds() {
   local c
-  for c; do printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/$c"; chmod +x "$SANDBOX/bin/$c"; done
+  # a name the sandbox already stubs (notes) keeps its stub, which logs its calls
+  for c; do [ -e "$SANDBOX/bin/$c" ] || { printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/$c"; chmod +x "$SANDBOX/bin/$c"; }; done
   echo https://github.com/o/.dotfiles/pull/42 >"$NOTES_FIXTURE/url"
   echo git@github.com:o/.dotfiles.git >"$NOTES_FIXTURE/origin.url"
 }
@@ -246,31 +249,33 @@ step_cmds() {
   assert_line 'landed #42'
 }
 
-# ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link, the job add was refused, and its step was lost.
-@test "deploy: a job add refused for its runner goes in as a session, said, so the check(deploy) item is still filed (ar-10744)" {
+# ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link and the job add was refused. ar-12015: going in
+# again as a session took a slot for one command, so the step is kept as an outbox row instead.
+@test "deploy: a job add refused for its runner is kept as an outbox row, never a session item (ar-10744, ar-12015)" {
   local s1
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
   printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "deploy: warning: $s1 goes in as a session, not a job: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
-  assert_line "deploy: added $s1 as a session: notes projects --migrate game"
+  refute_output --partial 'as a session'
+  assert_line "deploy: warning: $s1 refused for its runner: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
+  assert_line --regexp '^deploy: a job the queue refused for its runner, so a row, not a session: #agent #p:dotfiles check\(deploy\): notes projects --migrate game \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
   assert_line 'landed #42'
-  run cat "$SANDBOX/aq.add"
-  assert_output "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
-  # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) is no reason to drop the job, so it is said with the job add
-  rm "$SANDBOX/aq.norunner"; : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo 1 >"$SANDBOX/aq.add.rc"
+  [ ! -e "$SANDBOX/aq.add" ]
+  # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) files no row, and is said with the job add
+  rm "$SANDBOX/aq.norunner"; : >"$LOG"; echo 1 >"$SANDBOX/aq.add.rc"
   run "$LAND" 42 --item ship
   assert_success
-  refute_output --partial 'as a session'
   assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
-  run grep -c . "$SANDBOX/aq.add"
-  assert_output 1
+  run grep -c '^notes outbox add' "$LOG"
+  assert_output 0
 }
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
 @test "deploy: a step that leads with an at: tag is held until then, the tag on the item and out of its step (ar-8144)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local s1
   s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds agent-usage notes
@@ -280,50 +285,67 @@ step_cmds() {
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
-  # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line goes in whole and ungated, never lost
-  assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/.dotfiles#42)"
-  assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-13-10 notes check (left by o/.dotfiles#42)"
-  assert_line --index 3 --partial "--tags needs:cluster check(deploy): at:2026-13-01T09:00 notes verify (left by o/.dotfiles#42)"
   # a time of day holds as well
-  assert_line --index 4 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
+  assert_line --index 1 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
+  assert_equal "${#lines[@]}" 2
+  # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line is kept whole and ungated, never lost: as no command, an outbox row (ar-12015)
+  run grep '^notes outbox add -- ' "$LOG"
+  assert_line --index 0 --regexp '^notes outbox add -- #agent #p:dotfiles check\(deploy\): at:  notes doctor \(left by o/.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
+  assert_line --index 1 --partial 'check(deploy): at:2026-13-10 notes check (left by o/.dotfiles#42 merge '
+  assert_line --index 2 --partial 'check(deploy): at:2026-13-01T09:00 notes verify (left by o/.dotfiles#42 merge '
+  assert_equal "${#lines[@]}" 3
 }
 
 # ar-10279: trader#414's at:2027-01-21 check was queued ungated, the date left in its step, and started on 2026-12-18.
-@test "deploy: a step held to a date with no time is queued gated for that date's 00:00 (ar-10279)" {
-  local s1 s2
-  s1=after-deploy-42-$(printf '%s' 'Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
-  s2=after-deploy-42-$(printf '%s' 'at:2027-01-28T00:00 Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
+# ar-12015: a step in words is an outbox row, its hold the row's #at/ gate, never a session item.
+@test "deploy: a step in words held to a date with no time is an outbox row gated for that date's 00:00 (ar-10279, ar-12015)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   aq_add_stub; step_cmds notes
-  printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:18:30 Check the hub panel.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "deploy: added $s1: Check the trading attempt."
-  run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2027-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
-  # the same check a week later is its own item; the same line twice is one
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
-  assert_equal "${#lines[@]}" 2
+  assert_line --regexp '^deploy: a step in words, so a row, not a session: #agent #p:dotfiles check\(deploy\): Check the trading attempt\. \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster #at/2027-01-21/0000$'
+  [ ! -e "$SANDBOX/aq.add" ]
+  # the same check a week later is its own row; the same line twice is one
+  run grep '^notes outbox add -- ' "$LOG"
+  assert_line --index 0 --partial '#needs/cluster #at/2027-01-21/0000'
+  assert_line --index 1 --partial '#needs/cluster #at/2027-01-28/0000'
+  # a time of day holds a row as well
+  assert_line --index 2 --partial 'check(deploy): Check the hub panel. (left by o/.dotfiles#42 merge '
+  assert_line --index 2 --partial '#needs/cluster #at/1830'
+  assert_equal "${#lines[@]}" 3
 }
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
-@test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as a session item (ar-10195)" {
+@test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as an outbox row (ar-10195, ar-12015)" {
   local sj
   sj=after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes
   printf '%s\n' 'The change.' '' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' \
     'After deploy: run `notes doctor` and confirm it is clean' 'After deploy: no-such-tool-10195 --sync' \
     'After deploy: notes doctor, then confirm the count' 'After deploy: FOO=1 notes sync | grep -c ok' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  # ar-12004: open, the prose lines stop the landing before the checks, so none goes in as a session item
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "deploy-cmd failed: \"After deploy: Check the hub shows the new panel.\": 'the' reads as prose"
+  [ ! -e "$SANDBOX/aq.add" ]
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $sj as a job (deploy-step $sj): true"
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $sj --tags needs:cluster --mode job --run deploy-step $sj check(deploy): true (left by o/.dotfiles#42)"
-  # NEGATIVE CONTROL: words, a backticked command in a sentence, a first word on no PATH and a clause after a comma stay sessions
-  assert_line --index 1 --partial "--tags needs:cluster check(deploy): Check the hub shows"
-  assert_line --index 2 --partial "--tags needs:cluster check(deploy): run \`notes doctor\`"
-  assert_line --index 3 --partial "--tags needs:cluster check(deploy): no-such-tool-10195"
-  assert_line --index 4 --partial "--tags needs:cluster check(deploy): notes doctor, then"
-  assert_line --index 5 --partial "--mode job --run deploy-step after-deploy-42-"
+  assert_line --index 1 --partial "--mode job --run deploy-step after-deploy-42-"
+  assert_equal "${#lines[@]}" 2
+  # NEGATIVE CONTROL: words, a backticked command in a sentence, a first word on no PATH and a clause after a comma are no job: each is an outbox row, never a session item (ar-12015)
+  run grep '^notes outbox add -- ' "$LOG"
+  assert_line --index 0 --partial "#p:dotfiles check(deploy): Check the hub shows"
+  assert_line --index 1 --partial "check(deploy): run \`notes doctor\`"
+  assert_line --index 2 --partial "check(deploy): no-such-tool-10195"
+  assert_line --index 3 --partial "check(deploy): notes doctor, then"
+  assert_equal "${#lines[@]}" 4
   # the job's task carries the line deploy-step reads its repo, merge and step from
   run grep -m1 -F 'left this step for once its change is live: true' "$SANDBOX/aq.task"
   assert_success
@@ -331,14 +353,16 @@ step_cmds() {
   # the job's slug is the item agent-queue files (no "." from the repo name)
   assert_equal "$sj" "after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles"
   # ar-10657: the same command step of a repo that is not stowed (home-config, platform) is a job too, and its
-  # words stay a session
+  # words a row
   rm -f "$SANDBOX/aq.add" "$NOTES_FIXTURE/url" "$NOTES_FIXTURE/origin.url"
   printf '%s\n' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' '' 'Item: ship' 'Removed: none, a test body' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   run cat "$SANDBOX/aq.add"
   assert_line --index 0 --regexp '^add --project dotfiles .* --tags needs:cluster --mode job --run deploy-step after-deploy-42-[0-9a-f]{7}-r check\(deploy\): true \(left by o/r#42\)$'
-  assert_line --index 1 --partial "--tags needs:cluster check(deploy): Check the hub shows"
+  assert_equal "${#lines[@]}" 1
+  run grep -c '^notes outbox add -- #agent #p:dotfiles check(deploy): Check the hub shows the new panel. (left by o/r#42 merge ' "$LOG"
+  assert_output 1
 }
 
 # ar-10258: home-config#2514's `ssh <host> <cmd> '<arg>'` check lost its quotes on the remote shell, whose glob then
@@ -448,6 +472,68 @@ step_cmds() {
   assert_output --regexp "^o/r#42 \(merge [0-9a-f]+\) changed apps/monitoring/prometheus-rules.yaml, .* that changes apps/monitoring/: cd ansible && "
   run grep -c '^Command:' "$SANDBOX/aq.task"
   assert_output 0
+}
+
+# hc-2345: home-config#2684's check polled for a value only that merge's own helm upgrade sets. agent-land filed the
+# check first, it held the one deploy-step runner 40 minutes and timed out, and the upgrade ran 2 minutes later.
+@test "deploy: an After deploy: job is filed after its merge's after-merge items and waits --after on them, added or already queued (hc-2345)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  local apply='systemctl --user restart monitoring' check='notes doctor' words='Check the shards read 50.' sa sd sd2
+  sa=after-merge-$(printf '%s' "$apply" | sha1sum | cut -c1-7)-42-dotfiles
+  sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-dotfiles
+  sd2=after-deploy-42-$(printf '%s' 'notes sync' | sha1sum | cut -c1-7)-dotfiles
+  aq_add_stub; step_cmds notes systemctl
+  printf '%s\n' "apps/monitoring/ $apply" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'The change.' '' "After deploy: $check" "After deploy: $words" 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  # the apply goes in first, its slug in the queue's form for a repo with a dot (o/.dotfiles), and the check waits on it
+  assert_line "after-merge: added $sa as a job (deploy-step $sa): $apply"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after $sa: $check"
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 --partial -- "--slug $sa --tags needs:cluster --mode job --run deploy-step $sa check(deploy): $apply"
+  assert_line --index 1 --partial -- "--slug $sd --tags needs:cluster --mode job --run deploy-step $sd --after $sa check(deploy): $check"
+  # NEGATIVE CONTROL: a step in words is an outbox row, which holds no runner and takes no --after (ar-12015)
+  assert_equal "${#lines[@]}" 2
+  run grep -c "^notes outbox add -- #agent #p:dotfiles check(deploy): $words " "$LOG"
+  assert_output 1
+  # a re-run finds the apply already queued, and a new job step still waits on it
+  printf '%s\n' 'The change.' '' 'After deploy: notes sync' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $sa already queued: $apply"
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2), after $sa: notes sync"
+  # NEGATIVE CONTROL: a merge that changes no after-merge path leaves its job step nothing to wait on
+  printf '%s\n' docs/x.md >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+  # a wait the queue refuses costs the wait, never the step: it goes in again waiting on nothing, said
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"; touch "$SANDBOX/aq.afterfail"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: $sd2 goes in waiting on nothing: agent-queue: --after gone: no item has that slug"
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+}
+
+@test "deploy: an After deploy: job waits on an earlier merge's queued after-merge item that carries this merge's role (hc-2345)" {
+  local tpl='apply ansible role {role}' check='notes doctor' sha sd
+  sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
+  sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-r
+  aq_add_stub
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
+  printf '%s\n' "ansible/roles/ $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'The change.' '' "After deploy: $check" 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-41-r: $check"
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
@@ -565,6 +651,34 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   # NEGATIVE CONTROL: the item for all roles carries no command, so it is a session
   run cat "$SANDBOX/aq.add"
   refute_output --partial -- '--mode job'
+  # ar-10930: a group_vars change is the all item too; when role-targets prints a command for all, it is a check-only
+  # deploy-step job, not a session per merge
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs" >"$SANDBOX/aq.task"
+  printf '%s\n' "ansible/roles/,ansible/group_vars/ $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' 'echo "cd ansible && ./play playbooks/site.yml  # all"' >"$NOTES_FIXTURE/tree/all.sh"
+  printf '%s\n' 'bash all.sh' >"$NOTES_FIXTURE/role-targets"
+  printf '%s\n' ansible/group_vars/all.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added after-merge-$sha-42-r as a job (deploy-step after-merge-$sha-42-r): apply ansible role all"
+  run cat "$SANDBOX/aq.add"
+  assert_output "add --project r --priority high --from item:ship --slug after-merge-$sha-42-r --tags needs:cluster --mode job --run deploy-step after-merge-$sha-42-r check(deploy): apply ansible role all (left by o/r#42)"
+  run grep -cx 'Command: cd ansible && ./play playbooks/site.yml' "$SANDBOX/aq.task"
+  assert_output 1
+  run grep -c 'Check only: deploy-step runs it with --check --diff on every host and applies nothing' "$SANDBOX/aq.task"
+  assert_output 1
+  # an After deploy: job does not wait on the all check, added or still queued: it applies nothing, and a dirty host
+  # closes it failed, which would hold the job dead
+  local sd
+  sd=after-deploy-42-$(printf '%s' true | sha1sum | cut -c1-7)-r
+  printf '%s\n' 'The change.' '' 'After deploy: true' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: after-merge-$sha-42-r already queued: apply ansible role all"
+  assert_line "deploy: added $sd as a job (deploy-step $sd): true"
+  printf 'The change and why.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  rm "$NOTES_FIXTURE/role-targets"
+  printf '%s\n' "ansible/roles/,ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'check(deploy): by hand' >/dev/null

@@ -6,7 +6,9 @@
 //! A row's tag: LIVE is a running session waiting (agent-ask live, or an open dialog), dead an ask
 //! whose session has ended, none an ask no session filed (intake, headless), which sorts with LIVE
 //! since its answer still acts; park is parked until a revisit date (agent-web's Park button), last
-//! with that date in the age column; sending is an answer agent-ask deliver has not sent yet and
+//! with that date in the age column; unknown an ask whose session cannot be told live from ended,
+//! as the running sessions cannot be read, which sorts with LIVE so no session is called dead;
+//! sending is an answer agent-ask deliver has not sent yet and
 //! failed one it could not, its why under the question. Only the tag carries a palette colour, so
 //! the selected row still reads on fzf's selection bar.
 
@@ -17,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
 /// The tags, indexed by a row's mode.
-const TAGS: [&str; 6] = ["dead", "none", "LIVE", "park", "sending", "failed"];
+const TAGS: [&str; 7] = ["dead", "none", "LIVE", "park", "sending", "failed", "unknown"];
 const NAME_MAX: usize = 12; // limit(size): the list column beside the card is a third of the panel
 const TAG_MIN: usize = 4; // mechanism: the tag column is never narrower than "LIVE"
 
@@ -101,11 +103,11 @@ pub fn span(d: i64) -> String {
 }
 
 /// What the row builder reads besides the lists: the clock, this tmux session, the live sessions
-/// and the session titles.
+/// (none when `kblab ask live` cannot read them) and the session titles.
 pub struct Ctx {
     pub now: i64,
     pub here: String,
-    pub live: BTreeSet<String>,
+    pub live: Option<BTreeSet<String>>,
     pub titles: BTreeMap<String, String>,
 }
 
@@ -168,10 +170,12 @@ fn ask_row(line: &str, cx: &Ctx) -> Row {
     let created = crate::clock::epoch_of(f(12));
     let mut mode = if sid.is_empty() {
         1
-    } else if cx.live.contains(sid) {
-        2
     } else {
-        0
+        match &cx.live {
+            None => 6,
+            Some(live) if live.contains(sid) => 2,
+            Some(_) => 0,
+        }
     };
     let group = if !cx.here.is_empty() && session == cx.here {
         0
@@ -331,10 +335,11 @@ pub fn ctx(list: &str) -> Ctx {
     } else {
         String::new()
     };
-    let live = kblab_lines(&["ask", "live"], "").into_iter().collect();
+    let live = kblab_lines(&["ask", "live"], "").map(|l| l.into_iter().collect());
     let sids: BTreeSet<&str> = list.lines().map(|l| crate::field(l, 15)).collect();
     let input: String = sids.iter().map(|s| format!("{s}\n")).collect();
     let titles = kblab_lines(&["ask", "titles"], &input)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|l| {
             l.split_once('\t')
@@ -349,15 +354,15 @@ pub fn ctx(list: &str) -> Ctx {
     }
 }
 
-/// A kblab call's stdout lines, `input` on its stdin; none when it fails to start.
-fn kblab_lines(args: &[&str], input: &str) -> Vec<String> {
+/// A kblab call's stdout lines, `input` on its stdin; none when it fails to start or exits non-zero.
+fn kblab_lines(args: &[&str], input: &str) -> Option<Vec<String>> {
     let mut cmd = kblab();
     cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let Ok(mut child) = crate::spawn(&mut cmd) else {
-        return Vec::new();
+        return None;
     };
     let stdin = child.stdin.take();
     let out = std::thread::scope(|s| {
@@ -368,13 +373,13 @@ fn kblab_lines(args: &[&str], input: &str) -> Vec<String> {
         });
         child.wait_with_output()
     });
-    out.map(|o| {
+    let o = out.ok().filter(|o| o.status.success())?;
+    Some(
         String::from_utf8_lossy(&o.stdout)
             .lines()
             .map(str::to_string)
-            .collect()
-    })
-    .unwrap_or_default()
+            .collect(),
+    )
 }
 
 /// The rows, built from their sources now.
@@ -582,11 +587,15 @@ mod tests {
 
     /// Five asks (dead, live with a judge, here, sending, parked) and one dialog, as rows.
     fn sample_rows() -> String {
+        rows_with_live(Some(["sid-live".to_string()].into()))
+    }
+
+    fn rows_with_live(live: Option<BTreeSet<String>>) -> String {
         let now = 1_000_000;
         let cx = Ctx {
             now,
             here: "me-agent-3".into(),
-            live: ["sid-live".to_string()].into(),
+            live,
             titles: [("sid-live".to_string(), "live-work".to_string())].into(),
         };
         let list = sample_asks();
@@ -636,5 +645,17 @@ mod tests {
         assert!(rows.contains("live?\n                    judge leans answer  live-work\0"));
         assert_eq!(count(&rows), [3, 1, 0, 0, 1, 1, 0]);
         assert_eq!(records(&unparked(&rows)).count(), 5);
+    }
+
+    #[test]
+    fn unreadable_live_sessions_tag_unknown_not_dead() {
+        let rows = rows_with_live(None);
+        let first: Vec<&str> = records(&rows)
+            .map(|r| r.split('\n').next().unwrap())
+            .collect();
+        assert!(first.iter().any(|l| l.starts_with("live1\tunknown ")));
+        assert!(first.iter().any(|l| l.starts_with("dead1\tunknown ")));
+        assert!(!first.iter().any(|l| l.contains("\tdead ")));
+        assert_eq!(count(&rows)[0], 3);
     }
 }

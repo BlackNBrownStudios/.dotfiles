@@ -223,7 +223,7 @@ pub const TABS: [Tab; 15] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
+        // agent board the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
@@ -246,7 +246,7 @@ pub const TABS: [Tab; 15] = [
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), the shepherd's pass,
-    // and each harness and model's canary grade beside its real work (`agent_lanes`; an inner tab
+    // and each harness and model's real work (`agent_lanes`; an inner tab
     // here, never a tab of its own: the human, 2026-12-20). Runners keeps the `fleet` section id
     // (Fleet was its own tab until 2026-11-12), so `#fleet` and `hub --tab fleet` land on it, as
     // `ci` does on Infra's CI runners.
@@ -329,7 +329,6 @@ pub const TABS: [Tab; 15] = [
             "table",
             "sections",
             "burn",
-            "allowance",
             "consumers",
             "cpu",
             "tokens",
@@ -349,7 +348,7 @@ pub const TABS: [Tab; 15] = [
             Inner {
                 id: "limits",
                 title: "Limits",
-                sections: &["burn", "allowance", "consumers", "cpu"],
+                sections: &["burn", "consumers", "cpu"],
             },
             Inner {
                 id: "tokens",
@@ -367,8 +366,7 @@ pub const TABS: [Tab; 15] = [
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
     // `settings_page::inner_of` is `fleet` (`settings_rows::SettingRow`, its section a column and a
-    // facet); Bars is the KPI bars the same way; intake's and dispatch's are Flow's link
-    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
+    // facet); intake's and dispatch's are Flow's link panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
     // the live state that has a writer of its own (holds, the machine mode:
     // `hub_core::settings_live`), which the page reads and calls; a Sentinel watch's pause and
     // quarantine are on Alerts' Watches.
@@ -378,17 +376,12 @@ pub const TABS: [Tab; 15] = [
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "bars", "switches"],
+        sections: &["settings", "switches"],
         inner: &[
             Inner {
                 id: "fleet",
                 title: "Fleet",
                 sections: &["settings"],
-            },
-            Inner {
-                id: "bars",
-                title: "Bars",
-                sections: &["bars"],
             },
             Inner {
                 id: "switches",
@@ -603,9 +596,8 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("today", "log"),
     ("history", "log"),
     ("actions", "log"),
-    // The TUI's Forecast: its timeline is the Sessions ETA column and detail pane. Its burn-up
-    // and baseline were Log's Forecast section until P5 of after-teh-kblab-refafotdc-cached-teacup.md
-    // removed it with Ranked (`fleet-bench forecast` stays).
+    // The TUI's old Forecast tab, whose last reader (the Sessions ETA and detail timeline) went
+    // with epic ar-12039: an old link opens Sessions.
     ("forecast", "sessions"),
     // The Outbox tab (the landing page until 2026-11-05) is a section of Daily, opened from its
     // nav; Focus is Daily, the daily note's own name.
@@ -667,9 +659,8 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Costs' Models inner tab is Tokens: it holds where the tokens go and what Langfuse sees,
     // while the per-model table is Spend's model cut (P15 of how-comd-hwen-iopen-stateless-quill).
     ("costs", "models", "costs", "tokens"),
-    // Costs' Pace config table, and the form and schedule of its Allowance: every pace number is a
-    // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
-    // link (2026-11-30, P2 of settings-page.md).
+    // Costs' Pace config table: every pace number is a Settings row, edited there; Limits keeps the
+    // burn (2026-11-30, P2 of settings-page.md).
     ("costs", "pace", "settings", "settings"),
     // Settings' Intake, Projects and Apps groups, each its own inner tab under the Fleet strip
     // (2026-12-01, P2 of let-do-a-pass-dapper-forest.md): the old anchors open it.
@@ -686,9 +677,11 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-classes", "flow", "controls"),
     ("settings", "settings-kinds", "flow", "controls"),
     ("settings", "settings-apps", "releases", "flags"),
-    // Fleet's KPI section: the scorecard's bars are targets, not controls, so they have their own
-    // inner tab and Fleet reads as its systems (2026-12-08, the human: "seems like giant list").
-    ("settings", "settings-kpi", "settings", "bars"),
+    // Fleet's KPI section, then Settings' Bars inner tab (2026-12-08): the bars are no settings
+    // since ar-11681 (kpi-thresholds is their one home, changed by a PR), so both open the vitals,
+    // where each KPI shows against its bar.
+    ("settings", "settings-kpi", "kblab", "agents"),
+    ("settings", "bars", "kblab", "agents"),
     // Settings' Watches inner tab: one Watches table, Alerts', with each watch's pause and
     // quarantine on its row (2026-12-18, P3 of after-teh-kblab-refafotdc-cached-teacup.md).
     ("settings", "watches", "alerts", "watches"),
@@ -789,7 +782,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-classes", "#flow/controls"),
     ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
-    ("#settings/settings-kpi", "#settings/bars"),
+    ("#settings/settings-kpi", "#kblab/agents"),
+    ("#settings/bars", "#kblab/agents"),
     ("#settings/watches", "#alerts/watches"),
     ("#settings/settings-watches", "#alerts/watches"),
     ("#settings/set-apps", "#releases/flags"),
@@ -823,7 +817,7 @@ pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> 
 /// its sprints, its rows, its epics, the next stage's checklist and what happened, then one
 /// Departments tab holding the project's departments as chips ([`PROJECT_DEPTS`]). Overview is
 /// the default; a section id opens the inner tab holding it.
-pub const PROJECT_PAGE: [Inner; 9] = [
+pub const PROJECT_PAGE: [Inner; 10] = [
     Inner {
         id: "overview",
         title: "Overview",
@@ -854,6 +848,12 @@ pub const PROJECT_PAGE: [Inner; 9] = [
         title: "Releases",
         sections: &["p-versions", "p-apps", "p-legacy"],
     },
+    // What each version shipped, newest first (`hub_core::releases::changelog`).
+    Inner {
+        id: "changelog",
+        title: "Changelog",
+        sections: &["p-changelog"],
+    },
     Inner {
         id: "stage",
         title: "Stage",
@@ -874,7 +874,6 @@ pub const PROJECT_PAGE: [Inner; 9] = [
             "p-space-docs",
             "p-space-repo",
             "p-space-adrs",
-            "p-space-changelog",
             "p-space-plans",
             "p-space-lessons",
             "p-space-sessions",
@@ -972,6 +971,8 @@ pub const PROJECT_RETIRED: &[(&str, &str)] = &[
     ("build", "deliverables"),
     ("sprints", "sprint"),
     ("past", "sprint"),
+    // Knowledge's CHANGELOG section (2026-12-29): every version has its own tab.
+    ("p-space-changelog", "changelog"),
     ("product", "departments/product"),
     ("engineering", "departments/engineering"),
     ("ops", "departments/ops"),
@@ -1076,6 +1077,11 @@ pub fn moved(tab: &str, sec: &str) -> Option<(&'static Tab, &'static str)> {
         .iter()
         .find(|m| m.1 == s && resolve(m.0).is_some_and(|t| t.id == id))
         .and_then(|m| Some((resolve(m.2)?, m.3)))
+}
+
+/// The sections of the tab `resolve` finds, in its order; none for a name it does not know.
+pub fn sections(name: &str) -> &'static [&'static str] {
+    resolve(name).map_or(&[], |t| t.sections)
 }
 
 /// A tab id, a title, or a retired name (any case) as the tab it means.

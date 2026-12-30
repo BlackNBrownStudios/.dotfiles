@@ -350,18 +350,21 @@ impl Need {
     }
 
     /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: an ask the judge levelled below critical (`Ask::batchable`), or a session waiting on
-    /// a plan approval. What is not a decision waits on the human today.
+    /// out: an ask the judge levelled below critical (`Ask::batchable`) that holds no idle epic, or a
+    /// session waiting on a plan approval. What is not a decision waits on the human today.
     pub fn is_decision(&self) -> bool {
         match self.kind {
-            Kind::Ask => self.ask.as_ref().is_some_and(boards::Ask::batchable),
+            Kind::Ask => {
+                self.ask.as_ref().is_some_and(boards::Ask::batchable)
+                    && self.score.as_ref().is_none_or(|s| s.epic.is_none())
+            }
             Kind::Session => self.need == NeedKind::Plan,
             _ => false,
         }
     }
 
     /// Whether the needs pager may page it: an ask that is not a decision and holds a session,
-    /// a queue item or later work, or any other row that is not a decision (a session at a
+    /// a queue item, an idle epic or later work, or any other row that is not a decision (a session at a
     /// dialog, a queue item). A decision waits for the briefing's daily batch.
     pub fn pages(&self) -> bool {
         match self.kind {
@@ -409,6 +412,7 @@ impl crate::table::Row for Need {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["kind", "project", "waited"];
+    const STATUS: &'static str = "kind";
 
     fn val(&self, col: &str) -> crate::table::Val {
         use crate::table::Val;
@@ -1103,18 +1107,41 @@ impl Home {
 /// the board feed and, when asked, infra, the slow one, read beside the others.
 pub fn gather(with_infra: bool) -> (Value, Queue, Result<Feed, String>, Option<Infra>) {
     use crate::session_actions::System;
-    let state = boards::state(&boards::fleet_state(), &System);
-    std::thread::scope(|s| {
+    let mut state = boards::state(&boards::fleet_state(), &System);
+    let (queue, board, infra, holds) = std::thread::scope(|s| {
         let infra = with_infra.then(|| s.spawn(crate::infra::gather));
+        let holds = s.spawn(|| epic_holds(&System));
         let queue = Queue::read(&System);
         let board = crate::tasks::feed(&System);
         (
-            state,
             queue,
             board,
             infra.map(|i| i.join().unwrap_or_default()),
+            holds.join().unwrap_or_default(),
         )
-    })
+    });
+    if state.is_object() {
+        state["epic_holds"] = serde_json::to_value(holds).unwrap_or_default();
+    }
+    (state, queue, board, infra)
+}
+
+/// The asks that block an epic idle past `kpi.epic_idle_h_max` (`epics::idle_asks`), for the
+/// state's `epic_holds`. A read that fails holds nothing: the ask stays a decision, as before.
+fn epic_holds(runner: &dyn crate::session_actions::Runner) -> Vec<crate::epics::IdleAsk> {
+    let max = runner
+        .run(&[
+            "settings".into(),
+            "get".into(),
+            "kpi.epic_idle_h_max".into(),
+        ])
+        .ok()
+        .and_then(|t| t.trim().parse::<f64>().ok());
+    let chains = crate::epics::all(runner);
+    match (max, chains) {
+        (Some(m), Ok(c)) => crate::epics::idle_asks(&c, m),
+        _ => Vec::new(),
+    }
 }
 
 /// The Hold rows of `state["holds"]` (`signals::join`: the standing holds the human set), one a

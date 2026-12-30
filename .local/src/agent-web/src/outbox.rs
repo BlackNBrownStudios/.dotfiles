@@ -30,8 +30,9 @@ use crate::cache::{EventCache, Keep};
 use crate::{bad, cli, ApiResult, Shared};
 
 /// The kinds that move a waiting line or a switch: the outbox doc and the chain event log, and
-/// a project's `#inbox/off`. triage.js TRIAGE.onEvent re-reads on the same kinds; change both together.
-const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
+/// a project's `#inbox/off`. triage.js TRI_EVENT_KINDS is written from this by assets.rs's
+/// `the_mirrored_declarations` test.
+pub(crate) const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// The backstop for a change no event names (a sweep's kept answers), should none arrive.
 const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
 /// The review took 5.4 s at the median on razer: about four times that, under its TTL

@@ -10,7 +10,8 @@
 //! process leaves no cut-short file.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// The exclusive lock on `<dir>/.lock` that `fm_set` (frontmatter.sh) takes too, held until the
@@ -39,19 +40,8 @@ pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> 
 /// The caller holds the lock. A missing file is an error and leaves nothing behind.
 pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
     let text = fs::read(file)?;
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = Path::new(&tmp);
-    let written = (|| {
-        let mut f = File::create(tmp)?;
-        f.write_all(&edit(&text))?;
-        f.set_permissions(fs::metadata(file)?.permissions())?;
-        fs::rename(tmp, file)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    written
+    let mode = fs::metadata(file)?.permissions().mode() & 0o7777;
+    agent_core::files::replace_mode(file, &edit(&text), mode)
 }
 
 /// Touch the store's marker `name` (`.changed`, `.deliver`) under `root`, which a path unit
@@ -243,8 +233,8 @@ mod tests {
         };
         let item = "slug: a-p4\nafter: a-p3\nphases: 4\n---\nphases: 9 in the body\nafter: body\n";
         assert_eq!(
-            head(item, &[("phases", "5"), ("phase_keys", "[]")], &["after"]),
-            "slug: a-p4\nphases: 5\nphase_keys: []\n---\nphases: 9 in the body\nafter: body\n",
+            head(item, &[("phases", "5"), ("takes", "[]")], &["after"]),
+            "slug: a-p4\nphases: 5\ntakes: []\n---\nphases: 9 in the body\nafter: body\n",
             "fm_set and header_del touch the header alone"
         );
         assert_eq!(

@@ -71,16 +71,22 @@ LIB="$HERE/../lib"
 . "$HERE/../src/agent-run/lib/budget.sh"
 # shellcheck source=/dev/null
 . "$LIB/md-render.sh"
-# --watch: seconds with no save before a sweep runs; a setting, its conf line the default (settings.md)
-INBOX_SWEEP_QUIET="$(agent-core settings require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
-# the most lines one model call carries (every pass); budget_batch sizes each call under it. A setting too.
-INBOX_TRIAGE_MAX="$(agent-core settings require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
-# the days a batched vague-line ask waits before its lines are dropped (vague.sh). A setting too.
-INBOX_VAGUE_ASK_DAYS="$(agent-core settings require runner.inbox-triage.INBOX_VAGUE_ASK_DAYS)" || exit 1
+# The tunables are lines of the runner's own conf (inbox-triage.conf), read from the file so a hand run
+# reads what the timer run reads; a missing line stops the run.
+# --watch: seconds with no save before a sweep runs
+INBOX_SWEEP_QUIET="$(agent-core conf get inbox-triage INBOX_SWEEP_QUIET)" || exit 1
+# the most lines one model call carries (every pass); budget_batch sizes each call under it
+INBOX_TRIAGE_MAX="$(agent-core conf get inbox-triage INBOX_TRIAGE_MAX)" || exit 1
+# the days a batched vague-line ask waits before its lines are dropped (vague.sh)
+INBOX_VAGUE_ASK_DAYS="$(agent-core conf get inbox-triage INBOX_VAGUE_ASK_DAYS)" || exit 1
+# each a whole number inside the bounds its row had, so a bad line stops the run rather than reaching arithmetic
+for _t in INBOX_SWEEP_QUIET:3600 INBOX_TRIAGE_MAX:200 INBOX_VAGUE_ASK_DAYS:30; do
+  _n="${_t%%:*}" _max="${_t#*:}"; _v="${!_n}"
+  [[ "$_v" =~ ^[1-9][0-9]*$ ]] && [ "$_v" -le "$_max" ] || { echo "agentctl-inbox-triage: $_n in inbox-triage.conf is '$_v', not a whole number from 1 to $_max" >&2; exit 1; }
+done
+unset _t _n _max _v
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
-# shellcheck source=/dev/null
-. "$LIB/prompt-render.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$LIB/chain-event.sh"
 # shellcheck source=../lib/priority.sh
@@ -100,12 +106,10 @@ TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 . "$TRIAGE_LIB/ask.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/rowref.sh
 . "$TRIAGE_LIB/rowref.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/shared.sh
+. "$TRIAGE_LIB/shared.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/route.sh
 . "$TRIAGE_LIB/route.sh" || exit 2
-# shellcheck source=../src/inbox-triage/lib/backlog.sh
-. "$TRIAGE_LIB/backlog.sh" || exit 2
-# shellcheck source=../src/inbox-triage/lib/sizelink.sh
-. "$TRIAGE_LIB/sizelink.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/intake.sh
 . "$TRIAGE_LIB/intake.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/vague.sh
@@ -118,11 +122,9 @@ TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 PROMPTS="$HERE/../../.config"
 ROUTE_PROMPT="$PROMPTS/inbox-triage/route.md"        # inbox-triage
 ASK_PROMPT="$PROMPTS/inbox-triage/ask.md"            # inbox-triage, a #ask or #investigate line
-PRIORITY_PROMPT="$PROMPTS/inbox-triage/priority.md"  # inbox-triage, the --priority pass
-LINK_PROMPT="$PROMPTS/inbox-triage/area.md"          # inbox-triage, the --link pass
 REASONS_TSV="$PROMPTS/inbox-triage/rules/priority-reasons.tsv" # the reason list: the rubric includes it, notes reads it
 
-DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; RETAG=""; REASONS=0; LINK=0; LINKED=0; STANDING=0; NEW_EPICS=0; declare -A NEW_SEEN=(); TAGGED=0; WATCH=0; WAIT=0; SUMMARY=""; FILED=0; KEPT=0; FAILED=0; ROUTED=0; OVER=0
+DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; RETAG=""; REASONS=0; LINK=0; WATCH=0; WAIT=0; SUMMARY=""; FILED=0; KEPT=0; FAILED=0; ROUTED=0; OVER=0
 REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0
 OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; LEFT_WHY=""; PAUSED=""; HELD=""
 FLAG=""; BOARD_FLAG=""; RECORD=""; OUTBOX=""; APPLY=0; ONLY_HASHES=""; INTAKE_REST=""; CHANGE_H=""; CHANGE_J=""; JSON=0
@@ -175,16 +177,7 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
-: "${INBOX_SIMILAR_TOP:=10}"
-
-# shellcheck source=../src/inbox-triage/lib/priority.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ
-
-# One --link answer line -> n, system, of, epic, split by US.
-# shellcheck disable=SC2016 # jq source, not shell
-LINK_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
-  fromjson? | select(type == "object" and (.n | type) == "number")
-  | [(.n | floor | tostring), (.system | s), (.of | s), (.epic | s)] | join("\u001f")'
+INBOX_SIMILAR_TOP=10
 
 # stop_word <runner>: why a call that exited 75 was not made, for the summary: "off" when the runner's
 # switch (runner.<id>.ENABLED, agentctl-run's refusal) is not yes, else "budget".
@@ -299,7 +292,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
-  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,rowref,backlog,sizelink,intake}.sh)"
+  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,rowref,shared,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -387,7 +380,7 @@ pass() {
 sweep() {
   local k before rc=0 verdict
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
-  HOLD_WAKE=""; ASK_WAKE=""; VAGUE_LINES=()
+  HOLD_WAKE=""; ASK_WAKE=""; VAGUE_LINES=(); VAGUE_SWEPT=0
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
     local held=0 until
@@ -402,7 +395,7 @@ sweep() {
     fi
   fi
   # An ask nobody answered in time drops its lines before this sweep reads them again.
-  [ "$APPLY" = 1 ] || vague_expire
+  [ "$APPLY" = 1 ] || vague_expire || rc=1
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     if [ "$APPLY" = 1 ]; then intake_apply_pass; else pass; fi || rc=1
@@ -592,6 +585,20 @@ pass_done() {
   return "$1"
 }
 
+# triage_rust <--priority|--link>: a --backlog pass (`notes inbox-triage`, notes-cli's triage module) and its
+# verdict: the pass writes its count, summary and refusal reasons to a file, and pass_done reports them.
+triage_rust() {
+  local res rc=0 why out args=("$@")
+  res="$(scratch_mktemp)" || { say "no scratch dir under ${TMPDIR:-/tmp}"; return 2; }
+  [ "$DRY" = 0 ] || args+=(--dry-run); [ "$REASONS" = 0 ] || args+=(--reasons)
+  args+=(${RETAG:+--retag "$RETAG"} ${ONLY:+--project "$ONLY"})
+  notes inbox-triage "${args[@]}" --prompts "$PROMPTS/inbox-triage" --result "$res" || rc=$?
+  mapfile -t out < <(jq -r '.count, .summary, .whys[]' "$res" 2>/dev/null); rm -f -- "$res"
+  if [ "${#out[@]}" -lt 2 ]; then proof_why "notes inbox-triage exited $rc before its result"; pass_done 1 0 "the pass died (exit $rc)"; return 1; fi
+  for why in "${out[@]:2}"; do proof_why "$why"; done
+  pass_done "$rc" "${out[0]}" "${out[1]}"
+}
+
 main() {
   ARGV=("$@")
   while [ $# -gt 0 ]; do
@@ -630,10 +637,7 @@ main() {
     || { say "--report, --change and apply go alone, with --project at most"; return 2; }
   if [ "$REPORT" = 1 ]; then intake_report; return; fi
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
-  if [ "$LINK" = 1 ]; then
-    link_pass; pass_done $? $((LINKED + STANDING)) "link: feature $LINKED, standing $STANDING, new epics $NEW_EPICS, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
-  fi
-  if [ "$PRIORITY" = 1 ]; then priority_pass; pass_done $? "$TAGGED" "priority: tagged $TAGGED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
+  if [ "$PRIORITY$LINK" != 00 ]; then triage_rust "--$([ "$LINK" = 1 ] && echo link || echo priority)"; return; fi
   cfg="$(notes config 2>/dev/null)"
   # `key   value`, the value to the end of the line: a path may hold a space.
   dir="$(sed -n '/^state  */{s///p;q;}' <<<"$cfg")"
@@ -653,3 +657,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open inbox-triage || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: notes

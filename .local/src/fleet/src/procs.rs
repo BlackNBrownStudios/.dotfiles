@@ -1,5 +1,5 @@
 //! What a process's /proc entry says, read by claude-acct, fleet-sessions and fleet-dispatch alike, so it
-//! lives under all three: a use of one tool's module by another rebuilds and tests both (tests/pick.sh).
+//! lives under none of the three.
 
 use std::path::Path;
 

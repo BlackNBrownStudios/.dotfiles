@@ -76,3 +76,13 @@ row() { grep -E "^$1 " <<<"$output" | tr -s ' '; }
   assert_success
   [ "$(row loc)" = "loc local local/o/loc - origin=local" ]
 }
+
+@test "forges: a checkout with core.bare set is no-worktree, and the rows after it still print" {
+  git init -q -b main "$R/aaa-bare"
+  git -C "$R/aaa-bare" config core.bare true
+  jq --arg r "$R" '.paths[$r+"/aaa-bare"] = "aaa-bare"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$PM" forges
+  assert_success
+  [ "$(row aaa-bare)" = "aaa-bare no-worktree $R/aaa-bare - -" ]
+  [ "$(row gh)" = "gh github github.com/o/gh - origin=github.com" ]
+}

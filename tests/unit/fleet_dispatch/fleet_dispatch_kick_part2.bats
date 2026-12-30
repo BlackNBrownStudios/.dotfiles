@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_kick.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 165 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_kick.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -69,7 +68,7 @@ load 'fleet_dispatch_kick'
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   run cat "$SANDBOX/kick.out"
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 5
-  assert_output --regexp 'kick steps: pr waits [0-9]+s, gates '
+  assert_output --regexp 'kick steps: pr waits [0-9]+s, green reap [0-9]+s, gates '
   # ar-10364: the room step names its reads, ";"-separated so the pass log still splits the line at "<digit>s, ".
   assert_output --regexp 'room \(active_items [0-9]+\.[0-9]s; room_sessions [0-9]+\.[0-9]s; live_runs [0-9]+\.[0-9]s; probe_hosts [0-9]+\.[0-9]s; own_room [0-9]+\.[0-9]s; workers_free [0-9]+\.[0-9]s[;)]'
   refute_output --partial 'under-used'
@@ -81,8 +80,9 @@ load 'fleet_dispatch_kick'
 
 @test "a launch that fails leaves the round's other starts started and gives its units to the next pick (ar-4935)" {
   five_items
-  export ACCT_FLEET_CAP=3
-  wt_counted 'if [ "$k" = 2 ]; then echo "command too long" >&2; exit 1; fi; echo "game-agent-$k"'
+  run_room 3
+  memory_moves
+  wt_counted 'if [ "$k" = 2 ]; then echo "command too long" >&2; exit 1; fi; memory-moves -1; echo "game-agent-$k"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'command too long'
@@ -177,7 +177,8 @@ exec claude-acct-room "$@"'
   agent-queue add --project game --slug g4 "game 4" >/dev/null
   stub agent-hold "case \"\$*\" in 'check dispatch'*) [ ! -s '$NOTES_FIXTURE/base.log' ] || [ -e '$SANDBOX/g5.done' ] || { : > '$SANDBOX/g5.done'; agent-queue add --project game --slug g5 'game 5' >/dev/null; };; esac; exit 0"
   : > "$NOTES_FIXTURE/base.log"
-  ACCT_FLEET_CAP=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick   # room for two more beside the five
+  run_room 2
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --regexp "kick steps: .*beside the round's launches: starts, 1 room input read 0\.40s [0-9]+s, starts \(2, 1 room input read 0\.40s\) "
   assert_equal "$(grep -v '^none$' "$NOTES_FIXTURE/base.log" | sort -u | wc -l)" 2

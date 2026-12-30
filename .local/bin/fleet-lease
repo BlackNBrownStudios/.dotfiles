@@ -68,12 +68,12 @@ LEASES="${FLEET_LEASE_NAMES:-fleet tools}"
 NODE="${FLEET_LEASE_NODE:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/fleet-node}"
 # A lapsed holder's lanes move within TTL_S. Renewal writes only once half of it is gone, so the
 # branch grows by under 600 small commits a day.
-TTL_S="${FLEET_LEASE_TTL_S:-300}"
+TTL_S=300
 # A holder this far from expiry passes the gate with no network call.
 MARGIN_S=60
 LOCK_WAIT_S="${FLEET_LEASE_LOCK_WAIT_S:-30}" # mechanism: a lock wait under the gate's run; the env form lets a test skip the wait
 # The most lines lease.git/shallow may hold before renew removes the repo (drop_cache).
-SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: a cache reset size, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
+SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # limit(size): a cache reset size, no work waits on it, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
@@ -108,7 +108,7 @@ PINNED="${FLEET_LEASE_PINNED-fleet}"
 # half the TTL left each minute, so a live one never gets here: killing it pages within TTL_S + this +
 # one renew, 7 min. A home outage takes ntfy down too; Sentinel's off-site dead-man covers that.
 # mechanism: one renew cadence past expiry, so a renew still in flight never pages; derived from the timer, not an operator choice
-LAPSE_PAGE_S="${FLEET_LEASE_LAPSE_PAGE_S:-60}"
+LAPSE_PAGE_S=60
 # How far back `fleet-lease log` reads the lease branch: two weeks covers any move someone still asks about.
 # mechanism: the window a diagnosis read prints, like a display width; FLEET_LEASE_LOG_DAYS=N widens one run
 LOG_DAYS="${FLEET_LEASE_LOG_DAYS:-14}"
@@ -747,3 +747,4 @@ case "${1:-}" in
   "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | log | units | singletons | homes | pin <host> (held, tenure, holder, status, check, log, units, singletons and pin take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

@@ -59,17 +59,10 @@ pub fn read_with<T: Kept>(runner: &dyn Runner, path: &Path, now: i64) -> T {
 /// Write `v` whole or not at all: a reader never sees half a file, and two writers in one process
 /// (agent-web's refresh beside a request) each write their own temp file.
 fn store<T: Serialize>(path: &Path, v: &T) {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let (Ok(body), Some(dir), Some(name)) = (
-        serde_json::to_string(v),
-        path.parent(),
-        path.file_name().and_then(|n| n.to_str()),
-    ) else {
+    let (Ok(body), Some(dir)) = (serde_json::to_string(v), path.parent()) else {
         return;
     };
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
-    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+    if std::fs::create_dir_all(dir).is_ok() {
+        let _ = agent_core::files::replace(path, body);
     }
 }

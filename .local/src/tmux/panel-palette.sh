@@ -42,3 +42,4 @@ G_ATTN='!'
 G_BUSY='~'
 G_OK='✓'
 G_IDLE='·'
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views

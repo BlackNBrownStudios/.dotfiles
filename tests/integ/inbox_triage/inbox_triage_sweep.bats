@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agentctl-inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 96 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -491,8 +490,8 @@ load 'common'
 @test "a session's split keeps the line's own #of/ naming an open row, over the model's epic or none" {
   # ar-5404: a session splitting an L row filed its children #of/<L row>; the model, told to pick
   # only epics, dropped it, so every child landed under its standing epic and the L row stayed unsplit.
-  sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #pts/3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the Kelly cell on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
-    '- [ ] epic(ui): the book page #size/xl <!-- id:sc-9 -->\n- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #of/sc-9 #normal <!-- id:sc-3 -->\n'
+  sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the Kelly cell on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
+    '- [ ] epic(ui): the book page #size/xl <!-- id:sc-9 -->\n- [ ] feat(ui): odds per stage on /book #size/l #of/sc-9 #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["feat(ui): show the Kelly cell on /book #size/s #high #why/runtime-fault #of/sc-9"], "lane": "agent"}'
   run "$TRIAGE"
@@ -508,7 +507,7 @@ load 'common'
   # ar-5549: ar-5404's split children were joined to their own parent rows as dups, so they vanished.
   # A dup answer carries no brief, so the board's door leaves the line in the Inbox for the planner.
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n' \
-    '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
+    '- [ ] feat(ui): odds per stage on /book #size/l #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "same as the odds row"}'
   run "$TRIAGE"
   assert_success
@@ -522,7 +521,7 @@ load 'common'
 
 @test "negative control: a dup of a closed #of/ parent stays the model's dup" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n' \
-    '- [x] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 done:2026-11-20 -->\n'
+    '- [x] feat(ui): odds per stage on /book #size/l #normal <!-- id:sc-3 done:2026-11-20 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3"}'
   run "$TRIAGE"
   refute_output --partial 'names sc-3 as its own parent'
@@ -578,7 +577,7 @@ load 'common'
 
 @test "a split line's own #of/ files no new epic and never turns an empty row into a bare tag" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the odds legend on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
-    '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
+    '- [ ] feat(ui): odds per stage on /book #size/l #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): show the stage cells on /book #size/m #high #why/runtime-fault"], "lane": "agent", "epic": "epic(ui): a book page people can read"}' \
     '{"n": 2, "action": "file", "rows": [""], "lane": "agent"}'
   run "$TRIAGE"
