@@ -997,7 +997,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/overview sends them by section (cards::overview).
+// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/opening sends them by section (cards::overview).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big: { role: "note", text: big }, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label: { role: "name", text: label }, value: { role: "note", text: value }, tone: t })),
   lists: [{ head: { role: "name", text: first_head }, rows: first.map(([text, sub, t = "warn"]) => ({ text: { role: "name", text }, sub: { role: "sub", text: sub ?? "" }, tone: t, link: null })) }],
@@ -1012,6 +1012,7 @@ const GRID_CARDS = [
   kcard("queue", "Queue", "12", "queued, 7 running", "warn", [["ok", 7], ["warn", 5]], [["Ready", "9"], ["Held", "3", "warn"], ["Done 24h", "41"]], [["review", "5 waiting 2h"]], { first_head: "Bottleneck" }),
   kcard("alerts", "Alerts", "3", "firing", "bad", [["bad", 1], ["warn", 2]], [["Red", "1", "bad"], ["Amber", "2", "warn"], ["Owned", "1"]], [["gateway 5xx", "home-k3s", "bad"], ["chain-doctor_fail", "stale 2h"]]),
   kcard("done", "Done today", "62", "shipped", "ok", [], [["PRs merged", "85"], ["Checks", "9"]], [["unity-core-playground", "30 shipped, 2 checks, 25 PRs", "ok"], ["dotfiles", "21 shipped, 40 PRs", "ok"]], { first_head: "By project", link: "#queue" }),
+  kcard("providers", "Providers", "2", "not ok", "warn", [["ok", 4], ["warn", 2]], [["Ok", "4"], ["Not ok", "2", "warn"]], [], { link: "#infra/providers" }),
   kcard("health", "Health", "11 of 12", "machines up", "bad", [["ok", 11], ["bad", 1]], [["Domains down", "0"], ["Domains warn", "1", "warn"], ["Domains up", "6"], ["Vitals", "5/6", "warn"]], [["mac-mini", "down 2h", "bad"]], { link: "#infra" }),
   kcard("ci", "CI", "4", "CI running", "bad", [["ok", 5], ["bad", 1]], [["Queued", "1"], ["Runners up", "5/6", "bad"], ["No runner", "0"], ["Stuck", "0"]], [["runner-3 down", "CI runner", "bad"], ["app CI", "oldest queued, 4m x1"]], { link: "#ci" }),
   kcard("costs", "Costs", "$412", "estimated, 24h", "ok", [["ok", 3]], [["5h left", "62%"], ["Week", "41%"], ["Est.", "18%"]], [["agent-runtime", "$210", "ok"]]),
@@ -1057,13 +1058,19 @@ const CARD_ORDER = ids("ORDER");
 // The Overview (hub_core::cards::overview): each section's cards by cards::SECTION, here in ORDER, over the vitals and a Directory of two systems.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const overview = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]].map(([site, title]) => ({ site, title, cards: CARD_ORDER.filter((t) => SECTION.get(t) === site).map(byTab) }));
+const openingStrip = [
+  ["Health", "11 of 12", "bad", "#infra"], ["Providers", "2", "warn", "#infra/providers"], ["Needs you", "5", "warn", "#home"],
+  ["Inbox", "6", "ok", "#flow"], ["Projects", "-", "neutral", "#projects"], ["Up next", "9", "ok", "#flow"],
+  ["Running", "7", "ok", "#flow"], ["CI", "4", "bad", "#ci"], ["Done today", "62", "ok", "#flow"],
+].map(([label, value, tone, link]) => ({label: shown("title", label), value: shown("note", value), sub: [], hue: "c-other", tone, href: link}));
+const opening = (site) => ({strip: openingStrip, sections: overview.filter((s) => site === "kblab" || s.site === site)});
 const vital = (question, tone, part) => ({ question: shown("title", question), tone, parts: [shown("note", part)] });
 const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
 const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
-  "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/home": home, "/api/opening?site=kblab": opening("kblab"), "/api/opening?site=agents": opening("agents"), "/api/opening?site=ops": opening("ops"), "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
