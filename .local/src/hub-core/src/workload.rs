@@ -288,7 +288,7 @@ impl HostSpace {
         self.vals = vals;
     }
 
-    /// Its state word, its phone card's pill and the table's chips: runaway while one fires,
+    /// Its state word, its phone card's pill, worded as the table's chips: runaway while one fires,
     /// no split without a node inventory, else ok.
     fn state(&self) -> &'static str {
         if !self.runaways.is_empty() {
