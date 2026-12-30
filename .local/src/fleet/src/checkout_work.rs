@@ -36,7 +36,8 @@ const SERIAL: [&str; 5] = [
     "core.preloadIndex=false",
 ];
 
-fn git(dir: &str) -> Command {
+/// git run in `dir`, as `git -C <dir>`.
+pub(crate) fn git(dir: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir);
     c

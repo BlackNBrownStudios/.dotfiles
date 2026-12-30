@@ -4,6 +4,7 @@
 //! scratch copy, and cuts, pushes and opens each repo's branch.
 
 use super::{die, Cx, Done, Stop};
+use crate::checkout_work::git;
 use crate::json::{self, Value};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use agent_core::settings::{promote::edit, Settings};
@@ -109,7 +110,11 @@ fn plan(cx: &Cx, s: &Settings, key: &str) -> Result<Vec<(String, String, String)
         let name = s.conf_name(key);
         let has_line = std::fs::read_to_string(file())
             .is_ok_and(|t| t.lines().any(|l| l.starts_with(&format!("{name}="))));
-        let op = if s.has_row(key) || has_line { "line" } else { "line+" };
+        let op = if s.has_row(key) || has_line {
+            "line"
+        } else {
+            "line+"
+        };
         return Ok(vec![(op.into(), s.conf_name(key), file())]);
     }
     let grp = key.split('.').next().unwrap_or(key);
@@ -132,12 +137,6 @@ fn plan(cx: &Cx, s: &Settings, key: &str) -> Result<Vec<(String, String, String)
         out.push(("line+".into(), s.conf_key(grp, key), s.conf_path(grp, key)));
     }
     Ok(out)
-}
-
-fn git(dir: &Path) -> Command {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir);
-    c
 }
 
 /// A git command run with its output shown, as bash's plain call; true when it exits 0.
