@@ -265,12 +265,8 @@ impl Reader<'_> {
     /// `body` written to `<cache>/<file>` through a temp file beside it, so a reader never sees half
     /// of it; false when it could not be.
     fn keep(&self, file: &str, body: &str) -> bool {
-        let ok = fs::create_dir_all(self.cache()).is_ok()
-            && agent_core::files::replace(&self.cache().join(file), body).is_ok();
-        if !ok {
-            let _ = fs::remove_file(&tmp);
-        }
-        ok
+        fs::create_dir_all(self.cache()).is_ok()
+            && agent_core::files::replace(&self.cache().join(file), body).is_ok()
     }
 
     /// Account `name`'s windows, in the usage endpoint's shape. The usage endpoint refuses the
