@@ -38,7 +38,9 @@ setup() {
 }
 
 teardown() {
+  tmux_kill_named outer
   tmux_kill_named default
+  [ -z "${PLAIN:-}" ] || rm -rf "$PLAIN"
   return 0
 }
 
@@ -77,6 +79,22 @@ at() { t display-message -p -t '=one:' '#{copy_cursor_line}' | sed -E 's/ {3,}[0
   press M-Down; assert_equal "$(at)" '❯ prompt two'
   assert_equal "$(t show-options -w -t '=one:' wrap-search)" ''
 }
+
+@test "Alt+u typed in a Claude pane opens the popup with that pane's id" {
+  # A stand-in for sessions that writes down what it was called with, in a HOME with no space, as the
+  # popup's command needs. The key is typed at a real client, attached inside an outer pane.
+  PLAIN="$(mktemp -d /tmp/hop.XXXXXX)"
+  mkdir -p "$PLAIN/.local/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/args"\n' "$PLAIN" > "$PLAIN/.local/bin/sessions"
+  chmod +x "$PLAIN/.local/bin/sessions"
+  t set-environment -g HOME "$PLAIN"
+  "$REAL_TMUX" -L outer -f /dev/null new-session -d -s o -x 100 -y 30 "TMUX= '$REAL_TMUX' -L default attach -t one"
+  wait_until 'attached'
+  "$REAL_TMUX" -L outer send-keys -t o M-u
+  wait_until '[ -s "$PLAIN/args" ]'
+  assert_equal "$(cat "$PLAIN/args")" "prompts --pane $(t display-message -p -t '=one:' '#{pane_id}')"
+}
+attached() { [ -n "$(t list-clients)" ]; }
 
 @test "in a pane that is not Claude the keys go to the program" {
   t respawn-pane -k -t '=one:' 'cat -v'

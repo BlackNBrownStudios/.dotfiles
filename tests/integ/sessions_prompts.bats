@@ -98,6 +98,19 @@ setup() {
   assert_output ''
 }
 
+@test "--pane is the session on screen, not a claude -p it started, and a session name may hold a space" {
+  # The child is listed first (its account dir sorts first), so the first match would be it.
+  mkdir -p "$HOME/.claude/sessions" "$HOME/.claude-x/sessions"
+  sleep 300 & local child=$!
+  printf '{"sessionId":"eeeeeeee-2","pid":%d,"cwd":"/w"}\n' "$child" > "$HOME/.claude/sessions/$child.json"
+  printf '{"sessionId":"dddddddd-1","pid":%d,"cwd":"/w"}\n' "$$" > "$HOME/.claude-x/sessions/$$.json"
+  printf '%s my project:2 %%7\n' "$$" > "$NOTES_FIXTURE/tmux.panes"
+  TMUX=/tmp/sock,1,0 run "$SUBJECT" prompts --pane %7
+  kill "$child"
+  assert_success
+  assert_line --index 0 '11-20 09:12  set up aerc for my gmail'
+}
+
 @test "--pane on a pane with no live session says so and fails" {
   printf '%s work:2 %%7\n' "$$" > "$NOTES_FIXTURE/tmux.panes"
   TMUX=/tmp/sock,1,0 run "$SUBJECT" prompts --pane %7

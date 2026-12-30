@@ -239,8 +239,8 @@ pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
     let (id, utc, needle) = (arg(0), arg(1), arg(2));
     let at = super::resume::session_pane(id);
     let Some((win, pane)) = at
-        .as_deref()
-        .and_then(|a| a.split_once(' '))
+        .as_ref()
+        .map(|(win, pane)| (win.as_str(), pane.as_str()))
         .filter(|_| !needle.is_empty())
     else {
         return read(id, utc);
