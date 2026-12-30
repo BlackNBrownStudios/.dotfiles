@@ -180,9 +180,8 @@ load_tier3_policy() {
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }
 
-# workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, only_tag,
-# lane, untagged, "-" for empty (walk.rs);
-# `workers --reads <lane>` is 0 when an untagged worker reads that lane.
+# workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, lane,
+# "-" for none (walk.rs); `workers --reads <lane>` is 0 when a worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 
 # np <profile> <args...> -> notes, under that profile, or notes' own default when it is empty

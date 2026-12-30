@@ -1,4 +1,4 @@
-//! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
+//! `covered`: the projects whose agent rows a worker takes, one a line. inbox-triage's
 //! lane rule reads it, so a line for one of them is filed where the worker reads. It also says why a
 //! project's rows are not listed, which row-state reads.
 
@@ -88,7 +88,7 @@ pub fn verb(_: &[String]) -> i32 {
     );
     // which lane a worker reads is all that is asked, so no tier ceiling is laid on
     match Workers::load(&file, i64::MAX) {
-        Ok(w) if w.reads_untagged("agent") => {}
+        Ok(w) if w.reads("agent") => {}
         Ok(_) => return 0,
         Err(why) => {
             say(sys::TOOL, &format!("covered: {why}"));

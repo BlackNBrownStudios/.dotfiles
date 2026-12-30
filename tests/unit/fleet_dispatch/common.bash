@@ -128,7 +128,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
     DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
   eval "$t3"
   export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as `fleet-dispatch mem` reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
   export DISPATCH_MEMINFO="$SANDBOX/meminfo" DISPATCH_CGROUP="$SANDBOX/cgroup"
@@ -585,8 +585,8 @@ fk() {
 # ranked <project> <lane> <id> <rank> -- the feed row of a fixture row, with that rank
 ranked() { board_row "$1" "$2" "$3" '[]' '[]' "$4"; }
 
-# A tagged row the fleet worker may take.
-T='#worker/fleet #tier/1'
+# The tier the fixture worker takes at most.
+T='#tier/1'
 
 # line_of <project> <lane> <key> -> the line signature of that fixture row, as candidates computes it
 # (nothing when there is no such row, as for the synthetic candidates the picks tests build).
@@ -647,9 +647,7 @@ plan_fixture() {
 }
 
 board_workers() {
-  echo '{"requested": {"max_tier": 2, "only_tag": "requested"},
-         "fleet": {"max_tier": 1},
-         "board": {"max_tier": 2, "untagged": true}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 2}}' > "$DISPATCH_WORKERS"
 }
 
 # c_area <key> <feed rank>: a candidate on project game

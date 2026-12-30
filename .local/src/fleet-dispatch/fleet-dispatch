@@ -5,7 +5,7 @@
 #   fleet-dispatch kick              the fast path an event runs: start the queued items the gates and room allow, launched at once (another round while .wake moved, KICK_ROUNDS; a wake it never read restarts it, dispatch_rewake); no reap, triage, judge or board fill; it stands down only while a running pass is in its start phase, which serves its wake
 #   fleet-dispatch candidates        open rows eligible to judge, one JSON object per line
 #   fleet-dispatch suggest [--json|--write]  the Candidates: open rows of every dev+ project, ranked, with why, auto, verdict, held; --write stores them for the hub fold
-#   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
+#   fleet-dispatch covered           the projects a worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (fleet src/dispatch/routerows.rs; each run pass does)
@@ -66,11 +66,10 @@
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
 # A pass walks the workers in workers.json in file order, and a row goes to the first that may
-# take it: `#worker/<name>` plus a `#tier/N` within its max_tier (tier meanings: policy.md), and
-# inside its `lane` and `only_tag` when it names them. Which projects dispatch is their stage
-# (covered.rs dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
-# takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
-# The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
+# take it: its `#tier/N` within the worker's max_tier (tier meanings: policy.md), and inside the
+# worker's `lane` when it names one. With no `#tier` tag the judge's reading decides. Which projects
+# dispatch is their stage (covered.rs dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a
+# list per worker.
 # The queue comes first, then the board: each pass promotes every row the board offers, however deep the queue is.
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)

@@ -462,11 +462,11 @@ pipeline_flow_fixture() {
 # ar-10535: the check counted every queued hold, so it paged on items no reap step moves (their own PR, stacked
 # after a PR, a plan chain with no rows). It now runs dispatch/heldrows.rs, the reap's own selection.
 # ar-11992: an item with its own PR goes back too, the PR kept on the item its row's promote reopens.
-@test "pipeline --check held: counts what a reap step returns, an item with its own PR included, and passes one stacked after a PR, a chain with no rows (ar-10535)" {
+@test "pipeline --check held: counts what a reap step returns, an item with its own PR or stacked after one included, and passes a chain with no rows (ar-10535, ar-12145)" {
   # r <slug> <hold> [extra json]: a queued item with a board row
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
-  # NEGATIVE CONTROLS: one stacked after an item with a PR, a plan chain with no rows, a desk turn, a running hold
-  items_stub "$(r base '' '{"open_pr":"o/game#3"}')" "$(r stacked 'after base')" \
+  # NEGATIVE CONTROLS: a plan chain with no rows, a desk turn, a running hold
+  items_stub "$(r base '' '{"open_pr":"o/game#3"}')" \
     "$(item p1 queued high plan:x)" "$(item p2 queued high plan:x '{"hold":"after p1"}')" "$(item p3 queued high plan:x '{"hold":"after p2"}')" \
     "$(r desk 'hold:unity (behind c, unity-build)')" \
     "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
@@ -474,17 +474,16 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
-  # what a reap step returns: a far at:, a wait after a live item with a row and no PR, a pending ask its row can carry,
-  # and each of the first and last on an item with its own PR (ar-11992)
-  cat >> "$SANDBOX/items.jsonl" <<<"$(r owned 'ask:k1=a+b (pending)' '{"pr":"o/game#1"}')
+  # what a reap step returns: a wait after an item with an open PR (ar-12145), a far at:, a pending ask its row can carry,
+  # and each of the last two on an item with its own PR (ar-11992); the check names at most five
+  cat >> "$SANDBOX/items.jsonl" <<<"$(r stacked 'after base')
+$(r owned 'ask:k1=a+b (pending)' '{"pr":"o/game#1"}')
 $(r pr-at 'at:2099-01-01T09:00' '{"open_pr":"o/game#2"}')
 $(r far 'at:2099-01-01T09:00')
-$(r up '')
-$(r after-up 'after up')
 $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '5 queued on the gate of its board row: pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), after-up (after up), owned (ask:k1=a+b (pending)), asked (ask:k2=a+b (pending))'
+  assert_output '5 queued on the gate of its board row: stacked (after base), pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), owned (ask:k1=a+b (pending)), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"

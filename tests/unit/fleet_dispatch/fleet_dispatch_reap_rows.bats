@@ -558,7 +558,7 @@ STUB
   # start: gated on the sheet itself, which its answer clears, so picks start the row as gated work
   grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet9 <!-- id:gm-1 -->' <<<"$rows"
   grep -q '^- \[ \] fix(game): row 5 .*#ask/sheet9 <!-- id:gm-5 -->' <<<"$rows"
-  # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate and #worker/ tag off
+  # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate off
   grep -qxF 'notes --profile bnb ptask game owner gm-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] fix(game): row 2 #tier/1 <!-- id:gm-2 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
   # sheet that notes refuses (no capability key): the row goes on the next sheet with why, never left on an answered one
