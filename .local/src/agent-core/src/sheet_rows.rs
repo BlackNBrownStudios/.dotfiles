@@ -100,6 +100,39 @@ pub fn answer_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(ANSWER_ROW_LEAD) && t.contains(&tag))
 }
 
+/// True while an open row carries a gate on ask `id` that this answer clears: bare `#ask/<id>`, or
+/// `#ask/<id>/<opt>[/<opt>...]` with `pick` (the answer's first word, lowercased) among the options.
+/// Ids and options compare case-insensitively. Such a row starts from the answer, so it needs no row
+/// of its own; a gate naming other options never starts, so its answer is still filed. Like every
+/// sheet read here it covers the outbox and the work profiles' sheets.
+pub fn ask_gate_open(notes: &Path, id: &str, pick: &str) -> bool {
+    let gate = format!("#ask/{}", id.to_lowercase());
+    let id_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    find_open_row(notes, &|head, _| {
+        let low = head.to_lowercase();
+        low.match_indices(&gate)
+            .any(|(i, _)| {
+                let before = low[..i].chars().next_back();
+                let rest = &low[i + gate.len()..];
+                if before.is_some_and(|c| id_char(c) || c == '/') {
+                    return false;
+                }
+                match rest.chars().next() {
+                    None => true,
+                    Some('/') => rest[1..]
+                        .split(|c: char| !(id_char(c) || c == '/'))
+                        .next()
+                        .unwrap_or("")
+                        .split('/')
+                        .any(|o| o == pick),
+                    Some(c) => !id_char(c),
+                }
+            })
+            .then_some(())
+    })
+    .is_some()
+}
+
 /// The board id of the open row `ask_row_open` finds for the ask `id`: what an item held on that
 /// ask waits on, by the id the human sees. A row inbox-triage retitled keeps the ask only on its
 /// `was:` line, so the id is the row's own (ar-10523). None for no open row, or one with no id yet.
@@ -235,6 +268,31 @@ mod tests {
         assert!(!answer_row_open(&n, "Ab12"));
         std::fs::write(&sheet, "- [ ] fix(ask): it was asked twice (ask Ab12)\n").unwrap();
         assert!(!answer_row_open(&n, "Ab12"));
+        std::fs::remove_dir_all(&n).unwrap();
+    }
+
+    #[test]
+    fn a_row_gated_on_an_ask_is_open_by_a_gate_this_answer_clears() {
+        let n = tree("gate");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let row = |mark: &str, tag: &str| {
+            format!("- [{mark}] fix(x): retry landing {tag} #size/s <!-- id:dm-1 -->\n")
+        };
+        let open = |mark: &str, tag: &str, pick: &str| {
+            std::fs::write(&sheet, row(mark, tag)).unwrap();
+            ask_gate_open(&n, "Ab12", pick)
+        };
+        assert!(open(" ", "#ask/Ab12", "no"));
+        assert!(open(" ", "#ask/ab12", "no"));
+        assert!(open(" ", "(#ask/Ab12),", "no"));
+        assert!(open(" ", "#ask/Ab12/yes/fix", "fix"));
+        // Negative controls: another option, a ticked row, a longer id, a quote, a mid-token tag.
+        assert!(!open(" ", "#ask/Ab12/yes", "no"));
+        assert!(!open(" ", "#ask/Ab12/left", "no"));
+        assert!(!open("x", "#ask/Ab12", "no"));
+        assert!(!open(" ", "#ask/Ab123", "no"));
+        assert!(!open(" ", "(ask Ab12)", "no"));
+        assert!(!open(" ", "x#ask/Ab12", "no"));
         std::fs::remove_dir_all(&n).unwrap();
     }
 
