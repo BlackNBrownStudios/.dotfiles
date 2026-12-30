@@ -322,7 +322,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     }
     crate::project_tasks::refuse_carried_origin(text)?;
     crate::project_tasks::refuse_carried_cause(text)?;
-    crate::at_gate::refuse_unread("", text)?;
+    crate::split_phase::refuse_row_text(text)?;
     crate::projects::refuse_retired_tag("", text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
