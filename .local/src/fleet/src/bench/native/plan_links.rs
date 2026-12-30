@@ -53,14 +53,33 @@ fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
     })
 }
 
-/// The loose rows of every plan approved since the cutover, a plan with a session too.
+/// The loose rows of every plan approved since the cutover that no session holds: reconcile_plans leaves
+/// a held plan's rows until its session ends (ar-9122), so counting them reds a row nothing may yet take
+/// (ar-12509). None when the sessions cannot be read: the counts read `?`.
 fn loose(cache: &Cache) -> Option<Vec<Value>> {
     let (ledger, cutover) = planlinks::window()?;
     let reads = Reads {
         cache,
         board: strs(&planlinks::BOARD_ARGV),
     };
-    planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &conf::home())
+    let recent = planlinks::recent_transcripts(
+        &agent_core::session::home().display().to_string(),
+        planlinks::QUIET_MIN,
+    );
+    let unheld = planlinks::unheld(&ledger, &reads, &recent)?;
+    let rows = planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &conf::home())?;
+    Some(of_unheld(rows, &unheld))
+}
+
+/// The loose rows whose plan (by file name, as reconcile_plans matches it) is one of `unheld`.
+fn of_unheld(rows: Vec<Value>, unheld: &[Value]) -> Vec<Value> {
+    let free: HashSet<String> = unheld
+        .iter()
+        .map(|u| basename(&u.at("plan").text()).to_string())
+        .collect();
+    rows.into_iter()
+        .filter(|r| free.contains(basename(&r.at("plan").text())))
+        .collect()
 }
 
 /// The chain count's two lines. plans_unqueued counts an old plan too, so a plan nothing carries shows
@@ -120,6 +139,25 @@ mod tests {
             approved,
             old,
         }
+    }
+
+    fn obj(plan: &str, row: &str) -> Value {
+        Value::Obj(vec![
+            ("plan".into(), Value::Str(plan.into())),
+            ("row".into(), Value::Str(row.into())),
+        ])
+    }
+
+    #[test]
+    fn a_plan_a_session_holds_has_no_loose_row_counted() {
+        let rows = vec![obj("/a/held.md", "ar-1"), obj("/b/free.md", "ar-2")];
+        let unheld = vec![obj("/b/free.md", "")];
+        let got = of_unheld(rows.clone(), &unheld);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].at("row").text(), "ar-2");
+        // NEGATIVE CONTROL: the session gone, the plan is unheld and its row counts
+        let both = vec![obj("/a/held.md", ""), obj("/b/free.md", "")];
+        assert_eq!(of_unheld(rows, &both).len(), 2);
     }
 
     #[test]
