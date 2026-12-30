@@ -49,6 +49,10 @@ pub fn work(
     }
     out.extend(grid);
     out.extend(older(rows.len(), cap, p));
+    if let Some(reach) = &g.reach {
+        let l = Line::styled(format!("  {}", reach.full()), p.dim());
+        out.push(clip_line(l, w));
+    }
     out
 }
 
@@ -197,6 +201,11 @@ mod tests {
             "attention first"
         );
         assert!(work_text(&g, "", 1, 120).contains("+1 older"));
+        let g = worklog::Gathered {
+            reach: Some(hub_core::display::Shown::note("merged PRs from 2026-10-01")),
+            ..g
+        };
+        assert!(work_text(&g, "", 1, 120).ends_with("  merged PRs from 2026-10-01"));
         let none = work_text(&worklog::Gathered::default(), "", 10, 120);
         assert!(
             none.contains("Nothing in this window.  (d steps it)"),
