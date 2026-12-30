@@ -102,7 +102,7 @@ fn lines(text: &str) -> Vec<&str> {
 
 /// What "the same fact" means. A DONE or LANDED fact is one fact while the session stays so, its
 /// tail shrinking as its queued phases start (2026-11-07, ar-1576); a NEEDS fact drops the branch
-/// and head, since the ask still waits whatever the session pushes (ar-233); a NIGHTLY fact drops
+/// and head, since the ask still waits whatever the session pushes (ar-233), but keeps a conflict's merge base; a NIGHTLY fact drops
 /// pr_stuck's newest run id, which each PR the workflow fails to start on moves (ar-9632).
 pub fn fact_key(fact: &str) -> String {
     let key = if fact.starts_with("DONE ") {
@@ -110,7 +110,15 @@ pub fn fact_key(fact: &str) -> String {
     } else if fact.starts_with("LANDED ") {
         "LANDED".to_string()
     } else if fact.starts_with("NEEDS ") {
-        fact.split(" @").next().unwrap_or_default().to_string()
+        // A conflict beside the ask keeps its merge base: a later base is a new conflict to nudge (ar-12104).
+        let head = fact.split(" @").next().unwrap_or_default();
+        match fact
+            .rfind(" base ")
+            .filter(|_| head.ends_with("conflicts with the default branch"))
+        {
+            Some(i) => format!("{head}{}", &fact[i..]),
+            None => head.to_string(),
+        }
     } else if fact.starts_with("NIGHTLY ") {
         drop_newest_run(fact)
     } else {
@@ -938,6 +946,19 @@ mod tests {
             l.release_green(&["sid-9".into()]);
             assert!(l.escalated("sid-9", "STALLED PR #9 CI red @feat/x"));
         });
+    }
+
+    #[test]
+    fn a_needs_conflict_fact_keeps_its_merge_base_and_drops_the_head() {
+        let f = |b: &str| {
+            format!("NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @br base {b}")
+        };
+        assert_eq!(fact_key(&f("AAA")), fact_key(&f("AAA")));
+        assert_ne!(fact_key(&f("AAA")), fact_key(&f("BBB")));
+        assert_eq!(
+            fact_key("NEEDS 1 pending ask(s) @br@abc"),
+            "NEEDS 1 pending ask(s)"
+        );
     }
 
     #[test]

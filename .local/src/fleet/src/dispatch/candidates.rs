@@ -222,8 +222,8 @@ impl Gates {
 }
 
 /// A cleared gate is the human's sign-off (policy.md compliance): an answered
-/// `#ask/<id>/<option>` (never /left, /line or /project), or a bare `#ask/<sheet>` a decision sheet
-/// the human answered left as its start (settle_sheet_line); any other bare `#ask/<id>` clears on any
+/// `#ask/<id>/<option>` (never /line), or a bare `#ask/<sheet>` a decision sheet the human
+/// answered put on as its start (settle_sheet_line); any other bare `#ask/<id>` clears on any
 /// answer, so it signs nothing (ar-10537).
 fn signed(gates: &str, root: &Path) -> bool {
     gates.split_whitespace().any(|g| {
@@ -232,7 +232,7 @@ fn signed(gates: &str, root: &Path) -> bool {
         };
         let parts: Vec<&str> = rest.split('/').collect();
         match parts.as_slice() {
-            [.., "left" | "line" | "project"] if parts.len() > 1 => false,
+            [_, "line"] => false,
             [id] => !id.is_empty() && sheet_answered(root, id),
             [_, _] => true,
             _ => false,
@@ -241,7 +241,7 @@ fn signed(gates: &str, root: &Path) -> bool {
 }
 
 /// Whether ask `id` is a decision sheet the human answered.
-pub(super) fn sheet_answered(root: &Path, id: &str) -> bool {
+fn sheet_answered(root: &Path, id: &str) -> bool {
     crate::ask::cli::human_decision(root, id).starts_with(crate::ask::due::SHEET_Q)
 }
 
@@ -1145,7 +1145,7 @@ pub(super) fn judged_keys() -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     }
     let sig = verbs::sig()?;
-    let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
+    let rules = crate::judge::rules(&verbs::judge_files()?.0);
     Ok(judged_lines(&verdicts, &sig, &rules))
 }
 
@@ -1264,9 +1264,7 @@ mod tests {
         for g in [
             "ask/bare",
             "ask/unfiled",
-            "ask/a1/left",
             "ask/a1/line",
-            "ask/a1/project",
             "ask/a/b/c",
             "ask/",
             "hold/x",

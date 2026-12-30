@@ -51,6 +51,15 @@ impl PartialEq for Value {
     }
 }
 
+/// `Value::put` on any ordered key list: an existing key keeps its place and takes the value, a
+/// new one goes last.
+pub fn put_key<V>(kv: &mut Vec<(String, V)>, key: &str, v: V) {
+    match kv.iter_mut().find(|(k, _)| k == key) {
+        Some(slot) => slot.1 = v,
+        None => kv.push((key.to_string(), v)),
+    }
+}
+
 impl Value {
     /// Whether the value is JSON null (jq's `== null`).
     pub fn is_null(&self) -> bool {
@@ -127,6 +136,18 @@ impl Value {
 }
 
 impl Value {
+    /// jq's `type`: the name its errors give a value.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Num(_) | Value::Lit(..) => "number",
+            Value::Str(_) => "string",
+            Value::Arr(_) => "array",
+            Value::Obj(_) => "object",
+        }
+    }
+
     /// jq's truth: everything but `null` and `false`.
     pub fn truthy(&self) -> bool {
         !matches!(self, Value::Null | Value::Bool(false))
@@ -225,10 +246,7 @@ impl Value {
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {
         if let Value::Obj(kv) = self {
-            match kv.iter_mut().find(|(k, _)| k == key) {
-                Some(slot) => slot.1 = v,
-                None => kv.push((key.to_string(), v)),
-            }
+            put_key(kv, key, v);
         }
     }
 

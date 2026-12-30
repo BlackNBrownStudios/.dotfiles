@@ -25,7 +25,8 @@ deny() {
   # gate: hook-plan-standard
   jq -nc --arg r "$1" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
-  exit 0
+  # the one denial record (hooklib.py record), fail-open
+  python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hooklib.py" record "$1" <<<"$INPUT" 2>/dev/null; exit 0
 }
 
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it

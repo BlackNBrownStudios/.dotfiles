@@ -57,7 +57,7 @@ lease() { run bash "$ROOT/.local/bin/termux-lease" "$@"; }
 }
 
 @test "every ssh drops a dead connection and the remote run is capped" {
-  run grep -c 'ServerAliveInterval=6 -o ServerAliveCountMax=2' "$ROOT/.local/bin/termux-lease"
+  run grep -c 'ServerAliveInterval=6 -o ServerAliveCountMax=2' "$ROOT/.local/lib/termux-hosts.sh"
   assert_output 1
   lease status
   run grep -c 'timeout 120 fleet-lease' "$SSH_LOG"
