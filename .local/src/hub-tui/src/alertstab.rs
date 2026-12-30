@@ -379,11 +379,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// One name wider than the screen is clipped: its column stays, so every row still says which
-    /// alert it is.
+    /// One name wider than the screen is clipped and hides no other: names of 44 columns still
+    /// show whole.
     #[test]
     fn a_long_name_never_hides_the_names() {
         let long = "a-watch-with-a-long-name-".repeat(8);
+        let whole = "a-watch-whose-name-takes-forty-four-columns-";
+        assert_eq!(whole.len(), 44);
         let fix = |red: &str| {
             format!(
                 r#"{{"slug":"ar-9","red":"{red}","queued":"2025-11-03T10:00:00Z","outcome":"fixing"}}"#
@@ -391,31 +393,27 @@ pub(crate) mod tests {
         };
         let a = hub_core::alerts::join(
             &crate::board::tests::fixture(),
-            Ok(vec![
-                watch("playground-nightly", "TRIP"),
-                watch(&long, "TRIP"),
-            ]),
-            Ok(reds(&[
-                &fix("watch short-red"),
-                &fix(&format!("watch {long}")),
-            ])),
+            Ok(vec![watch(whole, "TRIP"), watch(&long, "TRIP")]),
+            Ok(reds(&[&fix(whole), &fix(&format!("watch {long}"))])),
             Ok(String::new()),
             Ok(vec![]),
             NOW,
         );
-        for (inner, names) in [
-            ("firing", ["playground-nightly", "a-watch-with-a-long"]),
-            ("fixes", ["short-red", "a-watch-with-a-long"]),
+        for (inner, w) in [
+            ("firing", 80),
+            ("firing", 120),
+            ("fixes", 80),
+            ("fixes", 120),
         ] {
             let v = AlertsView {
                 inner,
                 ..Default::default()
             };
-            let (s, at) = page(&v, &a, 80);
+            let (s, at) = page(&v, &a, w);
             let from = at.iter().find(|x| x.0 == inner).unwrap().1;
             let s: String = s.lines().skip(from).map(|l| format!("{l}\n")).collect();
-            for n in names {
-                assert!(s.contains(n), "{inner} hides {n}: {s}");
+            for n in [whole, "a-watch-with-a-long"] {
+                assert!(s.contains(n), "{inner} at {w} hides {n}: {s}");
             }
         }
     }
