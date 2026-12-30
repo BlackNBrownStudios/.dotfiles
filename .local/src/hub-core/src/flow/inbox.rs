@@ -53,7 +53,6 @@ pub fn lead(r: &Review) -> Vec<Part> {
                 .into_iter()
                 .collect(),
             href: Some(Link::to(Kind::Section, "flow/gates").href()),
-            ..Tile::default()
         });
     }
     let mut parts = vec![
