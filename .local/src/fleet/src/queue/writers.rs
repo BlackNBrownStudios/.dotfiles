@@ -464,7 +464,7 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
 /// restore walk reopening sessions) keeps agent-queue from starting these items itself, at add or when
 /// a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
 pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
-    let why = crate::dispatch::gate::dispatch_hold(&w.hold_bin);
+    let why = crate::stage_hold::dispatch_hold(&w.hold_bin);
     (!why.is_empty()).then(|| {
         format!("agent-queue: no start while dispatch is held or a restore runs ({why}), so {slugs} stays queued for the next dispatch pass")
     })

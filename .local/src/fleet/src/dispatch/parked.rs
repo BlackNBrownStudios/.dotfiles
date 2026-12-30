@@ -223,7 +223,7 @@ fn tag_held(it: &Value) -> Option<String> {
     {
         return None;
     }
-    crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))
+    crate::queue::hold::resource_held(&crate::stage_hold::hold_bin(), &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'
