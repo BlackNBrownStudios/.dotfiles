@@ -3,7 +3,6 @@
 //! - `epics-read`: epics_run.rs.
 //! - `prom-snapshot` and `merge-rows`: throughput_run.rs.
 //! - `chain-counts` and `pipeline-read`: chain_run.rs.
-//! - `kpi-now`: kpi_run.rs.
 
 use super::io::Cache;
 use crate::call::Call;
@@ -14,7 +13,6 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::chain_run::op(c))
         .or_else(|| super::reds::answer(c))
         .or_else(|| super::throughput_run::op(c))
-        .or_else(|| super::kpi_run::op(c))
 }
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {

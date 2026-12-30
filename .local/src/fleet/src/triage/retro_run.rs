@@ -4,12 +4,10 @@
 //! here: `fleet-triage improve` names one at a time, and its row carries the check.
 
 use super::retro::{self, Effect, Guard};
-use super::{add, claim_write, closes, ledger, notes, run, WRITER};
+use super::{add, claim_write, closes, ledger, notes, run, upsert_run, WRITER};
 use crate::bench::native::{self, conf};
 use crate::bench::sources_read;
 use crate::json::{self, Value};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 fn effect() -> Result<Effect, String> {
     let flat = conf::get("BENCH_EFFECT_FLAT");
@@ -163,36 +161,24 @@ fn retire(guards: &[Guard], part: bool, e: &Effect) {
     }
 }
 
-/// What board_upsert exits through the bash entry's `retro-rows` when its own write failed, as
-/// against upsert_report's 1 for a row's.
-const UPSERT_FAILED: i32 = 3; // mechanism: lib/core.sh retro_rows
-
-/// The guard rows through board_upsert and upsert_report, which stay the bash entry's until P297
-/// ports them: `retro-rows <line> <part>`, the rows on stdin. Its status; UPSERT_FAILED when
-/// board_upsert failed.
-fn upsert(guards: &[Guard], line: &str, part: &str) -> i32 {
+/// The guard rows through the board upsert (upsert_run.rs, the one a triage pass files through),
+/// then the lesson and kpi rows retired, then the pass's line and outcome. Its status: 1 when the
+/// upsert wrote nothing (it said why and recorded FAILED) or a row's write failed.
+fn file(guards: &[Guard], unread: bool, e: &Effect, line: &str, part: &str) -> i32 {
     let rows: String = guards.iter().map(|g| g.line() + "\n").collect();
-    let spawned = crate::front::own_exe().and_then(|exe| {
-        crate::spawn(
-            Command::new(exe)
-                .args(["retro-rows", line, part])
-                .stdin(Stdio::piped()),
-        )
-    });
-    let mut child = match spawned {
+    let ctx = match upsert_run::Ctx::from_env(String::new()) {
         Ok(c) => c,
-        Err(e) => {
-            crate::call::say(
-                WRITER,
-                &format!("retro: the board upsert did not start: {e}"),
-            );
-            return UPSERT_FAILED;
+        Err(why) => {
+            crate::call::say(WRITER, &format!("retro: {why}"));
+            native::outcome("FAILED", &why);
+            return 1;
         }
     };
-    if let Some(mut w) = child.stdin.take() {
-        let _ = w.write_all(rows.as_bytes());
-    }
-    child.wait().ok().and_then(|s| s.code()).unwrap_or(1)
+    let Ok(state) = upsert_run::upsert_rows(&ctx, &rows) else {
+        return 1;
+    };
+    retire(guards, unread, e);
+    upsert_run::report_rows(&state, &rows, line, part)
 }
 
 /// The `retro` verb.
@@ -247,11 +233,5 @@ pub fn verb(_args: &[String]) -> i32 {
         native::outcome("NOOP", &why.join(";"));
         return 0;
     }
-    match upsert(&guards, &line, part) {
-        UPSERT_FAILED => 1,
-        rc => {
-            retire(&guards, unread, &e);
-            rc
-        }
-    }
+    file(&guards, unread, &e, &line, part)
 }

@@ -2,14 +2,11 @@
 //! object, graded against its bar. The plain and `--json` reads are kept answers (kept_run.rs); the
 //! rest read now. What each KPI counts is `bench::kpi` (store `kpi-json`, `kpi-trend`) and
 //! `bench::live` (store `kpi-live`); this gathers what they read.
-//!
-//! - `store kpi-now --now T [--read-cache DIR]`: the KPI object as of T, its ledger counts and live
-//!   KPIs taken at once.
 
 use super::io::{self, Cache, Temp};
 use super::{chain_verbs, conf, kept_run, ledger_run, models_run, reads};
 use crate::bench::{kpi, prom, sources_read};
-use crate::call::{strs, Call};
+use crate::call::strs;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 
@@ -183,8 +180,8 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
     }
 }
 
-/// core.sh `kpi_now`: the KPI object as of `t`, read through BENCH_READ_CACHE when it is set; None when
-/// it cannot be read. fleet-triage's improve verb is its caller in this process.
+/// The KPI object as of `t`, read through BENCH_READ_CACHE when it is set; None when it cannot be
+/// read. fleet-triage's improve and retro verbs call it in process.
 pub fn kpi_now(t: i64) -> Option<Value> {
     let cache = Cache::open().ok()?;
     now_of(t, &cache, None).map(|(kpis, _)| kpis)
@@ -450,25 +447,6 @@ fn kpis_text(kpis: &Value, json: bool) -> String {
 /// `fleet-bench kpi`: its plain and `--json` reads are kept answers.
 pub(super) fn verb(args: &[String]) -> i32 {
     kept_run::kept("kpi", args)
-}
-
-pub(super) fn op(c: &Call) -> Option<i32> {
-    if c.op != "kpi-now" {
-        return None;
-    }
-    let result = (|| -> Result<i32, String> {
-        let t = crate::call::whole(c, "--now")?;
-        let cache = super::ops::cache(c)?;
-        let Some((kpis, _)) = now_of(t, &cache, None) else {
-            return Ok(1);
-        };
-        io::out(&(kpis.to_pretty() + "\n"));
-        Ok(0)
-    })();
-    Some(result.unwrap_or_else(|e| {
-        eprintln!("fleet-bench: store: {e}");
-        1
-    }))
 }
 
 #[cfg(test)]
