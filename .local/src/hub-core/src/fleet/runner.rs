@@ -299,6 +299,113 @@ fn dispatch_extras(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Extras {
     }
 }
 
+/// The newest `PAGE_ACTIVITY` rows of the runner's activity log; a read failure is an
+/// `activity:` error.
+fn activity_rows(inbox: &Path, errors: &mut Vec<String>) -> Vec<Outcome> {
+    match tail(&inbox.join("activity.log"), ACTIVITY_TAIL) {
+        Ok((t, _)) => t
+            .lines()
+            .rev()
+            .filter_map(parse_activity)
+            .take(PAGE_ACTIVITY)
+            .collect(),
+        Err(e) => {
+            errors.push(format!("activity: {e}"));
+            vec![]
+        }
+    }
+}
+
+/// This runner's lines of the calls file, and the page's call summary over them.
+fn own_calls(
+    paths: &Paths,
+    name: &str,
+    at: i64,
+    errors: &mut Vec<String>,
+) -> (Vec<(String, Call, String)>, PageCalls) {
+    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
+    let (calls_text, cut) = tail(&paths.calls, CALLS_WEEK_TAIL).unwrap_or_else(|e| {
+        errors.push(format!("calls: {e}"));
+        Default::default()
+    });
+    // The file is in write order, so its first line is the tail's oldest. Only this runner's
+    // lines are parsed: a name is `valid`, so its line carries it unescaped.
+    let oldest = calls_text
+        .lines()
+        .find_map(|l| parse_call(l, &lf))
+        .map(|(_, c, _)| c.at);
+    let mine: Vec<(String, Call, String)> = calls_text
+        .lines()
+        .filter(|l| l.contains(name))
+        .filter_map(|l| parse_call(l, &lf))
+        .filter(|(agent, _, _)| agent == name)
+        .collect();
+    let page = page_calls(&mine, cut, oldest, at);
+    (mine, page)
+}
+
+/// judge-eval is the slow part: only a judge's page asks it.
+fn judge_scores(
+    c: &Conf,
+    detail: &str,
+    judge_eval: &dyn Fn() -> Result<String, String>,
+    errors: &mut Vec<String>,
+) -> (Judge, HashMap<String, Eval>) {
+    if c.score.is_empty() && detail != "ask-judge" {
+        return Default::default();
+    }
+    match judge_eval().and_then(|t| judges(&t)) {
+        Ok((j, e, _)) => (j, e),
+        Err(e) => {
+            errors.push(format!("judges: {e}"));
+            Default::default()
+        }
+    }
+}
+
+/// The page's `DETAIL=` block for the runner; an unknown one is a `DETAIL=` error.
+fn extras_block(
+    paths: &Paths,
+    detail: &str,
+    at: i64,
+    home: &str,
+    key: impl Fn(&str) -> String,
+    judge: Judge,
+    errors: &mut Vec<String>,
+) -> Extras {
+    match detail {
+        "" => Extras::None,
+        "dispatch-verdicts" => dispatch_extras(paths, at, errors),
+        "ask-judge" => Extras::AskJudge {
+            judge: Box::new(judge),
+        },
+        "ingest" => match tail(&paths.notes_state.join("ingest.jsonl"), INGEST_TAIL) {
+            Ok((t, cut)) => ingest(&t, cut, at),
+            Err(e) => {
+                errors.push(format!("ingest: {e}"));
+                Extras::None
+            }
+        },
+        "sentinel-watches" => {
+            let (dir, state) = watch_dirs(home, key);
+            match watches(&dir, &state) {
+                Ok(watches) => Extras::sentinel(watches),
+                Err(e) => {
+                    errors.push(format!("sentinel: {e}"));
+                    Extras::None
+                }
+            }
+        }
+        other => {
+            errors.push(format!(
+                "DETAIL={other}: not a known extras block ({})",
+                DETAILS.join(", ")
+            ));
+            Extras::None
+        }
+    }
+}
+
 fn runner_with(
     paths: &Paths,
     name: &str,
@@ -326,84 +433,13 @@ fn runner_with(
         runs(paths, name, at, &mut errors);
 
     let status = read_status(state, name);
-    let activity = match tail(&c.inbox.join("activity.log"), ACTIVITY_TAIL) {
-        Ok((t, _)) => t
-            .lines()
-            .rev()
-            .filter_map(parse_activity)
-            .take(PAGE_ACTIVITY)
-            .collect(),
-        Err(e) => {
-            errors.push(format!("activity: {e}"));
-            vec![]
-        }
-    };
-
-    let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
-    let (calls_text, cut) = tail(&paths.calls, CALLS_WEEK_TAIL).unwrap_or_else(|e| {
-        errors.push(format!("calls: {e}"));
-        Default::default()
-    });
-    // The file is in write order, so its first line is the tail's oldest. Only this runner's
-    // lines are parsed: a name is `valid`, so its line carries it unescaped.
-    let oldest = calls_text
-        .lines()
-        .find_map(|l| parse_call(l, &lf))
-        .map(|(_, c, _)| c.at);
-    let mine: Vec<(String, Call, String)> = calls_text
-        .lines()
-        .filter(|l| l.contains(name))
-        .filter_map(|l| parse_call(l, &lf))
-        .filter(|(agent, _, _)| agent == name)
-        .collect();
-    let page_calls = page_calls(&mine, cut, oldest, at);
-
-    // judge-eval is the slow part: only a judge's page asks it.
-    let (judge, evals) = if !c.score.is_empty() || detail == "ask-judge" {
-        match judge_eval().and_then(|t| judges(&t)) {
-            Ok((j, e, _)) => (j, e),
-            Err(e) => {
-                errors.push(format!("judges: {e}"));
-                Default::default()
-            }
-        }
-    } else {
-        Default::default()
-    };
+    let activity = activity_rows(&c.inbox, &mut errors);
+    let (mine, page_calls) = own_calls(paths, name, at, &mut errors);
+    let (judge, evals) = judge_scores(&c, &detail, judge_eval, &mut errors);
     let roles = read_roles(&paths.roles, std::slice::from_ref(&c));
     let registry = registry(&c, &roles, &calls_of(mine, at), &evals);
 
-    let extras = match detail.as_str() {
-        "" => Extras::None,
-        "dispatch-verdicts" => dispatch_extras(paths, at, &mut errors),
-        "ask-judge" => Extras::AskJudge {
-            judge: Box::new(judge),
-        },
-        "ingest" => match tail(&paths.notes_state.join("ingest.jsonl"), INGEST_TAIL) {
-            Ok((t, cut)) => ingest(&t, cut, at),
-            Err(e) => {
-                errors.push(format!("ingest: {e}"));
-                Extras::None
-            }
-        },
-        "sentinel-watches" => {
-            let (dir, state) = watch_dirs(&home, key);
-            match watches(&dir, &state) {
-                Ok(watches) => Extras::sentinel(watches),
-                Err(e) => {
-                    errors.push(format!("sentinel: {e}"));
-                    Extras::None
-                }
-            }
-        }
-        other => {
-            errors.push(format!(
-                "DETAIL={other}: not a known extras block ({})",
-                DETAILS.join(", ")
-            ));
-            Extras::None
-        }
-    };
+    let extras = extras_block(paths, &detail, at, &home, key, judge, &mut errors);
 
     let (prompt_md, e) = instructions(paths, &c);
     errors.extend(e);
