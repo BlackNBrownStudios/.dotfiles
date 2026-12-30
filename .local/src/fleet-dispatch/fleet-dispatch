@@ -466,9 +466,9 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row when the human gave it,
 # the answer and that meaning as its why. Only the human drops a row (P15, ar-7844), so a skip from the
 # judge, a hold or an agent joins the decision sheet as any other answer does. Any other answer only says
-# not this way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its
+# not this way or not yet, so the row joins its board's decision sheet, recommended sheet, the answer as its
 # why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
-# line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask
+# line (settle_sheet_line). A missing ask
 # stays for starved (stuck_rows) and a person. A gate on an open ask that names an option the ask does not offer
 # (#ask/<id>/done on run|skip) never clears, so its row joins the sheet as the answered ones do (ar-11937). A cancelled ask (nobody decided: agent-ask drop has no
 # actor, ar-3863, 2026-11-19) cancelled because it joined an older ask, or as a duplicate of an answered
@@ -479,7 +479,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # premise gone: then the gate comes off and the row goes on (cancelled_moot, ar-10072); a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). A cancel no settle path clears, the human's words that do not
 # close the row, a re-post cancelled again or a routed ask cancelled after routing, puts the row on the decision sheet,
-# recommended leave (sheet_leave), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
+# recommended sheet (sheet_dead), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
 # (`routed_row:`) is never posed again: its row keeps its #ask gate until the sheet row closes (settle_routed_gate, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
@@ -488,7 +488,7 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 # human decides (lesson 2026-09-16: a cancel is nobody deciding). Once per cancelled ask: REPOSED/<ask id>
 # names the new one, so every row gated on it, this pass or a later one (a retag that failed), moves
 # to that same ask and the human gets one question. Returns 1, posing nothing, for an ask this posed, cancelled
-# again, or one with no question, and the caller puts the row on the decision sheet (sheet_leave, ar-8874). A post
+# again, or one with no question, and the caller puts the row on the decision sheet (sheet_dead, ar-8874). A post
 # that fails leaves the gate for the next pass. A re-post that post
 # routes as an action (a human-sheet row, no ask) gates the row #ask/<id> of the ask that stands for the act
 # instead, and REPOSED names it, so it is routed once. An ask filed under _unscoped is posed in the row's project.

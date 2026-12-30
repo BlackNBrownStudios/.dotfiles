@@ -15,7 +15,6 @@
 //! link     an open item's story row linked to that item (agent-queue link, ar-7563)
 //! settle   the started rows no live item names, settled by reap's rules once a run (the bash entry's
 //!          `route-settle`, settle.sh, until reap is native)
-//! project  every row a project line decides (rowstate_contract.rs on_line), one line of its board's sheet
 //!
 //! It posts no ask of its own per row: a start-or-drop ask per row held every start of a pass and let the
 //! judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left.
@@ -86,9 +85,7 @@ struct Move {
     raw: String,
 }
 
-const MOVES: &[&str] = &[
-    "shape", "sheet", "gate", "ungate", "link", "project", "settle",
-];
+const MOVES: &[&str] = &["shape", "sheet", "gate", "ungate", "link", "settle"];
 
 /// Take each move of the row-state `report`; 1 only when the board or the record does not read.
 fn route_rows(report: &str, file: &str, dry: bool) -> i32 {
@@ -118,7 +115,6 @@ fn route_rows(report: &str, file: &str, dry: bool) -> i32 {
     for m in &moves {
         run.take(m);
     }
-    run.project_lines();
     if !run.settle.is_empty() {
         settle(&run.settle);
     }
@@ -216,8 +212,6 @@ fn bare(raw: &str) -> String {
 struct Run {
     board: Value,
     sheets: Sheets,
-    /// Each project line's rows, its why and its rec, by `<profile>/<project>`, in the order first seen.
-    projects: Vec<(String, String, Vec<String>, String, String)>,
     settle: Vec<String>,
     rules: Option<Result<Rules, i32>>,
     moved: usize,
@@ -229,7 +223,6 @@ impl Run {
         Run {
             board,
             sheets: Sheets::default(),
-            projects: vec![],
             settle: vec![],
             rules: None,
             moved: 0,
@@ -251,7 +244,6 @@ impl Run {
         let (p, id) = (m.project.as_str(), m.id.as_str());
         match m.mv.as_str() {
             "link" => self.link(m),
-            "project" => self.project(m),
             "settle" => self.settle.push(format!("{p}:{id}")),
             "shape" | "sheet" | "gate" | "ungate" => match self.moved_row(m) {
                 Ok(()) => {
@@ -338,25 +330,6 @@ impl Run {
         self.linked += 1;
     }
 
-    /// A row of an unlisted project joins that project's one line, sent once every row is read.
-    fn project(&mut self, m: &Move) {
-        let key = format!("{}/{}", m.prof, m.project);
-        let at = self.projects.iter().position(|e| e.0 == key);
-        let at = at.unwrap_or_else(|| {
-            self.projects
-                .push((key, m.prof.clone(), vec![], String::new(), String::new()));
-            self.projects.len() - 1
-        });
-        let e = &mut self.projects[at];
-        // A project with one row recommending leave stays leave.
-        if e.4 != "leave" {
-            e.4 = m.rec.clone();
-        }
-        e.3 = m.why.clone();
-        e.2.push(m.id.clone());
-        self.moved += 1;
-    }
-
     /// The tag words of an ungate: each gate off, each `#after/` on the open rows its work went to on.
     /// None when where the dead rows' work went could not be read.
     fn ungate(&self, m: &Move) -> Option<Vec<String>> {
@@ -390,27 +363,6 @@ impl Run {
             }
         }
         Some(words)
-    }
-
-    /// The `project` rows, one line a project; a project whose line did not go in takes its rows off
-    /// the moved count.
-    fn project_lines(&mut self) {
-        for (key, prof, ids, why, rec) in std::mem::take(&mut self.projects) {
-            let p = key.split_once('/').map_or(key.as_str(), |(_, p)| p);
-            let named = ids.join(" ");
-            let at = Page {
-                profile: &prof,
-                project: p,
-            };
-            if self.sheets.project(at, &why, &self.board, &rec, &ids) {
-                sys::logline(&format!(
-                    "route: project {p} agent rows {named} on one decision-sheet line ({why})"
-                ));
-            } else {
-                say(sys::TOOL, &format!("route: {p} agent rows {named} did not join one line on its board's decision sheet"));
-                self.moved -= ids.len();
-            }
-        }
     }
 }
 
