@@ -13,8 +13,7 @@ use super::*;
 /// Why a row that [`projects::needs_brief`] counts may not wait on an agent board.
 const NO_BRIEF: &str = "no brief (a `goal:` and a `check:` detail line, README \"The brief\")";
 
-/// The size bands too large to wait on the board ([`projects::size_name`], which reads `#pts/`
-/// before `#size/`): a row this large is split into rows sized S or M first.
+/// The size bands too large to wait on the board ([`projects::size_name`]): a row this large is split into rows sized S or M first.
 const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
 
 /// `line`, with its own detail lines `details`, is a row dispatch never picks: an epic, or the
@@ -117,7 +116,7 @@ pub(super) fn brief_of(content: &str, row: &str) -> Vec<String> {
 }
 
 /// The door for a verb (`verb` says which) that writes a filed `row`, with its `details`, onto
-/// `name`'s sheet in `lane`. The human sheet takes any row; the agent board refuses an epic
+/// `name`'s sheet in `lane`. The human sheet takes any row here (`owner` adds [`human_door`]); the agent board refuses an epic
 /// ([`refuse_epic_on_board`]) and a row that is not ready unless a live queue item works it, so
 /// the verb writes nothing and the row stays where it is. Each ready refusal is a `refused` event.
 pub(super) fn door(
@@ -140,6 +139,57 @@ pub(super) fn door(
         md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
         remedy(name, row),
     )
+}
+
+/// The doc whose human-only table holds the keys, at its stowed path under HOME.
+fn capabilities_doc() -> std::path::PathBuf {
+    agent_core::session::home().join(".local/src/docs/capabilities.md")
+}
+
+/// The door of the human sheet for `owner <id> human` (capabilities.md: an action only the human
+/// can do is a row there, a choice is an ask). A person moves any row; a session, queue item or
+/// runner moves only one whose brief or new `details` carry a `capability: <key>` line naming a
+/// key of the human-only table, so nothing lands there without the reason (plan pelsae P2).
+pub(super) fn human_door(writer: &Writer, row: &str, brief: &[String]) -> Result<()> {
+    if !writer.automated {
+        return Ok(());
+    }
+    let doc = capabilities_doc();
+    let Some(why) = unkeyed(brief, &agent_core::capabilities::keys(&doc)) else {
+        return Ok(());
+    };
+    bail!(
+        "{}: {why}, so it was not moved to the human sheet. A session moves a row there only for an act of the human-only table of {}, named on a detail line (`--detail \"capability: <key>\"`); a choice is an ask (`kblab ask add`), and anything else stays the agent's",
+        md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
+        doc.display(),
+    )
+}
+
+/// Why `brief` gives no reason a row is the human's, or None when one of its `capability: <key>`
+/// lines names a key of `keys`. The key is the first word after the colon, as agent-ask reads it.
+fn unkeyed(brief: &[String], keys: &[String]) -> Option<String> {
+    if keys.is_empty() {
+        return Some("no capability key could be read".into());
+    }
+    let named: Vec<String> = brief
+        .iter()
+        .flat_map(|d| d.lines())
+        .filter_map(|d| d.trim().strip_prefix("capability:"))
+        .map(|v| {
+            v.trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect()
+        })
+        .filter(|k: &String| !k.is_empty())
+        .collect();
+    if named.iter().any(|k| keys.contains(k)) {
+        return None;
+    }
+    Some(match named.first() {
+        Some(k) => format!("capability `{k}` is no key of the human-only table"),
+        None => "it has no `capability: <key>` line".into(),
+    })
 }
 
 /// What a refused `row` can do: an open one is given what it lacks in place; a closed one cannot
@@ -219,11 +269,6 @@ mod tests {
         assert!(why[3].starts_with("#plan"));
         let xl = unready("- [ ] fix(door): big #size/xl", &d(&BRIEF));
         assert_eq!(xl.len(), 1, "{xl:?}");
-        let pts = unready("- [ ] fix(door): big #pts/8", &d(&BRIEF));
-        assert!(
-            pts[0].starts_with("#size/l"),
-            "points read as their band: {pts:?}"
-        );
         let xs = "- [ ] fix(door): tiny #size/xs";
         assert!(unready(xs, &d(&BRIEF)).is_empty(), "xs is small enough");
     }
@@ -314,5 +359,31 @@ mod tests {
         assert!(row.starts_with("- [x]"));
         assert_eq!(det, d(&["goal: g", "check: c"]));
         assert!(row_with_brief(sheet, "dm-11").is_none());
+    }
+
+    #[test]
+    fn only_a_known_capability_key_says_why_a_row_is_the_humans() {
+        let keys = d(&["pay", "physical"]);
+        assert_eq!(
+            unkeyed(&d(&["capability: pay; the $8 charge"]), &keys),
+            None
+        );
+        assert_eq!(
+            unkeyed(&d(&["goal: g", "capability:physical"]), &keys),
+            None
+        );
+        let none = unkeyed(&d(&["sheet: the human decides"]), &keys).unwrap();
+        assert!(none.contains("no `capability: <key>` line"), "{none}");
+        let unknown = unkeyed(&d(&["capability: decide"]), &keys).unwrap();
+        assert!(unknown.contains("`decide` is no key"), "{unknown}");
+        // An unreadable table refuses, so a missing doc never lets a keyless row through.
+        assert!(unkeyed(&d(&["capability: pay"]), &[]).is_some());
+    }
+
+    #[test]
+    fn the_shipped_table_has_the_keys_rows_name() {
+        let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/capabilities.md");
+        let keys = agent_core::capabilities::keys(std::path::Path::new(doc));
+        assert_eq!(unkeyed(&d(&["capability: store-credential"]), &keys), None);
     }
 }

@@ -373,9 +373,11 @@ pub struct Head {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Rail {
-    /// The main states in flow order.
+    /// The main states in flow order, each sent with its tone and state word (`mark`).
+    #[serde(serialize_with = "mark::nodes")]
     pub nodes: Vec<Node>,
     /// The stages in registry order; each is drawn before the node its `to` names.
+    #[serde(serialize_with = "mark::links")]
     pub links: Vec<Link>,
     /// Every node's and link's key in drawing order (`walk`), so a surface that draws from the
     /// JSON (agent-web) does not work the order out again.
@@ -1438,6 +1440,7 @@ mod action_tests;
 mod age_tests;
 pub mod figures;
 pub mod lanes;
+mod mark;
 mod strip;
 pub use strip::{stats, StageRow};
 #[cfg(test)]

@@ -249,10 +249,10 @@ pub fn show(slug: &str) -> Option<Value> {
     json::parse(&r.out)
 }
 
-/// `agent-queue show <slug> --json --points`: the item with the size and points of the board row it
+/// `agent-queue show <slug> --json --sizes`: the item with the size of the board row it
 /// works (a trainee row's may live on its board row alone), None as `show` is.
-pub fn show_points(slug: &str) -> Option<Value> {
-    let r = queue_read(&["show", slug, "--json", "--points"]);
+pub fn show_sized(slug: &str) -> Option<Value> {
+    let r = queue_read(&["show", slug, "--json", "--sizes"]);
     json::parse(&r.out).filter(|_| r.ok())
 }
 
@@ -350,6 +350,26 @@ pub fn harness_word(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_path_is_the_environment_else_its_default() {
+        let s = crate::test_util::calls::Script::new();
+        s.env("LANE_CACHE", "/c/lanes")
+            .env("ITEM_SKIPS", "")
+            .env("FLEET_DISPATCH_STATE", "/st")
+            .env("DISPATCH_TRAINEE_REPOS", "")
+            .env("DOTFILES", "/pub");
+        assert_eq!(lane_cache(), "/c/lanes");
+        assert_eq!(item_skips(), "/st/item-skips.tsv");
+        assert_eq!(trainee_repos(), "/pub");
+        s.env("LANE_CACHE", "")
+            .env("ITEM_SKIPS", "/s/skips")
+            .env("DISPATCH_TRAINEE_REPOS", "/a /b");
+        // NEGATIVE CONTROL: an empty LANE_CACHE is unset, so the default under the dispatch dir.
+        assert!(lane_cache().ends_with("/lane-cache"));
+        assert_eq!(item_skips(), "/s/skips");
+        assert_eq!(trainee_repos(), "/a /b");
+    }
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {
