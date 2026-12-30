@@ -1,6 +1,6 @@
 # wind-down: job mode (a work machine)
 
-A work machine (`machine-role` prints `work`) carries no agent fleet and no `~/.agent` store: the session's record goes to the job's notes, in the profile `notes` resolves from the host (`.config/notes/config.toml` `hostname_map`). The steps of `../SKILL.md` not named here run unchanged, and so does the teardown (`wind-down.sh arm`, fired by the Stop hook in `.claude/core/settings.json`).
+A work machine (`machine-role` prints `work`) carries no agent fleet and no `~/.agent` store: the session's record goes to the job's notes, in the profile `notes` resolves from the host (`.config/notes/config.toml` `hostname_map`). The steps of `../SKILL.md` not named here run unchanged, and so does the teardown (`wind-down arm`, fired by the Stop hook in `.claude/core/settings.json`).
 
 - **Step 0.** "The human asked" closes at once, as there; skip the `fleet-sessions label` call. In `auto`, the three checks are: every phase in the plan file is ticked and each PR it names reads MERGED (`gh pr view <N> --json state`), with the tree clean; the last message to the human asked them nothing; and they did not tell you to keep the window open. Any one failing: say which in one line and stop without arming.
 - **Step 1.** The note keeps its shape (Done, Doing, Next, Needs you, Verification, Files touched) and goes to the job's inbox as a report, not to `~/.agent/sessions`:

@@ -565,10 +565,11 @@ pub struct Meter {
 
 /// Columns over days, each bar its parts stacked (`segs`): a click on one sets the view key `go`
 /// to its key and scrolls to the section `seek`. `sel` is the bar picked, `every` how many bars
-/// share one label on the web.
+/// share one label on the web, `unit` what the axis figure counts, `phone` how many of the newest
+/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest.
 #[derive(Serialize, Debug)]
 pub struct Chart {
-    pub id: &'static str,
+    pub id: String,
     pub go: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seek: Option<&'static str>,
@@ -578,16 +579,22 @@ pub struct Chart {
     pub every: usize,
     pub bars: Vec<Bar>,
     pub legend: Vec<Swatch>,
+    #[serde(skip_serializing_if = "is_default")]
     pub unit: Unit,
+    #[serde(skip_serializing_if = "is_default")]
+    pub phone: usize,
 }
 
-/// What a chart's bars measure, which its axis figure says.
-#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+/// What a chart's figures count, as its axis prints them; `None` prints no axis figure.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Unit {
+    #[default]
     Usd,
+    Ms,
     Count,
     Hours,
+    None,
 }
 
 #[derive(Serialize, Debug)]
@@ -599,6 +606,10 @@ pub struct Bar {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub none: bool,
     pub segs: Vec<Seg>,
+    /// A bar whose colour is a verdict (a day of checks): the terminal draws it in this tone with a
+    /// mark that reads without colour (`x` warn or bad, `.` dim), the web in its segs' hue.
+    #[serde(skip_serializing_if = "is_default")]
+    pub tone: Tone,
 }
 
 #[derive(Serialize, Debug, Clone, Copy)]

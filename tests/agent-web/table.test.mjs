@@ -159,6 +159,15 @@ test("a table is stamped from its own headers, and a row of another shape is lef
   assert.equal(detail.cells[0].dataset.role, undefined);
 });
 
+test("a card whose detail is open under it shows its own hidden fields too", () => {
+  const [open, shut] = [trOf(cells(3)), trOf(cells(3))], detail = trOf(cells(1));
+  detail.classList.contains = (k) => k === "wdet";
+  open.nextElementSibling = detail;
+  ctx.subject = tableOf(["lead", "glance", ""], [open, detail, shut]);
+  run("tblStamp(subject)");
+  assert.deepEqual([open.classList.tx, shut.classList.tx], [true, undefined]);
+});
+
 test("a cell holding a control is never hidden, whatever its column", () => {
   const row = trOf(cells(3)), t = tableOf(["lead", "", ""], [row]);
   row.cells[2].querySelector = () => ({});
@@ -632,7 +641,6 @@ const KINDS = new Set(["detail", "legend", "breakdown"]);
 const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
 const LISTS_PENDING = 0;
 const OFF_TABLE_ALLOW = {
-  "flow-intake.js": { n: 1, kind: "breakdown", why: "the hourly table is a fixed per-hour breakdown of counts, not a list of records" },
   "fleet.js": { n: 4, kind: "breakdown+detail", why: "a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner" },
   "flow-dispatch.js": { n: 1, kind: "breakdown", why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
   "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },

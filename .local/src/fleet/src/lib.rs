@@ -62,6 +62,7 @@ pub mod planlinks;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
+pub mod presence;
 pub mod procs;
 pub mod prompt;
 pub mod promtext;
@@ -80,6 +81,7 @@ pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod session_registry;
+pub mod session_snapshot;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
@@ -101,6 +103,7 @@ pub mod usage;
 pub mod version_notes;
 pub mod voice;
 pub mod web_check;
+pub mod wind_down;
 pub mod wt;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
@@ -261,6 +264,16 @@ pub(crate) fn word(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// The user's runtime dir, as the bash libs name it: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` (cron and
+/// ssh set none), so a writer and its reader always meet, never in a shared /tmp.
+pub(crate) fn runtime_dir() -> std::path::PathBuf {
+    env_set("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(format!("/run/user/{}", agent_core::procmap::euid()))
+        })
 }
 
 /// The stdout a verb prints, written whole: a closed pipe is no error.

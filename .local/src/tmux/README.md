@@ -58,7 +58,7 @@ tmux-tags protected -t @66             # exit 0 if pinned/important
 tmux-tags gather --tag group:work --into work   # a tag is a group
 ```
 
-`wind-down.sh` refuses to kill a window tagged `pinned` or `important`.
+`wind-down` refuses to kill a window tagged `pinned` or `important`.
 
 Tags are **server-lifetime only** - they do not survive `tmux kill-server` or a
 reboot. That is deliberate; for windows that should come back tagged, declare
@@ -418,7 +418,7 @@ waived. Its outcome lands in `~/.agent/wt/done.log`, since by then there is nowh
 print it.
 
 Run from a Claude session in its own worktree session, `wt done` does not schedule the kill
-itself: it arms the wind-down below (`wind-down.sh arm --session`), because a timed kill
+itself: it arms the wind-down below (`wind-down arm --session`), because a timed kill
 lands mid-turn, before that session's Stop hooks have run. The Stop pipeline fires it last
 and the outcome lands in `~/.agent/spin-down/fire.log`. A pane in another session, the
 keybinding and a plain shell take the timed kill above.

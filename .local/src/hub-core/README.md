@@ -7,6 +7,7 @@ What the hub boards read and the session actions they offer, as one Rust library
 - Where the hub sits in the agent system: `~/.config/agentctl/ARCHITECTURE.md`, the Observability row of its Layers table.
 
 Flow's waiting panel is described by `flow::inbox`: both hubs draw its columns, review lead and control markers. Its control list also supplies the TUI triage menu, including disabled reasons. The review remains `intake_review`; the task view selects the web's page.
+Flow's intake panel is described by `flow::gates`: the hours table and the Gates section (a `settings-group` control for the registry rows, then one table of boards whose intake and inbox cells carry `gate-intake` and `gate-inbox` switches). Both hubs draw it; the registry rows stay the Settings tab's own.
 
 ## Writes
 

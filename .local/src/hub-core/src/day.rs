@@ -273,6 +273,7 @@ pub fn by_hour(g: &HourGrid) -> Option<Chart> {
         bars,
         legend,
         unit: Unit::Count,
+        phone: 0,
     })
 }
 
@@ -313,6 +314,7 @@ fn hour_bar(g: &HourGrid, top: &[&str], h: u32) -> Bar {
         tip: Shown::note_lines(&format!("{h:02}:00 {total} merged{tip}")),
         none: false,
         segs,
+        tone: Tone::Plain,
     }
 }
 
@@ -491,6 +493,7 @@ fn day_bar(r: &DayRow, tip: String, none: bool, segs: Vec<Seg>) -> Bar {
         tip: Shown::note_lines(&tip),
         none,
         segs,
+        tone: Tone::Plain,
     }
 }
 
@@ -514,6 +517,7 @@ fn chart(
         bars,
         legend,
         unit,
+        phone: 0,
     }
 }
 

@@ -25,6 +25,8 @@ use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
+pub mod page;
+
 /// How long past a due start a pipeline may go without a run before it reads late: a GitHub
 /// cron slot can start hours behind, and the night set runs for over an hour.
 pub const LATE_SECS: i64 = 3 * 3600;
