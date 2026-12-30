@@ -111,7 +111,7 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
 
 /// A session that queued a plan at another path than its own leaves its own open phases behind, so it reads
 /// WORKING and never closes (ar-5445). Its file becomes a pointer at the queued plan and the text it had is
-/// kept as `<file>.queued`. The stub names the first open phase this add queued: with `--phase` that is the
+/// kept as `<file>.queued`. An item that is itself a plan phase (`plan=`) keeps its file. The stub names the first open phase this add queued: with `--phase` that is the
 /// first of `queued_phases`, not the plan's first open phase (ar-10606: P117 was queued and the stub read Phase 89).
 fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") else {
@@ -128,6 +128,10 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     let Ok(Some(f)) = gate::find_item(&s.dir, &item) else {
         return;
     };
+    // A plan phase's own plan file is the plan its phases came from: its later phases are what wind-down reads (ar-12133).
+    if !store::field(&f, "plan").is_empty() {
+        return;
+    }
     let body = hold::body(&f);
     let started = store::field(&f, "started");
     if !body.contains(&base(plan)) && !(!started.is_empty() && newer_than(plan, &started)) {
