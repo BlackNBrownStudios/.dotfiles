@@ -414,8 +414,9 @@ impl Add<'_> {
         Ok(clock::utc_z(clock::now()))
     }
 
-    /// A promote's row whose newest item went back to it holding what a new item would lose (owners::carries_work): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
-    /// for new work, so it files a new one.
+    /// A promote's row whose newest item went back to it holding what a new item would lose
+    /// (owners::carries_work): that item, which the add reopens instead (reopen_promoted, ar-11992).
+    /// `--repeat` asks for new work, so it files a new one.
     fn returned_work(&self) -> Option<Promoted> {
         let row = self.from.strip_prefix("board:")?;
         if on(self.c, "--repeat") {

@@ -624,7 +624,7 @@ mod tests {
         let e = admit(&w, &a, || unreachable!()).unwrap_err();
         assert!(e.starts_with("cannot hold new on the board"), "{e}");
         // NEGATIVE CONTROL: a job keeps its hold in queued/ (no row carries --run), dispatch's own add
-        // and a plan's phase are the reap's, and an add that can start now is queued.
+        // is the reap's, and an add that can start now is queued.
         (a.after, a.mode) = ("dep", "job");
         assert!(!admit(&w, &a, || unreachable!()).unwrap().held_board);
         (a.mode, a.queue_holds) = ("oneshot", true);
