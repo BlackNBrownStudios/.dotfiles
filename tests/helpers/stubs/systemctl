@@ -29,7 +29,7 @@ props=()
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --user|--value|--) shift ;;
+    --user|--value|--timestamp=*|--) shift ;;
     -p) prop="${2:-}"; props+=("$prop"); shift 2 ;;
     --property=*) prop="${1#--property=}"; props+=("$prop"); shift ;;
     *)  args+=("$1"); shift ;;

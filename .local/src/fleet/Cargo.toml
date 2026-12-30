@@ -111,6 +111,16 @@ required-features = ["front"]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]
+[[bin]]
+name = "research-pick"
+path = "src/bin/research-pick.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-mqtt-publish"
+path = "src/bin/agent-mqtt-publish.rs"
+required-features = ["front"]
+
 
 [[bin]]
 name = "fleet-forge"

@@ -16,19 +16,6 @@ pub fn state_dir() -> PathBuf {
     crate::proof::Env::from_env().state_dir
 }
 
-/// The quarantine store: `SENTINEL_QUARANTINE`, else the store's; None when neither can be read.
-pub fn quarantine_dir() -> Option<String> {
-    match std::env::var("SENTINEL_QUARANTINE")
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(d) => Some(d),
-        None => agent_core::store::dir("quarantine")
-            .ok()
-            .map(|p| p.display().to_string()),
-    }
-}
-
 /// The watch half of the reds (triage.rs WatchReds) as this run's settings give it: the routes
 /// settings, the quarantine store, the off projects (none passed when they cannot be read, so a
 /// watch with a project says so and files as on), the priority words a watch level ranks on, the
@@ -42,7 +29,7 @@ pub fn watch_reds() -> Result<triage::WatchReds, String> {
         .unwrap_or_default();
     Ok(triage::WatchReds {
         ctx: routes::Ctx::from_env(&routes::process_env, &watches)?,
-        quarantine: quarantine_dir().unwrap_or_default(),
+        quarantine: crate::bench::watch::quarantine_dir().unwrap_or_default(),
         off: crate::switches::off_list().ok(),
         prio: agent_core::priority::words()
             .iter()
