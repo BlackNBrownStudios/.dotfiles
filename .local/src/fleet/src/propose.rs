@@ -273,11 +273,6 @@ fn does(r: &Value) -> String {
     }
 }
 
-/// `$(...)`'s text: its trailing newlines dropped.
-fn trim_nl(s: &str) -> &str {
-    s.trim_end_matches('\n')
-}
-
 /// `jq .key // "-"` as `-r` prints it.
 fn or_dash(v: &Value) -> String {
     match v {
@@ -515,9 +510,13 @@ impl Store {
             };
             let ran = crate::ask::sys::mem0(self.mem0_lib.as_deref(), &["add", "--", &arg], &o);
             return if ran.ok() {
-                Ok(trim_nl(&format!("{}mem0 {}", ran.err, trim_nl(&ran.out))).to_string())
+                Ok(format!(
+                    "{}mem0 {}",
+                    ran.err,
+                    ran.out.trim_end_matches('\n')
+                ))
             } else {
-                Err(trim_nl(&ran.err).to_string())
+                Err(ran.err.trim_end_matches('\n').to_string())
             };
         }
         let Some(argv) = argv(r) else {
@@ -527,7 +526,7 @@ impl Store {
             return Ok(String::new());
         }
         let (rc, out) = run_merged(&argv);
-        let out = trim_nl(&out).to_string();
+        let out = out.trim_end_matches('\n').to_string();
         if rc == 0 {
             Ok(out)
         } else {
@@ -651,7 +650,13 @@ impl Store {
             }
             return None;
         }
-        Some(trim_nl(&out).rsplit('\n').next().unwrap_or("").to_string())
+        Some(
+            out.trim_end_matches('\n')
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        )
     }
 
     /// Runs under the lock, and on every add, so a store with no reader still settles its past-due
@@ -761,7 +766,7 @@ impl Store {
                 "ask {ask} was answered by {by}; {id} stays asked: decide it with agent-propose accept or reject"
             ));
         }
-        let names: Vec<&str> = trim_nl(&names).split('\n').collect();
+        let names: Vec<&str> = names.trim_end_matches('\n').split('\n').collect();
         let by_args = ["--by".to_string(), by, id.clone()];
         match (names.contains(&"accept"), names.contains(&"reject")) {
             (true, false) => self.decide("accepted", &by_args),

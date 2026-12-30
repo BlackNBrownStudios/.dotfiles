@@ -14,6 +14,7 @@ use crate::ask::sys::{run, Opt};
 use crate::json::{self, Value};
 use crate::{clock, proof, schedules};
 use agent_core::forge::remote::{self, Hosts};
+use agent_core::paths::files_named;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -271,11 +272,11 @@ impl Sweep {
         }
         let now = SystemTime::now();
         let reg = project_map::cached();
-        for d in sorted_entries(&self.transcripts) {
+        for d in files_named(&self.transcripts, |_| true) {
             if !fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
                 continue;
             }
-            let ws: Vec<PathBuf> = sorted_entries(&d)
+            let ws: Vec<PathBuf> = files_named(&d, |_| true)
                 .into_iter()
                 .filter(|f| self.quiet(f, now))
                 .collect();
@@ -447,15 +448,6 @@ impl Sweep {
         words.push(text);
         matches!(run(&words, &Opt::silent()).code, 0 | 3 | 4)
     }
-}
-
-/// A dir's entries, sorted, so a run reads them in one order.
-fn sorted_entries(d: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = fs::read_dir(d)
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    v.sort();
-    v
 }
 
 /// The first non-empty string `cwd` among the transcript's first lines.
