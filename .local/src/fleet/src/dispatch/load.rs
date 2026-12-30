@@ -4,6 +4,7 @@
 //! a shell's or a test's value is the one read):
 //! load-why < record          why the load holds a start, or nothing
 //! machine-why < record       fleet-assess's hold and load-why's, `; `-joined, or nothing
+//! (`fleet-dispatch cpu-read`, a verb, not an op: the probe asks each machine for its busy cores and 15-min load)
 
 use super::op::{text_out, Ops};
 use super::pace::{cpu_jiffies, num, over_pace, started_epochs};
@@ -79,7 +80,7 @@ pub(super) fn judged_load(load1: &str, busy: &str, load15: &str, limit15: f64) -
     }
 }
 
-/// `cpu-read`: `<cores busy> <15-min load>` of this machine, `-` for one unread, for a probe's ask
+/// `<cores busy> <15-min load>` of this machine, `-` for one unread, for a probe's ask
 /// (probe.rs), which reads them over ssh where no pass's samples are at hand. The cores are the CPUs
 /// this process may run on, the set the samples (record.rs) are taken over.
 fn cpu_read() -> String {
@@ -87,7 +88,7 @@ fn cpu_read() -> String {
         agent_core::paths::env_path(name).unwrap_or_else(|| agent_core::session::home().join(rel))
     };
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-    let set = cpu_set("");
+    let set = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
     let cores = crate::hosts::cpuset_count(&set).map_or(1.0, |n| n as f64);
     let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let samples = read(path(
@@ -103,6 +104,12 @@ fn cpu_read() -> String {
         .unwrap_or("-")
         .to_string();
     format!("{busy} {load15}")
+}
+
+/// `fleet-dispatch cpu-read`, which the dispatching machine's probe asks each machine for (probe.rs).
+pub fn cpu_read_verb(_: &[String]) -> i32 {
+    println!("{}", cpu_read());
+    0
 }
 
 /// The readings the pace judges: the 1-min and 15-min load averages, and the cores busy now with the
@@ -410,7 +417,6 @@ pub(super) const FLAGS: &[&str] = &[
 ];
 
 pub(crate) const OPS: &Ops = &[
-    ("cpu-read", &[], 0, |_| Ok(text_out(&cpu_read()))),
     ("load-why", FLAGS, 0, |c| {
         Ok(text_out(
             &load_why(c, record(c)?.as_deref())?.unwrap_or_default(),

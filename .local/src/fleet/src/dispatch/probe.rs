@@ -254,6 +254,24 @@ mod tests {
     use super::*;
     use crate::dispatch::place::maps;
     use crate::dispatch::place::tests::table;
+
+    #[test]
+    fn every_verb_the_probe_runs_is_one_the_front_answers() {
+        // A verb not in VERBS goes to the bash entry, which has none: cpu-read once did, and the
+        // probe's busy fields stayed `- -` for good (ar-12384 /code-review).
+        let called = PROBE
+            .split("fleet-dispatch ")
+            .skip(1)
+            .map(|r| r.split([' ', ';']).next());
+        for verb in called.flatten() {
+            assert!(
+                crate::dispatch::verbs::VERBS
+                    .iter()
+                    .any(|(n, _)| *n == verb),
+                "the probe runs fleet-dispatch {verb}, which is no native verb"
+            );
+        }
+    }
     use crate::json;
     use std::collections::BTreeMap;
 
