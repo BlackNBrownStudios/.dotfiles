@@ -377,7 +377,7 @@ pub(super) fn park_on_ask(slug: &str, why: &str, states: &[&str]) -> Option<Stri
 /// ask_answered_requeue: what it did, once the item's recorded ask (`ask:`), answered and not yet
 /// delivered to it (no requeue since the answer: agent-queue stamps `requeued:` on every move back to
 /// queued, a delivery included, and a session may rewrite its tags), sends it back to the queue as
-/// agent-ask requeue_one does: tagged `ask:<id>=<every option>`, which its next brief reads the decision
+/// agent-ask requeue_one does: tagged `ask/<id>/<option>/...` (every option), which its next brief reads the decision
 /// from, and moved to queued from `state`. The judge answers inside `agent-ask post` (answer_live), where
 /// the answer goes to the asker on stderr and no delivery runs, so the item was never held on it for the
 /// answer to release: ar-8863 sat in review and was asked "retry or close?" every pass, each answered

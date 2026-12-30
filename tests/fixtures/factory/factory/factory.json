@@ -99,7 +99,7 @@
         "id": "ask",
         "from": ["running", "review"],
         "to": ["queued"],
-        "owner": "fleet-dispatch reap (queue_on_ask): the item waits in queued/ held on its ask:<id> tag, and the answer, a cancel or the ask's death lifts the hold",
+        "owner": "fleet-dispatch reap (queue_on_ask): the item waits in queued/ held on its ask/<id> tag, and the answer, a cancel or the ask's death lifts the hold",
         "governed_by": null,
         "causes": ["an ask filed", "a human-only step"],
         "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["running -> queued: on ask", "review -> queued: on ask"]}}
