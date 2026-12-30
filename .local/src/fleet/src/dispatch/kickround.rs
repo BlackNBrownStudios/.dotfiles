@@ -361,18 +361,20 @@ pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
         .collect();
     stamp_room_skips(pass, &drop)?;
     let k = drop.len();
-    let pl = if k == 1 { "" } else { "s" };
     say(
         "fleet-dispatch",
         &format!(
-            "not routed: {k} queue item{pl} claude alone may run, as no account has room ({why})"
+            "not routed: {} claude alone may run, as no account has room ({why})",
+            agent_core::fmt::plural(k, "queue item", "queue items")
         ),
     );
     // One entry a pass: a pass's later start_items (the fill's) replaces an earlier one's.
     let run = &mut pass.run;
     run.no_route.retain(|e| !e.ends_with(CLAUDE_ONLY_NO_ROUTE));
-    run.no_route
-        .push(format!("{k} item{pl}{CLAUDE_ONLY_NO_ROUTE}"));
+    run.no_route.push(format!(
+        "{}{CLAUDE_ONLY_NO_ROUTE}",
+        agent_core::fmt::counted(k, "item")
+    ));
     run.no_room = why;
     pass.round.unrouted = true;
     Ok(())
