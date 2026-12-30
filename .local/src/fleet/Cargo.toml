@@ -116,3 +116,8 @@ required-features = ["front"]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "project-map"
+path = "src/bin/project-map.rs"
+required-features = ["front"]
