@@ -593,7 +593,8 @@ pub struct Meter {
 /// Columns over days, each bar its parts stacked (`segs`): a click on one sets the view key `go`
 /// to its key and scrolls to the section `seek`. `sel` is the bar picked, `every` how many bars
 /// share one label on the web, `unit` what the axis figure counts, `phone` how many of the newest
-/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest.
+/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest. With
+/// `numbers` the terminal prints that grid and draws no bars; the web always draws the bars.
 #[derive(Serialize, Debug)]
 pub struct Chart {
     pub id: String,
@@ -610,6 +611,8 @@ pub struct Chart {
     pub unit: Unit,
     #[serde(skip_serializing_if = "is_default")]
     pub phone: usize,
+    #[serde(skip)]
+    pub numbers: Option<crate::boards::HourGrid>,
 }
 
 /// What a chart's figures count, as its axis prints them; `None` prints no axis figure.

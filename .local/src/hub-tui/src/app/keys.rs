@@ -7,6 +7,7 @@ impl App {
         self.tab = t;
         self.scroll = 0;
         self.infra_open = None;
+        self.log.days = false;
         self.log.actions = false;
         self.log.work = false;
         self.seek = None;
@@ -397,9 +398,21 @@ impl App {
         true
     }
 
-    /// Log's keys: Left/Right step the inner tabs, a `FOLDS` key opens the inner tab holding its
-    /// section, and the day's keys.
+    /// Log's keys. With the day list open (h): j/k pick a day, Enter opens it, Esc, Backspace
+    /// or h go back. Otherwise Left/Right step the inner tabs, h opens the day list, a `FOLDS`
+    /// key opens the inner tab holding its section, and the day's keys.
     pub(super) fn log_key(&mut self, k: KeyEvent) -> bool {
+        if self.log.days {
+            if matches!(
+                k.code,
+                KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('h')
+            ) {
+                self.log.days = false;
+                self.scroll = 0;
+                return true;
+            }
+            return self.history_key(k);
+        }
         if self.log.work && self.work_key(k) {
             return true;
         }
@@ -427,6 +440,11 @@ impl App {
             }
             // `s` is the Changes switch: sync- and tree-only changes shown or hidden.
             KeyCode::Char('s') if self.log_shows("changes") => self.log.noisy = !self.log.noisy,
+            KeyCode::Char('h') => {
+                self.log_go("day");
+                self.log.days = true;
+                self.scroll = 0;
+            }
             KeyCode::Char(c) if FOLDS.iter().any(|f| f.1 == c) => {
                 let Some(&(name, ..)) = FOLDS.iter().find(|f| f.1 == c) else {
                     return true;
@@ -616,7 +634,39 @@ impl App {
         }
     }
 
-    /// The Jobs page's own keys; false hands the key to the global ones.
+    /// Log's day list's keys: j/k pick a day, Enter opens it.
+    fn history_key(&mut self, k: KeyEvent) -> bool {
+        let n = self.boards.as_ref().map_or(0, |b| b.hist.len());
+        let last = n.saturating_sub(1);
+        let page = self.page.max(1);
+        match k.code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.log.day_sel = (self.log.day_sel + 1).min(last)
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.log.day_sel = self.log.day_sel.saturating_sub(1)
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.log.day_sel = (self.log.day_sel + page).min(last)
+            }
+            KeyCode::PageUp => self.log.day_sel = self.log.day_sel.saturating_sub(page),
+            KeyCode::Char('g') | KeyCode::Home => self.log.day_sel = 0,
+            KeyCode::Char('G') | KeyCode::End => self.log.day_sel = last,
+            KeyCode::Enter => {
+                let Some(b) = &self.boards else { return true };
+                // Rows are newest first; the newest is the live day.
+                let Some(row) = b.hist.iter().rev().nth(self.log.day_sel) else {
+                    return true;
+                };
+                let d = (self.log.day_sel > 0 || !row.live).then(|| row.date.clone());
+                self.open_day(d);
+                self.log.days = false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// n and N jump to the next or the previous section heading (Log, Infra).
     pub(super) fn next_section(&mut self, forward: bool) {
         let at = self.sections.iter().map(|s| s.1);
