@@ -3,7 +3,8 @@
 //! clean left is committed on the worktree's branch, pushed, opened as a PR and landed by agent-land
 //! once checks that ran are green (--ran-checks): with no review for a pair model-lane promoted for
 //! the class (the item's `direct:`), after a second agent's review for one it has not (its
-//! `trainee:`, the land rules' `unproven`); agent-land records the PR on the item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths or a protected file, or a
+//! `trainee:`, the land rules' `unproven`); agent-land records the PR on the item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths, a protected file or
+//! one the deployed pre-commit refuses (git itself runs no hook: `NO_HOOKS`), or a
 //! commit, push, PR or landing that fails closes the PR and sends the row back (`back`); a PR that
 //! merged before agent-land failed stays.
 
@@ -12,7 +13,7 @@ use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::ere::Ere;
 use crate::json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Paths a direct run's diff may not touch, as an ERE on the repo-relative path. Its commit runs
 /// the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either would run
@@ -123,6 +124,38 @@ fn refused(names: &str, hooks: Option<&str>, list: &str) -> Option<String> {
             held.join(",")
         )
     })
+}
+
+/// Git with no hook: a hook the run's tree reaches (a pre-push that runs its lint, the global dispatcher that runs its
+/// committed .githooks) would run the run's own code outside the sandbox, before any review.
+const NO_HOOKS: &[&str] = &["-c", "core.hooksPath=/dev/null"];
+
+/// Why the staged diff may not be committed: hook or CI paths, a protected file, or the deployed pre-commit's refusal.
+fn staged_refusal() -> Option<String> {
+    let names = git_out(&[&crate::ask::consent::NAMES[..], &["--cached"]].concat());
+    let hooks = git_out(&["config", "--local", "core.hooksPath"]);
+    let list =
+        crate::front::local().map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
+    if let Some(why) = refused(&names.unwrap_or_default(), hooks.as_deref(), &list) {
+        return Some(why);
+    }
+    // After the guard, so the scan reads its token list as the base has it.
+    let top = git_out(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
+    let hook = deployed_pre_commit(hooks.as_deref(), Path::new(top.trim_end()))?;
+    if !hook.is_file() {
+        return None;
+    }
+    let shown = hook.display().to_string();
+    (sys::shown(&[&shown]) != 0)
+        .then(|| format!("the repo's pre-commit ({shown}) refused its diff"))
+}
+
+/// The repo's own pre-commit when its core.hooksPath is outside the run's tree, the deployed checkout's (dotfiles'
+/// leak scan): None for a path in the tree, or none set, whose hooks run the run's own code.
+fn deployed_pre_commit(hooks: Option<&str>, top: &Path) -> Option<PathBuf> {
+    let hp = Path::new(hooks?.trim_end());
+    (hp.is_absolute() && !top.as_os_str().is_empty() && !hp.starts_with(top))
+        .then(|| hp.join("pre-commit"))
 }
 
 /// The paths of the staged diff that GUARDED (or the repo's hooks path) names, the first few.
@@ -290,20 +323,15 @@ impl Run<'_> {
             };
             return Err(self.back(&format!("it left no diff{said}")));
         }
-        let names = git_out(&[&crate::ask::consent::NAMES[..], &["--cached"]].concat());
-        let hooks = git_out(&["config", "--local", "core.hooksPath"]);
-        let list = crate::front::local()
-            .map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
-        if let Some(why) = refused(&names.unwrap_or_default(), hooks.as_deref(), &list) {
+        if let Some(why) = staged_refusal() {
             return Err(self.back(&why));
         }
         let title = title_of(&crate::queue::store::headline(it));
-        // The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
         let trailer = format!("Direct: {}", self.drc);
-        if git(&["commit", "-q", "-m", &title, "-m", &trailer]) != 0 {
-            return Err(self.back("the commit failed (the repo's hooks)"));
+        if git(&[NO_HOOKS, &["commit", "-q", "-m", &title, "-m", &trailer]].concat()) != 0 {
+            return Err(self.back("the commit failed"));
         }
-        if git(&["push", "-q", "-u", "origin", &branch]) != 0 {
+        if git(&[NO_HOOKS, &["push", "-q", "-u", "origin", &branch]].concat()) != 0 {
             return Err(self.back(&format!("the push of {branch} failed")));
         }
         let body = super::ladder::direct_pr_body(it, &self.drc, &row_key(it), self.unproven);
@@ -393,6 +421,23 @@ fn merged(pr: &str, here: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_hooks_path_outside_the_runs_tree_is_run() {
+        let top = Path::new("/w/wt");
+        assert_eq!(
+            deployed_pre_commit(Some("/home/u/.dotfiles/.githooks\n"), top),
+            Some(PathBuf::from("/home/u/.dotfiles/.githooks/pre-commit"))
+        );
+        // NEGATIVE CONTROL: the run's own hooks (in its tree, or relative to it), none set, or no tree read
+        assert_eq!(deployed_pre_commit(Some("/w/wt/.githooks"), top), None);
+        assert_eq!(deployed_pre_commit(Some(".githooks"), top), None);
+        assert_eq!(deployed_pre_commit(None, top), None);
+        assert_eq!(
+            deployed_pre_commit(Some("/h/.githooks"), Path::new("")),
+            None
+        );
+    }
 
     #[test]
     fn a_title_drops_the_boards_trailing_tags() {

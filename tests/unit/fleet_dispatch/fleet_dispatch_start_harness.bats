@@ -658,10 +658,10 @@ trainee_killed() {
   assert_called 'model-lane log --item d-one --task Fix the menu border #size/m --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }
 
-@test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, or a failed landing sends the row back on claude, and a merged one stays" {
+@test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, a leak, or a failed landing sends the row back on claude, and a merged one stays; no hook of the run's tree runs" {
   trainee_start_ready
   local n=9  # one row an item: two at work on one row are refused (ar-11242); d-one's is ar-9
-  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit; do
+  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit d-leak; do
     agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #size/m" >/dev/null
     agent-queue set "$s" agent=paid model=glm direct=paid:glm "row=game:ar-$n" >/dev/null; agent-queue move "$s" running >/dev/null; n=$((n + 1))
   done
@@ -695,10 +695,24 @@ trainee_killed() {
   assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
+  # The deployed pre-commit (a hooks path outside the run's tree) scans the staged diff; a planted token is refused.
+  mkdir -p "$SANDBOX/hooks"
+  printf '#!/usr/bin/env bash\n! git diff --cached -U0 | grep -q "^+.*PLANTEDTOKEN"\n' > "$SANDBOX/hooks/pre-commit"
+  printf '#!/usr/bin/env bash\nbash tests/lint.sh\n' > "$SANDBOX/hooks/pre-push"
+  chmod +x "$SANDBOX/hooks/pre-commit" "$SANDBOX/hooks/pre-push"
+  git -C "$m" config core.hooksPath "$SANDBOX/hooks"
+  printf 'PLANTEDTOKEN\n' > "$w/menu.txt"
+  land d-leak
+  assert_success; assert_output --partial "d-leak is back in the queue, on claude: the repo's pre-commit ($SANDBOX/hooks/pre-commit) refused its diff"
+  assert_equal "$(git -C "$w" status --porcelain)" ''
+  assert_not_called 'gh pr create'
   # A diff: committed on the worktree's branch, pushed, a PR with the item's lines, landed by agent-land.
+  # It edits the tests/lint.sh the pre-push runs, which never runs: git runs no hook for the commit or the push.
   printf 'b\n' > "$w/menu.txt"; printf 'new\n' > "$w/title.txt"
+  mkdir -p "$w/tests" && printf 'touch %q\n' "$SANDBOX/lint-ran" > "$w/tests/lint.sh"
   land d-one
   assert_success; assert_output --partial 'direct-land: d-one landed as #77, by paid:glm with no review'
+  [ ! -e "$SANDBOX/lint-ran" ] || fail "the push ran the run's own tests/lint.sh"
   assert_equal "$(git -C "$SANDBOX/origin.git" log -1 --format=%s game-d)" 'Fix the menu for d-one'
   assert_equal "$(git -C "$SANDBOX/origin.git" show game-d:title.txt)" new
   assert_called 'gh pr create --head game-d --title Fix the menu for d-one --body'
