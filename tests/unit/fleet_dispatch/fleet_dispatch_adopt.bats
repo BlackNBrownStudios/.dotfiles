@@ -145,8 +145,8 @@ gh_head() {
   local h=fedcba9876543210fedcba9876543210fedcba98
   PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
   PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
-  # #11's bare ref resolves to no Forgejo repo (no remote or map names o/other), so it would be read on the GitHub mirror.
-  stranded git.example/o/other#11 SUCCESS UNKNOWN https://git.example/o/other/pulls/11
+  # #11 lives on git.other, but its bare ref o/game#11 resolves by the checkout's remote to git.example, so it would read another forge.
+  stranded git.other/o/game#11 SUCCESS UNKNOWN https://git.other/o/game/pulls/11
   gh_head
   # Forgejo's API answers #9 and #10 open at head h.
   jq -cn --arg h "$h" '{number: 9, state: "open", merged: false, head: {sha: $h}}' > "$NOTES_FIXTURE/fj.pr"
@@ -155,9 +155,9 @@ case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 
   run adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
-  [ -z "$(agent-queue show pr-o-other-11 --json 2>/dev/null)" ] || fail "pr-o-other-11 was adopted on a ref that reads another forge"
+  [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
   run cat "$FLEET_DISPATCH_JOURNAL"
-  assert_output --partial 'adopt-prs: PR git.example/o/other#11 is stranded, but neither a remote of'
+  assert_output --partial 'adopt-prs: PR git.other/o/game#11 is stranded, but neither a remote of'
   assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
   assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
   run grep -qE '/repos/o/game/pulls/9([?]|$)' "$NOTES_FIXTURE/fj.urls"
