@@ -548,6 +548,7 @@ STUB
   printf '%s\n' 'id: sheet7' 'status: cancelled' 'kind: approval' 'closed_reason: human 2026-12-10: drop these' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
     'context: Decision sheet terms: pick one. Lines: - gm-9 (leave): held' 'options: recs|start-all|sheet-all|leave-all' > "$d/sheet7.md"
+  touch "$NOTES_FIXTURE/owner.fail.gm-10"
   for k in 1 2 3 4 5 6 7 10; do row game agent "gm-$k" "- [ ] fix(game): row $k $T #ask/sheet9/line <!-- id:gm-$k -->"; done
   row game agent gm-8 "- [ ] fix(game): row 8 $T #ask/sheet8/line <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] fix(game): row 9 $T #ask/sheet7/line <!-- id:gm-9 -->"
@@ -560,10 +561,9 @@ STUB
   # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate and #worker/ tag off
   grep -qxF 'notes --profile bnb ptask game owner gm-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] fix(game): row 2 #tier/1 <!-- id:gm-2 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
-  # sheet on a line that names no capability key: notes would refuse the move, so it goes on the next sheet with why
-  ! grep -q 'owner gm-10 human' "$NOTES_FIXTURE/calls.log" || fail "a keyless line moved to the human lane"
+  # sheet that notes refuses (no capability key): the row goes on the next sheet with why, never left on an answered one
   grep -q '#ask/sheet1/line <!-- id:gm-10 -->' <<<"$rows" || fail "$rows"
-  grep -q ' - gm-10 (sheet): .*names no capability key' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
+  grep -q ' - gm-10 (sheet): .*notes would not move it to your sheet' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
   # leave, by the line's recommendation (gm-3) or the row's own word over it (gm-4): no sheet asks about it again
   grep -q '^- \[ \] fix(game): row 3 .*#ask/sheet9/left <!-- id:gm-3 -->' <<<"$rows"
   grep -q '^- \[ \] fix(game): row 4 .*#ask/sheet9/left <!-- id:gm-4 -->' <<<"$rows"
