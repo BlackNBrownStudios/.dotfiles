@@ -160,21 +160,6 @@ fn the_table_opens_exceptions_first_with_its_states_columns() {
     // Held: its WAITING ON cell says why.
     assert!(line(&s, "Sweep").contains("night"), "{s}");
     assert!(line(&s, "Landed").contains("812"), "{s}");
-    // What can start now leads with its start order; a held item has no place in it.
-    let mut ready = QueueView::default();
-    ready.table.view.state = "ready".into();
-    let s = text(&q, &ready, 200);
-    assert_eq!(
-        line(&s, "PRIORITY").split_whitespace().collect::<Vec<_>>(),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "WAITED", "LANDS"]
-    );
-    let next = line(&s, "Next");
-    assert!(next.contains("urgent"), "{next}");
-    assert!(
-        next.trim_start().starts_with("1 "),
-        "the first ready item starts first: {next}"
-    );
-    assert!(!s.contains("Sweep"), "{s}");
     let s = text(&q, &all(), 200);
     assert!(
             s.contains(
@@ -195,6 +180,25 @@ fn the_table_opens_exceptions_first_with_its_states_columns() {
     );
     let empty = text(&Queue::default(), &QueueView::default(), 120);
     assert!(empty.contains("Nothing in the queue."), "{empty}");
+}
+
+#[test]
+fn ready_leads_with_its_start_order_and_holds_nothing_held() {
+    let q = fixture();
+    let mut ready = QueueView::default();
+    ready.table.view.state = "ready".into();
+    let s = text(&q, &ready, 200);
+    assert_eq!(
+        line(&s, "PRIORITY").split_whitespace().collect::<Vec<_>>(),
+        ["#", "TITLE", "PROJECT", "PRIORITY", "WAITED", "LANDS"]
+    );
+    let next = line(&s, "Next");
+    assert!(next.contains("urgent"), "{next}");
+    assert!(
+        next.trim_start().starts_with("1 "),
+        "the first ready item starts first: {next}"
+    );
+    assert!(!s.contains("Sweep"), "{s}");
 }
 
 #[test]

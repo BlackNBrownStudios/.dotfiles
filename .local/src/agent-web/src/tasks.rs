@@ -316,29 +316,46 @@ fn staged(
         "needs_you": needs_you,
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
     });
+    if !put_table(&mut v, stage, &kept, table, only, cands, now) {
+        return Some(v);
+    }
+    v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
+    Some(v)
+}
+
+/// Puts a stage's table on its answer: the backlog's page (`flow::backlog`), the inbox's lines
+/// for triage.js's own table, or a queue state's table described once (`flow::items`). Returns
+/// whether the rows follow: a queue state's and the inbox's carry each item's view, which the
+/// opened row's detail and its actions read.
+fn put_table(
+    v: &mut Value,
+    stage: &str,
+    kept: &[&Row],
+    table: table::Summary,
+    only: &str,
+    cands: Result<&Candidates, &str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
     match stage {
         "backlog" => {
-            let page =
-                backlog::section(&kept, Some(table), cands, now.with_timezone(&chrono::Local));
-            v["page"] = json!([page]);
-            return Some(v);
+            let local = now.with_timezone(&chrono::Local);
+            v["page"] = json!([backlog::section(kept, Some(table), cands, local)]);
+            false
         }
-        // The inbox's lines are triage.js's own table.
-        "inbox" => v["table"] = json!(table),
-        // A queue state's table is described once (flow::items); its rows still carry each
-        // item's view, which the opened row's detail and its actions read.
+        "inbox" => {
+            v["table"] = json!(table);
+            true
+        }
         _ => {
-            let t = items::table(&kept, stage, Some(table), only);
-            let parts = vec![Part::table(t)];
+            let parts = vec![Part::table(items::table(kept, stage, Some(table), only))];
             v["page"] = json!([Section {
                 id: "state",
                 head: None,
                 parts
             }]);
+            true
         }
     }
-    v["rows"] = json!(rows_out(r, &kept, &by_slug, now));
-    Some(v)
 }
 
 /// The queue's rows by item slug, with each one's place in the queue.
