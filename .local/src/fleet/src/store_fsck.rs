@@ -15,6 +15,7 @@
 //! and clears it, and a clean reboot does not: it re-checks the damaged ones. A project-map that is
 //! there but cannot be read fails too. Reading guide: docs/operations/boot-cause.md.
 
+use crate::deploy::home;
 use crate::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,10 +31,6 @@ const HELP: &str = "git-store-fsck - is every git store and main checkout intact
                              only those the last check found damaged (git-store-fsck.service)
   git-store-fsck [repo]...   check the named repos now, or every store with none named
 ";
-
-fn home() -> String {
-    crate::var("HOME")
-}
 
 /// The repos the last check found damaged, one a line. A clean boot re-checks them, so a store still
 /// damaged after a clean reboot keeps the unit failed; a passing check takes a repo off.
