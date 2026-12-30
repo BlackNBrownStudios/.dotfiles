@@ -305,7 +305,7 @@ fn hand_over(
     let n = closes_of(ledger, &row.branch);
     let _ = sys::append(
         file,
-        &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+        format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
     );
     note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
     Ok(true)
