@@ -808,14 +808,16 @@ const EX_NO_SESSION: i32 = 2; // mechanism: the exit contract the item names
 
 /// The session id an add records, or the refusal (exit 2) of a --running add that has none. Only a
 /// --running add that is no board pull reads the calling claude (a pull started inside a claude would
-/// stamp that claude's session on the item it starts); a human at a plain terminal has none to give.
+/// stamp that claude's session on the item it starts); a caller with no claude above it (a terminal, a script) has none to give.
 /// It runs first, so a plan's keep phase, its first write, is refused before anything is queued.
 fn running_sid(a: &Args, caller: &Caller, env: Option<String>) -> Result<String, i32> {
     if !a.running || caller.pull() {
         return Ok(env.unwrap_or_default());
     }
     let sid = claude_sid(caller, env);
-    if sid.is_empty() && (caller.claude || !caller.human()) {
+    // A claude that works a queue item (its own, or AGENT_QUEUE_ITEM) has an owner to record, so it is no orphan.
+    let item = caller.works(&crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default());
+    if sid.is_empty() && caller.claude && item.is_empty() {
         addops::note("--running needs the calling agent's session (CLAUDE_CODE_SESSION_ID unset and none found above this process): run it from the session that works the item");
         return Err(EX_NO_SESSION);
     }
@@ -1038,7 +1040,12 @@ mod tests {
         };
         let agent = Caller::parse(r#"{"kind":"session","claude":true}"#);
         assert_eq!(running_sid(&run, &agent, None), Err(2));
-        assert_eq!(running_sid(&run, &Caller::parse(""), None), Err(2));
+        assert_eq!(
+            running_sid(&run, &Caller::parse(""), None),
+            Ok(String::new())
+        );
+        let held = Caller::parse(r#"{"kind":"session","claude":true,"item":"x"}"#);
+        assert_eq!(running_sid(&run, &held, None), Ok(String::new()));
         let with = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
         assert_eq!(running_sid(&run, &with, None), Ok("c1".into()));
         let pull = Caller::parse(r#"{"kind":"dispatch"}"#);
