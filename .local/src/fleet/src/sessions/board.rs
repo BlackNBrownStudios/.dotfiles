@@ -978,12 +978,7 @@ mod tests {
     #[test]
     fn the_item_collects_its_extra_slugs_and_start() {
         let v = one(
-            &row(&[
-                (47, "a,b,c"),
-                (48, "queued"),
-                (49, "-"),
-                (77, "at1"),
-            ]),
+            &row(&[(47, "a,b,c"), (48, "queued"), (49, "-"), (77, "at1")]),
             &joins(),
         );
         assert_eq!(

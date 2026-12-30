@@ -91,9 +91,9 @@ impl<'a> Row<'a> {
         let mut m: HashMap<&'static str, String> =
             CELLS.iter().map(|k| (*k, String::new())).collect();
         for k in [
-            "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "iat", "sjob",
-            "whead", "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth",
-            "qslot", "qrepo", "qpr", "qdir",
+            "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "iat", "sjob", "whead",
+            "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth", "qslot",
+            "qrepo", "qpr", "qdir",
         ] {
             m.insert(k, "-".into());
         }

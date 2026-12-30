@@ -795,8 +795,7 @@ fn trainee_outcome(
     if trainee_run == run || !matches!(review_fix, "none" | "small") {
         return None;
     }
-    lane_outcome(ends, trainee_run, "review", to, status, end, "", "")
-        .filter(|(o, _, _)| o == "ok")
+    lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
 }
 
 /// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
@@ -1260,10 +1259,7 @@ mod tests {
             lane_outcome(&e, "", "running", "done", "ok", "", "", ""),
             None
         );
-        assert_eq!(
-            of("running", "done", "ok", "", ""),
-            t("ok", "close", "")
-        );
+        assert_eq!(of("running", "done", "ok", "", ""), t("ok", "close", ""));
         assert_eq!(
             of("running", "done", "failed", "", ""),
             t("failed", "close", "the gate was red")

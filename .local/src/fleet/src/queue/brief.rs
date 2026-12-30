@@ -358,10 +358,7 @@ fn row_record(r: &Value, by: &HashMap<String, Vec<Worked>>) -> Record {
 /// row) or a trainee review (the trainee's row). The briefs check reads the same set, so
 /// an open job is not a missing row (ar-9974).
 pub fn own_record(mode: &str, from: &str) -> bool {
-    mode == "job"
-        || from.starts_with("board:")
-        || from.starts_with("ask:")
-        || from == "trainee"
+    mode == "job" || from.starts_with("board:") || from.starts_with("ask:") || from == "trainee"
 }
 
 /// An open item that may need a row: none named, and not one whose origin or tags is its brief.

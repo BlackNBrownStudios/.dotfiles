@@ -102,10 +102,7 @@ pub(super) fn last_thread(
     h: &str,
     threads: &Path,
 ) -> Option<(String, PathBuf)> {
-    if !ladder::harness_flag(map, h, "resume")
-        || agent(it) != h
-        || !key_text(it, "pr").is_empty()
-    {
+    if !ladder::harness_flag(map, h, "resume") || agent(it) != h || !key_text(it, "pr").is_empty() {
         return None;
     }
     ladder::item_rollout(it, ladder::launcher_of(map, h), threads)
@@ -182,9 +179,7 @@ impl Router {
         };
         let tier = self.tier(it);
         let sandboxed = || !self.sources.text(h, "sandbox").is_empty();
-        if tier <= max
-            || (sandboxed() && self.sources.trainee_why(&self.gate, it, h).is_none())
-        {
+        if tier <= max || (sandboxed() && self.sources.trainee_why(&self.gate, it, h).is_none()) {
             return None;
         }
         Some(format!(
