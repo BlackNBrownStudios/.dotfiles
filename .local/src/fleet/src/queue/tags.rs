@@ -696,14 +696,15 @@ mod tests {
     }
 
     #[test]
-    fn a_board_gate_may_name_a_sheets_line_or_project_and_an_item_may_not() {
+    fn a_board_gate_may_name_a_sheets_line_and_an_item_may_not() {
         let ctx = Ctx {
             board_gate: true,
             ..Ctx::default()
         };
         check_with("ask:A1=line", &ctx).unwrap();
-        check_with("ask:A1=project", &ctx).unwrap();
-        assert!(check_with("ask:A1=lines", &ctx).is_err());
+        for gone in ["lines", "project", "left"] {
+            assert!(check_with(&format!("ask:A1={gone}"), &ctx).is_err());
+        }
         assert!(check_with("ask:A1=line", &Ctx::default()).is_err());
     }
 

@@ -34,15 +34,15 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   run moves
   assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
   # negative control: the same verdict with its key removed is agent work, never a capability line on the sheet (here
-  # no worker takes its #worker/razer tag, so it joins the sheet by rule nobody, recommended sheet, ar-7864)
+  # no worker takes its #worker/razer tag, so it is held and joins no sheet, ar-12140)
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run gc2_sheet
-  assert_output 'sheet nobody sheet'
+  assert_output '- - -'
   # a verdict recorded before the field existed (no capability key) is agent work too, never a capability line (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run gc2_sheet
-  assert_output 'sheet nobody sheet'
+  assert_output '- - -'
   # route puts it on the decision sheet, recommended to the human lane with the person's step (plan naur P4); the
   # board is read from the rows from here on, so their gates show
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
