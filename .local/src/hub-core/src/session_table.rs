@@ -207,6 +207,7 @@ impl Row for SessionRow {
     ];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["bucket", "project", "idle"];
+    const STATUS: &'static str = "bucket";
 
     fn val(&self, col: &str) -> Val {
         match col {

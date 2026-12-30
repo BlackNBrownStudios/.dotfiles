@@ -56,13 +56,15 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   main.open.side-open:has(> #detail:not([hidden])) > #side { display: block; position: fixed; z-index: 31; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); overflow-y: auto; padding: var(--sp-2); padding-top: calc(var(--sp-2) + env(safe-area-inset-top, 0px)); border-right: 1px solid var(--line); background: var(--panel); }
   main.open.side-open:has(> #detail:not([hidden])) > #side-scrim { display: block; position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--ink) 40%, transparent); }
 }
-@media (max-width: 760px) { .srow { min-height: 44px; } }
 #side .fseg { margin: 0 0 var(--sp-2); }
-.srow { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-half) var(--sp-2); align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: var(--sp-2); cursor: pointer; }
-.srow:hover { background: var(--fill); }
-.srow.on { background: var(--accent-bg); }
-.srow .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-.srow .sx { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+/* The session list beside an open session, dense from 761px; on a phone each is web-kit's .kb-rowcard. */
+@media (min-width: 761px) {
+  .srow { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-half) var(--sp-2); align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: var(--sp-2); cursor: pointer; }
+  .srow:hover { background: var(--fill); }
+  .srow.on { background: var(--accent-bg); }
+  .srow .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+  .srow .sx { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+}
 #detail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .bar { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--panel); }
 .bar .name { font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -386,8 +388,10 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
    case. Here and not in web-kit, since trader's tiles are sentence case on purpose. */
 .kb-tile .tl { text-transform: uppercase; }
 .tqbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-2) var(--sp-4); }
+@media (min-width: 761px) {
 .tqbar:has(+ [id$="-body"] > .panel:first-child) { border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .tqbar + [id$="-body"] > .panel:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }
+}
 .tqbar input[data-tsearch] { flex: 1 1 10em; min-width: 0; padding: var(--sp-2) var(--sp-3); }
 .tqbar input[data-tsearch]:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
@@ -548,8 +552,10 @@ span.warn { color: var(--b-stalled); }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone
    drops the From column. */
+@media (min-width: 761px) {
 table.rrep { table-layout: fixed; }
 table.rrep tr > :nth-child(2) { width: 9em; } table.rrep tr > :nth-child(3) { width: 7.5em; } table.rrep tr > :nth-child(4) { width: 8em; }
+}
 /* When fits the longest ui.js when() output, MM-DD HH:MM, which a locale's short weekday plus a clock does not pass. */
 table.rrep td .c1 { max-width: none; }
 /* A long From (a queue slug) ends in ... inside its column, its whole text on hover. */
@@ -614,33 +620,38 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
   .kb-tiles.stats .kb-tile { padding: var(--sp-2) var(--sp-3); }
   .kb-tiles.stats .tv { font-size: var(--fs-lg); }
-  /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
-     tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
+  /* A row on a phone is web-kit's .kb-rowcard; table.js stamps its roles. The panel round the cards draws no
+     box, since a box never sits inside a box (ui.md rule 10). Direct children only, so a table nested in a
+     detail is left alone. */
   .tsort { display: inline-block; }
   .tbl.tphone, .tbl.tphone > tbody { display: block; font-size: var(--fs-md); }
   .tbl.tphone > * > tr[data-phone=head] { display: none; }
   /* The filter row folds to a strip of pills over the rows, empty cells gone, the menu full width. */
-  .tbl.tphone > * > tr[data-phone=filters] { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
+  .tbl.tphone > * > tr[data-phone=filters] { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) 0; }
   .tbl.tphone > * > tr[data-phone=filters] > td { display: none; }
   .tbl.tphone > * > tr[data-phone=filters] > th { border: 0; padding: 0; }
   .tfacet > summary { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; font-size: var(--fs-md); }
   .tfmenu { left: 4px !important; right: 4px; max-width: none; }
   .tfmenu label, .tfclear { min-height: 44px; box-sizing: border-box; font-size: var(--fs-md); }
   .tfclear { display: flex; align-items: center; }
-  .tbl.tphone > * > tr[data-phone=row] { display: flex; flex-wrap: wrap; gap: var(--sp-half) var(--sp-3); padding: var(--sp-2); border-bottom: 1px solid var(--line); }
-  .tbl.tphone > * > tr[data-phone=row] > td { border: 0; padding: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-  .tbl.tphone > * > tr.sel[data-phone=row] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-  .tbl.tphone > * > tr.sel[data-phone=row] > td { background: none; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=lead] { flex: 0 0 100%; order: -1; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance] { color: var(--muted); font-size: var(--fs-sm); }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance][data-empty] { display: none; }
-  .tbl.tphone > * > tr[data-phone=row] > td.warn { color: var(--b-stalled); } .tbl.tphone > * > tr[data-phone=row] > td.bad { color: var(--b-needs); }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-named]::before { content: attr(data-label) " "; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=rest] { display: none; }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest] { display: block; flex: 0 0 100%; font-size: var(--fs-sm); }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest]::before { content: attr(data-label) ": "; color: var(--muted); }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest][data-label=""]::before { content: none; }
+  .panel:has(> .tbl.tphone) { padding: 0; border: 0; background: none; }
+  .tqbar { padding: 0 0 var(--sp-2); border: 0; background: none; }
+  .tbl tr.allrow.kb-rowcard > td { border: 0; }
+  .tbl tr.sel.kb-rowcard > td:not([data-role=status]) { background: none; }
+  /* A pill is the state's look, so a fact drawn as one is plain words; late and broken keep their hue. A fact's
+     two-line cell runs on as one line. */
+  .kb-rowcard:not(.tx) > [data-role=glance] :is(.chip, .cchip) { padding: 0; border: 0; background: none; font: inherit; color: inherit; }
+  .kb-rowcard:not(.tx) > [data-role=glance] .cchip:is(.warn, .prio.high) { color: var(--b-stalled); }
+  .kb-rowcard:not(.tx) > [data-role=glance] .cchip:is(.bad, .waiting, .prio.urgent) { color: var(--b-needs); }
+  .kb-rowcard:not(.tx) > [data-role=glance] .cchip.state::before { display: none; }
+  .kb-rowcard:not(.tx) > [data-role=glance] :is(div, .c1, .c2, .c12) { display: inline; white-space: nowrap; }
+  .kb-rowcard:not(.tx) > [data-role=glance] > div + div { margin-left: var(--sp-1); }
+  .tbl tr.kb-rowcard > td.warn { color: var(--b-stalled); } .tbl tr.kb-rowcard > td.bad { color: var(--b-needs); }
   .tbl.tphone > * > tr:not([data-phone]), .tbl.tphone > * > tr:not([data-phone]) > td { display: block; white-space: normal; overflow-wrap: anywhere; }
+  /* An opened record's detail is the lower half of its card. */
+  .tbl.tphone > * > tr.kb-rowcard:has(+ tr:not([data-phone])) { margin-bottom: 0; border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  .tbl.tphone > * > tr.kb-rowcard + tr:not([data-phone]) { margin-bottom: var(--sp-2); padding: 0 var(--sp-3) var(--sp-3); background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); }
+  .tbl.tphone > * > tr.kb-rowcard + tr:not([data-phone]) > td { padding: 0; border: 0; }
   .board { padding: var(--sp-3); }
   .thsort { display: inline-block; padding: var(--sp-3) var(--sp-half); }
   .lane { grid-template-columns: 122px minmax(0, 1fr); gap: var(--sp-2); }

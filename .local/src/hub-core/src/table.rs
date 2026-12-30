@@ -125,8 +125,11 @@ pub trait Row {
     const PIN: &'static str = "";
     /// The column a phone row leads with, full width and wrapping. Empty keeps the plain table.
     const LEAD: &'static str = "";
-    /// The few columns under the lead on a phone; the rest wait for a tap.
+    /// The few columns a phone card shows under its title; the rest wait for a tap.
     const GLANCE: &'static [&'static str] = &[];
+    /// The `GLANCE` column that says the row's state: a phone card draws it top right on every
+    /// table, so the eye finds it in one place. Empty for a table whose rows have no state.
+    const STATUS: &'static str = "";
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
@@ -202,6 +205,7 @@ impl<T: Row> Row for &T {
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
     const GLANCE: &'static [&'static str] = T::GLANCE;
+    const STATUS: &'static str = T::STATUS;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
     const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
@@ -425,7 +429,7 @@ pub struct Column {
     pub sort: Option<Dir>,
     pub next_sort: String,
     pub next_dir: Dir,
-    /// How a phone draws it: `lead`, `glance`, or empty for a column that waits for a tap.
+    /// How a phone card draws it: `lead`, `status`, `glance`, or empty for a column that waits for a tap.
     pub role: Cow<'static, str>,
 }
 
@@ -435,12 +439,25 @@ pub struct PhoneTable {
     pub columns: &'static [&'static str],
     pub lead: &'static str,
     pub glance: &'static [&'static str],
+    pub status: &'static str,
 }
 
-/// How a phone draws the column `key` of a table with this lead and glance.
-pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
+impl Summary {
+    /// The table a page draws from only some of its rows' columns: those columns, with that page's own phone roles.
+    pub fn drawn_as(&mut self, t: &PhoneTable) {
+        self.columns.retain(|c| t.columns.contains(&&*c.key));
+        for c in &mut self.columns {
+            c.role = Cow::Borrowed(role_of(&c.key, t.lead, t.status, t.glance));
+        }
+    }
+}
+
+/// How a phone card draws the column `key` of a table with this lead, state column and glance.
+pub fn role_of(key: &str, lead: &str, status: &str, glance: &[&str]) -> &'static str {
     if key == lead {
         "lead"
+    } else if key == status {
+        "status"
     } else if glance.contains(&key) {
         "glance"
     } else {
@@ -453,6 +470,7 @@ pub(crate) fn phone_table<R: Row>() -> PhoneTable {
         columns: R::COLUMNS,
         lead: R::LEAD,
         glance: R::GLANCE,
+        status: R::STATUS,
     }
 }
 
@@ -472,6 +490,7 @@ fn cost_tables() -> impl Iterator<Item = PhoneTable> {
             columns,
             lead: columns[0],
             glance: crate::costs::CUT_GLANCE,
+            status: "",
         }
     });
     sections.into_iter().chain(cuts)
@@ -513,6 +532,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::boards::Ask>(),
         phone_table::<crate::queue::QueueRow<'static>>(),
         phone_table::<crate::tasks::Row>(),
+        crate::tasks::WORK,
         phone_table::<crate::tasks::SprintRow>(),
         phone_table::<crate::project_sprints::Past>(),
         phone_table::<crate::project_sprints::LastScore>(),
@@ -1029,7 +1049,7 @@ impl View {
                     sort: (self.sort == *key).then_some(self.dir),
                     next_sort,
                     next_dir,
-                    role: Cow::Borrowed(role_of(key, R::LEAD, R::GLANCE)),
+                    role: Cow::Borrowed(role_of(key, R::LEAD, R::STATUS, R::GLANCE)),
                 }
             })
             .collect();
@@ -1067,6 +1087,18 @@ mod tests {
             for g in t.glance {
                 assert!(t.columns.contains(g) && *g != t.lead, "glance {g}");
             }
+            assert!(
+                t.status.is_empty() || t.glance.contains(&t.status),
+                "{}: status {} is not a glance column",
+                t.lead,
+                t.status
+            );
+            // A state shown as one more fact sits in a different place on each table.
+            assert!(
+                !t.status.is_empty() || !t.glance.iter().any(|g| ["state", "status"].contains(g)),
+                "{}: names a state column and no STATUS",
+                t.lead
+            );
         }
     }
 
