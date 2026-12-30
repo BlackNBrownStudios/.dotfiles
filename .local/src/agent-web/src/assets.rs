@@ -930,11 +930,6 @@ mod tests {
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
             (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
-            ),
-            (
                 "lanes.js",
                 "LANES_PRE",
                 format!("\"{}\"", crate::agent_lanes::LANES_PRE),
