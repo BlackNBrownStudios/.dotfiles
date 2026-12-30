@@ -1016,6 +1016,7 @@ impl App {
         };
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
+            "changes" => Some(logtab::changes_count(&b.watch, self.log.noisy, now)),
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));
