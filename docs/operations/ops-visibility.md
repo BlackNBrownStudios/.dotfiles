@@ -27,17 +27,17 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Space: head line (TUI only), table, notes, other's share past its bound on the web | `hub-core/src/workload.rs:173`, `:415` | `infra/machines` | `tui/board.rs:42`, `:76`; `tui/infratables.rs:440` | `web/infra.js:55` | both |
 | KPI tiles NODES, HEARTBEATS, AGENT RUNNERS (name, value) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | `tui/board.rs:111-131` | `web/infra.js:46` | both |
 | KPI sub-line and tone, the CI RUNNING tile; the CORES, MEM and DISK tiles (the TUI's Space head line) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | - | `web/infra.js:46` | web only |
-| Units head, line and rows; pending-jobs line | `hub-core/src/jobpods.rs:267-285`, `:419` | `infra/machines` | `tui/board.rs:111`, `:88` | `web/infra.js:41-55` | both |
+| Units head, line and rows (the pool block); pending-jobs line | `hub-core/src/jobpods.rs:267-285`, `:419`; `hub-core/src/infra/page/ci.rs` `pool` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
 | Overall status pill (`cc:overall_status`) | `hub-core/src/infra.rs:284` | `infra` | `tui/app/draw.rs:124-133` (top bar, every tab) | `web/infra.js:599` (Infra tab only) | both |
 | Pool row: running, waiting, oldest, done 1h, 5h and 24h, usual, pass | `hub-core/src/machines.rs:214-241` | `infra/pools` | `tui/infratables.rs:574`, `:581` | `web/infra.js:153-168` | both |
 | Pool machines list and the off flag | `hub-core/src/machines.rs:246`, `:267` | `infra/pools` | `tui/infratables.rs:581`; the `off_line` text only here | `web/infra.js:153-168` | both |
 | Pool machine links | `hub-core/src/machines.rs:246` | `infra/pools` | - | `web/infra.js:153-168` | web only |
 | Pool page parts | `hub-core/src/pool_page.rs:57`, `:96`, `:143` | `infra/pools` | `tui/pooltab.rs` | `web/infra.js:545` | both |
-| CI MACHINES table: units, taken, real, free, mem, jobs | `hub-core/src/jobpods.rs:164-171`, `:252`, `:267-285` | `infra/ci` | `tui/infratables.rs:245`, `:269` | - | TUI only |
-| Machine slots and busy slots | `hub-core/src/machines.rs:69`, `:71` | `infra/ci` | `tui/infratables.rs:273` (CI MACHINES only) | - | TUI only |
-| Runners head (`Glance.head`) | `hub-core/src/ci.rs:629-694` | `infra/ci` | `tui/board.rs:139` | `web/infra.js:261` | both |
-| Failed in 24h | `hub-core/src/builds.rs:340` | `infra/ci` | `tui/board.rs:139` | `web/infra.js:257` | both |
-| Runners table: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:71`; `hub-core/src/ci/rows.rs:37` | `infra/ci` | `tui/infratables.rs:633`, `:638` | `web/infra.js:173-183` | both |
+| CI machines table: units, taken, real, mem, jobs, running | `hub-core/src/jobpods.rs:164-171`, `:252`; `hub-core/src/infra/page/ci.rs` `machines_table` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Machine slots and busy slots | `hub-core/src/machines.rs:69`, `:71` | `infra/ci` | `tui/pagedraw.rs` (CI machines only) | `web/page.js` (CI machines only) | both |
+| Runners head (`Glance.head`) | `hub-core/src/ci.rs:629-694`; `hub-core/src/infra/page/ci.rs` `ci_head` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Failed in 24h | `hub-core/src/builds.rs:340`; `hub-core/src/infra/page/ci.rs` `parts` | `infra/ci` | `tui/pagedraw.rs` | `web/page.js` | both |
+| Runners table: host, slot, state, pool, ran, usual, job, ref | `hub-core/src/ci.rs:71`; `hub-core/src/infra/page/ci.rs` `runners_table` | `infra/ci` | `tui/pagedraw.rs` (the `e` fold) | `web/page.js` (a fold, shut) | both |
 | CI day tiles (runs, pass, failed, cancelled, local) | `hub-core/src/ci.rs:201` | `infra/ci` | - | `web/infra.js:239`, `:257` | web only |
 | Waiting jobs: job, pool, ref, n, wait, needs, can | `hub-core/src/ci.rs:115-152`; `hub-core/src/ci/rows.rs:89` | `infra/waiting` | `tui/infratables.rs:672`, `:685` | `web/infra.js:185-197`, `:279` | both |
 | Waiting STARTS column | `hub-core/src/ci.rs:115-152` | `infra/waiting` | `tui/infratables.rs:680` | - (`QUEUED_CELLS.starts`, `web/infra.js:195`, is never drawn) | TUI only |
@@ -165,7 +165,7 @@ The last row's unread kinds are unread by the code; whether any such schedule ex
 
 The Shown column marks them. By section:
 
-- Infra, TUI only: the CI MACHINES table and the machine slot columns (`tui/infratables.rs:245`), the Waiting STARTS column, the 30-day run counts line (`tui/builds.rs:70`), the pipelines summary line. Web only: the machine split tooltip and core_busy strip, KPI sub-lines and tones, CI day tiles, the run forge, event, title, PRs and per-job steps, the pipeline running count, the whole Tests suites block and the Flake table, the Jobs CI count line, provider links.
+- Infra, TUI only: the Waiting STARTS column, the 30-day run counts line (`tui/builds.rs:70`), the pipelines summary line. Web only: the machine split tooltip and core_busy strip, KPI sub-lines and tones, CI day tiles, the run forge, event, title, PRs and per-job steps, the pipeline running count, the whole Tests suites block and the Flake table, the Jobs CI count line, provider links.
 - Alerts, TUI only: the ok and new watch counts. Web only: the hold Release button, fix links, spooled pages with Resend, and the watch and fix chips and search.
 - Ops, web only: the card "counted" tooltip and "+N more" link.
 - Releases, TUI only: the release summary, question line and others fold. Web only: all flag data, the last deploy line, deploy and side build detail, Gatus latency bars, check group and monitor link.

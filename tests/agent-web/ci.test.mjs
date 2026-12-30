@@ -329,12 +329,9 @@ test("a run's own page draws the same sections and its job boxes open a log", as
 });
 
 // The Run times fold went to Pipelines (usual, p90, pass); the runs are the table alone.
-test("the runs carry no Run times fold, and their counts are Runners' failed 24h link to the red runs", () => {
+test("the runs carry no Run times fold", () => {
   showBuilds(bdata({ counts: { total: 2, running: 0, queued: 0, red: 1, recent_red: 3 } }));
   assert.doesNotMatch(runs.innerHTML, /Run times/);
-  assert.equal(run("failed24h()"), '<div class="cline warn"><a href="#infra/runs?bs=red" title="the red runs, newest first">3 failed in 24h</a></div>');
-  Object.assign(run("bld").data, { counts: { total: 2, running: 0, queued: 0, red: 0, recent_red: 0 } });
-  assert.equal(run("failed24h()"), "", "none failed draws nothing");
 });
 
 test("the runs total each class over 24 hours and the window, worded by the server", () => {

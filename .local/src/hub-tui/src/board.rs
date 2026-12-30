@@ -1,7 +1,7 @@
 //! The Prometheus pages of `hub` (Home's infra body, CI, Machines), laid out from one
 //! `hub_core::infra::Infra` answer. It judges nothing: statuses are `cc:*` rules and rows are the
-//! machines, pools and CI rows `hub_core` builds once for both surfaces (`infratables` draws
-//! them), so it cannot disagree with Grafana or agent-web's Infra tab.
+//! machines, pools and CI rows `hub_core::infra::page` describes once for both surfaces
+//! (`pagedraw` draws them), so it cannot disagree with Grafana or agent-web's Infra tab.
 
 use hub_core::infra::Infra;
 use ratatui::text::{Line, Span};
@@ -10,75 +10,6 @@ use crate::fit::{clip_line, wrap};
 use crate::fmt::Palette;
 use crate::infratables::InfraTables;
 
-pub struct Board<'a> {
-    infra: &'a Infra,
-    p: Palette,
-}
-
-impl<'a> Board<'a> {
-    pub fn new(infra: &'a Infra, p: Palette) -> Board<'a> {
-        Board { infra, p }
-    }
-
-    /// The CI pool in units (`hub_core::jobpods::Units`): its total, a bar of the share taken
-    /// with taken, free and real use, and the TAKEN BY rows, the words and cells as hub-core
-    /// fills them. Nothing with no CI node read: the head then prints no units.
-    pub fn ci_pool(&self, w: usize) -> Vec<Line<'static>> {
-        let Some(u) = &self.infra.ci.glance.units else {
-            return vec![];
-        };
-        const BAR: usize = 28;
-        let share = (u.share() * 100.0).round() as u32;
-        let (on, off) = crate::fmt::bar(Some(share), None, BAR);
-        let mut out = vec![
-            Line::styled(u.head.full().to_string(), self.p.head()),
-            Line::raw(format!("[{on}{off}] {}", u.line)),
-        ];
-        let rows: Vec<&[String]> = u.rows.iter().map(Vec::as_slice).collect();
-        for (i, l) in aligned(&u.columns, &rows, "").into_iter().enumerate() {
-            out.push(match i {
-                0 => Line::styled(l, self.p.dim()),
-                _ => Line::raw(l),
-            });
-        }
-        out.into_iter().map(|l| clip_line(l, w)).collect()
-    }
-
-    /// The Runners head: slots, busy and the queue (`hub_core::ci`), the CI runs that went red
-    /// in the last day (`failed`, the runs read's `Counts::recent_red`, none before it lands; the
-    /// red runs are Runs' red chip), and a red line per kind of job no online runner can take,
-    /// naming the missing label.
-    pub fn ci_head(&self, failed: Option<usize>, w: usize) -> Vec<Line<'static>> {
-        let ci = &self.infra.ci;
-        // The red and green chips lead the head: it is long (runs, drain, CPU, units) and a clip
-        // at the terminal's edge must cost its tail, never the failed runs.
-        let mut head = vec![Span::styled("CI RUNNERS", self.p.head())];
-        if let Some(n) = failed.filter(|n| *n > 0) {
-            head.push(Span::styled(
-                format!("  failed 24h {n} (Runs, red)"),
-                self.p.bad(),
-            ));
-        } else if failed.is_some()
-            && ci.glance.busy + ci.glance.queued == 0
-            && ci.local.as_ref().is_some_and(|c| c.n == Some(0))
-        {
-            head.push(Span::styled(
-                "  green: nothing waiting or failed in 24h",
-                self.p.good(),
-            ));
-        }
-        head.push(Span::raw(format!("  {}", ci.glance.head)));
-        let mut out = vec![clip_line(Line::from(head), w)];
-        for line in &ci.red {
-            out.push(clip_line(
-                Line::styled(format!("! {line}"), self.p.bad()),
-                w,
-            ));
-        }
-        out
-    }
-}
-
 /// A section of the Infra page: its `hub_core::layout` name and its lines.
 pub type Section = (&'static str, Vec<Line<'static>>);
 
@@ -86,7 +17,7 @@ pub type Section = (&'static str, Vec<Line<'static>>);
 /// from its own reads; the app shows them by inner tab in `hub_core::layout` order, and
 /// `inner` is the one shown, whose table has the keys (`infratables`). What is red is the
 /// Alerts tab's (`hub_core::alerts`); here the headline numbers lead the machines, then what
-/// runs, waits and failed locally. `failed` is the Runners head's (`Board::ci_head`). A failed
+/// runs, waits and failed locally. `failed` is the CI head's (`page::Opts::failed`). A failed
 /// read is one section with the error and nothing else: a board never leaves the last (maybe
 /// green) numbers up.
 pub fn infra(
@@ -123,25 +54,17 @@ pub fn infra(
             ],
         )];
     }
-    let b = Board::new(infra, p);
-    let blank = || Line::raw("");
-    let table = |name| tables.draw(infra, name, inner, p, w);
-    let mut ci = b.ci_head(failed, w);
-    ci.push(blank());
-    ci.extend(pool(&b, w));
-    ci.extend(crate::infratables::ci_machines(infra, p, w));
-    ci.push(blank());
-    ci.extend(table("runners"));
-    let mut sections = machines(tables, inner, infra, now, p, w);
-    sections.extend([("ci", ci), ("local", local_line(infra, p))]);
+    let mut sections = machines(tables, inner, infra, now, p, w, failed);
+    sections.push(("local", local_line(infra, p)));
     sections
         .into_iter()
         .map(|(n, ls)| (n, ls.into_iter().map(|l| clip_line(l, w)).collect()))
         .collect()
 }
 
-/// The sections `hub_core::infra::page` describes (Machines, Job kinds and Waiting), each table under its
-/// own view, the one with the table keys marked with its query and its picked row.
+/// The sections `hub_core::infra::page` describes (Machines, Job kinds, CI runners and Waiting),
+/// each table under its own view, the one with the table keys marked with its query and its picked
+/// row. The runner rows' fold opens on `e` (`InfraTables::pods`).
 fn machines(
     tables: &InfraTables,
     inner: &str,
@@ -149,6 +72,7 @@ fn machines(
     now: i64,
     p: Palette,
     w: usize,
+    failed: Option<usize>,
 ) -> Vec<Section> {
     use hub_core::infra::page::{self, Opts};
     use hub_core::table::View;
@@ -160,6 +84,8 @@ fn machines(
         machines: view("machines"),
         pools: view("pools"),
         queued: view("queued"),
+        runners: view("runners"),
+        failed,
     };
     let keyed = tables.focus(inner).and_then(|i| {
         let id = InfraTables::id(i)?;
@@ -170,7 +96,7 @@ fn machines(
         Some((_, _, true)) => "[/ f s S x, c next table]",
         _ => "[/ f s S x]",
     };
-    let open = |_: &str| true;
+    let open = |k: &str| k != page::PODS || tables.pods;
     let draw = crate::pagedraw::Draw {
         p,
         w,
@@ -285,70 +211,21 @@ fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
     ])]
 }
 
-/// A header and its rows of cells as text lines, each column as wide as its widest cell: the
-/// first left after `indent`, the rest right two spaces apart; a short row draws its cells and
-/// no more. Space and CI POOL draw with it.
-fn aligned(columns: &[&str], rows: &[&[String]], indent: &str) -> Vec<String> {
-    let cols: Vec<usize> = (0..columns.len())
-        .map(|i| {
-            rows.iter()
-                .map(|r| r.get(i).map_or(0, String::len))
-                .chain([columns[i].len()])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let line = |cells: Vec<&str>| {
-        let mut s = String::new();
-        for (i, c) in cells.iter().enumerate() {
-            match i {
-                0 => s += &format!("{indent}{c:<w$}", w = cols[i]),
-                _ => s += &format!("  {c:>w$}", w = cols[i]),
-            }
-        }
-        s
-    };
-    std::iter::once(line(columns.to_vec()))
-        .chain(
-            rows.iter()
-                .map(|r| line(r.iter().map(String::as_str).collect())),
-        )
-        .collect()
-}
-
-/// The CI pool block and a blank line after it, or nothing with no pool read.
-fn pool(b: &Board, w: usize) -> Vec<Line<'static>> {
-    let mut out = b.ci_pool(w);
-    if !out.is_empty() {
-        out.push(Line::raw(""));
-    }
-    out
-}
-
-/// The CI head, the pool in units, one row per CI machine, and the waiting queue by workflow,
-/// plain: what `hub ci` prints. `pods` adds the per-pod runner rows after them (`hub ci --pods`).
+/// The CI runners section and the waiting queue by workflow, plain: what `hub ci` prints. `pods`
+/// opens the per-pod runner rows (`hub ci --pods`).
 pub fn ci_runners(infra: &Infra, p: Palette, w: usize, pods: bool) -> Vec<Line<'static>> {
-    let t = InfraTables {
-        pods,
-        ..Default::default()
+    use hub_core::infra::page::{self, Opts};
+    let open = |k: &str| k != page::PODS || pods;
+    let draw = crate::pagedraw::Draw {
+        open: &open,
+        ..crate::pagedraw::Draw::plain(p, w)
     };
-    let b = Board::new(infra, p);
-    let mut out = b.ci_head(None, w);
-    out.push(Line::raw(""));
-    out.extend(pool(&b, w));
-    out.extend(crate::infratables::ci_machines(infra, p, w));
-    out.push(Line::raw(""));
-    let waiting = hub_core::infra::page::queued_table(
-        &infra.ci.queue,
-        &hub_core::table::View::default(),
-        "Waiting for a runner",
-    );
-    out.extend(
-        crate::pagedraw::Draw::plain(p, w).parts_lines(&[hub_core::view::Part::table(waiting)]),
-    );
-    if pods {
-        out.push(Line::raw(""));
-        out.extend(t.draw(infra, "runners", "", p, w));
+    let mut out = vec![];
+    for s in page::page_of(infra, &Opts::default(), 0, &["ci", "waiting"]) {
+        draw.section(&s, &mut out);
+    }
+    if out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
     }
     out
 }
@@ -757,7 +634,7 @@ pub(crate) mod tests {
         let i = fixture();
         let ci = tab(&i, "ci", 260);
         assert!(
-            ci.starts_with("CI RUNNERS  failed 24h 2 (Runs, red)  3 running, 4 queued (oldest 2h28m), drain - (1h rate unread for light), 4/5 runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed\n\nCI MACHINES  all 1  busy 1\nMACHINE"),
+            ci.starts_with("CI RUNNERS  3 running, 4 queued (oldest 2h28m), drain - (1h rate unread for light), 4/5 runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed\n2 failed in 24h\nCI MACHINES (1)\nmachine"),
             "{ci}"
         );
         // One row for the machine, its jobs by kind; the pod rows stay folded behind `e`.
@@ -770,10 +647,11 @@ pub(crate) mod tests {
         );
         // No CI node read: no pool block, and the head names no units.
         assert!(!ci.contains("CI POOL"), "{ci}");
-        assert_line(&ci, "RUNNERS 3 jobs running, one per pod: e shows each");
+        assert_line(&ci, "+ 3 jobs running, one per pod e opens it");
         assert!(!has(&ci, "PlayMode 4"), "{ci}");
         let ci = tab_pods(&i, "ci", 160);
-        assert!(ci.contains("RUNNERS  all 3  busy 3  late 1\nHOST"), "{ci}");
+        assert!(ci.contains("RUNNERS (3)"), "{ci}");
+        assert_line(&ci, "host slot state pool ran usual job ref");
         // A late job carries the bang; each slot names its pool, job and ref.
         assert_line(
             &ci,
@@ -832,11 +710,8 @@ pub(crate) mod tests {
         want.sort_unstable();
         assert_eq!(names, want);
         let ci = tab(&i, "ci", 160);
-        assert!(
-            ci.starts_with("CI RUNNERS  failed 24h 2 (Runs, red)  3 running, 4 queued"),
-            "{ci}"
-        );
-        assert!(has(&ci, "failed 24h 2"), "{ci}");
+        assert!(ci.starts_with("CI RUNNERS  3 running, 4 queued"), "{ci}");
+        assert_line(&ci, "2 failed in 24h");
         // The queue is its own section after the slots; Local Unity is a count line, never a table.
         assert!(tab(&i, "waiting", 160).starts_with("WAITING FOR A RUNNER ("));
         assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
@@ -903,19 +778,20 @@ pub(crate) mod tests {
         let ci = section(Some(0), "ci");
         assert_line(
             &ci,
-            "CI RUNNERS green: nothing waiting or failed in 24h 0 running, 0 queued, -/- runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed",
-        );
-        // Before the runs read lands, nothing says green: their failures are not known yet.
-        assert_line(
-            &section(None, "ci"),
             "CI RUNNERS 0 running, 0 queued, -/- runners up, 2 done 1h, 9 done 5h, 112 done 24h, 44% passed",
         );
-        // An empty table is its title and why, on one line, with no header or chips.
-        assert_line(&ci, "RUNNERS no runner is running a job");
+        assert_line(&ci, "green: nothing waiting or failed in 24h");
+        // Before the runs read lands, nothing says green: their failures are not known yet.
+        assert!(!section(None, "ci").contains("green"));
+        // No runner with a job is one line, with no fold, header or chips.
+        assert_line(&ci, "No runner is running a job.");
         let waiting = section(Some(0), "waiting");
         assert!(waiting.starts_with("WAITING FOR A RUNNER"), "{waiting}");
         assert_line(&waiting, "Nothing waiting.");
-        assert!(!ci.contains("HOST") && !ci.contains("all 0"), "{ci}");
+        assert!(
+            !ci.contains("host slot") && !ci.contains("RUNNERS ("),
+            "{ci}"
+        );
     }
 
     /// A row of `m`, its words squashed, found by its first word.
@@ -985,14 +861,19 @@ pub(crate) mod tests {
         );
         for line in [
             "CI POOL 4 units (1 unit = 1 CI core)",
-            "[#####################.......] taken 3.0 of 4 (75%), free 1.0, real use 14.6 (364%)",
-            "TAKEN BY PODS EACH UNITS SHARE",
-            "arc-org-light 2 1.25 2.5 62%",
-            "other - - 0.5 12%",
+            "taken 3.0 of 4 (75%), free 1.0, real use 14.6 (364%)",
+            "taken by pods each units share",
             "free 1.0 25%",
-            "MACHINE STATE UNITS TAKEN REAL MEM JOBS RUNNING",
+            "machine state units taken real mem jobs running",
         ] {
             assert_line(&ci, line);
+        }
+        // Each kind's share is metered: its bar, then the figure.
+        for kind in ["arc-org-light 2 1.25 2.5", "other - - 0.5"] {
+            assert!(
+                ci.lines().any(|l| squash(l).starts_with(kind)),
+                "{kind}: {ci}"
+            );
         }
         assert!(
             has(

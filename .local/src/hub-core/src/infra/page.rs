@@ -2,6 +2,7 @@
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
 //! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`).
+//! The CI runners section is `ci.rs`.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
@@ -34,42 +35,50 @@ pub struct Opts {
     pub machines: View,
     pub pools: View,
     pub queued: View,
+    pub runners: View,
+    /// The CI runs that went red in the last day: the runs read's `Counts::recent_red`, none
+    /// before that read lands (the CI head then says neither failed nor green).
+    pub failed: Option<usize>,
 }
+
+mod ci;
+pub use ci::PODS;
 
 /// The sections this module describes, by layout id: the rest of Infra is drawn by its own code
 /// until its phase moves it here.
-pub const SECTIONS: [&str; 3] = ["machines", "pools", "waiting"];
+pub const SECTIONS: [&str; 4] = ["machines", "pools", "ci", "waiting"];
 
 /// The named sections of Infra this module describes, in the given order; an id it does not
 /// describe is left out, so a hub passes its inner tab's sections as they are.
 pub fn page_of(i: &Infra, o: &Opts, now: i64, ids: &[&'static str]) -> Vec<Section> {
     ids.iter()
         .filter_map(|id| {
-            let parts = match *id {
-                "machines" => machines(i, o, now),
-                "pools" => vec![Part::table(pools_table(&i.pools, &o.pools))],
-                "waiting" => vec![Part::table(queued_table(
-                    &i.ci.queue,
-                    &o.queued,
-                    "Waiting for a runner",
-                ))],
+            let (head, parts) = match *id {
+                "machines" => (None, machines(i, o, now)),
+                "pools" => (None, vec![Part::table(pools_table(&i.pools, &o.pools))]),
+                "ci" => (ci::ci_head(&i.ci, o.failed), ci::parts(i, o)),
+                "waiting" => (
+                    None,
+                    vec![Part::table(queued_table(
+                        &i.ci.queue,
+                        &o.queued,
+                        "Waiting for a runner",
+                    ))],
+                ),
                 _ => return None,
             };
-            Some(Section {
-                id,
-                head: None,
-                parts,
-            })
+            Some(Section { id, head, parts })
         })
         .collect()
 }
 
 /// The element id of each table this module describes, by `TABLES` name: the web's bar routes its
 /// events by it, and the terminal marks the table with the keys by it.
-const IDS: [(&str, &str); 4] = [
+const IDS: [(&str, &str); 5] = [
     ("space", "infra-sp"),
     ("machines", "infra-m"),
     ("pools", "infra-p"),
+    ("runners", "infra-r"),
     ("queued", "infra-w"),
 ];
 

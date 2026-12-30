@@ -102,12 +102,6 @@ impl Default for Cache {
     }
 }
 
-/// One table's rows under its view, and the controls that drew them.
-fn shown<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str) -> Value {
-    let (rows, table) = Keys::of(q, pre).view::<R>().summary(rows);
-    json!({ "rows": rows, "table": table })
-}
-
 /// A record page's list `(name, pre)` under its view and cut to the page its keys ask for
 /// (`layout::page_rows` of `infra/<name>` a page), beside its name.
 fn page_shown<'a, R: Row + Serialize>(
@@ -153,16 +147,17 @@ struct Body<'a> {
     base: &'a Map<String, Value>,
     /// The Machines inner tab described once (`hub_core::infra::page`), drawn by page.js.
     page: Vec<hub_core::view::Section>,
-    tables: Map<String, Value>,
     providers: Value,
 }
 
-/// The answer as JSON with each table under its view (`tables`).
+/// The answer as JSON, its tables in the page under their views; `failed` is the CI runs that
+/// failed in 24h (`builds`), `None` until that read lands.
 pub fn render(
     infra: &Infra,
     base: &Map<String, Value>,
     providers: &Providers,
     q: &ViewQuery,
+    failed: Option<usize>,
 ) -> String {
     use hub_core::infra::page::{self, pre, Opts};
     let opts = Opts {
@@ -170,14 +165,13 @@ pub fn render(
         machines: Keys::of(q, pre("machines")).view::<hub_core::machines::Machine>(),
         pools: Keys::of(q, pre("pools")).view::<hub_core::machines::Pool>(),
         queued: Keys::of(q, pre("queued")).view::<hub_core::ci::Queued>(),
+        runners: Keys::of(q, pre("runners")).view::<hub_core::ci::Slot>(),
+        failed,
     };
-    let mut tables = Map::new();
-    tables.insert("runners".into(), shown(&infra.ci.rows, q, pre("runners")));
     serde_json::to_string(&Body {
         base,
         // A clock is told against the read, so a cached answer draws the same page.
         page: page::page_of(infra, &opts, infra.at as i64, &page::SECTIONS),
-        tables,
         providers: providers_doc(providers, q),
     })
     .unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}).to_string())
@@ -195,10 +189,11 @@ impl Cache {
         })
     }
 
-    /// The Infra tab's answer with the page's views and the Providers section, as JSON.
-    pub async fn get(&self, q: ViewQuery) -> String {
-        let (a, p) = tokio::join!(self.answer(), providers());
-        off(move || render(&a.0, &a.1, &p, &q))
+    /// The Infra tab's answer with the page's views and the Providers section, as JSON; `failed`
+    /// reads the CI runs that failed in 24h beside the answer.
+    pub async fn get(&self, q: ViewQuery, failed: impl Future<Output = Option<usize>>) -> String {
+        let (a, p, f) = tokio::join!(self.answer(), providers(), failed);
+        off(move || render(&a.0, &a.1, &p, &q, f))
             .await
             .unwrap_or_else(|e| json!({"ok": false, "error": e}).to_string())
     }
@@ -605,22 +600,32 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let q: ViewQuery = [("ms", "cloud"), ("ps", "waiting")]
+        infra.ci.rows = ["razer", "tuf"]
+            .map(|host| hub_core::ci::Slot {
+                host: host.into(),
+                state: "busy".into(),
+                ..Default::default()
+            })
+            .to_vec();
+        let q: ViewQuery = [("ms", "cloud"), ("ps", "waiting"), ("rq", "tuf")]
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let (infra, base) = with_base(infra);
         let out: Value =
-            serde_json::from_str(&render(&infra, &base, &Providers::default(), &q)).unwrap();
+            serde_json::from_str(&render(&infra, &base, &Providers::default(), &q, Some(2)))
+                .unwrap();
         // The Machines tab's tables ride the page hub-core describes, each under its own keys.
+        // A fold's parts are the page's too: the runners table sits in the `e` fold.
+        let parts = |v: &Value| v["parts"].as_array().cloned().unwrap_or_default();
         let table = |id: &str| {
             out["page"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .flat_map(|s| s["parts"].as_array().unwrap())
+                .flat_map(parts)
+                .flat_map(|p| [vec![p.clone()], parts(&p)].concat())
                 .find(|p| p["kind"] == "table" && p["id"] == id)
-                .cloned()
                 .unwrap_or_else(|| panic!("{id}: {}", out["page"]))
         };
         let m = table("infra-m");
@@ -637,14 +642,21 @@ mod tests {
                 .all(|c| c["key"] != "c1"),
             "no class fills a slot here, so none is a column"
         );
-        assert_eq!(out["tables"]["runners"]["table"]["state"], "");
-        assert!(out["tables"]["runners"]["table"].is_object());
-        assert!(
-            out["tables"].get("queued").is_none(),
-            "Waiting rides the page"
+        let r = table("infra-r");
+        assert_eq!(
+            r["view"]["q"], "tuf",
+            "the runners ride the page under their own keys"
         );
+        assert_eq!(r["rows"].as_array().unwrap().len(), 1);
         assert_eq!(table("infra-w")["view"]["state"], "");
-        assert!(out["tables"].get("machines").is_none());
+        assert!(out.get("tables").is_none(), "every table rides the page");
+        let ci = out["page"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "ci")
+            .unwrap();
+        assert!(ci.to_string().contains("2 failed in 24h"), "{ci}");
         assert!(out["ci"].get("rows").is_none());
         assert!(out["ci"]["red"].is_array());
     }
