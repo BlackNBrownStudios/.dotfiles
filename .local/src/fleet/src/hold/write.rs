@@ -303,22 +303,11 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     Ok(0)
 }
 
-/// `body` written to a hidden temp beside `f`, mode 0600 as the bash's mktemp made it, renamed over
-/// it under the holds' lock.
+/// `body` replaces `f` whole, mode 0600 as the bash's mktemp made it, under the holds' lock.
 pub(super) fn replace(f: &Path, body: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = agent_core::files::temp_beside(f);
-    let r = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut w| w.write_all(body.as_bytes()))
-        .and_then(|()| crate::store::set::locked(f, false, || fs::rename(&tmp, f)));
-    if r.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    r
+    crate::store::set::locked(f, false, || {
+        agent_core::files::replace_private(f, body.as_bytes())
+    })
 }
 
 /// claim's flags and its words: --by, --class and the reason, checked.
