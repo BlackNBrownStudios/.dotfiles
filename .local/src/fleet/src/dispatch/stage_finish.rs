@@ -105,8 +105,8 @@ pub(super) fn complete(args: &[String], it: &Value, def: &Factory) -> Result<Str
             .to_string();
         stage::record(root, &[&format!("pr={refs}")])?;
     }
-    let next = advance(&a, source, &facts, def)?;
     finish_worker(&worker, verdict)?;
+    let next = advance(&a, source, &facts, def)?;
     apply_next(&a, source, verdict, it, def, next)
 }
 
@@ -134,6 +134,7 @@ fn apply_next(
             resume(root, def, &target)?;
             Ok(format!("stage-finish: {root} resumes {target}"))
         }
+        Next::Done if !a.pr.is_empty() => land_command(a, it),
         Next::Done => {
             move_root(
                 root,

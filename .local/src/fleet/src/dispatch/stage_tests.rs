@@ -198,3 +198,78 @@ fn review_completion_requires_the_agent_land_verdict_proof() {
     assert_eq!(s.count("agent-queue set "), 0);
     assert_eq!(s.count("agent-queue add "), 0);
 }
+
+#[test]
+fn a_worker_self_loop_finishes_before_reserving_its_next_attempt() {
+    let s = Script::new();
+    let mut def = audit_definition();
+    let audit = def.stages.get_mut("audit").unwrap();
+    audit.outputs.push("retry".into());
+    audit.to.insert(
+        0,
+        Route {
+            stage: "audit".into(),
+            when: When {
+                verdict: Some(vec!["retry".into()]),
+                ..When::default()
+            },
+            why: None,
+        },
+    );
+    let slug = worker_slug("audit", ROOT, SHA);
+    let mut root = root();
+    root.put("factory_next", Value::Str(slug.clone()));
+    root.put("stage_runs_audit", Value::Str("1".into()));
+    let active = child("audit", &slug);
+    let mut done = active.clone();
+    done.put("state", Value::Str("done".into()));
+    s.ok("agent-queue show fix-crash --json", &root.to_json());
+    s.ok(
+        &format!("agent-queue show {slug} --json"),
+        &active.to_json(),
+    )
+    .ok(&format!("agent-queue show {slug} --json"), &done.to_json());
+    writes(&s);
+    let line = stage_finish::complete(&completion("audit", "retry", SHA), &root, &def).unwrap();
+    assert_eq!(line, format!("stage-finish: queued {slug}"));
+    assert_eq!(s.count("stage_runs_audit=2"), 1);
+    assert_eq!(s.count("agent-queue add "), 1);
+    assert_eq!(s.count("--repeat"), 1);
+    assert!(s.span(&format!("agent-queue move {slug} done")).1 < s.span("agent-queue add ").0);
+}
+
+#[test]
+fn a_worker_route_to_done_returns_land_for_an_existing_pr() {
+    let s = Script::new();
+    let mut def = audit_definition();
+    def.stages.get_mut("audit").unwrap().to[0].stage = agent_core::factory::DONE.into();
+    let slug = worker_slug("audit", ROOT, SHA);
+    let mut root = root();
+    root.put("factory_next", Value::Str(slug.clone()));
+    root.put("pr", Value::Str("o/game#12".into()));
+    s.ok("agent-queue show fix-crash --json", &root.to_json());
+    s.ok(
+        &format!("agent-queue show {slug} --json"),
+        &child("audit", &slug).to_json(),
+    );
+    writes(&s);
+    let line = stage_finish::complete(&completion("audit", "approved", SHA), &root, &def).unwrap();
+    assert_eq!(line, "agent-land '12' --repo 'o/game' --item 'fix-crash'");
+    assert_eq!(
+        s.count(&format!("agent-queue move {slug} done --status ok")),
+        1
+    );
+    assert_eq!(s.count("agent-queue move fix-crash"), 0);
+}
+
+#[test]
+fn a_root_without_a_pr_still_closes_on_done() {
+    let s = Script::new();
+    s.ok("agent-queue show fix-crash --json", &root().to_json());
+    writes(&s);
+    let args = [ROOT, "build", "no-pr"].map(str::to_string);
+    let line = stage_finish::complete(&args, &root(), &definition()).unwrap();
+    assert_eq!(line, "stage-finish: fix-crash done");
+    assert_eq!(s.count("agent-queue move fix-crash done --status ok"), 1);
+    assert_eq!(s.count("agent-queue add "), 0);
+}
