@@ -9,6 +9,7 @@
 //! session itself keeps running. A create that fails also exits 1, at once.
 
 use crate::json::Value;
+use std::os::unix::fs::OpenOptionsExt;
 use std::process::{Command, Stdio};
 
 const TOOL: &str = "claude-cloud-run";
@@ -110,7 +111,21 @@ fn create(claude: &str, brief: &str) -> (i32, String) {
             String::new(),
         );
     }
-    let log = std::env::temp_dir().join(format!("{TOOL}.{}", std::process::id()));
+    // Made here, mode 0600 and never an existing path, as mktemp makes it: script(1) follows a link planted at a
+    // guessable name.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let log = std::env::temp_dir().join(format!("{TOOL}.{}.{nanos}", std::process::id()));
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&log);
+    if let Err(e) = made {
+        eprintln!("{TOOL}: cannot make the transcript {}: {e}", log.display());
+        return (1, String::new());
+    }
     let line = [claude, "--cloud", brief].map(crate::quoted).join(" ");
     let rc = rc_of(crate::status(
         Command::new("script").arg("-qefc").arg(&line).arg(&log),
