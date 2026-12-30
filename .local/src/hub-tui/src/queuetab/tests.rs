@@ -152,13 +152,20 @@ fn a_stuck_row_with_a_long_title_still_says_so() {
 fn the_table_opens_exceptions_first_with_its_states_columns() {
     let q = fixture();
     let s = text(&q, &all(), 200);
-    // flow::items' columns for a mixed list, in capitals.
     let header = line(&s, "in state");
-    assert_eq!(
-        header.split_whitespace().collect::<Vec<_>>(),
-        ["title", "project", "stage", "run", "waiting", "on", "in", "state", "pr", "ci", "lands"],
-        "columns in order"
+    let heads: Vec<&str> = header.split_whitespace().collect();
+    let named = "# title project priority state waiting on";
+    assert!(
+        heads.join(" ").starts_with(named),
+        "columns in order: {header}"
     );
+    let wide = text(&q, &all(), 260);
+    for c in [
+        "from", "wait", "row", "kind", "size", "acct", "mode", "plan", "session",
+    ] {
+        let found = line(&wide, "in state").split_whitespace().any(|h| h == c);
+        assert!(found, "a wide terminal has room for {c}: {wide}");
+    }
     let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
     let pos: Vec<usize> = order.iter().map(|t| s.find(t).unwrap()).collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
@@ -204,7 +211,11 @@ fn ready_leads_with_its_start_order_and_holds_nothing_held() {
     let s = text(&q, &ready, 200);
     assert_eq!(
         line(&s, "priority").split_whitespace().collect::<Vec<_>>(),
-        ["#", "title", "project", "priority", "waited", "lands"]
+        [
+            "#", "title", "project", "priority", "state", "waiting", "on", "from", "waited",
+            "wait", "run", "pr", "row", "kind", "size", "acct", "mode", "plan", "session", "ci",
+            "lands"
+        ]
     );
     let next = line(&s, "Next");
     assert!(next.contains("urgent"), "{next}");
@@ -295,11 +306,11 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
     };
     let wide = heads(200);
     assert!(wide.contains(&"ci".to_string()), "{wide:?}");
-    // ci gives way first; title and stage never do.
+    // The extra columns give way first, then ci; title and state never do.
     let narrow = heads(80);
     assert!(
-        narrow.starts_with(&["title".to_string()])
-            && narrow.contains(&"stage".to_string())
+        narrow.starts_with(&["#".to_string(), "title".to_string()])
+            && narrow.contains(&"state".to_string())
             && !narrow.contains(&"ci".to_string()),
         "{}",
         text(&q, &all(), 80)
@@ -1051,6 +1062,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         page: hub_core::settings_page::Page::default(),
         hours: vec![],
         errors: vec![],
+        now: None,
     };
     let mut v = QueueView::default();
     v.open("controls");

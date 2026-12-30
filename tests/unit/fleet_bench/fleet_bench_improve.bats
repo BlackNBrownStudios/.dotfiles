@@ -295,7 +295,7 @@ check_fixture() {
   kpi_setup
   printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- %s -->\n' "$(caused 'check(watch): board-chain tripped since' hm-5)" > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   assert_line --partial 'started on the human sheet, left there'
@@ -329,7 +329,7 @@ check_fixture() {
   assert_output 'full: board_days 10 past board_days_max 2, board_open 3'
   jq -c '.rows[1].weight = 1' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   rows=$(printf '%s\n' 'fix(x): one' 'fix(x): one #size/s' '#high' 'fix(x): asked' 'fix(x): asked #requested' '#low' | paste - - -)
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_line --partial '2 added, 0 refreshed'
   refute_output --partial held
@@ -363,7 +363,7 @@ check_fixture() {
   board_row / 'check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->'
   board_row ' ' 'check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, z' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   refute_output --partial 'board write failed'
@@ -410,7 +410,7 @@ check_fixture() {
   kpi_setup
   board_row ' ' '#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   assert_output --partial '0 added'
@@ -435,7 +435,7 @@ check_fixture() {
   kpi_setup
   export BENCH_UPSERT_LOCK="$SANDBOX/upsert.lock" BENCH_UPSERT_LOCK_WAIT=0
   rows=$(printf '%s\t%s\t%s\n' 'check(alert): NodeDown hp-victus firing' 'check(alert): NodeDown hp-victus firing, alertmanager-fleet tripped since 2026-11-25' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   # another filer holds the lock: this one writes nothing and says why, instead of racing it
   exec 8>"$BENCH_UPSERT_LOCK"; flock 8
   run up
@@ -458,7 +458,7 @@ check_fixture() {
 @test "upsert: a filing the board door refuses because a live item owns its cause (exit 3, the owner on stdout) is a no-op, so the runner records NOOP (ar-9810)" {
   kpi_setup
   rows=$(printf '%s\t%s\t%s\n' 'fix(ci): the pr 5902 checks red' 'fix(ci): the pr 5902 checks red since 2026-12-15' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   ADD_RC=3 ADD_OUT=$'cause:x\tfix-item\trunning\t' run up
   assert_success
   assert_output --partial 'live item fix-item owns its cause'

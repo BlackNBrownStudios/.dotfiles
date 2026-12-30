@@ -79,7 +79,7 @@ bench_profile() {
   [ -n "$BENCH_PROFILE" ]
 }
 
-# kpi_now <now> -> the KPI object as of now (store kpi-now): fleet-triage's improve reads it until P23
+# kpi_now <now> -> the KPI object as of now (store kpi-now): fleet-triage retro reads it until it is native
 kpi_now() { bench_store kpi-now --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }

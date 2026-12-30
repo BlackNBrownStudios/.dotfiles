@@ -123,6 +123,7 @@ pub mod settings;
 pub mod settings_live;
 pub mod settings_page;
 pub mod settings_rows;
+pub mod settings_view;
 pub mod sheet_view;
 pub mod shepherd;
 pub mod signals;

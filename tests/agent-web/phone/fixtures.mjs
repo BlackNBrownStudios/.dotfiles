@@ -32,7 +32,7 @@ function facet(key, values) {
 // A hub_core::table Summary as it serializes; the first state chip keeps every row. A few words
 // carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues. A chip is
 // its name, or [name, count] where the count's width matters.
-const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
+const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", human: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
 function table(n, columns, states = ["all"], facets = {}) {
   return {
     q: "", state: [states[0]].flat()[0], sort: "", dir: "desc", total: n, shown: n,
@@ -269,7 +269,7 @@ const projectLists = {
 
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, TASK_COLS, ["mine", "open", "ready", "blocked", "scheduled", "started", "epics", "tree", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  table: table(8, TASK_COLS, ["mine", "open", "next", "planned", "scheduled", "human", "stuck", "started", "epics", "tree", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
   rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
@@ -281,7 +281,7 @@ const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"],
 const tasks = {
   today: "2026-11-21", errors: [],
   // The live counts of 2026-12-21, so the tiles are as wide as real ones (render.mjs's strip check).
-  table: table(8, TASK_COLS, [["every task", 652], ["open", 287], ["ready", 15], ["blocked", 161], ["scheduled", 29], ["started", 82], ["epics", 267], ["tree", 575], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
+  table: table(8, TASK_COLS, [["every task", 652], ["open", 287], ["next", 15], ["planned", 100], ["scheduled", 29], ["human", 61], ["stuck", 0], ["started", 82], ["epics", 267], ["tree", 575], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
   rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
 };
 
@@ -305,7 +305,7 @@ const BUCKET = ["WORKING", "STALLED", "NEEDS", "WORKING", "LANDED", "DONE"];
 const SESSION_ROWS = 342;
 const sessions = {
   table: table(SESSION_ROWS, ["bucket", "activity", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "model", "close", "item", "source", "session", "machine"], ["all", "running", "needs you", "stalled", "ended today"], { project: PROJECTS.slice(0, 3), harness: ["claude", "codex"] }),
-  rows: rows(SESSION_ROWS, (i) => ({ key: `s-${i}`, target: `agent-${i}`, session_id: `${String(i).padStart(8, "0")}-aaaa-bbbb-cccc-000000000000`, bucket: pick(BUCKET, i), activity: shown("note", pick(["editing", "gate", "review"], i)), project: pick(PROJECTS, i), task: shown("name", qTitle(i)), by: pick(["dispatch", "hand", "resume"], i), pr: i > 2 ? `#${1590 + i}` : "", pr_state: i > 2 ? "open" : "", ci: i > 2 ? "green" : "", phases_done: i % 6, phases_total: 5, idle_min: 2 + i * 6, ended: null, context_tokens: i % 4 ? 40000 + i * 900 : null, context_window: i % 4 ? 200000 : null, context_pct: i % 4 ? Math.round((40000 + i * 900) / 2000) : null, cost_usd: 1.5 + i * 2.25, account: pick(["main", "bnb", "alt"], i), harness: pick(["claude", "codex"], i), model: pick(["opus", "sol"], i), source: pick(["queue", "hand"], i) })),
+  rows: rows(SESSION_ROWS, (i) => ({ key: `s-${i}`, target: `agent-${i}`, session_id: `${String(i).padStart(8, "0")}-aaaa-bbbb-cccc-000000000000`, bucket: pick(BUCKET, i), activity: shown("note", pick(["editing", "gate", "review"], i)), project: pick(PROJECTS, i), task: shown("name", qTitle(i)), by: pick(["dispatch", "hand", "resume"], i), pr: i > 2 ? String(1590 + i) : "", pr_state: i > 2 ? "open" : "", ci: i > 2 ? pick(["PASS", "FAIL", "PENDING"], i) : "", agent: { host: "cachyos-x86_64-main" }, phases_done: i % 6, phases_total: 5, idle_min: 2 + i * 6, ended: null, context_tokens: i % 4 ? 40000 + i * 900 : null, context_window: i % 4 ? 200000 : null, context_pct: i % 4 ? Math.round((40000 + i * 900) / 2000) : null, cost_usd: 1.5 + i * 2.25, account: pick(["main", "bnb", "alt"], i), harness: pick(["claude", "codex"], i), model: pick(["opus", "sol"], i), source: pick(["queue", "hand"], i) })),
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
@@ -745,39 +745,69 @@ const setItem = (key, label, kind, value, def, source, extra = {}) => ({
   schedule: [{ value: String(value), from: "-", until: "-", by: "agent-web", state: "In force", start: null, can_end: source !== "default" }, { value: String(def), from: "-", until: "-", by: "config file", state: "Default", start: null, can_end: false }],
   ...extra,
 });
+// A project's gate flip and focus pick, as hub_core::flow::{gates, controls} describe them.
+const gateCell = (ctl, r, field, on, off) => ({ v: r[field] === on ? on : off, tone: r[field] === on ? "" : "warn", ctl: { ctl, target: `${r.profile}/${r.name}`, flip: { to: r[field] !== on, confirm: false } } });
+const focusOpts = (r, hours) => {
+  const on = r.prio === "focus";
+  const o = (pick, text, set = false) => ({ pick, name: shown("note", text), on: set });
+  return [o("normal", "normal", !on), on ? o("keep", `focus until ${r.focus_until}`, true) : o("focus", "focus"), ...hours.map((h) => o(`focus:${h}`, `focus ${h}h`))];
+};
 const PROJECT_SWITCHES = [
   { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" },
   { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" },
 ];
-// Fleet's and Bars' keys as settings.rs serves them: each one table of SettingRow rows (an item plus
-// its section), cut to its own view (hub_core::settings_rows).
-const SETTING_COLS = ["setting", "section", "value", "source", "by", "since"];
+// Fleet as settings.rs serves it: the keys it keeps (`items`, SettingRow rows: an item plus its
+// section) and hub_core::settings_view::fleet's section over them, cut to its own view.
+const SETTING_COLS = ["setting", "section", "value", "source", "by", "since", "key"];
 const SETTING_STATES = ["all", "changed", "window", "stale", "human", "locked"];
 const FLEET_SETTINGS = [
   setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: shown("sub", "0 to 50"), stale: true, section: shown("title", "Pace") }),
   setItem("pace.RESERVE_PCT", "Pace reserve", "int", 10, 7, "window", { min: 0, max: 50, range: shown("sub", "0 to 50"), section: shown("title", "Pace") }),
-  ...rows(SLUGS.length, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
-  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
+  ...rows(SLUGS.length, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: shown("title", "Runners") })),
+  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: shown("title", "Hooks"), schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
 ];
-const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
+const SOURCE_TONE = { override: "ok", window: "warn" };
+const settingRow = (it) => vrow([
+  { v: it.label.text, tone: "head", tip: it.description, ...(it.stale ? { more: [run("stale", "warn")] } : {}) },
+  { v: it.section.text, tone: "dim" },
+  it.kind === "locked" ? { v: "locked", tone: "dim" } : { v: it.value_text, ctl: { ctl: "setting", target: it.key, sole: true } },
+  it.kind === "locked" ? { v: "locked", tone: "dim" } : { v: it.source_text.text, tone: SOURCE_TONE[it.source] || "dim" },
+  ...[it.by, it.since, it.key].map((v) => ({ v, tone: "dim" })),
+], { key: it.key });
+const fleetPage = (items) => [{ id: "fleet", parts: [
+  { kind: "line", runs: [run("15 settings, 2 off default, 1 windows, next ends Tue 22:00."), run("1 stale older than 14 days: promote or end each.", "warn")] },
+  { kind: "table", pre: "f", id: "set-fleet", hint: "search, or section:Runners", head: { name: shown("title", "Keys"), count: `${items.length} of ${items.length}`, tone: "plain" },
+    view: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section.text))], source: ["default", "override", "window"] }),
+    cols: SETTING_COLS.map((key) => ({ key, name: key, ...(key === "setting" ? { flex: 16 } : key === "source" ? { pill: true } : {}) })), rows: items.map(settingRow), empty: shown("note", "No setting is in the registry.") },
+  { kind: "keys", keys: "Set or end a value in agent-web's Settings." },
+] }];
 const settings = {
   error: null,
   tally: { total: 15, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: shown("sub", "Tue 22:00"), stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
-  fleet: settingTable(FLEET_SETTINGS),
-  // Only Flow's sections ride as groups: Fleet's and Bars' keys are the two tables above.
+  items: FLEET_SETTINGS,
+  page: fleetPage(FLEET_SETTINGS),
+  // Only Flow's sections ride as groups: Fleet's keys are the table above.
   groups: [
     { id: "dispatch", inner: "dispatch", title: shown("title", "Dispatch"), items: [
       setItem("dispatch.ENABLED", "Dispatch running", "bool", "true", "true", "default"),
       setItem("dispatch.MODE", "Mode", "enum", "open", "open", "default", { values: ["open", "clock", "closed"] }),
     ] },
   ],
-  // The Projects group as settings.rs serves it: its rows as Flow's two switch tables
-  // (hub_core::settings_rows IntakeSwitches and DispatchSwitches), each with its own view.
+  // The Projects group as settings.rs serves it: Flow's Gates and Controls sections
+  // (hub_core::flow::gates and hub_core::flow::controls), each with its registry control and table.
   projects: {
     error: null,
-    intake: { rows: PROJECT_SWITCHES, table: table(2, ["project", "intake", "inbox"], ["all", "paused", "inbox off"], { intake: ["open", "paused"], inbox: ["on", "off"] }) },
-    dispatch: { rows: PROJECT_SWITCHES, table: table(2, ["project", "stage", "dispatch", "focus"], ["all", "focus"], { stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }) },
-    focus_hours: [2, 8, 24],
+    intake: { page: [{ id: "intake-gates", head: { name: shown("title", "Gates"), count: "2 boards", tone: "plain" }, parts: [{ kind: "ctl", ctl: "settings-group", target: "intake" }, {
+      kind: "table", pre: "gb", id: "flow-gb", hint: "search, or intake:paused", view: table(2, ["project", "intake", "inbox"], ["all", "paused", "inbox off"], { intake: ["open", "paused"], inbox: ["on", "off"] }),
+      cols: ["project", "intake", "inbox"].map((key) => ({ key, name: key })),
+      rows: PROJECT_SWITCHES.map((r) => ({ cells: [{ v: `${r.profile}/${r.name}` }, gateCell("gate-intake", r, "intake", "open", "paused"), gateCell("gate-inbox", r, "inbox", "on", "off")] })),
+    }] }] },
+    dispatch: { page: [{ id: "dispatch-controls", head: { name: shown("title", "Controls"), count: "2 projects", tone: "plain" }, parts: [{ kind: "ctl", ctl: "settings-group", target: "dispatch" }, {
+      kind: "table", pre: "dp", id: "flow-dp", hint: "search, or dispatch:off", view: table(2, ["project", "stage", "dispatch", "focus"], ["all", "focus"], { stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }),
+      cols: ["project", "stage", "dispatch", "focus"].map((key) => ({ key, name: key })),
+      rows: PROJECT_SWITCHES.map((r) => ({ cells: [{ v: `${r.profile}/${r.name}`, tone: "head" }, { v: r.stage, tone: "dim" }, gateCell("gate-dispatch", r, "dispatch", "on", "off"),
+        { v: r.prio === "focus" ? `until ${r.focus_until}` : "-", tone: r.prio === "focus" ? "warn" : "dim", ctl: { ctl: "project-focus", target: `${r.profile}/${r.name}`, opts: focusOpts(r, [2, 8, 24]) } }] })),
+    }] }] },
   },
 };
 
@@ -803,16 +833,30 @@ const settingsLive = {
     ],
   },
   holds: {
-    error: null, hours: [1, 4, 12, 24],
-    rows: [
-      { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" },
-      { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
-    ],
-    // settings.rs cuts the rows to the view (hub_core::settings_rows) and names every hold in `held`.
-    table: table(2, ["resource", "kind", "by", "since", "until", "why"], ["all", "resource", "claim"], { kind: ["resource", "claim"], by: ["human", "agent-23"] }),
+    error: null, hours: [1, 4, 12, 24], on_flow: ["dispatch"],
+    // settings.rs draws the rows cut to the view in `page` and names every hold in `held`.
     held: [{ resource: "dispatch", by: "human", until: "Mon 30 Nov 12:00", level: "ok" }, { resource: "mac-desktop", by: "agent-23", until: "-", level: "ok" }],
   },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
+  // hub_core::settings_view::switches: the mode and the lease, the line to Flow, the holds.
+  page: [
+    { id: "settings-switches", head: { name: shown("title", "Switches"), tone: "warn" }, parts: [
+      { kind: "table", pre: "", id: "set-switches", hint: "", cols: [{ key: "switch", name: "switch", lead: true }, { key: "now", name: "in force", flex: 20 }],
+        rows: [vrow([{ v: "Machine mode", tone: "head" }, { v: "quiet", tone: "warn", more: [run("low load, set by hand", "dim")], ctl: { ctl: "live-mode", target: "", lead: true } }])] },
+      { kind: "line", runs: [run("Set by hand: the clock wants full in the day (08:00-22:00). Auto gives it back.", "warn")] },
+      { kind: "ctl", ctl: "live-lease", target: "" },
+    ] },
+    { id: "settings-stages", head: { name: shown("title", "Stages"), tone: "plain" }, parts: [{ kind: "line", runs: [run("Each stage's switch and hold is on its connector on the", "dim"), run("Flow tab.", "plain", "#flow"), run("Held now: dispatch.")] }] },
+    { id: "settings-holds", head: { name: shown("title", "Holds"), count: "2", tone: "plain" }, parts: [
+      { kind: "ctl", ctl: "hold-form", target: "" },
+      { kind: "table", pre: "h", id: "set-holds", hint: "search, or kind:claim", view: table(2, ["resource", "kind", "by", "since", "until", "why"], ["all", "resource", "claim"], { kind: ["resource", "claim"], by: ["human", "agent-23"] }),
+        cols: [...vcols(["resource", "kind", "by", "since", "until"]), { key: "why", name: "why", flex: 16 }], rows: [
+          vrow([{ v: "dispatch", tone: "head" }, { v: "resource", tone: "dim" }, { v: "human", tone: "dim" }, "Mon 30 Nov 08:00", "Mon 30 Nov 12:00", { v: "deploy window for the agent-web release", ctl: { ctl: "hold-release", target: "dispatch" } }]),
+          vrow([{ v: "mac-desktop", tone: "head" }, { v: "claim", tone: "dim" }, { v: "agent-23", tone: "dim" }, "Mon 30 Nov 09:10", "-", { v: "driving the store console", more: [run("its holder releases it", "dim")] }]),
+        ], empty: shown("note", "Nothing is held.") },
+      { kind: "keys", keys: "Change these in agent-web's Settings." },
+    ] },
+  ],
 };
 
 // Releases: the Apps page hub_core::releases::page describes (hub_core::view), as agent-web's releases.rs
@@ -825,11 +869,27 @@ const relRow = (i) => {
     { v: `2 ok, 1 ${status}`, tone: status === "ok" ? "plain" : "warn" }, `v1.${i}.0 3h ago`, "2h ago by agent"], { go: { key: "app", pick: project, how: "set" } });
 };
 const relCols = [["project", "app"], ["stage", "stage"], ["live", "deployed"], ["status", "status"], ["checks", "checks"], ["channels", "channels"], ["released", "released"], ["last_deploy", "last deploy"]].map(([key, name]) => ({ key, name }));
+// hub_core::releases::build::form: Releases' Queue build dialog, the lead part before the Apps table.
+const CUT = { key: "action", is: "cut" }, RESEND = { key: "action", is: "resend" };
+const buildIn = (key, label, entry, shows, focus = false) => ({ key, label, entry, shows, focus });
+const buildPick = (key, label, opts) => buildIn(key, label, { kind: "pick", opts: opts.map(([value, name]) => ({ value, name })) });
+const buildForm = {
+  kind: "form", id: "rel-new", name: "Queue build", submit: "Queue", done: "Queued", action: "build-queue",
+  rows: [
+    [buildPick("action", "Build", [["cut", "Cut a version"], ["resend", "Resend a tag"]]), buildPick("when", "When", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]]),
+      buildIn("at", "Time", { kind: "time" }, { key: "when", is: "at" })],
+    [buildIn("version", "Version", { kind: "text", ph: "0.5.6", list: [] }, CUT, true), buildIn("sha", "Commit", { kind: "text", ph: "newest green main", list: [] }, CUT)],
+    [buildIn("tag", "Tag", { kind: "text", ph: "v0.5.5", list: ["v1.2.0", "v1.1.0"] }, RESEND, true)],
+    [buildIn("players", "Players", { kind: "checks", opts: ["linux", "windows", "server", "mac"] }, RESEND)],
+  ],
+  notes: [{ text: "A cut tags the newest green Tests (all) commit of main.", shows: CUT }, { text: "Held while urgent game work holds the pool." }],
+};
 const releases = {
   page: [{
     id: "table", head: { name: shown("title", "Apps"), count: "6", tone: "warn", says: shown("note", "What is deployed where, and which builds made it?") },
     parts: [
       { kind: "line", runs: [run("6 apps: 2 ok, 2 drift, 2 released", "head"), run("refreshed 10:58 (2m ago)", "dim")] },
+      buildForm,
       { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift",
         view: table(6, ["project", "stage", "live", "status", "checks", "channels", "released", "last_deploy", "channel", "id"], ["all", "attention", "ok"], { project: PROJECTS.slice(0, 3), stage: ["draft", "alpha"], status: ["ok", "drift"] }),
         cols: relCols, rows: rows(6, relRow), empty: shown("note", "No app matches.") },
@@ -837,7 +897,7 @@ const releases = {
       { kind: "line", runs: [run("Release runs: 3 in 30d, 1 failed", "bad", "#infra/runs?bq=release:*")] },
     ],
   }],
-  tags: ["v1.2.0", "v1.1.0"], look: true, errors: [],
+  look: true, errors: [],
 };
 const builds = {
   table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "title", "forge", "event", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),

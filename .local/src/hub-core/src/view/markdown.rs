@@ -61,7 +61,8 @@ fn parts(list: &[Part], out: &mut Vec<String>) {
             | Part::Keys { .. }
             | Part::Ctl(_)
             | Part::Legend { .. }
-            | Part::Lanes(_) => {}
+            | Part::Lanes(_)
+            | Part::Form(_) => {}
         }
     }
 }

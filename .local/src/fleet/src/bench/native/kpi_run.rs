@@ -185,6 +185,13 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
     }
 }
 
+/// core.sh `kpi_now`: the KPI object as of `t`, read through BENCH_READ_CACHE when it is set; None when
+/// it cannot be read. fleet-triage's improve verb is its caller in this process.
+pub fn kpi_now(t: i64) -> Option<Value> {
+    let cache = Cache::open().ok()?;
+    now_of(t, &cache, None).map(|(kpis, _)| kpis)
+}
+
 /// The KPI object as of `t` and the ledger counts it graded, the counts and the live KPIs taken at
 /// once. `chain` is the chain section, counted with the rest when none.
 pub(super) fn now_of(t: i64, cache: &Cache, chain: Option<String>) -> Option<(Value, String)> {

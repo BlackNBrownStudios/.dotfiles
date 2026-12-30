@@ -221,7 +221,7 @@ settle_answered_gates() {
   local -A sheet_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
-  board=$(notes board --json 2>/dev/null) || return 0
+  board=$(notes board --json --waiting 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p id t; do
     for g in $t; do
       [[ $g == ask/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
@@ -261,9 +261,10 @@ settle_answered_gates() {
       else settle_other_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
       continue 2
     done
-  # Open rows only: a started row's item already passed its gates. A unit separator, not a tab: read
+  # Open rows only: a started row's item already passed its gates. Those in `## Waiting` too: a sheet holds them, and
+  # route puts one whose answer was not applied here on a new sheet each pass. A unit separator, not a tab: read
   # folds an empty profile into the next field across a tab.
-  done < <(jq -r '.rows[]? | select(.state == "open" and .owner == "agent" and .id != null)
+  done < <(jq -r '(.rows[]?, .waiting[]?) | select(.state == "open" and .owner == "agent" and .id != null)
     | "\(.profile // "")\u001f\(.project)\u001f\(.id)\u001f\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
   return 0
 }
