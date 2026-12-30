@@ -68,7 +68,7 @@ def cases(junit):
     return by
 
 
-def report(by, bar):
+def listing(by, bar):
     tiers = collections.defaultdict(list)
     for (tier, name), times in by.items():
         if times:
@@ -104,7 +104,7 @@ def main(argv):
     if not by:
         print(f"tier-cost: no bats report under {a.junit}", file=sys.stderr)
         return 2
-    print(report(by, bar))
+    print(listing(by, bar))
     return 0
 
 
