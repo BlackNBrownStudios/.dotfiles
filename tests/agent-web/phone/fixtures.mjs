@@ -518,20 +518,20 @@ const vrow = (vs, o = {}) => ({ cells: vs.map((v) => (typeof v === "string" ? { 
 const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey: "", opts: picks.map((p) => ({ pick: p, name: shown("name", p), on: p === on })) });
 // Infra's Machines inner tab: the page hub_core::infra::page describes, as agent-web's infra.rs serves it
 // under page (infra.test.mjs pins how page.js draws it).
-const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "load", "mem", "temp", "disk", "running", "next", "up"];
-const POOL_PAGE_COLS = ["pool", "running", "waiting", "oldest", "done_1h", "done", "usual", "pass", "machines"];
+const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"];
+const POOL_PAGE_COLS = ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
   { id: "machines", parts: [
     { kind: "tiles", tiles: [ptile("machines up", "2 of 2", "ok"), ptile("CI jobs", "73 running", "plain")] },
     { kind: "table", pre: "m", id: "infra-m", hint: "search machines", head: { name: shown("title", "Machines"), count: "2", tone: "plain" },
       view: table(2, MACH_PAGE_COLS, ["all", "busy", "down"]), cols: vcols(MACH_PAGE_COLS, ["load", "temp"]),
-      rows: ["workstation", "asus-laptop"].map((h, i) => vrow([{ v: h, href: `#infra/machines/${h}` }, { v: "up", tone: "ok" }, `${2 - i} of 4`, { v: `${70 - i * 50}%`, meter: { frac: 0.7 - i / 2 } }, "12", "50%", "71C", "40 of 500G", i ? "-" : "[unity] game-core-playground", "-", "3d"])) },
+      rows: ["workstation", "asus-laptop"].map((h, i) => vrow([{ v: h, href: `#infra/machines/${h}` }, { v: "up", tone: "ok" }, `${2 - i} of 4`, { v: `${70 - i * 50}%`, meter: { frac: 0.7 - i / 2 } }, "55%", "12", "50%", "71C", "40 of 500G", i ? "-" : "[unity] game-core-playground", "-", "3d"])) },
   ] },
   { id: "pools", parts: [
     { kind: "table", pre: "p", id: "infra-p", hint: "search job kinds", head: { name: shown("title", "Job kinds"), count: "2", tone: "plain" },
-      view: table(2, POOL_PAGE_COLS), cols: vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done"]),
-      rows: [["unity", "3", "3", "2h28m", "2", "72", "21m", "24%", "workstation 2"], ["default", "1", "0", "-", "4", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
+      view: table(2, POOL_PAGE_COLS), cols: vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]),
+      rows: [["unity", "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
   ] },
 ];
 // Schedules: the page hub_core::schedules::page describes, as agent-web's schedules.rs answers it;
