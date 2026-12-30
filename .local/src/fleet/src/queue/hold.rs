@@ -937,32 +937,38 @@ impl<'a> Eval<'a> {
                 let v = self.memo(&key, |e| e.nightly_pending(&repo, &at.stamp, &at.nday));
                 (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
             }
-            Gate::Ask(spec) => {
-                let v = self.memo(&format!("ask:{spec}"), |e| e.ask_pending(&spec));
-                if v.is_empty() {
-                    return None;
-                }
-                let dead = asks::dead(&v);
-                let mut why = format!("{tag} ({v})");
-                if dead {
-                    why.push_str(", dead: that ask is closed and never releases it; settle-after --all sends it back to its row");
-                }
-                Some((why, dead))
-            }
+            Gate::Ask(spec) => self.ask_hold(tag, &spec),
             Gate::Hold(res) => {
                 let item = if file.is_empty() { dep } else { file };
                 self.resource_hold(tag, &res, tags, file, item, desk_scan)
             }
-            Gate::Rbw(spec) => {
-                if !rbw_spec(&spec) {
-                    return Some((format!("{tag} (an rbw gate is rbw/<folder>/<name>, never releases)"), true));
-                }
-                // One rbw list a call, however many rbw tags it reads.
-                let listing = self.memo("rbw", |e| e.rbw_listing());
-                let v = rbw_pending(&spec, &listing);
-                (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
-            }
+            Gate::Rbw(spec) => self.rbw_hold(tag, &spec),
         }
+    }
+
+    /// An ask gate's hold: the ask's state while it does not release, dead once it is closed.
+    fn ask_hold(&mut self, tag: &str, spec: &str) -> Option<(String, bool)> {
+        let v = self.memo(&format!("ask:{spec}"), |e| e.ask_pending(spec));
+        if v.is_empty() {
+            return None;
+        }
+        let dead = asks::dead(&v);
+        let mut why = format!("{tag} ({v})");
+        if dead {
+            why.push_str(", dead: that ask is closed and never releases it; settle-after --all sends it back to its row");
+        }
+        Some((why, dead))
+    }
+
+    /// An rbw gate's hold: held until rbw lists the entry, dead for a spec with no folder slash.
+    fn rbw_hold(&mut self, tag: &str, spec: &str) -> Option<(String, bool)> {
+        if !rbw_spec(spec) {
+            return Some((format!("{tag} (an rbw gate is rbw/<folder>/<name>, never releases)"), true));
+        }
+        // One rbw list a call, however many rbw tags it reads.
+        let listing = self.memo("rbw", |e| e.rbw_listing());
+        let v = rbw_pending(spec, &listing);
+        (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
     }
 
     /// A hold gate's hold on `res`: who holds it (unless it grants the item, which then takes no

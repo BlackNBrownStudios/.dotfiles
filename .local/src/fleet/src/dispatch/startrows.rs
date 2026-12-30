@@ -169,13 +169,7 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
     let tags = match it.or("tags", &Value::Null) {
         Value::Str(t) => t
             .split(' ')
-            .filter(|t| {
-                !t.is_empty()
-                    && !matches!(
-                        crate::queue::gatetag::Gate::parse(t),
-                        Some(crate::queue::gatetag::Gate::Clock(_) | crate::queue::gatetag::Gate::Moment(_))
-                    )
-            })
+            .filter(|t| !t.is_empty() && !crate::queue::gatetag::is_time(t))
             .collect::<Vec<_>>()
             .join(" "),
         _ => String::new(),

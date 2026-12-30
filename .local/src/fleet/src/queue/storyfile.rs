@@ -1,6 +1,5 @@
 //! file_story, link_row, prior_story and brief_to_row: an add's row filed or linked.
 
-use super::gatetag::Gate;
 use super::planscan::{is_taken, taken_mark};
 use super::story::{
     bare_words, board_feed, board_waiting, call, feed_row, in_waiting, last_line, merged,
@@ -231,9 +230,7 @@ pub const PHASE_PASS: &str = "epic-turn";
 pub fn phase_remainder(plan: &str, tags: &str, text: &str) -> bool {
     let file = plan.rsplit('/').next().unwrap_or_default();
     file.ends_with(".md")
-        && tags
-            .split_whitespace()
-            .any(|t| matches!(Gate::parse(t), Some(Gate::Clock(_) | Gate::Moment(_))))
+        && tags.split_whitespace().any(super::gatetag::is_time)
         && text.contains(file)
 }
 

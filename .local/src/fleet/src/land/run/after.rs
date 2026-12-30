@@ -704,9 +704,9 @@ impl Land {
             return false;
         }
         eprintln!("deploy: warning: {slug} refused for its runner: {l}");
-        let at = tags.split_whitespace().find(|w| {
-            matches!(crate::queue::gatetag::Gate::parse(w), Some(crate::queue::gatetag::Gate::Clock(_) | crate::queue::gatetag::Gate::Moment(_)))
-        });
+        let at = tags
+            .split_whitespace()
+            .find(|w| crate::queue::gatetag::is_time(w));
         self.deploy_row(
             project,
             at.unwrap_or(""),

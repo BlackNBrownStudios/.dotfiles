@@ -87,6 +87,11 @@ pub fn hold_res(tag: &str) -> Option<String> {
     }
 }
 
+/// Whether `tag` is a time gate (`at/HHMM`, `at/YYYY-MM-DD/HHMM`, or the older `at:` forms).
+pub fn is_time(tag: &str) -> bool {
+    matches!(Gate::parse(tag), Some(Gate::Clock(_) | Gate::Moment(_)))
+}
+
 /// Whether `text` (a hold's reason, which quotes its tag as written) leads with a gate of `kind`
 /// (`ask`, `pr`, `hold`, `at`, `rbw`, `nightly`) in either spelling.
 pub fn leads_with(text: &str, kind: &str) -> bool {
