@@ -142,6 +142,7 @@ pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> V
         open: &|_| true,
         typing: None,
         cursor: None,
+        keyed: None,
     };
     let mut out = vec![];
     let own = d.around(&sec, &mut out);
