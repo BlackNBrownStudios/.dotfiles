@@ -4,11 +4,8 @@
 use super::epoch;
 use crate::json::{self, Value};
 use agent_core::fmt;
+use agent_core::forge::OPEN_DAYS;
 use agent_core::lines::clip;
-
-/// An open PR untouched longer than this is counted, not listed (the hub
-/// Log tab keeps its own OPEN_DAYS = 7).
-const OPEN_DAYS: i64 = 7; // mechanism: display only
 
 /// `"\(.)"`: a string as itself, anything else as JSON.
 fn s(v: &Value) -> String {
