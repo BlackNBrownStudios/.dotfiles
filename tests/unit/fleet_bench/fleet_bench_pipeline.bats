@@ -430,6 +430,25 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
+@test "pipeline --check inbox-age: an inbox line a day old with no question open trips; a young one and one waiting on its ask do not" {
+  pipeline_fixture
+  jq -c '.inbox = {total: 2, lines: [{source: "sheet", project: "game", text: "old line"}, {source: "sheet", project: "game", text: "asked line"}]}' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1 * 3600))" +%FT%T.123456789%:z)" --arg a "$2" --arg x "$3" '{ts: $ts, action: $a, stage: "intake", text: $x}'; }
+  # NEGATIVE CONTROL: the same line an hour in, beside one 30h in whose question is open
+  { ev 1 moved 'old line'; ev 30 moved 'asked line'; ev 29 asked 'asked line'; } > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_success
+  assert_output ''
+  { ev 25 moved 'old line'; ev 30 moved 'asked line'; ev 29 asked 'asked line'; } > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 1
+  assert_output '1 inbox line(s) waiting over 24h with no question open: 25h old line'
+  # a feed with no .inbox is unreadable, not green
+  jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 2
+}
+
 @test "pipeline --check chain-lag: an urgent or high handoff p90 over 24h past its bound trips; inside it, low, an empty window and no chain field do not (ar-3263)" {
   # NEGATIVE CONTROL: the same canned stats, each pushed past the bound in turn
   echo '{"done":{},"by_project":{},"chain":{"h24":{"urgent":{"n":5,"p50":0,"p90":60},"high":{"n":3,"p50":0,"p90":12},"low":{"n":4,"p50":900,"p90":4000}}}}' > "$QSTATS"

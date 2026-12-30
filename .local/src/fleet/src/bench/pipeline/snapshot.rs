@@ -3,8 +3,8 @@
 
 use super::gates::{gates, promote};
 use super::ingest::{flow, Reg};
-use super::steps::{steps_now, Reads, Step};
-use super::{max_of, min_since, num, or_null, st};
+use super::steps::{events, steps_now, Reads, Step};
+use super::{inbox, max_of, min_since, num, or_null, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -27,6 +27,7 @@ const INTAKE_STOPPED_MAX_MIN: f64 = 360.0; // limit(size): bounds what the watch
 /// shepherd-stuck, queue-starved).
 fn step_age_bound(step: &str) -> Option<f64> {
     match step {
+        "inbox" => Some(inbox::LATE_MIN),
         "running" => Some(8580.0),
         "review" => Some(7680.0),
         _ => None,
@@ -364,6 +365,10 @@ pub(super) fn snapshot(reg: &Reg, r: &Reads) -> Value {
         ("exits", ev.at("exits").clone()),
         ("bottleneck", bottleneck_of(&rows)),
         ("headline", headline),
+        (
+            "inbox_late",
+            inbox::late(r.inbox.as_deref(), &events(r), r.t),
+        ),
         ("steps", Value::Arr(rows)),
         ("stages", Value::Arr(stages)),
         ("lanes", rec.or("lanes", &Value::Null).clone()),
