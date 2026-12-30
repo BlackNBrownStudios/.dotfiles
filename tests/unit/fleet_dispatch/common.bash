@@ -903,13 +903,13 @@ fill() { run "$REPO_ROOT/.local/bin/fleet-dispatch" fill "$@"; }
 
 qfield() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1"; }
 qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
-# A refused item goes back behind one ask (refused_ask, ar-12201), held by its #ask/<id> tag, so the next pass skips it; taking the tag off releases it for the next pass to judge again.
+# A refused item goes back behind one ask (refused_ask, ar-12201), recorded as its ask: and held by an #ask/<id> tag, so the next pass skips it; answering retry and delivering it releases the item for the next pass to judge again (the idiom of fleet_dispatch_reap_pr_part3.bats).
 retry_open_asks() {
-  local slug tags
-  while IFS=$'\t' read -r slug tags; do
+  local slug id
+  while IFS=$'\t' read -r slug id; do
     [ -n "$slug" ] || continue
-    agent-queue set "$slug" tags="$(sed -E 's/(^| )#?ask\/[^ ]*//g; s/^ +//' <<<"$tags")" >/dev/null
-  done < <(agent-queue list --json --state queued | jq -r 'select((.tags // "") | test("(^| )#?ask/")) | [.slug, .tags] | @tsv')
+    ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) || fail "ask $id of $slug did not release it"
+  done < <(agent-queue list --json --state queued | jq -r 'select((.ask // "") != "") | [.slug, .ask] | @tsv')
 }
 
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
