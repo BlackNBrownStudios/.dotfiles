@@ -3,9 +3,9 @@
 //! CI machine and the runners table, folded until `e`. hub-tui's `pagedraw` and agent-web's
 //! `page.js` only draw it.
 
-use agent_core::fmt::{counted, dur_secs, pct};
+use agent_core::fmt::{counted, dash, dur_secs, pct};
 
-use super::{dash, head, link, pre, state_cell, table_id, Infra, Opts};
+use super::{head, link, pre, state_cell, table_id, Infra, Opts};
 use crate::ci::{Ci, Slot};
 use crate::display::Shown;
 use crate::jobpods::{Units, TAKEN_BY};

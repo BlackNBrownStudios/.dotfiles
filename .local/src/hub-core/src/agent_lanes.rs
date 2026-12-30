@@ -19,6 +19,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
+use agent_core::fmt::dash;
 
 /// One lane: a harness and model, with what its real work says.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -41,14 +42,6 @@ pub struct Lane {
 
 fn num(v: Option<u64>) -> String {
     v.map_or_else(|| "-".into(), |n| n.to_string())
-}
-
-fn dash(s: &str) -> String {
-    if s.is_empty() {
-        "-".into()
-    } else {
-        s.to_string()
-    }
 }
 
 impl Lane {

@@ -5,7 +5,7 @@
 //! The CI runners section is `ci.rs`.
 
 use crate::machine_page::GIB;
-use agent_core::fmt::{counted, dur_secs, pct};
+use agent_core::fmt::{counted, dash, dur_secs, pct};
 
 use super::Infra;
 use crate::ci::Queued;
@@ -96,15 +96,6 @@ pub fn pre(name: &str) -> &'static str {
 }
 
 /// Row `i`'s link in column `key` (`Summary::links`, empty when no row links anything).
-/// A cell's words, or `-` when it has none.
-fn dash(s: &str) -> String {
-    if s.is_empty() {
-        "-".into()
-    } else {
-        s.to_string()
-    }
-}
-
 fn link(t: &Summary, i: usize, key: &str) -> Option<String> {
     t.links.get(i).and_then(|l| l.get(key)).cloned()
 }
