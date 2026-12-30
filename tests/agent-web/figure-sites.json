@@ -3,7 +3,6 @@
   ".local/src/tmux/tags.sh": "window tags: counts the windows it moves, skips or kills for its own log line",
   ".local/src/tmux/lib/worktree-done.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
   ".local/src/tmux/lib/worktree-orphans.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
-  ".local/src/tmux/lib/worktree-rows.sh": "worktree slots, dirty files and gc tallies of this checkout set; no fleet figure",
   ".config/waybar/load.sh": "this machine's CPU load",
   ".config/waybar/machines.sh": "the ssh host menu",
   ".config/waybar/pin-hint.sh": "the pin legend",
