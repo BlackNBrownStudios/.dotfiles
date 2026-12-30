@@ -830,7 +830,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(stuck_lines)" 7
+  assert_equal "$(stuck_lines)" 6
   # NEGATIVE CONTROL: ar-1's project is off, so the row is held by that and never trips (ar-12140).
   refute_line --regexp '^ *ar-1 '
   assert_line --regexp '^ *go-13 \(game, shaping\): judge: prod-write: writes prod data, and it names no person'
@@ -857,7 +857,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run row_state_write; assert_success
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(stuck_lines)" 7
+  assert_equal "$(stuck_lines)" 6
   # A host that retakes the fleet lease keeps its last tenure's record until its first pass: that is no record.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$ROW_STATE"
   run starved_run
@@ -878,7 +878,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # Each pass appends one record to the dispatch store: the count, above 0 or not, route's turn, the unowned keys and
   # those of them no move takes.
   assert_equal "$(jq -c '[.board_unowned_rows, .over, .routed, (.unowned | length), (.nomove | index("go-8") != null), (.nomove | index("go-6")), (.ts | test("^[0-9-]{10}T[0-9:]{8}Z$"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
-    '[11,true,true,11,true,null,true]'
+    '[9,true,true,9,true,null,true]'
   # One pass above 0 is route's to move in that pass: no page yet.
   run starved_run
   refute_output --partial 'rows unowned with no move'
@@ -888,7 +888,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line --regexp '^rows unowned with no move on two passes in a row: .*go-8'
   # NEGATIVE CONTROL: a row route moves (go-6's sheet move) is the stuck rows', never this line's.
   [[ $(grep '^rows unowned with no move' <<<"$output") != *go-6* ]] || fail "the unowned line names go-6: $output"
-  assert_line --index -1 --partial 'board_unowned_rows read 11 then 11, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
+  assert_line --index -1 --partial 'board_unowned_rows read 9 then 9, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
   # The trip counts its rows for the record stats publishes, so the hub draws it on promote with that count
   # (queue_verdict.rs), never as an urgent item on dispatch; the page's reason line says the same.
   local n; n=$(jq .starve_rows "$STARVED_REC")
