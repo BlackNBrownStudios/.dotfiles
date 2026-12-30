@@ -43,7 +43,11 @@ pub struct Opts<'a> {
 
 impl<'a> Opts<'a> {
     /// The page as the web's view keys ask for it.
-    pub fn of(q: &HashMap<String, String>, pending: Result<&'a [Pending], &'a str>, now: i64) -> Self {
+    pub fn of(
+        q: &HashMap<String, String>,
+        pending: Result<&'a [Pending], &'a str>,
+        now: i64,
+    ) -> Self {
         let (f, p) = (Keys::of(q, FIXES), Keys::of(q, PENDING));
         Opts {
             firing: Keys::of(q, "").view::<Alert>(),
@@ -68,7 +72,7 @@ pub fn key(a: &Alert) -> String {
 
 /// Every section of Alerts in the layout's order.
 pub fn page(a: &Alerts, o: &Opts) -> Vec<Section> {
-    page_of(a, o, crate::layout::resolve("alerts").map_or(&[][..], |t| t.sections))
+    page_of(a, o, crate::layout::sections("alerts"))
 }
 
 /// The named sections of Alerts in the given order, so a hub showing one inner tab builds only its
@@ -108,16 +112,8 @@ fn tone(l: Level) -> Tone {
     Tone::level(l.into())
 }
 
-fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
-
 fn dim(s: &str) -> Cell {
-    Cell::tone(dash(s), Tone::Dim)
+    Cell::tone(if s.is_empty() { "-" } else { s }, Tone::Dim)
 }
 
 fn ago(t: Option<i64>, now: i64) -> String {
@@ -126,10 +122,6 @@ fn ago(t: Option<i64>, now: i64) -> String {
 
 fn when(t: Option<i64>, now: i64) -> String {
     t.map_or("-".into(), |t| clock(t, now))
-}
-
-fn col(key: &'static str, name: &'static str, num: bool, drop: u8) -> Col {
-    Col::new(key, name, num, drop)
 }
 
 /// A level and its word as a run, `<name> <word>` in its hue.
@@ -145,10 +137,13 @@ fn health(a: &Alerts, o: &Opts) -> Built {
         .into_iter()
         .filter(|l| o.pending.is_some() || l.name != "ntfy")
         .collect();
-    let bad = |t: Level| a.health.iter().any(|c| c.level == t) || pulse.iter().any(|l| l.level == t);
+    let bad =
+        |t: Level| a.health.iter().any(|c| c.level == t) || pulse.iter().any(|l| l.level == t);
     let worst = if bad(Level::Red) {
         Tone::Bad
-    } else if a.health.iter().any(|c| c.level != Level::Ok) || pulse.iter().any(|l| l.level == Level::Warn) {
+    } else if a.health.iter().any(|c| c.level != Level::Ok)
+        || pulse.iter().any(|l| l.level == Level::Warn)
+    {
         Tone::Warn
     } else {
         Tone::Plain
@@ -171,7 +166,10 @@ fn health(a: &Alerts, o: &Opts) -> Built {
         Level::Ok => 3,
     });
     if a.health.is_empty() {
-        parts.push(Part::line("No health: Prometheus did not answer.", Tone::Dim));
+        parts.push(Part::line(
+            "No health: Prometheus did not answer.",
+            Tone::Dim,
+        ));
     } else if !rest.is_empty() {
         parts.push(Part::Line {
             runs: rest.iter().map(|c| chip(&c.domain, c.level)).collect(),
@@ -199,9 +197,17 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         .iter()
         .map(|r| {
             let k = key(r);
-            let kind = if open == Some(k.as_str()) { Kind::Sel } else { Kind::Plain };
+            let kind = if open == Some(k.as_str()) {
+                Kind::Sel
+            } else {
+                Kind::Plain
+            };
             Row {
-                go: Some(Go { key: OPEN, pick: k, how: How::Flip }),
+                go: Some(Go {
+                    key: OPEN,
+                    pick: k,
+                    how: How::Flip,
+                }),
                 ..Row::of(firing_cells(r, o.now)).kind(kind)
             }
         })
@@ -217,14 +223,14 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
         view: Some(summary),
         cols: vec![
-            col("sev", "sev", false, 0),
-            col("what", "what", false, 1),
-            col("project", "project", false, 6).capped(16),
-            col("system", "system", false, 8).capped(16),
-            col("source", "source", false, 7),
-            col("since", "since", true, 5),
-            col("owner", "owner", false, 3).capped(22),
-            col("state", "state", false, 2),
+            Col::new("sev", "sev", false, 0),
+            Col::new("what", "what", false, 1),
+            Col::new("project", "project", false, 6).capped(16),
+            Col::new("system", "system", false, 8).capped(16),
+            Col::new("source", "source", false, 7),
+            Col::new("since", "since", true, 5),
+            Col::new("owner", "owner", false, 3).capped(22),
+            Col::new("state", "state", false, 2),
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
@@ -291,7 +297,10 @@ fn opened(r: &Alert, now: i64) -> Vec<Part> {
     out.extend(said("What to do", r.action.full()));
     if !r.owner_href.is_empty() {
         out.push(Part::Line {
-            runs: vec![Run::new("Its fix", Tone::Dim), Run::link(&r.owner, r.owner_href.clone())],
+            runs: vec![
+                Run::new("Its fix", Tone::Dim),
+                Run::link(&r.owner, r.owner_href.clone()),
+            ],
         });
     }
     if let Some(u) = &r.pr_url {
@@ -301,7 +310,10 @@ fn opened(r: &Alert, now: i64) -> Vec<Part> {
     }
     if r.source == HOLD {
         let what = r.what.full();
-        out.push(Part::Ctl(Ctl::new("hold-release", what.strip_prefix("hold ").unwrap_or(what))));
+        out.push(Part::Ctl(Ctl::new(
+            "hold-release",
+            what.strip_prefix("hold ").unwrap_or(what),
+        )));
     }
     if r.source == "sentinel" {
         out.push(Part::Ctl(Ctl {
@@ -310,9 +322,16 @@ fn opened(r: &Alert, now: i64) -> Vec<Part> {
         }));
     }
     out.extend(Part::lines(r.probe_output.lines(), Tone::Dim));
-    if r.about.is_empty() && r.location.is_empty() && r.action.is_empty() && r.probe_output.is_empty() {
+    if r.about.is_empty()
+        && r.location.is_empty()
+        && r.action.is_empty()
+        && r.probe_output.is_empty()
+    {
         out.push(Part::line(
-            &format!("No watch file says more: {} reports only that it is red.", r.source),
+            &format!(
+                "No watch file says more: {} reports only that it is red.",
+                r.source
+            ),
             Tone::Dim,
         ));
     }
@@ -333,7 +352,10 @@ fn pages(r: &Alert, now: i64) -> Table {
                 .collect();
             Row::of(vec![
                 Cell::tone(&x.sev, Tone::level(x.sev_level)),
-                Cell { more, ..Cell::new(x.what.full()) },
+                Cell {
+                    more,
+                    ..Cell::new(x.what.full())
+                },
                 dim(&x.location),
                 Cell::new(&ago(x.since, now)),
             ])
@@ -343,10 +365,10 @@ fn pages(r: &Alert, now: i64) -> Table {
         pre: "",
         id: "al-pages",
         cols: vec![
-            col("sev", "sev", false, 0),
-            col("alert", "alert", false, 1),
-            col("place", "where", false, 3),
-            col("since", "since", true, 2),
+            Col::new("sev", "sev", false, 0),
+            Col::new("alert", "alert", false, 1),
+            Col::new("place", "where", false, 3),
+            Col::new("since", "since", true, 2),
         ],
         rows,
         ..Table::default()
@@ -357,11 +379,19 @@ fn pages(r: &Alert, now: i64) -> Table {
 /// failed read is the section's error, never an empty list that reads as all fixed.
 fn fixes(a: &Alerts, o: &Opts) -> Built {
     if let Some(e) = a.unread("fleet-bench reds:") {
-        return (head("fixes", None, Tone::Bad, "read failed"), vec![Part::line(e.full(), Tone::Bad)]);
+        return (
+            head("fixes", None, Tone::Bad, "read failed"),
+            vec![Part::line(e.full(), Tone::Bad)],
+        );
     }
     let all: Vec<&Red> = a.fixes.rows().collect();
     let (mut rows, mut summary) = o.fixes.summary(&all);
-    table::page(&mut rows, &mut summary, o.fixes_page, crate::layout::page_rows("fixes"));
+    table::page(
+        &mut rows,
+        &mut summary,
+        o.fixes_page,
+        crate::layout::page_rows("fixes"),
+    );
     let empty = if summary.total == 0 {
         "No red was queued as a fix this week."
     } else if !summary.q.is_empty() || !summary.state.is_empty() {
@@ -377,17 +407,20 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
         hint: "search, or outcome:fixing project:dotfiles",
         view: Some(summary),
         cols: vec![
-            col("outcome", "outcome", false, 0),
-            col("row", "row", false, 2),
-            col("red", "red", false, 1),
-            col("project", "project", false, 3),
-            col("queued", "queued", true, 4),
+            Col::new("outcome", "outcome", false, 0),
+            Col::new("row", "row", false, 2),
+            Col::new("red", "red", false, 1),
+            Col::new("project", "project", false, 3),
+            Col::new("queued", "queued", true, 4),
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
         more: None,
     };
-    (head("fixes", Some(a.counts.fixes_open), Tone::Plain, says), vec![Part::table(t)])
+    (
+        head("fixes", Some(a.counts.fixes_open), Tone::Plain, says),
+        vec![Part::table(t)],
+    )
 }
 
 /// A fix's cells: its outcome, its ticket, the red with the run, session, PR and CI pages
@@ -421,9 +454,15 @@ fn fix_cells(r: &Red, now: i64) -> Vec<Cell> {
         Cell::tone(&outcome, Tone::level(r.level)),
         ticket.map_or_else(
             || Cell::new("-"),
-            |t| Cell { href: Some(t.link.href()), ..Cell::new(t.text.full()) },
+            |t| Cell {
+                href: Some(t.link.href()),
+                ..Cell::new(t.text.full())
+            },
         ),
-        Cell { more, ..Cell::new(&r.red_key) },
+        Cell {
+            more,
+            ..Cell::new(&r.red_key)
+        },
         dim(&r.project),
         Cell::new(&r.age(now)),
     ]
@@ -443,23 +482,30 @@ fn watches(a: &Alerts, o: &Opts) -> Built {
     .flatten()
     .collect();
     let (rows, summary) = o.watches.summary(&a.watches);
-    let empty = if summary.total > 0 { "No watch matches." } else { "No watch defined." };
-    let rows = rows.iter().map(|w| Row::of(watch_cells(w, o.now))).collect();
+    let empty = if summary.total > 0 {
+        "No watch matches."
+    } else {
+        "No watch defined."
+    };
+    let rows = rows
+        .iter()
+        .map(|w| Row::of(watch_cells(w, o.now)))
+        .collect();
     let t = Table {
         pre: WATCHES,
         id: "al-w",
         hint: "search, or project:dotfiles system:fleet severity:high",
         view: Some(summary),
         cols: vec![
-            col("name", "watch", false, 0),
-            col("state", "state", false, 1),
-            col("severity", "severity", false, 4),
-            col("project", "project", false, 5),
-            col("system", "system", false, 8),
-            col("since", "since", true, 2),
-            col("lastrun", "last run", true, 3),
-            col("place", "where", false, 7),
-            col("quarantine", "quarantine", false, 6),
+            Col::new("name", "watch", false, 0),
+            Col::new("state", "state", false, 1),
+            Col::new("severity", "severity", false, 4),
+            Col::new("project", "project", false, 5),
+            Col::new("system", "system", false, 8),
+            Col::new("since", "since", true, 2),
+            Col::new("lastrun", "last run", true, 3),
+            Col::new("place", "where", false, 7),
+            Col::new("quarantine", "quarantine", false, 6),
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
@@ -467,7 +513,10 @@ fn watches(a: &Alerts, o: &Opts) -> Built {
     };
     let tone = Tone::warn_if(c.watches_tripped + c.watches_error > 0, Tone::Plain);
     let parts = vec![Part::Ctl(Ctl::new("sentinel", "")), Part::table(t)];
-    (head("watches", Some(c.watches), tone, &says.join(", ")), parts)
+    (
+        head("watches", Some(c.watches), tone, &says.join(", ")),
+        parts,
+    )
 }
 
 fn watch_cells(w: &Watch, now: i64) -> Vec<Cell> {
@@ -485,17 +534,26 @@ fn watch_cells(w: &Watch, now: i64) -> Vec<Cell> {
     .into_iter()
     .flatten()
     .collect();
-    let hold = Ctl { arg: flags.join(" "), ..Ctl::new("watch-hold", &w.watch) };
+    let hold = Ctl {
+        arg: flags.join(" "),
+        ..Ctl::new("watch-hold", &w.watch)
+    };
     let quarantine = match &w.quarantine {
         Some(q) => Cell {
             more: vec![Run::new(q.why.full(), Tone::Dim)],
             ctl: Some(hold),
             ..Cell::tone(&format!("until {} by {}", q.until, q.owner), Tone::Warn)
         },
-        None => Cell { ctl: Some(hold), ..Cell::new("") },
+        None => Cell {
+            ctl: Some(hold),
+            ..Cell::new("")
+        },
     };
     vec![
-        Cell { ctl: Some(Ctl::new("watch", &w.watch)), ..Cell::new(&w.watch) },
+        Cell {
+            ctl: Some(Ctl::new("watch", &w.watch)),
+            ..Cell::new(&w.watch)
+        },
         state,
         dim(&w.severity),
         dim(&w.project),
@@ -514,13 +572,24 @@ fn history(a: &Alerts, o: &Opts) -> Built {
     let mut parts = vec![];
     if let Some(Ok(spooled)) = o.pending {
         let (mut rows, mut summary) = o.pending_view.summary(spooled);
-        table::page(&mut rows, &mut summary, o.pending_page, crate::layout::page_rows("pending"));
+        table::page(
+            &mut rows,
+            &mut summary,
+            o.pending_page,
+            crate::layout::page_rows("pending"),
+        );
         let n = spooled.len();
         if n > 0 {
             let s = if n == 1 { "" } else { "s" };
-            parts.push(Part::line(&format!("{n} page{s} waiting for ntfy"), Tone::Warn));
+            parts.push(Part::line(
+                &format!("{n} page{s} waiting for ntfy"),
+                Tone::Warn,
+            ));
         }
-        parts.push(Part::Ctl(Ctl { arg: n.to_string(), ..Ctl::new("flush", "") }));
+        parts.push(Part::Ctl(Ctl {
+            arg: n.to_string(),
+            ..Ctl::new("flush", "")
+        }));
         if n > 0 {
             parts.push(Part::table(Table {
                 pre: PENDING,
@@ -528,13 +597,19 @@ fn history(a: &Alerts, o: &Opts) -> Built {
                 hint: "search, or priority:high",
                 view: Some(summary),
                 cols: vec![
-                    col("at", "raised", true, 1),
-                    col("priority", "priority", false, 2),
-                    col("title", "page", false, 0),
+                    Col::new("at", "raised", true, 1),
+                    Col::new("priority", "priority", false, 2),
+                    Col::new("title", "page", false, 0),
                 ],
                 rows: rows
                     .iter()
-                    .map(|x| Row::of(vec![Cell::new(&x.at), dim(&x.priority), Cell::new(x.title.full())]))
+                    .map(|x| {
+                        Row::of(vec![
+                            Cell::new(&x.at),
+                            dim(&x.priority),
+                            Cell::new(x.title.full()),
+                        ])
+                    })
                     .collect(),
                 empty: Some(Shown::note_kept("No page matches.")),
                 more: None,
@@ -542,32 +617,57 @@ fn history(a: &Alerts, o: &Opts) -> Built {
         }
     }
     let (rows, summary) = o.history.summary(&a.history);
-    let empty = if summary.total > 0 { "No page matches." } else { "No alert paged this week." };
+    let empty = if summary.total > 0 {
+        "No page matches."
+    } else {
+        "No alert paged this week."
+    };
     parts.push(Part::table(Table {
         pre: HISTORY,
         id: "al-h",
         hint: "search, or verb:tripped",
         view: Some(summary),
         cols: vec![
-            col("when", "when", true, 1),
-            col("verb", "verb", false, 2),
-            col("text", "text", false, 0),
+            Col::new("when", "when", true, 1),
+            Col::new("verb", "verb", false, 2),
+            Col::new("text", "text", false, 0),
         ],
         rows: rows
             .iter()
-            .map(|x| Row::of(vec![Cell::new(&clock(x.at, o.now)), dim(&x.verb), Cell::new(x.text.full())]))
+            .map(|x| {
+                Row::of(vec![
+                    Cell::new(&clock(x.at, o.now)),
+                    dim(&x.verb),
+                    Cell::new(x.text.full()),
+                ])
+            })
             .collect(),
         empty: Some(Shown::note_kept(empty)),
         more: None,
     }));
     if c.history_older > 0 {
-        let older = format!("+{} older on {}", c.history_older, crate::layout::bar_label("log"));
+        let older = format!(
+            "+{} older on {}",
+            c.history_older,
+            crate::layout::bar_label("log")
+        );
         parts.push(Part::Line {
-            runs: vec![Run::link(&older, Link::to(LinkKind::Section, "log/actions").href())],
+            runs: vec![Run::link(
+                &older,
+                Link::to(LinkKind::Section, "log/actions").href(),
+            )],
         });
     }
     let says = format!("pages in {} days", super::DAYS);
-    (head("history", Some(c.history + c.history_older), Tone::Plain, &says), parts)
+    (
+        head(
+            "history",
+            Some(c.history + c.history_older),
+            Tone::Plain,
+            &says,
+        ),
+        parts,
+    )
 }
 
 #[cfg(test)]

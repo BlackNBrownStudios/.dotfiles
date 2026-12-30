@@ -204,7 +204,9 @@ impl Draw<'_> {
         if states.len() > 1 {
             let on = v.map_or("", |v| v.state.as_str());
             for (i, c) in states.iter().enumerate() {
-                let hue = c.tone.map_or_else(Style::new, |l| self.style(Tone::level(l)));
+                let hue = c
+                    .tone
+                    .map_or_else(Style::new, |l| self.style(Tone::level(l)));
                 let lit = if i == 0 { on.is_empty() } else { on == c.state };
                 s.push(Span::styled(
                     format!("{}{} {}", if i == 0 { "" } else { "  " }, c.state, c.n),
@@ -236,9 +238,43 @@ impl Draw<'_> {
         } else {
             t.rows.len().min(FOLD_ROWS)
         };
+        let (rows, hit) = self.rows(&t.rows[..shown], cursor);
+        // The header is the first line the table draws, then one line a row.
+        if let Some(i) = hit {
+            self.at.set(Some(out.len() + 1 + i));
+        }
+        let mut keep: Vec<usize> = (0..t.cols.len()).collect();
+        keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
+        out.extend(
+            fit::Table {
+                header: t.cols.iter().map(|c| c.name).collect(),
+                rows,
+                keep,
+                right: (0..t.cols.len()).filter(|&i| t.cols[i].num).collect(),
+                cap: (0..t.cols.len())
+                    .filter(|&i| t.cols[i].cap > 0)
+                    .map(|i| (i, t.cols[i].cap))
+                    .collect(),
+                mark: sort_mark(t),
+                ..fit::Table::default()
+            }
+            .fit(self.w, self.p.head()),
+        );
+        out.extend(older(t.rows.len(), shown, self.p));
+        if let Some(m) = &t.more {
+            out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
+        }
+    }
+
+    /// The rows' cells, and which of them the cursor is on: it counts only rows that open.
+    fn rows(
+        &self,
+        rows: &[hub_core::view::Row],
+        cursor: Option<usize>,
+    ) -> (Vec<Vec<Cell>>, Option<usize>) {
         let mut clicks = 0;
         let mut hit = None;
-        let rows = t.rows[..shown]
+        let cells = rows
             .iter()
             .enumerate()
             .map(|(i, r)| {
@@ -252,39 +288,7 @@ impl Draw<'_> {
                 self.cells(r, on)
             })
             .collect();
-        // The header is the first line the table draws, then one line a row.
-        if let Some(i) = hit {
-            self.at.set(Some(out.len() + 1 + i));
-        }
-        let mut keep: Vec<usize> = (0..t.cols.len()).collect();
-        keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
-        let mark = t
-            .view
-            .as_ref()
-            .and_then(hub_core::costs::sort_mark)
-            .and_then(|(k, asc)| {
-                let at = t.cols.iter().position(|c| c.key == k)?;
-                Some((at, if asc { " ^" } else { " v" }))
-            });
-        out.extend(
-            fit::Table {
-                header: t.cols.iter().map(|c| c.name).collect(),
-                rows,
-                keep,
-                right: (0..t.cols.len()).filter(|&i| t.cols[i].num).collect(),
-                cap: (0..t.cols.len())
-                    .filter(|&i| t.cols[i].cap > 0)
-                    .map(|i| (i, t.cols[i].cap))
-                    .collect(),
-                mark,
-                ..fit::Table::default()
-            }
-            .fit(self.w, self.p.head()),
-        );
-        out.extend(older(t.rows.len(), shown, self.p));
-        if let Some(m) = &t.more {
-            out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
-        }
+        (cells, hit)
     }
 
     /// One table row's cells: a meter cell's bar before its text, the first cell indented by depth
@@ -412,4 +416,11 @@ impl Draw<'_> {
 /// A bar's height in dollars, its parts summed.
 fn bar_total(b: &hub_core::view::Bar) -> f64 {
     b.segs.iter().map(|s| s.v).sum()
+}
+
+/// The sorted column's index and its mark, from the table's view.
+fn sort_mark(t: &Table) -> Option<(usize, &'static str)> {
+    let (k, asc) = t.view.as_ref().and_then(hub_core::costs::sort_mark)?;
+    let at = t.cols.iter().position(|c| c.key == k)?;
+    Some((at, if asc { " ^" } else { " v" }))
 }

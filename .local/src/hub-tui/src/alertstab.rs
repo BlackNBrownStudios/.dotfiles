@@ -77,32 +77,10 @@ impl AlertsView {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let style = p.status(status(a.level)).0;
-        let word = hub_core::alerts::head_word(a.level);
-        let c = &a.counts;
         let strip = |i: &layout::Inner| a.strip.get(i.id).copied().unwrap_or(0);
         let t = innertabs::of("alerts");
         let mut l = vec![innertabs::strip_of(t.inner, self.on(), strip, p, w)];
-        l.push(clip_line(
-            Line::from(vec![
-                Span::styled("ALERTS  ", p.head()),
-                Span::styled(format!(" {word} "), style),
-                Span::styled(
-                    format!(
-                        "  read {}   {} open fixes, {} watches",
-                        clock(a.at, now),
-                        c.fixes_open,
-                        c.watches
-                    ),
-                    p.dim(),
-                ),
-            ]),
-            w,
-        ));
-        for e in &a.errors {
-            l.push(clip_line(Line::styled(format!("  {e}"), p.bad()), w));
-        }
-        l.push(Line::raw(""));
+        l.extend(head(a, p, now, w));
         let inner = layout::inner_tab(t, Some(self.on())).map_or(&[][..], |i| i.sections);
         let ids: Vec<&'static str> = t
             .sections
@@ -135,6 +113,36 @@ impl AlertsView {
         }
         (l, at)
     }
+}
+
+/// The head line (the level word, the read time, open fixes and watches), each source that could
+/// not be read, then a blank line.
+fn head(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    let c = &a.counts;
+    let mut l = vec![clip_line(
+        Line::from(vec![
+            Span::styled("ALERTS  ", p.head()),
+            Span::styled(
+                format!(" {} ", hub_core::alerts::head_word(a.level)),
+                p.status(status(a.level)).0,
+            ),
+            Span::styled(
+                format!(
+                    "  read {}   {} open fixes, {} watches",
+                    clock(a.at, now),
+                    c.fixes_open,
+                    c.watches
+                ),
+                p.dim(),
+            ),
+        ]),
+        w,
+    )];
+    for e in &a.errors {
+        l.push(clip_line(Line::styled(format!("  {e}"), p.bad()), w));
+    }
+    l.push(Line::raw(""));
+    l
 }
 
 #[cfg(test)]
@@ -301,7 +309,10 @@ pub(crate) mod tests {
         assert!(s.contains("What it checks the nightly on main"), "{s}");
         assert!(s.contains("pull/1170"), "{s}");
         assert!(s.contains("PlayMode 2 failed"), "{s}");
-        assert!(s.contains("o its fix PR, i its queue item"), "the keys that reach the web's links: {s}");
+        assert!(
+            s.contains("o its fix PR, i its queue item"),
+            "the keys that reach the web's links: {s}"
+        );
         assert!(s.lines().all(|l| l.chars().count() <= 120), "{s}");
         let red = v
             .shown(&a)
@@ -343,7 +354,10 @@ pub(crate) mod tests {
         );
         let (s, _) = page(&every(), &a, 160);
         assert!(s.contains("  watches: no such dir"), "{s}");
-        assert!(s.contains("FIXES  read failed\nfleet-bench reds: exit 1"), "{s}");
+        assert!(
+            s.contains("FIXES  read failed\nfleet-bench reds: exit 1"),
+            "{s}"
+        );
         assert!(!s.contains("No red was queued"), "{s}");
         // Negative control: read, the same section is the list.
         let (s, _) = page(&every(), &sample(), 160);
