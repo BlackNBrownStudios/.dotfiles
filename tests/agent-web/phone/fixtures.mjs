@@ -87,7 +87,7 @@ export const pageRows = (section) => {
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
 // hub_core::tasks::Row's COLUMNS, in its order: every /api/tasks table's (the Tasks tab and each of
 // Flow's stage tables).
-const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
+const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished", "lands"];
 // The Flow tab's one table: the picked state's rows (/api/tasks/<stage>, up next's preset
 // `stage:queued`), every column, the page size of `flow/state`, no chips (the rail picks the
 // stage). Up next is the pick a page opens on; finished work is Log's.

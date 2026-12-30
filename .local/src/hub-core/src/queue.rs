@@ -240,6 +240,11 @@ pub struct Item {
     /// that still holds it (agent-queue's one rule, the one `stats` medians its wait by).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<String>,
+    /// When it should land, as `agent-queue list` gives an open item: its project's 85% time as a
+    /// UTC stamp, or `no estimate` (fleet-bench `landing`). None for a done item or before any
+    /// night has scored; [`Item::lands_word`] words it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lands: Option<String>,
     /// Dollars the nightly outcomes pass summed over its sessions; a header is text, so this
     /// reads text or a number and drops junk rather than the item.
     #[serde(
@@ -450,6 +455,13 @@ impl Item {
     /// Whether its outcome is landed: done ok with a PR, by agent-queue's one rule.
     pub fn landed(&self) -> bool {
         said(&self.result) == Some("landed")
+    }
+
+    /// What its `lands` field reads at `now` (epoch seconds): `lands ~14:20`, `late`, `no
+    /// estimate` (`landing::word`); None for a done item or one with no field.
+    pub fn lands_word(&self, now: i64) -> Option<String> {
+        let f = said(&self.lands).filter(|_| self.state != State::Done)?;
+        Some(fleet_tools::queue::landing::word(f, now))
     }
 
     /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,

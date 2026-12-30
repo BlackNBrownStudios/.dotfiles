@@ -2,7 +2,6 @@
 # agent-ask post: filing an ask, the one-open-question rule per session, the project registry, and the asks refused or routed at post (credentials, rbw, physical actions).
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 13 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 

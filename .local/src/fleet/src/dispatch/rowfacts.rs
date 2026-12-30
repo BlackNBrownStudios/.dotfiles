@@ -7,7 +7,6 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
-//! focus                                  `notes projects --prios` read, then the same (row-facts.sh load_focus)
 //! row-holds --skip S --cleanup-not N [--kinds F] < rows
 //!                                        `kind US tag US cleanup` per `kind US text` row, RS-ended; a kind "?" is
 //!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (the bats helper walk_of, P215, P257)
@@ -429,12 +428,6 @@ pub(crate) const OPS: &Ops = &[
         let cands: Vec<Value> = keyed_values(&c.stdin_text()?).collect();
         emit(game_areas(&cands).to_json());
         Ok(0)
-    }),
-    // A failed `notes projects` reads as no focus, as load_focus's pipeline did.
-    ("focus", &[], 0, |_| {
-        Ok(text_out(&focus_projects(
-            &super::sys::read(&["notes", "projects", "--prios"], None).out,
-        )))
     }),
     (
         "row-holds",
