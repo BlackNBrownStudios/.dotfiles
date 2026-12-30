@@ -1030,7 +1030,7 @@ mod tests {
             ("at/0930", "at"),
             ("after ar-1 (open)", "after"),
         ] {
-            assert_eq!(kind(line), Value::Str(k.into()), "{line}");
+            assert_eq!(kind(line).as_str(), Some(k), "{line}");
         }
     }
 
