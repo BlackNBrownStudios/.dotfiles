@@ -16,6 +16,7 @@ use super::recycle::warn;
 use super::{git, repo, rows, slots, state};
 use agent_core::conf::shell_quote;
 use agent_core::forge::remote::main_checkout;
+use agent_core::paths::base_name;
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -25,22 +26,6 @@ use std::process::{Command, Stdio};
 /// is a different reap, which skips the claimed slot on the next pick (ar-11282).
 /// mechanism: a bound on a retry loop over a race, no operator choice.
 const CLAIM_TRIES: u32 = 3;
-
-/// panel-palette.sh's colours, empty under `PANEL_NO_COLOR` or `NO_COLOR`.
-fn colour(code: &str) -> &str {
-    if crate::env_set("PANEL_NO_COLOR")
-        .or_else(|| crate::env_set("NO_COLOR"))
-        .is_some()
-    {
-        ""
-    } else {
-        code
-    }
-}
-const C_DIM: &str = "\x1b[90m";
-const C_SEL: &str = "\x1b[1;32m";
-const C_ERR: &str = "\x1b[1;31m";
-const C_OFF: &str = "\x1b[0m";
 
 /// panel_die: warn, then the exit code 1 the caller returns.
 fn die(msg: &str) -> i32 {
@@ -98,13 +83,6 @@ fn ok(c: &mut Command) -> bool {
     crate::status(c).is_ok_and(|s| s.success())
 }
 
-fn base_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// The command `wt new` opens a session for (`WT_NEW_CMD`; empty, a plain shell).
 fn new_cmd() -> String {
     crate::var("WT_NEW_CMD")
@@ -115,164 +93,193 @@ fn cmd_dir() -> String {
     slots::lock_dir().join("cmd").display().to_string()
 }
 
-/// `new [-c <dir>] [--server <name>] [--detach] [--claude] [--host <worker>] [--base <commit>]`.
-pub fn new(args: &[&str]) -> i32 {
-    let mut dir = crate::env_set("PWD").unwrap_or_else(|| ".".into());
-    let (mut detach, mut host, mut pin) = (false, String::new(), String::new());
+/// `new`'s parsed words.
+struct Opts {
+    dir: String,
+    detach: bool,
+    host: String,
+    pin: String,
+}
+
+/// Parse `new`'s words; `--server` and `--claude` set the env the rest reads, as the bash did.
+fn parse(args: &[&str]) -> Result<Opts, String> {
+    let mut o = Opts {
+        dir: crate::env_set("PWD").unwrap_or_else(|| ".".into()),
+        detach: false,
+        host: String::new(),
+        pin: String::new(),
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
+        // The value after `a`, else `need`; only -c takes an empty one, as the bash did.
+        let mut val = |need: &str| match it.next() {
+            Some(v) if !v.is_empty() || *a == "-c" || *a == "--cwd" => Ok(v.to_string()),
+            _ => Err(need.to_string()),
+        };
         match *a {
-            "--base" => match it.next() {
-                Some(v) if !v.is_empty() => pin = v.to_string(),
-                _ => return die("--base needs a commit"),
-            },
-            "--host" => match it.next() {
-                Some(v) if !v.is_empty() => host = v.to_string(),
-                _ => return die("--host needs a fleet worker name"),
-            },
-            "-c" | "--cwd" => match it.next() {
-                Some(v) => dir = v.to_string(),
-                None => return die("-c needs a directory"),
-            },
-            "--server" => match it.next() {
-                Some(v) if !v.is_empty() => {
-                    // The session goes to that server, not the caller's, so take the outside-tmux
-                    // path: prepare here, then create the session detached.
-                    std::env::set_var("WT_SERVER", v);
-                    std::env::remove_var("TMUX");
-                }
-                _ => return die("--server needs a tmux server name"),
-            },
-            "-d" | "--detach" => detach = true,
+            "--base" => o.pin = val("--base needs a commit")?,
+            "--host" => o.host = val("--host needs a fleet worker name")?,
+            "-c" | "--cwd" => o.dir = val("-c needs a directory")?,
+            "--server" => {
+                // The session goes to that server, not the caller's, so take the outside-tmux
+                // path: prepare here, then create the session detached.
+                std::env::set_var("WT_SERVER", val("--server needs a tmux server name")?);
+                std::env::remove_var("TMUX");
+            }
+            "-d" | "--detach" => o.detach = true,
             "--claude" => std::env::set_var("WT_NEW_CMD", "claude-acct run"),
-            other => return die(&format!("new: unknown arg: {other}")),
+            other => return Err(format!("new: unknown arg: {other}")),
         }
     }
-    if !host.is_empty() && !pin.is_empty() {
-        return die("--base does not go with --host");
+    if !o.host.is_empty() && !o.pin.is_empty() {
+        return Err("--base does not go with --host".into());
     }
-    if !host.is_empty() {
-        return remote(&host, &dir);
-    }
-    // tmux reports a pane whose directory was deleted as `<path> (deleted)`, which is how Linux reads
-    // /proc/<pid>/cwd. `new` only needs the REPO, so the same path re-created is as good as the
-    // original; if nothing is there now, say so rather than "not a directory".
-    if let Some(d) = dir.strip_suffix(" (deleted)") {
-        if !Path::new(d).is_dir() {
-            return die(&format!(
-                "this pane's directory was deleted: {d} (cd into the repo and retry)"
-            ));
-        }
-        dir = d.to_string();
-    }
-    if !Path::new(&dir).is_dir() {
-        return die(&format!("not a directory: {dir}"));
-    }
-    let Some(main) = main_checkout(&dir) else {
-        return die(&format!("not inside a git repository: {dir}"));
-    };
-    let main = main.display().to_string();
-    let repo = state::session_name(&main);
+    Ok(o)
+}
 
+/// The main checkout of the repo `dir` is in. tmux reports a pane whose directory was deleted as
+/// `<path> (deleted)`, which is how Linux reads /proc/<pid>/cwd. `new` only needs the REPO, so the
+/// same path re-created is as good as the original; if nothing is there now, say so rather than
+/// "not a directory".
+fn main_of(dir: &str) -> Result<String, String> {
+    let dir = match dir.strip_suffix(" (deleted)") {
+        Some(d) if !Path::new(d).is_dir() => {
+            return Err(format!(
+                "this pane's directory was deleted: {d} (cd into the repo and retry)"
+            ))
+        }
+        Some(d) => d,
+        None => dir,
+    };
+    if !Path::new(dir).is_dir() {
+        return Err(format!("not a directory: {dir}"));
+    }
+    main_checkout(dir)
+        .map(|m| m.display().to_string())
+        .ok_or_else(|| format!("not inside a git repository: {dir}"))
+}
+
+/// The slot this run takes: `(n, recycle, name)` and the claim that holds it until it drops.
+struct Slot {
+    n: String,
+    recycle: bool,
+    name: String,
+    _claim: Held,
+}
+
+/// Pick and claim a slot of `repo`. It is chosen BEFORE the fetch, against the trunk already on disk:
+/// that is what makes landing instant. Safe, because the trunk only moves forward: a worktree landed
+/// on the old tip is landed on the new one. The claim holds it and the repo lock goes, so the fetch
+/// holds no other `wt new`. A reap that took the picked slot's claim keeps it, so pick again.
+fn claim(repo: &str, main: &str) -> Result<Slot, String> {
+    let def = repo::default_branch(main)
+        .ok_or_else(|| format!("cannot resolve the default branch of {main}"))?;
+    if repo::base_ref(main, &def).is_none() {
+        return Err(format!("no {def} in {main} to branch from"));
+    }
+    let cands = slots::candidates(repo, main);
+    let lock = slots::repo_lock_path(repo);
+    if !slots::lock(&lock) {
+        return Err(format!("already preparing a worktree for {repo}"));
+    }
+    let _lock = Held(lock);
+    for _ in 0..CLAIM_TRIES {
+        let (n, recycle) = slots::next_slot(repo, main, &cands);
+        let name = format!("{repo}-agent-{n}");
+        if slots::slot_take(&name) {
+            let _claim = Held(slots::claim_path(&name));
+            return Ok(Slot {
+                n: n.to_string(),
+                recycle,
+                name,
+                _claim,
+            });
+        }
+    }
+    Err(format!(
+        "could not claim a {repo} slot: a reap held each one picked"
+    ))
+}
+
+/// `new [-c <dir>] [--server <name>] [--detach] [--claude] [--host <worker>] [--base <commit>]`.
+pub fn new(args: &[&str]) -> i32 {
+    match run_new(args) {
+        Ok(()) => 0,
+        Err(m) if m.is_empty() => 1,
+        Err(m) => die(&m),
+    }
+}
+
+/// [`new`]'s body: an error is the line to warn, empty when [`prepare`] already warned it.
+fn run_new(args: &[&str]) -> Result<(), String> {
+    let o = parse(args)?;
+    if !o.host.is_empty() {
+        return remote(&o.host, &o.dir);
+    }
+    let main = main_of(&o.dir)?;
+    let repo = state::session_name(&main);
     if let Some(world) = super::pane::agent_world("") {
         std::env::set_var("WT_SERVER", world);
     }
     // Prefix+F runs this with its output thrown away, so until the session exists the status line
     // is the only place to say anything.
     if in_tmux() {
-        tell_client(&[
-            "display-message",
-            "-d",
-            "20000",
-            &format!("wt: finding a free {repo} slot..."),
-        ]);
+        let msg = format!("wt: finding a free {repo} slot...");
+        tell_client(&["display-message", "-d", "20000", &msg]);
     }
-
-    // The slot is chosen BEFORE the fetch, against the trunk already on disk: that is what makes
-    // landing instant. Safe, because the trunk only moves forward: a worktree landed on the old tip
-    // is landed on the new one.
-    let Some(def) = repo::default_branch(&main) else {
-        return die(&format!("cannot resolve the default branch of {main}"));
-    };
-    if repo::base_ref(&main, &def).is_none() {
-        return die(&format!("no {def} in {main} to branch from"));
-    }
-    let cands = slots::candidates(&repo, &main);
-    let lock = slots::repo_lock_path(&repo);
-    if !slots::lock(&lock) {
-        return die(&format!("already preparing a worktree for {repo}"));
-    }
-    let lock = Held(lock);
-    // The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no
-    // other `wt new`. A reap that took the picked slot's claim keeps it, so pick again.
-    let mut claimed = None;
-    for _ in 0..CLAIM_TRIES {
-        let (n, recycle) = slots::next_slot(&repo, &main, &cands);
-        let name = format!("{repo}-agent-{n}");
-        if slots::slot_take(&name) {
-            claimed = Some((n.to_string(), recycle, name));
-            break;
-        }
-    }
-    let Some((n, recycle, name)) = claimed else {
-        return die(&format!(
-            "could not claim a {repo} slot: a reap held each one picked"
-        ));
-    };
-    let _claim = Held(slots::claim_path(&name));
-    drop(lock);
-    let path = format!("{}/{name}", rows::root());
-    let kind = if recycle { "recycle" } else { "fresh" };
-
-    // In tmux: create the session now, running the slow half in its first pane, and go there. Doing
-    // that work in the background first meant ~20 s of nothing, then a switch-client that yanked you
-    // out of wherever you had gone since. From here the live session claims the slot (next_slot skips
-    // any slot with one), so the claim goes on return and a second press takes the NEXT slot.
+    let slot = claim(&repo, &main)?;
+    let path = format!("{}/{}", rows::root(), slot.name);
     if in_tmux() {
-        tell_client(&["display-message", &format!("wt: {kind} {name}, opening it")]);
-        let start = if recycle { &path } else { &main };
-        // WT_NEW_CMD rides as an argument: the pane gets the SERVER's environment, not ours, and
-        // `new-session -e` would leave it in the session's, where every later window inherits it.
-        // The argument is its `wt run` (pane_cmd), never the command itself, which can pass tmux's limit.
-        let (run, file) = match staged(&new_cmd()) {
-            Ok(rf) => rf,
-            Err(_) => return die(&format!("could not stage the pane command for {name}")),
-        };
-        let me = crate::env_set("WT_SELF").unwrap_or_else(|| "wt".into());
-        let words: [&str; 8] = [me.as_str(), "_prepare", &main, &path, &n, kind, &run, &pin];
-        let line: String = words.iter().map(|w| shell_quote(w) + " ").collect();
-        if !ok(state::tmux(None).args([
-            "new-session",
-            "-ds",
-            name.as_str(),
-            "-c",
-            start.as_str(),
-            line.as_str(),
-        ])) {
-            if !file.is_empty() {
-                let _ = std::fs::remove_file(&file);
-            }
-            return die(&format!("could not create session {name}"));
-        }
-        println!("{name}");
-        if !detach {
-            super::pane::focus(&name);
-        }
-        return 0;
+        return open_in_tmux(&main, &path, &slot, &o);
     }
+    let kind = if slot.recycle { "recycle" } else { "fresh" };
+    if !prepare(&main, &path, &slot.n, kind, &o.pin) {
+        return Err(String::new());
+    }
+    if !ensure_session(&slot.name, &path) {
+        return Err(format!("could not create session {}", slot.name));
+    }
+    println!("{}", slot.name);
+    if !o.detach {
+        let _ = crate::status(state::tmux(None).args(["attach", "-t", slot.name.as_str()]));
+    }
+    Ok(())
+}
 
-    if !prepare(&main, &path, &n, kind, &pin) {
-        return 1;
-    }
-    if !ensure_session(&name, &path) {
-        return die(&format!("could not create session {name}"));
+/// In tmux: create the session now, running the slow half in its first pane, and go there. Doing
+/// that work in the background first meant ~20 s of nothing, then a switch-client that yanked you
+/// out of wherever you had gone since. From here the live session claims the slot (next_slot skips
+/// any slot with one), so the claim goes on return and a second press takes the NEXT slot.
+fn open_in_tmux(main: &str, path: &str, slot: &Slot, o: &Opts) -> Result<(), String> {
+    let (name, kind) = (&slot.name, if slot.recycle { "recycle" } else { "fresh" });
+    tell_client(&["display-message", &format!("wt: {kind} {name}, opening it")]);
+    let start = if slot.recycle { path } else { main };
+    // WT_NEW_CMD rides as an argument: the pane gets the SERVER's environment, not ours, and
+    // `new-session -e` would leave it in the session's, where every later window inherits it.
+    // The argument is its `wt run` (pane_cmd), never the command itself, which can pass tmux's limit.
+    let (run, file) =
+        staged(&new_cmd()).map_err(|_| format!("could not stage the pane command for {name}"))?;
+    let me = crate::env_set("WT_SELF").unwrap_or_else(|| "wt".into());
+    let words: [&str; 8] = [&me, "_prepare", main, path, &slot.n, kind, &run, &o.pin];
+    let line: String = words.iter().map(|w| shell_quote(w) + " ").collect();
+    if !ok(state::tmux(None).args([
+        "new-session",
+        "-ds",
+        name.as_str(),
+        "-c",
+        start,
+        line.as_str(),
+    ])) {
+        if !file.is_empty() {
+            let _ = std::fs::remove_file(&file);
+        }
+        return Err(format!("could not create session {name}"));
     }
     println!("{name}");
-    if !detach {
-        let verb = if in_tmux() { "switch-client" } else { "attach" };
-        let _ = crate::status(state::tmux(None).args([verb, "-t", name.as_str()]));
+    if !o.detach {
+        super::pane::focus(name);
     }
-    0
+    Ok(())
 }
 
 /// `cmd` staged for a new pane: `(run, file)`, both empty for an empty command.
@@ -286,7 +293,7 @@ fn staged(cmd: &str) -> std::io::Result<(String, String)> {
 /// `new` on a fleet worker: the same verb runs there over ssh (`fleet-host-run`), detached (a remote
 /// session has no client here to focus), on the same tmux server, with `WT_NEW_CMD` passed as its
 /// environment. `dir` is a path on the worker. Prints the session name the worker printed.
-fn remote(host: &str, dir: &str) -> i32 {
+fn remote(host: &str, dir: &str) -> Result<(), String> {
     let mut c = Command::new(crate::hosts::host_run());
     let env = format!("WT_NEW_CMD={}", new_cmd());
     c.args([host, env.as_str(), "wt", "new", "--detach", "-c", dir]);
@@ -297,13 +304,11 @@ fn remote(host: &str, dir: &str) -> i32 {
     match crate::output(&mut c) {
         Ok(o) if o.status.success() => {
             let out = String::from_utf8_lossy(&o.stdout);
-            println!(
-                "{}",
-                out.trim_end_matches('\n').rsplit('\n').next().unwrap_or("")
-            );
-            0
+            let name = out.trim_end_matches('\n').rsplit('\n').next().unwrap_or("");
+            println!("{name}");
+            Ok(())
         }
-        _ => die(&format!("could not open a session on {host}")),
+        _ => Err(format!("could not open a session on {host}")),
     }
 }
 
@@ -354,7 +359,7 @@ pub fn hold(path: &str) {
     let Ok(o) = crate::output(&mut c) else {
         return warn(&format!(
             "could not lock {}: git did not run",
-            base_name(path)
+            base_name(Path::new(path))
         ));
     };
     let out = format!(
@@ -365,7 +370,7 @@ pub fn hold(path: &str) {
     if !o.status.success() && !out.contains("already locked") {
         warn(&format!(
             "could not lock {}: {}",
-            base_name(path),
+            base_name(Path::new(path)),
             out.trim_end()
         ));
     }
@@ -376,8 +381,29 @@ pub fn hold(path: &str) {
 /// the trunk), by resetting the idle worktree in place (`recycle`) or cutting a fresh one. False,
 /// with the reason warned, when it fails.
 pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
+    fetch(main);
+    if let Err(m) = base_of(main, pin).and_then(|base| cut(main, path, n, kind, &base)) {
+        warn(&m);
+        return false;
+    }
+    link_vendor(main, path);
+    // A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate
+    // is built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current
+    // (ar-8514).
+    if !crate::deploy::stow::crate_borrow(Path::new(main), Path::new(path)) {
+        warn(&format!(
+            "a crate build named above does not run in {}; cargo build --release in its crate builds it",
+            base_name(Path::new(path))
+        ));
+    }
+    hold(path);
+    true
+}
+
+/// Fetch the trunk remote over this host's credentials. Best-effort: an offline machine still gets
+/// a worktree, just off the last-known trunk.
+fn fetch(main: &str) {
     let remote = repo::trunk_remote(main);
-    // Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
     match crate::output(creds(&["repo_fetch", main, "0", &remote]).stderr(Stdio::inherit())) {
         Ok(o) if o.status.success() => {}
         r => {
@@ -392,78 +418,53 @@ pub fn prepare(main: &str, path: &str, n: &str, kind: &str, pin: &str) -> bool {
             warn(&format!("fetch failed{cause}; cutting off the local trunk"));
         }
     }
-    let base = if pin.is_empty() {
-        let Some(def) = repo::default_branch(main) else {
-            warn(&format!("cannot resolve the default branch of {main}"));
-            return false;
-        };
-        match repo::base_ref(main, &def) {
-            Some(b) => b,
-            None => {
-                warn(&format!("no {def} in {main} to branch from"));
-                return false;
-            }
-        }
-    } else {
-        match git(
-            main,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{pin}^{{commit}}"),
-            ],
-        ) {
-            Some(b) if !b.is_empty() => b,
-            _ => {
-                warn(&format!(
-                    "--base {pin} is no commit in {main} after the fetch"
-                ));
-                return false;
-            }
-        }
-    };
+}
 
+/// The commit a new branch starts at: `pin` when given (it must name a commit after the fetch),
+/// else the trunk.
+fn base_of(main: &str, pin: &str) -> Result<String, String> {
+    if pin.is_empty() {
+        let def = repo::default_branch(main)
+            .ok_or_else(|| format!("cannot resolve the default branch of {main}"))?;
+        return repo::base_ref(main, &def)
+            .ok_or_else(|| format!("no {def} in {main} to branch from"));
+    }
+    let spec = format!("{pin}^{{commit}}");
+    match git(main, &["rev-parse", "--verify", "--quiet", &spec]) {
+        Some(b) if !b.is_empty() => Ok(b),
+        _ => Err(format!(
+            "--base {pin} is no commit in {main} after the fetch"
+        )),
+    }
+}
+
+/// Reset the idle tree at `path` onto `base` (`recycle`), or cut a fresh one there.
+fn cut(main: &str, path: &str, n: &str, kind: &str, base: &str) -> Result<(), String> {
     if kind == "recycle" {
         let me = crate::front::own_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "agent-core".into());
-        if !ok(&mut creds(&[&me, "wt", "recycle", path, n, &base])) {
-            warn(&format!("could not reset idle worktree {path} onto {base}"));
-            return false;
+        if !ok(&mut creds(&[&me, "wt", "recycle", path, n, base])) {
+            return Err(format!("could not reset idle worktree {path} onto {base}"));
         }
         warn(&format!(
             "reusing idle {}, reset onto {base}",
-            base_name(path)
+            base_name(Path::new(path))
         ));
-    } else {
-        let root = rows::root();
-        if std::fs::create_dir_all(&root).is_err() {
-            warn(&format!("cannot create {root}"));
-            return false;
-        }
-        let branch = repo::branch_name(main, n, &repo::stamp_now());
-        if !ok(to_stderr(&mut creds(&[
-            "git", "-C", main, "worktree", "add", path, "-b", &branch, &base,
-        ]))) {
-            warn(&format!("git worktree add failed: {path}"));
-            return false;
-        }
-        // A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
-        repo::heal_submodule_urls(path);
+        return Ok(());
     }
-    link_vendor(main, path);
-    // A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate
-    // is built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current
-    // (ar-8514).
-    if !crate::deploy::stow::crate_borrow(Path::new(main), Path::new(path)) {
-        warn(&format!(
-            "a crate build named above does not run in {}; cargo build --release in its crate builds it",
-            base_name(path)
-        ));
+    let root = rows::root();
+    std::fs::create_dir_all(&root).map_err(|_| format!("cannot create {root}"))?;
+    let branch = repo::branch_name(main, n, &repo::stamp_now());
+    let add: [&str; 9] = [
+        "git", "-C", main, "worktree", "add", path, "-b", &branch, base,
+    ];
+    if !ok(to_stderr(&mut creds(&add))) {
+        return Err(format!("git worktree add failed: {path}"));
     }
-    hold(path);
-    true
+    // A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
+    repo::heal_submodule_urls(path);
+    Ok(())
 }
 
 /// Link the tree's tests/vendor (bats and its helpers, git-ignored, cloned once into the main checkout
@@ -496,19 +497,17 @@ fn link_vendor(main: &str, path: &str) {
 /// error left on screen.
 pub fn pane(main: &str, path: &str, n: &str, kind: &str, cmd: &str, pin: &str) -> i32 {
     let what = if kind == "recycle" {
-        format!("reusing idle {}", base_name(path))
+        format!("reusing idle {}", base_name(Path::new(path)))
     } else {
-        format!("cutting {}", base_name(path))
+        format!("cutting {}", base_name(Path::new(path)))
     };
-    let off = colour(C_OFF);
-    println!(
-        "{}wt: {what}, fetching and checking out...{off}",
-        colour(C_DIM)
-    );
+    let c = rows::Palette::get();
+    let off = c.off;
+    println!("{}wt: {what}, fetching and checking out...{off}", c.dim);
     let shell = crate::env_set("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let mut sh = Command::new(&shell);
     if prepare(main, path, n, kind, pin) {
-        println!("{}wt: ready.{off}", colour(C_SEL));
+        println!("{}wt: ready.{off}", c.green);
         if std::env::set_current_dir(path).is_err() {
             return 1;
         }
@@ -520,7 +519,7 @@ pub fn pane(main: &str, path: &str, n: &str, kind: &str, cmd: &str, pin: &str) -
     } else {
         println!(
             "\n{}wt: {what} FAILED, see above. This shell is in {main}.{off}",
-            colour(C_ERR)
+            c.red
         );
         if std::env::set_current_dir(main).is_err() {
             return 1;

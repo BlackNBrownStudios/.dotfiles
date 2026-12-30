@@ -21,7 +21,7 @@
 //!   (1 with the reason), `foreign-lock <path>` (0 with its reason), `idle-prompt <path>` (`<server> <pid>...`)
 //! - `state <path>` (`<state> TAB <reason>`), `gc-states`: the gc state words
 //! - `list`, `preview <path>`, `scan-repos`, `worktrees-of <main>` (`<path> TAB <branch>`): the picker
-//! - `lock <path>` (waits `WT_LOCK_WAIT`), `unlock <path>`, `repo-lock <repo>`, `repo-unlock <repo>`,
+//! - `lock <path>` (waits `WT_LOCK_WAIT`), `repo-lock <repo>`, `repo-unlock <repo>`,
 //!   `slot-take <name>`, `slot-claim <name> <repo>`, `slot-drop <name>`, `slot-claimed <name>`: locks
 //!   and claims, held as the `wt` run (`WT_SELF_PID`)
 //! - `slot-candidates <repo> <main>`, `next-slot <repo> <main> [-- <candidate>...]` (`N TAB fresh|recycle`)
@@ -63,7 +63,7 @@ const USAGE: &str =
      heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
      current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
      await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state, gc-states, list, \
-     preview, scan-repos, worktrees-of, lock, unlock, repo-lock, repo-unlock, slot-take, slot-claim, slot-drop, \
+     preview, scan-repos, worktrees-of, lock, repo-lock, repo-unlock, slot-take, slot-claim, slot-drop, \
      slot-claimed, slot-candidates, next-slot, recycle, agent-world, focus, pane-cmd, run, new, prepare, prepare-pane, \
      hold or ensure-session, with their arguments";
 
@@ -119,6 +119,17 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        _ => new_verb(&a)
+            .or_else(|| state_verb(&a))
+            .or_else(|| rows_verb(&a))
+            .unwrap_or_else(|| usage(USAGE)),
+    }
+}
+
+/// The `wt/new.rs` verbs (P7d): `wt new` and the halves of it a pane, reap and archive call. None for
+/// any other verb, which `run` answers.
+fn new_verb(a: &[&str]) -> Option<i32> {
+    Some(match a {
         ["new", rest @ ..] => new::new(rest),
         ["prepare", m, p, n, k] => yes(new::prepare(m, p, n, k, "")),
         ["prepare", m, p, n, k, pin] => yes(new::prepare(m, p, n, k, pin)),
@@ -130,10 +141,8 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ["ensure-session", name, dir] => yes(new::ensure_session(name, dir)),
-        _ => state_verb(&a)
-            .or_else(|| rows_verb(&a))
-            .unwrap_or_else(|| usage(USAGE)),
-    }
+        _ => return None,
+    })
 }
 
 /// The `wt/state.rs` verbs (P7b): a tree's tmux state and the reasons it is held, occupied or
@@ -241,10 +250,6 @@ fn lock_verb(a: &[&str]) -> Option<i32> {
     use std::path::Path;
     Some(match a {
         ["lock", p] => yes(slots::lock(Path::new(p))),
-        ["unlock", p] => {
-            slots::unlock(Path::new(p));
-            0
-        }
         ["repo-lock", r] => yes(slots::lock(&slots::repo_lock_path(r))),
         ["repo-unlock", r] => {
             slots::unlock(&slots::repo_lock_path(r));
