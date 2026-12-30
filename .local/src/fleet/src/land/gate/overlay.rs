@@ -301,6 +301,10 @@ impl<'a> Trees<'a> {
 
     /// The vendored bats of this checkout or the stowed one, else the ones the head's own setup steps vendor.
     // gate: none
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves the vendored tests and a built binary into the overlay"
+    )]
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["-C", &self.conf.dir, "rev-parse", "--show-toplevel"]).unwrap_or_default();
         let known = [
@@ -445,6 +449,10 @@ impl<'a> Trees<'a> {
     /// every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
     /// Each REV builds once per gate, in the clones' own target: cargo hashes the clone's absolute path, so a target kept
     /// across landings was never reused and left about 1G each, 80G on hp-victus in two days (ar-10933).
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves the vendored tests and a built binary into the overlay"
+    )]
     fn core(&self, rev: &str) -> Gate {
         let public = self.path("pub");
         git(&["-C", &public, "checkout", "-qf", "--detach", rev])

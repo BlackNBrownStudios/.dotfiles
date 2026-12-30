@@ -2,9 +2,14 @@
 # reinstalled tool or a test's fresh stub (ETXTBSY) is retried, not reported as a failure. A tool finds itself through front::own_exe,
 # which still works when a rebuild has replaced the running file.
 # A raw call skipped it and flaked a test red on #6183 (ar-10332).
+# A file is written whole through agent_core::files::replace (or replace_mode, replace_private,
+# replace_stamped), the one temp-and-rename: hand-rolled ones shared a fixed `<file>.tmp` between
+# writers (ar-12364). A real move (a file or directory to a new name, a staged file committed later)
+# carries #[allow(clippy::disallowed_methods, reason = "...")] naming what it moves.
 disallowed-methods = [
     { path = "std::process::Command::output", reason = "use crate::output, which retries ETXTBSY" },
     { path = "std::process::Command::status", reason = "use crate::status, which retries ETXTBSY" },
     { path = "std::process::Command::spawn", reason = "use crate::spawn, which retries ETXTBSY" },
+    { path = "std::fs::rename", reason = "write a file through agent_core::files::replace; a real move carries an allow saying what it moves" },
     { path = "std::env::current_exe", reason = "use crate::front::own_exe: after a rebuild this reads `<path> (deleted)`, which cannot be run" },
 ]

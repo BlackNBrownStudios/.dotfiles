@@ -1220,12 +1220,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         }
     }
     let text = batch_cut(env, &today) + &batch_plans::rows(env, &today);
-    let tmp = format!("{file}.{}.tmp", std::process::id());
-    if std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::rename(&tmp, file))
-        .is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
+    if agent_core::files::replace(Path::new(file), text).is_err() {
         return (String::new(), 1);
     }
     eprintln!("agent-ask batch: cut today's batch");

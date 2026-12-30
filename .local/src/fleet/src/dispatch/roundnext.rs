@@ -267,6 +267,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test renames a file over the watched one"
+    )]
     fn a_wake_is_named_moved_before_the_call_or_during_it_and_another_files_write_is_not() {
         let w = wake("moved");
         let mut live = child();
