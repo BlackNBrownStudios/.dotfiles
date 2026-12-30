@@ -17,9 +17,9 @@ ci_built() {
   printf '#!/bin/sh\necho "CI %s"\n' "$1" >"$SANDBOX/artifact/deploy-bin-$key/$1"
 }
 
-# ci_run <head branch> <head repository id>: the run gh's artifacts came from
+# ci_run <head branch> <head repository id> [commit]: the run gh's artifacts came from, of f's first commit by default
 ci_run() {
-  jq -n --arg b "$1" --argjson r "$2" '{artifacts: [{expired: false, workflow_run: {id: 7, repository_id: 1, head_repository_id: $r, head_branch: $b}}]}' >"$SANDBOX/artifacts.json"
+  jq -n --arg b "$1" --argjson r "$2" --arg c "${3:-$(git -C "$SANDBOX/pub-up" rev-list --max-parents=0 HEAD)}" '{artifacts: [{expired: false, workflow_run: {id: 7, head_sha: $c, repository_id: 1, head_repository_id: $r, head_branch: $b}}]}' >"$SANDBOX/artifacts.json"
 }
 
 setup_gh() {
@@ -97,9 +97,12 @@ compile_no() {
   assert_success
   assert_line '~: rebuilt agent-queue (cargo build --release)'
   assert_equal "$(cat "$PUB/f")" v2
+  # the log says why it was not CI's
+  run grep -rhF 'cargo builds agent-queue at' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'CI has no build of it yet'
 }
 
-@test "an artifact by the right name from a pull request's run, or a fork's branch named main, is not installed" {
+@test "an artifact by the right name from a pull request's run, or a fork's branch named main, or a queue run thrown out, is not installed" {
   rust_tool fleet agent-queue 500 front
   inputs
   setup_gh
@@ -110,6 +113,10 @@ compile_no() {
   run "$PULL" --now "$PUB"
   assert_line --partial 'CI has no build of it yet'
   ci_run main 2
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'CI has no build of it yet'
+  # a queue run of a pull request that never reached main
+  ci_run gh-readonly-queue/main/pr-2-abc 1 "$(git -C "$PUB" commit-tree -m thrown-out 'HEAD^{tree}')"
   run "$PULL" --now "$PUB"
   assert_line --partial 'CI has no build of it yet'
   assert_equal "$(cat "$PUB/f")" v1
@@ -144,4 +151,29 @@ compile_no() {
   run "$PULL" --now "$PUB"
   assert_line --partial "run 7's build needs a newer C library than this machine has"
   assert_equal "$(cat "$PUB/f")" v1
+  # and is not downloaded again
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_line --partial "run 7's build needs a newer C library than this machine has"
+  run ! grep -q '^gh run download ' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "with DOTFILES_COMPILE=no a local file a restore would clear does not let the checkout move without CI's build" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  echo v2 >"$PUB/f" # already the upstream's bytes, so the merge restores it and goes through
+  local head
+  head=$(head_of "$PUB")
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial "until CI's build of"
+  assert_equal "$(head_of "$PUB")" "$head"
+  # NEGATIVE CONTROL: with the build there it moves
+  ci_built agent-queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(head_of "$PUB")" "$(head_of "$SANDBOX/pub-up")"
 }

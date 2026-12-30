@@ -26,12 +26,17 @@ env:
   DOCKER_NETWORK: bridge    # cargo fetches the crates
 
 jobs:
-  build:
-    name: deploy binaries
+  key:
+    name: deploy build key
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      week: ${{ steps.key.outputs.week }}
+      have: ${{ steps.key.outputs.have }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 5
         with:
           filter: blob:none
@@ -47,34 +52,72 @@ jobs:
             !*.wav
             !*.pb
             /.local/src/**
+      # A build counts when its commit is this one or behind it, as a machine reads it (ci_fetch): a queue run of a pull
+      # request that was thrown out is of a commit no machine will have.
       - name: Is this Rust built already
         id: key
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           . .local/lib/crate-links.sh
-          key=$(deploy_key . HEAD)
-          echo "key=$key" >>"$GITHUB_OUTPUT"
-          echo "week=$(date -u +%G-W%V)" >>"$GITHUB_OUTPUT"
-          # The same runs a machine takes a build from (ci_fetch).
-          have=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=deploy-bin-$key&per_page=30" --jq '[.artifacts[]
-            | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
-            | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | .id][0] // empty')
-          echo "have=$have" >>"$GITHUB_OUTPUT"
-          echo "deploy-bin-$key: ${have:+built by run $have}${have:-not built yet}" | tee -a "$GITHUB_STEP_SUMMARY"
+          key=$(deploy_key . HEAD) have=''
+          while read -r id sha; do
+            case $(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$GITHUB_SHA?per_page=1" --jq .status) in
+              ahead | identical) have=$id; break ;;
+            esac
+          done < <(deploy_runs "$GITHUB_REPOSITORY" "$key")
+          { echo "key=$key"; echo "week=$(date -u +%G-W%V)"; echo "have=$have"; } >>"$GITHUB_OUTPUT"
+          if [ -n "$have" ]; then what="built by run $have"; else what='not built yet'; fi
+          echo "deploy-bin-$key: $what" | tee -a "$GITHUB_STEP_SUMMARY"
+  build:
+    name: deploy build (${{ matrix.half }})
+    needs: key
+    if: needs.key.outputs.have == ''
+    runs-on: ubuntu-24.04
+    # measured: 7 min 53 s for both halves in one job (run 52806637552, 2026-12-30)
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        half: [front, rest]
+    steps:
+      - *checkout
       - uses: ./.github/actions/test-image
-        if: steps.key.outputs.have == ''
         with:
-          week: ${{ steps.key.outputs.week }}
+          week: ${{ needs.key.outputs.week }}
       - name: Build
-        if: steps.key.outputs.have == ''
-        run: tests/docker.sh --run tests/deploy-bins.sh deploy-bin
+        env:
+          HALF: ${{ matrix.half }}
+        run: tests/docker.sh --run tests/deploy-bins.sh build "$HALF" deploy-bin
       - name: Upload
-        if: steps.key.outputs.have == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         timeout-minutes: 5
         with:
-          name: deploy-bin-${{ steps.key.outputs.key }}
+          name: deploy-half-${{ matrix.half }}
+          path: deploy-bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  # One artifact of both, so a machine never finds half a build.
+  publish:
+    name: deploy binaries
+    needs: [key, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        timeout-minutes: 5
+        with:
+          pattern: deploy-half-*
+          path: deploy-bin
+          merge-multiple: true
+      - name: Every tool is there
+        run: tests/deploy-bins.sh check deploy-bin
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 5
+        with:
+          name: deploy-bin-${{ needs.key.outputs.key }}
           path: deploy-bin
           if-no-files-found: error
           overwrite: true

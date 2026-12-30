@@ -162,13 +162,22 @@ rust_paths() {
 }
 
 # deploy_key <checkout> <rev> -> the name of the deploy build of <rev> for this kind of machine (main-bins.yml's
-# artifact is deploy-bin-<key>): a hash of the OS and architecture and the git id of every file the build reads, its
-# toolchain, image and build script too, so two commits with the same Rust share one build. Fails with rust_paths.
+# artifact is deploy-bin-<key>): a hash of the OS and architecture and the git id of every file the build reads, and of
+# those that say how it is built, so two commits with the same Rust share one build. Fails with rust_paths.
 deploy_key() {
   local p list paths=()
   list=$(rust_paths "$1" "$2") || return 1
   while IFS= read -r p; do [ -z "$p" ] || paths+=("$p"); done <<<"$list"
-  { uname -sm; git -C "$1" ls-tree -r "$2" -- "${paths[@]}" tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env tests/deploy-bins.sh; } |
-    git hash-object --stdin
+  { uname -sm; git -C "$1" ls-tree -r "$2" -- "${paths[@]}" tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env tests/docker.sh \
+    tests/deploy-bins.sh .github/actions/test-image .github/workflows/main-bins.yml; } | git hash-object --stdin
+}
+
+# deploy_runs <owner/repo> <key> -> "<run id> <commit>" of each run holding deploy-bin-<key>, newest first. Only a run of
+# the repo's main or its merge queue: any pull request's, a fork's too, can upload an artifact by this name. A queue run
+# can still be of a commit that never reached main, so a caller checks the commit.
+deploy_runs() {
+  timeout 60 gh api "repos/$1/actions/artifacts?name=deploy-bin-$2&per_page=30" --jq '.artifacts[]
+    | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)
+    | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null
 }
 # Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch
