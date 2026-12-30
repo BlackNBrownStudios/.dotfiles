@@ -36,9 +36,13 @@ fn snapshot(r: &Rail) -> Option<Part> {
         }],
     };
     let Some(age) = &r.age else {
-        return r
-            .stale
-            .then(|| tile("unknown", Tone::Bad, vec![Run::new("stale", Tone::Dim)]));
+        return r.stale.then(|| {
+            tile(
+                crate::reading::NO_DATA,
+                Tone::Bad,
+                vec![Run::new("stale", Tone::Dim)],
+            )
+        });
     };
     let said = match (&r.as_of, r.stale) {
         (Some(a), true) => format!("stale, as of {a}"),
