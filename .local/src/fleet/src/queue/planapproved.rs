@@ -202,17 +202,15 @@ impl Approval<'_> {
 
     /// A plan with more than one open phase is a chain (planning.md, Chain:): its phases go to the queue
     /// now, at the event that makes them work, so no later scan has to find the plan (ar-8289). A human's
-    /// own session with no queue item keeps the first open phase, filed running under that session, unless
-    /// `whole`: a plan whose epic was just proposed keeps none, as reconcile_plans files it.
+    /// own session with no queue item keeps the first open phase, filed running under that session.
     /// Every outcome is one line in the chain log, the started line first, so a hook killed past its
     /// timeout still leaves one.
-    fn chain(&self, whole: bool, said: &mut Vec<String>) {
+    fn chain(&self, said: &mut Vec<String>) {
         let (count, first) = self.open();
         if count <= 1 {
             return self.note("not a chain", count, None);
         }
-        let keep =
-            (!whole && self.caller.human_session() && self.caller.item.is_empty()).then_some(first);
+        let keep = (self.caller.human_session() && self.caller.item.is_empty()).then_some(first);
         self.note("started", count, None);
         let mut words = vec![
             "--plan",
@@ -292,7 +290,7 @@ impl Approval<'_> {
 pub fn approve(a: &Approval) -> Vec<String> {
     let mut said = Vec::new();
     let Some(title) = plans::read(&a.plan).and_then(|t| plans::epic_new(&t)) else {
-        a.chain(false, &mut said);
+        a.chain(&mut said);
         return said;
     };
     let line = planfile::verdicts(a.notes, None, None, std::slice::from_ref(&a.plan));
@@ -309,7 +307,7 @@ pub fn approve(a: &Approval) -> Vec<String> {
             let (rc, told) = planfile::propose(a.notes, &a.plan, &a.board, &title);
             said.push(told);
             if rc == 0 {
-                a.chain(true, &mut said);
+                a.chain(&mut said);
             }
         }
         "unknown" => {

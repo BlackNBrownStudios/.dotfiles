@@ -328,22 +328,23 @@ fn a_signal_during_the_add_logs_interrupted_or_the_adds_own_outcome_when_it_fini
 }
 
 #[test]
-fn an_epic_new_filed_in_the_approval_queues_its_whole_chain_in_the_same_call() {
+fn an_epic_new_filed_in_the_approval_queues_its_chain_and_keeps_phase_1_here() {
     let t = T::new(&format!(
         "{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"
     ));
     let add = Add::new(0, "");
     let out = said(&t, HUMAN, &Fake::new(&[("ptask", 0, FILED)]), &add);
-    // no --keep: this session does not start phase 1 of a plan whose epic it just proposed
+    // kept like any hand approval's, or dispatch starts phase 1 beside the session already on it
     assert_eq!(
         add.words(),
         [format!(
-            "--plan {} --project agame --from auto:plans",
+            "--plan {} --project agame --from auto:plans --keep 1",
             t.path()
         )]
     );
     assert!(
-        out.contains("filed as ag-9") && out.contains("is in the queue."),
+        out.contains("filed as ag-9")
+            && out.contains("is in the queue, phase 1 running under this session"),
         "{out}"
     );
     assert_eq!(t.log(), ["started 2 null", "filed 2 0"]);
