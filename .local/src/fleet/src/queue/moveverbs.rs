@@ -798,6 +798,23 @@ fn trainee_outcome(
     lane_outcome(ends, trainee_run, "review", to, status, end, "", "").filter(|(o, _, _)| o == "ok")
 }
 
+/// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
+/// `at:` hold still ahead of `now` (UTC `Z` stamp): a timed wait the run chose, e.g. a proof chain
+/// (UNRATED_CAUSES), so no redo counts against the pair. A stale or unreadable `at:` tag holds nothing, so a run
+/// that died on an item whose time has passed is still a redo.
+fn deferred_cause<'a>(to: &str, cause: &'a str, tags: &str, queued: &str, now: &str) -> &'a str {
+    let ahead = to == "queued"
+        && cause.is_empty()
+        && super::items::at_ready(tags, Some(queued))
+            .iter()
+            .any(|t| t.as_str() > now);
+    if ahead {
+        "deferred"
+    } else {
+        cause
+    }
+}
+
 /// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
 fn file_lane(run: &str, o: &str, c: &str, why: &str) {
     let mut cmd = Command::new("model-lane");
@@ -824,6 +841,13 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         .flatten()
         .unwrap_or_else(|| mv.dest.clone());
     println!("{}: {} -> {}", m.slug, mv.from, m.to);
+    let cause = deferred_cause(
+        &m.to,
+        &m.cause,
+        &store::field(&dest, "tags"),
+        &store::field(&dest, "queued"),
+        &clock::utc_z(clock::now_f64() as i64),
+    );
     let filed = lane_outcome(
         ends,
         &mv.run,
@@ -831,7 +855,7 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         &m.to,
         &m.status,
         &mv.end,
-        &m.cause,
+        cause,
         &lane_note(&dest),
     );
     if let Some((o, c, why)) = filed {
@@ -1295,6 +1319,32 @@ mod tests {
         assert_eq!(of("queued", "running", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", ""), None);
         assert_eq!(of("queued", "queued", "", "", ""), None);
+    }
+
+    // ar-12188: a run's own move to queued behind an at: hold is a by-design deferral, not a redo.
+    #[test]
+    fn a_requeue_behind_an_at_hold_is_unrated() {
+        let e = ends();
+        let now = "2026-12-30T08:00:00Z";
+        let dc = |to: &str, cause: &'static str, tags: &str| {
+            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now)
+        };
+        let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
+        assert_eq!(cause, "deferred");
+        assert_eq!(
+            lane_outcome(&e, "r1", "running", "queued", "", "", cause, ""),
+            Some(("unrated".into(), "deferred".into(), String::new()))
+        );
+        // no hold, a stale or unreadable hold (a run that died after its time), a named cause, another destination
+        assert_eq!(dc("queued", "", "urgent"), "");
+        assert_eq!(dc("queued", "", "at:2000-01-01T09:00"), "");
+        assert_eq!(dc("queued", "", "at:soon"), "");
+        assert_eq!(dc("queued", "fix-ci", "at:2099-12-31T09:00"), "fix-ci");
+        assert_eq!(dc("review", "", "at:2099-12-31T09:00"), "");
+        assert_eq!(
+            lane_outcome(&e, "r1", "running", "queued", "", "", "", ""),
+            Some(("redo".into(), "requeue".into(), String::new()))
+        );
     }
 
     // ar-11913: an approved diff landed by a later Claude start rates the trainee's run ok as well.

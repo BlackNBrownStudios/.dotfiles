@@ -55,6 +55,20 @@ pub(super) struct Routed {
     pub why: String,
     /// Claude was the one harness to try.
     pub claude_only: bool,
+    /// The item names its harness and that harness refuses it for what the item is (its project, tier,
+    /// kind, model or capabilities), which no later pass changes: an item no agent may ever take.
+    pub lasting: bool,
+}
+
+impl Routed {
+    /// route_place's rc for an answer with no harness: 2 for claude alone, 3 for an item no pass starts, else 1.
+    pub fn rc(&self) -> i32 {
+        match (self.claude_only, self.lasting) {
+            (true, _) => 2,
+            (_, true) => 3,
+            _ => 1,
+        }
+    }
 }
 
 pub(super) struct Router {
@@ -385,23 +399,20 @@ impl Router {
         (tier > 1).then(|| format!("pay-per-use takes tier-1 work only, and this is tier {tier}"))
     }
 
-    /// Why the harness, not claude, cannot take the item now; the first refusal wins.
-    fn refusal(
+    /// Why the harness, not claude, cannot take the item for what the item is, whatever the pass: the
+    /// first refusal wins. No later pass lifts one, unlike a downed gateway, a metered source's account
+    /// room or a source that is spent (`pass_why`).
+    fn lasting_why(
         &self,
         it: &Value,
         v: &Value,
         (h, m): (&str, &str),
         pinned: bool,
         excluded: &mut Option<Excluded>,
-        pass: &Pass,
     ) -> Option<String> {
         let s = &self.sources;
-        let src = s.text(h, "source");
-        if src.is_empty() {
+        if s.text(h, "source").is_empty() {
             return Some(format!("no source in {}", s.file));
-        }
-        if super::gateway::spends_gateway(&s.map, h) && pass.gateway_down.is_some() {
-            return pass.gateway_down.clone();
         }
         let sandboxed = !s.text(h, "sandbox").is_empty();
         let own = s
@@ -414,15 +425,29 @@ impl Router {
         if m.is_empty() {
             return Some("the item names no model: for it".into());
         }
-        let metered = !pinned && s.is(h, "metered");
         self.headless_why(h, it, excluded)
             .or_else(|| self.needs_why(h, it, pinned))
-            .or_else(|| {
-                metered
-                    .then(|| self.metered_why(it, v, &format!("{h}:{m}"), pass))
-                    .flatten()
-            })
-            .or_else(|| s.held(h, m, &src))
+    }
+
+    /// Why a pass cannot give the harness the item now, though the item suits it: its gateway is down,
+    /// its metered overflow has no place, or its source is spent. The first wins.
+    fn pass_why(
+        &self,
+        it: &Value,
+        v: &Value,
+        (h, m): (&str, &str),
+        pinned: bool,
+        pass: &Pass,
+    ) -> Option<String> {
+        let s = &self.sources;
+        if super::gateway::spends_gateway(&s.map, h) && pass.gateway_down.is_some() {
+            return pass.gateway_down.clone();
+        }
+        let metered = !pinned && s.is(h, "metered");
+        metered
+            .then(|| self.metered_why(it, v, &format!("{h}:{m}"), pass))
+            .flatten()
+            .or_else(|| s.held(h, m, &s.text(h, "source")))
     }
 
     /// The harnesses that may take the item now, in cost order. Each refused one is named in `why`, so
@@ -442,13 +467,16 @@ impl Router {
                     ok: Vec::new(),
                     why: format!("the trainee floor starts {who} as a trainee only, and it is none for this item"),
                     claude_only: false,
+                    lasting: false,
                 };
             }
             cands = Value::Arr(kept);
         }
         let (mut ok, mut why, mut excluded) = (Vec::new(), Vec::new(), None);
+        let mut lasting = pinned && pass.floor.is_none();
         for (h, m) in self.ordered(&cands, &pass.account_dir) {
             let (no, model) = if h == "claude" {
+                lasting = false; // mechanism: claude's refusal is an account's room, which a later pass changes
                 let no = if !pass.account_room {
                     Some("no account has room".into())
                 } else {
@@ -456,7 +484,14 @@ impl Router {
                 };
                 (no, "")
             } else {
-                let no = self.refusal(it, v, (&h, &m), pinned, &mut excluded, pass);
+                let own = self.lasting_why(it, v, (&h, &m), pinned, &mut excluded);
+                // A sandbox refusal the gate does not make is the ladder's room (`trainee_why`), which a later pass changes.
+                let ladder = own
+                    .as_deref()
+                    .is_some_and(|w| w.starts_with("runs in a sandbox"))
+                    && self.gate.why(it, Some(&h)).is_none();
+                lasting &= own.is_some() && !ladder;
+                let no = own.or_else(|| self.pass_why(it, v, (&h, &m), pinned, pass));
                 (no, m.as_str())
             };
             match no {
@@ -465,6 +500,13 @@ impl Router {
             }
         }
         Routed {
+            // An unreadable map, stack list or exclusion list is a bad read, which the next pass may not repeat.
+            lasting: lasting
+                && ok.is_empty()
+                && !why.is_empty()
+                && self.sources.map != Value::Null
+                && self.matrix.is_some()
+                && excluded != Some(Excluded::Unread),
             ok,
             why: why.join("; "),
             claude_only: pass.floor.is_none() && launch::claude_only(&cands),
@@ -534,8 +576,7 @@ mod tests {
         }
     }
 
-    const ITEM: &str =
-        r#"{"slug":"x","project":"game","type":"fix","points":1,"title":"fix the menu"}"#;
+    const ITEM: &str = r#"{"slug":"x","project":"game","type":"fix","title":"fix the menu"}"#;
 
     /// The candidates allowed and the reasons, for a verdict that lists each harness at its fit.
     fn routed(r: &Router, it: &str, cands: &[(&str, u8)], p: &Pass) -> (Vec<String>, String) {
@@ -622,6 +663,51 @@ mod tests {
     }
 
     #[test]
+    fn an_item_whose_own_harness_refuses_it_for_what_it_is_is_lasting() {
+        let r = router();
+        let lasting = |it: &str, p: &Pass| r.route(&v(it), &Value::Null, p).lasting;
+        let pin = |h: &str, m: &str| {
+            format!(
+                r#"{{"slug":"x","project":"game","type":"fix","title":"t","agent":"{h}","model":"{m}"}}"#
+            )
+        };
+        // no model, and a max_tier the map does not make sense of: nothing a later pass changes
+        assert!(lasting(&pin("codex", ""), &pass()));
+        assert_eq!(
+            r.route(&v(&pin("codex", "")), &Value::Null, &pass()).rc(),
+            3
+        );
+        assert!(lasting(&pin("bad", "m"), &pass()));
+        // NEGATIVE CONTROLS: a taker, a downed gateway, claude's account room and an unpinned item wait
+        assert!(!lasting(&pin("codex", "sol"), &pass()));
+        let down = Pass {
+            gateway_down: Some("the gateway is down".into()),
+            ..pass()
+        };
+        assert!(!lasting(&pin("gw", "m"), &down));
+        let full = Pass {
+            account_room: false,
+            ..pass()
+        };
+        assert!(!lasting(&pin("claude", ""), &full));
+        assert!(!lasting(ITEM, &full));
+        // NEGATIVE CONTROL: an unreadable map is a bad read, not a refusal of the item
+        let blind = Router::of("null", ROWS);
+        assert!(
+            !blind
+                .route(&v(&pin("codex", "")), &Value::Null, &pass())
+                .lasting
+        );
+        assert_eq!(r.route(&v(ITEM), &Value::Null, &full).rc(), 2);
+        let unpinned = r.route(
+            &v(ITEM),
+            &v(r#"{"candidates":[{"harness":"bad","model":"m","fit":0}]}"#),
+            &pass(),
+        );
+        assert!(unpinned.ok.is_empty() && !unpinned.lasting);
+    }
+
+    #[test]
     fn a_headless_harness_takes_no_excluded_kind_and_none_when_the_list_is_unread() {
         let mut r = router();
         let it = |p: &str, t: &str| {
@@ -653,7 +739,7 @@ mod tests {
     #[test]
     fn a_max_tier_holds_every_row_past_it() {
         let r = router();
-        let t2 = v(r##"{"slug":"x","type":"fix","title":"t","tags":"tier2","points":1}"##);
+        let t2 = v(r##"{"slug":"x","type":"fix","title":"t","tags":"tier2"}"##);
         assert!(r
             .tier_why("low", &t2)
             .unwrap()

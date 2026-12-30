@@ -16,12 +16,13 @@ setup() {
   assert_output true
 }
 
-# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it. The env
-# name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
+# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it: Bash was 14.4M of
+# 18.5M tool chars in hand sessions before their first compaction (2026-12-28), so the cap is 6000 (ar-12211).
+# The env name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
 @test "both settings cap a command's output in the context, and neither sets the env name that does not" {
   run jq -r '[.bashOutputMaxChars, (.env | has("BASH_MAX_OUTPUT_LENGTH"))] | join(" ")' "$CORE" "$FULL"
   assert_success
-  assert_output $'12000 false\n12000 false'
+  assert_output $'6000 false\n6000 false'
 }
 
 # A context edit that drops old history rewrites the cached conversation from that point on each

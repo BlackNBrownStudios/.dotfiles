@@ -322,75 +322,21 @@ fn done_without_evidence_is_refused() {
 }
 
 #[test]
-fn points_set_the_size_band_and_replace_old_points() {
+fn a_row_weighs_its_size_tag_alone() {
+    assert_eq!(projects::size_of("- [ ] r #size/l"), Some(8));
+    assert_eq!(projects::size_name("- [ ] r #size/m"), Some("m".into()));
+    // NEGATIVE CONTROL: a retired #pts/ tag is no size and no weight.
+    assert_eq!(projects::size_name("- [ ] r #pts/5"), None);
+    assert_eq!(projects::size_of("- [ ] r #pts/13"), None);
+    // removing a stray one still works, so the open rows can be stripped
     let t = |v: &[&str]| v.iter().map(|t| tag_token(t).unwrap()).collect::<Vec<_>>();
-    let row = "- [ ] row #size/s #ai <!-- id:ar-1 -->";
-    assert_eq!(
-        retag(row, &t(&["pts/5"]), &[]),
-        "- [ ] row #ai #pts/5 #size/m <!-- id:ar-1 -->",
-        "points rewrite the size to their band"
-    );
-    let scored = "- [ ] row #ai #pts/5 #size/m <!-- id:ar-1 -->";
-    assert_eq!(
-        retag(scored, &t(&["pts/2"]), &[]),
-        "- [ ] row #ai #pts/2 #size/s <!-- id:ar-1 -->",
-        "new points replace the old ones, and the band follows"
-    );
-    assert_eq!(
-        retag(scored, &t(&["pts/3"]), &[]),
-        "- [ ] row #ai #size/m #pts/3 <!-- id:ar-1 -->",
-        "the same band keeps the size where it is"
-    );
-    assert!(tag_token("pts/4").is_err(), "4 is off the scale");
-    assert!(tag_token("pts/x").is_err());
-    assert!(
-        tag_token("pts/21").is_err(),
-        "xl is an epic's #size/, never points"
-    );
-    assert!(tag_token("pts/+5").is_err(), "digits only");
-    assert_eq!(
-        tag_token("pts/05").unwrap(),
-        "#pts/5",
-        "written back canonical"
-    );
-    assert_eq!(
-        retag(scored, &t(&["pts/8", "size/s"]), &[]),
-        "- [ ] row #ai #pts/8 #size/l <!-- id:ar-1 -->",
-        "points win over a size added beside them"
-    );
-    assert_eq!(
-        retag(scored, &t(&["size/l"]), &[]),
-        "- [ ] row #ai #size/l <!-- id:ar-1 -->",
-        "a bare resize drops the points it overrides"
-    );
     assert_eq!(
         retag(
-            "- [ ] row #pts/3 #ai #pts/8 #size/m <!-- id:ar-1 -->",
-            &t(&["pts/1"]),
-            &[]
+            "- [ ] row #pts/3 #size/m <!-- id:ar-1 -->",
+            &[],
+            &t(&["pts/3"])
         ),
-        "- [ ] row #ai #pts/1 #size/s <!-- id:ar-1 -->",
-        "every stray points tag goes"
-    );
-    assert_eq!(
-        projects::size_name("- [ ] r #pts/5"),
-        Some("m".into()),
-        "no size tag: the band"
-    );
-    assert_eq!(
-        projects::size_of("- [ ] r #pts/13 #size/l"),
-        Some(13),
-        "points are the weight"
-    );
-    assert_eq!(
-        projects::size_of("- [ ] r #size/l"),
-        Some(8),
-        "no points: the size weighs"
-    );
-    assert_eq!(
-        projects::points_of("- [ ] r #pts/4 #size/m"),
-        None,
-        "off-scale points are unscored"
+        "- [ ] row #size/m <!-- id:ar-1 -->"
     );
 }
 

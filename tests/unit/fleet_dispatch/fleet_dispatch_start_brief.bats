@@ -255,7 +255,7 @@ load 'common'
   assert_output ''
   # an open sheet on the board: the gate goes on before the line, so a refused tag leaves no line on it
   row game agent gm-7 "- [ ] fix(game): on the sheet $T #ask/sheet9/line <!-- id:gm-7 -->"
-  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (leave): y\n' > "$HOME/.agent/asks/game/sheet9.md"
+  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (sheet): y\n' > "$HOME/.agent/asks/game/sheet9.md"
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_success

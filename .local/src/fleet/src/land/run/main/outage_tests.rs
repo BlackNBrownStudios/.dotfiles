@@ -22,6 +22,8 @@ fn outage(s: &Script) -> Land {
     s.ok("outage-note", LINE);
     s.ok("-- labels", "");
     s.ok("-- state .state", "MERGED");
+    // The item's draw the land rules' tier-3 `sample` reads.
+    s.ok("cksum", "1 9");
     for quiet in [
         "agent-queue ",
         "fleet-dispatch item-tier",

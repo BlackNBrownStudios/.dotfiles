@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, options,
-    relay, route, session, Say,
+    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, relay,
+    route, session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -1129,16 +1129,15 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 }
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
-/// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
-/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
+/// joins an open ask. Exit 1, nothing written, when the ask is gone or not pending; 2 on a bad
+/// call; 3 when the write failed.
 pub fn line(env: &Env, words: &[String]) -> Out {
-    let (spec, id, text) = match options::line_args(words) {
-        Ok(args) => args,
-        Err(why) => {
-            eprintln!("{why}");
-            return (String::new(), 2);
-        }
-    };
+    let id = words.first().map_or("", String::as_str);
+    let text = oneline(&words.get(1..).unwrap_or_default().join(" "));
+    if id.is_empty() || id.starts_with('-') || text.is_empty() {
+        eprintln!("usage: agent-ask line <id> <text...>");
+        return (String::new(), 2);
+    }
     let Some(f) = env.find(id) else {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
@@ -1153,8 +1152,7 @@ pub fn line(env: &Env, words: &[String]) -> Out {
             return Ok(1);
         }
         let context = format!("{} - {text}", a.get("context"));
-        let mut pairs = vec![("context".to_string(), context)];
-        pairs.extend(options::line_fields(&a, spec));
+        let pairs = [("context".to_string(), context)];
         Ok(if set::set_fields(&f, &pairs, true).is_ok() {
             0
         } else {

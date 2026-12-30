@@ -63,7 +63,7 @@ test("the table draws the server's rows, chips and dropdowns with no day heading
   fresh();
   run("ast.render()");
   const h = box.innerHTML;
-  assert.equal((h.match(/<h2/g) || []).length, 1, "one head, no day headings");
+  assert.equal((h.replace(/<dialog[^]*?<\/dialog>/g, "").match(/<h2/g) || []).length, 1, "one head, no day headings (the Filters sheet's title is the kit's)");
   assert.match(h, /^<div id="actions-head"><div class="kb-phead"><h2 class="sec">Actions <span class="n">2 of 3<\/span><\/h2><\/div>/, "the page head counts the rows shown of the total");
   assert.doesNotMatch(h, /class="bhead"/);
   assert.match(h, /class="on" data-twin="hours" data-tval="">24h<\/button>/, "the window is the lit button");
@@ -188,7 +188,7 @@ test("a triaged trip's cell reads trigger -> triage and opens its fix", () => {
   ast.data = answer([trip]);
   run("ast.render()");
   assert.match(box.innerHTML, /<td class="wrap"><a href=/, "the text column wraps, as the column taking the room left");
-  assert.match(box.innerHTML, /<a href="https:\/\/github.com\/o\/r\/pull\/7">nightly is red -&gt; triage: route agent nightly-fix, PR o\/r#7<\/a>/);
+  assert.match(box.innerHTML, /<a href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">nightly is red -&gt; triage: route agent nightly-fix, PR o\/r#7<\/a>/);
 });
 
 // actbar.js AB.bars holds one entry per bar ever drawn (a due line, an opened item), so a page left

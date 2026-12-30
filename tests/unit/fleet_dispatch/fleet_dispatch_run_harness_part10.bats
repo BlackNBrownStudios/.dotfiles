@@ -12,9 +12,9 @@ load 'fleet_dispatch_run_harness_part2'
   srcs go:ok:0.1 codex:reserve:5   # codex without room: an item routed to it would start there
   run_room 0
   agent-queue add --project game --slug p --priority high "plain p" >/dev/null
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   # Negative control first: no candidates, the floor says it is shut, and with every run unit held nothing starts.
-  TRAINEE_LANE='{"candidates":[],"points":1}' run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  TRAINEE_LANE='{"candidates":[],"sizes":["s"]}' run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, lanes.yaml has no trainee: lane'
   assert_output --partial 'run units held, none free'
   assert_not_called 'opencode run'
@@ -25,7 +25,7 @@ load 'fleet_dispatch_run_harness_part2'
   refute_output --partial 'started queue item p'
   # t-one holds go's one slot now (claude-acct room --source counts it): the next pass starts no trainee row and says why.
   src_shut go 'go: its 1 live sessions are all it takes (max_live 1)'
-  agent-queue add --project game --slug t-two --priority low --tags tier1 "Fix the menu label #pts/1" >/dev/null
+  agent-queue add --project game --slug t-two --priority low --tags tier1 "Fix the menu label #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: gotrain: go: its 1 live sessions are all it takes (max_live 1)'
   refute_output --partial 'started queue item t-two'
@@ -44,7 +44,7 @@ load 'fleet_dispatch_run_harness_part2'
   srcs go:ok:0.1 codex:reserve:5
   run_room 1
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   # Negative control first: the gateway is not ready, so the floor is shut on both, and says so.
   stub curl 'echo "{\"status\":\"unhealthy\",\"db\":\"Not connected\"}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
