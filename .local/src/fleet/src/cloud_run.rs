@@ -147,9 +147,9 @@ fn await_pr(
     let deadline = crate::clock::now() + (timeout_min * 60) as i64;
     loop {
         // The store lags a new PR by up to its sync pass; a stale or failing store reads as no PR yet, said once a poll.
-        let (rc, out) = pr_store(&[repo, "--state", "all", "--since", &started]);
+        let (rc, out) = pr_store(&[repo, "--state", "all", "--since", started]);
         if rc == 0 {
-            if let Some(n) = crate::json::parse(&out).and_then(|v| pick(&v, slug, &started)) {
+            if let Some(n) = crate::json::parse(&out).and_then(|v| pick(&v, slug, started)) {
                 return Some(n);
             }
         } else {

@@ -96,7 +96,7 @@ fn good(word: &str) -> bool {
 /// The words of the step's newest outcome line, without its stamp and word.
 fn step_words(env: &Env, step: &str) -> String {
     let log = cat(env.dir(step).join("activity.log")).unwrap_or_default();
-    let Some(line) = log.lines().filter(|l| l.contains(" outcome=")).last() else {
+    let Some(line) = log.lines().rev().find(|l| l.contains(" outcome=")) else {
         return String::new();
     };
     let rest = line.split_once(" outcome=").map_or("", |(_, r)| r);
