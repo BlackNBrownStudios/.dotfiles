@@ -48,3 +48,4 @@ after_installed() {
   relink_moved
   restart_built <<<"${1%$'\n'}"
 }
+# Rust or bash: Bash: glue, the order of autopull's own after builds, installs and unit restarts, with no store | carried by: stays | system: dispatch
