@@ -18,6 +18,9 @@ setup() {
   XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
   # The agent_cpus drop-ins build_cpus reads: a fixture dir, never the runner's /etc/systemd/user.
   FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/systemd-user"
+  # The user slice build-scope.sh reads: none here, never the runner's, whose room a build would be capped to (as
+  # helpers/suite_home.bash does); slice_fixture sets one.
+  export BUILD_CGROUP="$BATS_TEST_TMPDIR/no-cgroup"
   mkdir -p "$HOME" "$BIN" "$XDG_RUNTIME_DIR" "$FLEET_CAP_DROPIN_DIR"
   mkdir "$HOME/.dotfiles"
   ln -s "$REPO_ROOT/.local" "$HOME/.dotfiles/.local"
