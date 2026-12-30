@@ -30,7 +30,7 @@ bins() { run bash "$ROOT/.local/bin/termux-bins" "$@"; }
 @test "the repo's list puts the notes CLI on the phone, built on the first host that answers, after it ran" {
   UNREACHABLE=workstation bins
   assert_success
-  assert_output --partial "installed $TERMUX_BINS_DIR/notes: notes 0.1.0"
+  assert_output --partial "installed $TERMUX_BINS_DIR/notes from razer: notes 0.1.0"
   run "$TERMUX_BINS_DIR/notes" --version
   assert_output "notes 0.1.0"
   run cat "$SSH_LOG"
