@@ -61,9 +61,9 @@ impl Cause {
 
     /// When a closed fix's patience ends: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
-    /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
-    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215), or `longest` when the close stamped a
-    /// CronJob's run beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
+    /// first read it, its fixer's or one agent-queue stamps at the close: a CronJob's alert's next run (ar-10954), any
+    /// other alert's rule range window past the close (ar-12512). A proves_at counts at most `most` after the close
+    /// (ar-4215), or `longest` when the close stamped its time beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
     /// stamped one when that starts before the deploy or is past its startingDeadlineSeconds. A later trip does not end
     /// the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
     fn holds_until(&self, i: &Value) -> i64 {
@@ -278,6 +278,12 @@ mod tests {
                 "just merged: held, its row kept",
             ),
             (closed(7200, "abc", None), 1, false, "merged, no proves_at"),
+            (
+                closed(1860, "abc", None),
+                1,
+                false,
+                "merged, no proves_at, past its 30m patience",
+            ),
             (closed(90000, "abc", Some(86400)), 1, false, "past the most"),
             (closed(7200, "", Some(3600)), -1, true, "a fix with no PR"),
             (closed(60, "", None), 1, false, "closed with no fix"),
@@ -285,10 +291,12 @@ mod tests {
             assert_eq!(cause().tries(&[&item]), tries, "{why}");
             assert_eq!(cause().proving(&[&item]), proving, "{why}");
         }
-        // With a CronJob's run stamped beside it, a proves_at counts up to `longest` after the close, its fixer's own
-        // later than that run too.
+        // With a time stamped beside it, a proves_at counts up to `longest` after the close, its fixer's own later than
+        // that run too. An alert rule's 1h window stamped at the close holds past the 30m patience (ar-12512).
         const DAY: i64 = 86400;
         for (ago, proves, run, tries, why) in [
+            (1860, 1740, 1740, -1, "an alert rule's 1h window, at 31m"),
+            (5460, -1860, -1860, 1, "an alert rule's 1h window, aged out"),
             (2 * DAY, DAY, DAY, -1, "the job's run"),
             (2 * DAY, 5 * DAY, 38 - 2 * DAY, -1, "its fixer's, later"),
             (2 * DAY, -3600, DAY, 1, "its fixer's, earlier"),
