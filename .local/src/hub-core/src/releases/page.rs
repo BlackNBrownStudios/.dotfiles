@@ -617,10 +617,7 @@ fn action_row(stage: &str, a: &Action) -> Row {
     let failing = says.len() > 1;
     let green = a.jobs.len() + 1 - says.len();
     if green > 0 {
-        says.push(format!(
-            "{green} job{} green",
-            if green == 1 { "" } else { "s" }
-        ));
+        says.push(format!("{} green", agent_core::fmt::counted(green, "job")));
     }
     says.push(a.jobs_note.full().to_string());
     says.retain(|s| !s.is_empty());
