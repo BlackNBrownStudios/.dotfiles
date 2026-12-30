@@ -4,7 +4,7 @@ Every place the dispatch code and its readers branch on a run type or a harness,
 
 ## Reading a row
 
-- Function is the function that holds the branch, `*` for every function of the file, `canary_*` for the functions of that name family, and `(top)` for lines outside any function.
+- Function is the function that holds the branch, `*` for every function of the file, `trainee_*` for the functions of that name family, and `(top)` for lines outside any function.
 - Kind: `branch` is an `if` or `case` on a run type, `name` is a list or constant that names run types and decides nothing, `owner` is a function that exists for one run type, `default` is a fallback to one run type.
 - Field is the profile field the branch reads, or the harness-map fact it reads: `host_tool` and `holds_claude_room` come from the map's `launcher`, and `end_classifier` and `outside_ends` are profile fields (ar-3981). The map keeps `launcher` (one source of truth, a profile never copies it); the map's per-harness `end_classifier` stays too, and `fleet_dispatch_run_types.bats` holds it equal to its run type's.
 - Phase is who ticks the row off: `ar-3981` (dispatch, the end and the requeue; still open), `done` (ar-3981, ar-3982 or ar-3937, which moved the watch and ready-probe branches, moved it onto the profiles), `open` (a fleet-bench or rollup reader still to move: ar-3982 moved the models table, its KPIs and the chain's canary test, and filed the rest as a follow-up row) or `keep`.
@@ -26,20 +26,19 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
 | `.local/src/fleet/src/dispatch/source_gate.rs` | `route_held` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
-| `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
+| `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee tuning keys | item_match | keep |
 | `.local/src/fleet/src/dispatch/adopt.rs` | `stamp` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet/src/dispatch/parked.rs` | `requeue` | branch | a tier-3 land owner item is reset to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/asks.sh` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `end_store` | branch | passes the Codex, opencode, agy and Claude record paths to the item-end and provider-hold-scan store ops, which decide (runend.rs) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_profiled` | branch | a harness no profile lists takes the profile of its launcher | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/core.sh` | `is_canary` | branch | the one test that an item is a canary item | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_pinned` | branch | an item is pinned when its agent is neither claude nor claude-cloud nor its routed one | default | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verb trainee-pool | item_match | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick from its cached verdict, else the item's own agent, claude when it names none | harnesses | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
-| `.local/src/fleet/src/dispatch/route.rs` | `takers` | branch | classes a host takes: canary and trainee | item_match | keep |
+| `.local/src/fleet/src/dispatch/route.rs` | `takers` | branch | classes a host takes: trainee | item_match | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `unfit` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/row-facts.sh` | `starved_run` | name | exports the trainee dry record for the starved probe (starved.rs), which reads it; no run type is chosen | item_match | keep |
@@ -49,9 +48,8 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/hostrows.rs` | `stuck` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet/src/dispatch/hostlive.rs` | `oom_line` | name | the process names a kernel OOM kill must name to count as the run itself (claude, opencode or npm's opencode.exe, agy); a kill of any other process in the scope, a child, is no witness | process_match | keep |
 | `.local/src/fleet/src/dispatch/ladder.rs` | `item_rollout` | branch | finds a Codex rollout, only for a codex launcher | end_classifier | ar-3981 |
-| `.local/src/fleet/src/dispatch/ladder.rs` | `run_log_verb` | branch | reads the opencode log of a gateway run | harnesses | keep |
 | `.local/src/fleet/src/dispatch/ladder.rs` | `run_result_verb` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
-| `.local/src/fleet/src/dispatch/trainee_gate.rs` | `row_why` | branch | a canary, verify, validate or review item never takes a ladder run | item_match | keep |
+| `.local/src/fleet/src/dispatch/trainee_gate.rs` | `row_why` | branch | a verify, validate or review item never takes a ladder run | item_match | keep |
 | `.local/src/fleet/src/dispatch/trainee_verbs.rs` | `requeue` | branch | a ladder run sent back goes to claude | default | ar-3981 |
 | `.local/src/fleet/src/dispatch/record.rs` | `world` | branch | records only the claude panel rows | liveness | keep |
 | `.local/src/fleet/src/dispatch/rollup_pass.rs` | `part` | branch | the rollup reads the trainee lane's redo and failed outcomes, the ends keyed by harness:model, and the lane events (src/dispatch/rollup.rs holds the keys) | judged_by | open |
@@ -63,14 +61,13 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/routing.rs` | `cloud_routed` | branch | a claude or claude-cloud item tagged cloud-ok runs in a cloud session | harnesses | keep |
 | `.local/src/fleet/src/dispatch/gateway.rs` | `launch` | branch | the launch arms: claude-lazer, opencode, agy, codex each build their own command | harnesses | keep |
 | `.local/src/fleet/src/dispatch/gateway.rs` | `opencode` | owner | the opencode environment of a gateway run | harnesses | keep |
-| `.local/src/fleet/src/dispatch/routing.rs` | `needs_why` | branch | a canary item skips the capability routing | item_match | keep |
 | `.local/src/fleet/src/dispatch/launch.rs` | `route` | branch | an opencode launcher strips its provider prefix off the model id | harnesses | keep |
 | `.local/src/fleet/src/dispatch/gateway.rs` | `spends_gateway` | branch | the opencode and claude-lazer launchers decide which harness spends the gateway | harnesses | keep |
-| `.local/src/fleet/src/dispatch/routing.rs` | `tier_why` | branch | a canary item is exempt from a harness's trust ceiling | item_match | keep |
+| `.local/src/fleet/src/dispatch/routing.rs` | `tier_why` | branch | a sandboxed harness's trainee row is exempt from its trust ceiling | item_match | keep |
 | `.local/src/fleet/src/dispatch/claude_start.rs` | `replay_record` | branch | a non-claude run with a lane sandbox records a replay | holds_claude_room | keep |
 | `.local/src/fleet/src/dispatch/routing.rs` | `resume_thread` | branch | a resume takes the item's agent, claude when none | default | keep |
 | `.local/src/fleet/src/dispatch/routing.rs` | `route` | branch | routes an item to a harness: the trainee ladder, pinned runs, claude by default | harnesses | keep |
-| `.local/src/fleet/src/dispatch/routing.rs` | `sandbox_why` | branch | a sandboxed harness takes only a canary item with its task id, a promoted class or a trainee row | item_match | keep |
+| `.local/src/fleet/src/dispatch/routing.rs` | `sandbox_why` | branch | a sandboxed harness takes only a promoted class or a trainee row | item_match | keep |
 | `.local/src/fleet/src/dispatch/gateway.rs` | `wrap` | branch | a trainee run is followed by trainee-review, a direct one by direct-land | judged_by | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass runs the trainee floor | item_match | keep |
@@ -102,8 +99,8 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_launch` | branch | a sandboxed harness's launch reads the trainee block, any other does not | harnesses | keep |
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `route` | branch | claude logs its lane, a trainee or direct run lane trainee, a routed one its lane, claude-cloud nothing | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `item_brief` | default | a brief asked for with no harness is claude's | harnesses | keep |
-| `.local/src/fleet/src/dispatch/brief.rs` | `brief` | branch | a canary, trainee-review or validate item gets its own brief | item_match | keep |
-| `.local/src/fleet/src/dispatch/lanepick.rs` | `pick` | branch | the model lane picks only for a queued claude item | default | keep |
+| `.local/src/fleet/src/dispatch/brief.rs` | `brief` | branch | a trainee-review or validate item gets its own brief | item_match | keep |
+| `.local/src/fleet/src/dispatch/lanepick.rs` | `words` | branch | the model lane picks only for a queued claude item | default | keep |
 | `.local/src/fleet/src/dispatch/stack.rs` | `host_why` | branch | a harness other than claude must be in the worker's list | host_tool | keep |
 | `.local/src/fleet/src/dispatch/startload.rs` | `live_why`, `remote_why` | branch | an item is live while a Claude conversation its sessions: lists runs here or on its `ran_on:` host (the host its last run was on, asked over fleet-host-run, ar-11526), or, for a run type whose liveness is `process` (run_liveness), while its process holds it (ar-8533) | liveness | keep |
 | `.local/src/fleet/src/dispatch/starved.rs` | `starved_op` | branch | reads the trainee dry marks | item_match | keep |
@@ -143,14 +140,13 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/session_outcomes/headless/agy.rs` | `rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/headless/codex.rs` | `rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/headless/opencode.rs` | `rows` | owner | the outcome rows of opencode sessions, read from session_v2 | end_classifier | ar-3981 |
-| `.local/src/fleet/src/queue/addsteps.rs` | `admit` | branch | a trainee, canary or auto item is outside the daily intake cap | item_match | keep |
-| `.local/src/fleet/src/queue/add.rs` | `from_known` | name | --from names canary and trainee as origins | item_match | keep |
-| `.local/src/fleet/src/queue/addrun.rs` | `story` | name | a canary or trainee item needs no story | item_match | keep |
+| `.local/src/fleet/src/queue/addsteps.rs` | `admit` | branch | a trainee or auto item is outside the daily intake cap | item_match | keep |
+| `.local/src/fleet/src/queue/add.rs` | `from_known` | name | --from names trainee as an origin | item_match | keep |
+| `.local/src/fleet/src/queue/addrun.rs` | `story` | name | a trainee item needs no story | item_match | keep |
 | `.local/src/fleet/src/queue/add.rs` | `parse` | default | an item's agent defaults to claude | default | keep |
-| `.local/src/fleet/src/queue/admit.rs` | `board_hold` | branch | a canary or trainee item waits on no gate | item_match | keep |
-| `.local/src/fleet/src/queue/admit.rs` | `row_guard` | branch | --row refuses a canary or trainee origin | item_match | keep |
+| `.local/src/fleet/src/queue/admit.rs` | `board_hold` | branch | a trainee item waits on no gate | item_match | keep |
+| `.local/src/fleet/src/queue/admit.rs` | `row_guard` | branch | --row refuses a trainee origin | item_match | keep |
 | `.local/src/fleet/src/queue/handverbs.rs` | `claim_locked` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
-| `.local/src/fleet/src/queue/moveverbs.rs` | `lane_outcome` | branch | a failed canary with no end is unrated | judged_by | ar-3981 |
 | `.local/src/agent-run/agentctl-run` | `(top)` | branch | a call context outside claude needs a role | - | keep |
 | `.local/src/agent-run/lib/role.sh` | `role_family_of` | name | a model id with codex or luna is the openai family | - | keep |
 | `.local/src/agent-run/lib/route.sh` | `route_apply` | branch | an openai-native route is the Codex CLI's own login | harnesses | keep |
