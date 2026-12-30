@@ -289,38 +289,7 @@ pub(super) fn settle_closed(
     };
     unstuck(slug);
     if let Some(decision) = decision {
-        let why = format!("PR {pr} closed unmerged by decision: {decision}");
-        let mut w = vec![
-            slug,
-            "done",
-            "--status",
-            "cancelled",
-            "--as",
-            "done",
-            "--why",
-            &why,
-        ];
-        if !end.is_empty() {
-            w.extend(["--end", end]);
-        }
-        w.extend(["--if", st]);
-        if sys::queue_quiet(reap_move(&w)) != 0 {
-            return None;
-        }
-        let ended = if end.is_empty() {
-            String::new()
-        } else {
-            format!(" (end_reason: {end})")
-        };
-        note_add(
-            slug,
-            it,
-            &format!("PR {pr} closed unmerged by decision; session {sess} ended{ended}"),
-        );
-        logline(&format!("reaped {sess}: session gone, queue item {slug} cancelled as done: PR {pr} closed unmerged by decision"));
-        return Some(format!(
-            "cancelled queue item {slug} as done (PR {pr} closed unmerged by decision)"
-        ));
+        return cancel_as_done(slug, sess, it, pr, st, end, &decision);
     }
     let why = if end.is_empty() { "stopped" } else { end };
     let w = [slug, "done", "--status", "failed", "--end", why, "--if", st];
@@ -337,6 +306,50 @@ pub(super) fn settle_closed(
     ));
     Some(format!(
         "failed queue item {slug} (PR {pr} closed unmerged)"
+    ))
+}
+
+/// settle_closed's decided close: the adopt item is cancelled as done, None when the queue refused the move.
+fn cancel_as_done(
+    slug: &str,
+    sess: &str,
+    it: &Value,
+    pr: &str,
+    st: &str,
+    end: &str,
+    decision: &str,
+) -> Option<String> {
+    let why = format!("PR {pr} closed unmerged by decision: {decision}");
+    let mut w = vec![
+        slug,
+        "done",
+        "--status",
+        "cancelled",
+        "--as",
+        "done",
+        "--why",
+        &why,
+    ];
+    if !end.is_empty() {
+        w.extend(["--end", end]);
+    }
+    w.extend(["--if", st]);
+    if sys::queue_quiet(reap_move(&w)) != 0 {
+        return None;
+    }
+    let ended = if end.is_empty() {
+        String::new()
+    } else {
+        format!(" (end_reason: {end})")
+    };
+    note_add(
+        slug,
+        it,
+        &format!("PR {pr} closed unmerged by decision; session {sess} ended{ended}"),
+    );
+    logline(&format!("reaped {sess}: session gone, queue item {slug} cancelled as done: PR {pr} closed unmerged by decision"));
+    Some(format!(
+        "cancelled queue item {slug} as done (PR {pr} closed unmerged by decision)"
     ))
 }
 
@@ -637,18 +650,13 @@ mod tests {
 
     #[test]
     fn settle_closed_cancels_a_decided_close_as_done_and_fails_any_other() {
+        let settle = |it: &Value, st: &str, end: &str| {
+            settle_closed("t-rc-1", "lab:s1", it, "o/game#12", st, end, &RULES)
+        };
         let s = Script::new();
         s.ok("forge-pr view", &closed_with("superseded by #13"));
         quiet(&s);
-        let said = settle_closed(
-            "t-rc-1",
-            "lab:s1",
-            &adopt("t-rc-1"),
-            "o/game#12",
-            "running",
-            "",
-            &RULES,
-        );
+        let said = settle(&adopt("t-rc-1"), "running", "");
         assert_eq!(
             said.as_deref(),
             Some("cancelled queue item t-rc-1 as done (PR o/game#12 closed unmerged by decision)")
@@ -658,15 +666,7 @@ mod tests {
         let s = Script::new();
         quiet(&s);
         let work = v(r#"{"slug":"t-rc-1","project":"game","note":"left"}"#);
-        let said = settle_closed(
-            "t-rc-1",
-            "lab:s1",
-            &work,
-            "o/game#12",
-            "review",
-            "limit",
-            &RULES,
-        );
+        let said = settle(&work, "review", "limit");
         assert_eq!(
             said.as_deref(),
             Some("failed queue item t-rc-1 (PR o/game#12 closed unmerged)")
@@ -683,41 +683,25 @@ mod tests {
         let s = Script::new();
         s.on("agent-queue move", 1, "", "not running");
         quiet(&s);
-        assert_eq!(
-            settle_closed(
-                "t-rc-1",
-                "lab:s1",
-                &work,
-                "o/game#12",
-                "running",
-                "",
-                &RULES
-            ),
-            None
-        );
+        assert_eq!(settle(&work, "running", ""), None);
         assert_eq!(s.count("note="), 0);
     }
 
     #[test]
-    fn reap_close_ok_closes_parks_on_a_validate_and_says_a_busy_lock() {
+    fn reap_close_ok_closes_and_parks_on_a_validate() {
         let scratch = Scratch::new("reapclose-ok");
         let d = scratch.0.clone();
         let s = Script::new();
         quiet(&s);
         let it = v(r#"{"slug":"t-rc-1","project":"game"}"#);
-        let (shut, _) = reap_close_ok(
-            &d,
-            "t-rc-1",
-            &it,
-            "lab:s1",
-            "running",
-            "PR o/game#12\nmerged",
-            "30",
-        );
+        let close = |st: &str, what: &str, wait: &str| {
+            reap_close_ok(&d, "t-rc-1", &it, "lab:s1", st, what, wait)
+        };
+        let (shut, _) = close("running", "PR o/game#12\nmerged", "30");
         assert!(matches!(shut, Shut::Closed));
         assert_eq!(s.count("agent-queue move t-rc-1 done --status ok --if running --why reaped: PR o/game#12 merged"), 1, "{:?}", s.log());
         // in review with no watch hold under `d`, the close is tried as from running
-        let (shut, _) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "review", "report r", "30");
+        let (shut, _) = close("review", "report r", "30");
         assert!(matches!(shut, Shut::Closed));
         assert_eq!(
             s.count("agent-queue move t-rc-1 done --status ok --if review --why reaped: report r"),
@@ -732,15 +716,7 @@ mod tests {
             "waits on its validate item",
         );
         quiet(&s);
-        let (shut, _) = reap_close_ok(
-            &d,
-            "t-rc-1",
-            &it,
-            "lab:s1",
-            "running",
-            "PR o/game#12 merged",
-            "30",
-        );
+        let (shut, _) = close("running", "PR o/game#12 merged", "30");
         assert!(matches!(shut, Shut::Not));
         assert_eq!(s.count("agent-queue move t-rc-1 review --if running"), 1);
         assert_eq!(
@@ -748,47 +724,47 @@ mod tests {
             1
         );
         drop(s);
+        // NEGATIVE CONTROL: any other refusal moves nothing more
+        let s = Script::new();
+        s.on("agent-queue move", 1, "", "refused");
+        quiet(&s);
+        let (shut, said) = close("running", "report r", "30");
+        assert!(matches!(shut, Shut::Not) && said.is_none());
+        assert_eq!(s.count("agent-queue move"), 1);
+    }
+
+    #[test]
+    fn reap_close_ok_says_a_busy_lock_once_a_pass() {
+        let scratch = Scratch::new("reapclose-busy");
+        let it = v(r#"{"slug":"t-rc-1","project":"game"}"#);
+        let close = |wait: &str| {
+            reap_close_ok(
+                &scratch.0,
+                "t-rc-1",
+                &it,
+                "lab:s1",
+                "running",
+                "PR o/game#12 merged",
+                wait,
+            )
+        };
         let s = Script::new();
         s.on("agent-queue move", crate::EX_TEMPFAIL, "", "");
         quiet(&s);
-        let (shut, _) = reap_close_ok(
-            &d,
-            "t-rc-1",
-            &it,
-            "lab:s1",
-            "running",
-            "PR o/game#12 merged",
-            "30",
-        );
+        let (shut, _) = close("30");
         assert!(matches!(shut, Shut::Busy));
         assert_eq!(
             s.count("logger"),
             1,
             "the first busy close of a pass says so"
         );
-        let (shut, _) = reap_close_ok(
-            &d,
-            "t-rc-1",
-            &it,
-            "lab:s1",
-            "running",
-            "PR o/game#12 merged",
-            "0",
-        );
+        let (shut, _) = close("0");
         assert!(matches!(shut, Shut::Busy));
         assert_eq!(
             s.count("logger"),
             1,
             "a later busy close of the pass said it again"
         );
-        drop(s);
-        // NEGATIVE CONTROL: any other refusal moves nothing more
-        let s = Script::new();
-        s.on("agent-queue move", 1, "", "refused");
-        quiet(&s);
-        let (shut, said) = reap_close_ok(&d, "t-rc-1", &it, "lab:s1", "running", "report r", "30");
-        assert!(matches!(shut, Shut::Not) && said.is_none());
-        assert_eq!(s.count("agent-queue move"), 1);
     }
 
     #[test]

@@ -396,8 +396,14 @@ mod tests {
             "{:?}",
             s.log()
         );
+    }
+
+    #[test]
+    fn a_settled_item_is_never_set_again_and_a_refused_set_says_so() {
+        let i = it(r#"{"project":"game","branch":"fix/x@abc1234","open_pr":"o/game#5"}"#);
+        let s = Script::new();
+        quiet(&s);
         // NEGATIVE CONTROL: a recorded PR or a report is never set again
-        let n = s.count("agent-queue set");
         for done in [
             r#"{"pr":"o/game#3"}"#,
             r#"{"report":"r.md","open_pr":"o/game#5"}"#,
@@ -409,7 +415,7 @@ mod tests {
         }
         assert_eq!(
             s.count("agent-queue set"),
-            n,
+            0,
             "a settled item was set again"
         );
         let bare = it(r#"{"project":"game"}"#);
@@ -419,7 +425,7 @@ mod tests {
         );
         assert_eq!(
             s.count("agent-queue set"),
-            n,
+            0,
             "an item with no PR anywhere was set"
         );
         drop(s);
@@ -534,7 +540,17 @@ mod tests {
             None
         );
         assert_eq!(s.count("agent-queue"), n, "{:?}", s.log());
-        drop(s);
+    }
+
+    #[test]
+    fn takeover_puts_its_stamps_back_on_a_beaten_move_and_skips_landed_work() {
+        let scratch = Scratch::new("takeover-beaten");
+        let (dir, head) = pushed_work(&scratch);
+        let item = |extra: &str| {
+            it(&format!(
+                r#"{{"project":"game","branch":"work@{head}"{extra}}}"#
+            ))
+        };
         // A move someone else beat puts the stamps back as they were and says nothing.
         let s = Script::new();
         mapped(&s, &scratch, &dir);
