@@ -1,7 +1,7 @@
 //! A repo's trunk and base refs, the branch a cut starts on, the dirty and husk checks, the srt
 //! placeholders, submodules, and the editor and pid checks. Each answers one `agent-core wt` verb.
 
-use super::{git, git_ok, warn};
+use super::{git, git_ok};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use agent_core::merge_proof;
 use std::fs;
@@ -19,7 +19,7 @@ pub fn trunk_remote(repo: &str) -> String {
         Ok((r, _)) => r,
         Err(NotForgejo::GitHub) => "origin".into(),
         Err(NotForgejo::Unlisted) => {
-            warn(&format!("{repo} is Forgejo-canonical but no remote is on SO_FORGEJO_HOSTS; using origin"));
+            crate::panel::warn("wt", &format!("{repo} is Forgejo-canonical but no remote is on SO_FORGEJO_HOSTS; using origin"));
             "origin".into()
         }
     }
@@ -163,11 +163,9 @@ pub fn dirty_count(path: &str, masks: &Masks) -> Result<usize, String> {
     c.arg("-C").arg(path).args(["status", "--porcelain=v2"]).stdin(Stdio::null());
     let out = crate::output(&mut c).map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
-        let mut all = String::from_utf8_lossy(&out.stdout).into_owned();
-        all.push_str(&String::from_utf8_lossy(&out.stderr));
-        let first = String::from_utf8_lossy(&out.stderr);
-        let first = if first.is_empty() { all } else { first.into_owned() };
-        return Err(first.lines().next().unwrap_or_default().to_string());
+        let (err, so) = (String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
+        let msg = if err.is_empty() { so } else { err };
+        return Err(msg.lines().next().unwrap_or_default().to_string());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut n = 0;
@@ -259,7 +257,7 @@ fn srt_masks_read() -> Vec<String> {
 /// `rel` in `tree` is an srt placeholder: an empty regular file at a mask name, or a directory above
 /// a mask name that holds only placeholders. Never a symlink. The file tests run first, so the mask
 /// list is read only for an empty file or a directory of nothing but empty files and directories.
-pub fn srt_placeholder(tree: &str, rel: &str, masks: &Masks) -> bool {
+fn srt_placeholder(tree: &str, rel: &str, masks: &Masks) -> bool {
     let rel = rel.strip_suffix('/').unwrap_or(rel);
     let p = Path::new(tree).join(rel);
     let Ok(m) = fs::symlink_metadata(&p) else { return false };
@@ -349,13 +347,13 @@ pub fn heal_submodule_urls(path: &str) {
         if !store {
             continue;
         }
-        warn(&format!("{sub} had the URL {url} in the shared git config; restoring the one in .gitmodules"));
+        crate::panel::warn("wt", &format!("{sub} had the URL {url} in the shared git config; restoring the one in .gitmodules"));
         let mut c = Command::new("git");
         c.arg("-C").arg(path).args(["submodule", "sync", "--quiet", "--", &sub]);
         // its output is a message to the reader, never this verb's answer
         c.stdin(Stdio::null()).stdout(std::io::stderr());
         if !crate::status(&mut c).is_ok_and(|s| s.success()) {
-            warn(&format!("could not restore the URL of {sub}"));
+            crate::panel::warn("wt", &format!("could not restore the URL of {sub}"));
         }
     }
 }
@@ -558,7 +556,9 @@ mod tests {
         assert!(srt_placeholder(d, ".profile", &masks));
         fs::write(t.0.join(".profile"), "export X=1").unwrap();
         assert!(!srt_placeholder(d, ".profile", &masks), "a file with text is work");
-        fs::create_dir_all(t.0.join(".claude/commands")).unwrap();
+        // srt mounts an empty file at a directory mask too, in the dirs it makes above it
+        fs::create_dir_all(t.0.join(".claude")).unwrap();
+        fs::write(t.0.join(".claude/commands"), "").unwrap();
         assert!(srt_placeholder(d, ".claude/", &masks));
         fs::write(t.0.join(".claude/other"), "").unwrap();
         assert!(!srt_placeholder(d, ".claude", &masks), "an empty file at no mask name is work");

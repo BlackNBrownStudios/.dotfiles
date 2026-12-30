@@ -120,14 +120,14 @@ pub fn merged_pr_heads(dir: &str, branch: &str, scan: &Scan) -> Vec<String> {
 /// object listing: for each one a repo lacks git rescans its pack dir, and the playground clone has
 /// 2137 packs, so one walk of 16,937 heads took 380s; the listing names every object without reading
 /// one, 1.6s, the walk 0.4s (ar-9905).
-pub fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
-    let lazy = [("GIT_NO_LAZY_FETCH", "1")];
+fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
+    let lazy = crate::ancestry::NO_LAZY_FETCH;
     let mut held = String::new();
     if !revs.is_empty() {
         let want: HashSet<&str> = revs.iter().map(|r| r.strip_prefix('^').unwrap_or(r)).filter(|k| !k.is_empty()).collect();
         let mut c = Command::new("git");
         c.arg("-C").arg(dir).args(["cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname)"]);
-        c.envs(lazy).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.envs(lazy.iter().copied()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = crate::spawn(&mut c).ok()?;
         let mut found = HashSet::new();
         for line in BufReader::new(child.stdout.take()?).lines() {
@@ -148,7 +148,7 @@ pub fn walk_heads(dir: &str, revs: &[String], args: &[&str]) -> Option<String> {
     }
     let mut full = vec!["rev-list", "--ignore-missing", "--stdin"];
     full.extend_from_slice(args);
-    git_fed(dir, &full, &held, &lazy)
+    git_fed(dir, &full, &held, lazy)
 }
 
 /// Each commit of a `rev-list --parents` listing is a merge whose combined diff is empty. A clean merge
@@ -168,7 +168,7 @@ fn not_lines(heads: &[String]) -> Vec<String> {
 
 /// Every commit HEAD reaches past the remote refs and `heads` is a clean merge. A head this repo lacks
 /// is ignored, which only keeps the tree. With HEAD in a head the walk is empty: landed.
-pub fn nothing_only_here(dir: &str, heads: &[String]) -> bool {
+fn nothing_only_here(dir: &str, heads: &[String]) -> bool {
     // --ignore-missing would drop an unborn HEAD too, and an empty walk reads as landed.
     if !git_ok(dir, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
         return false;
@@ -184,8 +184,8 @@ pub fn nothing_only_here(dir: &str, heads: &[String]) -> bool {
 /// judges the tree the exact way. Why: on hp-victus each held tree that reached the head pass cost a
 /// branch read and a walk against all 16,796 merged heads (about 0.65s), 13s of a 24s slot scan
 /// (2026-12-15, ar-9795). This walk is 10ms a tree.
-fn head_pass_fails(dir: &str, scan: &Scan) -> bool {
-    let Some(main) = remote::main_checkout(dir).map(|m| m.display().to_string()) else { return false };
+fn head_pass_fails(dir: &str, main: Option<&str>, scan: &Scan) -> bool {
+    let Some(main) = main.map(str::to_string) else { return false };
     if !scan.mains.contains(&main) {
         return false;
     }
@@ -217,10 +217,10 @@ pub fn landed(path: &str, base: &str, scan: &Scan) -> bool {
     }
     let pruned = crate::var("WT_PRUNED_REPOS");
     let main = remote::main_checkout(path).map(|m| m.display().to_string());
-    if main.is_some_and(|m| pruned.lines().any(|l| l == m)) && super::repo::submodule_pushed(path, "HEAD") {
+    if main.as_deref().is_some_and(|m| pruned.lines().any(|l| l == m)) && super::repo::submodule_pushed(path, "HEAD") {
         return true;
     }
-    if head_pass_fails(path, scan) {
+    if head_pass_fails(path, main.as_deref(), scan) {
         return false;
     }
     let branch = git(path, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();

@@ -16,10 +16,7 @@ pub(crate) fn git(dir: &str, args: &[&str]) -> Option<String> {
 
 /// One git call in `dir` whose answer is its exit status alone.
 pub(crate) fn git_ok(dir: &str, args: &[&str]) -> bool {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    crate::ancestry::git_ok_env(dir, args, &[])
 }
 
 /// One git call in `dir` with `input` on stdin and `env` set: its stdout (newlines kept), None
@@ -38,15 +35,6 @@ pub(crate) fn git_fed(dir: &str, args: &[&str], input: &str, env: &[(&str, &str)
     let out = child.wait_with_output().ok()?;
     let _ = feed.join();
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// panel_warn's line: `wt: <msg>` on stderr, and on the tmux status line when there is one.
-pub(crate) fn warn(msg: &str) {
-    eprintln!("wt: {msg}");
-    let mut c = Command::new("tmux");
-    c.args(["display-message", &format!("wt: {msg}")]);
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let _ = crate::status(&mut c);
 }
 
 #[cfg(test)]

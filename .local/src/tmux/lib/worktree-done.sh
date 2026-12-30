@@ -184,6 +184,18 @@ wt_gc_idle() {
   printf '%s\tkept\t%s(idle prompt closed)\n' "${line%%$'\t'*}" "${why:+$why }"
 }
 
+# wt_gc_scan_open -- one store read and one walk a fetched repo (agent-core wt scan-warm) for the head pass
+# of every tree gc judges, in a scan file the caller's WT_SCAN_FILE names. The EXIT trap removes it, a kill
+# included: gc ends its process and takes no other EXIT trap.
+wt_gc_scan_open() {
+  local fetched
+  WT_SCAN_FILE=$(mktemp) || return 1
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -f $(printf '%q' "$WT_SCAN_FILE")" EXIT
+  mapfile -t fetched <<<"${WT_FETCHED_REPOS-}"
+  agent-core wt scan-warm "$WT_SCAN_FILE" "${fetched[@]}"
+}
+
 cmd_gc() {
   local dry=0 tsv=0 repo='' arg
   for arg in "$@"; do
@@ -196,7 +208,7 @@ cmd_gc() {
   done
 
   local -a candidates=() mains=()
-  local line path
+  local line path main
   if [ -n "$repo" ]; then
     [ -d "$repo" ] || panel_die "not a directory: $repo"
     repo=$(main_checkout "$repo") || panel_die "not inside a git repository: $repo"
@@ -227,7 +239,6 @@ cmd_gc() {
   # One pruned fetch per repo before any tree is judged, so agent-core wt landed's remote-branch rule
   # reads the servers' branches as they are now. Never through a symlink: gc skips those, so it
   # does not fetch in the repo one points into.
-  local main
   for path in "${candidates[@]}"; do
     [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(main_checkout "$path" 2>/dev/null) || continue
     wt_fetch_pruned "$main"
@@ -239,16 +250,8 @@ cmd_gc() {
   # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
-  # One store read and one walk a fetched repo for every tree's head pass, in a file the scan's
-  # verbs read (agent-core wt scan-warm), deleted once the trees are judged, or by the EXIT trap
-  # on a kill (gc takes no other EXIT trap in this shell).
   local -x WT_SCAN_FILE
-  local fetched
-  WT_SCAN_FILE=$(mktemp) || panel_die "no temp file for the scan"
-  # shellcheck disable=SC2064 # the path is fixed now
-  trap "rm -f $(printf '%q' "$WT_SCAN_FILE")" EXIT
-  mapfile -t fetched <<<"${WT_FETCHED_REPOS-}"
-  agent-core wt scan-warm "$WT_SCAN_FILE" "${fetched[@]}"
+  wt_gc_scan_open || panel_die "no temp file for the scan"
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}
@@ -289,7 +292,6 @@ cmd_gc() {
       printf '%s%-10s%s  %-28s %-14s %s%s%s\n' "$hue" "$action" "$C_OFF" "${path##*/}" "$state" "$C_DIM" "$reason" "$C_OFF"
     fi
   done
-  rm -f "$WT_SCAN_FILE"; trap - EXIT
 
   # After the loop, so a branch whose tree was reaped just now (and kept by `-d`) is seen too.
   local pruned='' got
