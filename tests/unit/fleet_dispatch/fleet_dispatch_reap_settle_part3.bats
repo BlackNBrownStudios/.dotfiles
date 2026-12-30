@@ -20,8 +20,10 @@ load 'common'
 # ar-7266: a phase another piece of work landed had no way to close, so its session cancelled the item and the cancel
 # guard asked the human "drop the duplicate?". NEGATIVE CONTROLS: an open line, an unmerged PR, the item's own PR and no plan.
 # The item whose own PR merged closes done ok on that PR (settle_queued_merged, ar-10522), never landed_by_other.
-@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR or no plan leaves it, and its own merged PR closes it as its own (ar-7266, ar-10522)" {
+@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR or no plan leaves it, and its own merged PR goes to agent-land as its own (ar-7266, ar-10522, ar-12298)" {
   pr_item OPEN
+  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; false'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   rm "$(qitem running fix-crash)"
   plan="$SANDBOX/landed-plan.md"
   printf '# p\n\n## Phases\n\n- [x] P1 one (#12)\n- [ ] P2 two\n- [x] P3 three, by other work (o/game#12)\n- [x] P4 four, ticked with no PR\n- [x] P5 five (#12)\n' > "$plan"
@@ -46,8 +48,10 @@ load 'common'
   assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" outcome)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|unrated|o/game#12|$OID"
   [ ! -e "$FLEET_DISPATCH_DIR/landed-wait/lp-p13" ] || fail "the closed item's wait stamp was kept"
   for s in lp-p2 lp-p4 noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-own.md)
-  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok||o/game#12|$OID"
+  # Its own merged PR goes to a headless agent-land, whose finish records the merge and closes it (ar-12298).
+  grep -q '^systemd-run --user --unit fleet-land-lp-own .*agent-land 12 --repo o/game --item lp-own$' "$NOTES_FIXTURE/calls.log" || fail "no headless agent-land for lp-own"
+  f=$(qitem queued lp-own) && [ -n "$f" ] || fail "lp-own left the queue before agent-land recorded it"
+  assert_equal "$(qfield "$f" end_reason)|$(qfield "$f" headless_land | cut -d' ' -f1)" "|$OID"
   run cmd_reap
   assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
 }

@@ -58,7 +58,7 @@ load 'run'
   stub model-lane '[ "$1" = trainee ] || agent-hold claim ar-8003-landings --by landings "land ar-8003" >/dev/null; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'start: fix-game waits on hold:ar-8003-landings'
+  assert_output --partial 'start: fix-game waits on hold/ar-8003-landings'
   assert_output --partial 'queue item fix-game waits on its hold'
   assert_output --partial 'started queue item fix-app'
   refute_output --partial 'could not start'

@@ -333,6 +333,9 @@ pub struct Col {
     pub drop: u8,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub named: bool,
+    /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pill: bool,
 }
 
 impl Col {
@@ -361,6 +364,11 @@ impl Col {
             named: true,
             ..self
         }
+    }
+
+    /// A state word, drawn as a pill on the web.
+    pub fn pill(self) -> Col {
+        Col { pill: true, ..self }
     }
 
     /// Takes the room the other columns leave, never under `least`.

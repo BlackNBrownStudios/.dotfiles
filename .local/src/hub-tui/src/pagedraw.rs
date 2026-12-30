@@ -256,10 +256,11 @@ impl Draw<'_> {
         (!s.is_empty()).then(|| self.line(s))
     }
 
-    /// A view's state chips (when it has more than one) then its typed or standing query.
+    /// A view's state chips (when it has more than one and any row to split) then its typed or
+    /// standing query.
     fn chips(&self, v: &hub_core::table::Summary, typing: Option<&str>) -> Vec<Span<'static>> {
         let mut s: Vec<Span<'static>> = vec![];
-        if v.states.len() > 1 {
+        if v.states.len() > 1 && v.total > 0 {
             for (i, c) in v.states.iter().enumerate() {
                 let hue = c
                     .tone

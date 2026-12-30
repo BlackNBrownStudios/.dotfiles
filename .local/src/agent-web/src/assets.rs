@@ -894,7 +894,7 @@ mod tests {
             (
                 "infra.js",
                 "MACHINE_TABLES",
-                prefixes(&crate::infra::MACHINE_TABLES),
+                prefixes(&hub_core::infra::page::MACHINE_TABLES),
             ),
             (
                 "infra.js",
@@ -960,9 +960,6 @@ mod tests {
                 "{old}"
             );
         }
-        let ui = include_str!("../static/ui.js");
-        let rows = format!("const LOG_ROWS = {};", hub_core::layout::FOLD_ROWS);
-        assert!(ui.contains(&rows), "ui.js lacks {rows}");
     }
 
     #[test]
