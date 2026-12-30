@@ -94,7 +94,8 @@ const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "stat
 const QUEUE_BAR = table(582, TASK_COLS, [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], source: ["human", "board"], type: ["fix", "feat"], account: ["main", "bnb"] });
 QUEUE_BAR.states = [];
 QUEUE_BAR.state = "";
-const qTitle = (i) => (i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`);
+// Past the 24 titles the cycle makes, each item says which round it is, so no two cards read the same.
+const qTitle = (i) => `${i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`}${i >= 24 ? `, round ${Math.floor(i / 24) + 1}` : ""}`;
 const qItem = (i, state, o = {}) => ({ slug: `${pick(SLUGS, i)}-${i}`, title: shown("name", qTitle(i)), project: pick(PROJECTS, i), state, status: "ok", priority: pick(["urgent", "high", "normal"], i), start: null, hold: "", waits_for: "", source: pick(["human", "board"], i), row_id: i % 2 ? `ar-${1100 + i}` : "", mode: "oneshot", plan_label: "", type: pick(["fix", "feat", "chore"], i), size: pick(["s", "m", "l"], i), account: pick(["main", "bnb", "alt"], i), pr: i > 3 ? `#${1590 + i}` : "", pr_label: i > 3 ? `#${1590 + i}` : "", pr_url: i > 3 ? `https://github.com/Kblack0610-lab/.dotfiles/pull/${1590 + i}` : "", pr_merged: false, note: i % 4 ? "" : TEXT[(i + 3) % TEXT.length], unproven: false, timing: { in_state: 14 + i * 9, wait: 3 + i, run: 22 + i * 6 }, ...o });
 // A tasks row for a queue item: the row's own cells, and the item's view as its `detail`.
 const qRow = (it, stage, o = {}) => ({ key: it.slug, stage, title: it.title, project: it.project, priority: it.priority, source: it.source, account: it.account, pr: it.pr, in: it.timing.in_state, run: it.timing.run, detail: it, ...o });
@@ -695,7 +696,7 @@ const SETTING_STATES = ["all", "changed", "window", "stale", "human", "locked"];
 const FLEET_SETTINGS = [
   setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: shown("sub", "0 to 50"), stale: true, section: shown("title", "Pace") }),
   setItem("pace.RESERVE_PCT", "Pace reserve", "int", 10, 7, "window", { min: 0, max: 50, range: shown("sub", "0 to 50"), section: shown("title", "Pace") }),
-  ...rows(10, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
+  ...rows(SLUGS.length, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
   setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
 ];
 const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
@@ -774,7 +775,7 @@ const releases = {
   tags: ["v1.2.0", "v1.1.0"], look: true, errors: [],
 };
 const builds = {
-  table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "forge", "event", "title", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),
+  table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "title", "forge", "event", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),
   rows: rows(6, (i) => ({ forge: "github", repo: pick(REPOS, i), id: 9000 + i, attempt: 1, started: ago(20 + i * 30), state: pick(["running", "green", "red"], i), level: pick(["warn", "ok", "bad"], i), workflow: "ci", name: "ci", class: "gate", cost_usd: null, branch: `feat/${SLUGS[i]}`, took: 300 + i * 60, usual: { median: 280 + i * 30, p90: 520 + i * 40 }, eta: pick([NOW + 240, null, null], i), owner: "agent", release: i === 1 ? { project: PROJECTS[1], tag: "v1.1.0" } : null, event: pick(["push", "pull_request"], i), title: shown("name", TEXT[i]), url: "https://github.com/Kblack0610-lab/.dotfiles/actions/runs/1", prs: [] })),
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,

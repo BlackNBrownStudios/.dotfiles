@@ -45,7 +45,7 @@
 // tab with one reports it.
 // The row card check (rowCards; ui.md rule 9, web-kit .kb-rowcard): at phone width each tab's records are cards of their own,
 // one border each with a gap between, no box round them, the title at most two lines, the state pill at one place in
-// every card of a table, the facts on one line; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
+// every card of a table, the facts on one line, no two cards reading the same and no bare number among the facts; a tapped card (openedCard) shows every filled column inside it, each under the last; --control takes the class off and fails unless every tab reports it.
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
@@ -365,7 +365,7 @@ function rowCards({ row: selector, strip }) {
   for (const list of new Set([...document.querySelectorAll("#main button.kb-rowcard")].map((b) => b.parentElement))) lists.push([list, [...list.querySelectorAll(":scope > button.kb-rowcard")]]);
   for (const [table, all] of lists.filter(([t]) => shown(t))) {
     const rows = all.filter(shown);
-    const faults = new Set(), at = [];
+    const faults = new Set(), at = [], seen = new Set();
     const panel = table.closest(".panel");
     if (rows.length && panel && parseFloat(getComputedStyle(panel).borderTopWidth)) faults.add("a box is drawn round the cards");
     rows.forEach((tr, i) => {
@@ -376,6 +376,12 @@ function rowCards({ row: selector, strip }) {
       const cell = (role) => [...tr.querySelectorAll(`:scope > [data-role=${role}]`)].filter(shown);
       const [lead] = cell("lead"), [status] = cell("status"), facts = cell("glance");
       const lines = (e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight);
+      // A card names its record: its title and facts read apart from every other card's, and a number
+      // among the facts says what it counts.
+      const says = [lead, ...facts].filter((e) => e && !("empty" in e.dataset)).map((e) => e.textContent.trim().replace(/\s+/g, " ")).join(" | ");
+      if (says && seen.has(says)) faults.add(`two records read the same: "${says.slice(0, 60)}"`);
+      seen.add(says);
+      for (const e of facts) if (!("named" in e.dataset) && /^[\d.,]+$/.test(e.textContent.trim())) faults.add(`the fact ${e.dataset.label} is a bare number`);
       if (!lead) faults.add("a record has no title");
       else {
         if (!near(lead.getBoundingClientRect().left - box.left, 13)) faults.add("a title is not at the card's left edge");
