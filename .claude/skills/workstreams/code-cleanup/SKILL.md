@@ -59,8 +59,8 @@ A port to another language is its own ask, never a cleanup. Its order is here be
 
 1. **Cut.** Run steps 1 to 4 on the tool first. Delete what nobody uses before the port starts.
 2. **Port the whole tool,** on one branch when it takes several sessions, never one function a PR into main. Why: in the bash port (measured 2026-12-30) 221 one-function PRs added 4.6 lines per line removed and 31 whole-file PRs added 2.5. The old code stays whole until the switch, so the branch always runs. Why: that port's shared branch deleted each function as it was ported, and the callers still in bash broke: about 590 of 1,100 cases could not be compared.
-3. **Compare.** Run old and new on the same states and diff the output, exit code, files written and calls made. Fix each difference, or list it with its reason. Test cases that run the command judge both versions, so they stay as they are. Start with the first verb ported.
-4. **Switch once.** One PR moves every caller and deletes the old code, and one revert undoes it. Cases that load the old code's functions go in that PR.
+3. **Compare.** Run old and new on copies of the same states, in a container with every outside command stubbed, never on live state. Diff the output, exit code, files written and calls made. Fix each difference, or list it with its reason. Test cases that run the command judge both versions, so they stay as they are. Start with the first verb ported.
+4. **Switch once.** First merge main, carry over every change made to the old code since the port began, and compare again. Then one PR moves every caller and deletes the old code, and one revert undoes it. Cases that load the old code's functions go in that PR.
 5. **Drop the doubled cases.** After the switch has run live, delete the command cases that the new language's own tests cover.
 6. **Simplify.** Run this skill on the new code; the PR is net negative. Judge a port by total code (`code_total` in `kblab bench kpi`): the old language's count falls even when the total grows.
 
