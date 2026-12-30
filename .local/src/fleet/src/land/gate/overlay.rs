@@ -205,7 +205,7 @@ struct Trees<'a> {
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
-    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
