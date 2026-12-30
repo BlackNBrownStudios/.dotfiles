@@ -56,21 +56,21 @@ fn the_same_conflict_at_a_new_head_is_the_same_fact_conflicting_again_after_a_re
     std::fs::write(Path::new(&dir).join("a"), "mine").unwrap();
     git(&dir, &["commit", "-qam", "mine"]);
     on_main("theirs");
-    let first = sync_facts(&dir, "main");
+    let first = sync_facts(&dir, "main", "HEAD");
     let fork = first.rsplit(' ').next().unwrap().to_string();
     assert!(first.starts_with("1 yes "), "{first}");
     // A push that does not take main in, and main moving on again: still the same fork.
     commit(&dir, "b");
     on_main("theirs again");
-    assert_eq!(sync_facts(&dir, "main"), format!("2 yes {fork}"));
+    assert_eq!(sync_facts(&dir, "main", "HEAD"), format!("2 yes {fork}"));
     // The session resolves it (merges main in), is clean, then main conflicts with it again.
     git(
         &dir,
         &["merge", "-q", "-X", "ours", "main", "-m", "merge main"],
     );
-    assert_eq!(sync_facts(&dir, "main"), "0 no -");
+    assert_eq!(sync_facts(&dir, "main", "HEAD"), "0 no -");
     on_main("theirs a third time");
-    let again = sync_facts(&dir, "main");
+    let again = sync_facts(&dir, "main", "HEAD");
     assert!(again.starts_with("1 yes "), "{again}");
     assert!(
         !again.ends_with(&fork),

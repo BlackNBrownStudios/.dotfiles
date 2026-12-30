@@ -89,9 +89,12 @@ pub fn merged_inpr(state: &str, ahead: &str, based: &str) -> bool {
 /// "behind conflicts fork": the commits on `base` this branch lacks, whether merging the base in
 /// would conflict (yes|no, `-` when merge-tree could not say), and on a conflict the merge base
 /// (else `-`). merge-tree touches no checkout. The merge base moves only when the branch takes the
-/// base in, so it names one conflict across pushes and the base moving on.
-pub fn sync_facts(dir: &str, base: &str) -> String {
-    let Some(behind) = remote::git(dir, &["rev-list", "--count", &format!("HEAD..{base}")]) else {
+/// base in, so it names one conflict across pushes and the base moving on. `head` is the commit read:
+/// an open PR's head when this clone holds it (`sync_head`), else HEAD, since GitHub judges the PR's
+/// head, not the worktree's (ar-12510: #7589 read no conflict while GitHub reported CONFLICTING).
+pub fn sync_facts(dir: &str, base: &str, head: &str) -> String {
+    let Some(behind) = remote::git(dir, &["rev-list", "--count", &format!("{head}..{base}")])
+    else {
         return "- - -".into();
     };
     let mut conflicts = "no";
@@ -100,7 +103,7 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
             Command::new("git")
                 .arg("-C")
                 .arg(dir)
-                .args(["merge-tree", "--write-tree", "--no-messages", base, "HEAD"])
+                .args(["merge-tree", "--write-tree", "--no-messages", base, head])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -114,11 +117,20 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
         };
     }
     let fork = (conflicts == "yes")
-        .then(|| remote::git(dir, &["merge-base", base, "HEAD"]))
+        .then(|| remote::git(dir, &["merge-base", base, head]))
         .flatten()
         .filter(|f| !f.is_empty())
         .unwrap_or_else(|| "-".into());
     format!("{behind} {conflicts} {fork}")
+}
+
+/// The commit `sync_facts` reads: an open PR's head oid when this clone holds it, else HEAD.
+fn sync_head<'a>(dir: &str, pr_state: &str, oid: &'a str) -> &'a str {
+    if pr_state == "OPEN" && !oid.is_empty() && has_commit(dir, oid) {
+        oid
+    } else {
+        "HEAD"
+    }
 }
 
 // A PR-store row is the TSV "branch number state ci head_oid red": `field` reads one cell.
@@ -503,7 +515,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&ci),
         u8::from(inpr),
         dash(&branch),
-        sync_facts(d, &base),
+        sync_facts(d, &base, sync_head(d, &pr.state, &pr.oid)),
         dash(&pr.oid),
         dirty_names(&paths)
     )
@@ -731,7 +743,7 @@ mod tests {
     #[test]
     fn sync_facts_counts_behind_and_names_a_conflict() {
         let (_s, dir) = repo("gf-sync");
-        assert_eq!(sync_facts(&dir, "main"), "0 no -");
+        assert_eq!(sync_facts(&dir, "main", "HEAD"), "0 no -");
         git(&dir, &["checkout", "-qb", "topic"]);
         commit(&dir, "b");
         git(&dir, &["checkout", "-q", "main"]);
@@ -740,8 +752,29 @@ mod tests {
         git(&dir, &["commit", "-qm", "b on main"]);
         git(&dir, &["checkout", "-q", "topic"]);
         let fork = remote::git(&dir, &["merge-base", "main", "HEAD"]).unwrap();
-        assert_eq!(sync_facts(&dir, "main"), format!("1 yes {fork}"));
-        assert_eq!(sync_facts(&dir, "nope"), "- - -");
+        assert_eq!(sync_facts(&dir, "main", "HEAD"), format!("1 yes {fork}"));
+        assert_eq!(sync_facts(&dir, "nope", "HEAD"), "- - -");
+    }
+
+    #[test]
+    fn sync_facts_reads_the_prs_head_not_the_worktrees() {
+        // ar-12510: the worktree took main in (clean), the PR head on the remote did not.
+        let (_s, dir) = repo("gf-sync-head");
+        git(&dir, &["checkout", "-qb", "topic"]);
+        commit(&dir, "b");
+        let pr_head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        git(&dir, &["checkout", "-q", "main"]);
+        std::fs::write(Path::new(&dir).join("b"), "other").unwrap();
+        git(&dir, &["add", "b"]);
+        git(&dir, &["commit", "-qm", "b on main"]);
+        git(&dir, &["checkout", "-q", "-b", "local", "main"]);
+        let fork = remote::git(&dir, &["merge-base", "main", &pr_head]).unwrap();
+        assert_eq!(sync_facts(&dir, "main", "HEAD"), "0 no -");
+        assert_eq!(sync_facts(&dir, "main", &pr_head), format!("1 yes {fork}"));
+        assert_eq!(sync_head(&dir, "OPEN", &pr_head), pr_head);
+        assert_eq!(sync_head(&dir, "MERGED", &pr_head), "HEAD");
+        assert_eq!(sync_head(&dir, "OPEN", &"0".repeat(40)), "HEAD");
+        assert_eq!(sync_head(&dir, "OPEN", ""), "HEAD");
     }
 
     #[test]
@@ -752,7 +785,7 @@ mod tests {
         git(&dir, &["checkout", "-q", "main"]);
         commit(&dir, "c");
         git(&dir, &["checkout", "-q", "topic"]);
-        assert_eq!(sync_facts(&dir, "main"), "1 no -");
+        assert_eq!(sync_facts(&dir, "main", "HEAD"), "1 no -");
     }
 
     #[test]
