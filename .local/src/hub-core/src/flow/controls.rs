@@ -237,11 +237,7 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
 /// default). A focus in force reads as its end, `keep`.
 fn focus(r: &ProjectRow, hours: &[u32]) -> Ctl {
     let on = r.prio == "focus";
-    let until = if r.focus_until.is_empty() {
-        "?"
-    } else {
-        &r.focus_until
-    };
+    let until = until(r);
     let mut opts = vec![
         Opt::new("normal", "normal", !on),
         if on {
@@ -258,6 +254,15 @@ fn focus(r: &ProjectRow, hours: &[u32]) -> Ctl {
     Ctl {
         opts,
         ..Ctl::new(FOCUS_PICK, &r.label())
+    }
+}
+
+/// When a project's focus ends, `?` when notes gives no end.
+fn until(r: &ProjectRow) -> &str {
+    if r.focus_until.is_empty() {
+        "?"
+    } else {
+        &r.focus_until
     }
 }
 
@@ -282,7 +287,7 @@ fn project(r: &ProjectRow, hours: &[u32]) -> Row {
             ctl: Some(focus(r, hours)),
             ..Cell::tone(
                 &if focused {
-                    format!("until {}", r.focus_until)
+                    format!("until {}", until(r))
                 } else {
                     "-".into()
                 },
