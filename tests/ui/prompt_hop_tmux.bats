@@ -1,0 +1,88 @@
+#!/usr/bin/env bats
+# Tier 3: Alt+Up and Alt+Down hop between the prompts typed in a Claude pane, and Alt+u opens their
+# list. The binds are .tmux.conf's own, sourced into a REAL tmux server under the sandbox's
+# $TMUX_TMPDIR, inside the container and nowhere else (agent_glyph_tmux.bats pattern). The pane runs
+# a copy of cat named `claude`, so tmux reads its command as it reads the CLI's.
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  load '../helpers/sandbox'
+  load '../helpers/tmux_harness'
+  sandbox_init basic
+  require_tmux || return 1
+  tmux_passthrough_shim
+
+  grep -E '^%hidden (IN_CLAUDE|PROMPT_MARK)=|^bind -N "[^"]*" -n M-(u|Up|Down) ' "$REPO_ROOT/.tmux.conf" \
+    > "$SANDBOX/hop.conf"
+  [ "$(wc -l < "$SANDBOX/hop.conf")" -eq 5 ] || fail "want the two constants and three binds in .tmux.conf"
+
+  # A conversation: three prompts, 40 lines of answer after each, a quoted mark that is not at
+  # column 0, then the input box, whose mark is followed by a no-break space.
+  local p i
+  { for p in one two three; do
+      printf '\u276f prompt %s\n' "$p"
+      for i in $(seq 40); do printf 'answer %s %s, quoting \u276f prompt\n' "$p" "$i"; done
+    done
+    printf '\u276f\u00a0input box\n'; } > "$SANDBOX/talk"
+  cp "$(command -v cat)" "$SANDBOX/bin/claude"
+
+  t start-server \; set-option -g exit-empty off
+  t source-file "$SANDBOX/hop.conf"
+  t set-option -g mode-keys vi
+  t new-session -d -x 80 -y 12 -s one "$SANDBOX/bin/claude '$SANDBOX/talk' -"
+  wait_until 'shows "input box"'
+}
+
+teardown() {
+  tmux_kill_named default
+  return 0
+}
+
+t() { "$REAL_TMUX" -L default -f /dev/null "$@"; }
+shows() { grep -q "$1" <<<"$(t capture-pane -p -t '=one:')"; }
+mode() { t display-message -p -t '=one:' '#{pane_in_mode}'; }
+# press <key>: run what the root table binds to it, on the pane, as a press would.
+press() {
+  t list-keys -T root "$1" | sed -E 's/^bind-key +-T root +[^ ]+ +//' > "$SANDBOX/press.conf"
+  [ -s "$SANDBOX/press.conf" ] || fail "$1 is not bound"
+  t source-file "$SANDBOX/press.conf"
+}
+# at: the line copy mode's cursor is on.
+at() { t display-message -p -t '=one:' '#{copy_cursor_line}'; }
+
+@test "Alt+Up goes back a prompt at a time and stops at the first" {
+  press M-Up; assert_equal "$(at)" '❯ prompt three'
+  press M-Up; assert_equal "$(at)" '❯ prompt two'
+  assert_equal "$(t display-message -p -t '=one:' '#{copy_cursor_y}')" 0
+  press M-Up; assert_equal "$(at)" '❯ prompt one'
+  press M-Up; assert_equal "$(at)" '❯ prompt one'
+}
+
+@test "Alt+Down goes forward a prompt at a time and stops at the last, never on the input box" {
+  press M-Up; press M-Up; press M-Up
+  press M-Down; assert_equal "$(at)" '❯ prompt two'
+  press M-Down; assert_equal "$(at)" '❯ prompt three'
+  press M-Down; assert_equal "$(at)" '❯ prompt three'
+}
+
+@test "a hop starts from where copy mode already is, and leaves wrap-search as it was" {
+  t copy-mode -t '=one:'
+  t send-keys -t '=one:' -X history-top
+  press M-Down; assert_equal "$(at)" '❯ prompt two'
+  assert_equal "$(t show-options -w -t '=one:' wrap-search)" ''
+}
+
+@test "in a pane that is not Claude the keys go to the program" {
+  t respawn-pane -k -t '=one:' 'cat -v'
+  wait_until 'is_cat'
+  press M-Up; press M-Down; press M-u
+  wait_until 'shows "\\^\\[u"'
+  assert_equal "$(mode)" 0
+}
+is_cat() { [ "$(t display-message -p -t '=one:' '#{pane_current_command}')" = cat ]; }
+
+@test "on the live screen of a Claude pane Alt+Down opens nothing" {
+  press M-Down
+  assert_equal "$(mode)" 0
+}

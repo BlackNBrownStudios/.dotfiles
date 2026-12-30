@@ -19,11 +19,9 @@ fn ppid_of(pid: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `session:window pane_id` of the pane of this tmux server that runs session `id`, found by
-/// walking up from its Claude process to a pane's shell. None outside tmux or for no pane.
-pub(crate) fn session_pane(id: &str) -> Option<String> {
+/// `pane_pid session:window pane_id` of every pane of this tmux server; None outside tmux.
+fn panes() -> Option<String> {
     crate::env_set("TMUX")?;
-    let pid = reg::live_of_id(id)?.pid.clone();
     let mut cmd = Command::new("tmux");
     cmd.args([
         "list-panes",
@@ -33,10 +31,13 @@ pub(crate) fn session_pane(id: &str) -> Option<String> {
     ])
     .stderr(Stdio::null());
     let (rc, panes) = crate::code_and_out(&mut cmd);
-    if rc != 0 {
-        return None;
-    }
-    let mut p = pid;
+    (rc == 0).then_some(panes)
+}
+
+/// `session:window pane_id` of the one of `panes` that Claude process `pid` runs in, found by
+/// walking up from it to a pane's shell.
+fn pane_of_pid(panes: &str, pid: &str) -> Option<String> {
+    let mut p = pid.to_string();
     for _ in 0..PANE_DEPTH {
         if p.is_empty() || p == "0" || p == "1" {
             return None;
@@ -50,6 +51,21 @@ pub(crate) fn session_pane(id: &str) -> Option<String> {
         p = ppid_of(&p);
     }
     None
+}
+
+/// `session:window pane_id` of the pane of this tmux server that runs session `id`. None outside
+/// tmux or for no pane.
+pub(crate) fn session_pane(id: &str) -> Option<String> {
+    pane_of_pid(&panes()?, &reg::live_of_id(id)?.pid)
+}
+
+/// The id of the live session that runs in pane `pane` (`%7`) of this tmux server.
+pub(crate) fn pane_session(pane: &str) -> Option<String> {
+    let panes = panes()?;
+    reg::live()
+        .iter()
+        .find(|l| pane_of_pid(&panes, &l.pid).is_some_and(|at| at.split(' ').nth(1) == Some(pane)))
+        .map(|l| l.id.clone())
 }
 
 /// `session:window` of the pane that runs session `id`.

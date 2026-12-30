@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# `sessions prompts`, behind ctrl-t in `sessions search`: one row per prompt the human typed, oldest
+# `sessions prompts`, behind Alt+u in a Claude pane and ctrl-t in `sessions search`: one row per prompt the human typed, oldest
 # first, with tool results, meta records and harness wrappers left out; a slash command
 # shows as its name. Piped, it prints the plain list. `_jump`, enter on a row, goes to the live
 # pane in copy mode at that prompt, or reads the session in less when it is open nowhere.
@@ -80,6 +80,29 @@ setup() {
   run cat "$NOTES_FIXTURE/calls.log"
   assert_output --partial 'select-window -t work:2 ; select-pane -t %7 ; switch-client -t work ; copy-mode -t %7 ; send-keys -t %7 -X history-bottom ; send-keys -t %7 -X search-backward-text make the labels'
   assert_output --partial 'display-popup -C'
+}
+
+@test "--pane lists the prompts of the session in that pane, never a neighbour's" {
+  mkdir -p "$HOME/.claude/sessions"
+  sleep 300 & local other=$!
+  printf '{"sessionId":"eeeeeeee-2","pid":%d,"cwd":"/w"}\n' "$other" > "$HOME/.claude/sessions/$other.json"
+  printf '{"sessionId":"dddddddd-1","pid":%d,"cwd":"/w"}\n' "$$" > "$HOME/.claude/sessions/$$.json"
+  printf '%s work:3 %%8\n%s work:2 %%7\n' "$other" "$$" > "$NOTES_FIXTURE/tmux.panes"
+  TMUX=/tmp/sock,1,0 run "$SUBJECT" prompts --pane %7
+  assert_success
+  assert_line --index 0 '11-20 09:12  set up aerc for my gmail'
+  # the neighbour's session has no typed prompt, so its pane lists none
+  TMUX=/tmp/sock,1,0 run "$SUBJECT" prompts --pane %8
+  kill "$other"
+  assert_success
+  assert_output ''
+}
+
+@test "--pane on a pane with no live session says so and fails" {
+  printf '%s work:2 %%7\n' "$$" > "$NOTES_FIXTURE/tmux.panes"
+  TMUX=/tmp/sock,1,0 run "$SUBJECT" prompts --pane %7
+  assert_failure
+  assert_output --partial 'no live session in pane %7'
 }
 
 @test "enter on a session open nowhere reads it in less from that prompt" {
