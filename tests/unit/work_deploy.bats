@@ -169,22 +169,18 @@ org_check() {
   assert_success
 }
 
-@test "a !<path> row drops what an earlier row linked, a file or a dir/, and one that drops nothing is an error" {
+@test "a dir/ row less a :!<path> pathspec links the rest, a file or a sub dir/ left out" {
   work_role
   mkdir -p "$PUB/.claude/hooks/stop-post.d"
   echo x >"$PUB/.claude/hooks/a.py" && echo x >"$PUB/.claude/hooks/stop-post.d/95.sh" && echo x >"$PUB/.claude/hooks/stop-post.d/80.sh"
   git -C "$PUB" add -A && git -C "$PUB" -c user.name=t -c user.email=t@t commit -qm hooks
-  printf '%s\n' '.claude/hooks/' '!.claude/hooks/stop-post.d/95.sh' >>"$PUB/work-machine/manifest"
+  echo '.claude/hooks/ :!.claude/hooks/stop-post.d/95.sh' >>"$PUB/work-machine/manifest"
   run "$WD" --apply
   assert_success
   [ -L "$HOME/.claude/hooks/a.py" ] && [ -L "$HOME/.claude/hooks/stop-post.d/80.sh" ]
   [ ! -e "$HOME/.claude/hooks/stop-post.d/95.sh" ]
-  printf '%s\n' '!.claude/hooks/stop-post.d/' >>"$PUB/work-machine/manifest"
+  sed -i '$d' "$PUB/work-machine/manifest" && echo '.claude/hooks/ :!.claude/hooks/stop-post.d/' >>"$PUB/work-machine/manifest"
   run "$WD" --apply
   assert_success
   [ ! -e "$HOME/.claude/hooks/stop-post.d/80.sh" ] && [ -L "$HOME/.claude/hooks/a.py" ]
-  printf '%s\n' '!.config/nothing' >>"$PUB/work-machine/manifest"
-  run "$WD" --apply
-  assert_failure 2
-  assert_output --partial 'no earlier row linked .config/nothing'
 }

@@ -9,9 +9,9 @@
 #
 # Manifest rows, one per line, # starts a comment:
 #   <path>            the public repo's <path> links to ~/<path>
-#   <dir>/            every tracked file under <dir> links to ~/<same path>, one link each
+#   <dir>/ [:!<path>]...  every tracked file under <dir> links to ~/<same path>, one link each,
+#                     less each git pathspec exclude after it (a file, or a sub dir/)
 #   <path> -> <dest>  <path> (a file or a directory) links to ~/<dest> as one link
-#   !<path>           drops what an earlier row linked at <path> or under it (a file, or a dir/)
 # A path in $HOME that is not a link into a dotfiles repo is never touched, except a plain file with
 # the source's exact bytes, which becomes the link; any other in the manifest's way is a CONFLICT.
 
@@ -71,19 +71,13 @@ while IFS= read -r line || [ -n "$line" ]; do
   line="${line#"${line%%[![:space:]]*}"}"
   line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
-  if [[ $line == '!'* ]]; then
-    drop="${line#!}" n=0
-    for k in "${!want[@]}"; do
-      if [[ $k == "$drop" || $k == "${drop%/}/"* ]]; then unset "want[$k]"; n=$((n + 1)); fi
-    done
-    [ "$n" -gt 0 ] || { echo "work-deploy: manifest row '$line': no earlier row linked $drop" >&2; exit 2; }
-  elif [[ $line == *' -> '* ]]; then
+  if [[ $line == *' -> '* ]]; then
     src="${line%% -> *}" dest="${line#* -> }"
     [ -e "$PUB/$src" ] || { echo "work-deploy: manifest row '$line': no $src in $PUB" >&2; exit 2; }
     want[$dest]="$PUB/$src"
-  elif [[ $line == */ ]]; then
+  elif [[ ${line%% *} == */ ]]; then
     n=0
-    while IFS= read -r -d '' f; do want[$f]="$PUB/$f"; n=$((n + 1)); done < <(git -C "$PUB" ls-files -z -- "$line")
+    while IFS= read -r -d '' f; do want[$f]="$PUB/$f"; n=$((n + 1)); done < <(git -C "$PUB" ls-files -z -- $line)
     [ "$n" -gt 0 ] || { echo "work-deploy: manifest row '$line': no tracked file under it" >&2; exit 2; }
   else
     [ -e "$PUB/$line" ] || { echo "work-deploy: manifest row '$line': no such path in $PUB" >&2; exit 2; }

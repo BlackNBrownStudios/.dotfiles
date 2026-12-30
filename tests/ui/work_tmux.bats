@@ -35,7 +35,7 @@ t() { HOME="$SHOME" "$REAL_TMUX" -L "$SRV" "$@"; }
   # panel scripts whose keys the work config unbinds.
   local kept off
   kept="$(grep -vE '^\s*(#|$)' "$REPO_ROOT/work-machine/manifest" | sed 's/ ->.*//' | grep '^\.local/bin/' | xargs -n1 basename)"
-  off="$(git -C "$REPO_ROOT" ls-files .local/bin | xargs -n1 basename | grep -vxF -f <(echo "$kept") | paste -sd'|')"
+  off="$(ls "$REPO_ROOT/.local/bin/" | grep -vxF -f <(echo "$kept") | paste -sd'|')"
   off="$off|agent-panel|hub|scratch\.sh|fleet\.sh|projects\.sh|questions\.sh|tags\.sh|wind-down\.sh"
   run bash -c "{ \"$REAL_TMUX\" -L '$SRV' list-keys; \"$REAL_TMUX\" -L '$SRV' show-hooks -g; \"$REAL_TMUX\" -L '$SRV' show-options -g status-right; } |
     grep -E \"(^|[^A-Za-z0-9_./-]|\\.local/bin/|\\.local/src/tmux/)($off)([^A-Za-z0-9_-]|\\\$)\" | grep -v 'keys wrap-tmux' | cut -c1-200"
