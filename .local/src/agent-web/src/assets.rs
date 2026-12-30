@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
-        // under hub_core::releases::page::TABLES', so the two are one map.
+        // under hub_core::releases::page::TABLES, so the two are one map.
         let js = include_str!("../static/releases.js");
         let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
         let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
