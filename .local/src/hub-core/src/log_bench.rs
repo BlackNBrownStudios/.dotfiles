@@ -89,7 +89,7 @@ pub fn sessions(rec: &Value) -> Vec<BenchSession> {
 /// The chips are the sessions worth a look: one that stalled, one with a CI red, one that merged.
 impl Row for BenchSession {
     const COLUMNS: &'static [&'static str] = &[
-        "name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost",
+        "name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session",
     ];
     const STATES: &'static [&'static str] = &["all", "merged", "stalled", "red"];
     const FACETS: &'static [&'static str] = &["phase"];
@@ -114,7 +114,6 @@ impl Row for BenchSession {
             "reds" => self.ci_reds.into(),
             "ctx" => self.peak_k.into(),
             "session" => Val::word(&self.target),
-            "cost" => self.cost_usd.into(),
             _ => Val::None,
         }
     }
@@ -283,7 +282,11 @@ mod tests {
     #[test]
     fn the_section_has_a_cell_for_every_column_and_a_dash_for_a_figure_the_record_lacks() {
         let keys: Vec<&str> = cols().iter().map(|c| c.key).collect();
-        assert!(keys.iter().all(|k| BenchSession::COLUMNS.contains(k)));
+        assert_eq!(
+            keys,
+            BenchSession::COLUMNS,
+            "no sort key without its column"
+        );
         let ss = sessions(&rec());
         let (rows, view) = View::new::<BenchSession>("notes-agent", "", "", "").summary(&ss);
         let s = section(&rows, Some(view));

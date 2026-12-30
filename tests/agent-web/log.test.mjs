@@ -53,7 +53,7 @@ const BENCH_COLS = { name: "what", phase: "phase", prs: "PRs", working: "working
 const benchData = (rows, o = {}) => {
   const view = {
     q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }, { name: "stalled", n: 0 }], facets: [],
-    columns: [...Object.keys(BENCH_COLS), "cost"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "name" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })), ...o,
+    columns: Object.keys(BENCH_COLS).map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "name" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })), ...o,
   };
   const cols = Object.entries(BENCH_COLS).map(([key, name]) => ({ key, name, ...(key === "name" ? { flex: 16 } : key === "session" ? {} : { num: true }) }));
   const cells = (r) => cols.map((c) => r[c.key] || { v: "-" });
@@ -71,7 +71,7 @@ test("the day shown is Work's wday when that is a date, and the live day for a w
   for (const q of ["", "wday=today", "wday=30d", "wday=all"]) assert.equal(day(q), null);
 });
 
-test("a session row leads with what its plan is called, and a phone sees phase, PRs and hours working, never its cost", () => {
+test("a session row leads with what its plan is called, and a phone sees phase, PRs and hours working", () => {
   const ss = [
     { name: { v: "ucp-145: first premium sets", tip: shown("ucp-145") }, phase: { v: "5/6" }, prs: { v: "2" }, session: { v: "unity-core-playground-agent-21", tone: "dim", tip: shown("lab/unity-core-playground-agent-21:1") } },
     { name: { v: "dotfiles:4" }, phase: { v: "1/1" } },
@@ -81,7 +81,6 @@ test("a session row leads with what its plan is called, and a phone sees phase, 
   assert.equal(html.split("Sessions with a time record").length, 2, "the shared table draws no second head");
   const heads = [...html.matchAll(/<th([^>]*)>/g)].map((m) => [(m[1].match(/data-label="([^"]*)"/) || [])[1], (m[1].match(/data-role="(\w+)"/) || [])[1] || "rest"]);
   assert.deepEqual(heads.filter(([, r]) => r !== "rest").map(([l, r]) => `${l}:${r}`), ["what:lead", "phase:glance", "PRs:glance", "working:glance"]);
-  assert.doesNotMatch(html, /data-label="cost"/, "a session's cost is its row on Costs Spend, only a sort here");
   const rows = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
   assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"]);
   assert.match(html, /title="lab\/unity-core-playground-agent-21:1">unity-core-playground-agent-21<\/td>/);

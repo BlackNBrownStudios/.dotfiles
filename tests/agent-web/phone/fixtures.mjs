@@ -555,7 +555,7 @@ infra.page = [
 // Log's sessions with a time record: the section hub_core::log_bench describes, served apart from
 // the day's record.
 const BENCH_KEYS = ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session"];
-const BENCH_TABLE = table(3, [...BENCH_KEYS, "cost"], ["all", "merged", "stalled", "red"], { phase: ["2/4"] });
+const BENCH_TABLE = table(3, BENCH_KEYS, ["all", "merged", "stalled", "red"], { phase: ["2/4"] });
 for (const c of BENCH_TABLE.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
 const logBench = {
   table: BENCH_TABLE,
