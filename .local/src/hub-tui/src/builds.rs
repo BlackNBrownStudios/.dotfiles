@@ -12,7 +12,6 @@ use hub_core::run_detail::RunDetail;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, Table};
 use crate::fmt::Palette;
 use crate::jobs::LogPane;
 use crate::pagedraw::Draw;
@@ -26,8 +25,6 @@ pub struct BuildsView {
     /// The opened run's detail, read in a worker beside the log, above it in the pane.
     pub detail: Option<DetailPane>,
 }
-
-use crate::releases::level;
 
 /// The runs page drawn for the terminal: the lines over the list (the head, what it could not read,
 /// the class totals, the view's chips and what the cap left out) and the list (its header, then a
