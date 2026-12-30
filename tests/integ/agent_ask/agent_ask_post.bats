@@ -697,7 +697,7 @@ load 'common'
   # the row is closed (the human ticked it): the pass answers it, once
   close_row demo
   run --separate-stderr "$AGENT_ASK" assume-due
-  [[ "$stderr" == *"$id answered done"* ]]
+  [[ "$stderr" == *"$id answered done: its sheet row of ask $id is closed"* ]]
   run cat "$f"
   assert_line 'status: answered'
   assert_line 'answered_by: hold'

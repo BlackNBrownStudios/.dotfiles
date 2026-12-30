@@ -24,8 +24,17 @@ pub(super) fn settle_released_at(env: &Env, notes: &Path) {
             continue;
         }
         let id = a.get("id");
-        if let Ok(said) = answer::released_at(env, id, notes) {
-            eprintln!("agent-ask: {said}");
+        if answer::released_at(env, id, notes).is_ok() {
+            let (opt, why) = a.row_wait().map_or_else(
+                || {
+                    (
+                        "done",
+                        format!("its sheet row of ask {} is closed", a.get("routed_row")),
+                    )
+                },
+                |(row, opt)| (opt, format!("board row {row} is done")),
+            );
+            eprintln!("agent-ask: {id} answered {opt}: {why}");
         }
     }
 }
