@@ -233,8 +233,8 @@ fn plan_filed_mark(plan: &str, open: &str) {
 fn plan_file_loose(plan: &str, project: &str, rows: &[(String, String)]) {
     let mut took = Vec::new();
     for (row, title) in rows {
-        let n = crate::plans::next_label(&crate::plans::phase_list(plan));
-        let text = crate::plans::loose_phase_text(n, row, title);
+        let n = crate::planphase::next_label(&crate::plans::phase_list(plan));
+        let text = crate::planphase::loose_phase_text(n, row, title);
         if crate::queue::planfile::append_phase(plan, &text).is_err() {
             say(
                 TOOL,

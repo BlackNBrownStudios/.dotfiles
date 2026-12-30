@@ -22,6 +22,7 @@ Temporary: P239 of the port plan deletes this file, its list and its CI job with
 
 import collections
 import concurrent.futures
+import multiprocessing
 import os
 import re
 import subprocess
@@ -95,15 +96,18 @@ def load_case(d):
 
 def load_captures(root):
     dirs = [os.path.join(root, f, n) for f in sorted(os.listdir(root)) for n in os.listdir(os.path.join(root, f))]
-    with concurrent.futures.ThreadPoolExecutor() as pool:
-        return {(d.split("/")[-2], name): out for d, (name, out) in zip(dirs, pool.map(load_case, dirs))}
+    # Processes, by fork: the reading is regex work, which threads would do one at a time.
+    with concurrent.futures.ProcessPoolExecutor(mp_context=multiprocessing.get_context("fork")) as pool:
+        return {(d.split("/")[-2], name): out for d, (name, out) in zip(dirs, pool.map(load_case, dirs, chunksize=16))}
 
 
 def unported(head):
     """{case: the first function its head side ran into that nobody ported yet}."""
     out = {}
     for case, files in head.items():
-        hits = (UNPORTED.search(row) for path in sorted(files) for row in files[path])
+        # The plain test first: the regex alone is quadratic in a long word.
+        hits = (UNPORTED.search(row) for path in sorted(files) for row in files[path]
+                if "command not found" in row or "not yet implemented" in row)
         if hit := next(filter(None, hits), None):
             out[case] = hit[1] or hit[2]
     return out

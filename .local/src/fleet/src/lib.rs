@@ -65,6 +65,7 @@ pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
 pub mod planlinks;
+pub mod planphase;
 pub mod planrules;
 pub mod plans;
 pub mod pmap;

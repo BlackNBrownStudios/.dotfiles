@@ -131,9 +131,9 @@ pub(super) fn rewrite(
 }
 
 /// The phase reapplans.rs plan_file_loose adds: `- [ ] <phase>` added to the plan's `## Phases` section under its lock
-/// ([`crate::plans::phase_appended`]), written in place so a link stays a link; an error with no such section.
+/// ([`crate::planphase::phase_appended`]), written in place so a link stays a link; an error with no such section.
 pub(crate) fn append_phase(plan: &str, phase: &str) -> std::io::Result<()> {
-    match rewrite(plan, false, |t| crate::plans::phase_appended(t, phase))? {
+    match rewrite(plan, false, |t| crate::planphase::phase_appended(t, phase))? {
         true => Ok(()),
         false => Err(std::io::Error::other("it has no ## Phases section")),
     }
