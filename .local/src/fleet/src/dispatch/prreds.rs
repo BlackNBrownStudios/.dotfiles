@@ -85,6 +85,7 @@ pub(super) fn infra_rerun(slug: &str, it: &Value, head: &str, runs: &str) -> Opt
     let h = short(head);
     set(slug, &[&format!("note=PR {pr} red at {h} only on jobs the runners cut (cancelled, timed out, no step run or no test image served); reran run{ran} once")]);
     logline(&format!("queue item {slug}: PR {pr} red at {h} only on jobs the runners cut, reran run{ran} (once per head)"));
+    let key = super::adopt::row_key(it);
     chain_event(
         "dispatch",
         "rerun",
@@ -92,6 +93,7 @@ pub(super) fn infra_rerun(slug: &str, it: &Value, head: &str, runs: &str) -> Opt
         "PR red on runner timeouts only: reran its failed jobs once",
         &[
             ("--item", slug),
+            ("--id", &key),
             ("--pr", &pr),
             ("--sha", head),
             ("--by", sys::TOOL),
@@ -239,12 +241,18 @@ pub(super) fn stack_held(slug: &str, it: &Value) -> bool {
     if key_text(it, "note") != note {
         set(slug, &[&format!("note={note}")]);
         logline(&format!("queue item {slug}: {note}"));
+        let key = super::adopt::row_key(it);
         chain_event(
             "dispatch",
             "parked",
             &project,
             &note,
-            &[("--item", slug), ("--pr", &pr), ("--by", sys::TOOL)],
+            &[
+                ("--item", slug),
+                ("--id", &key),
+                ("--pr", &pr),
+                ("--by", sys::TOOL),
+            ],
         );
     }
     true
