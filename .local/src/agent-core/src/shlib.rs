@@ -1,6 +1,6 @@
 //! The data lines the shared bash libs own and Rust reads too: budget.sh's default caps, calls.sh's
-//! exit code and raw cap, judge.sh's criteria, levels and hard stops, and panel-palette.sh's colour
-//! names. Each stays one line in its lib, which bash sources, and is read here from that same file
+//! exit code and raw cap, judge.sh's criteria, levels and hard stops, panel-palette.sh's colour
+//! names and gh-budget.sh's REST reserve. Each stays one line in its lib, which bash sources, and is read here from that same file
 //! embedded at build time, as verdicts.rs reads agent-proof.sh's words. Their logic is the fleet
 //! crate's budget.rs, calls.rs and judge.rs.
 
@@ -8,6 +8,7 @@ const BUDGET: &str = include_str!("../../agent-run/lib/budget.sh");
 const CALLS: &str = include_str!("../../agent-run/lib/calls.sh");
 const JUDGE: &str = include_str!("../../../lib/judge.sh");
 const PALETTE: &str = include_str!("../../tmux/panel-palette.sh");
+const GH_BUDGET: &str = include_str!("../../../lib/gh-budget.sh");
 
 /// The value of `<name>=...` at the start of a line of `text`: a quoted value without its
 /// quotes, a bare one up to its first blank, and each `$NAME` in it (outside single quotes)
@@ -78,6 +79,23 @@ pub fn judge_words(key: &str) -> String {
     value(JUDGE, &format!("JUDGE_{key}"))
 }
 
+/// The default of a `: "${NAME:=value}"` line of `text`, the form a lib gives a value the env
+/// may set first. Empty when no line sets it.
+fn colon_default(text: &str, name: &str) -> String {
+    let lead = format!(": \"${{{name}:=");
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix(lead.as_str()))
+        .and_then(|r| r.strip_suffix("}\""))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// gh-budget.sh's `GH_BUDGET_RESERVE` default: REST calls left under which the gh wrapper defers
+/// a read (the env wins, which its reader checks first).
+pub fn gh_budget_reserve() -> String {
+    colon_default(GH_BUDGET, "GH_BUDGET_RESERVE")
+}
+
 /// panel-palette.sh's colour `name` (C_BOLD, C_DIM...) as its escape sequence, empty when
 /// PANEL_NO_COLOR or NO_COLOR is set, as the lib sets them.
 pub fn colour(name: &str) -> String {
@@ -111,6 +129,8 @@ mod tests {
         assert_eq!(budget_held_why(), "at its budget cap");
         assert_eq!(calls_raw_max(), 4096);
         assert_eq!(calls_rc_capped(), 76);
+        assert_eq!(gh_budget_reserve(), "1000");
+        assert_eq!(colon_default(": \"${A:=7}\"\n", "B"), "");
         assert_eq!(judge_words("LEVELS"), "self repo fleet");
         let stops = judge_words("HARD_STOPS");
         assert!(

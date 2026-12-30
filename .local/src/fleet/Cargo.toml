@@ -53,6 +53,21 @@ path = "src/bin/agent-ask.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "gh"
+path = "src/bin/gh.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-app"
+path = "src/bin/gh-app.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "gh-run-wait"
+path = "src/bin/gh-run-wait.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-bench"
 path = "src/bin/fleet-bench.rs"
 required-features = ["front"]

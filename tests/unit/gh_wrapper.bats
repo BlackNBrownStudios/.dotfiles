@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# .local/bin/gh (the wrapper) and .local/bin/gh-app: which calls leave on the App's token, which
+# gh (the wrapper, fleet/src/gh_wrap.rs) and gh-app (fleet/src/gh_app.rs): which calls leave on the App's token, which
 # stay on the human's, and what the call log records. A read routed wrong fails an agent's
 # command; a write routed to the App would post as the bot. The real gh, curl and the API are stubs.
 
@@ -196,8 +196,8 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   # what is tested, not a missing grep.
   local t tools="$BATS_TEST_TMPDIR/tools"
   mkdir -p "$tools"
-  for t in readlink head grep id cut getent; do ln -s "$(command -v "$t")" "$tools/$t"; done
-  PATH="$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$BASH" "$BATS_TEST_TMPDIR/wrap/gh" --version
+  for t in id getent; do ln -s "$(command -v "$t")" "$tools/$t"; done
+  PATH="$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$BATS_TEST_TMPDIR/wrap/gh" --version
   assert_output --partial 'no gh on PATH besides this wrapper'
   # A second copy of the wrapper (a worktree's .local/bin ahead of ~/.local/bin) is skipped too, so neither
   # execs the other forever (ar-4949); `timeout` turns that loop into a failure here.
@@ -209,7 +209,7 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   assert_success
   assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/real.log")" 'tok-acme|run view 6 -R acme/x'
   # NEGATIVE CONTROL: the two copies with no real gh after them find none rather than running each other
-  PATH="$BATS_TEST_TMPDIR/copy:$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$to" 10 "$BASH" "$BATS_TEST_TMPDIR/copy/gh" --version
+  PATH="$BATS_TEST_TMPDIR/copy:$BATS_TEST_TMPDIR/wrap:$tools" run -127 "$to" 10 "$BATS_TEST_TMPDIR/copy/gh" --version
   assert_output --partial 'no gh on PATH besides this wrapper'
   # An older copy, already past its own check, hands GH_REAL this one with GH_WRAPPED set: refused, not exec'd
   GH_WRAPPED=1 GH_REAL="$BATS_TEST_TMPDIR/copy/gh" run -127 "$to" 10 "$WRAP" --version
@@ -218,8 +218,13 @@ bucket() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f2; }
   GH_WRAPPED=1 GH_REAL="$BATS_TEST_TMPDIR/real/gh" run "$to" 10 "$WRAP" run view 7 -R acme/x
   assert_success
   assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/real.log")" 'none|run view 7 -R acme/x'
-  # The copy check reads line 2's opening, which every copy shares: a rewrite of it here breaks the check.
-  assert_equal "$(sed -n 2p "$WRAP" | cut -c1-22)" "# gh - the fleet's gh:"
+  # A bash copy from before the port (line 2 opens "# gh - the fleet's gh:") is a wrapper too, never the real gh
+  mkdir -p "$BATS_TEST_TMPDIR/old"
+  printf '#!/usr/bin/env bash\n# gh - the fleet'"'"'s gh: a copy from before the port\nexit 9\n' >"$BATS_TEST_TMPDIR/old/gh"
+  chmod +x "$BATS_TEST_TMPDIR/old/gh"
+  PATH="$BATS_TEST_TMPDIR/old:$BATS_TEST_TMPDIR/real:$PATH" run "$to" 10 "$WRAP" run view 8 -R acme/x
+  assert_success
+  assert_equal "$(tail -n 1 "$BATS_TEST_TMPDIR/real.log")" 'tok-acme|run view 8 -R acme/x'
 }
 
 # gh-app against a stub curl: the JWT is signed with a throwaway key, and the stub answers by URL.
@@ -579,10 +584,11 @@ calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true;
 }
 
 # ar-6683: split gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
-# sleep is a stub that logs its seconds, so each wait is checked without being slept.
+# sleep is a stub (GH_SLEEP) that logs its seconds, so each wait is checked without being slept.
 rate_setup() {
   printf '#!/usr/bin/env bash\necho "$1" >> "$BATS_TEST_TMPDIR/slept"\n' > "$STUB/sleep"
   chmod +x "$STUB/sleep"
+  export GH_SLEEP="$STUB/sleep"
   export GH_RATE_JITTER_S=0
 }
 slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }

@@ -350,6 +350,11 @@ pub fn local_clock(t: i64) -> String {
     format!("{:02}:{:02}", tm.hour, tm.min)
 }
 
+/// `date +%H:%M:%S` for `t`, in the local zone: `13:00:05`.
+pub fn local_clock_s(t: i64) -> String {
+    iso(t, true)[11..19].to_string()
+}
+
 /// `date -d @t '+%a %b %-d %H:%M'` in the local zone, English names as `local_hm`: `Mon Dec 7 13:00`.
 pub fn local_day_hm(t: i64) -> String {
     const MONTHS: [&str; 12] = [

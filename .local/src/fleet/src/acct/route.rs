@@ -10,7 +10,7 @@ use crate::env_set;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue;
-use agent_core::files::with_suffix;
+use agent_core::files::{with_suffix, written_ago};
 use agent_core::names::basename;
 use agent_core::prom::Unread;
 use std::fs;
@@ -276,15 +276,6 @@ fn safe(model: &str) -> String {
             }
         })
         .collect()
-}
-
-/// Seconds since `p` was written; `None` when it is not there.
-pub(crate) fn written_ago(p: &Path) -> Option<i64> {
-    let m = fs::metadata(p).ok()?.modified().ok()?;
-    let at = m
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    Some(clock::now() - at)
 }
 
 /// A duration unit's seconds (w d h m s), the one table a reset and a budget_duration read.

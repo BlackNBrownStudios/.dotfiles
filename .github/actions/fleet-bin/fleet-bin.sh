@@ -54,6 +54,7 @@ inputs() {
 .local/lib/end-reasons.conf
 .local/lib/fleet-hosts.sh
 .local/lib/fleet-worker-panel.sh
+.local/lib/gh-budget.sh
 .local/lib/human-ask.sh
 .local/lib/judge.sh
 .local/lib/main-state.sh
