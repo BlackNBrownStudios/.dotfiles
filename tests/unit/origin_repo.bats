@@ -146,27 +146,6 @@ repo_of() {
   assert_equal "$(git config user.name)" kept
 }
 
-@test "store_name: a GitHub host (or none) gives owner/repo, any other host host/owner/repo, lower-cased" {
-  local h
-  for h in github.com GitHub.com ssh.github.com github.com-work ''; do
-    run store_name "$h" o/r
-    assert_output o/r
-  done
-  run store_name Git.Example.LAN o/r
-  assert_output git.example.lan/o/r
-}
-
-@test "origin_store_name: the store key of a checkout's origin; rc 1 with none" {
-  run origin_store_name "$CLONE"
-  assert_failure 1
-  git -C "$CLONE" remote add origin git@github.com:o/r.git
-  run origin_store_name "$CLONE"
-  assert_output o/r
-  git -C "$CLONE" remote set-url origin https://git.example.lan/o/r.git
-  run origin_store_name "$CLONE"
-  assert_output git.example.lan/o/r
-}
-
 @test "pr_store: the store's rows on 0, 3 for a repo it does not list, 1 for any other failure" {
   source "$REPO_ROOT/.local/lib/main-state.sh"
   ss_stub

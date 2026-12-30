@@ -1,6 +1,6 @@
 //! release-state, all of it: `refresh` probes the targets and writes the snapshot (refresh), the
 //! read verbs answer from it and from git (`provenance`, `changelog`, `released`, `merged` in verbs,
-//! `show` and `check` in view). The registry reads are scope, the git-release.sh rules the verbs need are tags, the
+//! `show` and `check` in view). The registry reads are scope, the tag and version rules (agent-core release's too) are tags, the
 //! provenance rule is prov, an untagged project's changelog is board, and what refresh adds to its rows is facts and links. version is what a
 //! project shipped and what owns its version number, which fleet-bench's release link reads. hub answers hub-core's JSON reads in its process.
 

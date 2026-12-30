@@ -109,19 +109,6 @@ origin_on_github() {
   host_is_github "$host"
 }
 
-# store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
-# GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
-# fleet-sessions and agent-land all build the key through it. A Forgejo host that is
-# an alias of the store's is mapped by agent-core forge::remote store_key, the caller's step.
-store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
-
-# origin_store_name <dir> -> store_name of <dir>'s origin remote; nothing and rc 1 with no origin.
-origin_store_name() {
-  local repo host
-  repo=$(origin_repo "$1") && host=$(origin_host "$1") || return 1
-  store_name "$host" "$repo"
-}
-
 # fleet_forge <verb> [args...] -- the Forgejo client, one copy of its rules: the fleet crate's
 # fleet-forge bin over agent-core's forge module (its verbs: .local/src/fleet/src/forge.rs). Every
 # function below is one call of it. The env seams it reads are exported to it here, since callers set
@@ -296,7 +283,7 @@ so_forgejo_git_env() {
 }
 
 # so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
-# agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,
+# agent-land shares): its Forgejo repo under the store's host, else origin's (agent-core forge::remote store_name). rc 1, and nothing,
 # when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a mirror-only clone,
 # whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules --changed read a
 # checkout's PRs from the store under this key (agent-core forge::remote checkout_store_key).

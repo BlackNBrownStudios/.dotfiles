@@ -42,9 +42,10 @@ ROLL="${WAVE_ROLL_BIN:-$HOME/.local/bin/notes-roll}"
 INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/wave-roll}"
 mkdir -p "$INBOX"
 
-GIT_RELEASE_LIB="${GIT_RELEASE_LIB:-$HOME/.local/lib/git-release.sh}"
-# shellcheck source=../lib/git-release.sh
-. "$GIT_RELEASE_LIB" 2>/dev/null || { echo "wave-roll: cannot load $GIT_RELEASE_LIB" >&2; exit 1; }
+# The remote a repo lands on and the worker's Forgejo git env (so_forge_remote, so_forgejo_git_env).
+ORIGIN_REPO_LIB="${ORIGIN_REPO_LIB:-$HOME/.local/lib/origin-repo.sh}"
+# shellcheck source=../lib/origin-repo.sh
+. "$ORIGIN_REPO_LIB" 2>/dev/null || { echo "wave-roll: cannot load $ORIGIN_REPO_LIB" >&2; exit 1; }
 # Every project's cadence facts (`release`: due, backlog, bump) and `automation`, read once per pass. A failed
 # read leaves it empty, which fails each project below: `[]` read every one as writable and not due.
 STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays' 2>/dev/null)" || STATS=''
@@ -66,8 +67,8 @@ patch_after() { local v="${1#v}"; printf 'v%s.%s.%s' "${v%%.*}" "$(cut -d. -f2 <
 next_after() { # $1=profile $2=project $3=shipped
   local v state
   while IFS=$'\t' read -r v state _; do
-    [ "$state" = planned ] && is_ver "$v" && ! git_version_ge "$3" "$v" || continue
-    if git_version_next_ok "$3" "$v"; then printf '%s' "$v"; return; fi
+    [ "$state" = planned ] && is_ver "$v" && ! agent-core release version-ge "$3" "$v" || continue
+    if agent-core release version-next-ok "$3" "$v"; then printf '%s' "$v"; return; fi
     log "skip planned version $v on $2: too far above tag $3 to be its next release" >&2
   done < <(notes --profile "$1" projects --roadmap "$2" 2>/dev/null)
   patch_after "$3"
@@ -91,7 +92,7 @@ fetched=0 fetch_failed=0
 fetch_tags() { # $1=project
   local repo err rc remote
   repo="$(agent-core project repo-path "$1")"
-  [ -n "$repo" ] && git_checkout "$repo" && [ -z "${FETCHED[$repo]:-}" ] || return 0
+  [ -n "$repo" ] && agent-core release checkout "$repo" && [ -z "${FETCHED[$repo]:-}" ] || return 0
   FETCHED[$repo]=1
   fetched=$((fetched + 1))
   rc=0; remote="$(so_forge_remote "$repo")" || rc=$?
@@ -212,7 +213,7 @@ by_tag() {
       fi
       rolled_on=""
     fi
-    if git_version_ge "$tag" "$ver"; then
+    if agent-core release version-ge "$tag" "$ver"; then
       next="$(next_after "$profile" "$name" "$tag")"
       roll "$profile" "$name" "$next" "$next" "tag $tag" "$tag" || return 0
       if [ "$DRY" = 1 ]; then ver="$next"; else rolled_on="$tag"; fi

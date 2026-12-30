@@ -28,7 +28,7 @@ main_runs() {
 }
 
 # pr_store [--partial] <store key> [prs args] -> the PR store's rows (`schedules-sync prs`, JSON array: --state,
-# --since, --branch, --checks) for the repo, the one reader of it for the bash callers; the key is origin_store_name's.
+# --since, --branch, --checks) for the repo, the one reader of it for the bash callers; the key is agent-core forge::remote store_name's.
 # rc as main_runs: 1 when the store cannot answer (stale, or any failure: the caller reads unknown, never
 # none), 3, and nothing, for a repo it does not list, which the caller decides. stderr is the reader's own.
 # --partial prints what `all` printed on rc 1 too (every repo's rows, a stale one's as last read), for a

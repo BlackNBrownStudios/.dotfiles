@@ -60,8 +60,8 @@ setup() {
   run cat "$AGENTCTL_INBOX/activity.log"
   assert_output --partial "(fatal: 'origin' does not appear to be a git repository)"
   # so_forge_remote names `forgejo` (the real rule needs a Forgejo host; the fixture remote is a path).
-  printf '. "%s"\nso_forge_remote() { printf '"'"'forgejo git.example.test/o/demoapp\\n'"'"'; }\n' "$GIT_RELEASE_LIB" > "$SANDBOX/git-release.sh"
-  GIT_RELEASE_LIB="$SANDBOX/git-release.sh" run "$WAVE_ROLL"
+  printf '. "%s"\nso_forge_remote() { printf '"'"'forgejo git.example.test/o/demoapp\\n'"'"'; }\n' "$ORIGIN_REPO_LIB" > "$SANDBOX/origin-repo.sh"
+  ORIGIN_REPO_LIB="$SANDBOX/origin-repo.sh" run "$WAVE_ROLL"
   assert_success
   run cat "$OUTCOME"
   assert_output NOOP

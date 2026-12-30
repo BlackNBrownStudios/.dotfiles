@@ -338,8 +338,7 @@ pub fn canonical(dir: &str, state: &Path) -> bool {
 }
 
 /// The PR store's key of a repo (`schedules-sync repos`): `owner/repo` on GitHub
-/// ([`host_is_github`]), `host/owner/repo` (host lower-cased) anywhere else. origin-repo.sh
-/// store_name is the bash twin its loops read.
+/// ([`host_is_github`]), `host/owner/repo` (host lower-cased) anywhere else.
 pub fn store_name(host: &str, repo: &str) -> String {
     if host_is_github(host) {
         repo.to_string()
@@ -647,7 +646,9 @@ mod tests {
 
     #[test]
     fn a_store_name_is_owner_repo_on_github_and_host_keyed_elsewhere() {
-        assert_eq!(store_name("github.com", "o/r"), "o/r");
+        for h in ["github.com", "GitHub.com", "ssh.github.com", "github.com-work"] {
+            assert_eq!(store_name(h, "o/r"), "o/r", "{h}");
+        }
         assert_eq!(store_name("", "o/r"), "o/r");
         assert_eq!(store_name("Git.Example", "o/r"), "git.example/o/r");
     }

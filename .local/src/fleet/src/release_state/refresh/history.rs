@@ -14,7 +14,7 @@ const HISTORY_PRS: usize = 500; // mechanism: a bound on one git log's read, no 
 
 /// `{line, glob, repo, error, tags}`: the project's tags, newest first, at most HISTORY_TAGS, each
 /// `{tag, version, sha, at, prev, prs}`. line is `release` for its own release family (tagGlob or
-/// git-release.sh's ladder), `build` when it has none yet and the registry's `buildTags` names its
+/// the tag ladder), `build` when it has none yet and the registry's `buildTags` names its
 /// per-build tags, `none` when neither has a tag. at is git's creatordate (a lightweight tag's
 /// commit date, a lower bound); prev is the previous tag, the range the changelog reads. repo is the
 /// checkout's origin as the PR store keys it; prs are the PR numbers in prev..tag. Raw facts only:

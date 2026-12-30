@@ -6,9 +6,6 @@ sh-fn plan_open_loose_rows  # ar-8003 P30: fleet_dispatch_reap.bats probes the r
 sh-fn plan_row_task  # a bats fixture helper the plan-phases tests build rows with
 sh-fn dispatch_rewake  # private: .config/systemd/user/agentctl@fleet-dispatch-kick.service.d/rewake.conf
 sh-fn dispatch_events_mark  # private: .config/systemd/user/agentctl@fleet-dispatch-events.service.d/rewake.conf, its ExecStartPre
-sh-fn git_shipping_next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
-sh-fn git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
-sh-fn git_version_max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
 sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn lab_head_tag  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh

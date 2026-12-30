@@ -65,7 +65,6 @@
 .local/lib/fleet-worker-panel.sh 328
 .local/lib/forge-pr.sh 171
 .local/lib/frontmatter.sh 51
-.local/lib/git-release.sh 203
 .local/lib/inbox-epics.sh 145
 .local/lib/lab-feed.sh 95
 .local/lib/machine-mode.sh 48
