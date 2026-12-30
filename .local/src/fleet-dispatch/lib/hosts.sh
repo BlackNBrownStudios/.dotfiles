@@ -36,7 +36,7 @@ place_routed() { trainee_load; load_gateway_down; place_store "$@"; }
 host_start_why() { place_store host-start-why "$@"; }
 
 # probed_workers -> the workers the last probe_hosts read, one a line: HOST_PROBE without this machine's own row. Every count
-# over the workers reads this one; placement reads every row, this machine's too (host_takers).
+# over the workers reads this one; placement reads every row, this machine's too (the host-takers op).
 probed_workers() {
   local h
   for h in "${!HOST_PROBE[@]}"; do [ "$h" = "${FLEET_HOST:-}" ] || printf '%s\n' "$h"; done
@@ -97,10 +97,6 @@ slot_full() {
   case $'\n'"${_slot_full[${1:-.}]:-}" in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
-# host_takers <item json> -> the machines provisioned for the item, one a line, in the inventory's order, this
-# machine last when the roster does not list it (route.rs takers); with "may", also an unreachable one (oom_ask).
-host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--may "$2"}; }
-
 # route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine (route.rs route_place):
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or
 # moved off it. Sets ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model) and ROUTE_HOST ('' for
@@ -114,12 +110,6 @@ route_place() {
   [ "${#r[@]}" = 5 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked')
   ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_HOST=${r[3]} ROUTE_WHY=${r[4]}
   return "${r[0]}"
-}
-
-# oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): pick_item
-# (fleet src/dispatch/pick.rs) skips that row and says why when no other takes it, and oom_ask asks once, for the peer it was killed on can hold the lease (ar-9741).
-oom_here() {
-  [ -n "${FLEET_HOST:-}" ] && [[ "$1" == *'"oom":"'?* ]] && [[ " $(jq -r '.oom // empty' <<<"$1") " == *" $FLEET_HOST "* ]]
 }
 
 # host_rows [active queue JSON] [fails] -- one `hosts --json` line per machine in the table (hostrows.rs), from the probe
@@ -220,22 +210,6 @@ unplaced() {
   place_routed unplaced
 }
 
-# peer_ahead <slug> <host> <state> <item json> -- exit 0 when that fleet worker's own store may hold a newer state of the
-# item than <state>, so reap leaves it for a later pass (dispatch/ahead.rs); a lost worker (host_lost), or one off the roster, is not asked, and
-# its items go on as before. The wait is reap_stuck's; once over, its mark and its ask go, or settle_item would hold the item on it.
-PEER_AHEAD_TITLE='chore(review): the worker store holding this item'
-peer_ahead() {
-  local why=''
-  [ -z "$2" ] || [ "$2" = "${FLEET_HOST:-}" ] || ! fleet_host "$2" >/dev/null || host_lost "$2" ||
-    why=$(dispatch_store peer-ahead --host "$2" --state "$3" --secs "$_FH_PANEL_SECS" "$1") || why="$2 could not be asked what its store holds"
-  if [ -z "$why" ]; then
-    [[ "$(cat "$DIR/stuck/$1" 2>/dev/null)" =~ ^[0-9]+\ ([01])$'\n'"$PEER_AHEAD_TITLE" ]] || return 1
-    [ "${BASH_REMATCH[1]}" = 0 ] || ask_drop "$(jq -r '.ask // ""' <<<"$4")" "the wait on $2's store is over"   # 1: the item's ask: is this wait's
-    reap_unstuck "$1"; return 1
-  fi
-  reap_stuck "$1" "$4" "reap: queue item $1 left for a later pass: $why" \
-    "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay
-}
 
 # suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
 # of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in rank order. Each

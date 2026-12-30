@@ -135,17 +135,17 @@ rerun_item() {
 @test "reap: a human-sheet row the fleet started is un-started once it stays orphaned DISPATCH_ORPHAN_ROW_HOURS (ar-1260)" {
   project game beta "$SANDBOX/repos/game"
   row game human gm-7 '- [/] fix y <!-- id:gm-7 run:1109 -->'
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "un-started on first sight"
   grep -qP '^bnb\tgame\tgm-7\t[0-9]+\thuman$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "first sighting not recorded: $(cat "$FLEET_DISPATCH_DIR/orphans.tsv")"
   # An agent-lane sighting of the same key is another row's: it does not age this one.
   : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-7 73
-  run unstart_orphans
+  run orphan_sweep
   refute_output --partial 'un-started'
   grep -qP '^bnb\tgame\tgm-7\t[0-9]+\thuman$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "human sighting lost"
   printf 'bnb\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 25 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   assert_output --partial 'un-started game: gm-7'
   grep -qF -- '- [ ] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
@@ -164,7 +164,7 @@ rerun_item() {
   mv "$SANDBOX/rows.kept" "$NOTES_FIXTURE/rows.game.human"
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf 'bnb\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   refute_output --partial 'un-started'
   grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "the human's own start was undone"
@@ -173,7 +173,7 @@ rerun_item() {
   row game human gm-8 '- [/] fix z <!-- id:gm-8 run:1109 -->'
   started_item again lab:game-agent-8 '' '' 'board:game:gm-8' queued
   printf 'bnb\tgame\tgm-8\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   refute_output --partial 'un-started'
   grep -qF -- '- [/] fix z' "$NOTES_FIXTURE/rows.game.human" || fail "a linked row was un-started"
@@ -190,7 +190,7 @@ rerun_item() {
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game 'plan pp' 96
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   refute_output --partial 'un-started'
   grep -qF -- '- [/] plan pp' "$NOTES_FIXTURE/rows.game.agent" || fail "a plan row with a live chain was un-started"
@@ -203,7 +203,7 @@ rerun_item() {
     '{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}' > "$NOTES_FIXTURE/board.rows"
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf 'work\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   refute_output --partial 'un-started'
   grep -qF -- '- [/] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "the human's tracker row was un-started"
@@ -221,7 +221,7 @@ rerun_item() {
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game gm-9 96
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   refute_output --partial 'un-started'
   grep -qF -- '- [/] plan pp' "$NOTES_FIXTURE/rows.game.agent" || fail "a plan row with a live chain was un-started"
@@ -229,7 +229,7 @@ rerun_item() {
   # The chain gone and the row still started, it is an orphan like any other.
   rm "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game gm-9 96
-  run unstart_orphans
+  run orphan_sweep
   assert_success
   assert_output --partial 'un-started game: gm-9'
 }
@@ -867,13 +867,13 @@ STUB
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status failed >/dev/null
-  run settle_row fix-crash
+  run row_settle fix-crash
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'   # control: its own row
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"   # the rerun started it again
   started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
   agent-queue set fix-crash-2 owner=agent >/dev/null
-  run settle_row fix-crash
+  run row_settle fix-crash
   assert_success
   assert_output ''
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started the row a newer item works"
@@ -903,7 +903,7 @@ ended_on_row() {
     sed -i "s/^owner: human/owner: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$f"
   done
   : > "$NOTES_FIXTURE/calls.log"
-  run reap_done_rows
+  run done_rows_settle
   assert_success
   assert_output --partial 'un-started game: fix a (queue item fix-a ended failed)'
   assert_output --partial 'un-started game: fix b (queue item fix-b ended failed)'
@@ -922,11 +922,11 @@ ended_on_row() {
   local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: already fixed by #12' 'cancel_as: done'
-  run settle_row fix-crash
+  run row_settle fix-crash
   assert_success
   assert_output ''
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "the older item un-started the row"
-  run settle_row fix-crash-2
+  run row_settle fix-crash-2
   assert_success
   assert_output --partial 'dropped game: fix crash (queue item fix-crash-2 cancelled: already fixed by #12)'
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
@@ -942,7 +942,7 @@ ended_on_row() {
   local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/' "$f"
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
-  run settle_row fix-crash
+  run row_settle fix-crash
   assert_success
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, failed)'
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
@@ -958,12 +958,12 @@ ended_on_row() {
   sed -i '0,/^status: /s//end_reason: returned\n&/' "$f"
   assert_equal "$(agent-queue show fix-crash --json | jq -r .end_reason)" returned
   printf 'fix crash\t- [/] fix crash #at/2099-01-01/0900\n' > "$NOTES_FIXTURE/rows.game.agent"
-  run settle_row fix-crash
+  run row_settle fix-crash
   assert_success
   assert_output --partial 'un-started game: fix crash (queue item fix-crash ended cancelled, returned)'
   ! grep -qs '"verdict":"failed"' "$VERDICTS" || fail "a returned item with a gated row was recorded failed"
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"
-  run settle_row fix-crash
+  run row_settle fix-crash
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 

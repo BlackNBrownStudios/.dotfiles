@@ -56,7 +56,7 @@ fn words(c: &Call) -> Vec<&str> {
 // --- the store ops the fill and the promote run, over the frame the bash built -------------------------------------
 
 /// One `fleet-dispatch store <op>` over `stdin`: its answer, its status and, on a refusal, the last line it said.
-fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::Ran {
+pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::Ran {
     let me = own_tool();
     let mut words = vec![me.as_str(), "store"];
     words.extend(args);
@@ -93,7 +93,7 @@ fn pool_idle(pass: &mut Pass) -> String {
 }
 
 /// The frame a fill or a walk reads on stdin: the pass's gates, a judged part, the idle pools, `\x1d` between.
-fn frame(pass: &mut Pass, judged: &str, with_pools: bool) -> String {
+pub(super) fn frame(pass: &mut Pass, judged: &str, with_pools: bool) -> String {
     let pools = if with_pools {
         pool_idle(pass)
     } else {
@@ -550,10 +550,7 @@ pub fn pull_closed_after(pass: &mut Pass) -> Result<i32, String> {
         }
     }
     let text: String = now.iter().map(|id| format!("{id}\n")).collect();
-    let tmp = file.with_extension("tmp");
-    fs::write(&tmp, text)
-        .and_then(|()| fs::rename(&tmp, &file))
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+    agent_core::files::replace(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(0)
 }
 
@@ -982,7 +979,10 @@ fn consume(f: &Path, walked: &[u8], srv: &str) -> i32 {
         return 1;
     }
     let done = f.with_file_name(format!("{}.restored.json", srv_name(f)));
-    i32::from(fs::rename(f, done).is_err())
+    // A real move: the walked record becomes its .restored.json, so the next restore does not walk it again.
+    #[allow(clippy::disallowed_methods)]
+    let moved = fs::rename(f, done);
+    i32::from(moved.is_err())
 }
 
 /// The server a `<server>.lost.json` record is of: the name before the suffix.

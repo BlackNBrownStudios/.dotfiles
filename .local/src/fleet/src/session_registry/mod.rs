@@ -30,6 +30,7 @@ const USAGE: &str = "sessions - list / resume important Claude sessions
   sessions index [--rebuild]               refresh the search index
   sessions resume [-w] <id|prefix|--pick>  reopen a session, cd'ing to its repo
   sessions prompts <id|prefix>             every prompt you typed in it, oldest first
+  sessions prompts --pane <pane>           the same, for the session running in that tmux pane
 
 Ids are matched by prefix, so the 8-char ID column is enough:
   sessions resume d950ba9f
@@ -127,7 +128,7 @@ pub fn main(args: &[String]) -> i32 {
         "_branch" => branch(&env, arg1),
         "_window" => window(&env, arg1),
         "show" => list::show(&env, arg1),
-        "prompts" => prompts::prompts(&env, arg1),
+        "prompts" => prompts::prompts(&env, rest),
         "_layout-next" => {
             println!("{}", crate::panel::layout_next("sessions"));
             0

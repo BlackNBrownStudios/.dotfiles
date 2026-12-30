@@ -93,8 +93,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/asks.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/hosts.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/trainee.sh"
@@ -325,10 +323,6 @@ ROW_US=$'\x1f' ROW_RS=$'\x1e'
 POOL_IDLE=''
 POOL_IDLE_LOADED=''
 
-# REAP_HOST: each fleet worker's answer, asked once a reap (host_lost): 1 for a worker that is lost, so its items are
-# re-dispatched (settle_item), else 0 and the boot time it said. What makes one lost: fleet src/dispatch/hostlive.rs.
-declare -gA REAP_HOST=()
-
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
@@ -395,7 +389,7 @@ FLOOR_SHUT=10
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
 # The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY), and a pass places on every
-# host in it, this machine's row among them (host_takers); the counts over workers leave it out (probed_workers). With no
+# host in it, this machine's row among them (the host-takers op); the counts over workers leave it out (probed_workers). With no
 # worker, every pass runs as it does with no workers.
 
 # probe_hosts -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
@@ -411,7 +405,7 @@ FLOOR_SHUT=10
 # the last the worker's clock when it answered (the hosts snapshot's `probed`, which the bar ages a worker's reason by, ar-7915),
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_ROOM[<name>] is the sessions its measured
 # memory and pace hold (place.rs), and HOST_TAKEN what start_items took there since (host_free). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
-# FLEET_PROBE_REPOS) with no checkout on the worker: HOST_MISSING[<name>], which host_takers and start-host-checks read, so an item
+# FLEET_PROBE_REPOS) with no checkout on the worker: HOST_MISSING[<name>], which the host-takers and start-host-checks ops read, so an item
 # in a repo the play has not cloned there goes elsewhere instead of failing in the worker's wt each pass (ar-5245). For a worker that lists fleet_harnesses, the same ssh runs
 # `fleet-dispatch harness-ready` on them after a "harnesses" line: HOST_HARN[<name>] is the ones it
 # runs, space-separated, and HOST_HARN_WHY[<name>] why each other one is not, "; "-joined. Read once a

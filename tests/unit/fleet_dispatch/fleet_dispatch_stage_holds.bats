@@ -185,7 +185,7 @@ setup_rows() {
   assert_output 0
   # NEGATIVE CONTROL: released, the same item's row closes on its merge proof.
   stub agent-hold 'exit 0'
-  run close_row fix-crash '' "$(agent-queue show fix-crash --json)"
+  run row_close fix-crash '' "$(agent-queue show fix-crash --json)"
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
 }

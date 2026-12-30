@@ -28,8 +28,6 @@ pub const DISPATCH_PROVIDER_HOLD_MIN: i64 = 60;
 pub const DISPATCH_STARVED_MIN: i64 = 60;
 // mechanism: fixed repeat-move count that identifies a flapping item.
 pub const DISPATCH_FLAP_MOVES: i64 = 3;
-// mechanism: fixed grace for a PR waiting only on its re-gate.
-pub const DISPATCH_REGATE_HOURS: i64 = 12;
 // mechanism: fixed lookback for landed items shown to the judge.
 pub const DISPATCH_TWIN_DAYS: i64 = 14;
 // mechanism: fixed title-word overlap for a near-item candidate.
@@ -160,7 +158,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     ),
     (stringify!(DISPATCH_STARVED_MIN), &DISPATCH_STARVED_MIN),
     (stringify!(DISPATCH_FLAP_MOVES), &DISPATCH_FLAP_MOVES),
-    (stringify!(DISPATCH_REGATE_HOURS), &DISPATCH_REGATE_HOURS),
     (stringify!(DISPATCH_TWIN_DAYS), &DISPATCH_TWIN_DAYS),
     (stringify!(DISPATCH_TWIN_MIN), &DISPATCH_TWIN_MIN),
     (stringify!(DISPATCH_TWIN_TOP), &DISPATCH_TWIN_TOP),

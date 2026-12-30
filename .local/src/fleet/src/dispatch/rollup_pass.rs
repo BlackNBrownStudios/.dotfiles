@@ -463,9 +463,7 @@ fn write_stamps(f: &std::path::Path, stamps: &Value, since: &str) -> std::io::Re
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = f.with_extension("tsv.tmp");
-    std::fs::write(&tmp, out)?;
-    std::fs::rename(&tmp, f)
+    agent_core::files::replace(f, out)
 }
 
 #[cfg(test)]

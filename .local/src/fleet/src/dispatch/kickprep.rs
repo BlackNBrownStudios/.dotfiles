@@ -474,12 +474,17 @@ fn known_gate(gates: &str, gate: &str) -> bool {
         .any(|l| l.split('\t').next() == Some(gate))
 }
 
+/// PASS_HELD: `<slug> TAB <gate id> TAB <cause>`, each item the last real pass (and the kicks since) held; a
+/// pass empties it before its triage (cmd_run).
+pub(super) fn pass_held_file() -> String {
+    crate::env_set("PASS_HELD").unwrap_or_else(|| format!("{}/pass-held.tsv", sys::state()))
+}
+
 /// lib/core.sh pass_held <slug> <gate id> <cause> -- one line in PASS_HELD: the pass's own count of what it
 /// held and why, which headroom reads as held_by. An append of one short line, so a round's launches write
 /// beside each other; one it cannot write fails nothing.
 fn pass_held(slug: &str, gate: &str, cause: &str) {
-    let path =
-        crate::env_set("PASS_HELD").unwrap_or_else(|| format!("{}/pass-held.tsv", sys::state()));
+    let path = pass_held_file();
     let path = std::path::Path::new(&path);
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

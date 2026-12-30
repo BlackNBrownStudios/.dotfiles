@@ -925,8 +925,9 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
   row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
   local calls="$SANDBOX/settle.calls" held
-  reap_done_rows() { echo reap_done_rows >> "$calls"; }
-  unstart_orphans() { echo unstart_orphans >> "$calls"; echo "settled game: gs-2 (closed)"; }
+  # the sweeps are the store's reap-rows (reaploop.rs): faked here, every other op real
+  eval "real_$(declare -f dispatch_store)"
+  dispatch_store() { [ "$1" = reap-rows ] || { real_dispatch_store "$@"; return; }; echo "$*" >> "$calls"; echo "settled game: gs-2 (closed)"; }
   run moves_of gs-1 gs-2
   assert_output $'gs-1 started false settle\ngs-2 started false settle'
   run cmd_route --dry-run
@@ -937,12 +938,12 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run route_settle ' game:gs-1 game:gs-2'
   assert_success
   assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
-  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
+  assert_equal "$(cat "$calls")" "reap-rows --grace $DISPATCH_REAP_GRACE --orphan-hours $DISPATCH_ORPHAN_HOURS --row-hours $DISPATCH_ORPHAN_ROW_HOURS"
   # A sweep that settles nothing (a row inside its grace) says nothing.
-  unstart_orphans() { echo unstart_orphans >> "$calls"; }
+  dispatch_store() { [ "$1" = reap-rows ] || { real_dispatch_store "$@"; return; }; echo "$*" >> "$calls"; }
   : > "$calls"
   run route_settle ' game:gs-1 game:gs-2'
-  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
+  assert_equal "$(cat "$calls")" "reap-rows --grace $DISPATCH_REAP_GRACE --orphan-hours $DISPATCH_ORPHAN_HOURS --row-hours $DISPATCH_ORPHAN_ROW_HOURS"
   refute_output --partial 'settled'
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
   : > "$calls"

@@ -148,7 +148,7 @@ fn snap_refs(list: &str) -> Vec<(String, String)> {
 /// reap_prs: each PR a review item lists (owner/repo#N, no `merged:`), read once, `jobs` at once.
 /// An open PR whose mergeable reads UNKNOWN (the forge recomputing after a push to its base) is left out,
 /// so its item reads live (ar-9893).
-fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
+pub(super) fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
     let refs = snap_refs(list);
     let todo = Mutex::new(refs.iter().enumerate());
     let done = Mutex::new(vec![]);

@@ -45,10 +45,11 @@ pub(crate) const OPS: &Ops = &[
                 why: c.flag("--held").unwrap_or(""),
                 remote: false,
             };
-            Ok(match queued_merged(jobs, wait, fields, &held) {
-                true => BUSY,
-                false => 0,
-            })
+            let (busy, said) = queued_merged(jobs, wait, fields, &held);
+            if let Some(s) = said {
+                text_out(&s);
+            }
+            Ok(if busy { BUSY } else { 0 })
         },
     ),
     ("settle-after", &[], 0, |_| {
@@ -67,7 +68,7 @@ pub(crate) const OPS: &Ops = &[
 /// stamped in `landed-wait/<slug>`; an unread PR does not rewrite a stamp already there.
 /// Why: "done by other work" was no way to close, so a session cancelled the item and the cancel guard
 /// asked the human "drop the duplicate?", 7 of 11 asks on 2026-12-01 (ar-7266).
-fn settle_landed(items: &[Value], fields: &str) {
+pub(super) fn settle_landed(items: &[Value], fields: &str) {
     let waits_dir = sys::dir().join("landed-wait");
     let mut lists: HashMap<String, Vec<Value>> = HashMap::new();
     let mut waits: HashSet<String> = HashSet::new();
@@ -288,10 +289,15 @@ const ONE_START: &str = "held: one headless agent-land a queued-merged pass star
 /// (startload::start_merged: one GitHub PR goes to a headless agent-land, which `held`, the pass's land_gate
 /// why, may hold), its PRs read `jobs` at once. All must read MERGED: ar-10195-settings-fixture
 /// kept an old merged `pr:` beside an open `open_pr:`. Once a close finds a lock busy the rest wait no
-/// more for it. True when one did. Why: the reap's session reads list no queued item and its PR reads
+/// more for it. Answers whether one did, and what its headless starts said. Why: the reap's session reads list no queued item and its PR reads
 /// only review ones, so an item requeued onto its PR and then held by a start gate never read the merge:
 /// ucp-4534 sat 6 days after unity-core-playground#3821 merged (ar-10522).
-fn queued_merged(jobs: usize, wait: &str, fields: &str, held: &Held) -> bool {
+pub(super) fn queued_merged(
+    jobs: usize,
+    wait: &str,
+    fields: &str,
+    held: &Held,
+) -> (bool, Option<String>) {
     let todo: Vec<(String, Value)> =
         sys::queue_items(&["list", "--json", "--state", "queued,held"])
             .unwrap_or_default()
@@ -301,29 +307,24 @@ fn queued_merged(jobs: usize, wait: &str, fields: &str, held: &Held) -> bool {
     let mut busy = false;
     // The gate's why was read once, before the pass: one headless start a pass, so the next reads the load that start
     // adds (LAND_STARTED) and a backlog of merged items never starts at once.
-    let mut started = false;
+    let mut said: Vec<String> = vec![];
     let once = Held {
         why: ONE_START,
         remote: false,
     };
     for (slug, it, line) in merged_lines(&todo, jobs, fields) {
         let w = if busy { "0" } else { wait };
-        let gate = if started { &once } else { held };
+        let gate = if said.is_empty() { held } else { &once };
         match start_merged(&slug, &it, Some(&line), w, gate) {
             Merged::Busy => busy = true,
             Merged::Closed(done, did) => {
                 tell(&slug, &done, did);
             }
-            Merged::Landing(said) => {
-                if let Some(s) = said {
-                    started = true;
-                    text_out(&s);
-                }
-            }
-            Merged::GoOn => {}
+            Merged::Landing(Some(s)) => said.push(s),
+            Merged::Landing(None) | Merged::GoOn => {}
         }
     }
-    busy
+    (busy, (!said.is_empty()).then(|| said.join("\n")))
 }
 
 /// A queued item settle_queued_merged reads, its `pr:` the union of `pr:` and `open_pr:`.
@@ -404,7 +405,7 @@ fn merged_lines(
 /// that did not finish. First phases-resolve moves each queued plan item's `after:` to its plan lines as
 /// they read now (ar-7789), then settle-after. What each says goes to the journal, a failure as its last
 /// line.
-fn settle_after() {
+pub(super) fn settle_after() {
     for verb in ["phases-resolve", "settle-after"] {
         let r = sys::queue(&[verb, "--all"]).run_both();
         let said = r.out.trim_end_matches('\n');

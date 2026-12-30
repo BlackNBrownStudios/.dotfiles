@@ -264,7 +264,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   started_item asked lab:game-agent-asked '' '' human review
   printf 'lab\tgame-agent-asked\t\n' > "$(rec asked:asked)"; echo asked > "$NOTES_FIXTURE/tmux.option.game-agent-asked.@headless"
   echo game-agent-asked >> "$NOTES_FIXTURE/tmux.sessions.lab"
-  run reap_replays
+  run with_roster dispatch_store reap-replays
   assert_not_called "tmux-close -L lab session game-agent-asked"
   # A Claude item's open session is never read as a replay, whatever its tmux options say.
   started_item live lab:game-agent-live

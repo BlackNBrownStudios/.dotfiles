@@ -849,13 +849,7 @@ pub fn panel_publish(ttl: &str, rows_text: &str, silent: &[String]) -> Result<()
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let tmp = with_suffix(&f, &format!(".tmp.{}", std::process::id()));
-    std::fs::write(&tmp, format!("{doc}\n"))
-        .and_then(|()| std::fs::rename(&tmp, &f))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{}: {e}", f.display())
-        })
+    agent_core::files::replace(&f, format!("{doc}\n")).map_err(|e| format!("{}: {e}", f.display()))
 }
 
 /// Each panel document in `text` still within its ttl at `now`, compact.

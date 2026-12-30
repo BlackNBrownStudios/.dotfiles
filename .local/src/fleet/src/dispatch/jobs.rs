@@ -399,7 +399,7 @@ fn opens_session(line: &str) -> bool {
 /// no such run past the grace and no live unit closes failed (the run was skipped by a pause or the
 /// stop switch, or the unit failed before it wrote a record), never left running. A failed one files
 /// its session item first (file_session), so the close's settle-after has a taker for what waits on it.
-fn reap_job(it: &Value, grace: i64) {
+pub(super) fn reap_job(it: &Value, grace: i64) {
     let slug = shell_text(it.at("slug"));
     let words = run_words(it);
     let name = words.first().map_or("", String::as_str);

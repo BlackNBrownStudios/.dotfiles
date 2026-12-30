@@ -197,18 +197,9 @@ load 'fleet_dispatch_reap_pr'
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* over the .* pace" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  # Land units this reap started this second, more than the cores, which systemd does not list yet: the load reads idle,
-  # but they hold a core each (ar-11873).
-  local i; local -A LAND_STARTED=()
-  for ((i = 0; i < $(nproc) * 2; i++)); do LAND_STARTED[fleet-land-x$i.service]=$(date +%s); done
-  run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
-  assert_success
-  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* plus .* it does not show yet of the .* started" "$FLEET_DISPATCH_JOURNAL"
-  assert_output 1
-  assert_not_called '--unit fleet-land-fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
-  # NEGATIVE CONTROL: with every gate open the same reap starts it; no flag of an earlier start in this reap holds it.
-  unset LAND_STARTED
+  # A land unit this reap started holds a core the load does not show yet: settle_tree.rs land_started and load.rs
+  # (their unit tests), since that count lives inside one native reap (ar-11873).
+  # NEGATIVE CONTROL: with every gate open the same reap starts it.
   run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
 }
@@ -263,7 +254,7 @@ load 'fleet_dispatch_reap_pr'
   sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
   agent-queue set fix-crash "ask=$old" >/dev/null
   agent-ask drop "$id" "the test reads the answered ask alone" >/dev/null
-  run park_on_ask fix-crash "probe" queued
+  run dispatch_store park-on-ask --why probe --states queued -- fix-crash </dev/null
   assert_failure
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }

@@ -85,7 +85,7 @@ impl Reads<'_> {
 }
 
 /// An earlier run of the item was OOM-killed on this machine: `oom:` lists it.
-fn oom_here(it: &Value, me: &str) -> bool {
+pub(super) fn oom_here(it: &Value, me: &str) -> bool {
     let oom = it.at("oom").as_str().unwrap_or("");
     !me.is_empty() && oom.split(' ').any(|h| h == me)
 }

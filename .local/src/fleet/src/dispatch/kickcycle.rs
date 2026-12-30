@@ -4,7 +4,7 @@
 //! (P237c, kicklaunch.rs), the kick group of lib/pass.sh (P237d, kickwake.rs) and the rest of lib/queue.sh with
 //! the core.sh, hosts.sh and adopt.sh helpers only P237 calls (P237e: kickprep.rs, kickhosts.rs, kickunpark.rs),
 //! each re-exported here; lib/queue.sh and lib/pace.sh are gone, and the kick group's bash goes with P238b.
-//! core.sh's runnable pair and queue.sh's pass_order are here. trainee_load is still a signature (P238). Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
+//! core.sh's runnable pair, queue.sh's pass_order and trainee.sh's trainee_load are here. Each `pub fn` is the bash function of the same name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or its exit code (`Result<i32, _>`).
 //! Only the functions another part calls are here; the part adds its own as it ports them. The doc line
 //! of each names the bash it replaces and the parts that call it, so the part deletes that bash in the
 //! same commit and a caller on the branch calls this, never the bash. A thin store-op wrapper another
@@ -28,7 +28,7 @@ pub use super::kickwake::{
     pass_wake_room, Kick, Unfinished,
 };
 use super::locks::{pass_queue, Runnable};
-use super::switch::{stub, Pass};
+use super::switch::Pass;
 use crate::call::say;
 use crate::json::Value;
 
@@ -76,6 +76,16 @@ pub fn pass_order(pass: &Pass, items: &[Value]) -> String {
     }
 }
 
-stub! {
-/// lib/trainee.sh:7 `trainee_load`; P238's (the ladder reads of trainee.sh), taken here as only pick_item calls it on this branch.
-"P238" trainee_load(_pass: &mut Pass) -> Result<i32, String> }
+/// lib/trainee.sh:7 `trainee_load`; called by pick_item and P238 (probe_hosts, place_routed): the trainee block of
+/// lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once a process so the store ops that read it reuse it;
+/// `{}` (no trainee lane) when it cannot be read.
+pub fn trainee_load(_pass: &mut Pass) -> Result<i32, String> {
+    if crate::env_set("TRAINEE_CONF").is_some() {
+        return Ok(0);
+    }
+    let r = super::sys::read(&["model-lane", "trainee"], None);
+    let object =
+        r.code == 0 && crate::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_)));
+    std::env::set_var("TRAINEE_CONF", if object { r.out.as_str() } else { "{}" });
+    Ok(0)
+}
