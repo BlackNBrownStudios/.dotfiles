@@ -120,7 +120,7 @@ skip_event() {
 # item_skip <item json> <gate id> [text] [cause] -- the queued item waits on <gate id>: recorded in PASS_HELD with <cause>
 # (default the gate id) on every call, and a skipped event when that is not the gate its last one named (ITEM_SKIPS), so
 # an item held pass after pass writes one event a gate. A dry run writes nothing.
-# The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
+# The file is read at each call, not cached: a start (skips.rs clear) runs in its own process.
 item_skip() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   local slug; slug=$(jq -r '.slug // ""' <<<"$1")
@@ -143,20 +143,8 @@ head_skip() {
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
   return 0   # rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass, as before ar-10502
 }
-# item_skip_clear <slug> -- the item started: a later hold is a new gate.
-item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
-# item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
-# its item ended, or it still waits on that gate and writes the event again. The read and rewrite hold
-# "$ITEM_SKIPS.lock": a round's launches (start_items) clear their stamps at once, a kick writes beside a pass,
-# and the temp file is this process's own ($BASHPID: a launch subshell shares its parent's $$).
-item_skips_put() {
-  mkdir -p "${ITEM_SKIPS%/*}" || return 0
-  (
-    flock -w 30 9 || { say "item skips: $ITEM_SKIPS.lock held 30 s, the stamp of $1 is not written"; exit 0; }
-    { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
-      [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$BASHPID" && mv -f "$ITEM_SKIPS.$BASHPID" "$ITEM_SKIPS"
-  ) 9>"$ITEM_SKIPS.lock"
-}
+# item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none (fleet src/dispatch/skips.rs).
+item_skips_put() { dispatch_store item-skips-put -- "$@"; }
 
 # load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json `tier3`
 # (skip, observer, cleanup_not); a value already in the environment wins. An empty regex matches every row, so a
@@ -206,39 +194,17 @@ session_live() {
   [ $? -ne 1 ]
 }
 
-# no_inherit <command> [args...] -- run it with every descriptor past stderr closed. For a child that can outlive
-# this process, a tmux server above all: a server keeps the descriptors it was born with for its whole life, so one
-# that `wt new` started under the start lock (fd 7; a pass also holds .lock and .beside) held that lock until it died,
-# and every later start and kick waited DISPATCH_START_WAIT and failed (razer-laptop, 2026-12-05). store-sync's
-# --bg fork closes its descriptors the same way. ssh needs none: it closes them itself, so a ControlPersist master
-# holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
-# with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
-# in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
-# shell in it a machine caller (agent-panel caller). Nor does it keep a TMPDIR inside the unit's RuntimeDirectory,
-# which systemd removes when that unit stops: fleet-state.service sets TMPDIR=%t/fleet-state, and the autopull pass
-# its record started failed every rustc with "couldn't create a temp dir" (2026-12-08, ar-8416). <command> is an
-# executable on PATH, never a function: the subshell execs it. Nor does it keep what this start was told (START_*): a
-# new server hands its env to every later pane, so a start typed in one would record this one's origin and skip the
-# host's room check.
-no_inherit() {
-  ( unset START_ORIGIN START_VERDICT START_PULL
-    for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
-    if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
-      local -a rt
-      IFS=: read -ra rt <<<"$RUNTIME_DIRECTORY"
-      for f in "${rt[@]}"; do
-        [ -n "$f" ] || continue
-        case "${TMPDIR:-}" in "$f" | "$f"/*) unset TMPDIR ;; esac
-      done
-      unset RUNTIME_DIRECTORY
-    fi
-    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --expand-environment=no --quiet --collect "$@"
-    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps the deadline
-    # its caller set: its server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged
-    # worker hangs. A start sets the measured DISPATCH_START_SSH_S there, never the pass's SSH_DEADLINE (start.sh).
-    case " $* " in *" --host "*) ;; *) unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR ;; esac
-    exec "$@"
-  )
+# start_session <start args> -- THE way an agent starts a session (fleet src/dispatch/startrun.rs; its flags: startargs.rs),
+# under place_store, so the start reads the machine table a pass reads. Every descriptor past stderr closes first: a tmux
+# server the start creates keeps the descriptors it was born with, so one born under a lock (a pass holds .lock and .beside)
+# held it until it died, and every later start and kick waited DISPATCH_START_WAIT (razer-laptop, 2026-12-05). START_PULL is
+# a round's local, REAP_WATCH_BUSY (0 once a reap's close found a lock busy) the reap's and ITEM_SKIPS the entry's, all exported
+# here; a dry pass (DRY=1) adds --dry, so a job item it reaches says what it would run.
+start_session() {
+  ( walk_env; export START_PULL="${START_PULL:-}" _FH_PANEL_SECS REAP_WATCH_BUSY ITEM_SKIPS
+    for f in /dev/fd/*; do f=${f##*/}; [[ $f =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    [ "${DRY:-0}" != 1 ] || set -- --dry "$@"   # mechanism: DRY is a dry run's own mark, never a setting
+    place_store start -- "$@" )
 }
 
 # on_host <host> <command> [args...] -- run it on that fleet worker, or here when <host> is empty.
@@ -486,11 +452,11 @@ item_pinned() {
 # runnable [--sizes] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --sizes joins each one's board row `size` (agent-queue list --sizes).
 # An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
-# a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (startload.rs live_why), which a hand start meets.
+# a second session on one whose first sat idle (ar-8533). the start refuses one too (startload.rs live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
 # Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
 # item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).
-# A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
+# A job item is no session: it takes no run unit and no pace, so start-jobs (jobs.rs) starts it and no pick or count sees it.
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
 # (by: its live session), merge-queue (by: its PR, in its merge queue) or files (by: the item that holds a lock it names,
@@ -559,7 +525,7 @@ main() {
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
-    start) shift; cmd_start "$@" ;;
+    start) shift; start_session "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; headroom_store headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
