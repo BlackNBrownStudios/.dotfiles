@@ -476,16 +476,7 @@ impl<'a> Trees<'a> {
                         })?;
                 }
                 Err(why) => {
-                    hold::builds_held(
-                        self.c,
-                        &format!("overlay: agent-core at {} was not built here", cut(rev)),
-                        &format!("no CI build fits: {why}"),
-                    )?;
-                    self.conf.say(format!(
-                        "overlay: agent-core at {} builds here: {why}",
-                        cut(rev)
-                    ));
-                    self.build(rev, &manifest)?;
+                    self.build(rev, &manifest, &why)?;
                     std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
                         // gate: none
                         .or_else(|e| {
@@ -580,8 +571,18 @@ impl<'a> Trees<'a> {
     }
 
     /// The build, in its turn and scope on the host (`build-scope`), whose waiting line shows as it waits; cargo's
-    /// own output is kept for the failure.
-    fn build(&self, rev: &str, manifest: &str) -> Gate {
+    /// own output is kept for the failure. WHY says why no CI build fits; while the rust-builds hold stands nothing
+    /// starts (`hold::builds_held`).
+    fn build(&self, rev: &str, manifest: &str, why: &str) -> Gate {
+        hold::builds_held(
+            self.c,
+            &format!("overlay: agent-core at {} was not built here", cut(rev)),
+            &format!("no CI build fits: {why}"),
+        )?;
+        self.conf.say(format!(
+            "overlay: agent-core at {} builds here: {why}",
+            cut(rev)
+        ));
         let limit = &self.conf.build_timeout;
         let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
         cmd.args([
