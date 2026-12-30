@@ -809,12 +809,7 @@ impl Plan {
 impl Walk {
     /// Reopen one pane: planned, paced when it is a wake, its tree restored, started, its quiet tagged.
     fn reopen(&mut self, pass: &mut Pass, at: &str, p: &Value) {
-        let (sess, win, cwd, id) = (
-            p.str_at("session"),
-            p.str_at("window"),
-            p.str_at("cwd"),
-            p.str_at("claude"),
-        );
+        let (cwd, id) = (p.str_at("cwd"), p.str_at("claude"));
         let gone = is_gone(cwd);
         let plan = Plan::of(id);
         let for_item = plan.for_item();
