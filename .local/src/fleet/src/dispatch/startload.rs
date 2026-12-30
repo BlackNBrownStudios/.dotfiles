@@ -102,7 +102,7 @@ pub(super) struct Asked<'a> {
 pub(super) fn load(slug: &str, asked: &Asked, wait: &str, runs: &Runs) -> Result<Value, i32> {
     let refuse = super::claude_start::refuse;
     let (resume, session) = (asked.resume, asked.session);
-    let Some(it) = sys::show_points(slug) else {
+    let Some(it) = sys::show_sized(slug) else {
         return Err(refuse(2, &format!("no queue item: {slug}")));
     };
     if let Some(why) = self_why(&it, resume, session, sys::show) {
@@ -155,7 +155,7 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<Valu
     // start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief
     // reads the item it left.
     if stale_try(&it) {
-        match sys::show_points(slug) {
+        match sys::show_sized(slug) {
             Some(fresh) => it = fresh,
             None => {
                 return Err(super::claude_start::refuse(

@@ -418,7 +418,7 @@ kick_start() {
   fi
   # The wake file as this queue read finds it: round_wait serves only a wake after it (ar-8458).
   local queue_seen; queue_seen=$(dispatch_wake_mtime "$DIR")
-  local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
+  local items; items=$(next_items --sizes) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
   pass_mark "starts (${STARTED:-0}$(room_reads_said))"; room_reads=''   # cleared here: the label reads it in a subshell
@@ -486,7 +486,7 @@ kick_serve() {
   for i in "${todo[@]}"; do [ "${rcs[i]-x}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room$(room_said)"
   [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE live)"; return 0; }
-  items=$(next_items --points) || { say "kick: the queue's runnable items could not be read beside the round's launches, the next round reads them"; return 0; }
+  items=$(next_items --sizes) || { say "kick: the queue's runnable items could not be read beside the round's launches, the next round reads them"; return 0; }
   items=$(jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   [ -n "$items" ] || { say "kick: nothing more queued to start beside the round's launches"; return 0; }
   why=$(gate)

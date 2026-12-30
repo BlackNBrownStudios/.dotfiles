@@ -63,6 +63,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
@@ -118,6 +119,22 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
         return Ok(o);
     }
     busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
+pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+    eprintln!("{tool}: {msg}");
+    2
+}
+
+/// The project registry, None when it cannot be read.
+pub(crate) fn registry() -> Option<project_map::Registry> {
+    project_map::Registry::from_path(&map_path())
+}
+
+/// The project map's path, its variables read through [`var`], so a test's scripted variables reach it.
+pub(crate) fn map_path() -> std::path::PathBuf {
+    project_map::map_path_by(var)
 }
 
 /// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
@@ -723,6 +740,33 @@ mod tests {
                 body.lines().any(|l| l.trim() == line),
                 "[{table}] must set {line}"
             );
+        }
+    }
+
+    /// Every bin whose source calls `fleet::front` sets `required-features = ["front"]`, or a build
+    /// with no default features (hub-core's) fails on the missing `main`s (#7160's review).
+    #[test]
+    fn every_front_bin_requires_the_front_feature() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = include_str!("../Cargo.toml");
+        for bin in manifest.split("\n[[bin]]\n").skip(1) {
+            let bin = bin.split("\n[").next().unwrap_or_default();
+            let field = |k: &str| {
+                bin.lines()
+                    .find_map(|l| l.strip_prefix(k)?.trim().strip_prefix('=').map(str::trim))
+                    .map(|v| v.trim_matches('"').to_string())
+            };
+            let (Some(name), Some(path)) = (field("name"), field("path")) else {
+                continue;
+            };
+            let src = std::fs::read_to_string(dir.join(&path)).unwrap();
+            if src.contains("fleet::front::") {
+                assert_eq!(
+                    field("required-features").as_deref(),
+                    Some("[\"front\"]"),
+                    "[[bin]] {name} calls fleet::front, so it needs required-features = [\"front\"]"
+                );
+            }
         }
     }
 }

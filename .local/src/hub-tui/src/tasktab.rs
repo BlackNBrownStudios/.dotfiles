@@ -61,9 +61,9 @@ pub struct Prompt {
 
 /// The table's columns, in `tasks::Row`'s COLUMNS order so the sort mark lands on its header.
 /// The row's whole text is the preview's, under the rows.
-const HEADER: [&str; 16] = [
+const HEADER: [&str; 15] = [
     "SECTION", "TYPE", "AREA", "TITLE", "EPIC", "PRIORITY", "STATE", "WHEN", "PROJECT", "OWNER",
-    "ID", "VERSION", "SIZE", "PTS", "TIER", "SINCE",
+    "ID", "VERSION", "SIZE", "TIER", "SINCE",
 ];
 
 #[derive(Debug, Default)]
@@ -465,7 +465,6 @@ fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
         or_dash(r.id.as_deref()),
         or_dash(r.version.as_deref()),
         or_dash(r.size.as_deref()),
-        r.points.map_or("-".to_string(), |n| n.to_string()).into(),
         r.tier.map_or("-".to_string(), |t| t.to_string()).into(),
         or_dash(r.since.as_deref().map(|d| d.get(5..).unwrap_or(d))),
     ]
@@ -533,8 +532,8 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             ))
             .map(|(r, s)| row(r, s, &v.table.view, p))
             .collect(),
-        // Indices are HEADER's: the area stays with the title, the type and points drop first.
-        keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 13, 11, 12, 15, 14],
+        // Indices are HEADER's: the area stays with the title, the type drops first.
+        keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 11, 12, 14, 13],
         flex: Some(3),
         flexmin: 20,
         flexkeep: true,
@@ -779,7 +778,7 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(s.contains("demo"), "{s}");
-        // The type, area and points outrank the version, which a wider screen shows.
+        // The type and area outrank the version, which a wider screen shows.
         assert!(at("TITLE") > at("AREA") && at("AREA") > at("TYPE"), "{s}");
         assert!(text(&f, &v, 160).contains("v0.1.0"));
         // j/k follow the page's order, not the feed's.

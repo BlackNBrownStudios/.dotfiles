@@ -59,7 +59,7 @@ pub(crate) const OPS: &Ops = &[
 /// role takes none of it. Every start of an item comes through the start (startrun.rs) (a pass, a hand start, a plan
 /// phase, an after: chain), so this is the one place an item's model is picked.
 pub(super) fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
-    let it = sys::show_points(slug)?;
+    let it = sys::show_sized(slug)?;
     let agent = key_text(&it, "agent");
     let on = [harness, &agent, "claude"]
         .into_iter()
@@ -86,7 +86,7 @@ pub(super) fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
 }
 
 /// s, m or l: the item's size, which its lane is picked for and its start records. The board row it
-/// works holds it (`show --points` joins the row's size, else the item keeps the size it was started
+/// works holds it (`show --sizes` joins the row's size, else the item keeps the size it was started
 /// with); an item with neither falls back to the `#size/` tag in its task, which promote copies from
 /// the row. A plan phase or an `After deploy:` item carries no tag, so without the row it went unsized
 /// and its lane pick defaulted to the top model (ar-11978). "" for an unsized or XL item: model-lane

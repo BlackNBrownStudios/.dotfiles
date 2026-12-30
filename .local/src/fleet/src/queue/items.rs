@@ -270,7 +270,7 @@ fn lepoch(s: &str) -> Option<i64> {
 
 /// The UTC times of an item's `at:` tags: `at:<YYYY-MM-DDTHH:MM>`, or `at:<HH:MM>` on its queued
 /// day, both local; one that does not read is none.
-fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
+pub(super) fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
     tags.split(' ')
         .filter_map(|t| t.strip_prefix("at:"))
         .filter_map(|v| {

@@ -89,7 +89,7 @@
 #                                (closed by PR, done with no PR, dropped, dup, still open) and the age of its open rows; --json lists each source's open_ids
 #   fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree
 #                                the board-cleanup report: per board, the open agent-lane rows by category (priority, doing with no
-#                                live queue item, untriaged, no detail, no brief, no points, no epic, older than 14 and 30 days,
+#                                live queue item, untriaged, no detail, no brief, no size, no epic, older than 14 and 30 days,
 #                                notes doctor findings), the room and chain lines, and the N oldest rows (default 5);
 #                                --vs reads an earlier --json and prints before against after; --tree lists every open row of
 #                                both lanes as epic trees per board, with who acts on each (you, agent and its item) and why
@@ -216,11 +216,9 @@
 #   fleet-bench sources [--json] every claude-acct source over BENCH_QUEUE_DAYS: window points used,
 #                                dollars, landed PRs, dollars and PRs per point, and the provider hold a source stands under
 #                                beside its used percent (exit 1 unreadable)
-#   fleet-bench sizes [--json|--check]
+#   fleet-bench sizes [--json]
 #                                work minutes per row size over 28 days against the weight
-#                                the rollups use, and cycle and lead time per row kind; --check is the
-#                                pts-bands watch's probe: exit 1 when, over 7 days of closes,
-#                                the median l is not slower than m or m not slower than s
+#                                the rollups use, and cycle and lead time per row kind
 #   fleet-bench requests [--json] [--since T]
 #                                the human's urgent requests, one row each (a plan chain is one row),
 #                                then those finished since T: the head of every shepherd summary

@@ -219,7 +219,9 @@ fn detail(
         w,
         open: &open,
         typing: None,
+        fold: hub_core::layout::FOLD_ROWS,
         cursor: None,
+        at: Default::default(),
     };
     out.extend(draw.parts_lines(&parts));
     let Pick::Node(n) = e else { return };

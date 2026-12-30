@@ -295,10 +295,10 @@ pub fn show(slug: &str) -> Option<Value> {
     json::parse(&r.out)
 }
 
-/// `agent-queue show <slug> --json --points`: the item with the size and points of the board row it
+/// `agent-queue show <slug> --json --sizes`: the item with the size of the board row it
 /// works (a trainee row's may live on its board row alone), None as `show` is.
-pub fn show_points(slug: &str) -> Option<Value> {
-    let r = queue_read(&["show", slug, "--json", "--points"]);
+pub fn show_sized(slug: &str) -> Option<Value> {
+    let r = queue_read(&["show", slug, "--json", "--sizes"]);
     json::parse(&r.out).filter(|_| r.ok())
 }
 

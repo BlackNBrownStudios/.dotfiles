@@ -374,6 +374,17 @@ fn arg_after(proc_root: &Path, pid: u32, flag: &str) -> Option<String> {
         .filter(|a| !a.is_empty())
 }
 
+/// The context window of the session process `pid` runs on `model`: the `autoCompactWindow` of the
+/// file its `--settings` names (a hand start's, claude-acct run), else the shared one.
+fn context_window(proc_root: &Path, pid: u32, model: &str) -> Option<u64> {
+    let shared = transcript::context_window(model)?;
+    let own = arg_after(proc_root, pid, "--settings")
+        .and_then(|f| fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["autoCompactWindow"].as_u64());
+    Some(own.unwrap_or(shared))
+}
+
 /// Process `pid`'s NUL-separated argv; None when it cannot be read.
 fn cmdline(proc_root: &Path, pid: u32) -> Option<Vec<u8>> {
     fs::read(proc_root.join(pid.to_string()).join("cmdline")).ok()
@@ -565,7 +576,7 @@ fn list_row(a: &Agent, info: transcript::FleetInfo, mtime: u64) -> ListRow<'_> {
         attached: a.attached,
         compactions: info.compactions,
         context_tokens: info.context_tokens,
-        context_window: transcript::context_window(&info.model),
+        context_window: context_window(&account::proc_root(), a.pid, &info.model),
         cwd: &a.cwd,
         doing: info.doing,
         edited_files: info.edited_files,
@@ -1016,6 +1027,27 @@ mod tests {
         attached_first(&mut v);
         let order: Vec<&str> = v.iter().map(|a| a.tmux_session.as_str()).collect();
         assert_eq!(order, ["b", "d", "a", "c"]);
+    }
+
+    #[test]
+    fn a_context_window_is_the_one_the_sessions_own_settings_file_sets() {
+        let (root, _) = harness_fixture("claude");
+        let file = root.join("hand.json");
+        fs::write(&file, br#"{"autoCompactWindow": 400000}"#).unwrap();
+        let proc = |pid: u32, args: &[&str]| {
+            let d = root.join(pid.to_string());
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("cmdline"), args.join("\0")).unwrap();
+        };
+        let opus = "claude-opus-5-6";
+        proc(601, &["claude", "--settings", file.to_str().unwrap(), "-c"]);
+        assert_eq!(context_window(&root, 601, opus), Some(400_000));
+        assert_eq!(context_window(&root, 601, "lazer"), None);
+        // A dispatched session: no settings file, or a lane sandbox's inline JSON.
+        proc(602, &["claude", "--model", "opus"]);
+        assert_eq!(context_window(&root, 602, opus), Some(200_000));
+        proc(603, &["claude", "--settings", "{\"sandbox\":{}}"]);
+        assert_eq!(context_window(&root, 603, opus), Some(200_000));
     }
 
     /// The keys of a `list --json` line, which about 25 shell callers read with jq: renaming or

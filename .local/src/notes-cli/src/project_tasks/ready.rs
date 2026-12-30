@@ -13,8 +13,7 @@ use super::*;
 /// Why a row that [`projects::needs_brief`] counts may not wait on an agent board.
 const NO_BRIEF: &str = "no brief (a `goal:` and a `check:` detail line, README \"The brief\")";
 
-/// The size bands too large to wait on the board ([`projects::size_name`], which reads `#pts/`
-/// before `#size/`): a row this large is split into rows sized S or M first.
+/// The size bands too large to wait on the board ([`projects::size_name`]): a row this large is split into rows sized S or M first.
 const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
 
 /// `line`, with its own detail lines `details`, is a row dispatch never picks: an epic, or the
@@ -270,11 +269,6 @@ mod tests {
         assert!(why[3].starts_with("#plan"));
         let xl = unready("- [ ] fix(door): big #size/xl", &d(&BRIEF));
         assert_eq!(xl.len(), 1, "{xl:?}");
-        let pts = unready("- [ ] fix(door): big #pts/8", &d(&BRIEF));
-        assert!(
-            pts[0].starts_with("#size/l"),
-            "points read as their band: {pts:?}"
-        );
         let xs = "- [ ] fix(door): tiny #size/xs";
         assert!(unready(xs, &d(&BRIEF)).is_empty(), "xs is small enough");
     }

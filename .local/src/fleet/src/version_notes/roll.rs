@@ -366,7 +366,7 @@ impl Roll<'_> {
         // Its sessions are filed under the project, and under the repo it belongs to when it is part
         // of one (`trackers.<project>.repo`: notes-cockpit -> dotfiles). An app of a monorepo
         // (`trackers.<project>.path`) has sessions of its own, and its repo's are every other app's.
-        let repo = scope::repo_name(reg, &canon);
+        let repo = reg.repo_name(&canon).to_string();
         let has_path = reg
             .tracker(&canon)
             .and_then(|t| t.get("path"))
