@@ -34,11 +34,7 @@ const NO_LANGFUSE: &str =
 
 /// Every section of Costs in the layout's order; one with nothing to show is left out.
 pub fn page(b: &Board, o: &Opts) -> Vec<Section> {
-    page_of(
-        b,
-        o,
-        crate::layout::resolve("costs").map_or(&[][..], |t| t.sections),
-    )
+    page_of(b, o, crate::layout::sections("costs"))
 }
 
 /// The named sections of Costs in the given order, so a hub showing one inner tab builds only its

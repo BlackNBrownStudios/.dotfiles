@@ -188,7 +188,7 @@ test("a triaged trip's cell reads trigger -> triage and opens its fix", () => {
   ast.data = answer([trip]);
   run("ast.render()");
   assert.match(box.innerHTML, /<td class="wrap"><a href=/, "the text column wraps, as the column taking the room left");
-  assert.match(box.innerHTML, /<a href="https:\/\/github.com\/o\/r\/pull\/7">nightly is red -&gt; triage: route agent nightly-fix, PR o\/r#7<\/a>/);
+  assert.match(box.innerHTML, /<a href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">nightly is red -&gt; triage: route agent nightly-fix, PR o\/r#7<\/a>/);
 });
 
 // actbar.js AB.bars holds one entry per bar ever drawn (a due line, an opened item), so a page left
