@@ -63,7 +63,10 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   .srow:hover { background: var(--fill); }
   .srow.on { background: var(--accent-bg); }
   .srow .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-  .srow .sx { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+  .srow .sx { grid-column: 1 / -1; display: flex; gap: var(--sp-1); min-width: 0; overflow: hidden; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+  /* The project and host give way (ellipsis); the PR result and idle time keep their width, never cut to "PA..." (phone/render.mjs, data-whole). */
+  .srow .sxp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .srow .sxr { flex: 0 0 auto; }
 }
 #detail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .bar { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--panel); }
