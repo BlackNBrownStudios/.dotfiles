@@ -36,7 +36,7 @@
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
 // The strip check (stripCheck): at 1400x900 and 1280px Tasks opens with its eleven state tiles on one row, none cut,
-// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the `blocked` tile leads and a
+// then the filter line, with no caption over them; at 900px and on a phone, where they scroll, the amber `human` tile leads and a
 // repaint brings the lit tile into view; --control wraps them on the old 104px grid and fails unless that is reported.
 // The rail check (railCheck): at 420px and 360px each Flow rail entry keeps its count and name on one line; under
 // --control the items shrink in one row again and it fails unless that is reported.
@@ -619,7 +619,7 @@ async function stripCheck(browser, page0, css) {
         return { over, lead, seen: lit.left >= box.left - 1 && lit.right <= box.right + 1 };
       });
       if (v.over <= 0) errors.push(`${tag}: Tasks' state tiles fit, so the narrow probe proves nothing`);
-      if (v.lead !== "warn") errors.push(`${tag}: the blocked tile does not lead Tasks' state tiles`);
+      if (v.lead !== "warn") errors.push(`${tag}: the amber human tile does not lead Tasks' state tiles`);
       if (!v.seen) errors.push(`${tag}: a repaint leaves the lit state tile out of view`);
     } catch (e) {
       errors.push(`${tag}: ${e.message.split("\n")[0]}`);
@@ -1104,7 +1104,7 @@ async function main() {
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
   else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   if (!control && stripErrors.length) fail.push(`state tile strip check, ${stripErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`strip ok: Tasks' state tiles sit on one row, none cut, at ${DESK.width}px and ${WIDE.width}px, with no caption over them; where they scroll, the blocked tile leads and the lit one is in view`);
+  else if (!control && !wide) console.log(`strip ok: Tasks' state tiles sit on one row, none cut, at ${DESK.width}px and ${WIDE.width}px, with no caption over them; where they scroll, the amber human tile leads and the lit one is in view`);
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);

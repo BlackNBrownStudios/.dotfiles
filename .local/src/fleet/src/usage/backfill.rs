@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 
 use agent_core::files::{flock_within, replace_private, with_suffix, Mode};
 
-use super::registry;
 use super::session::Usage;
 use crate::json::{self, Value};
+use crate::session_registry::file;
 
 /// How far back a row's cost is still looked for: Prometheus's week and a day of slack.
 const REPAIRABLE_S: i64 = 8 * 86_400; // mechanism: the metric store's retention plus a day
@@ -132,7 +132,12 @@ pub fn run(argv: &[String]) -> i32 {
         false => &a.what,
     };
     let (mut n, mut rc) = (0, 0);
-    for f in registry::files(&root, project) {
+    let files = file::files(&root, project);
+    for why in &files.unread {
+        eprintln!("agent-usage: {why}");
+        rc = 1;
+    }
+    for f in files.found {
         match fill(&f, since, looked_up) {
             Ok(k) => n += k,
             Err(e) => {
@@ -200,7 +205,7 @@ mod tests {
     #[test]
     fn only_the_filled_line_changes_and_one_written_meanwhile_stays() {
         let dir = Scratch::new("usage-backfill");
-        let f = dir.0.join("sessions.jsonl");
+        let f = dir.0.join("p.jsonl");
         let keep = "not json\n{\"session_id\":\"b\", \"title\":\"t\",\"cost_usd\":1.50}\n";
         write(&f, &format!("{{\"session_id\":\"a\",\"n\":1}}\n{keep}"));
         let late = "{\"session_id\":\"late\"}\n";
@@ -222,7 +227,7 @@ mod tests {
     #[test]
     fn a_registry_with_nothing_to_fill_is_not_rewritten() {
         let dir = Scratch::new("usage-backfill-none");
-        let f = dir.0.join("sessions.jsonl");
+        let f = dir.0.join("p.jsonl");
         write(&f, "{\"session_id\":\"a\"}\n\n");
         assert_eq!(fill(&f, 0, |_, _| usage(None, None)), Ok(0));
         assert_eq!(

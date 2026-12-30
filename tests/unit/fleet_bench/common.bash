@@ -48,6 +48,7 @@ setup() {
   # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
   SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
+  TRIAGE_SRC="$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
   T0=1793160000
   # agent-usage wakes, canned: serves $WAKES when it exists, else fails like a missing transcript tree
   export BENCH_WAKES_CMD=wakes-stub WAKES="$SANDBOX/wakes.json"
