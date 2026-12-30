@@ -253,9 +253,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         refuse(
             tag == "needs:cluster"
                 || tag == "needs:workflow-scope"
-                || tag == "needs:fleet-ssh"
-                || tag == "needs:lease",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, starts only on the tools lease holder) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
+                || tag == "needs:fleet-ssh",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, or to the fleet lease holder, starts only on the tools lease holder), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -575,7 +574,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -612,6 +611,8 @@ mod tests {
         assert!(refuse("hold:..").starts_with("a hold tag"));
         assert!(refuse("hold:a/b").starts_with("a hold tag"));
         assert!(refuse("needs:gpu").starts_with("a needs tag"));
+        // deleted in ar-12139: only one machine could start such an item, so it sat while others had room
+        assert!(refuse("needs:lease").starts_with("a needs tag"));
         assert!(refuse("rbw:nokey").starts_with("an rbw tag"));
         assert!(refuse("rbw:dev/").starts_with("an rbw tag"));
         assert!(refuse("rbw:de v/k").starts_with("an rbw tag"));
