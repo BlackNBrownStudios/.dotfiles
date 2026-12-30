@@ -70,11 +70,6 @@ pub fn key(a: &Alert) -> String {
     format!("{}|{}|{}", a.source, a.what.full(), a.location)
 }
 
-/// Every section of Alerts in the layout's order.
-pub fn page(a: &Alerts, o: &Opts) -> Vec<Section> {
-    page_of(a, o, crate::layout::sections("alerts"))
-}
-
 /// The named sections of Alerts in the given order, so a hub showing one inner tab builds only its
 /// sections.
 pub fn page_of(a: &Alerts, o: &Opts, ids: &[&'static str]) -> Vec<Section> {
@@ -571,50 +566,7 @@ fn history(a: &Alerts, o: &Opts) -> Built {
     let c = &a.counts;
     let mut parts = vec![];
     if let Some(Ok(spooled)) = o.pending {
-        let (mut rows, mut summary) = o.pending_view.summary(spooled);
-        table::page(
-            &mut rows,
-            &mut summary,
-            o.pending_page,
-            crate::layout::page_rows("pending"),
-        );
-        let n = spooled.len();
-        if n > 0 {
-            let s = if n == 1 { "" } else { "s" };
-            parts.push(Part::line(
-                &format!("{n} page{s} waiting for ntfy"),
-                Tone::Warn,
-            ));
-        }
-        parts.push(Part::Ctl(Ctl {
-            arg: n.to_string(),
-            ..Ctl::new("flush", "")
-        }));
-        if n > 0 {
-            parts.push(Part::table(Table {
-                pre: PENDING,
-                id: "al-p",
-                hint: "search, or priority:high",
-                view: Some(summary),
-                cols: vec![
-                    Col::new("at", "raised", true, 1),
-                    Col::new("priority", "priority", false, 2),
-                    Col::new("title", "page", false, 0),
-                ],
-                rows: rows
-                    .iter()
-                    .map(|x| {
-                        Row::of(vec![
-                            Cell::new(&x.at),
-                            dim(&x.priority),
-                            Cell::new(x.title.full()),
-                        ])
-                    })
-                    .collect(),
-                empty: Some(Shown::note_kept("No page matches.")),
-                more: None,
-            }));
-        }
+        parts = pending(spooled, o);
     }
     let (rows, summary) = o.history.summary(&a.history);
     let empty = if summary.total > 0 {
@@ -668,6 +620,56 @@ fn history(a: &Alerts, o: &Opts) -> Built {
         ),
         parts,
     )
+}
+
+/// The pages ntfy has not taken: a count line, the flush control, then their table.
+fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
+    let mut parts = vec![];
+    let (mut rows, mut summary) = o.pending_view.summary(spooled);
+    table::page(
+        &mut rows,
+        &mut summary,
+        o.pending_page,
+        crate::layout::page_rows("pending"),
+    );
+    let n = spooled.len();
+    if n > 0 {
+        let s = if n == 1 { "" } else { "s" };
+        parts.push(Part::line(
+            &format!("{n} page{s} waiting for ntfy"),
+            Tone::Warn,
+        ));
+    }
+    parts.push(Part::Ctl(Ctl {
+        arg: n.to_string(),
+        ..Ctl::new("flush", "")
+    }));
+    if n > 0 {
+        parts.push(Part::table(Table {
+            pre: PENDING,
+            id: "al-p",
+            hint: "search, or priority:high",
+            view: Some(summary),
+            cols: vec![
+                Col::new("at", "raised", true, 1),
+                Col::new("priority", "priority", false, 2),
+                Col::new("title", "page", false, 0),
+            ],
+            rows: rows
+                .iter()
+                .map(|x| {
+                    Row::of(vec![
+                        Cell::new(&x.at),
+                        dim(&x.priority),
+                        Cell::new(x.title.full()),
+                    ])
+                })
+                .collect(),
+            empty: Some(Shown::note_kept("No page matches.")),
+            more: None,
+        }));
+    }
+    parts
 }
 
 #[cfg(test)]

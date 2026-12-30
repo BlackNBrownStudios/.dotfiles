@@ -29,6 +29,11 @@ fn sample() -> Alerts {
     )
 }
 
+/// Every section, in the layout's order.
+fn page(a: &Alerts, o: &Opts) -> Vec<Section> {
+    page_of(a, o, crate::layout::sections("alerts"))
+}
+
 fn opts(now: i64) -> Opts<'static> {
     Opts {
         now,

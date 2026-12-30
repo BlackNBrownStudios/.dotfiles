@@ -314,7 +314,7 @@ fn render(
         strip: &a.strip,
         errors: [&a.errors[..], &Shown::notes(err)].concat(),
         quarantine_hours: &hub_core::settings_live::QUARANTINE_HOURS,
-        page: page::page(a, &o),
+        page: page::page_of(a, &o, hub_core::layout::sections("alerts")),
     })
     .unwrap_or_else(|e| failed(&["rows"], e.to_string()))
 }
@@ -411,7 +411,10 @@ mod tests {
         assert!(table(&v, "al-p").is_none(), "no pending table: {v}");
         let health = &v["page"][0];
         assert_eq!(health["id"], "health");
-        assert_eq!(health["parts"][0]["runs"][0]["text"]["text"], "ntfy no data");
+        assert_eq!(
+            health["parts"][0]["runs"][0]["text"]["text"],
+            "ntfy no data"
+        );
         // negative control: a spool that was listed is no error.
         let v = body(&Alerts::default(), Ok(&vec![]), &[]);
         assert_eq!(v["errors"], serde_json::json!([]));
@@ -488,7 +491,11 @@ mod tests {
         assert_eq!(rows(&v, "al-pages"), 0, "no row is open");
         // negative control: the rows whole are past the cap on their own.
         let whole = serde_json::to_string(&a.firing).unwrap();
-        assert!(whole.len() > BODY_MAX, "the fixture is as big as razer's: {}", whole.len());
+        assert!(
+            whole.len() > BODY_MAX,
+            "the fixture is as big as razer's: {}",
+            whole.len()
+        );
     }
 
     #[test]
@@ -496,7 +503,11 @@ mod tests {
         let a = razer();
         let rule = page::key(&a.firing[0]);
         let text = render(&a, Ok(&vec![]), &query(&[("sel", &rule)]));
-        assert!(text.len() < BODY_MAX, "an opened rule sends {} bytes", text.len());
+        assert!(
+            text.len() < BODY_MAX,
+            "an opened rule sends {} bytes",
+            text.len()
+        );
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(rows(&v, "al-pages"), 257, "the rule's alerts");
         let one = page::key(&a.firing[2]);
