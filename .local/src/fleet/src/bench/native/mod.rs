@@ -11,6 +11,7 @@ mod close;
 pub mod conf;
 mod epics_run;
 mod gate_rows;
+mod guards;
 mod io;
 mod kept_run;
 mod kpi_run;
@@ -30,6 +31,7 @@ mod room;
 mod rules_changed;
 mod rules_gates;
 mod rules_run;
+mod sample_run;
 mod throughput_run;
 mod verbs;
 

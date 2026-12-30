@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, options,
-    relay, route, session, Say,
+    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, relay,
+    route, session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -27,7 +27,7 @@ fn first<'a>(a: &'a Ask, key: &str) -> &'a str {
 }
 
 /// Every ask file in `scope` with its ask, in path order.
-fn all_files(env: &Env, scope: Scope) -> Vec<(PathBuf, Ask)> {
+pub(super) fn all_files(env: &Env, scope: Scope) -> Vec<(PathBuf, Ask)> {
     let mut v: Vec<(PathBuf, Ask)> = files(&env.root, scope)
         .into_iter()
         .filter_map(|f| Ask::read(&f).map(|a| (f, a)))
@@ -264,20 +264,6 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
     (out, 0)
 }
 
-/// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
-/// resume runs. One cancelled after it was routed is left, as `answer::released` refuses it.
-pub fn settle_released(env: &Env) {
-    for (_, a) in all_files(env, Scope::All) {
-        if !a.routed() || !a.get("routed_cancelled").is_empty() {
-            continue;
-        }
-        let (id, row) = (a.get("id"), a.get("routed_row"));
-        if answer::released(env, id).is_ok() {
-            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
-        }
-    }
-}
-
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
@@ -322,7 +308,7 @@ pub fn assume_due(env: &Env) -> Out {
         }
         answer_as_judge(env, &id, &ans, true);
     }
-    settle_released(env);
+    super::rowclose::settle_released(env);
     out += &expire(env, false).0;
     learn::standing_pass(env);
     // Last, so a stalled call never holds expiry.
@@ -1129,16 +1115,15 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 }
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
-/// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
-/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
+/// joins an open ask. Exit 1, nothing written, when the ask is gone or not pending; 2 on a bad
+/// call; 3 when the write failed.
 pub fn line(env: &Env, words: &[String]) -> Out {
-    let (spec, id, text) = match options::line_args(words) {
-        Ok(args) => args,
-        Err(why) => {
-            eprintln!("{why}");
-            return (String::new(), 2);
-        }
-    };
+    let id = words.first().map_or("", String::as_str);
+    let text = oneline(&words.get(1..).unwrap_or_default().join(" "));
+    if id.is_empty() || id.starts_with('-') || text.is_empty() {
+        eprintln!("usage: agent-ask line <id> <text...>");
+        return (String::new(), 2);
+    }
     let Some(f) = env.find(id) else {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
@@ -1153,8 +1138,7 @@ pub fn line(env: &Env, words: &[String]) -> Out {
             return Ok(1);
         }
         let context = format!("{} - {text}", a.get("context"));
-        let mut pairs = vec![("context".to_string(), context)];
-        pairs.extend(options::line_fields(&a, spec));
+        let pairs = [("context".to_string(), context)];
         Ok(if set::set_fields(&f, &pairs, true).is_ok() {
             0
         } else {

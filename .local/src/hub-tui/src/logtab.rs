@@ -136,13 +136,7 @@ pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> V
         ACTIONS_HOURS,
         now,
     );
-    let d = Draw {
-        p,
-        w,
-        open: &|_| true,
-        typing: None,
-        cursor: None,
-    };
+    let d = Draw::plain(p, w);
     let mut out = vec![];
     let own = d.around(&sec, &mut out);
     if !g.actions.is_empty() {

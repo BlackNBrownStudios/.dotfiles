@@ -718,106 +718,22 @@ SH
 }
 
 @test "line appends one line to a pending ask's context; an answered or missing ask takes none, rc 1 (plan naur P4)" {
-  local id; id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' --context 'Lines: - gm-1 (start): a' 'Decision sheet: start or leave?')"
+  local id; id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|sheet-all=your sheet' --context 'Lines: - gm-1 (start): a' 'Decision sheet: start or sheet?')"
   run "$AGENT_ASK" line "$id" 'gm-2 (sheet): b'
   assert_success
   assert_equal "$(sed -n 's/^context: //p' "$(ask_file "$id")")" 'Lines: - gm-1 (start): a - gm-2 (sheet): b'
   run "$AGENT_ASK" line "$id"
   assert_failure 2
+  # a sheet's options are set when it is posted (ar-12140): a line adds none
+  run "$AGENT_ASK" line --options 'gm start=start it' "$id" 'gm-5 (sheet): e'
+  assert_failure
+  ! grep -qE 'gm-5|gm start' "$(ask_file "$id")" || fail "a line changed the sheet's options"
   # NEGATIVE CONTROL: once answered, the ask takes no line, so the caller posts a new sheet
   "$AGENT_ASK" answer "$id" recs >/dev/null 2>&1
   grep -qx 'status: answered' "$(ask_file "$id")" || fail "the answer did not land: $(cat "$(ask_file "$id")")"
-  run "$AGENT_ASK" line "$id" 'gm-3 (leave): c'
+  run "$AGENT_ASK" line "$id" 'gm-3 (sheet): c'
   assert_failure 1
   ! grep -q 'gm-3' "$(ask_file "$id")" || fail "an answered ask took a line"
-  run "$AGENT_ASK" line nope99 'gm-4 (leave): d'
+  run "$AGENT_ASK" line nope99 'gm-4 (sheet): d'
   assert_failure 1
-}
-
-@test "line --options adds the answers a line offers, each with its meaning, once; an option with no meaning is refused, rc 2 (ar-10079)" {
-  local id; id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' --context 'Lines: - gm-1 (start): a' 'Decision sheet: start or leave?')"
-  run "$AGENT_ASK" line --options 'demo start=start it|demo inbox=to the Inbox' "$id" 'demo (project): rows dm-1'
-  assert_success
-  assert_equal "$(sed -n 's/^options: //p' "$(ask_file "$id")")" 'recs|leave-all|demo start|demo inbox'
-  assert_equal "$(sed -n 's/^option_notes: //p' "$(ask_file "$id")")" 'each line|leave|start it|to the Inbox'
-  # a second project line names the same answers: nothing is added twice, and its line still joins
-  run "$AGENT_ASK" line --options 'DEMO START=start it|demo inbox=to the Inbox' "$id" 'demo (project): rows dm-2'
-  assert_success
-  assert_equal "$(sed -n 's/^options: //p' "$(ask_file "$id")")" 'recs|leave-all|demo start|demo inbox'
-  grep -q 'rows dm-1 - demo (project): rows dm-2$' "$(ask_file "$id")"
-  # NEGATIVE CONTROL: an option with no meaning adds nothing, not even the line
-  run "$AGENT_ASK" line --options 'demo drop' "$id" 'demo (project): rows dm-3'
-  assert_failure 2
-  ! grep -q 'dm-3' "$(ask_file "$id")" || fail "a refused line joined"
-  run "$AGENT_ASK" line --options
-  assert_failure 2
-}
-
-@test "a decision sheet's project line offers only answers agent-ask answer takes, and each one settles its row (ar-10079)" {
-  local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" choice id pick ctx
-  # the sheet and its project line as fleet-dispatch's sheet.rs writes them
-  sheet_terms
-  # shellcheck source=/dev/null
-  source "$v/reconcile.sh"
-  local line='demo (project, start or inbox, no recommendation): rows dm-1: dispatch does not list project demo'
-  ctx="$SHEET_CTX - $line"
-  for choice in 'demo start' 'demo inbox'; do
-    id="$("$AGENT_ASK" post --kind approval --project demo --options "$SHEET_OPTS" --recommend recs --why 'the decision sheet' \
-      --context "$SHEET_CTX - - dm-9 (leave): held" -- "$SHEET_Q start, move to your sheet, or leave each demo agent row below?")"
-    [ -n "$id" ] || fail "no sheet posted"
-    # NEGATIVE CONTROL: before the line offers its answers, the human's word for it names no option and is refused
-    relay_fixture answer "$choice" "Ask $id: $SHEET_Q ... $line"
-    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$choice" "$id" "$choice"
-    assert_failure 1; assert_output --partial 'names none (or more than one)'
-    run "$AGENT_ASK" line --options "$(sheet_line_opts project demo)" "$id" "$line"
-    assert_success
-    # the relay of the human's word now takes it, and so does sheet_pick, which settles the row's #ask/<id>/project gate
-    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$choice" "$id" "$choice"
-    assert_success
-    run "$AGENT_ASK" show "$id"
-    assert_line 'status: answered'; assert_line "answer: $choice"
-    pick=$(sheet_pick dm-1 "$choice" "$(sed -n 's/^context: //p' "$(ask_file "$id")")" demo)
-    assert_equal "$pick" "${choice#demo }"
-  done
-}
-
-@test "a relayed decision-sheet answer takes one option per line, each one the human said (ar-10104)" {
-  local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" id plain ctx said='demo inbox, rest leave-all'
-  sheet_terms
-  # shellcheck source=/dev/null
-  source "$v/reconcile.sh"
-  local line='demo (project, inbox): rows dm-1: dispatch does not list project demo'
-  id="$("$AGENT_ASK" post --kind approval --project demo --options "$SHEET_OPTS|$(sheet_line_opts project demo)" --recommend recs \
-    --why 'the decision sheet' --context "$SHEET_CTX - dm-9 (start): ready - $line" -- "$SHEET_Q start, move to your sheet, or leave each demo agent row below?")"
-  [ -n "$id" ] || fail "no sheet posted"
-  # NEGATIVE CONTROL: the human said only the project word, so the rest's leave-all is not theirs
-  relay_fixture answer 'demo inbox' "Ask $id: $SHEET_Q ..."
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'demo inbox' "$id" "$said"
-  assert_failure 1; assert_output --partial "does not pick 'leave-all, demo inbox'"
-  # NEGATIVE CONTROL: two options for one line, and two for the rest, are no answer of the sheet
-  relay_fixture answer 'demo start, demo inbox' "Ask $id: $SHEET_Q ..."
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'demo start, demo inbox' "$id" 'demo start, demo inbox'
-  assert_failure 1; assert_output --partial 'names none (or more than one)'
-  relay_fixture answer 'recs, rest leave-all' "Ask $id: $SHEET_Q ..."
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'recs, rest leave-all' "$id" 'recs, rest leave-all'
-  assert_failure 1; assert_output --partial 'names none (or more than one)'
-  # NEGATIVE CONTROL: the human's whole message names a third option, so the quote of two does not stand
-  relay_fixture answer "$said, or start-all" "Ask $id: $SHEET_Q ..."
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$said" "$id" "$said"
-  assert_failure 1; assert_output --partial 'whole message does not pick'
-  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
-  # NEGATIVE CONTROL: an ask that is no decision sheet still takes one option
-  plain="$("$AGENT_ASK" post --project demo --options "$SHEET_OPTS|$(sheet_line_opts project demo)" 'start each demo row?')"
-  relay_fixture answer "$said" "Ask $plain: start each demo row?"
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$said" "$plain" "$said"
-  assert_failure 1; assert_output --partial 'names none (or more than one)'
-  # the human said both: the relay records it, and sheet_pick settles each line by its own option
-  relay_fixture answer "$said" "Ask $id: $SHEET_Q ..."
-  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$said" "$id" "$said"
-  assert_success
-  run "$AGENT_ASK" show "$id"
-  assert_line 'status: answered'; assert_line "answer: $said"; assert_line 'answered_by: human'
-  ctx=$(sed -n 's/^context: //p' "$(ask_file "$id")")
-  assert_equal "$(sheet_pick dm-1 "$said" "$ctx" demo)" inbox
-  assert_equal "$(sheet_pick dm-9 "$said" "$ctx")" leave
 }

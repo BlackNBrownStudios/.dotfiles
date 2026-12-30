@@ -1079,6 +1079,11 @@ pub fn moved(tab: &str, sec: &str) -> Option<(&'static Tab, &'static str)> {
         .and_then(|m| Some((resolve(m.2)?, m.3)))
 }
 
+/// The sections of the tab `resolve` finds, in its order; none for a name it does not know.
+pub fn sections(name: &str) -> &'static [&'static str] {
+    resolve(name).map_or(&[], |t| t.sections)
+}
+
 /// A tab id, a title, or a retired name (any case) as the tab it means.
 pub fn resolve(name: &str) -> Option<&'static Tab> {
     let n = name.trim().to_ascii_lowercase();

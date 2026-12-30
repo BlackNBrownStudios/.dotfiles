@@ -20,7 +20,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::active_cut!()),
     ),
-    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::done_cut!()),
@@ -61,7 +60,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
     ("LANDED_DAYS", "14"),
-    ("BENCH_BASIS_MIN_N", "3"),
+    (
+        "BENCH_FLEET_COST_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",
+    ),
     ("BENCH_ASKS_ALL_CMD", "ask_list"),
     ("BENCH_COMMS_CMD", "comms-lint"),
     (
@@ -82,7 +84,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 /// The numbers nothing sets: fixed, so the environment never overrides one. Shell code that uses one has it
 /// as a plain `KEY=value` line in the entry, and `the_fixed_values_have_no_switch` holds the two equal.
 pub const FIXED: &[(&str, &str)] = &[
+    // the most often sample refreshes the fleet-cost file, a failed run included
+    ("BENCH_FLEET_COST_EVERY_MIN", "30"),
+    // scored ETAs a basis needs before its median ratio scales new ones
     ("BENCH_CAL_MIN_N", "5"),
+    // the clamp on that factor: a few odd runs cannot shrink an ETA to nothing, nor stretch it to days
     ("BENCH_CAL_MIN", "0.25"),
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
@@ -143,6 +149,25 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
+    // and why the document is stale or missing; not a --write pass of its own (ar-6797)
+    ("BENCH_SESSIONS_CMD", "agent-core state rows"),
+    // measured phases a session or project needs before its median makes ETAs
+    ("BENCH_BASIS_MIN_N", "3"),
+    // an item's names an agent-hold grant can give, and the check that exits 1 while a hold in force
+    // holds them (session_holds)
+    ("BENCH_GRANT_NAMES_CMD", "queue_grant_names"),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
+    // what the Queue tab's pipeline line reads; pushed to the peers only from this default path
+    (
+        "PIPELINE_SNAPSHOT",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json",
+    ),
+    // each project's card: its state and open window, joined once in hub-core
+    ("BENCH_HUB_PROJECTS_CMD", "hub projects --json"),
+    ("BENCH_FLEET_COST_CMD", "agent-usage fleet-cost --json"),
+    // past this the live progress file seals: the most of it a store sync re-hashes and pushes
+    ("BENCH_PROGRESS_SEAL_BYTES", "4194304"),
     ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
     ("BENCH_MIX_CMD", "queue_mix"),
     ("BENCH_LEAD_DAYS", "28"),
@@ -160,6 +185,11 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
+    // the one denial record every hook appends to (.claude/hooks/hooklib.py record); `guards` reads it
+    (
+        "BENCH_DENIALS",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/guards/denials.jsonl",
+    ),
     ("PRIO_SAMPLE", "3"),
     ("CHAIN_DAYS", "7"),
     ("CHAIN_LOCK_WAIT_S", "600"),

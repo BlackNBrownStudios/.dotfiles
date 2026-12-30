@@ -272,6 +272,15 @@ function tblPatch(e) {
 // checkbox is not one; its menu stays open for the next tick (tblMenuKeep).
 const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin !== undefined && el.dataset.tval === undefined);
 
+// A tab of several tables re-read while the human uses one's search or dropdown: that one
+// repaints around the control and every other redraws, so a search in one never leaves the others
+// stale. False when none has focus, for the caller to draw the whole tab.
+function tblAround(ts) {
+  const busy = ts.find((t) => t.repaint());
+  if (busy) for (const t of ts) if (t !== busy) t.redraw();
+  return !!busy;
+}
+
 // One table of a tab on the shared table, the skeleton every such tab draws with. `o` names:
 //   tab    the tab whose URL query (st.views[tab]) holds the view; it is drawn only while open
 //   id     the parts' prefix: `<id>-head`, the bar's `<id>-q`, `-facets` and `-tiles`, `<id>-body`, `<id>-tail`
@@ -290,7 +299,8 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //          (data.table); shown(): whether it is on screen (the tab is open)
 //   got(t) after a good read; after(t): after every read, once drawn; reset(t): on a view change
 //   open() the fold map paint keeps (ui.js); draw(html): the whole paint, when it is more than paint(el, html);
-//          render(): the tab's own, for a table drawn inside a tab that draws itself (Home)
+//          render(): the tab's own, for a table drawn inside a tab that draws itself (Home);
+//          tables(): the other tables drawn in this one's paint, which a read redraws around a busy one (tblAround)
 //   state  the tab's own fields, kept beside data, err and sel on the object this returns, which
 //          also carries refresh(), render(), view(patch), top(), repaint(), redraw(), html() and moved().
 function tblTab(o) {
@@ -312,10 +322,13 @@ function tblTab(o) {
   const body = o.body && (() => o.body(t) + tblPager(table()));
   // A re-read that failed over a table already drawn: the table stays, and this says so above it.
   const stale = () => `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
+  // A head or tail holding the focused control (another table's bar, drawn in this one's tail) is
+  // left as it is, so a redraw never takes the control from under the human (tblAround).
+  const held = (e) => e?.contains?.(document.activeElement) === true;
   const around = () => {
-    if (o.head) paint($(id + "-head"), o.head(t), open());
+    if (o.head && !held($(id + "-head"))) paint($(id + "-head"), o.head(t), open());
     if ($(id + "-stale")) paint($(id + "-stale"), stalePanel(t.err));
-    if (o.tail) paint($(id + "-tail"), o.tail(t), open());
+    if (o.tail && !held($(id + "-tail"))) paint($(id + "-tail"), o.tail(t), open());
   };
   const qs = () => { const p = tblParams(st.views[o.tab], pre); if (o.params) o.params(p, t); return p.toString(); };
   // The path the URL's view reads (o.api), null with none, and an answer taken from query.js
@@ -364,6 +377,7 @@ function tblTab(o) {
   // The same parts repainted with focus elsewhere: the dropdowns too, with their new counts.
   t.redraw = () => {
     const v = table();
+    if (!v || !$(id + "-body")) return;
     paint($(id + "-body"), tblBodyFirst(v, body));
     if ($(id + "-facets")) filters(v);
     if ($(id + "-tiles")) paint($(id + "-tiles"), tiles(v));
@@ -385,7 +399,7 @@ function tblTab(o) {
       paint(el, (o.lead ? o.lead() : "") + (why ? errPanel(why, { card: true }) : `<div class="empty">${o.wait || "Loading..."}</div>`));
       return;
     }
-    if (t.repaint()) return;
+    if (tblAround([t, ...(o.tables ? o.tables() : [])])) return;
     const box = o.scroller && $(o.scroller), y = box && box.scrollTop;
     if (o.draw) o.draw(t.html()); else paint(el, t.html(), open());
     if (box) box.scrollTop = y;

@@ -99,7 +99,7 @@ const TABS = [
   { tab: "projects", name: "projects-requirements", inner: "ladder", row: `#p-lreqs ${DATA_ROW}` },
   { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
-  { tab: "alerts", row: `#alerts tr.jr` },
+  { tab: "alerts", row: `#al-body ${DATA_ROW}` },
   { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
   { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr.br` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr.pipr` },
