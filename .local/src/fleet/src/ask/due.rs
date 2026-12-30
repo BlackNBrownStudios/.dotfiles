@@ -340,7 +340,10 @@ fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
 pub fn demote_check(env: &Env, file: &Path) {
     let ask = env.ask(file);
     let (rule, level, id) = (ask.get("judge_rule"), ask.get("judge_level"), ask.get("id"));
-    if rule.is_empty() || delay::live(env).wait(rule, level).is_none() {
+    if rule.is_empty()
+        || delay::never_demoted(env).iter().any(|t| t == rule)
+        || delay::live(env).wait(rule, level).is_none()
+    {
         return;
     }
     let (bar, min, precision) = (

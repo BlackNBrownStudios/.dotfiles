@@ -32,16 +32,6 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
 }
 
-/// Whether a carried origin's row passes a paused board, as work already on it: agent-queue's story
-/// row of an item already started (`notes-pause-story`) and a plan's phase (`notes-pause-plan`).
-fn carried_unpaused(origin: Option<&str>) -> bool {
-    match origin {
-        Some(ORIGIN_PLAN) => admission::exempt(admission::PAUSE_PLAN),
-        Some(crate::ingest::ORIGIN_STORY) => admission::exempt(admission::PAUSE_STORY),
-        _ => false,
-    }
-}
-
 /// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
 /// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
 /// the gate and pause skip a carried line gets when triage files it ([`followup_refusal`]).
@@ -360,13 +350,12 @@ impl Writer {
 
     /// Whether a paused board refuses this writer's agent-lane row: every writer of new work. Work
     /// already on the board passes, each by its row of admission.json: the person at a terminal
-    /// (`notes-pause-person`), agent-queue's story row of an item already started
-    /// (`notes-pause-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-pause-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan is already approved. agent-land's record row of a merged PR is
-    /// no work at all ([`Writer::landed_row`]).
+    /// (`notes-pause-person`) and a row that continues work under way (`notes-continue`,
+    /// [`continues`]: a plan's phase, a story row, a live item's follow-up). agent-land's record row
+    /// of a merged PR is no work at all ([`Writer::landed_row`]).
     pub(super) fn held_by_pause(&self) -> bool {
         let skipped = (self.person && admission::exempt(admission::PAUSE_PERSON))
-            || carried_unpaused(self.name.as_deref())
+            || continues(self.name.as_deref(), self.from.as_deref())
             || self.landed_row();
         !skipped
     }
@@ -509,12 +498,13 @@ pub(super) fn followup_refusal(
     if lane != Lane::Agent || !session_line(&line.text) {
         return Ok(None);
     }
-    // A plan's phase or a story row waited in the outbox for triage: it passes the gate and the
-    // pause by the same rows as when its writer files it while triage is off (`Writer::gated`,
-    // `Writer::held_by_pause`).
+    // A plan's phase, a story row or a live item's follow-up waited in the outbox for triage: it
+    // passes the gate and the pause by the same rows as when its writer files it while triage is
+    // off (`Writer::gated`, `Writer::held_by_pause`).
     let carried = carried_origin(&line.text);
+    let from = origin_item(&line.text);
     let ungated = carried.is_some() && admission::exempt(admission::GATE_HAND_TOOL);
-    let unpaused = carried_unpaused(carried);
+    let unpaused = continues(carried, from.as_deref());
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
     // The rows are judged as `notes improve` judges the line triage hands it (improve.rs
@@ -531,7 +521,7 @@ pub(super) fn followup_refusal(
         if let Some(why) =
             crate::gate::refusal(&canon, row, how.want)?.filter(|_| !ungated && !health)
         {
-            if !crate::gate::pass_admits(p, origin_item(&line.text).as_deref(), row) {
+            if !crate::gate::pass_admits(p, from.as_deref(), row) {
                 return Ok(Some(why));
             }
         }
@@ -744,7 +734,7 @@ pub(super) fn new_rows(
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
         let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
-        crate::at_gate::refuse_unread("", &typed)?;
+        crate::split_phase::refuse_row_text(&typed)?;
         projects::refuse_retired_tag("", &typed)?;
         let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);

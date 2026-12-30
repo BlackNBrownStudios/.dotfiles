@@ -14,6 +14,7 @@ tests/pr-files.sh
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
 .local/lib/shape_conf.py
+.local/lib/shape_docs.py
 .local/lib/same_body.py
 .config/shape-grow/*
 # The secret scan (gitleaks over the lines a PR adds).
