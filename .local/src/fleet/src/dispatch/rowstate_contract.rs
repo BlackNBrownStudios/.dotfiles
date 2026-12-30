@@ -31,7 +31,6 @@ pub(super) struct Skip {
     pub(super) rule: String,
     /// The capability it names, empty on an agent-only verdict.
     pub(super) capability: String,
-    pub(super) agent_only: bool,
     /// The rest of it reads as one the judge would start: S or M, clear, agent-only, one area.
     pub(super) fits: bool,
     pub(super) reason: Option<String>,
@@ -1025,7 +1024,6 @@ mod tests {
         let skip = Skip {
             rule: "compliance".into(),
             capability: String::new(),
-            agent_only: false,
             fits: true,
             reason: None,
             call: "c1".into(),
@@ -1195,7 +1193,6 @@ mod tests {
             skip: Some(Skip {
                 rule: rule.into(),
                 capability: capability.into(),
-                agent_only: false,
                 fits: true,
                 reason: Some("after gm-1".into()),
                 call: "c1".into(),

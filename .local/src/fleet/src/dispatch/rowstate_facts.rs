@@ -176,7 +176,6 @@ fn holds(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<Judged> {
         skip: Some(Skip {
             rule: or("rule", "skip"),
             capability: capability.to_string(),
-            agent_only,
             fits: matches!(field(v, "size"), "S" | "M")
                 && v.at("clear") == &Value::Bool(true)
                 && agent_only
@@ -262,7 +261,7 @@ mod tests {
         let skip = read(fits).unwrap();
         assert_eq!((skip.line.as_str(), skip.dsig.as_str()), ("l", "*"));
         let skip = skip.skip.unwrap();
-        assert!(skip.fits && skip.agent_only && skip.capability.is_empty());
+        assert!(skip.fits && skip.capability.is_empty());
         assert!(read(r#"{"verdict":"skip","rule":"gone","policy":"sig"}"#).is_some());
         // NEGATIVE CONTROL: a rule and a policy both gone, and a dispatch, hold nothing
         assert!(read(r#"{"verdict":"skip","rule":"gone","policy":"old"}"#).is_none());
