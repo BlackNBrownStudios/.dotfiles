@@ -7,56 +7,31 @@
 //! same commit and a caller on the branch calls this, never the bash. A thin store-op wrapper another
 //! part calls is not here: its Rust twin is the op's own function (the call map in the plan lists them).
 
-use super::switch::Pass;
+use super::switch::{stub, Pass};
 
 /// lib/fill.sh:55 `cmd_fill`; called by P239 (main).
-pub fn cmd_fill(_p: &mut Pass, _rest: &[&str]) -> Result<i32, String> {
-    todo!("P235 cmd_fill")
-}
+stub! { "P235" cmd_fill(_p: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
 
 /// lib/fill.sh:66 `cmd_pull_after`; called by P239 (main).
-pub fn cmd_pull_after(_p: &mut Pass, _rest: &[&str]) -> Result<i32, String> {
-    todo!("P235 cmd_pull_after")
-}
+stub! { "P235" cmd_pull_after(_p: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
 
 /// lib/restore.sh:126 `cmd_restore`; called by P239 (main).
-pub fn cmd_restore(_p: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> {
-    todo!("P235 cmd_restore")
-}
+stub! { "P235" cmd_restore(_p: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
 
 /// lib/fill.sh:51 `fill_day`; called by P237 (early_promote).
-pub fn fill_day(_p: &mut Pass) -> Result<i32, String> {
-    todo!("P235 fill_day")
-}
+stub! { "P235" fill_day(_p: &mut Pass) -> Result<i32, String> }
 
 /// lib/fill.sh:53 `judge_once`; called by P239 (main).
-pub fn judge_once(_p: &mut Pass) -> Result<i32, String> {
-    todo!("P235 judge_once")
-}
+stub! { "P235" judge_once(_p: &mut Pass) -> Result<i32, String> }
 
 /// lib/fill.sh:16 `promote`; called by P238, P239 (cmd_run, main, promote_feed, provider_hold_scan, starved_run).
-pub fn promote(
-    _p: &mut Pass,
-    _arg1: &str,
-    _arg2: &str,
-    _arg3: &str,
-    _arg4: &str,
-    _arg5: &str,
-) -> Result<String, String> {
-    todo!("P235 promote")
-}
+stub! { "P235" promote(_p: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str) -> Result<String, String> }
 
 /// lib/fill.sh:52 `promote_ready`; called by P239 (main).
-pub fn promote_ready(_p: &mut Pass) -> Result<i32, String> {
-    todo!("P235 promote_ready")
-}
+stub! { "P235" promote_ready(_p: &mut Pass) -> Result<i32, String> }
 
 /// lib/fill.sh:112 `pull_closed_after`; called by P238 (cmd_run).
-pub fn pull_closed_after(_p: &mut Pass) -> Result<i32, String> {
-    todo!("P235 pull_closed_after")
-}
+stub! { "P235" pull_closed_after(_p: &mut Pass) -> Result<i32, String> }
 
 /// lib/fill.sh:128 `take_approved_rows`; called by P238 (cmd_run).
-pub fn take_approved_rows(_p: &mut Pass) -> Result<i32, String> {
-    todo!("P235 take_approved_rows")
-}
+stub! { "P235" take_approved_rows(_p: &mut Pass) -> Result<i32, String> }
