@@ -632,6 +632,36 @@ fn excerpt(s: &str) -> String {
         .join("\n")
 }
 
+/// The batch file parsed, with its date.
+fn read_batch(batch_file: &Path) -> Result<(Batch, NaiveDate)> {
+    let raw = fs::read_to_string(batch_file)
+        .with_context(|| format!("reading {}", batch_file.display()))?;
+    let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
+    let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
+        .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
+    Ok((batch, date))
+}
+
+impl<'a> Rules<'a> {
+    /// The rules a page op is checked against: the registry's tag vocabulary and core topics, the
+    /// batch's sources, and the retired list.
+    fn new(
+        p: &Profile,
+        reg: Option<Registry>,
+        batch: &Batch,
+        gate: Option<&Gate>,
+        retired: &'a List,
+    ) -> Self {
+        Rules {
+            vocab: tag_vocab(reg.as_ref()),
+            core: reg.as_ref().map(|r| core_topics(p, r)).unwrap_or_default(),
+            sources: source_paths(batch, gate),
+            registry: reg,
+            retired,
+        }
+    }
+}
+
 /// Every page op with its verdict: each on its own first, then the facts across the batch, so a
 /// fact moved to another page counts as kept only when that page is written.
 fn verdicts<'a>(
@@ -666,11 +696,7 @@ pub fn apply(
     gate: Option<&Gate>,
     retired: &List,
 ) -> Result<Outcome> {
-    let raw = fs::read_to_string(batch_file)
-        .with_context(|| format!("reading {}", batch_file.display()))?;
-    let batch: Batch = serde_json::from_str(&raw).context("parsing the ops batch")?;
-    let date = NaiveDate::parse_from_str(&batch.date, "%Y-%m-%d")
-        .with_context(|| format!("batch date `{}` is not YYYY-MM-DD", batch.date))?;
+    let (batch, date) = read_batch(batch_file)?;
     let log_file = log_path(p, date);
     refuse_batch(&batch, gate, &log_file)?;
 
@@ -678,11 +704,7 @@ pub fn apply(
         log: log_file.clone(),
         ..Default::default()
     };
-    let mut compiled = Compiled {
-        pages: BTreeMap::new(),
-        refused: HashSet::new(),
-        why: reasons(&batch),
-    };
+    let mut compiled = Compiled::new(&batch);
     // Domains first, so a page in the same batch can land in a domain it registers.
     let mut reg = registry::load(p)?;
     let domain_ops = batch.ops.iter().filter(|o| o.op == "domain");
@@ -697,13 +719,7 @@ pub fn apply(
         &mut compiled,
     )?;
 
-    let rules = Rules {
-        vocab: tag_vocab(reg.as_ref()),
-        core: reg.as_ref().map(|r| core_topics(p, r)).unwrap_or_default(),
-        sources: source_paths(&batch, gate),
-        registry: reg,
-        retired,
-    };
+    let rules = Rules::new(p, reg, &batch, gate, retired);
     let mut warnings = Vec::new();
 
     let checked = verdicts(p, &batch.ops, started, &rules, &mut warnings);
@@ -969,6 +985,17 @@ struct Compiled<'a> {
     refused: HashSet<String>,
     /// the model's reason for a source no op cites
     why: BTreeMap<&'a str, &'a str>,
+}
+
+impl<'a> Compiled<'a> {
+    /// Nothing compiled yet, with the model's reasons from `batch`.
+    fn new(batch: &'a Batch) -> Self {
+        Compiled {
+            pages: BTreeMap::new(),
+            refused: HashSet::new(),
+            why: reasons(batch),
+        }
+    }
 }
 
 /// One Dispositions line per item: where it went. A todo list's open items are routed to the

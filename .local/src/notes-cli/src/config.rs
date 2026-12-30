@@ -866,6 +866,18 @@ impl Root {
     fn opt(&self, v: &Option<String>) -> Option<PathBuf> {
         v.as_ref().map(|s| self.join(s))
     }
+
+    /// A file setting that defaults to `file` beside the daily dir: the backlog, and the
+    /// SCHEDULE, one file for every task with a time trigger, `[date]` (fires once, consumed)
+    /// or `(every:…)` (fires each cycle, kept).
+    ///
+    /// The schedule is its own file on purpose. A backlog is what has no time trigger; a
+    /// schedule is what does. Calling all three "backlogs" is what made the daily note's
+    /// footer list three links for two concepts.
+    fn beside_daily(&self, rp: &RawProfile, v: &Option<String>, file: &str) -> PathBuf {
+        self.opt(v)
+            .unwrap_or_else(|| self.join(&rp.daily).with_file_name(file))
+    }
 }
 
 /// Turn one raw profile into the resolved `Profile`.
@@ -876,19 +888,8 @@ fn build_profile(raw: &RawConfig, rp: &RawProfile, name: String, source: String)
     let summaries = at.join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
 
-    let backlog = at
-        .opt(&rp.backlog)
-        .unwrap_or_else(|| at.join(&rp.daily).with_file_name("backlog.md"));
-
-    // The SCHEDULE: one file for every task with a time trigger, `[date]` (fires once,
-    // consumed) or `(every:…)` (fires each cycle, kept).
-    //
-    // It is its own file on purpose. A backlog is what has no time trigger; a
-    // schedule is what does. Calling all three "backlogs" is what made the daily note's
-    // footer list three links for two concepts.
-    let schedule = at
-        .opt(&rp.schedule)
-        .unwrap_or_else(|| at.join(&rp.daily).with_file_name("schedule.md"));
+    let backlog = at.beside_daily(rp, &rp.backlog, "backlog.md");
+    let schedule = at.beside_daily(rp, &rp.schedule, "schedule.md");
 
     Profile {
         name,

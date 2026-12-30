@@ -759,22 +759,15 @@ pub fn retext(
         _ => text,
     };
     let has_details = details.iter().any(|d| !d.trim().is_empty());
-    if text.or(append).is_none_or(str::is_empty) && !has_details {
+    let no_words = text.or(append).is_none_or(str::is_empty);
+    if no_words && !has_details {
         bail!("edit needs the new words: --text \"<new text>\", --append \"<more>\" or --detail \"<line>\"");
     }
     if let Some(t) = text {
         refuse_text_change(p, name, pick, lane, t)?;
     }
     if has_details {
-        if let Some(rc) = write_details(
-            p,
-            log,
-            name,
-            pick,
-            lane,
-            details,
-            text.or(append).is_none_or(str::is_empty),
-        )? {
+        if let Some(rc) = write_details(p, log, name, pick, lane, details, no_words)? {
             return Ok(rc);
         }
     }
