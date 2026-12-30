@@ -425,8 +425,8 @@ pub(super) fn spent_write(s: &Set, spent: &str, routed: &str) {
         }
     }
     held_write(s, spent, &left);
-    if replace(&s.spent, &family::spent_text(spent, routed))
-        .and_then(|()| replace(&s.reds, &family::reds_text(routed)))
+    if replace(&s.spent, family::spent_text(spent, routed))
+        .and_then(|()| replace(&s.reds, family::reds_text(routed)))
         .is_err()
     {
         say(
@@ -448,7 +448,7 @@ fn held_write(s: &Set, spent: &str, left: &[(String, String, bool)]) {
         return;
     }
     let text = family::held_text(spent, left, &slurp(&s.held), s.now, s.now - s.window);
-    if replace(&s.held, &text).is_err() {
+    if replace(&s.held, text).is_err() {
         say(
             super::WRITER,
             &format!("triage: could not write {}", s.held.display()),
