@@ -138,6 +138,7 @@ pub mod source_gate;
 pub mod entry;
 pub mod kickcycle;
 pub mod kickpace;
+pub mod kickround;
 pub mod pass;
 pub mod reap;
 pub mod restorepull;

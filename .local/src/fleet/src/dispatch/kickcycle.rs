@@ -8,6 +8,10 @@
 //! part calls is not here: its Rust twin is the op's own function (the call map in the plan lists them).
 
 pub use super::kickpace::*;
+pub use super::kickround::{
+    claude_only_skip, held_settle, pick_item, pick_stop, place_store, probed_workers, round_picks,
+    start_round_pick, start_units, Place, Round, RoundPick,
+};
 use super::switch::{stub, Pass};
 
 stub! {
@@ -67,10 +71,6 @@ stub! {
 "P237" next_items(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
 
 stub! {
-/// lib/hosts.sh:19 `place_store`; taken over from P239's hosts.sh, which only P237 calls (holder_room, live_store_flags, pick_item, workflow_scope_why).
-"P237" place_store(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
-
-stub! {
 /// lib/hosts.sh:81 `remote_open`; taken over from P239's hosts.sh, which only P237 calls (load_why).
 "P237" remote_open(_pass: &mut Pass) -> Result<i32, String> }
 
@@ -89,3 +89,17 @@ stub! {
 stub! {
 /// lib/hosts.sh:93 `slot_full_mark`; taken over from P239's hosts.sh, which only P237 calls (start_item_done).
 "P237" slot_full_mark(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
+
+stub! {
+/// lib/pass.sh:312 `kick_yields`; rc 0 when a kick stops for a waiting pass; P237d ports it, round_picks calls it (P237b).
+"P237" kick_yields(_pass: &mut Pass) -> Result<i32, String> }
+
+stub! {
+/// lib/queue.sh:580 `start_item_prep` <item json> <i>; P237e ports it, round_picks calls it (P237b): it fills
+/// `pass.round.picks[i]` (host, slug, harness, floor, verdict, acct, model, paced) and answers the bash's rc
+/// (0 ready, 3 usage unreadable, 5 held).
+"P237" start_item_prep(_pass: &mut Pass, _item: &str, _i: usize) -> Result<i32, String> }
+
+stub! {
+/// lib/trainee.sh:7 `trainee_load`; P238's (the ladder reads of trainee.sh), taken here as only pick_item calls it on this branch.
+"P238" trainee_load(_pass: &mut Pass) -> Result<i32, String> }

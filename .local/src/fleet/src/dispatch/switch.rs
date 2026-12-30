@@ -105,6 +105,9 @@ pub struct Pass {
     pub promote_hand: bool,
     pub promote_type: String,
     pub gate_clear: String,
+    /// The round of picks and the machine table place_store hands the ops (P237b, kickround.rs).
+    pub round: super::kickcycle::Round,
+    pub place: super::kickcycle::Place,
 }
 
 stub! {
@@ -150,10 +153,6 @@ pub fn host_free(pass: &Pass, host: &str) -> i64 {
         .unwrap_or(0);
     slots - pass.host_taken.get(host).copied().unwrap_or(0)
 }
-
-stub! {
-/// lib/hosts.sh:40 `probed_workers`; implemented by P237; called by P237, P238.
-"P237" probed_workers(_pass: &mut Pass) -> Result<String, String> }
 
 stub! {
 /// lib/core.sh:460 `runnable`; implemented by P237; called by P237, P238.
