@@ -160,12 +160,28 @@ fn keys_of(env: &Env) -> Vec<String> {
     ))
 }
 
-/// The ask is an action the human must do that no check refuses: a physical one, or a credential
-/// both checks looked at and found unheld, named by a human-only capability key.
+/// A judged question held for the human under `knowledge` only because the option it recommends
+/// is a person's act (`person_led`; `person_hold`, or the model's own call on an option the human
+/// runs): an
+/// action, whatever type the model named, so it is routed or refused as one, never asked
+/// (ar-12408: 8SimKG and YpKBkG, "you run the merge command now"; hW9gIb, "I ran both commands").
+/// An ask that carries `set:` is no action: the human's answer applies its setting.
+fn person_action(ask: &Ask) -> bool {
+    ask.get("judge") == "human"
+        && ask.get("judge_rule") == "knowledge"
+        && ask.get("set").replace('|', "").is_empty()
+        && super::judge::person_led(ask, ask.get("recommend"))
+}
+
+/// The ask is an action the human must do that no check refuses: a physical one, a credential
+/// both checks looked at and found unheld, or a `person_action`, named by a human-only capability
+/// key.
 fn action_routable(env: &Env, ask: &Ask) -> bool {
     match ask.get("judge_type") {
         "human_physical_action" => {}
         "credential_or_account" if held_credential(env, ask.get("question"), false).0 == 1 => {}
+        "credential_or_account" => return false,
+        _ if person_action(ask) => {}
         _ => return false,
     }
     let keys = keys_of(env);
@@ -359,8 +375,8 @@ pub fn board_of(ask: &Ask) -> String {
 
 /// Route a judged knowledge ask away from the human. 2 (the ask cancelled, what was filed or
 /// minted on stderr) for a credential we hold, an action ask that names no human-only capability key,
-/// or an action (a physical one, or a credential both checks found unheld: a sheet row); 1 when the
-/// ask is not routed. Only a question is routed: a gate or approval is the asker's own stop, and an
+/// or an action (a physical one, a credential both checks found unheld, or a `person_action`: a
+/// sheet row); 1 when the ask is not routed. Only a question is routed: a gate or approval is the asker's own stop, and an
 /// audit reviews an answer. `extra` is non-empty for a blocker ask shared by the sessions it stops or
 /// a resume run on the answer: such an action routes too, but is never refused, since a blocker or
 /// resume names work the refusal would strand.
@@ -396,15 +412,16 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
             return 2;
         }
     }
-    if matches!(ty, "credential_or_account" | "human_physical_action") && refused_unkeyed(env, &ask)
-    {
+    let typed = matches!(ty, "credential_or_account" | "human_physical_action");
+    let person = !typed && person_action(&ask);
+    if (typed || person) && refused_unkeyed(env, &ask) {
         return 2;
     }
     let routed = match ty {
         "human_physical_action" => route_physical(env, file, "post"),
         // A credential no check could see is not known unheld, so only one both checks cleared is routed.
         "credential_or_account" => held_rc == 1 && route_physical(env, file, "post"),
-        _ => false,
+        _ => person && route_physical(env, file, "post"),
     };
     if routed {
         2
@@ -426,7 +443,7 @@ fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
         return false;
     }
     eprintln!(
-        "agent-ask post: no ask filed: {held}. Any action outside the human-only table of {} is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: {}.",
+        "agent-ask post: no ask filed: {held}. Any action outside the human-only table of {} is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: {}. A setting only the human may change is asked with --set <key>=<value>, so their answer applies it.",
         env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
         list.join(" ")
     );
@@ -449,7 +466,8 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     if !matches!(
         ask.get("judge_type"),
         "human_physical_action" | "credential_or_account"
-    ) {
+    ) && !person_action(&ask)
+    {
         return false;
     }
     // A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
@@ -814,6 +832,41 @@ mod tests {
                 row
             ]
         );
+    }
+
+    #[test]
+    fn a_knowledge_hold_on_a_recommended_person_act_is_an_action_whatever_its_type() {
+        let held = "judge: human\njudge_rule: knowledge\njudge_type: ship_deploy\n";
+        let ask = |rest: &str| Ask::parse(&format!("{held}{rest}"));
+        // 8SimKG (ar-12408): a force-merge the human runs
+        let unjam = "options: run|wait\noption_notes: you run the merge command now|leave them in the queue\n";
+        assert!(person_action(&ask(&format!("{unjam}recommend: run\n"))));
+        // hW9gIb: an option in the human's voice
+        assert!(person_action(&ask(
+            "options: a|b\noption_notes: I ran both commands|leave the caps\nrecommend: a\n"
+        )));
+        // negative controls: the recommendation needs nobody, though another option does
+        assert!(!person_action(&ask(&format!("{unjam}recommend: wait\n"))));
+        assert!(!person_action(&ask(unjam)));
+        // rwtAzu: the person word sits in a when-clause
+        assert!(!person_action(&ask("options: leave|clear\noption_notes: they stay running until you resume the fleet|they go back to queued\nrecommend: leave\n")));
+        // a set: is applied by the human's answer, so it is no act
+        assert!(!person_action(&ask(&format!(
+            "{unjam}recommend: run\nset: pace.PACE_SLACK_PCT=0|\n"
+        ))));
+        // a decision whose pick only names the human stays one
+        assert!(!person_action(&ask(
+            "options: a|b\noption_notes: 60s, so you can see fresh data|300s\nrecommend: a\n"
+        )));
+        // another rule, or a call that is not the human's, is no knowledge hold
+        let other = "judge: human\njudge_rule: external\n";
+        assert!(!person_action(&Ask::parse(&format!(
+            "{other}{unjam}recommend: run\n"
+        ))));
+        let answered = "judge: take-recommend\njudge_rule: knowledge\n";
+        assert!(!person_action(&Ask::parse(&format!(
+            "{answered}{unjam}recommend: run\n"
+        ))));
     }
 
     #[test]
