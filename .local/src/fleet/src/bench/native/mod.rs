@@ -12,6 +12,8 @@ pub mod conf;
 mod epics_run;
 mod gate_rows;
 mod io;
+mod kept_run;
+mod kpi_run;
 mod landing_run;
 mod launches;
 mod ledger_run;

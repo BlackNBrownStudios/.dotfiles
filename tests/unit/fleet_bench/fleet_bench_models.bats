@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, models, sources, skills and landed (lib/kpi.sh): outcomes per model and lane, points and dollars per source.
+# fleet-bench, models, sources, skills and landed (src/bench/native): outcomes per model and lane, points and dollars per source.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 23 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 

@@ -12,7 +12,7 @@ use super::sys::{self, TOOL};
 use crate::call::{emit, need, say};
 use crate::clock;
 use crate::json::{self, Value};
-use agent_core::pick::graph::find;
+use crate::text::find;
 use std::path::{Path, PathBuf};
 
 /// canary_superseded: the queued item is a canary of an earlier ISO week than `week` by its title

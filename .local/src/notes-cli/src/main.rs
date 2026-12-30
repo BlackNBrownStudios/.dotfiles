@@ -70,6 +70,7 @@ mod steps;
 mod summarize;
 mod sweep;
 mod tags;
+mod triage;
 mod waiting;
 mod window;
 mod zettel;
@@ -109,6 +110,8 @@ struct Cli {
     reason = "parsed once per process; boxing the Projects flags buys nothing"
 )]
 enum Cmd {
+    /// The inbox-triage sweep's `--priority` and `--link` passes (run by agentctl-inbox-triage)
+    InboxTriage(triage::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
         /// Create today's note for EVERY configured profile, not just the active one
@@ -1413,6 +1416,9 @@ fn summarize_nightly(
 fn main() -> Result<()> {
     agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
+    if let Cmd::InboxTriage(a) = &cli.cmd {
+        std::process::exit(triage::run(a));
+    }
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }

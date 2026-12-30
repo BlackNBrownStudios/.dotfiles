@@ -2,7 +2,6 @@
 # fleet-dispatch, `start` on a harness: opencode, sandboxed, agy and trainee runs, run results and direct lands.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 42 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

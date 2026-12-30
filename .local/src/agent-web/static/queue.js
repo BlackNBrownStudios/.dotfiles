@@ -635,11 +635,11 @@ function qFlow() {
 
 // Stats under the rail: the one worst thing in its tone (hub-core `Rail::head`), every verdict
 // line with its Run now, the moves note and what was not read (flow.js `railStats`), the stages
-// table, then the picked entry's figures (`railFigures`, the snapshot's age on top) and the lanes fold.
+// table, then the picked entry's figures (`railFigures`) and the lanes fold.
 function qStats(r) {
   if (!r) return "";
   const p = qPick(), e = p?.[0];
-  const figs = e && !qIsChip(e.key) ? railFigures(e, p[1], qst.open, railSnap(r)) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
+  const figs = e && !qIsChip(e.key) ? railFigures(qfl.data, e, qst.open) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
   return `<div id="sec-stats">${railStats(r)}<div id="flow-stats">${statsHtml()}</div>${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
 }
 

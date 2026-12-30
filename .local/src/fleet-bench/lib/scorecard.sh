@@ -76,18 +76,13 @@ bench_stats() {
 
 cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
-  local t day out counts kpis PAR PAR_PIDS
+  local t day out kpis
   t=$(now); day=$(date -d "@$t" +%F)
   has_progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
   bench_store source-read --now "$t" --read-cache "$BENCH_READ_CACHE" >/dev/null   # counts, models and sources read it back from the read cache: one status probe, one VictoriaMetrics read
-  par_open || return 1
-  par_go counts ledger_now
-  par_go live kpi_live "$t"
-  par_wait
-  counts=$(cat "$PAR/counts")
-  kpis=$(kpi_json "$t" "$counts" "$(cat "$PAR/live")")
+  kpis=$(bench_store kpi-now --now "$t" --read-cache "$BENCH_READ_CACHE" --counts-to "$BENCH_READ_CACHE/counts")
   {
     echo "# Fleet bench, $day"
     echo
@@ -95,13 +90,13 @@ cmd_scorecard() {
     echo
     echo "## Vitals"
     echo
-    vitals_table "$kpis"
+    bench_store vitals --spec "$BENCH_VITALS" --form table <<<"$kpis"
     echo
     echo "## KPIs"
     echo
     echo "Human sessions by when session-outcomes last saw them; (now) is a count taken at this run. Thresholds: $KPI_THRESHOLDS. \`fleet-triage improve\` names one past it at a time; retro files none."
     echo
-    kpi_table "$kpis"
+    bench_store kpi-table --days "$BENCH_QUEUE_DAYS" <<<"$kpis"
     echo
     wakes_lines
     report_line "$BENCH_TOKENS_CMD" tokens
@@ -112,7 +107,7 @@ cmd_scorecard() {
     echo
     time_section "$t"
     echo
-    queue_section "$t"
+    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" queue
     echo
     windows_section
     echo
@@ -120,13 +115,13 @@ cmd_scorecard() {
     echo
     trainee_section "$t"
     echo
-    sources_section "$t"
+    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sources
     echo
     "$SPLIT_BIN/fleet-bench" canary section lanes
     echo
     "$SPLIT_BIN/fleet-bench" canary section matrix
     echo
-    sizes_section "$t"
+    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sizes
     echo
     bench_store sections-section --now "$t"
     echo
@@ -144,7 +139,7 @@ cmd_scorecard() {
     echo
     echo "Runners and timers may only shrink, against ~/.config/agentctl/ledger-baseline; each direct headless launch has its row in ~/.config/agentctl/PIPELINES.md."
     echo
-    ledger_section "$counts"
+    ledger_section "$(cat "$BENCH_READ_CACHE/counts")"
     echo
     echo "## Rule numbers"
     echo
