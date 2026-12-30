@@ -201,6 +201,14 @@ fn watch_targets(claude: &Path, projects: &Path) -> Result<Vec<Target>> {
     let snapshots = boards::releases_dir();
     std::fs::create_dir_all(&snapshots)?;
     targets.push((snapshots, flat));
+    state_targets(&mut targets)?;
+    notes_targets(&mut targets);
+    Ok(targets)
+}
+
+/// The schedulers' and boards' state directories, made so the first write reaches an open page.
+fn state_targets(targets: &mut Vec<Target>) -> Result<()> {
+    let flat = RecursiveMode::NonRecursive;
     // schedules-sync's run ledger and its sync record: Infra's Runs inner tab.
     if let Some(dir) = hub_core::builds::Paths::from_env().ledger.parent() {
         std::fs::create_dir_all(dir)?;
@@ -248,6 +256,12 @@ fn watch_targets(claude: &Path, projects: &Path) -> Result<Vec<Target>> {
     let rundowns = boards::shepherd_dir().join("rundowns");
     std::fs::create_dir_all(&rundowns)?;
     targets.push((rundowns, flat));
+    Ok(())
+}
+
+/// The notes tool's own state and the stage and sentinel files.
+fn notes_targets(targets: &mut Vec<Target>) {
+    let flat = RecursiveMode::NonRecursive;
     // Daily's outbox: the outbox's directory, from the CLI that owns its path, and the notes
     // state directory that holds ingest.jsonl. Both files are replaced by a rename.
     if let Some(dir) = hub_core::outbox::doc(&hub_core::session_actions::System)
@@ -269,7 +283,6 @@ fn watch_targets(claude: &Path, projects: &Path) -> Result<Vec<Target>> {
     if sentinel.is_dir() {
         targets.push((sentinel, flat));
     }
-    Ok(targets)
 }
 
 /// The task owns the watcher, so it lives as long as the server. The watch calls happen here
