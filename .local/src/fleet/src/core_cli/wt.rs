@@ -47,6 +47,9 @@ fn one(v: Option<String>) -> i32 {
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(rc) = state_verb(&a) {
+        return rc;
+    }
     match a.as_slice() {
         ["trunk-remote", r] => print_lines([repo::trunk_remote(r)]),
         ["default-branch", r] => one(repo::default_branch(r)),
@@ -93,6 +96,21 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
+        _ => usage(
+            "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
+             submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
+             heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
+             current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
+             await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state or gc-states, \
+             with their arguments",
+        ),
+    }
+}
+
+/// The `wt/state.rs` verbs (P7b): a tree's tmux state and the reasons it is held, occupied or
+/// reapable. None for any other verb, which `run` answers.
+fn state_verb(a: &[&str]) -> Option<i32> {
+    Some(match a {
         ["current-server"] => print_lines([state::current_server()]),
         ["live-sessions"] => print_lines(state::live_sessions()),
         ["session-server", name] => one(state::session_server(name)),
@@ -119,20 +137,16 @@ pub fn run(args: &[String]) -> i32 {
         ["reap-reason", p] => reason(state::reap_reason(p)),
         ["foreign-lock", p] => one(state::foreign_lock(p)),
         ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
-            std::iter::once(srv).chain(pids).collect::<Vec<_>>().join(" ")
+            std::iter::once(srv)
+                .chain(pids)
+                .collect::<Vec<_>>()
+                .join(" ")
         })),
         ["state", p] => {
             let (word, why) = state::state(p);
             print_lines([format!("{word}\t{why}")])
         }
         ["gc-states"] => print_lines([state::GC_STATES.join(" ")]),
-        _ => usage(
-            "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
-             submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
-             heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
-             current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
-             await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state or gc-states, \
-             with their arguments",
-        ),
-    }
+        _ => return None,
+    })
 }
