@@ -284,8 +284,8 @@ fn landing_wait(p: &OpenPr, key: &str, queue_label: &str) -> String {
 }
 
 /// The landing-slot wait, then the wait the bucket reads (each empty for none). A green or
-/// unknown-CI PR with no landing wait waits on the human's yes to its protected file (ar-12226), else on its chain, else carries its item's validate verdict
-/// (ar-5286), else waits on GitHub's merge queue (ar-9157). A red PR on a RED base that another
+/// unknown-CI PR with no landing wait waits on its chain, else carries its item's validate verdict
+/// (ar-5286), else waits on the human's yes to its protected file (ar-12226), else on GitHub's merge queue (ar-9157). A red PR on a RED base that another
 /// item claims waits on that item (ar-1513). `q` is the queue lines, `key` the PR store.
 pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -> [String; 2] {
     if p.g != "1" || p.state != "OPEN" || p.xr != "-" {
@@ -294,10 +294,7 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -
     let land = landing_wait(p, key, queue_label);
     let mut w = land.clone();
     if w.is_empty() && !matches!(p.ci, "FAIL" | "PENDING" | "NOSTART") {
-        // The human's yes comes first: no agent's step lands a PR that changes a protected file.
-        if p.consent != "-" {
-            w = format!("ask {}", p.consent);
-        } else if !p.chain.is_empty() {
+        if !p.chain.is_empty() {
             w = format!("after: {}", p.chain);
         } else if !matches!(p.islugs, "" | "-") && !matches!(p.oid, "" | "-") {
             let head = Head {
@@ -306,6 +303,10 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -
                 base,
             };
             w = proof::validate_hold(q, p.islugs, &head).unwrap_or_default();
+        }
+        // After the agents' own holds, which stay theirs to clear: then only the human's yes lands it.
+        if w.is_empty() && p.consent != "-" {
+            w = format!("ask {}", p.consent);
         }
         if w.is_empty() && p.gd != "-" && prs::merge_queued(key, p.pr) {
             w = "GitHub's merge queue".into();
@@ -589,13 +590,17 @@ mod tests {
             pr_wait("", &p, "", "", &base),
             [String::new(), "after: ar-1".into()]
         );
-        // a pending protected-file ask is the wait, ahead of its chain (ar-12226)
+        // a pending protected-file ask is the wait once its chain is clear, never ahead of it (ar-12226)
         let asked = OpenPr {
             consent: "XIurjr",
             ..p
         };
         assert_eq!(
             pr_wait("", &asked, "", "", &base),
+            [String::new(), "after: ar-1".into()]
+        );
+        assert_eq!(
+            pr_wait("", &OpenPr { chain: "", ..asked }, "", "", &base),
             [String::new(), "ask XIurjr".into()]
         );
         let closed = OpenPr {
