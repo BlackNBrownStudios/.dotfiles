@@ -399,8 +399,8 @@ impl Land {
     /// time, so a check started before its own apply polls for a value only that apply sets and holds the runner the
     /// apply needs. Filing order alone does not do it: queued: is in whole seconds. Why:
     /// home-config#2684's shard check held the runner 40 minutes and timed out, and its helm upgrade ran 2 minutes later
-    /// (2026-12-22, hc-2345). It also waits on each earlier command step of the same body that went into the queue, so
-    /// the steps run in the order the body gives them: the runner takes same-second items in slug order, a hash of the
+    /// (2026-12-22, hc-2345). It also waits on each earlier command step of the same body that went into the queue with no
+    /// at: hold, so the steps run in the order the body gives them (a failed one hands its waiters to its -fix session): the runner takes same-second items in slug order, a hash of the
     /// step. Why: #7474's closing `hub releases check` ran before the `kblab land merge` re-run above it that files
     /// the row it checks for, and failed (2026-12-30).
     pub(super) fn deploy_steps(&self, after: &[String]) {
@@ -449,7 +449,8 @@ impl Land {
                     after: waits.join(" "),
                 },
             );
-            if queued && !waits.contains(&slug) {
+            // a held step is no wait: the steps below it would sit until its hold
+            if queued && at.is_empty() && !waits.contains(&slug) {
                 waits.push(slug);
             }
         }

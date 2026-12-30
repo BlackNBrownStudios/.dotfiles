@@ -289,6 +289,8 @@ step_cmds() {
   # a time of day holds as well
   assert_line --index 1 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
   assert_equal "${#lines[@]}" 2
+  # NEGATIVE CONTROL: a held step is no wait for the steps below it, which would sit until its hold
+  [[ ${lines[1]} != *--after* ]] || fail "the 18:30 step waits on the held step above it: ${lines[1]}"
   # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line is kept whole and ungated, never lost: as no command, an outbox row (ar-12015)
   run grep '^notes outbox add -- ' "$LOG"
   assert_line --index 0 --regexp '^notes outbox add -- #agent #p:dotfiles check\(deploy\): at:  notes doctor \(left by o/.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
