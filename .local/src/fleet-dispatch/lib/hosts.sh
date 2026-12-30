@@ -105,7 +105,7 @@ host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--may "$2"}; }
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or
 # moved off it. Sets ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model) and ROUTE_HOST ('' for
 # here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate, 3 when the item's own harness
-# refuses it for what the item is, so no later pass starts it (fleet-dispatch store refused-ask).
+# refuses it for what the item is, so no later pass starts it (the op files its ask, stuck.rs refused_ask).
 route_place() {
   local r SELF_PACE=''
   [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)   # a move here from a worker is a start here, so this machine's pace holds it

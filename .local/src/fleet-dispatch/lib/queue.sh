@@ -633,7 +633,7 @@ start_item_prep() {
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
     NO_ROUTE+=("$slug ($ROUTE_WHY)"); unrouted=1; [ "$ACCT_RC" = 0 ] || NO_ROOM=$ACCT_WHY
-    item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"; [ "$rrc" != 3 ] || [ "${TRAINEE_PASS:-0}" != 0 ] || dispatch_store refused-ask --why "$ROUTE_WHY" -- "$slug" </dev/null >/dev/null || :; return 5   # mechanism: 3 is route_place's rc for an item no pass starts
+    item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"; return 5
   fi
   harness=$ROUTE_HARNESS r_host[i]=$ROUTE_HOST
   prep_floor "$it"

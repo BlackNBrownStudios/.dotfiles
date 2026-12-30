@@ -9,7 +9,7 @@
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
-//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try, 3 when no pass could place it (refused_ask)
+//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try, 3 when no pass could place it: the op then files its ask (stuck.rs refused_ask)
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 //! room-fits --room N --before N
 //!     `<fits> <runnable>`: the queued items nothing holds (`var queue`) and the starts up to room N they make now; fits is null when
@@ -531,6 +531,10 @@ pub(crate) const OPS: &Ops = &[
         let verdict = c.flag("--verdict").and_then(json::parse);
         let verdict = verdict.unwrap_or(Value::Null);
         let got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
+        if got.rc == 3 {
+            // An item no pass starts goes back to its row behind one ask; this op is the pass's one route, and a dry run never reaches it.
+            super::stuck::refused_ask(&p.slug, &got.why);
+        }
         let Placed {
             rc,
             harness,
