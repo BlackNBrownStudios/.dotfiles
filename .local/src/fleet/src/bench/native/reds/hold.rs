@@ -384,6 +384,7 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
             }
             reach.extend(repo_path(c));
             let cmd = kv.remove("COMMAND").unwrap_or_default();
+            io::say(&format!("p4-debug: n={n} named={named:?} cmd={cmd:?} home={home:?} reach={:?}", repo_path(c)));
             for w in cmd.split_whitespace() {
                 let w = w.replace("${HOME}", &home).replace("$HOME", &home);
                 let w = w
