@@ -9,7 +9,6 @@ use crate::acct::accounts::Ctx;
 use crate::acct::{link, token};
 use crate::json::{self, Value};
 use crate::queue;
-use crate::text::base_name;
 use agent_core::parked::{self, Parked};
 use agent_core::paths::base_name;
 use std::fs;

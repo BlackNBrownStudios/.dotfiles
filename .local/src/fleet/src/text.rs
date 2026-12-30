@@ -6,13 +6,6 @@
 use std::io::Write;
 use std::path::Path;
 
-/// The last path component as text, "" when there is none.
-pub fn base_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// `$(cat <path>)`: the file's text less its trailing newlines; `None` when it cannot be read.
 pub fn cat(path: impl AsRef<Path>) -> Option<String> {
     let b = std::fs::read(path).ok()?;

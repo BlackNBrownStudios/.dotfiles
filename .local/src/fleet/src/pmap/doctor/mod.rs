@@ -10,7 +10,7 @@
 use crate::json::{self, set as nonempty, Value};
 use crate::jsonl::values as jsonl;
 use crate::release_state::{scope, tags, version};
-use crate::text::base_name as file_name;
+use agent_core::paths::base_name as file_name;
 use project_map::Registry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
