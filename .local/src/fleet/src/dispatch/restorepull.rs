@@ -37,10 +37,6 @@ const MUTE: Opt = Opt {
     env: &[],
 };
 
-fn env_or(name: &str, alt: impl FnOnce() -> String) -> String {
-    crate::env_set(name).unwrap_or_else(alt)
-}
-
 // --- the store ops the fill and the promote run, over the frame the bash built -------------------------------------
 
 /// One `fleet-dispatch store <op>` over `stdin`: its answer, its status and, on a refusal, the last line it said.
@@ -60,14 +56,14 @@ fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::R
 /// lib/row-facts.sh:47 `walk_env`: the day a walk and judged_keys read, `DISPATCH_TODAY` (the other names the bash
 /// exported are the process's own environment here, so a child gets them as it is). Answers the day, for a child's env.
 pub fn walk_env(_pass: &mut Pass) -> Result<String, String> {
-    Ok(env_or("DISPATCH_TODAY", crate::clock::today))
+    Ok(crate::env_set("DISPATCH_TODAY").unwrap_or_else(crate::clock::today))
 }
 
 /// POOL_IDLE: `repo TAB pool` per repo whose CI runs on an idle pool (`store idle-repos`), once a pass.
 fn pool_idle(pass: &mut Pass) -> String {
     pass.pool_idle
         .get_or_insert_with(|| {
-            let classes = env_or("DISPATCH_CLASSES", String::new);
+            let classes = crate::env_set("DISPATCH_CLASSES").unwrap_or_default();
             let r = store(&["idle-repos", &classes], "", &[("PROM_TIMEOUT", "5")]);
             if r.ok() {
                 r.out
@@ -92,7 +88,7 @@ fn frame(pass: &mut Pass, judged: &str, with_pools: bool) -> String {
 fn picks_store(pass: &mut Pass, op: &str) -> Result<i32, String> {
     load_gates(pass)?;
     let today = walk_env(pass)?;
-    let routes = env_or("TRIAGE_ROUTES", String::new);
+    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let input = frame(pass, "", true);
     let r = store(
         &[op],
@@ -115,51 +111,25 @@ pub fn promote(
     mode: &str,
 ) -> Result<String, String> {
     let today = walk_env(pass)?;
-    let routes = env_or("TRIAGE_ROUTES", String::new);
-    let mut args = vec!["promote-row", "--tags", tags];
-    if !task.is_empty() {
-        args.extend(["--task", task]);
-    }
-    if !repeat.is_empty() {
-        args.extend(["--repeat", "1"]);
-    }
-    if !mode.is_empty() {
-        args.extend(["--mode", mode]);
-    }
-    if pass.start_now {
-        args.extend(["--now", "1"]);
-    }
-    if pass.promote_restart {
-        args.extend(["--restart", "1"]);
-    }
-    if pass.promote_hand {
-        args.extend(["--hand", "1"]);
-    }
-    if !pass.promote_type.is_empty() {
-        args.extend(["--type", &pass.promote_type]);
-    }
-    if !pass.gate_clear.is_empty() {
-        args.extend(["--clear", &pass.gate_clear]);
-    }
+    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
+    let args = promote_flags(pass, tags, task, repeat, mode);
     let gates = if pass.gates_out.is_empty() {
         String::new()
     } else {
         format!("{}{GS}", pass.gates_out)
     };
     let input = format!("{gates}{row}");
-    let r = {
-        let mut words = vec![TOOL, "store"];
-        words.extend(&args);
-        run(
-            &words,
-            &Opt {
-                stdin: Some(&input),
-                capture_err: true,
-                env: &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
-                ..Opt::default()
-            },
-        )
-    };
+    let mut words = vec![TOOL, "store"];
+    words.extend(args.iter().map(String::as_str));
+    let r = run(
+        &words,
+        &Opt {
+            stdin: Some(&input),
+            capture_err: true,
+            env: &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
+            ..Opt::default()
+        },
+    );
     if !r.err.is_empty() {
         eprint!("{}", r.err);
     }
@@ -173,6 +143,25 @@ pub fn promote(
     Ok(rest.to_string())
 }
 
+/// The `store promote-row` words of one promote: the call's own, then the pass's.
+fn promote_flags(pass: &Pass, tags: &str, task: &str, repeat: &str, mode: &str) -> Vec<String> {
+    let mut a: Vec<String> = ["promote-row", "--tags", tags].map(String::from).to_vec();
+    let mut add = |on: bool, k: &str, v: &str| {
+        if on {
+            a.extend([k.to_string(), v.to_string()]);
+        }
+    };
+    add(!task.is_empty(), "--task", task);
+    add(!repeat.is_empty(), "--repeat", "1");
+    add(!mode.is_empty(), "--mode", mode);
+    add(pass.start_now, "--now", "1");
+    add(pass.promote_restart, "--restart", "1");
+    add(pass.promote_hand, "--hand", "1");
+    add(!pass.promote_type.is_empty(), "--type", &pass.promote_type);
+    add(!pass.gate_clear.is_empty(), "--clear", &pass.gate_clear);
+    a
+}
+
 /// lib/fill.sh:30 `fill_op`: one fill.rs op over the pass's gates and idle pools. The op leaves what the pass reads in a
 /// state file, which lands in the pass's fields. Its status is the fill's.
 fn fill_op(
@@ -183,59 +172,75 @@ fn fill_op(
 ) -> Result<i32, String> {
     load_gates(pass)?;
     let today = walk_env(pass)?;
-    let routes = env_or("TRIAGE_ROUTES", String::new);
+    let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let state = std::env::temp_dir().join(format!("fleet-fill-{}-{op}", std::process::id()));
-    let state_s = state.to_string_lossy().into_owned();
-    let dry = if pass.dry { "1" } else { "0" };
     let pools = pool_idle(pass);
     let input = format!("{}{GS}{GS}{pools}{GS}", pass.gates_out);
-    let pull = env_or("WORKER_PULL_SECS", String::new);
-    let wake = env_or("DISPATCH_PROMOTE_WAKE", || {
-        let base = env_or("XDG_STATE_HOME", || {
-            format!("{}/.local/state", agent_core::session::home().display())
-        });
-        format!("{base}/notes/board.changed")
-    });
-    let rounds = env_or("DISPATCH_PROMOTE_ROUNDS", || PROMOTE_ROUNDS.into());
-    let scratch = env_or("SCRATCH", String::new);
-    let nowait = crate::env_set("JUDGE_NOWAIT");
-    let mut args: Vec<&str> = vec![
-        op,
-        "--state",
-        &state_s,
-        "--dry",
-        dry,
-        "--fresh",
-        &pass.fresh_board,
-        "--judge-rc",
-        &pass.judge_rc,
-        "--pull-secs",
-        &pull,
-        "--wake-file",
-        &wake,
-        "--rounds",
-        &rounds,
-        "--scratch",
-        &scratch,
-    ];
-    if nowait.is_some() {
-        args.extend(["--nowait", "1"]);
-    }
-    for (k, v) in flags {
-        args.extend([k, v.as_str()]);
-    }
-    if !words.is_empty() {
-        args.push("--");
-        args.extend(words);
-    }
+    let args = fill_args(pass, op, &state.to_string_lossy(), flags, words);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let r = store(
-        &args,
+        &refs,
         &input,
         &[("DISPATCH_TODAY", &today), ("TRIAGE_ROUTES", &routes)],
     );
     crate::call::put(&r.out);
     let text = fs::read_to_string(&state).unwrap_or_default();
     let _ = fs::remove_file(&state);
+    fill_land(pass, &text);
+    Ok(r.code)
+}
+
+/// The `store <op>` words of one fill op: its state file, the pass's dry run and judge, then the caller's flags.
+fn fill_args(
+    pass: &Pass,
+    op: &str,
+    state: &str,
+    flags: &[(&str, String)],
+    words: &[&str],
+) -> Vec<String> {
+    let env = |k: &str| crate::env_set(k).unwrap_or_default();
+    let wake = crate::env_set("DISPATCH_PROMOTE_WAKE").unwrap_or_else(|| {
+        let base = crate::env_set("XDG_STATE_HOME")
+            .unwrap_or_else(|| format!("{}/.local/state", agent_core::session::home().display()));
+        format!("{base}/notes/board.changed")
+    });
+    let rounds = crate::env_set("DISPATCH_PROMOTE_ROUNDS").unwrap_or_else(|| PROMOTE_ROUNDS.into());
+    let mut a: Vec<String> = [
+        op,
+        "--state",
+        state,
+        "--dry",
+        if pass.dry { "1" } else { "0" },
+        "--fresh",
+        &pass.fresh_board,
+        "--judge-rc",
+        &pass.judge_rc,
+        "--pull-secs",
+        &env("WORKER_PULL_SECS"),
+        "--wake-file",
+        &wake,
+        "--rounds",
+        &rounds,
+        "--scratch",
+        &env("SCRATCH"),
+    ]
+    .map(String::from)
+    .to_vec();
+    if crate::env_set("JUDGE_NOWAIT").is_some() {
+        a.extend(["--nowait".to_string(), "1".to_string()]);
+    }
+    for (k, v) in flags {
+        a.extend([k.to_string(), v.clone()]);
+    }
+    if !words.is_empty() {
+        a.push("--".to_string());
+        a.extend(words.iter().map(|w| w.to_string()));
+    }
+    a
+}
+
+/// What a fill op left in its state file lands in the pass's fields.
+fn fill_land(pass: &mut Pass, text: &str) {
     let f: Vec<&str> = text.trim_end_matches('\n').split(US).collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
     if at(0) == "1" {
@@ -256,7 +261,6 @@ fn fill_op(
     if !at(8).is_empty() {
         pass.queue_moved = true;
     }
-    Ok(r.code)
 }
 
 /// lib/fill.sh:51 `fill_day`: promote every row the day picks offer into the queue; the pass calls it once, early.
@@ -389,24 +393,10 @@ fn row_task(raw: &str) -> &str {
 /// its turn. The ok close is the proof, so the row's after/ counts clear here (`gate_clear`). Under the promote hold
 /// nothing is pulled; the dispatch hold and --queue-only queue the rows and start none.
 pub fn cmd_pull_after(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
-    let (mut id, mut queue_only) = ("", false);
-    for a in rest {
-        match *a {
-            "--queue-only" => queue_only = true,
-            a if a.starts_with('-') => {
-                say(TOOL, &format!("pull-after: unknown argument: {a}"));
-                return Ok(2);
-            }
-            a => id = a,
-        }
-    }
-    if id.is_empty() {
-        say(
-            TOOL,
-            "usage: fleet-dispatch pull-after [--queue-only] <row id>",
-        );
-        return Ok(2);
-    }
+    let (id, mut queue_only) = match pull_words(rest) {
+        Ok(w) => w,
+        Err(rc) => return Ok(rc),
+    };
     if let Some(held) = verbs::held_line("promote") {
         let why = held.strip_prefix("held: ").unwrap_or(&held);
         say(
@@ -432,44 +422,69 @@ pub fn cmd_pull_after(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
         return Ok(1);
     };
     let saved = std::mem::replace(&mut pass.gate_clear, format!("after/{id}"));
-    for c in after_rows(&board, id) {
-        pass.promoted.clear();
-        let key = c.str_at("key").to_string();
-        let task = row_task(c.str_at("raw")).to_string();
-        if let Err(why) = promote(pass, &c.to_json(), "", &task, "", "") {
-            let why = why.strip_prefix("fleet-dispatch: ").unwrap_or(&why);
-            logline(&format!("pull-after {id}: row {key} was not queued: {why}"));
-            continue;
-        }
-        // A plan row whose chain filed every phase on its own row queued nothing to start.
-        if pass.promoted.is_empty() || queue_only {
-            continue;
-        }
-        let item = pass.promoted.clone();
-        let pri = show(&item)
-            .map(|it| it.str_at("priority").to_string())
-            .unwrap_or_default();
-        // Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
-        if pri == "normal" || pri == "low" {
-            say(
-                TOOL,
-                &format!(
-                    "pull-after {id}: {item} is {pri} priority, so a pass starts it in its turn"
-                ),
-            );
-            continue;
-        }
-        if start_session(pass, &["--item", &item])? != 0 {
-            say(
-                TOOL,
-                &format!(
-                    "pull-after {id}: {item} could not start now, so it stays queued for a pass"
-                ),
-            );
+    let done = after_rows(&board, id)
+        .iter()
+        .try_for_each(|c| pull_row(pass, id, c, queue_only));
+    pass.gate_clear = saved;
+    done.map(|()| 0)
+}
+
+/// The row id and --queue-only of a pull-after call; Err is the exit of a call that said what was wrong.
+fn pull_words<'a>(rest: &[&'a str]) -> Result<(&'a str, bool), i32> {
+    let (mut id, mut queue_only) = ("", false);
+    for a in rest {
+        match *a {
+            "--queue-only" => queue_only = true,
+            a if a.starts_with('-') => {
+                say(TOOL, &format!("pull-after: unknown argument: {a}"));
+                return Err(2);
+            }
+            a => id = a,
         }
     }
-    pass.gate_clear = saved;
-    Ok(0)
+    if id.is_empty() {
+        say(
+            TOOL,
+            "usage: fleet-dispatch pull-after [--queue-only] <row id>",
+        );
+        return Err(2);
+    }
+    Ok((id, queue_only))
+}
+
+/// One row after `id`: promoted as a pass would, then started at once when urgent or high.
+fn pull_row(pass: &mut Pass, id: &str, c: &Value, queue_only: bool) -> Result<(), String> {
+    pass.promoted.clear();
+    let key = c.str_at("key").to_string();
+    let task = row_task(c.str_at("raw")).to_string();
+    if let Err(why) = promote(pass, &c.to_json(), "", &task, "", "") {
+        let why = why.strip_prefix("fleet-dispatch: ").unwrap_or(&why);
+        logline(&format!("pull-after {id}: row {key} was not queued: {why}"));
+        return Ok(());
+    }
+    // A plan row whose chain filed every phase on its own row queued nothing to start.
+    if pass.promoted.is_empty() || queue_only {
+        return Ok(());
+    }
+    let item = pass.promoted.clone();
+    let pri = show(&item)
+        .map(|it| it.str_at("priority").to_string())
+        .unwrap_or_default();
+    // Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
+    if pri == "normal" || pri == "low" {
+        say(
+            TOOL,
+            &format!("pull-after {id}: {item} is {pri} priority, so a pass starts it in its turn"),
+        );
+        return Ok(());
+    }
+    if start_session(pass, &["--item", &item])? != 0 {
+        say(
+            TOOL,
+            &format!("pull-after {id}: {item} could not start now, so it stays queued for a pass"),
+        );
+    }
+    Ok(())
 }
 
 /// lib/fill.sh:112 `pull_closed_after`: pull-after --queue-only each row id an #after/ gate waited on at the last pass
@@ -646,112 +661,198 @@ fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
     };
     let record = json::parse(&String::from_utf8_lossy(&walked)).unwrap_or(Value::Null);
     let srv = record.str_at("server").to_string();
-    let alive = alive_at(record.str_at("at"));
     if !dry && !run(&["tmx", "ensure", &srv], &MUTE).ok() {
         say(TOOL, &format!("restore: tmx ensure {srv} failed"));
     }
-    let pane_file = std::env::temp_dir().join(format!("fleet-restore-pane-{}", std::process::id()));
-    let (mut failed, mut opened, mut owed, mut unread) = (0, 0, 0, false);
+    let mut walk = Walk {
+        srv,
+        alive: alive_at(record.str_at("at")),
+        pane_file: std::env::temp_dir().join(format!("fleet-restore-pane-{}", std::process::id())),
+        dry,
+        failed: 0,
+        opened: 0,
+        owed: 0,
+    };
+    let mut unread = false;
     for p in record.at("panes").items() {
-        let (sess, win, cwd, id) = (
+        let at = format!(
+            "{}:{}:{}",
+            walk.srv,
             p.str_at("session"),
-            p.str_at("window"),
-            p.str_at("cwd"),
-            p.str_at("claude"),
+            p.str_at("window")
         );
-        let at = format!("{srv}:{sess}:{win}");
-        if id.is_empty() {
-            emit(format!("{at}: no conversation, not reopened ({cwd})"));
-            continue;
-        }
-        if wound_down(id, &spin) {
-            emit(format!("{at}: wound down on purpose, skipped"));
-            continue;
-        }
-        // Not claude_pid_live, which reads a failed read as live: the pane would be skipped and the record consumed.
-        let live = run(&["agent-core", "live", "alive", id], &Opt::default());
-        match live.code {
-            0 => {
-                emit(format!("{at}: already running, skipped"));
-                continue;
-            }
-            1 => {}
-            rc => {
-                say(
-                    TOOL,
-                    &format!(
-                        "restore: the running sessions cannot be read (agent-core live alive: rc {rc}), so {at} and the panes after it are not reopened and {} is kept",
-                        f.display()
-                    ),
-                );
+        match pane_gate(f, &at, p, &spin) {
+            Gate::Skip => {}
+            Gate::Unread => {
                 unread = true;
                 break;
             }
+            Gate::Go => walk.reopen(pass, &at, p),
         }
-        let gone = is_gone(cwd);
+    }
+    let _ = fs::remove_file(&walk.pane_file);
+    walk.finish(pass, f, &walked, unread)
+}
+
+/// One record's walk: the server, when it was last seen alive, and what the panes so far came to.
+struct Walk {
+    srv: String,
+    alive: Option<String>,
+    pane_file: PathBuf,
+    dry: bool,
+    failed: i32,
+    opened: i32,
+    owed: i32,
+}
+
+/// What the checks before a pane's reopen decided.
+enum Gate {
+    Skip,
+    Unread,
+    Go,
+}
+
+/// A pane with no conversation, one wound down on purpose or one already running is skipped; a running list that does
+/// not read stops the walk. Not claude_pid_live, which reads a failed read as live: the pane would be skipped and the
+/// record consumed.
+fn pane_gate(f: &Path, at: &str, p: &Value, spin: &Path) -> Gate {
+    let (cwd, id) = (p.str_at("cwd"), p.str_at("claude"));
+    if id.is_empty() {
+        emit(format!("{at}: no conversation, not reopened ({cwd})"));
+        return Gate::Skip;
+    }
+    if wound_down(id, spin) {
+        emit(format!("{at}: wound down on purpose, skipped"));
+        return Gate::Skip;
+    }
+    match run(&["agent-core", "live", "alive", id], &Opt::default()).code {
+        0 => {
+            emit(format!("{at}: already running, skipped"));
+            Gate::Skip
+        }
+        1 => Gate::Go,
+        rc => {
+            say(
+                TOOL,
+                &format!(
+                    "restore: the running sessions cannot be read (agent-core live alive: rc {rc}), so {at} and the panes after it are not reopened and {} is kept",
+                    f.display()
+                ),
+            );
+            Gate::Unread
+        }
+    }
+}
+
+/// What a pane is reopened as: its queue item (when it is the newest owner of the conversation), the mode, and the
+/// prompt a running claude item carries on with.
+struct Plan {
+    item: String,
+    mode: String,
+    prompt: String,
+    said: &'static str,
+}
+
+impl Plan {
+    fn of(id: &str) -> Plan {
         let queued = queue_read(&["mine", "--sid", id, "--newest"]);
-        let mut item = if queued.ok() {
+        let item = if queued.ok() {
             queued.out.trim().to_string()
         } else {
             String::new()
         };
-        let mut it = if item.is_empty() {
+        let it = if item.is_empty() {
             Value::Null
         } else {
             show(&item).unwrap_or(Value::Null)
         };
         let mode = resume_mode(id, it.str_at("mode"));
         if !newest_owner(&it, id) {
-            it = Value::Null;
-            item.clear();
+            return Plan::bare(mode);
         }
-        let (mut prompt, mut said) = (String::new(), "");
         let agent = Some(it.str_at("agent"))
             .filter(|a| !a.is_empty())
             .unwrap_or("claude");
-        if it.str_at("state") == "running" && agent == "claude" {
-            let template = env_or("RESTORE_PROMPT", || RESTORE_PROMPT.into());
-            prompt = template.replace("%s", &item);
-            said = ", prompted to carry on";
+        if it.str_at("state") != "running" || agent != "claude" {
+            return Plan {
+                item,
+                ..Plan::bare(mode)
+            };
         }
-        let for_item = if item.is_empty() {
+        let template = crate::env_set("RESTORE_PROMPT").unwrap_or_else(|| RESTORE_PROMPT.into());
+        Plan {
+            prompt: template.replace("%s", &item),
+            said: ", prompted to carry on",
+            item,
+            mode,
+        }
+    }
+
+    fn bare(mode: String) -> Plan {
+        Plan {
+            item: String::new(),
+            mode,
+            prompt: String::new(),
+            said: "",
+        }
+    }
+
+    fn for_item(&self) -> String {
+        if self.item.is_empty() {
             String::new()
         } else {
-            format!(" for queue item {item}")
-        };
-        if dry {
-            let batch = if prompt.is_empty() {
+            format!(" for queue item {}", self.item)
+        }
+    }
+}
+
+impl Walk {
+    /// Reopen one pane: planned, paced when it is a wake, its tree restored, started, its quiet tagged.
+    fn reopen(&mut self, pass: &mut Pass, at: &str, p: &Value) {
+        let (sess, win, cwd, id) = (
+            p.str_at("session"),
+            p.str_at("window"),
+            p.str_at("cwd"),
+            p.str_at("claude"),
+        );
+        let gone = is_gone(cwd);
+        let plan = Plan::of(id);
+        let for_item = plan.for_item();
+        if self.dry {
+            let batch = if plan.prompt.is_empty() {
                 ""
             } else {
                 ", in a wake batch"
             };
             emit(format!(
-                "{at}: would reopen {id} in {cwd}{} ({mode}){for_item}{said}{batch}",
-                tree_note(cwd, gone)
+                "{at}: would reopen {id} in {cwd}{} ({}){for_item}{}{batch}",
+                tree_note(cwd, gone),
+                plan.mode,
+                plan.said
             ));
-            continue;
+            return;
         }
-        if !prompt.is_empty() && !wake_take(pass, "restore", id) {
-            let item_note = if item.is_empty() {
+        if !plan.prompt.is_empty() && !wake_take(pass, "restore", id) {
+            let item_note = if plan.item.is_empty() {
                 String::new()
             } else {
-                format!(" (queue item {item})")
+                format!(" (queue item {})", plan.item)
             };
             emit(format!("{at}: {}{item_note}", pass.wake_refused));
             pass.restore_owed.push(id.to_string());
-            owed += 1;
-            continue;
+            self.owed += 1;
+            return;
         }
         // Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
-        if !restore_tree(&at, cwd, id, gone) {
-            continue;
+        if !restore_tree(at, cwd, id, gone) {
+            return;
         }
         let project = project_map::project_for_path(cwd);
         let mut args = vec![
             "--project",
             &project,
             "--server",
-            &srv,
+            &self.srv,
             "--session",
             sess,
             "--window",
@@ -761,80 +862,79 @@ fn restore_world(pass: &mut Pass, f: &Path, dry: bool) -> i32 {
             "--resume",
             id,
         ];
-        if !item.is_empty() {
-            args.extend(["--item", &item]);
+        if !plan.item.is_empty() {
+            args.extend(["--item", &plan.item]);
         }
-        if !prompt.is_empty() {
-            args.extend(["--prompt", &prompt]);
+        if !plan.prompt.is_empty() {
+            args.extend(["--prompt", &plan.prompt]);
         }
-        let pane_s = pane_file.to_string_lossy().into_owned();
+        let pane_s = self.pane_file.to_string_lossy().into_owned();
         if start_with(pass, &args, &[("START_PANE_FILE", &pane_s)], true) != Ok(0) {
-            failed += 1;
-            continue;
+            self.failed += 1;
+            return;
         }
-        let pane = fs::read_to_string(&pane_file)
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        emit(format!("{at}: reopened in {mode}{for_item}{said}"));
-        opened += 1;
-        // Its claude is new but its conversation is not: fleet-sessions adds the quiet it had when the server was
-        // last seen to its age, so a window closed-now before the reboot closes now again, not an hour after its
-        // reopen, and the outage itself is not quiet (ar-4141). The option dies with the pane.
-        match (&alive, pane.is_empty()) {
-            (Some(alive), false) => {
-                if !run(
-                    &[
-                        "tmux",
-                        "-L",
-                        &srv,
-                        "set-option",
-                        "-pq",
-                        "-t",
-                        &pane,
-                        "@fleet_restored",
-                        alive,
-                    ],
-                    &Opt::default(),
-                )
-                .ok()
-                {
-                    say(
-                        TOOL,
-                        &format!(
-                            "restore: could not tag {at} @fleet_restored; it closes an hour after its reopen"
-                        ),
-                    );
-                }
-            }
-            _ => say(
-                TOOL,
-                &format!(
-                    "restore: {at} has no pane or record time to tag @fleet_restored; it closes an hour after its reopen"
-                ),
-            ),
-        }
-    }
-    let _ = fs::remove_file(&pane_file);
-    if unread {
+        let pane = fs::read_to_string(&self.pane_file).unwrap_or_default();
         emit(format!(
-            "{srv}: reopened {opened}, failed {failed}, stopped early"
+            "{at}: reopened in {}{for_item}{}",
+            plan.mode, plan.said
         ));
-        return 2;
+        self.opened += 1;
+        self.tag_quiet(at, pane.trim());
     }
-    pass.restore_walked.push(f.to_path_buf());
-    if dry {
-        return 0;
+
+    /// Its claude is new but its conversation is not: fleet-sessions adds the quiet it had when the server was last
+    /// seen to its age, so a window closed-now before the reboot closes now again, not an hour after its reopen, and
+    /// the outage itself is not quiet (ar-4141). The option dies with the pane.
+    fn tag_quiet(&self, at: &str, pane: &str) {
+        let Some(alive) = self.alive.as_deref().filter(|_| !pane.is_empty()) else {
+            say(
+                TOOL,
+                &format!("restore: {at} has no pane or record time to tag @fleet_restored; it closes an hour after its reopen"),
+            );
+            return;
+        };
+        let tag = [
+            "tmux",
+            "-L",
+            &self.srv,
+            "set-option",
+            "-pq",
+            "-t",
+            pane,
+            "@fleet_restored",
+            alive,
+        ];
+        if !run(&tag, &Opt::default()).ok() {
+            say(
+                TOOL,
+                &format!("restore: could not tag {at} @fleet_restored; it closes an hour after its reopen"),
+            );
+        }
     }
-    emit(format!("{srv}: reopened {opened}, failed {failed}"));
-    if owed != 0 {
-        emit(format!("{srv}: {owed} wait for a wake batch"));
-        return i32::from(failed > 0);
+
+    /// The walk's last words and its exit: 2 when it stopped early, 1 when a reopen failed or one is owed.
+    fn finish(&self, pass: &mut Pass, f: &Path, walked: &[u8], unread: bool) -> i32 {
+        let (srv, opened, failed, owed) = (&self.srv, self.opened, self.failed, self.owed);
+        if unread {
+            emit(format!(
+                "{srv}: reopened {opened}, failed {failed}, stopped early"
+            ));
+            return 2;
+        }
+        pass.restore_walked.push(f.to_path_buf());
+        if self.dry {
+            return 0;
+        }
+        emit(format!("{srv}: reopened {opened}, failed {failed}"));
+        if owed != 0 {
+            emit(format!("{srv}: {owed} wait for a wake batch"));
+            return i32::from(failed > 0);
+        }
+        if failed != 0 {
+            return 1;
+        }
+        consume(f, walked, srv)
     }
-    if failed != 0 {
-        return 1;
-    }
-    consume(f, &walked, &srv)
 }
 
 /// The walk's last step: the record becomes `<server>.restored.json`, under record's lock, only if it did not grow.
@@ -931,6 +1031,28 @@ fn restore_pace(pass: &Pass, server: &str) {
     }
 }
 
+/// The server a lost record is of, `<server>.lost.json` in the panes directory; None for any other file.
+fn lost_server(p: &Path) -> Option<&str> {
+    let name = p.file_name()?.to_str()?;
+    if name.starts_with('.') {
+        return None;
+    }
+    name.strip_suffix(".lost.json")
+}
+
+/// This machine's lost records, that server's alone when one is named, in the order a shell glob lists them.
+fn lost_records(server: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(panes_dir())
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| lost_server(p).is_some_and(|s| server.is_empty() || s == server))
+        .collect();
+    found.sort();
+    found
+}
+
 /// lib/restore.sh:160 `restore_here`: walk this machine's lost records (that server's alone when named), then pace what
 /// they still owe. A walk in fleet-restore.service has nobody reading its output, so it pages (FLEET_RESTORE_PAGE); a
 /// failed start is not retried each minute, a walk that could not be finished is. The caller holds the restore lock.
@@ -938,22 +1060,7 @@ fn restore_here(pass: &mut Pass, dry: bool, server: &str) -> bool {
     pass.restore_owed.clear();
     pass.restore_walked.clear();
     let (mut failed, mut unread) = (false, false);
-    let mut records: Vec<PathBuf> = fs::read_dir(panes_dir())
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            let n = p
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            !n.starts_with('.')
-                && n.strip_suffix(".lost.json")
-                    .is_some_and(|s| server.is_empty() || s == server)
-        })
-        .collect();
-    records.sort();
+    let records = lost_records(server);
     if records.is_empty() {
         emit("restore: no lost server on record");
     }
@@ -986,37 +1093,14 @@ fn restore_here(pass: &mut Pass, dry: bool, server: &str) -> bool {
 /// record first, so a death the minute timer has not seen yet counts, and a server already restarted by hand is not
 /// missed. The wakes are paced (restore_pace): the rest wake from the minute record.
 pub fn cmd_restore(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
-    let (mut server, mut dry, mut here, mut defer) = (String::new(), false, false, false);
-    let mut it = words.iter();
-    while let Some(&w) = it.next() {
-        match w {
-            "--server" => match it.next() {
-                Some(v) => server = (*v).to_string(),
-                None => {
-                    say(TOOL, "restore: --server needs a value");
-                    return Ok(2);
-                }
-            },
-            "--dry-run" => dry = true,
-            "--here" => here = true,
-            "--defer" => defer = true,
-            w => {
-                say(TOOL, &format!("restore: unknown argument: {w}"));
-                return Ok(2);
-            }
-        }
-    }
-    if defer && (!server.is_empty() || dry) {
-        say(
-            TOOL,
-            "restore: --defer hands over the walk of every lost server and walks nothing, so it takes no --server or --dry-run",
-        );
-        return Ok(2);
-    }
-    pass.dry = pass.dry || dry;
+    let w = match restore_words(words) {
+        Ok(w) => w,
+        Err(rc) => return Ok(rc),
+    };
+    pass.dry = pass.dry || w.dry;
     let mut rc = 0;
     record::record_here();
-    if defer {
+    if w.defer {
         let c = Call::parse(&["restore-defer".to_string()], &[])?;
         if restore_defer_op(&c)? != 0 {
             rc = 1;
@@ -1029,25 +1113,72 @@ pub fn cmd_restore(pass: &mut Pass, words: &[&str]) -> Result<i32, String> {
         let Ok(_held) = lock else {
             return Ok(1);
         };
-        if !restore_here(pass, dry, &server) {
+        if !restore_here(pass, w.dry, &w.server) {
             rc = 1;
         }
     }
-    let mut wargs: Vec<String> = Vec::new();
-    if !server.is_empty() {
-        wargs.extend(["--server".to_string(), server]);
-    }
-    if dry {
-        wargs.push("--dry-run".into());
-    }
-    if defer {
-        wargs.push("--defer".into());
-    }
     let holds = run(&["fleet-lease", "held"], &Opt::silent()).ok();
-    if !here && holds && record::on_each_worker("restore", &wargs) != 0 {
+    if !w.here && holds && record::on_each_worker("restore", &w.worker_args()) != 0 {
         rc = 1;
     }
     Ok(rc)
+}
+
+/// The words of `restore`: the server to walk, --dry-run, --here, --defer.
+#[derive(Default)]
+struct RestoreWords {
+    server: String,
+    dry: bool,
+    here: bool,
+    defer: bool,
+}
+
+impl RestoreWords {
+    /// What a worker's own restore is asked: the walk's shape, never --here.
+    fn worker_args(&self) -> Vec<String> {
+        let mut a = Vec::new();
+        if !self.server.is_empty() {
+            a.extend(["--server".to_string(), self.server.clone()]);
+        }
+        for (on, flag) in [(self.dry, "--dry-run"), (self.defer, "--defer")] {
+            if on {
+                a.push(flag.to_string());
+            }
+        }
+        a
+    }
+}
+
+/// The words of a restore call; Err is the exit of a call that said what was wrong.
+fn restore_words(words: &[&str]) -> Result<RestoreWords, i32> {
+    let mut w = RestoreWords::default();
+    let mut it = words.iter();
+    while let Some(&a) = it.next() {
+        match a {
+            "--server" => match it.next() {
+                Some(v) => w.server = (*v).to_string(),
+                None => {
+                    say(TOOL, "restore: --server needs a value");
+                    return Err(2);
+                }
+            },
+            "--dry-run" => w.dry = true,
+            "--here" => w.here = true,
+            "--defer" => w.defer = true,
+            a => {
+                say(TOOL, &format!("restore: unknown argument: {a}"));
+                return Err(2);
+            }
+        }
+    }
+    if w.defer && (!w.server.is_empty() || w.dry) {
+        say(
+            TOOL,
+            "restore: --defer hands over the walk of every lost server and walks nothing, so it takes no --server or --dry-run",
+        );
+        return Err(2);
+    }
+    Ok(w)
 }
 
 #[cfg(test)]
