@@ -293,7 +293,7 @@ const HELD: &str = "held";
 pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
-/// (`Queue::done_today`) and the inbox and the agent backlog (the board feed's two counts,
+/// (`Queue::done_today`) and the inbox and the agent board (the board feed's two counts,
 /// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
 pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 

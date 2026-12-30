@@ -15,7 +15,7 @@
 // The done chip lists what finished today, and Log what came before. The page never writes the
 // store itself; every change goes through agent-queue, and the SSE `queue` event re-reads it.
 // Design: ~/.config/agentctl/QUEUE.md.
-// The agent backlog's panel is its own table (/api/tasks/backlog: the agent board's open rows with
+// The agent board's panel is its own table (/api/tasks/backlog: the agent board's open rows with
 // fleet-dispatch's ranking, `as of` its snapshot's time) under its own view keys (cq, cs, csort,
 // cdir, cpg), each row with the board verbs the pipeline's backlog names (Start, Sooner, Later,
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The

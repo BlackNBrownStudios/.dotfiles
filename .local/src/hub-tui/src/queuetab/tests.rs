@@ -871,7 +871,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
     assert!(
         !s.contains("tr-41"),
-        "the human's own row is not on the agent backlog:\n{s}"
+        "the human's own row is not on the agent board:\n{s}"
     );
     assert!(
         a.trim_start().starts_with("1 ") && b.trim_start().starts_with("2 "),
