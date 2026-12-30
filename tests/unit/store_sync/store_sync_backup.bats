@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # store-sync, the backup: snapshot lineage, files over the host's limit, the failure streak, its pacing and its page.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 10 (estimated by test share of store_sync_clone.bats)
 
 load 'common'
 

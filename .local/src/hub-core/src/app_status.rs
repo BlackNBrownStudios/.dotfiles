@@ -21,7 +21,7 @@ use crate::fleet::runner::Watch;
 use crate::kube_proxy::label;
 use crate::links::{Kind, Link};
 use crate::prom::{self, Series};
-use crate::reading::{hm, State, NO_DATA};
+use crate::reading::{State, NO_DATA};
 use crate::releases::{self, Badge, Level, Release};
 use crate::session_actions::Runner;
 use crate::session_page::Part;
@@ -75,8 +75,6 @@ pub struct Incident {
     /// None while it is still down.
     pub to: Option<i64>,
     pub fails: u64,
-    /// `11-03 14:02  down 6m` or `11-03 14:02  down, ongoing`.
-    pub text: Shown,
 }
 
 /// One Gatus check of the app.
@@ -431,14 +429,6 @@ pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now:
                 from,
                 to,
                 fails,
-                text: Shown::note(&match to {
-                    Some(to) => format!(
-                        "{}  down {}",
-                        hm(from),
-                        agent_core::fmt::dur_secs((to - from) as f64)
-                    ),
-                    None => format!("{}  down, ongoing", hm(from)),
-                }),
             });
         }
         let mine = |s: &&Series| s.label("group") == key.0 && s.label("name") == key.1;
@@ -903,7 +893,7 @@ mod tests {
         let p = page(a);
         assert_eq!(p.banner, "Partial outage: api");
         assert_eq!(p.incidents.len(), 1);
-        assert!(p.incidents[0].text.text().ends_with("down, ongoing"));
+        assert_eq!(p.incidents[0].to, None, "still down");
     }
 
     #[test]

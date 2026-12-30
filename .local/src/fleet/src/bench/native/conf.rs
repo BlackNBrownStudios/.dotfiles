@@ -4,15 +4,11 @@
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
 use crate::planlinks;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
-    ("BENCH_WINDOW_H", "24"),
-    ("BENCH_GAP_CAP_MIN", "20"),
     ("BENCH_QUEUE_DAYS", "7"),
-    ("BENCH_SIZES_DAYS", "28"),
-    ("BENCH_SIZES_MIN", "10"),
     ("KPI_THRESHOLDS", "$HOME/.config/agentctl/kpi-thresholds"),
     (
         "BENCH_HARNESSES",
@@ -20,11 +16,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_SOURCES_CMD", "acct_status"),
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
-    ("BENCH_ITEMS_CMD", "queue_view --state active"),
-    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
+    (
+        "BENCH_ITEMS_CMD",
+        concat!("queue_view ", crate::queue::requests::active_cut!()),
+    ),
     (
         "BENCH_DONE_ITEMS_CMD",
-        "queue_view --state done --brief",
+        concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
     (
         "BENCH_CHURN_MERGES_CMD",
@@ -54,23 +52,26 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_INFO_RE",
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
-    ("TRIAGE_CAUSE_BACKS", "2"),
     ("REDS_DAYS", "7"),
-    ("REDS_ETA_SAMPLES", "5"),
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
     (
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
-    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
     ("LANDED_DAYS", "14"),
-    ("BENCH_DEFAULT_PHASE_MIN", "60"),
-    ("BENCH_BASIS_MIN_N", "3"),
+    (
+        "BENCH_FLEET_COST_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",
+    ),
     ("BENCH_ASKS_ALL_CMD", "ask_list"),
-    ("BENCH_QUEUE_CMD", "dispatch_fill"),
+    ("BENCH_COMMS_CMD", "comms-lint"),
+    (
+        "BENCH_VITALS",
+        "you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item",
+    ),
+    ("BENCH_LESSONS_CMD", "outcome_lessons"),
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
-    ("BENCH_DISPATCH_STATS_CMD", "dispatch_room"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
@@ -83,13 +84,15 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 /// The numbers nothing sets: fixed, so the environment never overrides one. Shell code that uses one has it
 /// as a plain `KEY=value` line in the entry, and `the_fixed_values_have_no_switch` holds the two equal.
 pub const FIXED: &[(&str, &str)] = &[
+    // the most often sample refreshes the fleet-cost file, a failed run included
+    ("BENCH_FLEET_COST_EVERY_MIN", "30"),
+    // scored ETAs a basis needs before its median ratio scales new ones
     ("BENCH_CAL_MIN_N", "5"),
+    // the clamp on that factor: a few odd runs cannot shrink an ETA to nothing, nor stretch it to days
     ("BENCH_CAL_MIN", "0.25"),
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
     ("TRIAGE_WATCH_AFTER", "1800"),
-    // the closes `sizes --check` orders the #pts bands over
-    ("BENCH_BANDS_DAYS", "7"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),
     // sections the scorecard prints, by gate hours
@@ -98,6 +101,9 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_POINTS_STEP_MIN", "15"),
     // review: how far back a held cursor reaches, so a PR that never counts drops out
     ("BENCH_REVIEW_MAX_DAYS", "7"),
+    // effect: the window on each side of a change, and the relative move inside which it is flat
+    ("BENCH_EFFECT_DAYS", "14"),
+    ("BENCH_EFFECT_FLAT", "0.1"),
     // the oldest open rows `board` lists per board; --oldest picks another
     ("BOARD_OLDEST", "5"),
     // complete days running that filed must exceed closed for `churn --check` to trip
@@ -110,6 +116,22 @@ pub const FIXED: &[(&str, &str)] = &[
     ("TRIAGE_LOG_HOURS", "24"),
     // triage: seconds a red may be gone (a flap) and keep its since-day; past it, a red is a new one
     ("TRIAGE_RED_GAP", "21600"),
+    // hours a scorecard and the headline cover
+    ("BENCH_WINDOW_H", "24"),
+    // two sampler cadences: a longer gap is a sampler outage, not time spent
+    ("BENCH_GAP_CAP_MIN", "20"),
+    // the done items `sizes` calibrates on
+    ("BENCH_SIZES_DAYS", "28"),
+    // items with work_min a size needs before it is calibrated
+    ("BENCH_SIZES_MIN", "10"),
+    // closes of a red's family it came back after that make it a loop
+    ("TRIAGE_CAUSE_BACKS", "2"),
+    // merged fixes in the window before a fix in hand gets a due time
+    ("REDS_ETA_SAMPLES", "5"),
+    // triage: TRIAGE_WATCH_AFTER for a high or urgent watch
+    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
+    // minutes a phase takes before anything is measured
+    ("BENCH_DEFAULT_PHASE_MIN", "60"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
@@ -120,7 +142,6 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_REDS_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
     ),
-    ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
     ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
@@ -128,6 +149,27 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
+    // and why the document is stale or missing; not a --write pass of its own (ar-6797)
+    ("BENCH_SESSIONS_CMD", "agent-core state rows"),
+    // measured phases a session or project needs before its median makes ETAs
+    ("BENCH_BASIS_MIN_N", "3"),
+    // an item's names an agent-hold grant can give, and the check that exits 1 while a hold in force
+    // holds them (session_holds)
+    ("BENCH_GRANT_NAMES_CMD", "queue_grant_names"),
+    // fleet-triage improve (src/triage): the row and item record, given --days N
+    ("BENCH_LOG_CMD", "notes log --json"),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
+    // what the Queue tab's pipeline line reads; pushed to the peers only from this default path
+    (
+        "PIPELINE_SNAPSHOT",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json",
+    ),
+    // each project's card: its state and open window, joined once in hub-core
+    ("BENCH_HUB_PROJECTS_CMD", "hub projects --json"),
+    ("BENCH_FLEET_COST_CMD", "agent-usage fleet-cost --json"),
+    // past this the live progress file seals: the most of it a store sync re-hashes and pushes
+    ("BENCH_PROGRESS_SEAL_BYTES", "4194304"),
     ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
     ("BENCH_MIX_CMD", "queue_mix"),
     ("BENCH_LEAD_DAYS", "28"),
@@ -139,11 +181,23 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
         "timeout 30 store-sync-age --peers --notes",
     ),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    (
+        "BENCH_BASH_LEFT_CMD",
+        "timeout 60 $PUB/tests/lint-port-ratchet.py --root $PUB --bash-left origin/main",
+    ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
+    // the one denial record every hook appends to (.claude/hooks/hooklib.py record); `guards` reads it
+    (
+        "BENCH_DENIALS",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/guards/denials.jsonl",
+    ),
     ("PRIO_SAMPLE", "3"),
     ("CHAIN_DAYS", "7"),
     ("CHAIN_LOCK_WAIT_S", "600"),
+    // minutes an inbox line may wait on intake before `--check inbox-age` names it;
+    // intake files a line in about 2 (p90), so one a day old has nobody on it
+    ("BENCH_INBOX_LATE_MIN", "1440"),
     // hub Home's ranked NEEDS YOU (hub_core::home::needs)
     ("BENCH_NEEDS_CMD", "hub needs --json"),
     // the trees scanned for model launches, colon-separated
@@ -192,8 +246,29 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // a roster host whose newest row is older reads dark, a dead runner is not a flat count
     ("WORKTREE_GC_STALE_H", "48"),
     // the config repos by HEAD, colon-separated
-    ("BENCH_CANARY_CONFIG_REPOS", "$PUB:$PRIV"),
+    ("BENCH_CONFIG_REPOS", "$PUB:$PRIV"),
     ("BENCH_GATES_CMD", "gate-guard"),
+    // the judge lanes scored against their ground truth: `kpi --json`
+    ("BENCH_JUDGE_CMD", "judge-eval"),
+    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    ("BENCH_OWNERS_CMD", "fact-owners"),
+    // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
+    // past it the read runs now; 0 keeps nothing (tests)
+    // mechanism: a day, past which a count is no answer for a daily read
+    ("BENCH_KEPT_MAX_S", "86400"),
+    // how long a read with no kept result waits on one already running before it runs its own
+    // mechanism: twice the slowest seen, kpi 112 s
+    ("BENCH_KEPT_WAIT_S", "300"),
+    // <verb>[_json].out a kept read; derived, so host-local and out of the agent store
+    (
+        "BENCH_KEPT_DIR",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept",
+    ),
+    // the kept verbs a machine off the lease holder reads from the holder, whose kept result is the
+    // answer (ledger and rules read this machine's own sources)
+    ("BENCH_HOP_VERBS", "kpi"),
+    // the verbs answered through kept, which kept-step refreshes, plain and --json
+    ("BENCH_KEPT_VERBS", "kpi ledger rules"),
 ];
 
 /// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
@@ -250,7 +325,7 @@ pub fn stock_last() -> String {
 /// The last dispatch pass's gate and its standing hold.
 pub fn headroom() -> String {
     env_or("BENCH_HEADROOM", || {
-        crate::dispatch_conf::dir()
+        agent_core::store::dispatch_dir()
             .join("headroom.json")
             .display()
             .to_string()
@@ -302,6 +377,9 @@ fn env_epoch(key: &str) -> i64 {
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
+
+/// The entry's `DONE_KEYS_MODELS=...`: the fields the models report reads of the done items.
+pub const DONE_KEYS_MODELS: &str = "agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type";
 
 /// The entry's `DONE_KEYS_SIZES=...`: the fields the sizes read of the done items keeps.
 pub const DONE_KEYS_SIZES: &str =
@@ -380,6 +458,56 @@ pub fn shepherd_dir() -> Result<PathBuf, String> {
     }
 }
 
+/// `BENCH_ESCAPE_DAYS`, else the window session-outcomes verifies a named fix in
+/// (`SO_REWORK_VERIFY_DAYS`, 30): the days models' Escaped per landed covers.
+pub fn escape_days() -> i64 {
+    ["BENCH_ESCAPE_DAYS", "SO_REWORK_VERIFY_DAYS"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(30)
+}
+
+/// `BENCH_CALLS`: the runner call ledger (`AGENTCTL_CALLS`, else the agentctl state's calls.jsonl).
+pub fn calls() -> String {
+    env_or("BENCH_CALLS", || {
+        env_or("AGENTCTL_CALLS", || agentctl_state("calls.jsonl"))
+    })
+}
+
+/// `BENCH_LANE_LOG`: model-lane's run log, one row per dispatched run.
+pub fn lane_log() -> String {
+    in_store("BENCH_LANE_LOG", "model-lane", "runs.jsonl")
+}
+
+/// `BENCH_LANE_VOIDS`: model-lane's voids, beside the run log.
+pub(super) fn lane_voids() -> String {
+    env_or("BENCH_LANE_VOIDS", || {
+        Path::new(&lane_log())
+            .with_file_name("voids.jsonl")
+            .display()
+            .to_string()
+    })
+}
+
+/// `BENCH_TOKENS_DIR`: the nightly token-usage snapshots.
+pub(super) fn tokens_dir() -> Result<PathBuf, String> {
+    match std::env::var_os("BENCH_TOKENS_DIR").filter(|v| !v.is_empty()) {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => agent_core::store::dir("token-usage").map_err(|e| e.to_string()),
+    }
+}
+
+/// `BENCH_CLASSES`: the file fleet-dispatch reads (`DISPATCH_CLASSES`); its idle_pool.pools are the
+/// pools pool_busy_share reads.
+pub fn classes() -> String {
+    env_or("BENCH_CLASSES", || {
+        env_or("DISPATCH_CLASSES", || {
+            format!("{}/.config/fleet-dispatch/classes.json", home())
+        })
+    })
+}
+
 /// `BENCH_OUTCOMES_DIR`: the session-outcomes store.
 pub fn outcomes_dir() -> Result<PathBuf, String> {
     match std::env::var_os("BENCH_OUTCOMES_DIR").filter(|v| !v.is_empty()) {
@@ -414,6 +542,10 @@ mod tests {
             "timeout 30 fleet-dispatch provider-holds",
         ),
         ("BENCH_ASKS_ALL_CMD", "agent-ask list --all"),
+        (
+            "BENCH_LESSONS_CMD",
+            "agentctl-session-outcomes lessons --cached --json",
+        ),
     ];
 
     #[test]
@@ -465,6 +597,7 @@ mod tests {
         assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
         assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
+        assert!(text.contains(&format!("\nDONE_KEYS_MODELS={DONE_KEYS_MODELS}\n")));
     }
 
     #[test]
@@ -480,6 +613,10 @@ mod tests {
         std::env::set_var("INFLOW_DAYS", "99");
         assert_eq!(get("INFLOW_DAYS"), "14");
         std::env::remove_var("INFLOW_DAYS");
+        assert_eq!(
+            whole("BENCH_WINDOW_H"),
+            Ok(crate::queue::requests::WINDOW_H)
+        );
     }
 
     #[test]

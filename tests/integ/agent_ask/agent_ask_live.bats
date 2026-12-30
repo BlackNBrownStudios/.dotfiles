@@ -490,22 +490,23 @@ live_answer_file() {
   # an offset is read, not compared as text: 16:59 UTC is before P4's override at 17:00 UTC
   run "$AGENT_ASK" precedents 2026-11-02T16:59:00+0000
   refute_output --partial 'P4'
-  # the cap keeps the newest; it is the setting runner.ask-judge.PRECEDENTS, so an override moves it
-  # over the conf line, and an unreadable value stops the read instead of becoming a default
+  # the cap keeps the newest; it is the conf's PRECEDENTS line, which no settings override moves, and
+  # an unreadable value stops the read instead of becoming a default
   agent_conf_set ask-judge PRECEDENTS 1
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_output --partial 'P4'
   assert_equal "${#lines[@]}" 1
   agent_conf_set ask-judge PRECEDENTS 30
   mkdir -p "$HOME/.agent/settings"
-  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|2|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  # negative control: an override left from when the cap had a row is not read
+  echo "runner.ask-judge.PRECEDENTS|2|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
-  assert_equal "${#lines[@]}" 2
+  assert_equal "${#lines[@]}" 4
   sed -i "/^runner\.ask-judge\.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"
   agent_conf_set ask-judge PRECEDENTS lots
   run "$AGENT_ASK" precedents 2026-11-02T18:00:00+0000
   assert_failure
-  assert_output --partial 'runner.ask-judge.PRECEDENTS'
+  assert_output --partial 'PRECEDENTS in ask-judge.conf'
   agent_conf_set ask-judge PRECEDENTS 30
   # in the judge's input, by the ask's own created time
   fake_judge "$(score knowledge)"
@@ -531,11 +532,11 @@ live_answer_file() {
   id="$(post demo 'judged blind?')"
   run --separate-stderr judge_now "$id"
   assert_failure
-  [[ "$stderr" == *'runner.ask-judge.PRECEDENTS'* ]]
+  [[ "$stderr" == *'PRECEDENTS in ask-judge.conf'* ]]
   [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
   run "$AGENT_ASK" show "$id"
   assert_line 'judge: error'
-  assert_line 'judge_reason: the precedents could not be read (runner.ask-judge.PRECEDENTS)'
+  assert_line 'judge_reason: the precedents could not be read (PRECEDENTS in ask-judge.conf)'
 }
 
 @test "precedents: the jq count does not grow with the asks, so the judge's 30s guard is not spent on them" {
@@ -558,24 +559,6 @@ live_answer_file() {
   run "$AGENT_ASK" precedents 2026-11-02T10:00:00-0800
   assert_equal "${#lines[@]}" 30
   assert_line --partial 'M60 (demo): q60? | recommended: fix | the human chose: wait-for-it'
-}
-
-@test "answer-names: a multi-letter option is named as a whole word, as grep -wF reads one" {
-  local d="$HOME/.agent/asks/demo" id
-  mkdir -p "$d"
-  names() { printf 'id: W1\nproject: demo\nstatus: answered\nquestion: q?\noptions: %s\nanswer: %s\n' "$1" "$2" > "$d/W1.md"
-    run "$AGENT_ASK" answer-names W1; }
-  names 'ship|hold' 'Ship, then tell me'; assert_output 'ship'
-  names 'ship|hold' 'shipping it'; assert_output ''
-  names 'ship|hold' 'reship_it or ship'; assert_output 'ship'
-  names 'ship|hold' 'ship_it'; assert_output ''
-  names 'go-live|hold' 'the go-live.'; assert_output 'go-live'
-  names 'a.b|hold' 'pick axb'; assert_output ''
-  names 'approve|approve-with-edits' 'approve-with-edits please'; assert_output 'approve-with-edits'
-  names 'ship|hold' 'hold and ship'; assert_output $'ship\nhold'
-  # an option is text, never a glob over the cwd
-  touch "$BATS_TEST_TMPDIR/ship-x"
-  (cd "$BATS_TEST_TMPDIR" && names 'ship-*|hold' 'ship-*' && assert_output 'ship-*')
 }
 
 @test "every answer path records answered_by" {

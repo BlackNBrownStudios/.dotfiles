@@ -17,14 +17,13 @@ mod row;
 
 use super::bucket::Rule;
 use super::health::Rules;
-use super::ledger::Ledger;
 use super::pass::Pass;
 use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, truthy_text, Value};
 use crate::queue;
-use row::truthy_text;
+use crate::shepherd::marks::Ledger;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -280,8 +279,8 @@ fn held_asks(v: &Value) -> Vec<String> {
         .as_str()
         .unwrap_or("")
         .split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|id| format!("{}\t{sessions}", id.split('=').next().unwrap_or("")))
+        .filter_map(crate::queue::gatetag::ask_id)
+        .map(|id| format!("{id}\t{sessions}"))
         .collect()
 }
 

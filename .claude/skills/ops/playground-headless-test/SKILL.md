@@ -38,7 +38,8 @@ metadata:
     - match: '(?:^|[;&|({\n!]|(?<![\w./-])(?:(?:then|do|else|exec|time|nohup|nice|sudo|xargs|command|setsid|stdbuf|env|timeout)(?:\s+(?:-\S*|\d\S*|[A-Za-z_]\w*=\S*))*|(?:bash|sh)(?:\s+-(?!n\b)\S*)*)(?=\s))\s*["\x27]?(?:[A-Za-z_]\w*=\S*\s+)*gh\s+workflow\s+run\s+(?:-\S+(?:\s+[^\s-]\S*)?\s+)*["\x27]?(?:\S*/)?(?:test\.yml|Tests)["\x27]?(?=[\s;&|)\x60]|$)'
       use: scripts/test/probe.sh with the same arguments (step 2)
       where: unity-core-playground(?!.*asset-library)
-      why: a bare dispatch skips the core-night hold; five probes went onto the pool inside the 12-09 night (ar-8871)
+      unless: '(?:-R|--repo)[=\s]+\S*unity-core-harness'
+      why: a bare dispatch skips the core-night hold; five probes went onto the pool inside the 12-09 night (ar-8871). The unity-core harness (its runs-on arc-unity-test, not the pool) is how unity-core's validate.yml says to test a core branch
     - match: '-batchmode\b.*\s-executeMethod\b|\s-executeMethod\b.*-batchmode\b'
       use: scripts/authoring/unity-method.sh <Namespace.Class.Method>
       where: unity-core-playground(?!.*asset-library)

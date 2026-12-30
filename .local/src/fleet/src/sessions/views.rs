@@ -4,10 +4,10 @@
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
 //! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
-use super::ledger::{names, past_server};
 use crate::clock;
 use crate::columns::aligned;
 use crate::json::{self, Value};
+use crate::shepherd::marks::names;
 use std::path::Path;
 
 /// What a view prints: its stdout lines, its stderr lines and its exit code.
@@ -579,7 +579,7 @@ fn flat_row(bucket: Value, target: &Value, x: &Value) -> [Value; 9] {
 /// reason, then the nudged, dispatch and labels marks.
 fn table_line(r: &[Value; 9]) -> String {
     let c: Vec<String> = r[1..].iter().map(one_line).collect();
-    let target = past_server(&c[0]);
+    let target = crate::text::after_slash(&c[0]);
     let nudged = if c[5] == "true" { "  (nudged)" } else { "" };
     let mark = |name: &str, v: &str| match v {
         "-" => String::new(),

@@ -397,7 +397,7 @@ fn group_rows(groups: TaskGroups) -> Value {
                 ("usd", total.clone()),
                 (
                     "median_usd",
-                    or_null(super::burn_report::median(&usd).map(|m| rounded(m, 2))),
+                    or_null(agent_core::median(&usd).map(|m| rounded(m, 2))),
                 ),
                 ("mean_usd", or_null(mean(&usd).map(|m| rounded(m, 2)))),
             ]);

@@ -8,7 +8,8 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
 //! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
-use super::{asks, gate, owners, store, tags, writers};
+use super::gatetag::Gate;
+use super::{asks, gate, gatetag, owners, store, tags, writers};
 use crate::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -18,6 +19,10 @@ use std::process::{Command, Stdio};
 
 mod prcache;
 pub(super) mod redgreen;
+mod resource;
+mod review;
+
+pub use resource::resource_held;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
 pub(super) const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
@@ -69,6 +74,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The gates of the rows queued items take, read on the first item that names one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
+    /// The PRs of an add under way, which has no file to read them from (owning).
+    own_prs: String,
     /// The board rows queued items wait on, read on the first one asked (row_status).
     rows: HashMap<String, (gate::State, String)>,
     /// The `after:` slugs that read ok while still open, and why (Hold::cleared).
@@ -174,7 +181,7 @@ fn starts_word(s: &str, i: usize) -> bool {
 }
 
 /// `s` split after its leading digits, at least one: the number and the rest.
-fn split_digits(s: &str) -> Option<(&str, &str)> {
+pub(super) fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     (e > 0).then(|| s.split_at(e))
 }
@@ -300,6 +307,24 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
+/// The machine filers whose item a return may file a row for while an ask holds it: each files one
+/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
+/// the item's only home while the human decides (ar-12008).
+const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+
+/// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
+/// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
+/// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
+/// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
+pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
+    !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
+}
+
+/// Whether a return's gates, in board form and each pending (returnverbs named_gates), hold an ask.
+pub(crate) fn ask_gated(gates: &str) -> bool {
+    gates.split_whitespace().any(|g| g.starts_with("ask/"))
+}
+
 /// human_work: the human asked for this work: added --from human, or a #requested row.
 pub(crate) fn human_work(from: &str, tags: &str) -> bool {
     from == "human" || tags::requested(tags)
@@ -312,9 +337,8 @@ fn desk_class(tags: &str) -> &str {
         .unwrap_or("other")
 }
 
-/// `pr:?*/?*#[0-9]*`: a pr: tag's ref.
-fn pr_tag(tag: &str) -> Option<&str> {
-    let r = tag.strip_prefix("pr:")?;
+/// `?*/?*#[0-9]*`: a pr gate's ref, `<owner>/<repo>#<N>`.
+fn pr_ref(r: &str) -> Option<&str> {
     let ok = r.char_indices().any(|(i, c)| {
         c == '/'
             && i >= 1
@@ -325,10 +349,9 @@ fn pr_tag(tag: &str) -> Option<&str> {
     ok.then_some(r)
 }
 
-/// `^rbw:[^/[:space:]]*/[^[:space:]]+$`: an rbw tag in the queue form.
-fn rbw_form(tag: &str) -> bool {
-    tag.strip_prefix("rbw:")
-        .and_then(|r| r.split_once('/'))
+/// `^[^/[:space:]]*/[^[:space:]]+$`: an rbw gate's `<folder>/<name>`.
+fn rbw_spec(spec: &str) -> bool {
+    spec.split_once('/')
         .is_some_and(|(_, name)| !name.is_empty())
 }
 
@@ -350,30 +373,8 @@ pub fn rbw_pending(spec: &str, listing: &str) -> String {
     }
 }
 
-/// `at:HH:MM`.
-fn at_clock(tag: &str) -> bool {
-    let b = tag.as_bytes();
-    b.len() == 8
-        && tag.starts_with("at:")
-        && b[5] == b':'
-        && [3, 4, 6, 7].iter().all(|&i| b[i].is_ascii_digit())
-}
-
-/// `at:YYYY-MM-DDTHH:MM`.
-fn at_moment(tag: &str) -> bool {
-    let b = tag.as_bytes();
-    b.len() == 19
-        && tag.starts_with("at:")
-        && (3..19).all(|i| match i {
-            7 | 10 => b[i] == b'-',
-            13 => b[i] == b'T',
-            16 => b[i] == b':',
-            _ => b[i].is_ascii_digit(),
-        })
-}
-
-/// The board form of a gate: read by nothing on an item, so it holds as dead unless it is an rbw
-/// tag in the queue form.
+/// A gate prefix whose tag [`Gate::parse`] did not read (`after/`, a dated `nightly/`, a misshapen
+/// `at/`): it never releases, so it holds as dead.
 fn board_form(tag: &str) -> bool {
     [
         "at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/", "rbw:",
@@ -398,6 +399,7 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             taken: None,
+            own_prs: String::new(),
             rows: HashMap::new(),
             cleared: HashMap::new(),
             on_rows: None,
@@ -504,14 +506,8 @@ impl<'a> Eval<'a> {
             self.cleared.insert(slug.into(), why);
             return "ok".into();
         }
-        let dir = &self.w.dir;
-        let done = self.done.get_or_insert_with(|| {
-            store::done_days(dir)
-                .iter()
-                .flat_map(|d| store::items_in(d))
-                .collect()
-        });
-        let st = store::newest_done(Self::of_slug(done, slug))
+        let st = self
+            .done_of(slug)
             .and_then(|f| store::header(&f, "status"))
             .unwrap_or_default();
         if !st.is_empty() || !writers::row_shaped(slug) {
@@ -529,6 +525,18 @@ impl<'a> Eval<'a> {
             gate::State::Pending | gate::State::None => "",
         }
         .into()
+    }
+
+    /// The latest done file of `slug`; the done dirs are listed once per evaluation.
+    fn done_of(&mut self, slug: &str) -> Option<PathBuf> {
+        let dir = &self.w.dir;
+        let done = self.done.get_or_insert_with(|| {
+            store::done_days(dir)
+                .iter()
+                .flat_map(|d| store::items_in(d))
+                .collect()
+        });
+        store::newest_done(Self::of_slug(done, slug))
     }
 
     /// The first word of an `after:` value that is not finished: a live item, or a board row still open.
@@ -564,52 +572,17 @@ impl<'a> Eval<'a> {
             .unwrap_or((gate::State::Pending, String::new()))
     }
 
-    fn pr_open(&mut self, r: &str) -> bool {
-        self.memo(&format!("pr:{r}"), |e| e.pr_state(r)) == "OPEN"
-    }
-
-    /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
-    /// slug, its author, is live or closed ok (ar-7583).
-    fn review_stack(&mut self, dep: &str, tags: &str, after: &str) -> String {
-        let a: Vec<&str> = after.split_whitespace().collect();
-        if dep.is_empty() || !has_word(tags, "validate") || a.len() != 1 {
-            return String::new();
-        }
-        let r = head(dep, "review_pr");
-        if r.is_empty() || !matches!(self.after_status(a[0]).as_str(), "ok" | "") {
-            return String::new();
-        }
-        if self.pr_open(&r) {
-            format!("{}={r}", a[0])
-        } else {
-            String::new()
-        }
-    }
-
     /// hold_pending: who holds that agent-hold resource and why, or nothing once it is free or
     /// grants one of `names`. Asked as no session: the session the item will start does not exist yet.
     pub fn hold_pending(&self, res: &str, names: &str) -> String {
-        let mut args = vec!["check", res, "--no-caller"];
-        if !names.is_empty() {
-            args.push("--for");
-            args.extend(names.split_whitespace());
-        }
-        let (rc, out) = run(&self.w.hold_bin, &args, &[]);
-        match rc {
-            0 => String::new(),
-            1 if !out.is_empty() => out
-                .strip_prefix(&format!("held: {res} "))
-                .unwrap_or(&out)
-                .to_string(),
-            _ => format!("agent-hold check failed, exit {rc}"),
-        }
+        resource::pending(&self.w.hold_bin, res, names)
     }
 
-    /// hold_tag: a hold:<resource> tag's answer. A hold that grants no name passes none, so its
+    /// hold_tag: a hold gate's answer, memoised per resource whatever its spelling. A hold that grants no name passes none, so its
     /// items ask no check of their own (ar-7706).
-    fn hold_tag(&mut self, tag: &str, item: &str) -> Resource {
-        let res = &tag[5..];
-        let why = self.memo(tag, |e| e.hold_pending(res, ""));
+    fn hold_tag(&mut self, res: &str, item: &str) -> Resource {
+        let tag = format!("hold:{res}");
+        let why = self.memo(&tag, |e| e.hold_pending(res, ""));
         if why.is_empty() || item.is_empty() {
             return Resource::Held(why);
         }
@@ -663,12 +636,14 @@ impl<'a> Eval<'a> {
     /// Presence is read only for a desk:auth waiter and the class ranks only when the waiters
     /// differ in class: each is a bash fork, and the two cost a queued listing 180 ms (ar-9524).
     fn desk_head(&mut self, res: &str) -> String {
-        let want = format!("hold:{res}");
         let mut best: Vec<(i64, usize, String, String, String)> = Vec::new();
         for f in store::items_in(&self.w.dir.join("queued")) {
             let fs_ = f.display().to_string();
             let tags = head(&fs_, "tags");
-            if !has_word(&tags, &want) {
+            if !tags
+                .split_whitespace()
+                .any(|t| gatetag::hold_res(t).as_deref() == Some(res))
+            {
                 continue;
             }
             let cls = desk_class(&tags).to_string();
@@ -725,25 +700,25 @@ impl<'a> Eval<'a> {
 
     /// desk_wait: the hold while that free desk goes to another waiter first, one start per release; a
     /// desk:auth item waits while the human is away, on any resource.
-    fn desk_wait(&mut self, res: &str, tags: &str, file: &str) -> String {
+    fn desk_wait(&mut self, tag: &str, res: &str, tags: &str, file: &str) -> String {
         if file.is_empty() {
             return String::new();
         }
         if desk_class(tags) == "auth" && self.human_away() {
-            return format!("hold:{res} (desk:auth waits for the human, away)");
+            return format!("{tag} (desk:auth waits for the human, away)");
         }
         if !self.is_desk(res) {
             return String::new();
         }
         let st = self.memo(&format!("desk-start:{res}"), |e| e.desk_starting(res));
         if !st.is_empty() {
-            return format!("hold:{res} (behind {st}, starting)");
+            return format!("{tag} (behind {st}, starting)");
         }
         let h = self.memo(&format!("desk:{res}"), |e| e.desk_head(res));
         let mut it = h.splitn(3, '\t');
         match (it.next(), it.next(), it.next()) {
             (Some(f), Some(slug), Some(cls)) if !f.is_empty() && f != file => {
-                format!("hold:{res} (behind {slug}, {cls})")
+                format!("{tag} (behind {slug}, {cls})")
             }
             _ => String::new(),
         }
@@ -792,7 +767,7 @@ impl<'a> Eval<'a> {
         }
         if let Some((why, dead)) = self
             .tags_hold(tags, file, dep, desk_scan)
-            .or_else(|| self.taken_wait(dep))
+            .or_else(|| self.taken_wait(dep, &h.stack))
             .or_else(|| self.row_wait(dep))
         {
             (h.why, h.dead) = (why, dead);
@@ -819,16 +794,17 @@ impl<'a> Eval<'a> {
     /// The item at `file` waits on the gates of its own row and of each row it `takes:` (gate::Taken,
     /// ar-10219, ar-11125): a plan phase item would otherwise start a row past a gate promote holds it
     /// on. `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
-    /// file (hold::head reads none), or one that names no row.
-    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+    /// file (hold::head reads none), or one that names no row. `stack` is the review stack it starts on, if any.
+    fn taken_wait(&mut self, file: &str, stack: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
             return None;
         }
+        let reviewed = self.reviewed_rows(stack);
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys)
+            .wait(&keys, &reviewed)
     }
 
     /// The queued item at `file` waits while another item is ahead of it on a board row it works
@@ -862,44 +838,51 @@ impl<'a> Eval<'a> {
         }
         let mut h = Hold::default();
         let mut live: Vec<&str> = Vec::new();
+        let mut unmerged = String::new();
         let mut cleared: Vec<String> = Vec::new();
+        let own = owners::own_refs(Path::new(dep));
         for s in after.split_whitespace() {
-            match self.after_status(s).as_str() {
-                "ok" => cleared.extend(self.cleared.get(s).cloned()),
-                "" => live.push(s),
-                st => {
-                    h.dead = true;
-                    let (fix, see) = if st == ROW_DROPPED {
-                        (
-                            String::new(),
-                            format!(
-                                "its board row was dropped or is gone: agent-queue gate after/{s}"
-                            ),
-                        )
-                    } else {
-                        (
-                            format!("queue {s} again, or "),
-                            format!("who closed it and why: agent-queue show {s}"),
-                        )
-                    };
-                    h.why = format!("after {s} closed {st}, dead: it never releases ({fix}set after= without it); {see}");
-                    // The human's own work is theirs to drop: say so before a cleanup loop tries.
-                    if !file.is_empty() && human_work(&head(file, "from"), tags) {
-                        h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
-                    }
-                    return h;
+            let dead = match self.after_status(s).as_str() {
+                "" => {
+                    live.push(s);
+                    continue;
                 }
+                "ok" => match self.unmerged_review(s, &own) {
+                    None => {
+                        cleared.extend(self.cleared.get(s).cloned());
+                        continue;
+                    }
+                    Some((r, st)) if st == "CLOSED" => {
+                        format!("after {s} closed ok, but {r}, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row")
+                    }
+                    Some((r, _)) => {
+                        // The words of a pr: tag's hold: a reader takes what follows "after " as live slugs.
+                        unmerged = format!("pr:{r} not merged, which {s} reviewed");
+                        continue;
+                    }
+                },
+                st if st == ROW_DROPPED => format!("after {s} closed {st}, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/{s}"),
+                st => format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}"),
+            };
+            h.dead = true;
+            h.why = dead;
+            // The human's own work is theirs to drop: say so before a cleanup loop tries.
+            if !file.is_empty() && human_work(&head(file, "from"), tags) {
+                h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
             }
+            return h;
         }
-        if !live.is_empty() {
-            h.why = format!("after {}", live.join(" "));
-        }
+        h.why = if live.is_empty() {
+            unmerged
+        } else {
+            format!("after {}", live.join(" "))
+        };
         h.cleared = cleared.join("; ");
         h
     }
 
     /// The moment the tags are judged at: AGENT_QUEUE_NOW or now, local, and the night a
-    /// nightly: tag judges (the item's at: date, else the newest night).
+    /// nightly gate judges (the item's dated at gate, else the newest night).
     fn tag_clock(&self, tags: &str) -> TagClock {
         let stamp = match self.w.now.as_deref().filter(|n| !n.is_empty()) {
             Some(n) if n.contains('T') => n.to_string(),
@@ -909,10 +892,12 @@ impl<'a> Eval<'a> {
         let hm = stamp.split_once('T').map_or("", |(_, t)| t).to_string();
         let nday = tags
             .split_whitespace()
-            .filter_map(|t| t.strip_prefix("at:"))
-            .filter_map(|d| d.get(..11).filter(|p| at_moment(&format!("at:{p}00:00"))))
+            .filter_map(|t| match Gate::parse(t) {
+                Some(Gate::Moment(m)) => Some(m[..10].to_string()),
+                _ => None,
+            })
             .next_back()
-            .map_or(String::new(), |p| p[..10].to_string());
+            .unwrap_or_default();
         TagClock { stamp, hm, nday }
     }
 
@@ -927,62 +912,80 @@ impl<'a> Eval<'a> {
         desk_scan: bool,
     ) -> Option<(String, bool)> {
         let held = |why: String| Some((why, false));
-        if at_clock(tag) {
-            let now: Option<i64> = at.hm.replacen(':', "", 1).parse().ok();
-            let when: i64 = tag[3..].replace(':', "").parse().unwrap_or(0);
-            return now
-                .is_none_or(|n| n < when)
-                .then(|| (tag.to_string(), false));
-        }
-        if at_moment(tag) {
-            return (at.stamp.as_str() < &tag[3..]).then(|| (tag.to_string(), false));
-        }
-        if let Some(r) = pr_tag(tag) {
-            return match self.memo(tag, |e| e.pr_state(r)).as_str() {
-                "MERGED" => None,
-                // Closed unmerged, it can never release: say so.
-                "CLOSED" => Some((format!("{tag} closed unmerged, never releases: drop the item or set its tags without it"), true)),
-                _ => held(format!("{tag} not merged")),
-            };
-        }
-        if let Some(repo) = tag.strip_prefix("nightly:").filter(|r| !r.is_empty()) {
-            let key = format!("nightly:{repo}@{}", at.nday);
-            let v = self.memo(&key, |e| e.nightly_pending(repo, &at.stamp, &at.nday));
-            return (!v.is_empty()).then(|| (format!("{tag} ({v})"), false));
-        }
-        if let Some(spec) = tag.strip_prefix("ask:").filter(|r| !r.is_empty()) {
-            let v = self.memo(tag, |e| e.ask_pending(spec));
-            if v.is_empty() {
-                return None;
+        let Some(gate) = Gate::parse(tag) else {
+            return board_form(tag).then(|| (format!("{tag} (in no gate form an item's hold reads, never releases: at/HHMM, at/YYYY-MM-DD/HHMM, ask/<id>[/<option>], pr/<owner>/<repo>/<N>, rbw/<folder>/<name>, hold/<resource>, nightly/<repo>; see agent-queue gate)"), true));
+        };
+        match gate {
+            Gate::Clock(hm) => {
+                let now: Option<i64> = at.hm.replacen(':', "", 1).parse().ok();
+                let when: i64 = hm.replace(':', "").parse().unwrap_or(0);
+                now.is_none_or(|n| n < when)
+                    .then(|| (tag.to_string(), false))
             }
-            let dead = asks::dead(&v);
-            let mut why = format!("{tag} ({v})");
-            if dead {
-                why.push_str(", dead: that ask is closed and never releases it; settle-after --all sends it back to its row");
+            Gate::Moment(m) => (at.stamp.as_str() < m.as_str()).then(|| (tag.to_string(), false)),
+            Gate::Pr(r) => {
+                let r = pr_ref(&r)?;
+                match self.memo(&format!("pr:{r}"), |e| e.pr_state(r)).as_str() {
+                    "MERGED" => None,
+                    // Closed unmerged, it can never release: say so.
+                    "CLOSED" => Some((format!("{tag} closed unmerged, never releases: drop the item or set its tags without it"), true)),
+                    _ => held(format!("{tag} not merged")),
+                }
             }
-            return Some((why, dead));
+            Gate::Nightly(repo) => {
+                let key = format!("nightly:{repo}@{}", at.nday);
+                let v = self.memo(&key, |e| e.nightly_pending(&repo, &at.stamp, &at.nday));
+                (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
+            }
+            Gate::Ask(spec) => self.ask_hold(tag, &spec),
+            Gate::Hold(res) => {
+                let item = if file.is_empty() { dep } else { file };
+                self.resource_hold(tag, &res, tags, file, item, desk_scan)
+            }
+            Gate::Rbw(spec) => self.rbw_hold(tag, &spec),
         }
-        if tag.len() > 5 && tag.starts_with("hold:") {
-            let item = if file.is_empty() { dep } else { file };
-            return self.resource_hold(tag, tags, file, item, desk_scan);
-        }
-        if board_form(tag) {
-            return self.board_form_hold(tag);
-        }
-        None
     }
 
-    /// A hold:<resource> tag's hold: who holds it (unless it grants the item, which then takes no
+    /// An ask gate's hold: the ask's state while it does not release, dead once it is closed.
+    fn ask_hold(&mut self, tag: &str, spec: &str) -> Option<(String, bool)> {
+        let v = self.memo(&format!("ask:{spec}"), |e| e.ask_pending(spec));
+        if v.is_empty() {
+            return None;
+        }
+        let dead = asks::dead(&v);
+        let mut why = format!("{tag} ({v})");
+        if dead {
+            why.push_str(", dead: that ask is closed and never releases it; settle-after --all sends it back to its row");
+        }
+        Some((why, dead))
+    }
+
+    /// An rbw gate's hold: held until rbw lists the entry, dead for a spec with no folder slash.
+    fn rbw_hold(&mut self, tag: &str, spec: &str) -> Option<(String, bool)> {
+        if !rbw_spec(spec) {
+            return Some((
+                format!("{tag} (an rbw gate is rbw/<folder>/<name>, never releases)"),
+                true,
+            ));
+        }
+        // One rbw list a call, however many rbw tags it reads.
+        let listing = self.memo("rbw", |e| e.rbw_listing());
+        let v = rbw_pending(spec, &listing);
+        (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
+    }
+
+    /// A hold gate's hold on `res`: who holds it (unless it grants the item, which then takes no
     /// desk turn either), else the desk turn, which desk_scan skips.
     fn resource_hold(
         &mut self,
         tag: &str,
+        res: &str,
         tags: &str,
         file: &str,
         item: &str,
         desk_scan: bool,
     ) -> Option<(String, bool)> {
-        let Resource::Held(why) = self.hold_tag(tag, item) else {
+        let Resource::Held(why) = self.hold_tag(res, item) else {
             return None;
         };
         if !why.is_empty() {
@@ -991,21 +994,8 @@ impl<'a> Eval<'a> {
         if desk_scan {
             return None;
         }
-        let why = self.desk_wait(&tag[5..], tags, file);
+        let why = self.desk_wait(tag, res, tags, file);
         (!why.is_empty()).then_some((why, false))
-    }
-
-    /// A board-form tag's hold: an rbw: entry rbw does not list yet, or any other board form,
-    /// dead, since a tag edited past check_tags into the wrong shape holds rather than starting
-    /// before its key (ar-6837).
-    fn board_form_hold(&mut self, tag: &str) -> Option<(String, bool)> {
-        if !rbw_form(tag) {
-            return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
-        }
-        // One rbw list a call, however many rbw: tags it reads.
-        let listing = self.memo("rbw", |e| e.rbw_listing());
-        let v = rbw_pending(&tag[4..], &listing);
-        (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
     }
 }
 
@@ -1248,6 +1238,14 @@ pub(super) mod tests {
             "at:2026-12-08T13:00"
         );
         assert_eq!(e.hold("", "at:2026-12-08T12:00", "", "", false).why, "");
+        // The board spelling holds and releases at the same minutes.
+        assert_eq!(e.hold("", "at/1159", "", "", false).why, "");
+        assert_eq!(e.hold("", "at/1201", "", "", false).why, "at/1201");
+        assert_eq!(
+            e.hold("", "at/2026-12-08/1300", "", "", false).why,
+            "at/2026-12-08/1300"
+        );
+        assert_eq!(e.hold("", "at/2026-12-08/1200", "", "", false).why, "");
     }
 
     #[test]
@@ -1259,6 +1257,8 @@ pub(super) mod tests {
         let mut e = Eval::new(&w);
         assert_eq!(e.hold("", "pr:o/r#7", "", "", false), Hold::default());
         assert!(e.hold("", "pr:o/r#8", "", "", false).dead);
+        assert_eq!(e.hold("", "pr/o/r/7", "", "", false), Hold::default());
+        assert!(e.hold("", "pr/o/r/8", "", "", false).dead);
         // A miss asks the glue (OPEN here) and caches its answer.
         assert_eq!(
             e.hold("", "pr:o/r#9", "", "", false).why,
@@ -1271,7 +1271,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn rbw_reads_one_listing_and_a_board_form_is_dead() {
+    fn rbw_reads_one_listing_in_either_spelling_and_a_row_only_gate_is_dead() {
         let s = Scratch::new("hold-rbw");
         let w = world(&s);
         let mut e = Eval::new(&w);
@@ -1280,12 +1280,19 @@ pub(super) mod tests {
             e.hold("", "rbw:f/x", "", "", false).why,
             "rbw:f/x (not in rbw yet)"
         );
-        let board = e.hold("", "at/2026-11-30/0900", "", "", false);
-        assert!(
-            board.dead && board.why.contains("not in the queue form"),
-            "{}",
-            board.why
+        assert_eq!(e.hold("", "rbw/f/k", "", "", false).why, "");
+        assert_eq!(
+            e.hold("", "rbw/f/x", "", "", false).why,
+            "rbw/f/x (not in rbw yet)"
         );
+        for tag in ["nightly/repo/mon", "after/ar-1"] {
+            let row = e.hold("", tag, "", "", false);
+            assert!(
+                row.dead && row.why.contains("in no gate form"),
+                "{tag}: {}",
+                row.why
+            );
+        }
         assert_eq!(
             rbw_pending("f/k", "rbw locked or missing"),
             "rbw locked or missing"
@@ -1415,6 +1422,15 @@ pub(super) mod tests {
         assert_eq!(
             e.hold("", "hold:desk", &other, "", false).why,
             "hold:desk (behind u, auth)"
+        );
+        // A waiter stored in the board spelling queues for the desk the same.
+        let board = item(&w, "queued", "b", "tags: hold/desk desk:auth\n");
+        fs::remove_file(&auth).unwrap();
+        let mut e = Eval::new(&w);
+        assert_eq!(e.hold("", "hold/desk desk:auth", &board, "", false).why, "");
+        assert_eq!(
+            e.hold("", "hold/desk", &other, "", false).why,
+            "hold/desk (behind b, auth)"
         );
     }
 

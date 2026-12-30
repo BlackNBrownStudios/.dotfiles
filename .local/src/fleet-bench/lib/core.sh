@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the parallel-read and bench_read wrappers, bench_store (the binary's readers), outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the bench_read wrapper, bench_store (the binary's readers), outcome and CI window readers, kv_json, effect_lines, kpi_now, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
@@ -60,20 +60,6 @@ bench_read() {
 # BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD and TRIAGE_ITEMS_CMD.
 queue_view() { agent-queue list --json --cached "$@"; }
 
-# Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
-# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
-# in $PAR/<name>.rc, par_wait waits for them all, par_failed names the ones that failed. The caller
-# prints the files in its own order, so the output is the serial one.
-par_open() { PAR=$(mktemp -d "$BENCH_READ_CACHE/par.XXXXXX") && PAR_PIDS=(); }
-
-par_go() { local n=$1; shift; { "$@" >"$PAR/$n"; echo "$?" >"$PAR/$n.rc"; } & PAR_PIDS+=("$!"); }
-
-par_wait() { wait "${PAR_PIDS[@]}"; }
-
-# par_failed <name>... -> --no-<name>, one a line, for each named section that did not exit 0, after
-# par_wait: the switch a store op reads as "that input is unknown", never as empty.
-par_failed() { local n; for n; do [ "$(cat "$PAR/$n.rc" 2>/dev/null)" = 0 ] || echo "--no-$n"; done; }
-
 # bench_store <op> ... -> the fleet-bench binary's native reader (.local/src/fleet/src/bench/cli.rs lists the ops).
 bench_store() { "$SPLIT_BIN/fleet-bench" store "$@"; }
 
@@ -87,78 +73,19 @@ outcomes_newest() {
   (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" ${1:+--rows "$1"} | jq -c "${2:-.}")
 }
 
-# outcomes_by_session <keep> -> {session_id: the newest outcome line cut to <keep>}, picked as outcomes_newest picks.
-outcomes_by_session() {
-  # shellcheck disable=SC2016 # $k and $v are jq variables
-  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
-}
-
-# outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
-# reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
-# escape facts as session-outcomes recorded them: reverted (its PR index), fixed (rework.verified: a later fix
-# that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
-# read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
-# other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
-outcomes_latest() {
-  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | bench_store outcomes-latest)
-}
-
-# ci_claimed -> the pr-ci rows a session claims; a repo with sections also holds every other merged
-# PR, and only `sections` and the review itself read those
-ci_claimed() { [ ! -s "$CI" ] || jq -c "$JQ_LIB"'select(claimed)' "$CI"; }
-
-# vm_map <label> <promql> <epoch> -> {label value: number} from VictoriaMetrics (vm_q), for a window of days that
-# Prometheus no longer holds; rc 1 when unreadable or a recorded series replays (BENCH_PROM_TSV)
-vm_map() {
-  [ -z "${BENCH_PROM_TSV:-}" ] || return 1
-  vm_q "$2" "$3" | jq -ce --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
-}
-
 # bench_profile -> sets BENCH_PROFILE to the profile `notes config` names unless it is set; fails with none
 bench_profile() {
   [ -n "${BENCH_PROFILE:-}" ] || BENCH_PROFILE=$(notes config 2>/dev/null | awk '$1 == "profile" { print $2; exit }')
   [ -n "$BENCH_PROFILE" ]
 }
 
-# ledger_now [--json] -> `store ledger-counts`: the ledger's counts as of now. The chain section is counted here
-# (`store chain-counts`) while the op reads the rest, except under `kpi --check` (KPI_CHECK_CHAIN set): that probe read the
-# pass's chain count itself (KPI_CHECK_COUNTS, from store chain-snapshot) so it can say when it could not, and its answer is
-# that count or nothing (ar-7464).
-ledger_now() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads ledger_now "$@"; return; }
-  local t; t=$(now)
-  # shellcheck disable=SC2086 # the command is words
-  bench_store ledger-counts --now "$t" --read-cache "$BENCH_READ_CACHE" "$@" --lessons <($BENCH_LESSONS_CMD 2>/dev/null) --chain <(
-    if [ -n "${KPI_CHECK_CHAIN+x}" ]; then printf '%s' "${KPI_CHECK_COUNTS:+$KPI_CHECK_COUNTS$'\n'}"; else bench_store chain-counts --now "$t" --read-cache "$BENCH_READ_CACHE"; fi)
-}
-
-# kpi_now <now> -> kpi_json as of now, its ledger counts and live KPIs taken at once
-kpi_now() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads kpi_now "$@"; return; }
-  local PAR PAR_PIDS
-  par_open || return 1
-  par_go counts ledger_now
-  par_go live kpi_live "$1"
-  par_wait
-  kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
-}
-
-# kpi_limits -> the bars as one object (the name=value lines of KPI_THRESHOLDS, its one home, through store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
-kpi_limits() { bench_store kpi-limits; }
+# kpi_now <now> -> the KPI object as of now (store kpi-now): fleet-triage retro reads it until it is native
+kpi_now() { bench_store kpi-now --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
 throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
-
-# The canary verb is native (src/fleet/src/bench/canary_cmd, P248); these four are what fleet-triage's canary queue calls, one-line wrappers until it is ported (P23).
-# canary_tasks [id...] -> one compact task a line, by id (every listed id must exist); none: every hand-made and harvested task, a hand-made id first
-canary_tasks() { bench_store canary-tasks --dir "$BENCH_CANARY_DIR" --harvest-dir "${BENCH_CANARY_HARVEST_DIR:-}" -- "$@" || return 2; }
-# canary_source_why <harness> <model> -> why the harness's source takes no canary of the model now (a provider hold in CANARY_HOLDS, no room); rc 1 when it does
-canary_source_why() { bench_store canary-source-why --harnesses "$BENCH_HARNESSES" --room "$BENCH_ROOM_CMD" --holds "${CANARY_HOLDS:-null}" -- "$@"; }
-# canary_retire -> cancels the queued canary items of an earlier week than canary_week (a context: ablation cell is kept); rc 1 when one could not be cancelled
-canary_retire() { bench_store canary-retire --week "$(canary_week)"; }
-canary_week() { date -d "@$(now)" +%Gw%V; }
 
 # What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage and review call, one-line wrappers until they are ported (P23).
 # routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
@@ -204,21 +131,9 @@ usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
 
 main() {
   case "${1:-}" in
-    sample) cmd_sample ;;
-    eta) shift; cmd_eta "$@" ;;
-    report) cmd_report ;;
-    accuracy) shift; cmd_accuracy "$@" ;;
-    headline) cmd_headline ;;
     scorecard) cmd_scorecard ;;
-    sessions) shift; cmd_sessions "$@" ;;
-    stats) shift; bench_stats "$@" ;;
-    ledger) shift; kept ledger "$@" ;;
-    rules) shift; kept rules "$@" ;;
-    kept-step) kept_step ;;
-    kpi) shift; kept kpi "$@" ;;
-    effect) shift; cmd_effect "$@" ;;
-    models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
   esac
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry

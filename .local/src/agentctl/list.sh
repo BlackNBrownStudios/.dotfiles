@@ -4,31 +4,32 @@
 # which defines confs, call_last and held_by (cmd_list's maps), the conf and systemd readers these call, and fmt_dur.
 
 # list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
-# <name>s that still start through it; nothing while none does.
+# <name>s that still start through it, and the HOLD_SELF ones that read it themselves; nothing while none does.
 list_hold_lead() {
-    local held n crit=()
+    local held n crit=() self=()
     held=$(runners_held) || return 0
-    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
-    for n in "$@"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
+    printf '%s - no oneshot runner starts until: kblab hold release %s\n' "$held" "$(runners_held_res "$held")"
+    for n in "$@"; do
+        [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n")
+        [ "$(agent_field "$n" HOLD_SELF)" = yes ] && self+=("$n")
+    done
     [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
+    [ "${#self[@]}" -eq 0 ] || printf 'still starting, reading the hold itself (HOLD_SELF=yes): %s\n' "${self[*]}"
 }
 
 # _list_call_last: when cmd_list's confs hold a KIND=call agent, fill its call_last map with
 # "<at><TAB><verdict>" per agent from the newest calls.jsonl row by `at` (local ISO time, so a
-# string compare orders it, as budget_spent reads it). A KIND=call agent writes no last-outcome:
-# its caller runs it, and each call is one line in calls.jsonl (lib/calls.sh; ar-7877). The
+# string compare orders it, as budget.rs reads it). A KIND=call agent writes no last-outcome:
+# its caller runs it, and each call is one line in calls.jsonl (calls.rs; ar-7877). The
 # verdict is OK, ERROR (exit 0 with is_error) or EXIT <code>. A line that is not JSON is skipped,
 # so one torn append does not blank every call agent's LAST.
 _list_call_last() {
-    local lib n at verdict any=''
+    local calls n at verdict any=''
     for n in "${!confs[@]}"; do
         [ "$(kv_get KIND <<<"${confs[$n]}")" = call ] && { any=1; break; }
     done
     [ -n "$any" ] || return 0
-    lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../agent-run/lib"
-    # shellcheck source=../agent-run/lib/calls.sh
-    . "$lib/calls.sh"
-    [ -r "$AGENTCTL_CALLS" ] || return 0
+    calls="$(agent-core calls path)" && [ -r "$calls" ] || return 0
     while IFS=$'\t' read -r n at verdict; do
         call_last[$n]="$at"$'\t'"$verdict"
     done < <(jq -Rrn '
@@ -38,7 +39,7 @@ _list_call_last() {
         | [.key, .value.at,
            (if .value.exit == 0 and .value.err != true then "OK" elif .value.exit == 0 then "ERROR"
             else "EXIT \(.value.exit // "?")" end)]
-        | @tsv' "$AGENTCTL_CALLS")
+        | @tsv' "$calls")
 }
 
 # _list_last <name> <kind> <now> -> the LAST column: "<verdict> <age>", or "-" with none. A call
@@ -131,3 +132,4 @@ _list_row() {
     next=$(unit_next_run "$1")
     printf '%s\t%s\t%s\n' "$state" "$(_list_last "$1" "$(kv_get KIND <<<"$2")" "$3")" "${next:--}"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

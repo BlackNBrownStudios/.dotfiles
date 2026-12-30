@@ -412,6 +412,50 @@ fn an_edit_refuses_a_retired_priority_word() {
     assert!(row.contains("#normal") && !row.contains("#low"), "{row}");
 }
 
+// Filing skipped the check every edit ran, so a retired tag came back with the next new row (ar-12173).
+#[test]
+fn a_new_row_and_an_edit_refuse_a_retired_tag() {
+    let row = "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n";
+    let v = vault("retired-tag", "", row);
+    let (w, before) = (Writer::human(), v.read());
+    let file = |text: &str| {
+        add(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Human,
+            &w,
+        )
+    };
+    for tag in ["worker/fleet", "worker/requested"] {
+        let e = file(&format!("fix(b): new row #{tag}")).expect_err("refused");
+        let e = e.to_string();
+        assert!(e.contains(&format!("#{tag} is retired")), "{e}");
+    }
+    let pick = Pick::Id("sc-1".into());
+    let add_tag = ["worker/fleet".to_string()];
+    let e = tag(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        &add_tag,
+        &[],
+        Lane::Human,
+        &w,
+    );
+    let e = e.expect_err("refused").to_string();
+    assert!(e.contains("#worker/fleet is retired"), "{e}");
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+    // NEGATIVE CONTROL: the word in backticks is no tag, and the row is filed.
+    file("fix(b): drop `#worker/fleet` from the docs").unwrap();
+    assert!(v.read().contains("drop `#worker/fleet`"));
+}
+
 #[test]
 fn a_raw_add_waits_in_the_inbox_and_a_typed_one_goes_to_tasks() {
     let v = vault("add", "", "");

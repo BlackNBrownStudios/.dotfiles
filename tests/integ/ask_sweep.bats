@@ -36,7 +36,7 @@ setup() {
 stub() {
   local pre=''
   [ "$1" = notes ] && [ -z "${NO_ROW_TYPES:-}" ] && pre='[ "$1 $2" = "row types" ] && { echo "feat fix chore"; exit 0; }'
-  printf '#!/usr/bin/env bash\n%s\n%s\n' "$pre" "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
+  stub_bin "$1" "$pre"$'\n'"$2"
 }
 
 # message <text> [repo] [age]: a human message in a session run in that repo (default board), sent
@@ -104,19 +104,18 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/ask-sweep/last-outcome")" FAILED
 }
 
-@test "a missed ask is filed with its quote, and a small clear one joins the downtime queue" {
+@test "a missed ask is filed with its quote, its tier and its size" {
   message 'add a slide to the gym' board '40 hours ago'
   message 'and something else'
-  answer '{"quote":"add a slide","row":"feat(gym): add a slide","tier":2,"size":"S","done_is_stated":true,"human_only":false}' \
-         '{"quote":"new town","row":"feat(town): build a town","tier":2,"size":"L","done_is_stated":false,"human_only":false}' \
-         '{"quote":"retune ci","row":"ci(build): tune ci","tier":3,"size":"S","done_is_stated":true,"human_only":false}'
+  answer '{"quote":"add a slide","row":"feat(gym): add a slide","tier":2,"size":"S","human_only":false}' \
+         '{"quote":"new town","row":"feat(town): build a town","tier":2,"size":"L","human_only":false}' \
+         '{"quote":"retune ci","row":"ci(build): tune ci","tier":3,"size":"S","human_only":false}'
   run "$SWEEP" run
   assert_success
   # the quoted message's own day; a quote found in no message gets the newest one's
-  assert_called "feat(gym): add a slide; asked $(date -u -d '40 hours ago' +%m-%d) \"add a slide\" #tier/2 #size/s #worker/requested"
+  assert_called "feat(gym): add a slide; asked $(date -u -d '40 hours ago' +%m-%d) \"add a slide\" #tier/2 #size/s"
   assert_called "feat(town): build a town; asked $TODAY \"new town\" #tier/2 #size/l"
-  assert_not_called "build a town; asked $TODAY \"new town\" #tier/2 #size/l #worker"
-  assert_not_called "tune ci; asked $TODAY \"retune ci\" #tier/3 #size/s #worker"
+  assert_called "ci(build): tune ci; asked $TODAY \"retune ci\" #tier/3 #size/s"
   assert_not_called '#requested'
   # negative control: no plan is filed from here any more (ar-5605)
   assert_not_called 'agent-queue'
@@ -124,7 +123,7 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
 
 @test "a human-only ask goes on the human sheet, never the agent board" {
   message 'buy the clip pack'
-  answer '{"quote":"buy it","row":"buy the clip pack","tier":2,"size":"S","done_is_stated":true,"human_only":true}'
+  answer '{"quote":"buy it","row":"buy the clip pack","tier":2,"size":"S","human_only":true}'
   run "$SWEEP" run
   assert_called 'ptask board add --want ask --why upkeep buy the clip pack'
   assert_not_called 'ptask board --owner agent add buy'

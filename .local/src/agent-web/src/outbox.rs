@@ -19,7 +19,7 @@ use axum::{Json, Router};
 use hub_core::intake_review::{self, Review};
 use hub_core::outbox::{self, Step};
 use hub_core::session_actions::{argv, System};
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -30,8 +30,9 @@ use crate::cache::{EventCache, Keep};
 use crate::{bad, cli, ApiResult, Shared};
 
 /// The kinds that move a waiting line or a switch: the outbox doc and the chain event log, and
-/// a project's `#inbox/off`. triage.js TRIAGE.onEvent re-reads on the same kinds; change both together.
-const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
+/// a project's `#inbox/off`. triage.js TRI_EVENT_KINDS is written from this by assets.rs's
+/// `the_mirrored_declarations` test.
+pub(crate) const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// The backstop for a change no event names (a sweep's kept answers), should none arrive.
 const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
 /// The review took 5.4 s at the median on razer: about four times that, under its TTL
@@ -86,13 +87,7 @@ impl StepsCache {
 /// Handled today's page of rows with its summary: the chips count every step, and the view keeps
 /// the rest.
 fn handled_shown(steps: &[Step], k: Keys) -> Value {
-    let (mut rows, mut t) = k.view::<Step>().summary(steps);
-    table::page(
-        &mut rows,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows("handled"),
-    );
+    let (rows, t) = k.shown_page(steps, hub_core::layout::page_rows("handled"));
     json!({ "rows": rows, "table": t })
 }
 

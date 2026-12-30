@@ -1,0 +1,935 @@
+//! The overlay gate over two sandbox repos, real git and the real forge-pr fetch. These were agent_land_overlay.bats
+//! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
+//! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
+//! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
+//! build-scope is a stub that logs its call and builds a fake agent-core; its own slot and room waits are
+//! tests/integ/build_run.bats'. The forge search and gh answer from the test.
+
+use super::*;
+use crate::land::gate::Stop;
+use crate::test_util::calls::Script;
+use crate::test_util::Scratch;
+use std::rc::Rc;
+
+/// A gate's conf with every default and no override: its checkout DIR, the private checkout PRIVATE, its clones under
+/// ROOT, the public repo o/r, and a search that finds no private PR.
+pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
+    Conf {
+        repo: "o/r".into(),
+        private: private.into(),
+        dir: dir.into(),
+        root,
+        vendor: String::new(),
+        fetch_timeout: FETCH_TIMEOUT.into(),
+        suite_timeout: SUITE_TIMEOUT.into(),
+        build_timeout: BUILD_TIMEOUT.into(),
+        room: String::new(),
+        watch: Duration::from_secs(WATCH_SECS),
+        search: Box::new(|_, _| Ok(None)),
+        said: RefCell::default(),
+    }
+}
+
+/// The suite queue-doc.yml names, as TAP.
+const IDS: &str = r##"top=$(dirname "$0")/../..
+named() { for id in $(cat "$top/code.ids"); do grep -qx "$id" "$DOTFILES_PRIVATE/rows" || { echo "no row: $id"; return 1; }; done; }
+listed() { [ -f "$top/both" ] || return 0; for id in $(cat "$DOTFILES_PRIVATE/rows"); do grep -qx "$id" "$top/code.ids" || { echo "no id: $id"; return 1; }; done; }
+check() { if why=$($2); then echo "ok $1 $3"; else echo "not ok $1 $3"; echo "# $why"; fi; }
+echo 1..2
+check 1 named 'every id the code names is a private row'
+check 2 listed 'every private row is an id the code names'
+"##;
+
+/// A bats that runs a suite as a shell script.
+const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
+
+/// build-scope <room> <limit> <cmd...>, as the gate calls it: it logs the call, runs a `then` file once, and builds as
+/// the flag files beside it say: `noroom` refuses as build-scope does with no room, `fail` fails as cargo does, `hang`
+/// never ends within the limit, and none writes a dev agent-core into CARGO_TARGET_DIR.
+const BUILD_SCOPE: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "target=$CARGO_TARGET_DIR $*" >>"$d/build.log"
+[ ! -f "$d/then" ] || { sh "$d/then" && rm "$d/then"; }
+[ ! -f "$d/noroom" ] || { echo "the user slice had no room for a build past ${1}s"; exit 76; }
+[ ! -f "$d/fail" ] || { echo 'error: could not compile `fleet` (bin "agent-core")'; exit 101; }
+[ ! -f "$d/hang" ] || exec timeout "$2" tail -f /dev/null
+mkdir -p "$CARGO_TARGET_DIR/debug" && printf '#!/bin/sh\necho core "$@"\n' >"$CARGO_TARGET_DIR/debug/agent-core" && chmod +x "$CARGO_TARGET_DIR/debug/agent-core"
+"#;
+
+/// The private checkout's origin, which the forge search reads its owner from.
+const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
+
+fn put(path: &str, body: &str) {
+    crate::test_util::write(Path::new(path), body);
+}
+
+fn exe(path: &str, body: &str) {
+    put(path, body);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `git -C DIR ARGS` as a test user, its stdout.
+fn g(dir: &str, args: &[&str]) -> String {
+    let mut all = vec!["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"];
+    all.extend(args);
+    git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
+}
+
+/// A script for one case: a call through `crate::output` to the sandbox repos' git, the real forge-pr fetch, the
+/// agent-core the gate built or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
+fn script() -> Script {
+    let s = Script::new();
+    s.real("git")
+        .real("forge-pr")
+        .real("agent-core")
+        .real("timeout");
+    s
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..8]
+}
+
+struct Fx {
+    s: Scratch,
+    c: Ctx,
+    /// The PR's checkout, on its head.
+    public: String,
+    /// The private checkout, on main.
+    private: String,
+    /// What the forge search finds.
+    found: Rc<RefCell<Option<String>>>,
+    /// The owners it was asked for.
+    owners: Rc<RefCell<Vec<String>>>,
+    repo: String,
+    tweak: fn(&mut Conf),
+}
+
+/// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
+fn repo(top: &str, name: &str, file: &str, body: &str) -> String {
+    let (bare, dir) = (format!("{top}/{name}.git"), format!("{top}/{name}"));
+    git(&["init", "-q", "--bare", "-b", "main", &bare]).unwrap();
+    git(&["clone", "-q", &bare, &dir]).unwrap();
+    put(&format!("{dir}/{file}"), body);
+    g(&dir, &["add", "-A"]);
+    g(&dir, &["commit", "-qm", "base"]);
+    g(&dir, &["push", "-q", "origin", "HEAD:main"]);
+    dir
+}
+
+/// The public repo: main names id a, and the PR's branch pr-42 names b too.
+fn public_repo(top: &str) -> String {
+    let public = repo(top, "pub", "code.ids", "a\n");
+    put(
+        &format!("{public}/{WORKFLOW}"),
+        "jobs:\n  run: bats public/tests/unit/ids.bats\n",
+    );
+    put(&format!("{public}/tests/unit/ids.bats"), IDS);
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "the suite"]);
+    g(&public, &["push", "-q", "origin", "HEAD:main"]);
+    g(&public, &["checkout", "-qb", "pr-42"]);
+    put(&format!("{public}/code.ids"), "a\nb\n");
+    g(&public, &["commit", "-qam", "names b"]);
+    public
+}
+
+/// The private repo: main has row a, and PR #7 adds row b. Its origin reads as ORIGIN.
+fn private_repo(top: &str) -> String {
+    let private = repo(top, "priv", "rows", "a\n");
+    let to = format!("url.{top}/priv.git.insteadOf");
+    g(&private, &["config", &to, ORIGIN]);
+    g(&private, &["remote", "set-url", "origin", ORIGIN]);
+    g(&private, &["checkout", "-qb", "row-b"]);
+    put(&format!("{private}/rows"), "a\nb\n");
+    g(&private, &["commit", "-qam", "row b"]);
+    g(&private, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    g(&private, &["checkout", "-q", "main"]);
+    private
+}
+
+/// The vendored bats and the tools beside agent-land: the real forge-pr, its fetch lock under TOP, and the
+/// build-scope stub.
+fn tools(top: &str) {
+    exe(&format!("{top}/vendor/bats-core/bin/bats"), BATS);
+    for d in ["bats-support", "bats-assert"] {
+        std::fs::create_dir_all(format!("{top}/vendor/{d}")).unwrap();
+    }
+    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
+    exe(
+        &format!("{top}/bin/forge-pr"),
+        &format!("#!/bin/sh\nWT_LOCK_DIR={top}/locks exec {real} \"$@\"\n"),
+    );
+    exe(&format!("{top}/bin/build-scope"), BUILD_SCOPE);
+}
+
+impl Fx {
+    fn new(name: &str) -> Fx {
+        let s = Scratch::new(name);
+        let top = s.0.display().to_string();
+        let (public, private) = (public_repo(&top), private_repo(&top));
+        tools(&top);
+        let c = Ctx {
+            pr: "42".into(),
+            item: "hc-x".into(),
+            base: "main".into(),
+            remote: "origin".into(),
+            land_bin: format!("{top}/bin"),
+            hold_bin: "true".into(),
+            ..Ctx::default()
+        };
+        Fx {
+            s,
+            c,
+            public,
+            private,
+            found: Rc::default(),
+            owners: Rc::default(),
+            repo: "o/r".into(),
+            tweak: |_| {},
+        }
+    }
+
+    fn at(&self, sub: &str) -> String {
+        format!("{}/{sub}", self.s.0.display())
+    }
+
+    fn root(&self) -> PathBuf {
+        self.s.0.join("cache/agent-land")
+    }
+
+    /// The forge search finds the open private PR #N naming the item.
+    fn private_pr(&self, n: u32) {
+        *self.found.borrow_mut() = Some(format!("kblack0610/.dotfiles-private#{n}"));
+    }
+
+    /// Private main takes ROWS.
+    fn private_main(&self, rows: &str) {
+        put(&format!("{}/rows", self.private), rows);
+        g(&self.private, &["commit", "-qam", "rows"]);
+        g(&self.private, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
+    /// The PR head takes BODY in FILE.
+    fn head_has(&self, file: &str, body: &str) {
+        put(&format!("{}/{file}", self.public), body);
+        g(&self.public, &["add", "-A"]);
+        g(&self.public, &["commit", "-qm", file]);
+    }
+
+    /// Public main and the PR head take `.local/bin/NAME`, then the head deletes it, as #7484 deleted
+    /// agentctl-inbox-triage.
+    fn head_deletes_bin(&self, name: &str) {
+        let (p, bin) = (&self.public, format!(".local/bin/{name}"));
+        g(p, &["checkout", "-q", "main"]);
+        exe(&format!("{p}/{bin}"), "#!/bin/sh\n");
+        g(p, &["add", "-A"]);
+        g(p, &["commit", "-qm", "the tool"]);
+        g(p, &["push", "-q", "origin", "HEAD:main"]);
+        g(p, &["checkout", "-q", "pr-42"]);
+        g(p, &["merge", "-q", "--no-edit", "main"]);
+        g(p, &["rm", "-q", &bin]);
+        g(p, &["commit", "-qm", "deletes the tool"]);
+    }
+
+    /// Private main takes FILE holding BODY.
+    fn private_main_has(&self, file: &str, body: &str) {
+        put(&format!("{}/{file}", self.private), body);
+        g(&self.private, &["add", "-A"]);
+        g(&self.private, &["commit", "-qm", file]);
+        g(&self.private, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
+    /// The overlay gate alone on the PR's head, and what it said.
+    fn land(&mut self) -> (Gate, Vec<String>) {
+        self.c.head = g(&self.public, &["rev-parse", "HEAD"]);
+        if self.c.pr_ref.is_empty() {
+            self.c.pr_ref = format!("{}#42", self.repo);
+        }
+        let mut conf = conf(&self.public, &self.private, self.root());
+        conf.repo = self.repo.clone();
+        conf.vendor = self.at("vendor");
+        let (found, owners) = (Rc::clone(&self.found), Rc::clone(&self.owners));
+        conf.search = Box::new(move |_, owner| {
+            owners.borrow_mut().push(owner.to_string());
+            Ok(found.borrow().clone())
+        });
+        (self.tweak)(&mut conf);
+        let got = checked(&self.c, &conf);
+        (got, conf.said())
+    }
+
+    /// The gate's refusal, which changed nothing.
+    fn refused(&mut self) -> String {
+        match self.land().0 {
+            Err(Stop::Die(why)) => why,
+            other => panic!("not a refusal: {other:?}"),
+        }
+    }
+
+    /// The gate passed; what it said.
+    fn passed(&mut self) -> String {
+        let (got, said) = self.land();
+        assert_eq!(got, Ok(()), "said: {said:?}");
+        said.join("\n")
+    }
+
+    /// Nothing the gate made outlives it.
+    fn clones_gone(&self) -> bool {
+        std::fs::read_dir(self.root()).map_or(true, |mut d| d.next().is_none())
+    }
+}
+
+const RED: &str = "tests/unit/ids.bats: every id the code names is a private row";
+
+#[test]
+fn a_head_red_against_private_main_with_no_private_pr_naming_its_item_is_refused_naming_the_case() {
+    let mut f = Fx::new("ov-no-pr");
+    let why = f.refused();
+    assert!(why.contains(RED), "{why}");
+    assert!(
+        why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_default_overlay_repo_is_the_public_repos_current_slug_so_its_pr_is_gated_with_no_override() {
+    let mut f = Fx::new("ov-default");
+    f.private_pr(7);
+    f.repo = REPO.into();
+    assert_eq!(REPO, "BlackNBrownStudios/.dotfiles");
+    assert!(f
+        .refused()
+        .contains("until kblack0610/.dotfiles-private#7 lands"));
+}
+
+#[test]
+fn a_gate_killed_past_its_trap_leaves_nothing_a_dead_gates_dir_and_any_other_overlay_entry_go_a_live_gates_stays(
+) {
+    let mut f = Fx::new("ov-sweep");
+    f.private_main("a\nb\n");
+    let mut gone = crate::spawn(&mut Command::new("true")).unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    let mut live = crate::spawn(Command::new("tail").args(["-f", "/dev/null"])).unwrap();
+    let root = f.root();
+    let (dead_dir, other, live_dir) = (
+        root.join(format!("overlay.{dead}")),
+        root.join("overlay-target"),
+        root.join(format!("overlay.{}", live.id())),
+    );
+    for d in [
+        dead_dir.join("target/debug"),
+        other.join("debug"),
+        live_dir.clone(),
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let got = f.land().0;
+    let _ = live.kill();
+    let _ = live.wait();
+    assert_eq!(got, Ok(()));
+    assert!(!dead_dir.exists() && !other.exists());
+    assert!(live_dir.is_dir());
+}
+
+#[test]
+fn a_head_red_against_private_main_is_refused_naming_the_open_private_pr_to_land_first_with_partial(
+) {
+    let mut f = Fx::new("ov-first");
+    f.private_pr(7);
+    let why = f.refused();
+    assert!(
+        why.contains("until kblack0610/.dotfiles-private#7 lands"),
+        "{why}"
+    );
+    assert!(
+        why.contains("agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x --partial"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_private_pr_is_searched_under_the_owner_of_the_private_checkouts_origin_not_the_public_prs_org(
+) {
+    let mut f = Fx::new("ov-owner");
+    f.private_pr(7);
+    f.repo = "kblack0610-lab/.dotfiles".into();
+    assert!(f
+        .refused()
+        .contains("until kblack0610/.dotfiles-private#7 lands"));
+    assert_eq!(*f.owners.borrow(), ["kblack0610"]);
+}
+
+#[test]
+fn a_private_checkout_whose_origin_names_no_owner_refuses_the_search_never_the_public_prs_org() {
+    let mut f = Fx::new("ov-no-owner");
+    f.private_pr(7);
+    let to = f.at("priv.git");
+    g(
+        &f.private,
+        &["remote", "set-url", "origin", "origin-without-owner"],
+    );
+    g(
+        &f.private,
+        &[
+            "config",
+            &format!("url.{to}.insteadOf"),
+            "origin-without-owner",
+        ],
+    );
+    f.repo = "kblack0610-lab/.dotfiles".into();
+    // A dotfiles landing whose search failed reads the pair hold first: no grant names, and no hold stands.
+    let s = script();
+    s.on("grant-names", 1, "", "").ok("check forgejo", "");
+    let why = f.refused();
+    assert!(why.contains("names no owner"), "{why}");
+    assert!(f.owners.borrow().is_empty());
+}
+
+#[test]
+fn a_head_still_red_with_the_private_pr_applied_is_refused_naming_both() {
+    let mut f = Fx::new("ov-still");
+    f.private_pr(9);
+    g(&f.private, &["checkout", "-qb", "wrong"]);
+    put(&format!("{}/rows", f.private), "a\nc\n");
+    g(&f.private, &["commit", "-qam", "row c, not b"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/9/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    let why = f.refused();
+    assert!(
+        why.contains("still red with kblack0610/.dotfiles-private#9 applied"),
+        "{why}"
+    );
+}
+
+#[test]
+fn once_the_private_row_is_on_private_main_the_head_lands_and_the_clones_are_gone() {
+    let mut f = Fx::new("ov-lands");
+    f.private_main("a\nb\n");
+    let said = f.passed();
+    assert!(
+        said.contains("the queue doc suites pass with #42 against private main"),
+        "{said}"
+    );
+    assert!(f.clones_gone());
+}
+
+/// A runner conf that runs `tool` from its COMMAND, the private half #7484 needed on main first.
+const CONF: &str = ".config/agentctl/agents/tool.conf";
+
+#[test]
+fn a_head_that_deletes_a_command_a_private_conf_and_script_still_run_is_refused_naming_both() {
+    // ar-12262
+    let mut f = Fx::new("ov-calls");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        CONF,
+        "# tool runs the sweep\nCOMMAND=\"$HOME/.local/bin/tool --watch\"\n",
+    );
+    f.private_main_has(
+        ".local/bin/caller",
+        "#!/bin/sh\n\"$HOME/.local/bin/tool\" --backlog || true\n",
+    );
+    f.head_deletes_bin("tool");
+    let why = f.refused();
+    for caller in [CONF, ".local/bin/caller"] {
+        assert!(
+            why.contains(&format!("calls: private {caller} runs .local/bin/tool")),
+            "{why}"
+        );
+    }
+    assert!(
+        why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_same_deletion_lands_once_the_private_half_is_on_main() {
+    let mut f = Fx::new("ov-calls-landed");
+    f.private_main("a\nb\n");
+    // The private half: the conf runs the new verb, and only a comment still names the old command.
+    f.private_main_has(
+        CONF,
+        "# was .local/bin/tool\nCOMMAND=\"$HOME/.local/bin/notes sweep --watch\"\n",
+    );
+    f.head_deletes_bin("tool");
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_first() {
+    // Review of ar-12262: the private half calls the new command, so it cannot go first onto a public main without it.
+    let mut f = Fx::new("ov-calls-both");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
+    f.head_deletes_bin("tool");
+    f.head_has(".local/bin/tool2", "#!/bin/sh\n");
+    g(&f.private, &["checkout", "-qb", "to-tool2"]);
+    put(
+        &format!("{}/{CONF}", f.private),
+        "COMMAND=\"$HOME/.local/bin/tool2 --watch\"\n",
+    );
+    g(&f.private, &["commit", "-qam", "runs tool2"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/11/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    f.private_pr(11);
+    let said = f.passed();
+    assert!(said.contains("each need the other"), "{said}");
+    assert!(
+        said.contains("agent-land 11 --repo kblack0610/.dotfiles-private"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
+    let mut f = Fx::new("ov-calls-private-bin");
+    f.private_main("a\nb\n");
+    f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
+    f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
+    f.head_deletes_bin("tool");
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_case_already_red_at_the_base_is_not_the_heads_it_does_not_hold_the_landing() {
+    let mut f = Fx::new("ov-base-red");
+    f.private_main("z\n");
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_case_already_red_at_the_base_that_the_head_fails_differently_holds_the_landing() {
+    // ar-11865
+    let mut f = Fx::new("ov-base-red-differs");
+    f.private_main("z\n");
+    f.head_has("code.ids", "b\na\n");
+    let why = f.refused();
+    assert!(why.contains(&format!("{RED} [detail ")), "{why}");
+}
+
+#[test]
+fn a_fact_checked_both_ways_lands_the_head_first_with_a_line_naming_the_private_pr_to_land_next() {
+    let mut f = Fx::new("ov-both");
+    f.private_pr(8);
+    f.head_has("both", "");
+    g(&f.public, &["push", "-q", "origin", "HEAD:main"]);
+    g(&f.public, &["fetch", "-q", "origin"]);
+    f.head_has("code.ids", "a\nb\nc\n");
+    f.private_main("a\nb\n");
+    g(&f.private, &["checkout", "-qb", "row-c"]);
+    put(&format!("{}/rows", f.private), "a\nb\nc\n");
+    g(&f.private, &["commit", "-qam", "row c"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/8/head"],
+    );
+    let said = f.passed();
+    assert!(said.contains("each need the other"), "{said}");
+    assert!(
+        said.contains(
+            "land it next (agent-land 8 --repo kblack0610/.dotfiles-private --item hc-x)"
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_head_behind_main_is_checked_merged_with_main_so_a_row_private_main_dropped_with_it_gives_no_land_first_advice(
+) {
+    // ar-11510: #6823 and dotfiles-private#670. The head drops id a and its private PR row a, while public main and
+    // private main both dropped o after the head was cut. Read at the merge base, o was red on both sides and hid that #8
+    // needs the head.
+    let mut f = Fx::new("ov-behind");
+    f.private_pr(8);
+    let (public, private) = (f.public.clone(), f.private.clone());
+    g(&public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/code.ids"), "a\nc\nd\ne\no\n");
+    put(&format!("{public}/both"), "");
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "names o, both ways"]);
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-qB", "pr-42"]);
+    put(&format!("{public}/code.ids"), "c\nd\ne\no\n");
+    g(&public, &["commit", "-qam", "drops a"]);
+    g(&public, &["checkout", "-q", "main"]);
+    put(&format!("{public}/code.ids"), "a\nc\nd\ne\n");
+    g(&public, &["commit", "-qam", "drops o"]);
+    g(&public, &["push", "-q", "origin", "main"]);
+    g(&public, &["checkout", "-q", "pr-42"]);
+    g(&public, &["fetch", "-q", "origin"]);
+    f.private_main("a\nc\nd\ne\no\n");
+    f.private_main("a\nc\nd\ne\n");
+    g(&private, &["checkout", "-qb", "drop-a"]);
+    put(&format!("{private}/rows"), "c\nd\ne\n");
+    g(&private, &["commit", "-qam", "drops a"]);
+    g(&private, &["push", "-q", "origin", "HEAD:refs/pull/8/head"]);
+    g(&private, &["checkout", "-q", "main"]);
+    let main = g(&public, &["rev-parse", "origin/main"]);
+    let said = f.passed();
+    let behind = format!(
+        "overlay: #42 is behind origin/main, so the gate checks it merged with {}",
+        short(&main)
+    );
+    assert!(said.contains(&behind), "{said}");
+    assert!(said.contains("each need the other"), "{said}");
+    assert!(!said.contains("land it first"), "{said}");
+}
+
+#[test]
+fn a_pr_in_any_other_repo_runs_nothing() {
+    let mut f = Fx::new("ov-other");
+    std::fs::remove_dir_all(&f.private).unwrap();
+    f.c.pr_ref = "Kblack0610/other#42".into();
+    let (got, said) = f.land();
+    assert_eq!(got, Ok(()));
+    assert!(said.is_empty(), "{said:?}");
+    assert!(!f.root().exists());
+}
+
+/// The private checkout's origin cannot be reached, as the private forge's 403 from 2026-12-12 to 12-14 (ar-9726).
+fn forge_down(f: &Fx) {
+    g(
+        &f.private,
+        &["remote", "set-url", "origin", &f.at("unreachable.git")],
+    );
+}
+
+#[test]
+fn the_private_forge_unreachable_the_gate_reads_the_cached_origin_main_not_the_local_main_and_the_head_lands(
+) {
+    let mut f = Fx::new("ov-down-cached");
+    f.private_main("a\nb\n");
+    let cached = g(&f.private, &["rev-parse", "origin/main"]);
+    g(&f.private, &["reset", "-q", "--hard", "HEAD~1"]);
+    forge_down(&f);
+    let said = f.passed();
+    assert!(said.contains("fetching private main failed ("), "{said}");
+    let reads = format!(
+        "so the gate reads the cached origin/main {}, committed 20",
+        short(&cached)
+    );
+    assert!(said.contains(&reads), "{said}");
+    let pass = format!(
+        "the queue doc suites pass with #42 against private main {}",
+        short(&cached)
+    );
+    assert!(said.contains(&pass), "{said}");
+}
+
+#[test]
+fn the_private_forge_unreachable_a_head_red_against_the_cached_main_is_still_refused() {
+    let mut f = Fx::new("ov-down-red");
+    forge_down(&f);
+    let (got, said) = f.land();
+    let Err(Stop::Die(why)) = got else {
+        panic!("not a refusal: {got:?}")
+    };
+    assert!(why.contains(RED), "{why}");
+    assert!(
+        said.join("\n")
+            .contains("so the gate reads the cached origin/main"),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn the_private_forge_unreachable_and_no_cached_origin_main_refuses_nothing_touched() {
+    let mut f = Fx::new("ov-down-no-cache");
+    forge_down(&f);
+    g(
+        &f.private,
+        &["update-ref", "-d", "refs/remotes/origin/main"],
+    );
+    let why = f.refused();
+    assert!(
+        why.contains("has no cached origin/main, nothing touched"),
+        "{why}"
+    );
+    assert!(f.clones_gone());
+}
+
+#[test]
+fn a_private_fetch_that_hangs_is_cut_at_the_fetch_guard_and_falls_back_to_the_cached_main() {
+    let mut f = Fx::new("ov-fetch-hangs");
+    f.private_main("a\nb\n");
+    g(
+        &f.private,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            "sleep 5; git-upload-pack",
+        ],
+    );
+    f.tweak = |conf| conf.fetch_timeout = "1".into();
+    let said = f.passed();
+    assert!(
+        said.contains("fetching private main failed (timed out after 1s)"),
+        "{said}"
+    );
+}
+
+/// Private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its workspace
+/// target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754).
+fn core_head(f: &Fx) {
+    f.private_main("a\nb\n");
+    let public = &f.public;
+    put(
+        &format!("{public}/.local/src/fleet/Cargo.toml"),
+        "[package]\n",
+    );
+    std::fs::create_dir_all(format!("{public}/.local/bin")).unwrap();
+    std::os::unix::fs::symlink(
+        "../src/target/release/agent-core",
+        format!("{public}/.local/bin/agent-core"),
+    )
+    .unwrap();
+    put(
+        &format!("{public}/{WORKFLOW}"),
+        "jobs:\n  run: bats public/tests/unit/ids.bats public/tests/unit/core.bats\n",
+    );
+    put(
+        &format!("{public}/tests/unit/core.bats"),
+        r#"top=$(dirname "$0")/../..
+echo 1..1
+core=$top/.local/src/target/release/agent-core
+if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "core settings get x" ]; then echo "ok 1 a copy runs"; else echo "not ok 1 a copy runs"; fi
+"#,
+    );
+    g(public, &["add", "-A"]);
+    g(public, &["commit", "-qm", "the suite runs agent-core"]);
+}
+
+/// No tests.yml run on the head kept a fleet-bin artifact, so the gate builds here.
+fn no_ci(s: &Script) {
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
+}
+
+impl Fx {
+    /// build-scope's calls, one a line.
+    fn builds(&self) -> Vec<String> {
+        std::fs::read_to_string(self.at("bin/build.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// A flag file beside the build-scope stub.
+    fn flag(&self, name: &str, body: &str) {
+        put(&self.at(&format!("bin/{name}")), body);
+    }
+}
+
+#[test]
+fn a_head_whose_suite_runs_the_checkouts_agent_core_gets_it_built_in_dev_under_build_scope_copied_in_and_lands(
+) {
+    let mut f = Fx::new("ov-core");
+    core_head(&f);
+    let s = script();
+    no_ci(&s);
+    let said = f.passed();
+    assert!(
+        said.contains("the queue doc suites pass with #42"),
+        "{said}"
+    );
+    assert!(said.contains("builds here: no tests.yml run on "), "{said}");
+    // One build: the base has no fleet crate, and the head builds once across its runs. build-scope gets its own wait
+    // for room and the hung-build guard.
+    let builds = f.builds();
+    assert_eq!(builds.len(), 1, "{builds:?}");
+    // It builds the head's tree in the gate's own clone, whose target goes with it: no landing leaves a build behind
+    // (ar-10933).
+    let gate = format!("{}/overlay.{}", f.root().display(), std::process::id());
+    let manifest = format!("{gate}/pub/.local/src/fleet/Cargo.toml");
+    let want = format!(" {BUILD_TIMEOUT} sh -c exec \"$@\" 2>&1 sh cargo build --profile dev --locked --quiet --manifest-path {manifest} --bin agent-core");
+    assert!(builds[0].ends_with(&want), "{}", builds[0]);
+    let target = format!("target={gate}/target  ");
+    assert!(builds[0].starts_with(&target), "{}", builds[0]);
+    assert!(f.clones_gone());
+}
+
+/// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
+/// was built from: the head's fleet crate (or FLEET when given) and fleet-bin.sh, which the sandbox lacks.
+fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = fleet.map_or_else(
+        || g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
+        str::to_string,
+    );
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    s.effect("run download 11 ", move |args| {
+        let d = args.last().unwrap();
+        exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
+        let ids = format!(
+            "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
+            std::env::consts::ARCH
+        );
+        put(&format!("{d}/fleet-bin.ids"), &ids);
+    });
+}
+
+#[test]
+fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_nothing_here_and_lands(
+) {
+    // ar-11875
+    let mut f = Fx::new("ov-ci");
+    core_head(&f);
+    let s = script();
+    ci_build(&f, &s, None);
+    let said = f.passed();
+    assert!(
+        said.contains("is tests.yml run 11's build of the same inputs, so it builds nothing here"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the queue doc suites pass with #42"),
+        "{said}"
+    );
+    assert!(f.builds().is_empty());
+    assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
+}
+
+#[test]
+fn a_ci_build_of_other_inputs_is_never_taken_the_gate_builds_here_saying_why() {
+    // ar-11875
+    let mut f = Fx::new("ov-ci-other");
+    core_head(&f);
+    let s = script();
+    let zeros = "0000000000000000000000000000000000000000";
+    ci_build(&f, &s, Some(zeros));
+    let said = f.passed();
+    assert!(
+        said.contains("builds here: run 11: .local/src/fleet is "),
+        "{said}"
+    );
+    assert!(said.contains(&format!(", CI built {zeros}")), "{said}");
+    assert_eq!(f.builds().len(), 1);
+}
+
+#[test]
+fn an_agent_core_build_that_fails_fails_the_gate_naming_the_rev_and_cargos_last_line_never_a_pass()
+{
+    let mut f = Fx::new("ov-build-fails");
+    core_head(&f);
+    let s = script();
+    no_ci(&s);
+    f.flag("fail", "");
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let (got, said) = f.land();
+    let want = format!(
+        "building agent-core at {}: error: could not compile `fleet` (bin \"agent-core\")",
+        short(&head)
+    );
+    assert_eq!(got, Err(Stop::Fail("overlay", want)));
+    assert!(!said.join("\n").contains("suites pass"));
+}
+
+#[test]
+fn an_agent_core_build_with_no_room_in_time_is_refused_not_failed() {
+    // ar-11029: the wait for room is build-scope's, given here as conf.room.
+    let mut f = Fx::new("ov-no-room");
+    core_head(&f);
+    let s = script();
+    no_ci(&s);
+    f.flag("noroom", "");
+    f.tweak = |conf| conf.room = "0".into();
+    let why = f.refused();
+    assert!(
+        why.contains("the user slice had no room for a build past 0s"),
+        "{why}"
+    );
+    assert!(why.contains("nothing touched; re-run"), "{why}");
+    assert!(f.builds()[0].contains(&format!(" 0 {BUILD_TIMEOUT} sh -c ")));
+}
+
+#[test]
+fn a_build_that_hangs_is_cut_at_the_guard_and_fails_the_gate() {
+    // ar-11171: the guard counts from when the build holds the host's slot, which is build-scope's.
+    let mut f = Fx::new("ov-build-hangs");
+    core_head(&f);
+    let s = script();
+    no_ci(&s);
+    f.flag("hang", "");
+    f.tweak = |conf| conf.build_timeout = "1".into();
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let (got, said) = f.land();
+    let want = format!(
+        "building agent-core at {}: timed out after 1s",
+        short(&head)
+    );
+    assert_eq!(got, Err(Stop::Fail("overlay", want)));
+    assert!(!said.join("\n").contains("suites pass"));
+}
+
+#[test]
+fn a_private_row_that_lands_while_the_gate_builds_counts_private_main_is_read_after_the_builds() {
+    // ar-11171: the build may wait long for the host's slot.
+    let mut f = Fx::new("ov-row-lands");
+    core_head(&f);
+    let s = script();
+    no_ci(&s);
+    f.private_main("a\n");
+    g(&f.private, &["checkout", "-q", "--detach"]);
+    put(&format!("{}/rows", f.private), "a\nb\n");
+    g(&f.private, &["commit", "-qam", "row b lands"]);
+    let landed = g(&f.private, &["rev-parse", "HEAD"]);
+    f.flag(
+        "then",
+        &format!(
+            "git -C {} push -q origin {landed}:refs/heads/main",
+            f.private
+        ),
+    );
+    let said = f.passed();
+    let pass = format!(
+        "the queue doc suites pass with #42 against private main {}",
+        short(&landed)
+    );
+    assert!(said.contains(&pass), "{said}");
+}
+
+#[test]
+fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_reading_the_heads_it_fetched(
+) {
+    // ar-11558: a fetch in the shared private checkout by another landing (dotfiles-autopull, wt) rewrites its FETCH_HEAD
+    // between the gate's fetch and its read. The forge-pr wrapper replays that interleave with no timing: right after each
+    // gate fetch there, it fetches the other ref, main after the PR head and the PR head after main. Read from FETCH_HEAD,
+    // private main reads as #7's head and the red head passes, or #7's head reads as main and it is "still red with #7
+    // applied".
+    let mut f = Fx::new("ov-interleave");
+    f.private_pr(7);
+    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
+    let (top, private) = (f.s.0.display().to_string(), f.private.clone());
+    exe(
+        &f.at("bin/forge-pr"),
+        &format!(
+            r#"#!/bin/sh
+WT_LOCK_DIR={top}/locks {real} "$@"; rc=$?
+case "$*" in
+  *refs/pull/7/head*) git -C {private} fetch -q origin main ;;
+  *main:*) git -C {private} fetch -q origin refs/pull/7/head ;;
+esac
+exit $rc
+"#
+        ),
+    );
+    let why = f.refused();
+    assert!(!why.contains("still red with"), "{why}");
+    assert!(
+        why.contains("until kblack0610/.dotfiles-private#7 lands"),
+        "{why}"
+    );
+    // The gate's own ref was read and dropped.
+    assert_eq!(g(&f.private, &["for-each-ref", "refs/agent-land"]), "");
+}

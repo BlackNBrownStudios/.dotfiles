@@ -4,33 +4,26 @@
 //! and `held` or `paused` when it does not run), and the open entry's detail. `[` and `]` walk the
 //! states and links in flow order and the head's entry starts open; `{` and `}` walk the open
 //! entry's problems and Enter opens the queue item the marked one names. Done's detail carries
-//! today's merges per project per hour, the Log tab's grid (`day::hour_grid`). An arrow is red into a
+//! today's merges by hour, the numbers Log's Day draws (`hub_core::day::by_hour`). An arrow is red into a
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
 use hub_core::boards::HourGrid;
-use hub_core::flow::{Fact, Link, LinkState, Move, Node, Pick, Rail, Toggle, Trouble};
+use hub_core::flow::figures::{figures, problems, SHOWN_PROBLEMS};
+use hub_core::flow::{Link, LinkState, Node, Pick, Rail};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::fit::{clip, clip_line, labelled};
+use crate::fit::clip_line;
 use crate::fmt::Palette;
+use crate::pagedraw::Draw;
 
 const ARROW: &str = " -> ";
 const GAP: &str = "    ";
-/// Problems listed under the open entry. The header counts them all; more would push the table
-/// off a laptop screen.
-const SHOWN_PROBLEMS: usize = 4;
-/// The narrow form's label column: `agent backlog`.
+/// The narrow form's label column: `agent board` and a gap.
 const LABEL_COLS: usize = 13;
-/// A problem's time column: `01:16`.
-// mechanism: a display width, the `HH:MM` stamp, not an operator choice.
-const TIME_COLS: usize = 5;
-/// The room a problem's subject keeps when its cause would take the line.
-// mechanism: a display width, a slug's readable head, not an operator choice.
-const SUBJECT_COLS: usize = 12;
 // mechanism: a display width, the head's column (`links 24h`) of the links line.
 const LINKS_HEAD: usize = 11;
 const LINKS_GAP: &str = "  ";
@@ -49,13 +42,6 @@ pub enum Took {
     Moved,
     /// Open the queue item with this slug.
     Open(String),
-}
-
-fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
-    match e {
-        Pick::Node(n) => &n.problems,
-        Pick::Link(l) => &l.problems,
-    }
 }
 
 impl LineView {
@@ -213,194 +199,11 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     out
 }
 
-/// The open entry's facts as a grid: each label padded to the panel's widest (muted), then its
-/// value, wrapped under the value column at `w` (0 for no limit).
-fn fact_lines(facts: &[Fact], p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    let label_w = facts
-        .iter()
-        .map(|f| f.label.full().width())
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let value_w = if w == 0 {
-        0
-    } else {
-        w.saturating_sub(label_w + 3).max(1)
-    };
-    for f in facts {
-        out.extend(labelled(
-            f.label.full(),
-            f.value.full(),
-            label_w,
-            value_w,
-            p.dim(),
-        ));
-    }
-}
-
-/// A problem's cause as the web draws it: its kind, the repeat count past one, then why.
-fn cause(t: &Trouble) -> String {
-    let n = if t.n > 1 {
-        format!(" {}x", t.n)
-    } else {
-        String::new()
-    };
-    format!("{}{n} {}", t.kind, t.why.full())
-}
-
-/// The problems as columns `time  kind why  subject`, the cause clipped so the subject keeps
-/// `SUBJECT_COLS` at `w` (0 for no limit); the marked one leads with `>`.
-fn trouble_lines(
-    t: &[Trouble],
-    n: usize,
-    v: &LineView,
-    p: Palette,
-    w: usize,
-    out: &mut Vec<Line<'static>>,
-) {
-    if n > 0 {
-        out.push(Line::styled(format!("  Problems, 24h: {n}"), p.head()));
-    }
-    let shown = &t[..t.len().min(SHOWN_PROBLEMS)];
-    let causes: Vec<String> = shown.iter().map(cause).collect();
-    let widest = causes.iter().map(|c| c.width()).max().unwrap_or(0);
-    let why_w = match w {
-        0 => widest,
-        w => widest.min(w.saturating_sub(2 + TIME_COLS + 4 + SUBJECT_COLS).max(1)),
-    };
-    for (i, t) in shown.iter().enumerate() {
-        let marked = v.problem == Some(i);
-        let (lead, time, rest) = if marked {
-            ("> ", p.head(), p.head())
-        } else {
-            ("  ", p.dim(), Style::default())
-        };
-        let why = clip(&causes[i], why_w);
-        out.push(Line::from(vec![
-            Span::styled(format!("{lead}{:<TIME_COLS$}  ", t.at), time),
-            Span::styled(format!("{why:<why_w$}  "), rest),
-            Span::styled(t.subject.full().to_string(), rest),
-        ]));
-    }
-}
-
 /// Where the open inbox's lines are on this page.
 const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
 
-/// The registry's question for the open entry, muted, under its title line.
-fn question(q: Option<&hub_core::display::Shown>, p: Palette, out: &mut Vec<Line<'static>>) {
-    if let Some(q) = q {
-        out.push(Line::styled(format!("  {}", q.full()), p.dim()));
-    }
-}
-
-/// The open state's lines: why nothing leaves it, its question, its facts, the loops and exits
-/// that leave it, its problems.
-fn node_detail(
-    n: &Node,
-    v: &LineView,
-    grid: Option<&HourGrid>,
-    p: Palette,
-    w: usize,
-    out: &mut Vec<Line<'static>>,
-) {
-    if let Some(s) = &n.stop {
-        let (word, st) = if n.calm {
-            ("HELD", Style::default())
-        } else {
-            ("STOPPED", p.bad())
-        };
-        out.push(Line::styled(
-            format!("{word} {}: {}", n.label.full(), s.full()),
-            st,
-        ));
-    }
-    question(n.question.as_ref(), p, out);
-    // The inbox's lines and their triage are the Flow tab's Inbox fold (queuetab), as they are
-    // agent-web's `#flow/inbox` section.
-    if n.table
-        .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
-    {
-        out.push(Line::styled(INBOX_POINTER, p.dim()));
-    }
-    fact_lines(&n.facts, p, w, out);
-    // What landed today, per project per hour: the grid the Log tab draws from the day record.
-    if let Some(g) = grid.filter(|_| n.key == "done") {
-        out.extend(
-            crate::day::hour_grid(g, p, w.saturating_sub(2))
-                .into_iter()
-                .map(|l| {
-                    let mut spans = vec![Span::raw("  ")];
-                    spans.extend(l.spans);
-                    Line::from(spans).style(l.style)
-                }),
-        );
-    }
-    for m in &n.moves {
-        let c = m.count.map_or("-".to_string(), |c| c.to_string());
-        out.push(Line::styled(
-            format!(
-                "  {} {} {c}: {}{}",
-                m.kind,
-                m.label.full(),
-                m.path,
-                move_switch(m)
-            ),
-            p.dim(),
-        ));
-    }
-    trouble_lines(&n.problems, n.problems_n, v, p, w, out);
-}
-
-/// The open link's lines: why it does not run, its question, its path and owner, its facts, its
-/// problems.
-fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    if let Some(s) = &l.stop {
-        let st = link_style(l, p);
-        out.push(Line::styled(
-            format!(
-                "{} {}: {}",
-                l.state.as_str().to_uppercase(),
-                l.label.full(),
-                s.full()
-            ),
-            st,
-        ));
-    }
-    question(l.question.as_ref(), p, out);
-    out.push(Line::styled(
-        format!("  {}, owner: {}", l.path, l.owner),
-        p.dim(),
-    ));
-    // Its switch is `H` (queuetab::acts::link), as a click on agent-web's rail.
-    let switch = match l.switch {
-        Toggle::Hold => Some("  H holds it"),
-        Toggle::Release => Some("  H releases it"),
-        Toggle::Locked => Some("  a session's claim: its holder releases it"),
-        Toggle::None => None,
-    };
-    if let Some(s) = switch {
-        out.push(Line::styled(s, p.dim()));
-    }
-    if let Some(g) = &l.passes {
-        out.push(Line::styled(
-            format!("  while held, gets through: {}", g.full()),
-            p.dim(),
-        ));
-    }
-    fact_lines(&l.facts, p, w, out);
-    trouble_lines(&l.problems, l.problems_n, v, p, w, out);
-}
-
-/// The switch that governs a loop or exit, after its path: `, dispatch switch (held)`.
-fn move_switch(m: &Move) -> String {
-    match &m.switch {
-        Some(s) if m.held => format!(", {s} switch (held)"),
-        Some(s) => format!(", {s} switch"),
-        None => String::new(),
-    }
-}
-
+/// The open entry's figures, the description both hubs draw (`hub_core::flow::figures`), then what
+/// only the terminal has: the inbox's pointer to its fold and done's merges by hour.
 fn detail(
     e: &Pick,
     v: &LineView,
@@ -409,9 +212,21 @@ fn detail(
     w: usize,
     out: &mut Vec<Line<'static>>,
 ) {
-    match e {
-        Pick::Node(n) => node_detail(n, v, grid, p, w, out),
-        Pick::Link(l) => link_detail(l, v, p, w, out),
+    let parts = figures(*e, v.problem);
+    let draw = Draw::plain(p, w);
+    out.extend(draw.parts_lines(&parts));
+    let Pick::Node(n) = e else { return };
+    if n.table
+        .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
+    {
+        out.push(Line::styled(INBOX_POINTER, p.dim()));
+    }
+    // What landed today, by hour: the numbers Log's Day draws from the day record.
+    if let Some(c) = grid
+        .filter(|_| n.key == "done")
+        .and_then(hub_core::day::by_hour)
+    {
+        out.extend(draw.parts_lines(&[hub_core::view::Part::Chart(c)]));
     }
 }
 
@@ -550,24 +365,6 @@ fn narrow(
     }
 }
 
-/// What the flow verdict says, each line under the entry it names: that entry's label first, a
-/// line about the verdict itself (it could not be read) with none.
-fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
-    let named = r.walk().into_iter().flat_map(|e| {
-        let (label, said) = match e {
-            Pick::Node(n) => (n.label.full(), &n.said),
-            Pick::Link(l) => (l.label.full(), &l.said),
-        };
-        said.iter().map(move |s| (Some(label), s))
-    });
-    for (who, s) in r.unplaced.iter().map(|s| (None, s)).chain(named) {
-        let text = who.map_or(s.line.full().to_string(), |w| {
-            format!("{w}: {}", s.line.full())
-        });
-        out.push(Line::styled(text, p.hue(s.tone)));
-    }
-}
-
 /// `grid` is today's merges by hour, drawn in done's detail when done is open.
 pub fn lines(
     r: &Rail,
@@ -605,10 +402,9 @@ pub fn lines(
             narrow(r, at, v, grid, p, w, &mut out);
         }
     }
-    said(r, p, &mut out);
-    if let Some(n) = &r.moves_note {
-        out.push(Line::styled(n.full().to_string(), p.dim()));
-    }
+    // The verdict lines and the moves note, described once (hub-core flow/stats.rs `verdict`); their
+    // Run now control is the web's, and pagedraw draws no control.
+    out.extend(crate::pagedraw::Draw::plain(p, w).parts_lines(&hub_core::flow::stats::verdict(r)));
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
 
@@ -617,7 +413,7 @@ mod tests {
     use super::*;
     use crate::fit::plain;
     use hub_core::display::Shown;
-    use hub_core::flow::{Head, Said, Sub, Target, Trouble};
+    use hub_core::flow::{Fact, Head, Move, Said, Sub, Target, Toggle, Trouble};
     use hub_core::vocab::Level;
 
     const P: Palette = Palette { no_color: true };
@@ -734,7 +530,7 @@ mod tests {
         Rail {
             nodes: vec![
                 node("inbox", "inbox", "1"),
-                node("backlog", "agent backlog", "1234"),
+                node("backlog", "agent board", "1234"),
                 q,
                 run,
                 node("review", "on a PR", "4"),
@@ -777,23 +573,24 @@ mod tests {
         assert_eq!(t[1], "Bottleneck: dispatch paused.");
         assert_eq!(
             t[2],
-            "inbox -> agent backlog -> up next    -> running   -> on a PR -> done today"
+            "inbox -> agent board -> up next    -> running   -> on a PR -> done today"
         );
         assert_eq!(
             t[3],
-            "1        1234             272           9            4          299"
+            "1        1234           272           9            4          299"
         );
-        assert_eq!(t[4], "                          past bound    1 waiting");
+        assert_eq!(t[4], "                        past bound    1 waiting");
         assert_eq!(
             t[5],
             "links 24h  intake -  promote 12  DISPATCH 1068 paused  land 40"
         );
-        assert_eq!(t[6], "PAUSED dispatch: no account has room");
-        assert_eq!(t[7], "  What starts an up-next item in a session?");
-        assert_eq!(t[8], "  queued -> running, owner: fleet-dispatch");
-        assert_eq!(t[9], "  H holds it");
-        assert_eq!(t[10], "  Passes, last hour  14 held by slots");
-        assert_eq!(t[11], "  Clears             when a session ends");
+        assert_eq!(t[6], "Paused: no account has room");
+        assert_eq!(t[7], "What starts an up-next item in a session?");
+        assert_eq!(t[8], "H holds it");
+        assert_eq!(t[9], "Path queued -> running");
+        assert_eq!(t[10], "Owner fleet-dispatch");
+        assert_eq!(t[11], "Passes, last hour 14 held by slots");
+        assert_eq!(t[12], "Clears when a session ends");
         assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
         assert!(
             t.iter().all(|l| !l.contains('!') && !l.contains('%')),
@@ -816,26 +613,24 @@ mod tests {
             .collect();
         let head = t
             .iter()
-            .position(|l| l.starts_with("  hour"))
+            .position(|l| l.trim() == "Merged by hour")
             .expect("grid head");
-        assert_eq!(
-            t[head..head + 4],
-            [
-                "  hour     16 17  all",
-                "  dotfiles  1  .    1",
-                "  trader    .  1    1",
-                "  merged    1  1    2",
-            ],
+        assert!(
+            t[head + 1].ends_with("16 17  all") && t[head + 2].starts_with("dotfiles"),
             "{t:?}"
         );
+        assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
         // NEGATIVE CONTROL: another state open, or done with no grid, draws none.
         r.open_key = "running".into();
         let t = lines(&r, &LineView::default(), true, Some(&g), P, 80);
-        assert!(t.iter().all(|l| !plain(l).contains("merged ")), "{t:?}");
+        assert!(
+            t.iter().all(|l| !plain(l).contains("Merged by hour")),
+            "{t:?}"
+        );
         r.open_key = "done".into();
         assert!(text(&r, &LineView::default(), 80)
             .iter()
-            .all(|l| !l.contains("merged ")));
+            .all(|l| !l.contains("Merged by hour")));
     }
 
     #[test]
@@ -867,14 +662,16 @@ mod tests {
             .position(|l| l.trim_start().starts_with('^'))
             .unwrap();
         assert_eq!(t[caret - 3], t[2].replace("running", "RUNNING"));
-        assert_eq!(t[caret], format!("{}^^^^^^^", " ".repeat(40)));
-        assert_eq!(
-            t[caret + 1],
-            "  loop requeue 64: running -> up next, dispatch switch"
-        );
-        assert_eq!(t[caret + 2], "  Problems, 24h: 11");
-        assert_eq!(t[caret + 3], "  01:16  failed died         ucp-412");
-        assert_eq!(t[caret + 4], "  00:01  refused no project  a line");
+        assert_eq!(t[caret], format!("{}^^^^^^^", " ".repeat(38)));
+        let at = |s: &str| {
+            t.iter()
+                .position(|l| l == s)
+                .unwrap_or_else(|| panic!("{s:?} not in {t:?}"))
+        };
+        assert!(at("loop requeue   64  running -> up next  dispatch") > caret);
+        let prob = at("Problems, 24h 11");
+        assert_eq!(t[prob + 2], "01:16  failed died         ucp-412");
+        assert_eq!(t[prob + 3], "00:01  refused no project  a line");
         // NEGATIVE CONTROL: a state with no question draws none.
         assert!(t.iter().all(|l| !l.contains("What starts")), "{t:?}");
         assert!(
@@ -901,7 +698,7 @@ mod tests {
         v.key(KeyCode::Char(']'), &r);
         assert_eq!(v.key(KeyCode::Enter, &r), Took::No, "the table's Enter");
         v.key(KeyCode::Char('}'), &r);
-        assert!(text(&r, &v, 80).iter().any(|l| l.starts_with("> 01:16")));
+        assert!(text(&r, &v, 80).iter().any(|l| l.starts_with("01:16")));
         assert_eq!(
             v.key(KeyCode::Enter, &r),
             Took::Open("ucp-412".into()),
@@ -938,13 +735,13 @@ mod tests {
         assert!(
             locked
                 .iter()
-                .any(|l| l == "  a session's claim: its holder releases it"),
+                .any(|l| l == "A session's claim: its holder releases it."),
             "{locked:?}"
         );
         assert!(t.iter().any(|l| l.contains("PROMOTE 12 held")), "{t:?}");
         assert!(
             t.iter()
-                .any(|l| l == "HELD promote: held by human since Dec 01 10:00: verify"),
+                .any(|l| l == "Held by human since Dec 01 10:00: verify"),
             "{t:?}"
         );
         // NEGATIVE CONTROL: with every link on, no line says held or paused.
@@ -981,8 +778,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{s} not in {t:?}"))
         };
         assert!(
-            at("No flow verdict: prometheus is down.")
-                > at("  Passes, last hour  14 held by slots")
+            at("No flow verdict: prometheus is down.") > at("Passes, last hour 14 held by slots")
         );
         assert!(at("dispatch: Dispatch slow 2h00m.") > at("No flow verdict: prometheus is down."));
         assert!(at("running: 2 asks unanswered.") > at("dispatch: Dispatch slow 2h00m."));
@@ -999,7 +795,7 @@ mod tests {
         assert_eq!(t[3], "  -> intake -");
         assert_eq!(t[6], "up next         272  past bound");
         assert_eq!(t[7], "  -> DISPATCH 1068 paused");
-        assert_eq!(t[8], "PAUSED dispatch: no account has room");
+        assert_eq!(t[8], "Paused: no account has room");
         assert!(
             t.iter().any(|l| l == "running           9  1 waiting"),
             "{t:?}"
@@ -1008,32 +804,25 @@ mod tests {
     }
 
     #[test]
-    fn at_phone_width_a_long_fact_wraps_under_its_value_and_a_long_cause_leaves_the_subject_room() {
+    fn at_phone_width_a_long_fact_is_clipped_and_a_long_cause_leaves_the_subject_room() {
         let mut r = rail();
         r.links[2].facts[1].value = Shown::note("when a session ends and the load falls back");
         r.nodes[3].problems[0].why = Shown::note("session ended before it closed the item");
         let t = text(&r, &LineView::default(), 44);
-        let at = |s: &str| {
+        assert!(
             t.iter()
-                .position(|l| l == s)
-                .unwrap_or_else(|| panic!("{s:?} not in {t:?}"))
-        };
-        let clears = at("  Clears             when a session ends and");
-        assert_eq!(
-            t[clears + 1],
-            format!("{}the load falls back", " ".repeat(21))
+                .any(|l| l == "Clears when a session ends and the load fal~"),
+            "{t:?}"
         );
         let mut v = LineView::default();
         v.key(KeyCode::Char(']'), &r);
         let t = text(&r, &v, 44);
         assert!(
-            t.iter()
-                .any(|l| l == "  01:16  failed session ended~  ucp-412"),
+            t.iter().any(|l| l.starts_with("01:16  failed session")),
             "{t:?}"
         );
         assert!(
-            t.iter()
-                .any(|l| l == "  00:01  refused no project     a line"),
+            t.iter().any(|l| l.starts_with("00:01  refused no pro")),
             "{t:?}"
         );
         assert!(t.iter().all(|l| l.chars().count() <= 44), "{t:?}");

@@ -810,6 +810,15 @@ fn item(slug: &str, state: State, project: &str, row: Option<&str>) -> Item {
     }
 }
 
+/// A queued item its own tag `gate` holds, as agent-queue lists it.
+fn held(slug: &str, project: &str, row: &str, gate: &str) -> Item {
+    Item {
+        tags: gate.into(),
+        extra: [("hold".to_string(), gate.into())].into_iter().collect(),
+        ..item(slug, State::Queued, project, Some(row))
+    }
+}
+
 #[test]
 fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     let stats = [
@@ -821,10 +830,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         items: vec![
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
-            Item {
-                tags: "ask:a1".into(),
-                ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
-            },
+            held("c", "freqtrade", "trader:tr-2", "ask:a1"),
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
             item("e", State::Done, "trader", None),
@@ -839,7 +845,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             agent_open: 75,
             epic_open: 3,
             epic_backlog: 9,
-            tiers: Some("Today 75 | Release epics 3 | Epic backlog 9".into()),
+            tiers: Some("Open 75 | Release epics 3 | Epic backlog 9".into()),
             ..Project::default()
         }],
         rows: vec![Row {
@@ -850,7 +856,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }],
         totals: Some(crate::tasks::Totals {
             open: 80,
-            agent: 75,
+            board: Some(crate::flow::tests::agents(75)),
             ..Default::default()
         }),
         ..Feed::default()
@@ -867,12 +873,12 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     );
     assert_eq!((trader.inbox, trader.requested), (2, 1));
     // The agent board and feature epic counts in the CLI's words, which every surface uses; the
-    // strip's Board is the agent board (totals.agent, the Today count), never every lane's open.
-    assert!(counts(trader).ends_with("; Today 75 | Release epics 3 | Epic backlog 9"));
+    // strip's Board is the agent board (totals.agent, the Open count), never every lane's open.
+    assert!(counts(trader).ends_with("; Open 75 | Release epics 3 | Epic backlog 9"));
     assert_eq!(trader.agent_tiers.as_ref().map(|t| t.board), Some(75));
-    assert_eq!(p.board_open, Some(75));
+    assert_eq!(p.board.as_ref().map(|b| b.open), Some(75));
     assert!(
-        !counts(&p.cards[2]).contains("Today"),
+        !counts(&p.cards[2]).contains("Open"),
         "no feed project, no tiers"
     );
     assert_eq!(p.cards[1].running[0].slug, "a");
@@ -882,6 +888,25 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         "no row and no lab of that name: unlinked, never guessed from the repo"
     );
     assert!(p.cards[0].in_flight() && !p.cards[2].in_flight());
+}
+
+#[test]
+fn an_item_held_on_a_date_is_said_and_puts_no_project_in_flight() {
+    let q = Queue {
+        items: vec![held(
+            "g",
+            "notes",
+            "notes-cockpit:nc-1",
+            "at:2099-01-02T09:00",
+        )],
+        ..Queue::default()
+    };
+    let stats = [st("notes-cockpit", 0)];
+    let p = build(&stats, None, &json!({}), Some(&q), chrono::Utc::now());
+    let c = &p.cards[0];
+    assert_eq!((c.waiting, c.held, c.queued), (0, 1, 0));
+    assert!(!c.in_flight());
+    assert!(counts(c).starts_with("0 running, 0 waiting, 0 queued, 1 held"));
 }
 
 #[test]
@@ -966,7 +991,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     assert_eq!(wait_word(None), "-");
     let j = to_json(&p);
     assert_eq!(j["cards"][0]["oldest"], "30h");
-    assert!(j["cards"][0].get("held").is_none(), "no held count");
+    assert_eq!(j["cards"][0]["held"], 0);
 }
 
 #[test]
@@ -1245,51 +1270,37 @@ fn net7d_reads_the_boards_flow_signed_amber_only_above_zero_and_a_dash_when_unre
 }
 
 #[test]
-fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
-    let mut p = Projects::default();
-    p.set_board(Some(crate::tasks::Totals {
-        open: 80,
-        agent: 75,
-        agent_running: 10,
-        agent_queued: 20,
-        epic_open: 3,
-        epic_backlog: 9,
-        human: 5,
-        profiles: vec![crate::tasks::ProfileTotal {
-            profile: "bnb".into(),
+fn the_board_is_the_feeds_count_with_epics_and_human_rows_apart() {
+    let feed = Feed {
+        totals: Some(crate::tasks::Totals {
+            open: 80,
             agent: 75,
+            board: Some(crate::flow::tests::agents(115)),
+            epic_open: 3,
+            epic_backlog: 9,
             human: 5,
-        }],
+            profiles: vec![crate::tasks::ProfileTotal {
+                profile: "bnb".into(),
+                agent: 75,
+                human: 5,
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
-    }));
-    assert_eq!(
-        (p.board_open, p.board_running, p.board_queued),
-        (Some(75), Some(10), Some(20))
-    );
-    assert_eq!(
-        p.board_human,
-        Some(5),
-        "the human sheets' rows ride beside the agent board's"
-    );
+    };
+    let mut p = Projects::default();
+    p.set_board(Some(&feed));
+    let board = p.board.as_ref().unwrap();
+    assert_eq!(board.open, 115);
+    assert_eq!((p.board_human, p.board_epics), (Some(5), Some(12)));
     assert_eq!(p.board_profiles[0].profile, "bnb");
-    assert_eq!(
-        (p.board_waiting, p.board_epics),
-        (Some(45), Some(12)),
-        "waiting is what is left of the board, and epics are never in it"
-    );
     // A failed feed states no figure, so a surface draws ? and never a 0 that reads as idle.
     p.set_board(None);
     assert_eq!(
-        (
-            p.board_open,
-            p.board_running,
-            p.board_queued,
-            p.board_waiting,
-            p.board_epics
-        ),
-        (None, None, None, None, None)
+        (&p.board, p.board_epics, p.board_human),
+        (&None, None, None)
     );
-    assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
+    assert_eq!(p.board_profiles.len(), 0);
 }
 
 #[test]

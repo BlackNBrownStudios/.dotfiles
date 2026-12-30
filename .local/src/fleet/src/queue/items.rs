@@ -6,8 +6,7 @@
 //!
 //! `item-list [--brief] [--heads <keys>] [--states <words> [--date D] [--since D]]`: the files named one a
 //! line on stdin, or with --states the item files in those states (`files_in`: each state oldest first, done one
-//! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
-//! object, exit 1 when the file is no item (gone, or an active file with no `slug:` header).
+//! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones.
 //! `--unlock-fd <n>`: the bash's shared lock on fd n is let go once the active files are read, before
 //! done/ and any hold probe: the lock covers the active states alone, and done/ holds most of the
 //! queue (12k files), so reading it under the lock held every writer off for seconds while hub,
@@ -51,7 +50,7 @@
 //! --running record, from: session or item:<slug>) has no `by`, which every reader takes as not
 //! dispatch.
 //!
-//! Exit: 0 done; 1 the op's own no (item-one: no item); 64 a call.
+//! Exit: 0 done; 64 a call.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -61,9 +60,10 @@ use std::path::{Path, PathBuf};
 
 use super::addops::map;
 use super::addsteps::weight_of;
-use super::cli::{hold_world, EX_NO};
+use super::cli::hold_world;
+use super::gatetag::Gate;
 use super::hold::{self, Eval};
-use super::owners::skip_unslugged;
+use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
 use crate::call::Call;
 use crate::clock;
@@ -72,27 +72,24 @@ use crate::json::Value;
 use project_map::Registry;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 2] = [
-    (
-        "item-list",
-        true,
-        &[
-            "--brief",
-            "--heads",
-            "--unlock-fd",
-            "--order",
-            "--classes",
-            "--mix-cache",
-            "--age-step",
-            "--age-now",
-            "--feed",
-            "--states",
-            "--date",
-            "--since",
-        ],
-    ),
-    ("item-one", true, &["--unlock-fd"]),
-];
+const OPS: [(&str, bool, &[&str]); 1] = [(
+    "item-list",
+    true,
+    &[
+        "--brief",
+        "--heads",
+        "--unlock-fd",
+        "--order",
+        "--classes",
+        "--mix-cache",
+        "--age-step",
+        "--age-now",
+        "--feed",
+        "--states",
+        "--date",
+        "--since",
+    ],
+)];
 
 /// One item file as read: its header pairs in order, the first value of each key, and its body.
 struct Read1 {
@@ -230,12 +227,14 @@ fn comment(l: &str) -> Option<Value> {
 }
 
 /// What an item's object takes from outside its file: the hold of a queued item and the open PR a
-/// validate item is stacked on (hold-for), why a wait on open work is over (Hold::cleared), a weight for
-/// an item with no weight line (weight_of), and the latest finish of its `after:` items.
+/// validate item is stacked on (hold-for), the PRs a queued land step waits for the merge of
+/// (owners.rs `awaits`), why a wait on open work is over (Hold::cleared), a weight for an item with no
+/// weight line (weight_of), and the latest finish of its `after:` items.
 #[derive(Default)]
 struct Side {
     hold: String,
     stack: String,
+    awaits: String,
     cleared: String,
     weight: String,
     afin: String,
@@ -245,6 +244,7 @@ impl Side {
     fn any(&self) -> bool {
         !(self.hold.is_empty()
             && self.stack.is_empty()
+            && self.awaits.is_empty()
             && self.cleared.is_empty()
             && self.weight.is_empty()
             && self.afin.is_empty())
@@ -269,39 +269,39 @@ fn lepoch(s: &str) -> Option<i64> {
     Some(l - clock::gmtoff(e))
 }
 
-/// The UTC times of an item's `at:` tags: `at:<YYYY-MM-DDTHH:MM>`, or `at:<HH:MM>` on its queued
+/// The UTC times of an item's at gates (either spelling): a dated one, or a clock one on its queued
 /// day, both local; one that does not read is none.
-fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
+pub(super) fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
     tags.split(' ')
-        .filter_map(|t| t.strip_prefix("at:"))
-        .filter_map(|v| {
-            let b = v.as_bytes();
-            let e = if b.len() > 4 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' {
-                lepoch(v)?
-            } else {
-                let q = clock::from_utc_iso(queued?).ok()?;
-                lepoch(&format!("{}T{v}", clock::local_day(q)))?
+        .filter_map(|t| {
+            let e = match Gate::parse(t)? {
+                Gate::Moment(m) => lepoch(&m)?,
+                Gate::Clock(hm) => {
+                    let q = clock::from_utc_iso(queued?).ok()?;
+                    lepoch(&format!("{}T{hm}", clock::local_day(q)))?
+                }
+                _ => return None,
             };
             Some(clock::utc_z(e))
         })
         .collect()
 }
 
-/// `by` from the item's origin: who started its session.
+/// `by` from the item's origin: who started its session. `last_by` from its last_origin: who started
+/// the run a requeue took it from (moveverbs.rs queued_stamps), whose window may still be open.
 fn derive_by(o: &mut Value) {
-    let origin = sv(o, "origin");
-    if origin.is_empty() {
-        return;
+    for (from, to) in [("origin", "by"), ("last_origin", "last_by")] {
+        let by = match sv(o, from) {
+            "" => continue,
+            "run" => "dispatch",
+            "resume" => "resume",
+            "hand" | "scratch" => "hand",
+            "ask" => "ask",
+            other => other,
+        }
+        .to_string();
+        o.put(to, Value::Str(by));
     }
-    let by = match origin {
-        "run" => "dispatch",
-        "resume" => "resume",
-        "hand" | "scratch" => "hand",
-        "ask" => "ask",
-        other => other,
-    }
-    .to_string();
-    o.put("by", Value::Str(by));
 }
 
 /// `row` from the item's `row:`, else its `from: board:`, else no key.
@@ -311,13 +311,7 @@ fn derive_row(o: &mut Value) {
     }
     match sv(o, "from").strip_prefix("board:").map(String::from) {
         Some(r) => o.put("row", Value::Str(r)),
-        None => drop_key(o, "row"),
-    }
-}
-
-fn drop_key(o: &mut Value, k: &str) {
-    if let Value::Obj(kv) = o {
-        kv.retain(|(x, _)| x != k);
+        None => o.remove("row"),
     }
 }
 
@@ -358,6 +352,9 @@ fn item(r: &Read1, x: Option<&Side>) -> Value {
         }
         if !x.stack.is_empty() {
             o.put("stacked_on", Value::Str(x.stack.clone()));
+        }
+        if !x.awaits.is_empty() {
+            o.put("awaits", Value::Str(x.awaits.clone()));
         }
         if !x.cleared.is_empty() {
             o.put("hold_cleared", Value::Str(x.cleared.clone()));
@@ -438,7 +435,7 @@ fn heads_item(r: &Read1, keys: &[String], need: &[String]) -> Value {
         derive_row(&mut o);
     }
     for k in need {
-        drop_key(&mut o, k);
+        o.remove(k);
     }
     o
 }
@@ -610,6 +607,22 @@ fn weight_for(reg: Option<&Registry>, r: &Read1) -> String {
     weight_of(reg, r.first("project"), r.first("mode"), r.first("phases")).into()
 }
 
+/// The PRs a queued record waits for the merge of, space-separated (owners.rs `awaits`), so a reader of the
+/// JSON drops them from what it owns as `owner-check` does.
+fn awaits_of(r: &Read1, dir: &str, after: &str) -> String {
+    let f = |k: &str| r.first(k).to_string();
+    let it = owners::Item {
+        state: "queued".into(),
+        after: after.into(),
+        title: f("title"),
+        pr: f("pr"),
+        open_pr: f("open_pr"),
+        task: r.task.clone(),
+        ..owners::Item::default()
+    };
+    owners::awaits(Path::new(dir), &it).join(" ")
+}
+
 /// An active record's derived side: its hold and stack when queued, its weight when it names
 /// none, and the finish of what it waits on. A file outside the index reads no after or tags.
 fn active_side(
@@ -629,6 +642,7 @@ fn active_side(
     if let Some(e) = eval.filter(|_| r.file.contains("/queued/")) {
         let h = e.hold(after, tags, &r.file, "", false);
         (x.hold, x.stack, x.cleared) = (h.why, h.stack, h.cleared);
+        x.awaits = awaits_of(r, dir, after);
     }
     if indexed && r.first("weight").is_empty() {
         x.weight = weight_for(reg, r);
@@ -783,18 +797,7 @@ fn heads_rows(act: &[Read1], old: &[Read1], keys: &[String], need: &[String]) ->
         .collect()
 }
 
-/// `item-one <file>`: one item asks the store for its own `after:` items instead of reading the
-/// whole queue's index, once the lock is let go, as a listing reads done/.
-fn op_item_one(c: &Call) -> Result<i32, String> {
-    let f = c.word(0, "an item file")?;
-    let Some(v) = one_value(c, f, || unlock(c))? else {
-        return Ok(EX_NO);
-    };
-    println!("{}", v.to_json());
-    Ok(0)
-}
-
-/// The `item-one` object for item file `f`, none when the file is no item. `release` lets the caller's
+/// The object `show --json` prints for item file `f`, none when the file is no item. `release` lets the caller's
 /// shared lock go once the file is read.
 pub(super) fn one_value(
     c: &Call,
@@ -829,6 +832,7 @@ pub(super) fn one_value(
             .cache_rbw()
             .hold(r.first("after"), r.first("tags"), f, "", false);
         (x.hold, x.stack, x.cleared) = (h.why, h.stack, h.cleared);
+        x.awaits = awaits_of(&r, dir, after);
     }
     Ok(Some(item(&r, x.any().then_some(&x))))
 }
@@ -872,7 +876,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "item-list" => op_item_list(c),
-        "item-one" => op_item_one(c),
         _ => unreachable!("OPS lists every op"),
     })
 }
@@ -963,6 +966,36 @@ mod tests {
         assert!(item(&r, None).get("hold").is_none());
         let r = rec("queued", &[("slug", "a")], "t\n## Blockedness");
         assert!(item(&r, None).get("hold").is_none());
+        // ar-4471: an inline mention is no heading, and a released item is ready from its queued time.
+        let r = rec(
+            "queued",
+            &[("slug", "a"), ("queued", "2026-12-18T10:00:00Z")],
+            "t, mentions ## Blocked inline only",
+        );
+        let o = item(&r, None);
+        assert!(o.get("hold").is_none());
+        assert_eq!(sv(&o, "ready"), "2026-12-18T10:00:00Z");
+    }
+
+    #[test]
+    fn a_queued_land_step_names_the_prs_it_awaits() {
+        let s = crate::test_util::Scratch::new("items-awaits");
+        crate::test_util::write(
+            &s.0.join("done/2026-12-01/1-v.md"),
+            "slug: v\ntags: validate\nreview_pr: o/r#7\nstatus: ok\n---\nt\n",
+        );
+        let dir = s.0.display().to_string();
+        let of = |title: &str| {
+            let r = rec("queued", &[("slug", "a"), ("title", title)], "t");
+            let x = Side {
+                awaits: awaits_of(&r, &dir, "v"),
+                ..Side::default()
+            };
+            opt(&item(&r, x.any().then_some(&x)), "awaits")
+        };
+        assert_eq!(of("land o/s#1 once o/r#7 merges").as_deref(), Some("o/r#7"));
+        assert_eq!(of("land o/r#7"), None, "its own PR");
+        assert_eq!(of("fix o/r#7"), None, "no land step");
     }
 
     #[test]
@@ -1015,6 +1048,12 @@ mod tests {
         assert_eq!(at_ready("at:12:30", Some(&q)), vec![clock::utc_z(t)]);
         assert!(at_ready("at:12:30", None).is_empty());
         assert!(at_ready("at:soon", Some(&q)).is_empty());
+        // The board spelling the queue writes reads the same.
+        assert_eq!(
+            at_ready("x at/2026-12-18/1230", None),
+            vec![clock::utc_z(t)]
+        );
+        assert_eq!(at_ready("at/1230", Some(&q)), vec![clock::utc_z(t)]);
     }
 
     #[test]
@@ -1025,8 +1064,11 @@ mod tests {
             "t",
         );
         let o = item(&r, None);
-        assert_eq!(sv(&o, "by"), "dispatch");
+        assert_eq!((sv(&o, "by"), sv(&o, "last_by")), ("dispatch", ""));
         assert_eq!(sv(&o, "row"), "ar-1");
+        // Back in the queue it runs nowhere: no by, and who started its last run beside it.
+        let o = item(&rec("queued", &[("last_origin", "run")], "t"), None);
+        assert_eq!((sv(&o, "by"), sv(&o, "last_by")), ("", "dispatch"));
         let r = rec("done", &[("row", "")], "t");
         assert!(item(&r, None).get("row").is_none());
     }

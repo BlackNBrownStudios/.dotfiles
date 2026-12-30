@@ -23,11 +23,6 @@ pub const BAD_BY: &str = "agent-ask: --by is human, judge, shepherd or agent";
 const USAGE: &str =
     "usage: agent-ask answer [--by human|judge|shepherd|agent] [--quote words] <id> <answer...>";
 
-/// The first `n` characters of `s` (`cut -c1-n`).
-pub(crate) fn first(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
-
 /// The one option of `options` the text names, when it names exactly one (`named_option`).
 pub(crate) fn named_option(options: &str, text: &str) -> Option<String> {
     match named_options(options, text).as_slice() {
@@ -75,7 +70,10 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
     if pipe_fields(ask.get("set")).iter().all(|s| s.is_empty()) {
         return None;
     }
-    let (id, q) = (ask.get("id"), first(ask.get("question"), 120));
+    let (id, q) = (
+        ask.get("id"),
+        crate::store::text::cut(ask.get("question"), 120),
+    );
     Some(format!(
         "agent-ask: ask {id} (\"{q}\") stays pending: some of its options set a setting only the human applies, and the message just sent picks none. Answer the human in chat; the ask waits for their pick on agent-web."
     ))
@@ -354,34 +352,58 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
     }
 }
 
-/// What closed a routed ask: its sheet row, as `(by, note, said)`; an error when the ask was not
-/// routed to a row, was cancelled after, or the row still stands.
-fn release_proof(ask: &Ask, id: &str) -> Result<(String, String, String), (i32, String)> {
+/// What closed the ask: its routed sheet row, or the board row it waits on ticked done, as
+/// `(answer, by, note, said)`; an error when it waits on no row, was cancelled after it was
+/// routed, the routed row still stands, or the waited row is not found done (a drop is no proof).
+fn release_proof(
+    ask: &Ask,
+    id: &str,
+    notes: &Path,
+) -> Result<(String, String, String, String), (i32, String)> {
+    use agent_core::sheet_rows::{ask_row_open, board_row_done};
+    if let Some((row, opt)) = ask.row_wait() {
+        if !board_row_done(notes, row) {
+            return Err((EX_MISSING, format!("agent-ask: row {row} is not found ticked done (open, dropped, or unread); closing it done answers {id} {opt}")));
+        }
+        return Ok((
+            opt.to_string(),
+            format!("row {row}"),
+            format!("row {row} is closed, so {opt} goes ahead"),
+            format!("row {row} closed"),
+        ));
+    }
     let row = ask.get("routed_row");
     if row.is_empty() {
         return Err((
             EX_MISSING,
-            format!("agent-ask: {id} was not routed to a sheet row"),
+            format!("agent-ask: {id} was not routed to a sheet row and waits on no board row"),
         ));
     }
     if !ask.get("routed_cancelled").is_empty() {
         return Err((EX_MISSING, format!("agent-ask: {id} was cancelled after it was routed, so the close of its row answers nothing")));
     }
-    if route::row_open(row) {
+    if route::on_sheets_at(notes, row, ask_row_open) {
         return Err((EX_MISSING, format!("agent-ask: the sheet row of ask {row} is still open (or the sheets could not be read); closing it answers {id}")));
     }
     Ok((
+        "done".to_string(),
         format!("sheet row of ask {row}"),
         "its sheet row is closed: the action is done".to_string(),
         format!("sheet row of ask {row} closed"),
     ))
 }
 
-/// The human did the action a routed ask stood for: the ask is answered `done` and delivered as any
-/// answer is, once. `released <id>` is for an ask routed to a sheet row, closed now
-/// (`routed_row:`), which `settle_released` calls once the row is closed. Refused unless the row
-/// is closed, and for an ask cancelled after it was routed.
+/// The row an ask waits on is closed: the ask is answered and delivered as any answer is, once. A
+/// routed ask (`routed_row:`, the human did the action it stood for) is answered `done`; a pending
+/// ask whose option waits on a board row (`waits_row:`) is answered that option (`waits_option:`).
+/// `settle_released` calls it once the row is closed. Refused unless the row is closed, and for an
+/// ask cancelled after it was routed.
 pub fn released(env: &Env, id: &str) -> Said {
+    released_at(env, id, &agent_core::sheet_rows::notes_dir())
+}
+
+/// `released`, reading the sheets under `notes`.
+pub(super) fn released_at(env: &Env, id: &str, notes: &Path) -> Said {
     if id.is_empty() {
         return Err((EX_BAD_CALL, "usage: agent-ask released <id>".into()));
     }
@@ -389,21 +411,21 @@ pub fn released(env: &Env, id: &str) -> Said {
         .find(id)
         .ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
     let ask = env.ask(&f);
-    let (by, note, said) = release_proof(&ask, id)?;
+    let (answer, by, note, said) = release_proof(&ask, id, notes)?;
     let extra = [
         pair("answer_note", &note),
         pair("delivery", "queued"),
         pair("delivery_at", &env.now_iso()),
     ];
-    if !record(env, &f, "hold", "done", &extra) {
+    if !record(env, &f, "hold", &answer, &extra) {
         let st = env.ask(&f).get("status").to_string();
         return Err((
             EX_MISSING,
-            format!("agent-ask: {id} is {st}, not a routed ask waiting on its {by}"),
+            format!("agent-ask: {id} is {st}, not an ask waiting on its {by}"),
         ));
     }
     state::delivery_changed(&env.root);
-    Ok(format!("answered {id}: done ({said})"))
+    Ok(format!("answered {id}: {answer} ({said})"))
 }
 
 /// Whether this process runs on agent-web's audited route: AGENT_AUDITED names its parent, which
@@ -522,6 +544,6 @@ mod tests {
     fn a_text_names_one_option_or_none() {
         assert_eq!(named_option("keep|drop", "drop"), Some("drop".into()));
         assert_eq!(named_option("keep|drop", "keep or drop"), None);
-        assert_eq!(first("abcdef", 3), "abc");
+        assert_eq!(crate::store::text::cut("abcdef", 3), "abc");
     }
 }

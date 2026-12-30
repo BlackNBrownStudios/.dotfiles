@@ -65,26 +65,29 @@ echo yes
 EOF
   mkdir -p "$HOME/.local/bin" "$HOME/.config/agent-web" "$HOME/.config/systemd/user"
   # One can-i per KUBE_NEEDS entry, counted from fleet-node itself.
-  N_NEEDS=$(sed -n '/^KUBE_NEEDS=(/,/^)/p' "$FLEET_NODE" | grep -c '^  "')
+  N_NEEDS=$(sed -n '/^pub const KUBE_NEEDS/,/^];/p' "$REPO_ROOT/.local/src/fleet/src/node/needs.rs" | grep -c '^    "')
   printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agent-web"
   chmod +x "$SANDBOX/bin/kubectl" "$HOME/.local/bin/agent-web"
   echo '{}' >"$HOME/.config/agent-web/oauth.json"
   : >"$HOME/.config/agent-web/env"
   : >"$HOME/.config/systemd/user/agent-web.service"
-  lease_keys_all
   owners_all
+  lease_keys_all
 }
 
 # owners_all -> every need the owners name is met: each installer tool linked, a dead-man URL, no watch
 # naming a missing tool, and the memory floor at 1 MiB.
 owners_all() {
-  local name
+  local name fronts
   for name in $(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1); do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  # The tracked links into the fleet crate's build: fronts whose --version passes (agent-usage: lease_keys_all).
-  for name in agent-queue agent-land claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; do
+  # The tracked links into the fleet crate's build, from its canonical front list.
+  fronts=$(bash "$REPO_ROOT/.github/actions/fleet-bin/fleet-bin.sh" fronts) || return 1
+  [ -n "$fronts" ] || return 1
+  for name in $fronts; do
+    name=${name##*/}
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done

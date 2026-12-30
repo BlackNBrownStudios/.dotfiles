@@ -15,9 +15,14 @@
 # exec-condition is a start the unit's ExecCondition skipped (a machine without the lease) and is not
 # recorded; it removes the reason file, since the planned stop it names never reached a running unit and
 # would otherwise label the next crash within REASON_SECS.
+# A stop whose ExecStopPost never ran leaves this host's last line a start: systemd-oomd's cgroup.kill
+# (2026-12-28, ar-11780: both kills went from the main exit to the unit's failure in about 10 ms, the hook
+# dead at birth). The next start reads the unit's journal since that start and, when systemd logged the
+# stop, writes it before its own line with via "journal" and oomd_killed, the processes oomd named. A
+# host or user-manager crash logs no stop, so it stays a start after a start: the record's missed stop.
 # A restart loop (Restart=on-failure never trips the start limit at RestartSec=5s) is folded: a failed
 # stop (a result other than success) whose record ends in the same stop and then a start, on this host,
-# replaces those two lines with that stop plus {count: N, last: <now>}; its at stays the first failure,
+# replaces those two lines with that stop plus {count: N, last: <now>}, a stop read from the journal too; its at stays the first failure,
 # so the loop cannot push it out of the record. The record keeps its last 500 lines. AGENT_WEB_EXITS
 # overrides its path, AGENT_WEB_UNIT the unit name. It always exits 0 on a known verb: a record it cannot
 # write must never fail or block the unit.
@@ -37,14 +42,49 @@ REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent
 
 unrecorded() { printf 'agent-web-exit: %s, so this %s is not recorded\n' "$1" "$verb" >&2; exit 0; }
 
-verb="${1:-}"
+verb="${1:-}" stop=""
 case "$verb" in start | stop) ;; *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;; esac
 LOG="${AGENT_WEB_EXITS:-$(store_dir unit-exits --write)/$UNIT.jsonl}" || unrecorded "the unit-exits store has no path"
 host=$(uname -n | cut -d. -f1)
 now=$(date +%s)
 at=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ)
+# journal_stop <epoch>: the stop line systemd's journal holds for the unit since <epoch>, or nothing.
+# The last stop wins; its code and status are the last main exit and its oomd_killed the last oomd kill
+# before it. status is the signal name for a kill and the number for an exit, as $EXIT_STATUS gives them.
+journal_stop() {
+  command -v journalctl >/dev/null || return 0
+  # bounded: the unit's own lines since its last start, one run of a unit that restarts at least daily
+  journalctl --user -u "$UNIT" --since "@$1" -o json --output-fields=MESSAGE --no-pager -q 2>/dev/null |
+    jq -Rsc --arg host "$host" '
+      [split("\n")[] | fromjson? | select(.MESSAGE | type == "string")
+       | {m: .MESSAGE, t: ((.__REALTIME_TIMESTAMP // "0") | tonumber / 1000000 | floor)}]
+      | reduce .[] as $e ({cur: {}, done: null};
+          $e.m as $m
+          | if ($m | test("systemd-oomd killed [0-9]+ process")) then
+              .cur.oomd_killed = ($m | capture("killed (?<n>[0-9]+) process").n | tonumber)
+            elif ($m | test("Main process exited, code=")) then
+              .cur += ($m | capture("code=(?<c>[a-z]+), status=(?<n>[0-9]+)(/(?<s>[A-Za-z0-9_+-]+))?")
+                | {code: .c, status: (if .c == "exited" then .n else (.s // .n) end)})
+            elif ($m | test("Failed with result ")) then
+              .done = .cur + {at: $e.t, result: ($m | capture("Failed with result .(?<r>[a-z-]+)").r)} | .cur = {}
+            elif ($m | test("Deactivated successfully")) then
+              .done = .cur + {at: $e.t, result: "success"} | .cur = {}
+            else . end)
+      | .done // empty
+      | {at: (.at | todate), host: $host, event: "stop", result, code, status, reason: null}
+        + (if .oomd_killed then {oomd_killed} else {} end) + {via: "journal"}' 2>/dev/null
+}
+
 case "$verb" in
-  start) line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}') ;;
+  start)
+    line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}')
+    # This host's last line: a start means its stop went unrecorded.
+    prev=$( { [ -s "$LOG" ] && jq -Rr --arg host "$host" 'fromjson? | select(.host? == $host)
+      | "\(.event) \(try (.at | fromdate) catch "")"' "$LOG" 2>/dev/null; } | tail -n 1)
+    if [[ "$prev" =~ ^start\ ([0-9]+)$ ]]; then
+      stop=$(journal_stop "${BASH_REMATCH[1]}")
+    fi
+    ;;
   stop)
     f=$(stop_reason_file "$UNIT") reason=""
     [ "${SERVICE_RESULT:-}" != exec-condition ] || { rm -f "$f"; exit 0; }
@@ -57,6 +97,7 @@ case "$verb" in
       --arg status "${EXIT_STATUS:-}" --arg reason "$reason" \
       'def n: if . == "" then null else . end;
        {at: $at, host: $host, event: "stop", result: ($result | n), code: ($code | n), status: ($status | n), reason: ($reason | n)}')
+    stop=$line
     ;;
 esac
 [ -n "$line" ] || unrecorded "jq gave no line"
@@ -78,16 +119,21 @@ folded() { sed '$d' "$LOG" | sed '$d' && printf '%s\n' "$1"; }
 
 mkdir -p "$(dirname "$LOG")" || unrecorded "cannot make $(dirname "$LOG")"
 fold=""
-if [ "$verb" = stop ] && [ -n "${SERVICE_RESULT:-}" ] && [ "$SERVICE_RESULT" != success ] && [ -s "$LOG" ]; then
+if [ -n "$stop" ] && [ -s "$LOG" ]; then
   # A last line that is not JSON gives no fold, so the stop is appended as any other.
-  # bounded: $line is one stop line whose only free text is the first line of a planner's reason
-  fold=$(tail -n 2 "$LOG" | jq -sc --argjson new "$line" '
+  # bounded: $stop is one stop line whose only free text is the first line of a planner's reason
+  fold=$(tail -n 2 "$LOG" | jq -sc --argjson new "$stop" '
     def same: {host, event, result, code, status, reason};
-    if length == 2 and .[1].event == "start" and .[1].host == $new.host and (.[0] | same) == ($new | same)
+    if length == 2 and (($new.result // "success") != "success") and .[1].event == "start"
+      and .[1].host == $new.host and (.[0] | same) == ($new | same)
     then .[0] + {count: ((.[0].count // 1) + 1), last: $new.at} else empty end' 2>/dev/null)
 fi
+# A start's stop came from the journal, and its own line follows the stop, folded or not.
 if [ -n "$fold" ]; then
   rewrite folded "$fold" || unrecorded "cannot fold it into $LOG"
+  [ "$verb" = stop ] || printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
+elif [ "$verb" = start ] && [ -n "$stop" ]; then
+  printf '%s\n%s\n' "$stop" "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
 else
   printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
 fi
@@ -95,3 +141,4 @@ if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
   rewrite tail -n "$KEEP" "$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
 fi
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry

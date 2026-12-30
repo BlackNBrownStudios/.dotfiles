@@ -294,7 +294,7 @@ local function new_note_menu()
       end)
     end },
     { label = "🎯 Backlog", action = function() notes_run_open({ "backlog" }) end },
-    { label = "↪️  Carryover backlog", action = function() notes_run_open({ "backlog", "carryover" }) end },
+    { label = "↪️  Schedule", action = function() notes_run_open({ "path", "schedule" }) end },
   }
 
   vim.ui.select(items, {
@@ -455,11 +455,11 @@ function M.setup()
 
   -- Make `gf` follow [[wikilinks]] under ~/.notes. The `notes` CLI writes links
   -- relative to the ACTIVE PROFILE ROOT: a personal note links vault-root-relative
-  -- (e.g. [[journal/backlogs/fun]] → ~/.notes/journal/backlogs/fun.md), but a work
-  -- note links relative to its profile root (e.g. [[backlogs/scheduled]] →
-  -- employment/jobs/AcmeCorp/backlogs/scheduled.md). So add BOTH the profile
+  -- (e.g. [[journal/schedule]] → ~/.notes/journal/schedule.md), but a work
+  -- note links relative to its profile root (e.g. [[schedule]] →
+  -- employment/jobs/AcmeCorp/schedule.md). So add BOTH the profile
   -- root and ~/.notes to 'path' — otherwise a corporate profile's links are
-  -- unresolvable because ~/.notes/backlogs/scheduled.md does not exist. No
+  -- unresolvable because ~/.notes/schedule.md does not exist. No
   -- wikilink plugin — vanilla gf does the work via 'path' + 'suffixesadd'.
   -- The active profile root is stable per session, so resolve it once and cache.
   local profile_root

@@ -40,7 +40,7 @@ fn each_board_reads_its_owners_rows() {
     let agent = project_block("demo", &dir, Lane::Agent).unwrap();
     // The agent board lists its board rows under the tiers line.
     assert!(
-        agent.contains("## demo · v0.3.0 — Today 1 | Release epics 0 | Epic backlog 0\n"),
+        agent.contains("## demo · v0.3.0 — Open 1 | Release epics 0 | Epic backlog 0\n"),
         "{agent}"
     );
     assert!(agent.contains("- [ ] agent subtask"), "{agent}");
@@ -354,7 +354,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     );
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
-        "Today 1 | Release epics 2 | Epic backlog 1",
+        "Open 1 | Release epics 2 | Epic backlog 1",
         "the agent lane reads its feed entry, not the rows passed in"
     );
     // Negative control: no sheet, no epics.
@@ -365,10 +365,10 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
-// `open` is `agent + human`: a parked agent row and an agent epic are in the feed and in neither
+// `open` is `agent + human` and the agent rows started: a parked agent row is on the board and an agent epic is in neither
 // count, so the bar's A + H and the Overview's Tasks card read the same rows (ar-7922: 333 vs 253 + 71).
 #[test]
-fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
+fn open_is_every_task_and_agent_the_rows_nobody_started_with_a_parked_row_in_and_an_epic_out() {
     let dir = sheet(
         "feed-open-sum",
         "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] human task <!-- id:dm-1 -->\n- [/] human doing <!-- id:dm-2 -->\n",
@@ -390,12 +390,12 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
     assert_eq!(
         (t.human, t.agent),
         (2, 2),
-        "dm-5 and dm-6 are counted nowhere"
+        "dm-5 counts; dm-4 is started and dm-6 an epic"
     );
     assert_eq!(
         t.open,
-        t.agent + t.human,
-        "one rule per lane, so the sum holds"
+        t.agent + t.human + 1,
+        "every task: the two open counts and the agent row started"
     );
     assert_eq!(t.doing, 2, "doing follows the same rows");
     assert_eq!(t.running + t.queued, t.doing);
@@ -413,7 +413,7 @@ fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
     );
     write_agent_sheet(
             &dir,
-            "- [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
+            "- [ ] fix(fleet): break it down #low #tier/2 #requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
         );
     std::fs::write(
         dir.join("playtest.md"),
@@ -466,7 +466,6 @@ fn the_feed_reads_both_owners_into_one_count() {
             queued: 1,
             human: 2,
             agent: 1,
-            backlog: 1,
             ..Default::default()
         },
         "the board's count: every open row of the sheet, never a Focus or closed row"
@@ -515,7 +514,7 @@ fn the_feed_parses_each_row_into_one_row_shape() {
     assert_eq!(
         (r.priority, r.tags.clone()),
         ("low", vec!["keep".to_string()]),
-        "tier, requested, worker and size have their own fields"
+        "tier, requested and size have their own fields"
     );
     assert_eq!(
         (r.id.as_deref(), r.r#type.as_deref(), r.area.as_deref()),
@@ -523,7 +522,6 @@ fn the_feed_parses_each_row_into_one_row_shape() {
     );
     assert_eq!(r.size.as_deref(), Some("m"));
     assert_eq!((r.tier, r.requested), (Some(2), true));
-    assert_eq!(r.worker.as_deref(), Some("requested"));
     assert_eq!(r.project.as_deref(), Some("demo"));
     assert_eq!(r.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
     assert!(
@@ -541,20 +539,18 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 33] = [
+const FEED_KEYS: [&str; 31] = [
     "profile",
     "project",
     "version",
     "state",
     "priority",
     "tier",
-    "worker",
     "requested",
     "id",
     "type",
     "area",
     "size",
-    "points",
     "text",
     "tags",
     "tags_cased",
@@ -1101,7 +1097,7 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     // and the same project on the agent board shows what it left in flight
     let a = project_rollup_line("folded", &dir, Lane::Agent).unwrap();
     assert!(
-        a.contains("v0.0.1 - Today 1 | Release epics 0 | Epic backlog 0"),
+        a.contains("v0.0.1 - Open 1 | Release epics 0 | Epic backlog 0"),
         "{a}"
     );
     assert!(
@@ -1158,52 +1154,6 @@ fn a_single_oversized_word_is_still_shown() {
     let got = truncate_words(&"x".repeat(200), 10);
     assert!(got.starts_with("xxxxxxxxxx"), "{got}");
     assert!(got.ends_with("..."), "{got}");
-}
-
-#[test]
-fn the_pre_rename_board_is_retired_once_its_replacement_exists() {
-    let dir = sheet("retire", "# d\nVersion: v1\n\n## Tasks\n- [ ] x\n");
-    let agent = dir.join("agent-board.md");
-    let legacy = dir.join("ai-board.md");
-    std::fs::write(&agent, "---\nid: agent-board\n---\n").unwrap();
-    std::fs::write(
-        &legacy,
-        "---\nid: ai-board\ntags: [board]\n---\n\n# AI board\n",
-    )
-    .unwrap();
-
-    retire_ai_board(&Logger::new(dir.join("test.log"), false), &agent);
-    assert!(!legacy.exists(), "the stale board is gone");
-    assert!(agent.exists(), "its replacement is untouched");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// THE NEGATIVE CONTROL. `ai-board.md` is a plausible name for something the human wrote
-// by hand; only a file carrying the generator's own `id:` may be removed.
-#[test]
-fn a_hand_written_file_of_the_same_name_is_never_removed() {
-    let dir = sheet("keep", "# d\nVersion: v1\n\n## Tasks\n- [ ] x\n");
-    let agent = dir.join("agent-board.md");
-    let mine = dir.join("ai-board.md");
-    std::fs::write(&agent, "---\nid: agent-board\n---\n").unwrap();
-    std::fs::write(&mine, "# my notes on the ai board idea\nkeep me\n").unwrap();
-
-    retire_ai_board(&Logger::new(dir.join("test.log"), false), &agent);
-    assert_eq!(
-        std::fs::read_to_string(&mine).unwrap(),
-        "# my notes on the ai board idea\nkeep me\n"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn retiring_is_a_no_op_when_there_is_nothing_to_retire() {
-    let dir = sheet("noop", "# d\nVersion: v1\n\n## Tasks\n- [ ] x\n");
-    let agent = dir.join("agent-board.md");
-    std::fs::write(&agent, "---\nid: agent-board\n---\n").unwrap();
-    retire_ai_board(&Logger::new(dir.join("test.log"), false), &agent); // must not panic on a missing file
-    assert!(agent.exists());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

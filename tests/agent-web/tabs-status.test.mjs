@@ -19,7 +19,9 @@ const settingsPage = (error) => ({
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({
-  holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
+  holds: { error, hours: [1, 4], held: [], on_flow: [] },
+  // settings_view::switches: an unread holds store is its section's one line.
+  page: [{ id: "settings-holds", head: { name: { role: "title", text: "Holds" }, tone: "bad" }, parts: [{ kind: "line", runs: [{ text: { role: "note", text: `Holds: ${error}` }, tone: "bad" }] }] }],
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
 });
 
@@ -27,6 +29,8 @@ const live = (error) => ({
 const sessTable = (word) => ({ rows: [], errors: [word], table });
 const cap = { parts: [], unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
+// Log's Changes (hub_core::changes::feed as /api/log/changes serves it): one line holding the word.
+const changes = (word) => ({ page: [{ id: "changes", parts: [{ kind: "line", runs: [{ text: { role: "note", text: word }, tone: "plain" }] }] }] });
 // The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
 const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });
 const shep = (word) => ({
@@ -44,7 +48,7 @@ const CASES = [
   { tab: "sessions", arg: "runners", shows: "ov-runners", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
   { tab: "sessions", arg: "shepherd", shows: "ov-shepherd", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
   { tab: "sessions", arg: "lanes", shows: "ov-lanes", key: "/api/lanes", kept: (word) => ({ rows: [], errors: [word], work_days: 7, table }), reads: ["/api/lanes"] },
-  { tab: "log", arg: "changes", shows: "log-changes", key: "/api/watch", kept: watch, reads: ["/api/watch"] },
+  { tab: "log", arg: "changes", shows: "log-changes", key: "/api/log/changes", kept: changes, reads: ["/api/log/changes"] },
   // Reports draws its inner tabs once its head is kept (the load's read, the test below).
   { tab: "reports", arg: "rundowns", shows: "reports", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd", "/api/reports/today", "/api/reports/archive"],
     also: { "/api/reports": { today: "2026-11-12", moved: null, unread: 0 } } },
@@ -83,9 +87,9 @@ test("reports draws the kept answer and badge at once and the load's read is the
 // Sessions' Lanes: the cells and the link are the server's (agent_lanes.rs); the page lays them out
 // and opens the lane's sessions from its model and, off a phone, from anywhere on its row.
 const laneHref = "#sessions/sessions?q=harness%3A%3Dcodex%20model%3A%3Dsol&s=all";
-const laneCells = { harness: "codex", model: "sol", effort: "high", context: "-", runs: "162", pass: "69% (62-76)", claude: "65%", vs_claude: "overlap", min_run: "9.5", items: "-", landed: "-", redo: "-", per_pr: "-" };
+const laneCells = { harness: "codex", model: "sol", items: "4", landed: "75%", redo: "1", per_pr: "-" };
 const lanesAnswer = {
-  rows: [{ below: false, cells: laneCells }, { below: true, cells: { ...laneCells, harness: "opencode-go", model: "glm", vs_claude: "below" } }],
+  rows: [{ cells: laneCells }, { cells: { ...laneCells, harness: "opencode-go", model: "glm", items: "-", landed: "-" } }],
   errors: [], work_days: 7, table: { ...table, total: 2, shown: 2, columns: Object.keys(laneCells).map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })), links: [{ model: laneHref }, {}] },
 };
 test("a lane draws the server's cells, and its model links to its sessions", async () => {
@@ -94,14 +98,13 @@ test("a lane draws the server's cells, and its model links to its sessions", asy
   await p.answer({ "/api/lanes": lanesAnswer });
   const html = p.el("ov-lanes").innerHTML;
   assert.match(html, /Real work over 7d\./);
-  assert.match(html, /69% \(62-76\)/);
+  assert.match(html, /75%/);
   const rows = html.split("<tr").filter((r) => r.includes("<td"));
   assert.equal(rows.length, 2);
   const esc = laneHref.replaceAll("&", "&amp;");
   assert.ok(rows[0].includes(`data-href="${esc}"`) && rows[0].includes(`href="${esc}"`), rows[0]);
-  assert.equal(rows[0].match(/>-</g).length, 5, "a lane with no real work says -, never 0");
-  assert.doesNotMatch(rows[0], /\bbad\b/);
-  assert.match(rows[1], /class="n bad"/, "a lane below claude is marked");
+  assert.equal(rows[0].match(/>-</g).length, 1, "a cell the read lacks says -, never 0");
+  assert.equal(rows[1].match(/>-</g).length, 3, "a lane with no real work says -, never 0");
   assert.doesNotMatch(rows[1], /data-href/, "a row the server links nowhere opens nothing");
 });
 

@@ -6,7 +6,7 @@
 //! callers take the mirrors here, pinned to the lib by a test.
 
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, text_at, Value};
 use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
@@ -22,7 +22,7 @@ const PLAN_HOMES: [&str; 2] = [".claude/plans", ".claude-personal/plans"];
 
 /// `$PLAN_DIRS`, else the plan stores' default, colon-separated.
 pub fn plan_dirs() -> String {
-    set("PLAN_DIRS").unwrap_or_else(|| {
+    crate::env_set("PLAN_DIRS").unwrap_or_else(|| {
         let home = agent_core::session::home();
         let mut dirs = PLAN_HOMES
             .map(|d| home.join(d).display().to_string())
@@ -53,6 +53,7 @@ pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
 /// The reads as commands off PATH.
 pub struct Commands;
 
+/// ARGV's stdout, None when it failed. A test's held script answers it through `crate::output` (test_util::calls).
 fn stdout_of(argv: &[&str]) -> Option<String> {
     let mut cmd = Command::new(argv[0]);
     cmd.args(&argv[1..])
@@ -91,20 +92,17 @@ pub const LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number
 pub const QUIET_MIN: i64 = 60; // mechanism: the bash lib's number
 pub const CUTOVER_EPOCH: &str = "1796781600";
 
-/// `$KEY` when set and not empty.
-pub(crate) fn set(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.is_empty())
-}
-
 /// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
 pub fn store() -> String {
-    set("PLAN_STORE").unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+    crate::env_set("PLAN_STORE")
+        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
 }
 
 /// The approved-plan ledger, read over its last `days`.
 pub(crate) fn approvals(days: i64) -> Ledger {
     Ledger {
-        file: set("PLAN_LEDGER").unwrap_or_else(|| format!("{}/approved.jsonl", store())),
+        file: crate::env_set("PLAN_LEDGER")
+            .unwrap_or_else(|| format!("{}/approved.jsonl", store())),
         now: crate::clock::now(),
         days,
     }
@@ -112,14 +110,14 @@ pub(crate) fn approvals(days: i64) -> Ledger {
 
 /// The ledger over plan-phases.sh's window, and its cutover; None when the cutover is no number.
 pub fn window() -> Option<(Ledger, i64)> {
-    let cutover = set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
+    let cutover = crate::env_set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
     Some((approvals(LEDGER_DAYS), cutover.trim().parse().ok()?))
 }
 
 /// reconcile_plans' filing record.
 fn filed() -> String {
-    set("PLANS_FILED").unwrap_or_else(|| {
-        crate::dispatch_conf::dir()
+    crate::env_set("PLANS_FILED").unwrap_or_else(|| {
+        agent_core::store::dispatch_dir()
             .join("plans-filed")
             .display()
             .to_string()
@@ -160,8 +158,8 @@ impl Ledger {
     /// there or a ledger that does not parse.
     pub(crate) fn approved_for(&self, plan: &str) -> Option<String> {
         let mut es = self.recent()?;
-        es.retain(|e| basename(&field(e, "plan")) == basename(plan));
-        newest(es).map(|e| field(&e, "project"))
+        es.retain(|e| basename(&text_at(e, "plan")) == basename(plan));
+        newest(es).map(|e| text_at(&e, "project"))
     }
 }
 
@@ -172,16 +170,6 @@ pub(crate) fn slurp(text: &str, what: &str) -> Option<Vec<Value>> {
         .ok()
 }
 
-/// `.key // ""`.
-fn field(v: &Value, key: &str) -> String {
-    let x = v.at(key);
-    if x.truthy() {
-        x.text()
-    } else {
-        String::new()
-    }
-}
-
 fn epoch(v: &Value) -> f64 {
     v.at("epoch").as_f64().unwrap_or(0.0)
 }
@@ -190,7 +178,7 @@ fn epoch(v: &Value) -> f64 {
 fn by_plan(entries: Vec<Value>) -> Vec<Vec<Value>> {
     let mut groups: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
     for e in entries {
-        let name = basename(&field(&e, "plan")).to_string();
+        let name = basename(&text_at(&e, "plan")).to_string();
         groups.entry(name).or_default().push(e);
     }
     groups.into_values().collect()
@@ -260,8 +248,8 @@ pub fn unheld(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec
             })
             .filter_map(newest)
             .filter(|e| {
-                !field(e, "plan").is_empty()
-                    && !recent.contains(&format!("{}.jsonl", field(e, "session")))
+                !text_at(e, "plan").is_empty()
+                    && !recent.contains(&format!("{}.jsonl", text_at(e, "session")))
             })
             .collect(),
     )
@@ -276,8 +264,13 @@ fn items_of(listing: &str) -> Option<Vec<Item>> {
     Some(values.iter().map(Item::from_json).collect())
 }
 
-/// plans_orphaned: each unheld plan with an open phase that no active queue item names: an approved
-/// plan its session left with work nothing carries. None when the queue cannot be read.
+/// plans_orphaned: each unheld plan with an open phase that no active queue item carries: an approved
+/// plan its session left with work nothing carries. An item carries it when it names the plan, or when
+/// its `sessions:` lists the session that approved it while the item is `running`: that session opened
+/// an item to build the phase itself, and a second item for it makes two PRs for one phase (dotfiles#7385
+/// and #7389, ar-12117). An item parked in review or waiting is not building, so it hides nothing. An
+/// unrelated running item of the approving session does hide the plan until it ends: the session holds it.
+/// None when the queue cannot be read.
 pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     if unheld.is_empty() {
         return Some(unheld);
@@ -287,8 +280,12 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
         unheld
             .into_iter()
             .filter(|l| {
-                let plan = field(l, "plan");
-                !items.iter().any(|i| i.names_plan(&plan)) && has_open_phase(&plan)
+                let plan = text_at(l, "plan");
+                let sid = text_at(l, "session");
+                !items
+                    .iter()
+                    .any(|i| i.names_plan(&plan) || (i.state == "running" && i.builds_for(&sid)))
+                    && has_open_phase(&plan)
             })
             .collect(),
     )
@@ -331,7 +328,7 @@ pub fn board_rows(board: &str) -> Option<Vec<String>> {
             .filter(|r| r.at("type").as_str() != Some("epic"))
             .filter(|r| r.at("state").as_str() != Some("done"))
             .map(|r| {
-                let mut line = vec![field(r, "raw")];
+                let mut line = vec![text_at(r, "raw")];
                 line.extend(details(r));
                 line.join(" ")
             })
@@ -419,8 +416,8 @@ pub fn unfiled(
             .map(|o| {
                 let approved = epoch(o).floor() as i64;
                 Unfiled {
-                    plan: field(o, "plan"),
-                    project: field(o, "project"),
+                    plan: text_at(o, "plan"),
+                    project: text_at(o, "project"),
                     approved,
                     old: approved < cutover,
                 }
@@ -464,7 +461,7 @@ fn taken_rows(plan: &str) -> BTreeSet<String> {
     };
     let mut out: BTreeSet<String> = plans::phase_list_text(&text)
         .iter()
-        .flat_map(|p| plans::phase_takes(&field(p, "name")))
+        .flat_map(|p| plans::phase_takes(&text_at(p, "name")))
         .collect();
     out.extend(plans::rows(&text));
     out
@@ -493,7 +490,7 @@ impl PhaseRow {
 fn open_agent(row: &Value) -> bool {
     row.at("state").as_str() == Some("open")
         && row.at("owner").as_str() == Some("agent")
-        && !field(row, "id").is_empty()
+        && !text_at(row, "id").is_empty()
 }
 
 /// Which queue item filed which rows in the record's week, from the chain event log: one it added
@@ -504,13 +501,13 @@ fn filed_by(log: &str) -> Option<HashMap<String, Vec<String>>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     for event in json::stream(log) {
         let (e, _) = event.ok()?;
-        let id = field(&e, "id");
+        let id = text_at(&e, "id");
         if e.at("lane").as_str() != Some("agent") || id.is_empty() {
             continue;
         }
-        let text = field(&e, "text");
+        let text = text_at(&e, "text");
         let by: Vec<String> = match e.at("action").as_str() {
-            Some("added") if !field(&e, "by").is_empty() => vec![field(&e, "by")],
+            Some("added") if !text_at(&e, "by").is_empty() => vec![text_at(&e, "by")],
             Some("filed") => text
                 .split_whitespace()
                 .filter_map(|w| w.strip_prefix("#from/"))
@@ -541,7 +538,7 @@ pub fn loose_rows(plan: &str, item: &str, own: &str, f: &dyn Feeds) -> Option<Ve
     Some(
         rows.iter()
             .filter(|r| open_agent(r) && !phase.is(r))
-            .map(|r| field(r, "id"))
+            .map(|r| text_at(r, "id"))
             .filter(|id| id != own && !taken.contains(id))
             .collect(),
     )
@@ -572,8 +569,8 @@ fn standing_epics(rows: &[Value]) -> HashSet<String> {
     rows.iter()
         .filter(|r| r.at("type").as_str() == Some("epic"))
         .filter_map(|r| {
-            let id = field(r, "id");
-            let t = bare_text(&field(r, "text"));
+            let id = text_at(r, "id");
+            let t = bare_text(&text_at(r, "text"));
             let (area, title) = t.strip_prefix("epic(")?.split_once("):")?;
             let standing = title
                 .trim()
@@ -609,7 +606,8 @@ struct Candidate {
 /// the first plan that claims it and has a `## Phases` section: no phase can be added to a plan with
 /// none, so its claim was a red nothing could clear, and hid the row from a plan that could take it
 /// (ar-11056). Not rows of a plan's own chain, an epic, a check(epics) verify row, or the row an item
-/// of the plan works. None, never empty, when the ledger, board, chain event log or queue cannot be
+/// of the plan works, nor one a live item works: a phase closing it out ran a second session beside that
+/// item (ar-11954). None, never empty, when the ledger, board, chain event log or queue cannot be
 /// read: a blind pass finds none.
 pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     let files = plan_files(which)?;
@@ -617,7 +615,9 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
         return Some(Vec::new());
     }
     // the queue first: an item naming a plan makes it a candidate, as an epic: line does
-    let (slugs, own_row) = plan_items(&f.queue("all")?)?;
+    let listing = f.queue("all")?;
+    let (slugs, own_row) = plan_items(&listing)?;
+    let worked = worked_rows(&listing)?;
     let candidates = candidates(files, &slugs, home);
     if candidates.is_empty() {
         return Some(Vec::new());
@@ -637,9 +637,9 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
             .collect();
         let claims = c.open && !c.epic.is_empty() && !standing.contains(&c.epic);
         for r in &rows {
-            let id = field(r, "id");
-            let linked = (claims && field(r, "parent") == c.epic) || by_items.contains(&id);
-            if linked && !own.contains(&id) {
+            let id = text_at(r, "id");
+            let linked = (claims && text_at(r, "parent") == c.epic) || by_items.contains(&id);
+            if linked && !own.contains(&id) && !worked.contains(&id) {
                 found.push((c, r));
             }
         }
@@ -658,7 +658,7 @@ fn plan_files(which: Plans) -> Option<Vec<String>> {
                 .filter(|e| epoch(e) >= cutover as f64)
                 .collect();
             kept.sort_by(|a, b| epoch(b).total_cmp(&epoch(a)));
-            kept.iter().map(|e| field(e, "plan")).collect()
+            kept.iter().map(|e| text_at(e, "plan")).collect()
         }
     })
 }
@@ -693,7 +693,7 @@ fn claimable(rows: &[Value]) -> Vec<&Value> {
     let verify = Ere::new("^(- \\[.\\] )?check\\(epics\\)");
     rows.iter()
         .filter(|r| open_agent(r) && r.at("type").as_str() != Some("epic"))
-        .filter(|r| !verify.is_match(&field(r, "text")) && !phase.is(r))
+        .filter(|r| !verify.is_match(&text_at(r, "text")) && !phase.is(r))
         .collect()
 }
 
@@ -706,7 +706,7 @@ fn untaken(found: Vec<(&Candidate, &Value)>) -> Vec<Value> {
     found
         .into_iter()
         .filter(|(c, r)| {
-            let id = field(r, "id");
+            let id = text_at(r, "id");
             c.phases && !taken.contains(&id) && seen.insert(id)
         })
         .map(|(c, r)| {
@@ -714,7 +714,7 @@ fn untaken(found: Vec<(&Candidate, &Value)>) -> Vec<Value> {
                 ("plan".into(), Value::Str(c.plan.clone())),
                 ("row".into(), r.at("id").clone()),
                 ("project".into(), r.at("project").clone()),
-                ("title".into(), Value::Str(title(&field(r, "text")))),
+                ("title".into(), Value::Str(title(&text_at(r, "text")))),
             ])
         })
         .collect()
@@ -728,24 +728,41 @@ fn plan_items(listing: &str) -> Option<PlanItems> {
     let named = Ere::new("/plans/([^/[:space:]]+/)*([^/[:space:]]+\\.md)");
     let (mut slugs, mut rows) = PlanItems::default();
     for v in slurp(listing, "the queue")? {
-        let slug = field(&v, "slug");
-        let task = field(&v, "task");
+        let slug = text_at(&v, "slug");
+        let task = text_at(&v, "task");
         let mut names: BTreeSet<String> = task
             .split_whitespace()
             .flat_map(|w| named.each(w))
             .map(|m| basename(&m).to_string())
             .collect();
-        names.insert(basename(&field(&v, "plan")).to_string());
+        names.insert(basename(&text_at(&v, "plan")).to_string());
         names.remove("");
         for name in names {
             slugs.entry(name).or_default().push(slug.clone());
         }
-        let row = field(&v, "row");
+        let row = text_at(&v, "row");
         if !row.is_empty() {
             rows.insert(slug, row);
         }
     }
     Some((slugs, rows))
+}
+
+/// The id of each row a live item (queued, running or in review) works, from the queue listing.
+fn worked_rows(listing: &str) -> Option<HashSet<String>> {
+    Some(
+        slurp(listing, "the queue")?
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v.at("state").as_str(),
+                    Some("queued" | "running" | "review")
+                )
+            })
+            .filter_map(|v| text_at(v, "row").rsplit(':').next().map(str::to_string))
+            .filter(|id| !id.is_empty())
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -856,7 +873,7 @@ mod tests {
         );
         let recent = HashSet::from(["wrote.jsonl".to_string()]);
         let got = unheld(&l, &fake(""), &recent).unwrap();
-        let plans: Vec<String> = got.iter().map(|v| field(v, "plan")).collect();
+        let plans: Vec<String> = got.iter().map(|v| text_at(v, "plan")).collect();
         assert_eq!(plans, ["/c/b.md"]);
         // NEGATIVE CONTROL: sessions that cannot be read give no answer, never "nothing is held"
         let blind = Fake {
@@ -910,6 +927,18 @@ mod tests {
                 r#"[{{"plan":"{plan}","row":"ar-91","project":"game","title":"fix(x): takes_ar-91"}}]"#
             )
         );
+        // A row a live item works is that item's, so no phase closes it out beside it (ar-11954).
+        let worked = Fake {
+            queue: r#"{"slug":"ar-91","state":"running","task":"fix it","row":"game:ar-91"}"#,
+            ..fake(&board)
+        };
+        assert_eq!(loose(Plans::One(&plan), &worked, "/h"), Some(vec![]));
+        // NEGATIVE CONTROL: a done item works it no more, so the row is loose again.
+        let done = Fake {
+            queue: r#"{"slug":"ar-91","state":"done","task":"fix it","row":"game:ar-91"}"#,
+            ..fake(&board)
+        };
+        assert_eq!(loose(Plans::One(&plan), &done, "/h").unwrap().len(), 1);
         // a standing epic claims none of its rows
         let standing = format!(
             r#"{{"rows":[{},{{"type":"epic","id":"ar-9","text":"- [ ] epic(x): X to standard #c1"}}]}}"#,
@@ -934,7 +963,7 @@ mod tests {
         let f = fake(&format!(r#"{{"rows":[{}]}}"#, row("ar-91", "")));
         let claimed_by = |lines: &[String]| -> Vec<String> {
             let got = loose(Plans::Approved(&ledger(&s, lines), 0), &f, "/h").unwrap();
-            got.iter().map(|v| field(v, "plan")).collect()
+            got.iter().map(|v| text_at(v, "plan")).collect()
         };
         let newer = entry(9_900_000, &bare, "a");
         assert!(claimed_by(std::slice::from_ref(&newer)).is_empty());
@@ -965,7 +994,7 @@ mod tests {
             ))
         };
         let got = loose(Plans::One(&plan), &f, "/h").unwrap();
-        let ids: Vec<String> = got.iter().map(|v| field(v, "row")).collect();
+        let ids: Vec<String> = got.iter().map(|v| text_at(v, "row")).collect();
         assert_eq!(ids, ["ar-91"]);
         assert_eq!(
             loose_rows(&plan, "a", "ar-90", &f).unwrap(),
@@ -975,5 +1004,28 @@ mod tests {
             loose_rows(&plan, "b", "", &f).unwrap(),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn a_plan_whose_approving_session_has_an_item_is_not_an_orphan() {
+        let s = Scratch::new("planlinks-builder");
+        let plan = s.0.join("open.md");
+        write(&plan, "# P\n\n## Phases\n\n- [ ] P1 one\n");
+        let plan = plan.to_string_lossy().into_owned();
+        let line = |sid: &str| json::parse(&entry(1, &plan, sid)).unwrap();
+        // the planning session builds P1 under its own item, which names no plan (ar-12117)
+        let f = Fake {
+            queue: r#"{"slug":"mine","state":"running","task":"build it","sessions":"old s1"}"#,
+            ..fake("")
+        };
+        assert!(orphaned(vec![line("s1")], &f).unwrap().is_empty());
+        assert_eq!(orphaned(vec![line("s2")], &f).unwrap().len(), 1);
+        assert_eq!(orphaned(vec![line("")], &f).unwrap().len(), 1);
+        // an item parked in review is not building: it hides nothing
+        let parked = Fake {
+            queue: r#"{"slug":"mine","state":"review","task":"build it","sessions":"s1"}"#,
+            ..fake("")
+        };
+        assert_eq!(orphaned(vec![line("s1")], &parked).unwrap().len(), 1);
     }
 }

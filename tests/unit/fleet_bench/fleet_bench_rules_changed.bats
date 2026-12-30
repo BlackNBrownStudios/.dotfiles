@@ -17,7 +17,7 @@ setup() {
   git init -q "$pub" && git -C "$pub" remote add origin https://github.com/o/.dotfiles.git
   git init -q "$priv" && git -C "$priv" remote add origin https://git.example.test/o/.dotfiles-private.git
   git -C "$priv" remote add github https://github.com/o/.dotfiles-private.git
-  export BENCH_CANARY_CONFIG_REPOS="$pub:$priv" GH_FIX="$SANDBOX/gh"
+  export BENCH_CONFIG_REPOS="$pub:$priv" GH_FIX="$SANDBOX/gh"
   export SO_FORGEJO_HOSTS=git.example.test FORGEJO_TOKEN=tok SO_CURL="$SANDBOX/bin/fj-curl"
   mkdir -p "$GH_FIX"
   # The PR store: each repo's merged PRs, under the key of the forge it lands on.

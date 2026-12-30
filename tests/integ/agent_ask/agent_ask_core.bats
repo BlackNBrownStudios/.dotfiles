@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-ask's `store` ops that its bash readers (judge-eval) and the verbs share: option naming, field drops, parking and the queue mark, run through the binary.
 # The logic's own cases are Rust unit tests (src/ask: cli.rs, drop.rs, floor.rs, session.rs, sys.rs); these prove each op is wired and keeps its exit contract. HOME is sandboxed; the setup and helpers are in common.bash beside it.
-# shard-seconds: 3 (an estimate, never measured)
 
 load 'common'
 
@@ -9,17 +8,6 @@ load 'common'
 store() { local op=$1; shift; "$AGENT_ASK" store "$op" -- "$@"; }
 
 asks() { printf '%s' "$HOME/.agent/asks"; }
-
-@test "core named-options: an exact option alone; whole words; a one-letter option only as a token; a glob read literally" {
-  run store named-options 'approve|approve-with-edits|reject' 'approve-with-edits, fix the title'
-  assert_success; assert_output 'approve-with-edits'
-  run store named-options 'go|stop' 'go, then stop'
-  assert_output $'go\nstop'
-  run store named-options 'a|b|c' 'a new problem found'
-  assert_success; assert_output ''
-  run store named-options '*|keep' '*'
-  assert_output '*'
-}
 
 @test "core unset: drops those keys' lines in place and leaves no temp file; a missing file is an error" {
   f="$(asks)/demo/A1.md"

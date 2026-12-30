@@ -43,52 +43,15 @@ plan_phases() {
   printf '%s\n' "$o"
 }
 
-# plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
-# checklist (or no file) has none. plan_for_row asks it; whether a plan is live work at all is plan_open.
-plan_has_open_phase() {
-  plan_phases "$1" | awk -F'\t' '$1 != "-" && $1 < $2 { ok = 1 } END { exit !ok }'
-}
-
-# plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
-# (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
-plan_superseded() { _pp_test plan-superseded "$1"; }
-
-# plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
-# "-" with no checklist: the one "all phases done" test, `[ "$(plan_left "$f")" = 0 ]`.
-plan_left() {
-  local d t
-  IFS=$'\t' read -r d t _ < <(plan_phases "$1")
-  if [ "$t" = - ]; then echo -; else echo $((t - d)); fi
-}
-
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
-# pointer stub is judged as the plan it names (plan_pointer).
+# pointer stub is judged as the plan it names (crate::plans pointer).
 plan_open() { _pp_test plan-open "$1"; }
 
-# A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
-# since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
-# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
-# replays a landed phase's task word for word and owns no phase, so its task never names the plan
-# (a canary is filed with no `plan:` field, so that branch needs no guard).
-# names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, which fleet-bench's epics
-# join and fleet-sessions read) until fill.sh moves to a store op: change both
-# together. Whether an item holds a plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
-# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
-  def names_plan($p): ($p | split("/") | last) as $b | ((.plan // "") | split("/") | last) == $b
-    or (if replay then "" else (.task // "") end | contains("/" + $b));'
 # BOARD_GATED_RE is the ERE of the tag of a board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/ or outbox/);
 # fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
-
-# plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
-# opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
-# and that plan exists; else nothing (crate::plans pointer). The queue items name the canonical plan, not the stub, and
-# hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three
-# sessions with a stub read LANDED, next phase, while their phases were queue items.
-plan_pointer() { _pp_store plan-pointer -- "$1"; }
 
 # _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
 # with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
@@ -105,7 +68,7 @@ _md_path() {
 # plan a line: a first line opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan: <plan> phase P3";
 # else each line opening "Phase 6 of the plan <plan>" or "Phases 6 and 7 of the plan <plan>" (add_plan's brief, and the
 # line add --plan writes on a phase's board row). A follow-up that cites a phase inside a line is not that phase. The
-# one parse of that brief: plan_landed and agent-land's landed_phases read it; fleet's owners.rs task_plan_phase is
+# one parse of that brief: plan_landed and the close's tick read it; fleet's owners.rs task_plan_phase is
 # its Rust twin. A path is as written (a leading ~ unexpanded).
 task_plan_phases() {
   local first=${1%%$'\n'*} line p n end='[.,;:) ]|$'
@@ -126,11 +89,6 @@ task_plan_phases() {
   done <<<"$1"
   return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
 }
-
-# plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
-# `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
-# as nothing while it waits or once it was dropped. epic-plans (queue/epicplans.rs) applies the same rule to many plans at once.
-plan_epic() { _pp_store plan-epic -- "$1"; }
 
 # plan_epic_new [<plan file>] -> the epic a plan proposes on its `epic: new epic(<system>): <outcome>`
 # line (planning.md, Epic:), outside code fences, or nothing. Reads stdin with no file:
@@ -251,37 +209,6 @@ epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 # lands (fleet plans::rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() { _pp_store plan-rows -- "$1"; }
 
-# plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
-# plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
-# the row id (`# ar-7074: ...`, not a title that merely mentions it). Only a plan with an open phase counts, and a
-# pointer stub never does (its phase N is another plan's), so two live plans, or none, name no plan and a caller ticks
-# only where the answer is plain. agent-land reads it when an item and its call name no plan (ar-8335).
-plan_for_row() {
-  local id="${1,,}" it="${2,,}" ledger f c
-  local -a cand=() led=()
-  plan_store_ready 2>/dev/null || return 0
-  ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}"
-  for f in "$id" "$it"; do
-    [[ "$f" =~ ^[a-z0-9][a-z0-9._-]*$ ]] && [ -f "$PLAN_STORE/_live/$f.md" ] && cand+=("$PLAN_STORE/_live/$f.md")
-  done
-  if [[ "$id" =~ ^[a-z0-9]+-[0-9]+$ ]] && [ -s "$ledger" ]; then
-    # The ledger names each plan by the file a session wrote; _live holds them all (~/.claude*/plans link there).
-    mapfile -t led < <(jq -r '.plan // empty | split("/") | last' "$ledger" 2>/dev/null | sort -u)
-    for f in "${led[@]}"; do
-      [ -f "$PLAN_STORE/_live/$f" ] || continue
-      # the file's first `# ` line only: a `# ` comment in a code block is no title
-      awk -v id="$id" 'BEGIN { rc = 1 } /^# / { rc = !(tolower($0) ~ ("^# " id "([^a-z0-9-]|$)")); exit } END { exit rc }' "$PLAN_STORE/_live/$f" && cand+=("$PLAN_STORE/_live/$f")
-    done
-  fi
-  local -A seen=()
-  for c in "${cand[@]}"; do
-    c=$(readlink -f -- "$c")
-    [ -z "${seen[$c]-}" ] || continue
-    seen[$c]=1
-    [ -z "$(plan_pointer "$c")" ] && ! plan_superseded "$c" && plan_has_open_phase "$c" && printf '%s\n' "$c"
-  done | awk 'NR == 1 { p = $0 } END { if (NR == 1) print p }'
-}
-
 # plan_phase_append <plan file> <phase text> -- add `- [ ] <phase text>` after the last line of the plan's
 # `## Phases` section, so no existing phase moves (a chain in the queue carries `phases: <position>`). Written
 # in place, so a link stays a link. Fails with no such section.
@@ -355,11 +282,6 @@ plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
 
-# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading (crate::plans heading, the
-# store op plan-headings): the first `# ` line outside a leading `---` front matter block and code fences, `#`, `<`, `>`
-# and non-ASCII dropped, spaces squeezed. One call reads thousands of plans (sessions).
-plan_headings() { _pp_store plan-headings; }
-
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
 # With multi=1 it reads every file given and prints "file \t id" for each that has one (the epics project read, epics_run.rs).
@@ -413,7 +335,7 @@ plans_unheld() {
 
 # plans_orphaned [<plans_unheld lines file>] -> each plans_unheld line (read from the file when given, so a pass reads
 # the sessions once) whose plan still has an open phase (a superseded plan has none, plan_phases) while no active queue
-# item names it: an approved plan its session left with work nothing carries. Its loose rows are not its business:
+# item carries it (names it, or is running under the session that approved it, crate::planlinks::orphaned): an approved plan its session left with work nothing carries. Its loose rows are not its business:
 # reconcile_loose takes those for an open plan and a finished one alike. Fails when the sessions or the queue cannot
 # be read: a blind pass acts on nothing.
 plans_orphaned() {
@@ -423,7 +345,7 @@ plans_orphaned() {
   _pp_store plan-orphaned <<<"$unheld"
 }
 
-# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes closed done
+# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes, or its own row, closed done, or deferred because its own row was dropped
 # (crate::queue::plantick tick_taken: the proof, the one board read, why). Fails when the board cannot be read.
 plan_tick_taken() { plan_store_ready || return 2; _pp_store plan-tick-taken; }
 
@@ -441,3 +363,4 @@ plan_carried() {
   plan_store_ready || return 2
   _pp_checked plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"
 }
+# Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch

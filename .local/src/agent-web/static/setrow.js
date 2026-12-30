@@ -1,15 +1,14 @@
 "use strict";
-// The one setting row (plan wher-is-my-human-tidy-charm): a registry key (hub_core::settings_page
-// Item) as one table row, the same on every surface that sets one (Settings' Fleet table,
-// Flow's intake and dispatch panels). Its cells follow hub_core::settings_rows::SettingRow's columns:
-// the label over its description (ui.md rule 9), its section on the Fleet table, the value
+// A setting's editor: a registry key's (hub_core::settings_page Item) value cell and what opens under
+// it, drawn in place of the value on Settings' Fleet table (hub_core::settings_view, page.js), and
+// the whole row on Flow's intake and dispatch panels. Its cells follow SettingRow's columns:
+// the label over its description (ui.md rule 9), the value
 // (the typed input, how long it lasts, Set and End), its source, who set it and since when. A locked
 // row draws the same cells with a locked pill and no input. A click on the label opens the row's detail
 // under it: default, range, readers, scope, who sets it, Promote, and each window of its schedule
 // with its own End. This file only draws; the writes and the one delegated input and click handler
 // per container, keyed by `data-sk`, are settings.js's.
-// A row that is not a registry key (a project's switches, a hold, a watch, the machine mode, the
-// lease) is the same row through `setRowOf`, and its controls that post on their own click or pick
+// A project's switches are the same row through `setRowOf`, and the controls that post on their own click or pick
 // (ui.md rule 7) are drawn here too: `setToggle`, `setSeg`, `setPick`.
 
 // Spans a setting may last from now, in seconds; "" is a standing override and "until" opens the from and until fields.
@@ -97,40 +96,42 @@ function setrowDetail(it, o) {
     `<div class="muted">Times are on this browser's clock${zone ? ` (${esc(zone)})` : ""}.${days ? ` A window is at most ${days} days.` : ""}</div>`;
 }
 
-// One setting as its row, then its detail when opened and its last refusal when there is one. In `o`:
-// open (key -> true), draft(it) (the input's value and span), msg (key -> refusal), said (key -> what
-// Promote printed), maxDays (the longest window), section (draw the row's section cell: the Fleet
-// table). A write's controls are settings.js's setPend: the clicked one spins and the key's
-// others are off until it answers.
+// A key's value cell: the typed input, how long it lasts, Set and End, and what is in force under a
+// draft off it. In `o`: draft(it) (the input's value and span); a write's controls are settings.js's
+// setPend (the clicked one spins and the key's others are off until it answers).
+function setrowValue(it, o) {
+  const k = esc(it.key), f = o.draft(it);
+  // A draft off the value in force (typed, not yet Set, or refused) says what is in force under it.
+  const held = f.value !== (it.value_text === "-" ? "" : it.value_text) ? `<div class="c1 muted">in force: ${esc(it.value_text)}</div>` : "";
+  return `<div class="set-row">${setrowInput(it, f, k)}${setrowFor(f, k)}` +
+    `<span><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</span></div>${held}`;
+}
+
+// What a key draws under its row across `span` columns: its detail when opened, then its last
+// refusal. In `o`: open (key -> true), msg (key -> refusal), said (key -> what Promote printed),
+// maxDays (the longest window).
+const setrowUnder = (it, o, span) => (o.open?.[it.key] ? `<tr class="wdet"><td colspan="${span}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "") +
+  (o.msg?.[it.key] ? `<tr class="wdet"><td colspan="${span}">${errPanel(o.msg[it.key], { id: `set-msg-${esc(it.key)}` })}</td></tr>` : "");
+
+// One setting as a Flow panel's row (`o` as setrowValue's and setrowUnder's), then what is under it.
 function setRow(it, o) {
-  const k = esc(it.key), open = !!o.open?.[it.key], span = SETROW_COLS + (o.section ? 1 : 0);
+  const k = esc(it.key), open = !!o.open?.[it.key];
   const pills = (it.kind === "locked" ? "" : (it.stale ? ` ${statePill("stale", "warn")}` : "") + (it.who === "human" ? ` ${statePill("human")}` : ""));
   const name = shownFull(it.label);
   const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(name)}</button>${pills}`;
   const desc = shownFull(it.description) || it.key;
   const lead = `<td>${rec2(label, name, esc(desc), shownFull(it.detail) || desc)}</td>`;
-  const section = o.section ? `<td class="muted">${esc(shownFull(it.section) || "-")}</td>` : "";
-  const value = it.kind === "locked" ? `<td class="muted">set by a PR, not here</td>` : (() => {
-    const f = o.draft(it);
-    // A draft off the value in force (typed, not yet Set, or refused) says what is in force under it.
-    const held = f.value !== (it.value_text === "-" ? "" : it.value_text) ? `<div class="c1 muted">in force: ${esc(it.value_text)}</div>` : "";
-    return `<td><div class="set-row">${setrowInput(it, f, k)}${setrowFor(f, k)}` +
-      `<span><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</span></div>${held}</td>`;
-  })();
+  const value = it.kind === "locked" ? `<td class="muted">set by a PR, not here</td>` : `<td>${setrowValue(it, o)}</td>`;
   const muted = (v) => `<td class="muted">${esc(v || "-")}</td>`;
-  const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${section}${value}<td>${setrowSource(it)}</td>${muted(it.by)}${muted(it.since)}</tr>`;
-  const detail = open ? `<tr class="wdet"><td colspan="${span}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "";
-  const msg = o.msg?.[it.key] ? `<tr class="wdet"><td colspan="${span}">${errPanel(o.msg[it.key], { id: `set-msg-${k}` })}</td></tr>` : "";
-  return row + detail + msg;
+  const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${value}<td>${setrowSource(it)}</td>${muted(it.by)}${muted(it.since)}</tr>`;
+  return row + setrowUnder(it, o, SETROW_COLS);
 }
 
-// A fixed list of setting rows under its head, with no view to change: Flow's intake and dispatch keys, or Switches' machine mode and lease.
-const setPanel = (head, rows) => tblPanel(head, rows, "setrows");
-// A Flow panel's settings as one table of rows.
-const setTable = (items, o) => setPanel(SETROW_HEAD, items.map((it) => setRow(it, o)));
+// A Flow panel's settings as one fixed table of rows, with no view to change.
+const setTable = (items, o) => tblPanel(SETROW_HEAD, items.map((it) => setRow(it, o)), "setrows");
 
-// A row of a settings surface that is not a registry key: the same row class and key, its lead the
-// name over a muted line when it has one (ui.md rule 9), then its cells, each html or { html, cls }.
+// A project's row on a Flow panel: the same row class and key, its lead the name over a muted line
+// when it has one (ui.md rule 9), then its cells, each html or { html, cls }.
 function setRowOf(key, label, sub, cells, cls = "") {
   const lead = sub ? rec2(esc(label), label, esc(sub), sub) : `<div class="c1" title="${esc(label)}">${esc(label)}</div>`;
   const td = (c) => (typeof c === "string" ? `<td>${c}</td>` : `<td${c.cls ? ` class="${c.cls}"` : ""}>${c.html}</td>`);
@@ -159,5 +160,3 @@ function setProj(r, field) {
   const key = `${r.profile}/${r.name}`;
   return { a: (v) => `data-pp="${esc(key)}" data-pf="${field}"${v == null ? "" : ` data-pv="${esc(v)}"`}`, pend: (v) => projPend(key, field, v) };
 }
-// A project's row: its name over its profile, then the cells.
-const setProjRow = (r, cells) => setRowOf(`p:${r.profile}/${r.name}`, r.name, r.profile, cells);

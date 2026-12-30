@@ -2,16 +2,17 @@ name: fleet-agent image
 
 # Builds the fleet-agent image (containers/fleet-agent) and proves it is a worker: fleet-agent up
 # starts it on throwaway volumes, then probe_hosts' own readiness probe runs in it over ssh
-# (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (fleet-node install ->
+# (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (node-install ->
 # installation_scripts) and the scripts the smoke drives (fleet-node, fleet-hosts.sh); a push to main also
-# runs it for three crate paths (claude-acct's source in fleet, agent-web, agent-panel), fleet-dispatch's
-# bash tree, skill-deploy and wt, so a break there shows on main and never reaches :latest, and costs no PR run
+# runs it for five crate paths (claude-acct's, fleet-node's and skill-deploy's source in fleet, agent-web,
+# agent-panel), fleet-dispatch's bash tree and wt, so a break there shows on main and never reaches :latest, and costs no PR run
 # (ar-7176, ar-10938: a crate edit moves the tools key, so its PR run compiled every tool, about 10 minutes of a
 # pool pod). Any other crate source (the rest of fleet, kblab, hub-core, hub-tui) has no push path: the next main
-# run or the daily one builds it. Its two heavy stages, the
-# installs (base) and the Rust tools (tools), are images keyed by their inputs and pulled when they exist, so a
-# run repeats neither on a crowded node (ar-10569; containers/fleet-agent/README.md, "Build and test it"). The image
-# snapshots the whole tree, so the daily `schedule` run republishes :latest with every other change main
+# run or the daily one builds it. Its heavy stages, the
+# apt packages (os), the installs (base) and the Rust tools (tools), are images keyed by their inputs and pulled when they exist, so a
+# run repeats neither on a crowded node (ar-10569; containers/fleet-agent/README.md, "Build and test it"). A run that
+# must build one (its key has no image yet, or the daily run's fresh os and base) runs GitHub-hosted, where a crowded
+# pool node cannot starve it (ar-11876). The image snapshots the whole tree, so the daily `schedule` run republishes :latest with every other change main
 # took that day. Only main runs push, tagged with the commit sha and latest.
 on:
   pull_request:
@@ -35,11 +36,13 @@ on:
       - containers/fleet-agent/**
       - .local/bin/fleet-agent
       - .local/bin/fleet-node
+      - .local/src/fleet/src/node/**
       - .local/bin/fleet-dispatch
       - .local/src/fleet-dispatch/**
       - .local/bin/claude-acct
       - .local/src/fleet/src/acct/**
       - .local/bin/skill-deploy
+      - .local/src/fleet/src/deploy/**
       - .local/bin/wt
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**
@@ -61,42 +64,76 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  image:
-    # The light pool's dind pods build and run the image; only a fork PR takes a hosted runner, so a
-    # fork's code never runs on the LAN (ar-3017).
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
-    timeout-minutes: 45
+  # Which runner the image job takes: the light pool's dind pods when both stage images pull, GitHub-hosted when
+  # this run builds one. A light-pool pod books 1 core with no limit, so on a crowded node the tools compile took
+  # 2210 s where a quiet one took 343 s, and the job ran out its 45 minutes (runs 52406263792, 52403869407;
+  # ar-11876). The 4-core rust set runs job pods with no docker; a hosted runner's 4 cores are the job's own.
+  # A fork PR and a merge queue run go hosted throughout, as tests.yml's &pool does (ar-3017, ar-1304).
+  plan:
+    runs-on: ${{ fromJSON(github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    # measured: p99 18 s over this PR's 4 pool runs (13-18 s, 2026-12-29); no compile, so crowding scales little of it.
+    timeout-minutes: 5
     permissions:
       contents: read
-      packages: write
+      packages: read
+    outputs:
+      runs-on: ${{ steps.plan.outputs.runs-on }}
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       # GITHUB_TOKEN pushes only into the namespace of the repo's owner, so the name follows the repo
       # (ghcr wants it lower case): the moves off the personal account left every main push to the old
       # ghcr.io/kblack0610 name red with "installation does not exist" (tests/unit/fleet_agent.bats).
-      - name: Image name
+      - &image-name
+        name: Image name
         shell: bash
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fleet-agent" >> "$GITHUB_ENV"
-      # The image is about 5 GB; a hosted runner's preinstalled SDKs leave too little disk for it.
-      - name: Free disk
-        if: runner.environment == 'github-hosted'
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
-      # The stage images (base, tools) are pulled as the key of their inputs names them and built only where the
+      # The stage images (os, base, tools) are pulled as the key of their inputs names them and built only where the
       # key has none (containers/fleet-agent/build.sh). A fork's token reads no package: its pull fails and the
       # stage builds; a login that fails the same way is no reason to fail a run that can build.
-      - name: Registry login
+      - &registry-login
+        name: Registry login
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin || echo "::warning::ghcr login failed, so stages are built, not pulled, and a push will fail"
+      - name: Pick the image job's runner
+        id: plan
+        shell: bash
+        env:
+          FLEET_AGENT_REFRESH: &refresh ${{ github.event_name == 'schedule' && '1' || '' }}
+          HERE: ${{ runner.environment == 'github-hosted' && '"ubuntu-24.04"' || vars.LINUX_RUNNER_LIGHT }}
+        run: |
+          cold=$(containers/fleet-agent/build.sh plan | paste -sd' ')
+          if [ -n "$cold" ]; then
+            echo "::notice::this run builds the $cold stage, so the image job runs GitHub-hosted"
+            echo 'runs-on="ubuntu-24.04"' >>"$GITHUB_OUTPUT"
+          else
+            echo "runs-on=$HERE" >>"$GITHUB_OUTPUT"
+          fi
+  image:
+    needs: plan
+    runs-on: ${{ fromJSON(needs.plan.outputs.runs-on) }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - *checkout
+      - *image-name
+      # The image is about 5 GB; a hosted runner's preinstalled SDKs leave too little disk for it.
+      - name: Free disk
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - *registry-login
       # docker build, not buildx's container driver: --load there exports a second copy. The daily run builds
-      # base fresh, so the harnesses and apt packages it carries stay at most a day old.
+      # os and base fresh, so the apt packages and harnesses they carry stay at most a day old.
       - name: Build
         env:
-          FLEET_AGENT_REFRESH: ${{ github.event_name == 'schedule' && '1' || '' }}
+          FLEET_AGENT_REFRESH: *refresh
           FLEET_AGENT_PUSH_STAGES: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && '1' || '' }}
         run: containers/fleet-agent/build.sh build
       - name: Smoke - a fresh node reads not ready, a signed-in one ready

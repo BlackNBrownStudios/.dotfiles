@@ -118,6 +118,12 @@ impl App {
                     self.read_settings();
                 }
             }
+            Msg::Scorecard(c) => {
+                self.polls.scorecard.got(*c);
+                if self.polls.scorecard.read.done() && self.tab == Tab::Scorecard {
+                    self.read_scorecard();
+                }
+            }
             Msg::Trader(t) => {
                 self.polls.trader.got(t);
                 if self.polls.trader.read.done() && self.tab.cards() {
@@ -137,21 +143,15 @@ impl App {
         }
     }
 
-    /// The board, forecast, costs, settings and schedules reads; the rest go on to
+    /// The board, costs, settings and schedules reads; the rest go on to
     /// `handle_alerts`.
     fn handle_boards(&mut self, m: Msg) {
         match m {
             Msg::Boards(b) => {
-                self.controls.read(Some(&b.watch.state), None);
+                self.controls.read(&b.watch.state);
                 self.boards = Some(*b);
                 if self.boards_read.done() {
                     self.read_boards();
-                }
-            }
-            Msg::Forecast(f) => {
-                self.controls.read(None, Some(forecast::schedule(&f)));
-                if self.forecast_read.done() {
-                    self.read_forecast();
                 }
             }
             Msg::Costs(c) => {
@@ -161,9 +161,11 @@ impl App {
                     self.read_costs();
                 }
             }
-            m @ (Msg::Settings(_) | Msg::Trader(_) | Msg::Providers(_) | Msg::Lanes(_)) => {
-                self.handle_polled(m)
-            }
+            m @ (Msg::Settings(_)
+            | Msg::Trader(_)
+            | Msg::Providers(_)
+            | Msg::Lanes(_)
+            | Msg::Scorecard(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -309,6 +311,7 @@ impl App {
                 self.rv.cl.read = Some(r);
                 self.sync_changelog();
             }
+            Msg::ProjChangelog(want, r) => self.pv.cl.answer(&want, r),
             Msg::AppStatus(project, r) => {
                 self.rv.st.answer(&project, *r);
                 self.sync_changelog();
@@ -424,7 +427,7 @@ impl App {
     fn handle_sessions(&mut self, m: Msg) {
         match m {
             Msg::Jobs(j) => {
-                let id = self.selected().map(row_id);
+                let id = self.selected().map(hub_core::jobs::page::key);
                 self.jobs = Some(*j);
                 if let Some(js) = &self.jobs {
                     self.jv.reselect(js, id);
@@ -603,6 +606,11 @@ impl App {
         if self.tab == Tab::Settings && self.settings_key(k) {
             return true;
         }
+        // The scorecard's sections, one after another.
+        if self.tab == Tab::Scorecard && matches!(k.code, KeyCode::Char('n' | 'N')) {
+            self.next_section(k.code == KeyCode::Char('n'));
+            return true;
+        }
         if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {
             return true;
         }
@@ -744,6 +752,8 @@ impl App {
         }
         if self.tab == Tab::Projects {
             self.read_proj_page();
+            self.pv.cl = Default::default();
+            self.read_proj_changelog();
         }
     }
 
@@ -926,8 +936,7 @@ impl App {
                 self.read_jobs();
             }
             (Tab::Alerts | Tab::Infra | Tab::Log, Some(q)) => {
-                let secs =
-                    hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
+                let secs = hub_core::layout::sections(self.tab.title());
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.open_section(sec);
                 } else if let (Tab::Log, Some(id)) =
@@ -954,8 +963,7 @@ impl App {
             // A section's name opens its fold and scrolls to it; other words set the view.
             (Tab::Costs, Some(q)) => {
                 self.cv.open(&q);
-                let secs =
-                    hub_core::layout::resolve(self.tab.title()).map_or(&[][..], |t| t.sections);
+                let secs = hub_core::layout::sections(self.tab.title());
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.seek = Some(sec);
                 }
@@ -975,7 +983,7 @@ impl App {
                     _ => self.rv.open_view(q),
                 },
             },
-            // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks agents`, a flow target's chip.
+            // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks open`, a flow target's chip.
             (Tab::Tasks, q) => self.pv.open_rows(&mut self.tv, q.as_deref().unwrap_or("")),
             (_, q) => self.open_project(q),
         }
@@ -1058,8 +1066,8 @@ impl App {
                 self.log_go(id);
             }
         }
-        self.log_days = self.tab == Tab::Log && sec == "history";
-        if self.infra_open.is_none() && !self.log_days {
+        self.log.days = self.tab == Tab::Log && sec == "history";
+        if self.infra_open.is_none() && !self.log.days {
             self.seek = Some(sec);
         }
     }

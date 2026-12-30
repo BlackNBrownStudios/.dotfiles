@@ -12,13 +12,14 @@ use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
 use crate::clock;
 use crate::stdin;
+use crate::store::caller::Caller;
 use crate::store::set::{pair, rewrite, write_header};
 use crate::store::text::oneline;
-pub(crate) use agent_core::caller::who;
 use project_map::Registry;
 use std::fs::File;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub(super) fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
@@ -96,6 +97,24 @@ fn words_or_stdin(words: &[String]) -> String {
     } else {
         stdin()
     }
+}
+
+/// The derived caller, read once: it cannot change while a verb runs, and a verb asks several times.
+pub(super) fn caller() -> &'static Caller {
+    static CALLER: OnceLock<Caller> = OnceLock::new();
+    CALLER.get_or_init(Caller::load)
+}
+
+/// who: the calling session's id, else the item it works; nothing at a terminal or in a timer
+/// (`Caller::who`). Derived, since a hub's row runner clears both ids from what it runs (ar-11243).
+pub(crate) fn who() -> String {
+    caller().who(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"))
+}
+
+/// Whether a cancel guard holds this caller: a session or script, or a caller nothing could derive,
+/// which may be one.
+pub(super) fn guarded() -> bool {
+    caller().unknown() || !who().is_empty()
 }
 
 /// An author --by names: one word of letters, digits and `._@/:-`, a letter or digit first, no colon last.
@@ -361,17 +380,22 @@ pub fn grant_names(args: &[String]) -> i32 {
     let [slug] = args else {
         return die("usage: agent-queue grant-names <slug>");
     };
-    let s = match setting() {
-        Ok(s) => s,
-        Err(rc) => return rc,
-    };
-    match active_unlocked(&s, slug) {
-        Ok(Some(f)) => {
-            println!("{}", hold::item_grant_names(&f.to_string_lossy()));
+    match names_of(slug) {
+        Ok(names) => {
+            println!("{names}");
             0
         }
-        Ok(None) => die(format!("no item {slug}")),
         Err(rc) => rc,
+    }
+}
+
+/// The grant names of active item `slug` (hold.rs item_grant_names); the exit status, said, when
+/// there is no such item or the store cannot be read.
+pub fn names_of(slug: &str) -> Result<String, i32> {
+    let s = setting()?;
+    match active_unlocked(&s, slug)? {
+        Some(f) => Ok(hold::item_grant_names(&f.to_string_lossy())),
+        None => Err(die(format!("no item {slug}"))),
     }
 }
 

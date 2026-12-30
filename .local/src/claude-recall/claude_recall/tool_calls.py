@@ -3,7 +3,6 @@
 A part of claude-recall (entry: .local/src/claude-recall/claude-recall, which keeps `main` and the argument parser); a part imports only the parts listed before it in the entry's usage text.
 """
 
-import functools
 import json
 import math
 import os
@@ -11,11 +10,10 @@ import re
 import shlex
 from collections import deque
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
-from .commands import bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
+from .commands import bash_commands, bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
 from .classify import BODY_RE, edit_tools, hook_module, human_prompt, session_kind, stats_repo, user_text
 
 
@@ -148,6 +146,22 @@ RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
                       r"|/docs/planning\.md$|/shepherd/orders\.md$"))
 
 
+# A hub open: a read of a compiled knowledge page, or its show verb. Counted once per work session
+# (hand or dispatched; a subagent or runner is not deciding what to read), the fleet-bench KPI
+# hub_open_share.
+KNOWLEDGE_DIR = str(HOME / ".notes" / "knowledge") + "/"
+HUB_HEADS = ("kblab", "notes")
+WORK_KINDS = ("hand", "dispatched")
+
+
+def hub_open(name, inp, cwd):
+    """Whether a call opened a knowledge hub page."""
+    if name == "Bash" and any(os.path.basename(w[0]) in HUB_HEADS and w[1:3] == ["knowledge", "show"]
+                              for w in bash_commands(inp.get("command") or "")):
+        return True  # the verb run as a command; a grep or echo of its words opens nothing
+    return any(p.startswith(KNOWLEDGE_DIR) for p, _, _ in read_spans(name, inp, cwd))
+
+
 # The class of file a read cause is cut by, first match wins; a path none match falls to its extension's class.
 CAUSE_CLASS = (("skill", re.compile(r"/SKILL\.md$")), ("lesson", re.compile(r"/\.agent/lessons/")),
                ("plan", re.compile(r"/\.(?:claude|agent)/plans/")))
@@ -161,7 +175,7 @@ CAUSE_DIMS = {"locate_then_read": ("kind", "located_by", "read_shape", "file_cla
               "reread_same_lines": ("read_shape", "file_class", "skill")}
 
 
-NUDGE_PREFIX = "locate-read-nudge:"  # how .claude/hooks/locate-read-nudge.py's NUDGE starts
+NUDGE_PREFIX = "locate-read-nudge:"  # how the retired locate-read-nudge hook's line started (ar-12125); old transcripts still hold it
 
 
 NUDGE_SPAN = 20  # reads before and after a nudge whose pair rate says whether it changed the next calls
@@ -365,20 +379,6 @@ def _recent_entry(r, i, name, inp, text):
     return r["seg"], i, paths, text[:LOCATE_TEXT], shape
 
 
-LOCATE_TAIL = 4 << 20  # transcript bytes locate_pair and reread_pair read: LOCATE_WINDOW calls back, large results included
-
-
-@functools.lru_cache(maxsize=1)
-def _tail_calls(transcript):
-    """(resps, results) of the transcript's last LOCATE_TAIL bytes, so a pair older than that is missed.
-    Kept for the one call the hook asks both pair tests about, so the tail is parsed once."""
-    with open(transcript, "rb") as f:
-        size = f.seek(0, os.SEEK_END)
-        f.seek(max(0, size - LOCATE_TAIL))
-        lines = f.read().decode(errors="replace").split("\n")[1 if size > LOCATE_TAIL else 0:]  # \n only, as a file reads
-    return _scan_transcript(Path(transcript), set(), lines)[:2]
-
-
 def forget_written(spans, written, i, name, inp, cwd):
     """A call's writes: drop the spans of each file it wrote and stamp it written at response i; a run
     that is not read-only can rewrite any generated file, so it drops every non-code span (code changes by edit)."""
@@ -396,46 +396,6 @@ def reread_of(spans, p, lo, hi, seg):
     if path_class(p) in VOLATILE or p.startswith("/tmp/"):
         return None
     return next((s for s in spans.get(p, ()) if s[0] == seg and repeats_lines(lo, hi, s[1], s[2])), None)
-
-
-def locate_pair(transcript, tool_use_id, name, inp, cwd):
-    """For locate-read-nudge.py while call tool_use_id runs: the path it reads that an earlier grep
-    located, by the rule `locate_then_read` counts (located_by over the same LOCATE_WINDOW calls and
-    writes), or None. Reads only the transcript's last LOCATE_TAIL bytes."""
-    spans = [s for s in read_spans(name, inp, cwd) if s[2] is not None]
-    if not spans or not tool_use_id:
-        return None
-    resps, results = _tail_calls(transcript)
-    recent, written = deque(maxlen=LOCATE_WINDOW), {}
-    for i, r in enumerate(resps):
-        for tid, n, x in r["calls"]:
-            if tid == tool_use_id:
-                return next((p for p, lo, hi in spans
-                             if located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))), None)
-            for p in write_paths(n, x, r["cwd"]):
-                written[p] = i
-            recent.append(_recent_entry(r, i, n, x, results.get(tid, ("", False))[0]))
-    return None
-
-
-def reread_pair(transcript, tool_use_id, name, inp, cwd):
-    """For locate-read-nudge.py while call tool_use_id runs: (path, earlier span) when it prints lines
-    an earlier call printed in this stretch with no write between, by the rule `reread_same_lines`
-    counts (reread_of over the spans forget_written keeps); the span is (seg, lo, hi, (tool, input)). Else
-    None. Reads only the transcript's last LOCATE_TAIL bytes, so an earlier print older than that is missed."""
-    if not tool_use_id or not read_spans(name, inp, cwd):
-        return None
-    resps, results = _tail_calls(transcript)
-    spans = {}
-    for i, r in enumerate(resps):
-        for tid, n, x in r["calls"]:
-            forget_written(spans, {}, i, n, x, r["cwd"])
-            if tid == tool_use_id:
-                return next(((p, s) for p, lo, hi in read_spans(n, x, r["cwd"])
-                             for s in [reread_of(spans, p, lo, hi, r["seg"])] if s), None)
-            for p, lo, hi in ([] if results.get(tid, ("", False))[1] else read_spans(n, x, r["cwd"])):
-                spans.setdefault(p, []).append((r["seg"], lo, hi, (n, x)))
-    return None
 
 
 def _task_notice(line, seg, n_resps, notified, noticed, reports):
@@ -477,16 +437,15 @@ def _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill):
             r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
 
 
-def _scan_transcript(path, seen_msgs, lines=None):
-    """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports, nudged)."""
+def _scan_transcript(path, seen_msgs):
+    """Read one transcript -> (resps, results, entry, prompt, project, notified, noticed, reports, nudged)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
     skill = None  # the skill span open: a Skill call or a loaded body opens one, a typed prompt closes it
     opened = {}  # Skill tool_use id -> the span it replaced, restored when the call fails
-    spans = lines is None  # locate_pair (the nudge hook) needs no skill, and must not load the prompt classifier
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
     nudged = set()  # tool_use ids locate-read-nudge fired on
-    for line in path.open(errors="replace") if lines is None else lines:
+    for line in path.open(errors="replace"):
         fired = nudge_fire(line)
         if fired:
             nudged.add(fired)
@@ -513,7 +472,7 @@ def _scan_transcript(path, seen_msgs, lines=None):
                 if tid in results:
                     del opened[tid]
                     skill = prev if results[tid][1] else skill
-            text = user_text(rec) if spans else None
+            text = user_text(rec)
             if text is not None:
                 body = BODY_RE.match(text)
                 if body:
@@ -522,7 +481,7 @@ def _scan_transcript(path, seen_msgs, lines=None):
                     skill = None
         elif rec.get("type") == "assistant":
             _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill)
-            for b in msg.get("content") or [] if spans else []:
+            for b in msg.get("content") or []:
                 if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill" \
                         and (b.get("input") or {}).get("skill"):
                     opened[b.get("id")] = skill
@@ -701,6 +660,7 @@ def _walk_call(w, r, i, nxt, later, win, call):
         w.agent_texts.append((r["seg"], text[:50000]))
     if win:
         _emit_call(w, r, i, nxt, later, (tid, name, inp, text, err), ro, prior, nctx)
+        w.hub = w.hub or (not err and hub_open(name, inp, r["cwd"]))
     return ro
 
 
@@ -733,7 +693,8 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi, call)]
         written={},  # path -> the response index of its last write, older grep hits are stale
         nudged=nudged, pairs=[], fires=[],  # pairs: per read in order, whether it was located; fires: (first, end) in pairs
-        agent_texts=[])  # (seg, report): what an Agent handed back, for reads that re-check it
+        agent_texts=[],  # (seg, report): what an Agent handed back, for reads that re-check it
+        hub=False)  # opened a knowledge hub page in the window
     last_in_seg = {}
     for i, r in enumerate(resps):
         last_in_seg[r["seg"]] = i
@@ -757,6 +718,10 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
             _emit_serial(w, nxt, r)
         w.edits += mutated
     _emit_nudge_effect(w)
+    if kind in WORK_KINDS and any(since <= r["ts"] < until for r in resps):
+        emit("n", kind, project, "work_sessions", 1, 0)
+        if w.hub:
+            emit("n", kind, project, "hub_open_sessions", 1, 0)
     for p, ctx in w.hot.items():  # one per session, so a target's calls are the sessions that read it
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 

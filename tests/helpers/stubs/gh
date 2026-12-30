@@ -2,7 +2,7 @@
 # Stub for the `gh` CLI.
 #
 # Serves canned `gh pr list` JSON per repo and records every invocation, so a test can
-# assert both what pr-viewer.sh rendered AND that it never reached for the network.
+# assert both what pr-viewer rendered AND that it never reached for the network.
 #
 # Fixture files under $GH_FIXTURE (all optional):
 #   prs.<owner>-<repo>        the JSON array `gh pr list --json ...` would return
@@ -18,7 +18,7 @@
 # A repo with no fixture returns `[]`, which is the real gh's answer for "no open PRs" --
 # so "this repo has none" and "this repo is not set up" stay distinguishable in a test.
 #
-# fleet-dispatch's state read (its --json fields hold statusCheckRollup,mergeable, or are state,mergeCommit whole) wants a PR's JSON. A gh.script
+# fleet-dispatch's state read (its --json fields hold statusCheckRollup,mergeable, or are state,mergeCommit[,headRefOid] whole) wants a PR's JSON. A gh.script
 # may answer it with the PR_STATE line that JSON reads as, `<state> [oid] [head] [ci] [mergeable] [red runs] [red jobs]`,
 # and _pr_json turns the line into it; any other answer passes as it is.
 set -uo pipefail
@@ -61,7 +61,7 @@ fi
 if [ -f "$_dir/gh.script" ]; then
   if [ "$(head -c2 "$_dir/gh.script")" = '#!' ]; then exec "$_dir/gh.script" "$@"; fi
   set +u +o pipefail
-  if [[ "$*" == *statusCheckRollup,mergeable* || "$*" == *'--json state,mergeCommit -q .' ]]; then
+  if [[ "$*" == *statusCheckRollup,mergeable* || "$*" == *'--json state,mergeCommit -q .' || "$*" == *'--json state,mergeCommit,headRefOid -q .' ]]; then
     _out=$(. "$_dir/gh.script")
     rc=$?
     read -ra _line <<<"$_out" || :

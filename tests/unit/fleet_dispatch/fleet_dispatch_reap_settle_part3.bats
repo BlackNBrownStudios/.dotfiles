@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_settle.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 161 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_settle.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
@@ -21,8 +20,10 @@ load 'common'
 # ar-7266: a phase another piece of work landed had no way to close, so its session cancelled the item and the cancel
 # guard asked the human "drop the duplicate?". NEGATIVE CONTROLS: an open line, an unmerged PR, the item's own PR and no plan.
 # The item whose own PR merged closes done ok on that PR (settle_queued_merged, ar-10522), never landed_by_other.
-@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR or no plan leaves it, and its own merged PR closes it as its own (ar-7266, ar-10522)" {
+@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR or no plan leaves it, and its own merged PR goes to agent-land as its own (ar-7266, ar-10522, ar-12298)" {
   pr_item OPEN
+  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; false'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   rm "$(qitem running fix-crash)"
   plan="$SANDBOX/landed-plan.md"
   printf '# p\n\n## Phases\n\n- [x] P1 one (#12)\n- [ ] P2 two\n- [x] P3 three, by other work (o/game#12)\n- [x] P4 four, ticked with no PR\n- [x] P5 five (#12)\n' > "$plan"
@@ -47,8 +48,10 @@ load 'common'
   assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" outcome)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|unrated|o/game#12|$OID"
   [ ! -e "$FLEET_DISPATCH_DIR/landed-wait/lp-p13" ] || fail "the closed item's wait stamp was kept"
   for s in lp-p2 lp-p4 noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-own.md)
-  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok||o/game#12|$OID"
+  # Its own merged PR goes to a headless agent-land, whose finish records the merge and closes it (ar-12298).
+  grep -q '^systemd-run --user --unit fleet-land-lp-own .*agent-land 12 --repo o/game --item lp-own$' "$NOTES_FIXTURE/calls.log" || fail "no headless agent-land for lp-own"
+  f=$(qitem queued lp-own) && [ -n "$f" ] || fail "lp-own left the queue before agent-land recorded it"
+  assert_equal "$(qfield "$f" end_reason)|$(qfield "$f" headless_land | cut -d' ' -f1)" "|$OID"
   run cmd_reap
   assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
 }
@@ -171,9 +174,9 @@ load 'common'
 
 # ar-10196: 49 of 194 queued items were later plan phases held after the phase before, work nothing could start.
 # The first phase runs on a live session, as it does in the fleet. An item with no plan goes too (ar-10197). NEGATIVE
-# CONTROLS: an after: item with no row, one that records a PR, a shaping item and a phase a queued item outside the chain
+# CONTROLS: an after: item with no row, a shaping item and a phase a queued item outside the chain
 # waits after stay queued.
-@test "reap: a queued item held after an item with a row goes back to its row gated #after/, the ones after it too; no row, a PR, shaping or an outside follower keeps it (ar-10196)" {
+@test "reap: a queued item held after an item with a row goes back to its row gated #after/, the ones after it too; an item with a PR goes too; no row, shaping or an outside follower keeps it (ar-10196, ar-12145)" {
   project game beta "$SANDBOX/repos/game"
   plan="$SANDBOX/chain-plan.md"
   # One phase per item: a phase another live item holds is refused (addcheck.rs, the plan phase check).
@@ -199,6 +202,8 @@ load 'common'
   q of-p1 gm-9 -
   q of-p2 gm-10 of-p1 6
   q of-x - of-p2
+  # a machine filer's item with no row, which no return files one for (a hand add gets one, ar-12084)
+  agent-queue set of-x from=auto:plans >/dev/null
   q sh-p1 gm-11 -
   q sh-p2 gm-12 sh-p1 7
   agent-queue set sh-p2 tags=shaping >/dev/null
@@ -210,12 +215,12 @@ load 'common'
   assert_called 'tag --add after/gm-2 gm-3'
   assert_called 'tag --add after/gm-1 gm-8'
   [ -n "$(qitem running gp-p1)" ] || fail "the running phase moved"
-  for s in gp-p2 gp-p3 np; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in nr-p1 nr-p2 pr-p1 pr-p2 of-p1 of-p2 of-x sh-p1 sh-p2; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  for s in gp-p2 gp-p3 np pr-p2; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in nr-p1 nr-p2 pr-p1 of-p1 of-p2 of-x sh-p1 sh-p2; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
   # Nothing left to return: the next pass gates no row.
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_equal "$(grep -c 'returned to its board row' "$FLEET_DISPATCH_JOURNAL")" 2
+  assert_equal "$(grep -c 'returned to its board row' "$FLEET_DISPATCH_JOURNAL")" 3
   ! grep -q 'tag --add after/' "$NOTES_FIXTURE/calls.log" || fail "a second pass gated a row again"
 }

@@ -18,11 +18,10 @@
 #
 # Row sources and the config keys (SESSIONIZER_ROOTS / _PRUNE / _DEPTH, WT_ROOT,
 # TMUX_SERVERS_DIR): README.md, "Projects and worktrees (Prefix+f)". Which world a row lands in
-# is worlds.sh's answer; the rule is in .config/tmux-servers/README.md.
+# is `tmux-world`'s answer; the rule is in .config/tmux-servers/README.md.
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
-. "${SELF%/*}/worlds.sh" || exit 1
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1   # wt_root
 
@@ -55,7 +54,7 @@ declared_dirs() {
   local world name dir
   while read -r world name dir; do
     [ -d "$dir" ] && printf '%s\n' "$dir"
-  done <<< "$(world_rows)"
+  done <<< "$(tmux-world rows)"
   return 0
 }
 
@@ -203,11 +202,11 @@ cmd_pick() {
 go() {
   local dir="$1" world name
   [ -d "$dir" ] || panel_die "not a directory: $dir"
-  read -r world name <<< "$(world_route "$dir")"
+  read -r world name <<< "$(tmux-world route "$dir")"
 
   # It lives somewhere else: hand the hop to tmx, which owns crossing worlds
   # (detach-client -E and `ensure` on the far side). `goto` and not `land`
-  # -- land is the far side and would skip the detach; see servers.sh:_enter.
+  # -- land is the far side and would skip the detach; see `enter` in fleet/src/tmx/land.rs.
   #
   # This is reached from inside a display-popup, which is fine and is not new: Prefix+P
   # (`tmx pick`) is a popup that hops worlds exactly this way.
@@ -215,7 +214,7 @@ go() {
     panel_need tmx
     # A worktree or an undeclared repo is in no manifest, so tmx's ensure cannot wake it and
     # land would fall back to that world's last session. Make it on its own server first.
-    world_of_dir "$dir" >/dev/null ||
+    declared_dirs | grep -qxF -- "${dir%/}" ||
       tmux -L "$world" has-session -t "=$name" 2>/dev/null ||
       tmux -L "$world" new-session -ds "$name" -c "$dir"
     exec tmx goto "$world" "$name"
@@ -235,6 +234,8 @@ case "${1:-}" in
   ;;
 -h | --help) panel_usage ;;
 '')
+  # A hop client's key opens the picker on the machine it came from.
+  if [ -n "${TMUX:-}" ] && tmx redirect popup @src/tmux/sessionizer.sh; then exit 0; fi
   picked="$(cmd_pick)" || exit 1
   selected="${picked#*$'\n'}"
   [ -n "$selected" ] && [ "$selected" != "$picked" ] || exit 0 # cancelled; not an error
@@ -247,3 +248,4 @@ case "${1:-}" in
 -*) panel_die "unknown verb: $1 (try --help)" ;;
 *) go "$1" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

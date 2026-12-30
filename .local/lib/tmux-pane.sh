@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # tmux-pane.sh - what every script that types keys into an existing tmux pane runs first.
-# Sourced by servers.sh (tmx) and editor.sh; run as a program (`bash tmux-pane.sh leave-mode <server>
+# Sourced by editor.sh; run as a program (`bash tmux-pane.sh leave-mode <server>
 # <pane>`) by claude-acct; fleet-shepherd asks tmux itself.
 
 # leave_mode <server> <pane> -- take the pane out of any tmux mode before keys are typed into
@@ -23,3 +23,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     *) echo "usage: tmux-pane.sh leave-mode <server> <pane>" >&2; exit 2 ;;
   esac
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

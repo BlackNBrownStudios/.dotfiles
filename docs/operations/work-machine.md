@@ -1,6 +1,6 @@
 # Work machine
 
-A work machine carries only a clean core of this repo: shell, editor, terminal, desktop, and a Claude Code config with the core rules and no fleet hooks. Nothing of the private overlay or the agent fleet is linked, run or scheduled there, and Claude runs only under the work organization's login.
+A work machine carries only a clean core of this repo: shell, editor, terminal, desktop, and a Claude Code config with the core rules and no fleet hooks. The fleet's own tools (`tmx`, `wt`, `pr-land`, `tmux-tags`, the `/one-shot`, `/go` and `/wind-down` skills and the wind-down hooks) are not linked: the human, 2026-12-29, uses almost none of them there. Nothing of the private overlay or the agent fleet is linked, run or scheduled there, and Claude runs only under the work organization's login.
 
 ## How a machine becomes one
 
@@ -19,11 +19,12 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 | Tool | On a work machine |
 |---|---|
 | `work-deploy` | the deployer: links the manifest, removes everything else |
-| `dotfiles-deploy`, `skill-deploy` | refuse to run (exit 2) and name `work-deploy` |
+| `dotfiles-deploy`, `skill-deploy` | Rust fronts of the fleet crate, not built there; a build of either refuses to run (exit 2) and names `work-deploy` |
 | `dotfiles-autopull` | pulls only `~/.dotfiles`, then runs `work-deploy --apply --quiet`; no private overlay, skills, Rust builds, runners or timers |
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
-| Claude hooks | the global config runs large-read-guard, failed-output-note and the wind-down pair (disarm on a prompt, fire on Stop); this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |
-| `/one-shot`, `/go`, `/wind-down` | job mode (each skill's `references/job-mode.md`, keyed on `machine-role`): no queue item, `pr-land` lands the PR, the wrap-up is a `notes report` in the job's inbox and follow-ups go on the job's project sheet |
+| Claude hooks | `~/.claude/settings.json` is `.claude/settings.json`, this repo's project file, so the same file applies when Claude works in `~/.dotfiles`: it runs large-read-guard and failed-output-note only, and the manifest links those two hooks and `hooklib.py`. The fleet file (`.claude/fleet/settings.json`), its Stop coordinator and the other hooks stay off |
+| tmux | `~/.tmux.conf` is `work-machine/tmux.conf`: it sources the shared `.tmux.conf` and unbinds every key and hook that calls a fleet tool (`tmx`, `wt`, `tmux-tags`, the fleet panels), so a bare `tmux` starts the default server and no key errors |
+| `/one-shot`, `/go`, `/wind-down`, `tmx`, `wt`, `pr-land` | not linked |
 | `claude`, `cl` | refuse to start when logged in to another organization, naming both; `auth`, `mcp`, `update`, `doctor` and `--version` always run |
 
 The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-role.sh` (scripts) and `.ai-rc` (the shell). No file means a personal machine, and nothing changes.
@@ -38,7 +39,7 @@ Everything per job is configuration; the skills and tools are the same on every 
 
 ## Adding something to a work machine
 
-Add a row to `work-machine/manifest`, land it, and let autopull (or `work-deploy --apply`) link it. The row forms are in `work-deploy --help`. The core Claude files are `.claude/core/CLAUDE.md` and `.claude/core/settings.json`. `tests/unit/claude_core_settings.bats` keeps the core settings' env and deny list in step with `.claude/settings.json`.
+Add a row to `work-machine/manifest`, land it, and let autopull (or `work-deploy --apply`) link it. The row forms are in `work-deploy --help`; a directory row may end in `:!<path>` pathspecs that leave files out of it, which is how the fleet's tmux scripts and the wind-down Stop hook stay off. The core Claude files are `work-machine/CLAUDE.md` and the repo's project file `.claude/settings.json`. `tests/unit/claude_core_settings.bats` keeps the core settings in step with the fleet's `.claude/fleet/settings.json`. `tests/unit/work_manifest_calls.bats` fails when a linked shell, settings or tmux file calls a `.local/bin` tool the manifest does not list (guard the call with `command -v`, or leave it out), and `tests/ui/work_tmux.bats` starts tmux on the work config and fails when a key or hook still names one: a new fleet key in `.tmux.conf` needs an `unbind` in `work-machine/tmux.conf`.
 
 ## Troubleshooting
 

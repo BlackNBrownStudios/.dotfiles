@@ -4,7 +4,7 @@ The tracked files here are this README and `prompts/`. (The directory keeps its 
 
 ## Files
 
-`notes-version-summary` pulls the git log for a version's "critical changes" from the project's checkout and its `path` inside it, both from the project registry (`project_repo_path` and `project_field <p> path` in `project-name.sh`). A project with no checkout on this machine still gets a summary from the frozen note's own body, just without commit context. Ticket/PR refs (`#490`, `VK-123`, `CU-abc`) are auto-extracted from the note body and commit subjects and appended as a `Tickets:` line, shown only when refs are found. A `repos` file left here from before is no longer read.
+`notes-version-summary` pulls the git log for a version's "critical changes" from the project's checkout and its `path` inside it, both from the project registry (the repo its `paths` map to the project, and the tracker's `path`). A project with no checkout on this machine still gets a summary from the frozen note's own body, just without commit context. Ticket/PR refs (`#490`, `VK-123`, `CU-abc`) are auto-extracted from the note body and commit subjects and appended as a `Tickets:` line, shown only when refs are found. A `repos` file left here from before is no longer read.
 
 ### `prompts/` - what the model is told (tracked)
 

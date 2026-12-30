@@ -52,7 +52,7 @@ fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
     let (mut dirty, mut ahead) = (0, 0);
     if Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]) {
         let base = origin_base(&cwd);
-        (dirty, ahead) = gitfacts::unlanded_here(conf.lib_dir(), &cwd, &base, origin_base);
+        (dirty, ahead) = gitfacts::unlanded_here(&cwd, &base, origin_base);
         row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
     }
     let mut row = items_now(row, me);
@@ -149,10 +149,11 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
         Some(pr) => (true, pr),
         // Only a row that says it has no PR, on a branch that is not the default one (an unresolved base reads nothing).
         None => {
-            let branch = gitfacts::git_out(cwd, &["branch", "--show-current"]).unwrap_or_default();
+            let branch = agent_core::forge::remote::git(cwd, &["branch", "--show-current"])
+                .unwrap_or_default();
             let branch = branch.trim().to_string();
             let says_none = blockers(&row).iter().any(|b| b.ends_with(NO_PR));
-            let on_base = gitfacts::after_slash(base) == branch;
+            let on_base = crate::text::after_slash(base) == branch;
             if base.is_empty() || branch.is_empty() || on_base || !says_none {
                 return Ok(row);
             }
@@ -305,7 +306,6 @@ mod tests {
             stale_min: 120,
             hung: "hung".into(),
             ended: "ended".into(),
-            canary: "^canary-".into(),
         }
     }
 

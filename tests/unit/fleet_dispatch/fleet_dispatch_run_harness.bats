@@ -25,76 +25,38 @@ case "$1" in log) echo run-9 ;; classify)
   assert_equal "$(qfield "$(qitem running fix-menu)" agent)" codex
   assert_not_called 'opencode run'
   assert_not_called 'room --source ocfree'
-  # With its project on the list it is still refused: a sandboxed run takes canary items only.
+  # With its project on the list it is still refused: a sandboxed run takes only a promoted class or a trainee row.
   harness_set '.harnesses.ocfree.projects = ["dotfiles", "game"]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'queue item pin-free has no source with room it may run on: ocfree: runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:)'
+  assert_output --partial 'queue item pin-free has no source with room it may run on: ocfree: runs in a sandbox that sees its worktree alone, so it takes only a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee)'
   assert_not_called 'opencode run'
-  # Positive control: the same pinned item, a canary, starts on ocfree, so each refusal above came
-  # from the allowlist or the canary rule and nothing else.
-  canary_item pin-free c-1
+  # Positive control: the same pinned item, a trainee row, starts on ocfree, so each refusal above came
+  # from the allowlist or the sandbox gate and nothing else.
+  trainee_item pin-free ocfree beam
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item pin-free on ocfree (beam), the harness it is pinned to'
   assert_called "OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-ocfree.json")"
   assert_called 'srt --settings'
 }
 
-# 2026-11-19: a spent 5h budget refused eight runs in one burst (ar-3778); a held source takes no canary start.
-@test "provider hold: a canary pinned to a source whose run ended on a provider refusal waits until the window passes, then starts" {
+# 2026-11-19: a spent 5h budget refused eight runs in one burst (ar-3778); a held source takes no sandboxed start.
+@test "provider hold: a trainee row pinned to a source whose run ended on a provider refusal waits until the window passes, then starts" {
   route_ready; ocfree_ready
   harness_set '.harnesses.ocfree.projects = ["game"]'
   srcs ocfree:ok:0.1
-  agent-queue add --project game --slug pin-free --agent ocfree --priority urgent "Canary eval c-1" >/dev/null
+  agent-queue add --project game --slug pin-free --agent ocfree --priority urgent "Fix the free menu" >/dev/null
   agent-queue set pin-free model=beam >/dev/null
-  canary_item pin-free c-1
+  trainee_item pin-free ocfree beam
   export FLEET_DISPATCH_STATE="$BATS_TEST_TMPDIR/state"; mkdir -p "$FLEET_DISPATCH_STATE"
   printf 'earlier-run\tocfree\t%s\n' "$(( $(date +%s) + 3600 ))" > "$FLEET_DISPATCH_STATE/provider-ends.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'ocfree: a run on ocfree ended on a provider refusal, so it takes no start until'
-  [ -n "$(qitem queued pin-free)" ] || fail "the canary started on a held source: $output"
+  [ -n "$(qitem queued pin-free)" ] || fail "the item started on a held source: $output"
   assert_not_called 'opencode run'
   # Positive control: the window passed, and the same item starts.
   printf 'earlier-run\tocfree\t%s\n' "$(( $(date +%s) - 60 ))" > "$FLEET_DISPATCH_STATE/provider-ends.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item pin-free on ocfree (beam)'
-}
-
-# 2026-11-29 (ar-4554): three agy-claude canaries sat queued 14-19.5h while agy-3p ran over its weekly pace, and
-# the queued age p90 read 850-1130m against its 420m bound: held_return sent back board items only.
-@test "held_return: a canary its pinned source has held DISPATCH_STARVED_MIN goes back to its lane; a fresh one, a Claude canary and a board item stay" {
-  route_ready; ocfree_ready
-  harness_set '.harnesses.ocfree.projects = ["game"]'
-  srcs ocfree:reserve:0.1
-  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
-  export DISPATCH_STARVED_MIN=60
-  local s
-  for s in held fresh; do
-    agent-queue add --project game --slug "c-$s" --agent ocfree "Canary eval c-$s" >/dev/null
-    agent-queue set "c-$s" model=beam >/dev/null
-    canary_item "c-$s" "c-$s"
-  done
-  agent-queue add --project game --slug c-claude "Canary eval c-claude" >/dev/null
-  canary_item c-claude c-claude
-  agent-queue add --project game --slug pin-board --agent ocfree --from board:game:gm-9 "Fix the menu" >/dev/null
-  agent-queue set pin-board model=beam >/dev/null
-  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued c-held)" "$(qitem queued c-claude)" "$(qitem queued pin-board)"
-  # A dry run sends nothing back.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_not_called 'fleet-bench canary release'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'returned canary c-held to its lane: its source holds it (ocfree: ocfree: inside its reserve)'
-  assert_called 'fleet-bench canary release c-held --why queued 60m or more and held by its source: ocfree: ocfree: inside its reserve'
-  assert_not_called 'fleet-bench canary release c-fresh'
-  assert_not_called 'fleet-bench canary release c-claude'
-  assert_not_called 'fleet-bench canary release pin-board'
-  grep -q 'returned canary c-held to its lane: held by its source' "$FLEET_DISPATCH_JOURNAL" || fail "the release left no log line"
-  # Negative control: a source with room holds nothing, so the held canary starts and none goes back.
-  : > "$NOTES_FIXTURE/calls.log"
-  srcs ocfree:ok:0.1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_not_called 'fleet-bench canary release'
-  assert_output --partial 'on ocfree (beam), the harness it is pinned to'
 }
 
 # ar-5893: fleet-bench sources reads the hold through this verb, not the ledger.

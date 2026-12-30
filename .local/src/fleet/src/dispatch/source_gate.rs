@@ -1,16 +1,15 @@
 //! Whether a source, a model's own route or a ladder harness takes a start now: the one answer the
-//! route, the canary return, the trainee floor and a direct run read, so what would refuse a start
+//! route, the trainee floor and a direct run read, so what would refuse a start
 //! skips the pick instead of failing on every pass.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
-//! source-held H M SRC                    why SRC takes no start of harness H's model M now, exit 0, or nothing and exit 1 (canary-return.sh)
 //! ladder-open H                          why H takes no more ladder rows, exit 1, or nothing and exit 0 (trainee.sh)
 //! trainee-route-holds H...               a JSON object, source -> why, of each source one of whose trainee routes is refused (trainee.sh)
 //! direct-why --verdict V H M             why the pair cannot run the item on stdin directly, exit 1, or nothing and exit 0 (trainee.sh)
 
 use super::ladder;
-use super::op::{answer, item, text_out, Ops};
+use super::op::{answer, item, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
 use crate::ask::sys::Ran;
@@ -27,7 +26,7 @@ const MAX_WAITING: f64 = 2.0;
 /// shared_read (pace.sh) for a read this process makes: the answer kept under PICK_SHARE for the
 /// round of picks, in the files that function keeps, so a bash reader and this one share one read.
 fn shared(key: &str, read: impl FnOnce() -> Ran) -> Ran {
-    let Some(dir) = sys::var("PICK_SHARE") else {
+    let Some(dir) = crate::env_set("PICK_SHARE") else {
         return read();
     };
     let base = Path::new(&dir).join(key.replace('/', "%"));
@@ -67,7 +66,7 @@ impl Sources {
         Sources {
             map: ladder::harness_map(&file),
             file,
-            rows: sys::var("ACCT_ROWS")
+            rows: crate::env_set("ACCT_ROWS")
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null),
             ladders: RefCell::default(),
@@ -211,7 +210,7 @@ impl Sources {
     /// Why the pair cannot run the item directly. A trainee pair that model-lane score promoted for a
     /// class (the ladder's third rung) is in the verdict's `direct` for that class, apart from a
     /// lane's `promoted`, which is no licence to land unreviewed. It runs a row the ladder's row gate
-    /// lets through, of any #pts, still in its sandbox, at tier 1 and inside the harness's ladder
+    /// lets through, of any size, still in its sandbox, at tier 1 and inside the harness's ladder
     /// slots, and its diff lands on CI with no review (dispatch/direct.rs).
     pub(super) fn direct_why(
         &self,
@@ -256,7 +255,7 @@ pub(super) fn names(verdict: &Value, key: &str, pair: &str) -> bool {
 /// is unreadable. One read of the active items serves a round of picks.
 fn waiting(h: &str) -> Option<usize> {
     let r = shared("active-queue", || {
-        let (code, out) = super::snap::active(&sys::var("SCRATCH").unwrap_or_default());
+        let (code, out) = super::snap::active(&crate::env_set("SCRATCH").unwrap_or_default());
         Ran {
             code,
             out,
@@ -270,12 +269,6 @@ fn waiting(h: &str) -> Option<usize> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("source-held", &[], 3, |c| {
-        let s = Sources::load();
-        let (h, src) = (c.word(0, "a harness")?, c.word(2, "a source")?);
-        let why = s.held(h, c.words.get(1).map_or("", String::as_str), src);
-        Ok(why.map_or(1, |w| text_out(&w)))
-    }),
     ("ladder-open", &[], 1, |c| {
         let conf = Gate::load()?.conf;
         let h = c.word(0, "a harness")?;

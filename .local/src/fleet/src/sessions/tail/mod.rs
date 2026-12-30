@@ -99,7 +99,6 @@ pub const CELLS: &[&str] = &[
     "qpr",
     "mdl",
     "harn",
-    "icanary",
     "qdir",
     "qslot",
     "iat",
@@ -216,11 +215,6 @@ fn first_word(s: &str) -> &str {
 }
 fn after_word(s: &str) -> &str {
     s.split_once(' ').map_or(s, |(_, b)| b)
-}
-
-/// `${s:0:n}`.
-fn head(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 /// A tab-separated pair as `IFS=$'\t' read -r a b` splits it.
@@ -546,10 +540,10 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
     if !v.stopat.is_empty() {
         fact = format!("{fact} at {}", v.stopat);
     }
-    if bucket == format!("STALLED PR #{pr} conflicts with the default branch") {
-        fact = format!("{fact} base {}", head(c.v("fork"), 12));
+    if bucket.ends_with(&format!("PR #{pr} conflicts with the default branch")) {
+        fact = format!("{fact} base {}", crate::store::text::cut(c.v("fork"), 12));
     } else if c.v("state") == "OPEN" && c.v("oid") != "-" {
-        fact = format!("{fact}@{}", head(c.v("oid"), 12));
+        fact = format!("{fact}@{}", crate::store::text::cut(c.v("oid"), 12));
     }
     let sid = c.v("sid");
     Fact {
@@ -703,7 +697,6 @@ const COLS: &[Col] = {
         Or("mdl", "-"),
         Or("harn", "-"),
         Or("parkn", "0"),
-        Or("icanary", "-"),
         Pit,
         WaitProject,
         Cpri,

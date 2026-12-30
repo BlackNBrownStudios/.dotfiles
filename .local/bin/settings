@@ -37,7 +37,7 @@
 #   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
 #                                                 GROUP.* key with an override or window in force
 #
-# KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
+# KEY is namespaced, <group>.<NAME> (pace.PACE_SLACK_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
 # type inside its registry bounds. A window beats the standing override; when it ends, the standing
 # one or the default is back with no timer. A standing override left past stale_days is a second
@@ -731,3 +731,4 @@ case "${1:-}" in
     overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

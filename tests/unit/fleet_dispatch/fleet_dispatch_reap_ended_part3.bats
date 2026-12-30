@@ -1,13 +1,12 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 156 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
 
 
 # ar-9811: two runs ended without the final landing and it sat DISPATCH_ORPHAN_HOURS unreleased, so reap asks the human, and the partial waits on that
-# ask in queued/, held by its ask: tag (ar-10131); the answer releases it with the partial kept.
+# ask on its board row (ar-10131, ar-11992); the answer and the row's promote bring it back with the partial kept.
 @test "reap: a partial whose second run ended without its final landing is held on one ask, and the answer releases it" {
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#13 landed_by=s1=o/game#12 >/dev/null
@@ -18,15 +17,16 @@ load 'fleet_dispatch_reap_ended'
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   grep -q 'merged as a partial and two runs ended without the final landing' "$HOME/.agent/asks/game/$id.md"
   assert_not_called 'ptask game --owner agent add'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .open_pr, (.tags | test("(^| )ask:'"$id"'(=| |$)"))] | join(" ")')" 'queued yes o/game#13 true'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .end_reason, .partial, .open_pr] | join(" ")')" 'done returned yes o/game#13'
   run agent-queue next --json
   assert_failure
   run cmd_reap
   refute_output --partial 'fix-crash'
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
   run agent-queue next --json
   assert_equal "$(jq -r .slug <<<"$output")" fix-crash
@@ -46,8 +46,8 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
   [ -n "$id" ] || fail 'an asked marker with no ask on the item posted none'
-  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
 }
 
 # ar-7078: ar-4985 parked in review on 2026-11-24 01:46 with .dotfiles#3343 open; it merged at 03:02 and the
@@ -103,7 +103,7 @@ load 'fleet_dispatch_reap_ended'
   id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
   run cmd_reap
   grep -q "queue item fix-crash queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL" || fail "the hold was not logged"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask:$id=a+b"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask/$id/a/b"
   run agent-queue next --json
   assert_failure
   run cmd_reap
@@ -125,20 +125,21 @@ load 'fleet_dispatch_reap_ended'
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   grep -q 'reap has not read PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_not_called 'ptask game --owner agent add'
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
-  # read again, it waits on the human's answer, which releases it onto its open PR
+  # read again, it waits on its row for the human's answer, which with the row's promote brings it back onto its open PR
   printf 'OPEN - 1111111111111111111111111111111111111111 PENDING\n' > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
-  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a PR read again left its stuck marker"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a closed item kept its stuck marker"
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  promote_back
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr] | join(" ")')" "queued o/game#12"
 }
 
 
@@ -167,7 +168,7 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost to a reboot)'
   refute_output --partial 'failed queue item fix-crash'
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .salvage, .lost, .oom // "-"] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a|-'   # a reboot is no mark on the host (place_host)
+  assert_equal "$(jq -r '[.state, .salvage, .lost, .oom // "-"] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a|-'   # a reboot is no mark on the host (pick_item)
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, which booted at 2026-11-03T11:00:00Z after the run started; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   # The worker answers again, so the dead run's tree is archived there, not left holding a slot (ar-10366).
   grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the rebooted run's tree on its worker"

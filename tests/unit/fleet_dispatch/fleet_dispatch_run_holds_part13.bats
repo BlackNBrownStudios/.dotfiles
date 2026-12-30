@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split off fleet_dispatch_run_holds_part10.bats to keep each file under 220 s (ar-10489).
-# shard-seconds: 104 (main run 50370465881's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 
@@ -9,8 +8,8 @@ load 'fleet_dispatch_run_holds'
 @test "room record: a worker's free unit is room only for an item it takes; an item that stays here on full units records room 0 (ar-4935)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
-  # the pace has room for more, but this machine's memory holds no session (0 above the 20% floor)
-  export ACCT_FLEET_CAP=10 FLEET_HOST=holder-a
+  # this machine's memory holds no session (0 above the 20% floor)
+  export FLEET_HOST=holder-a
   printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
   agent-queue add --project game --slug stays-here --priority high --tags cloud-ok "stays here" >/dev/null
@@ -27,7 +26,7 @@ load 'fleet_dispatch_run_holds'
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   # this machine's memory holds 1 session and the worker 2: free units alone read room 3
-  export ACCT_FLEET_CAP=10 FLEET_HOST=holder-a
+  export FLEET_HOST=holder-a
   printf 'MemTotal: 10485760 kB\nMemAvailable: 3670016 kB\n' > "$DISPATCH_MEMINFO"
   WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
   agent-queue add --project game --slug stays-a --priority high --tags cloud-ok "stays a" >/dev/null
@@ -73,12 +72,12 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ -s "$f" ] || fail "no room record: $output"
   assert_not_called 'wt new'
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"machine"]'   # the gate held it (ar-10368)
   # NEGATIVE CONTROL: under the load pace the same item starts, and the read that started it owed that start
   echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_called 'wt new'
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,1,null]'
 }
 
 # ar-11042: a judge that failed ends the pass FAILED, but after its queue pass: the picks were known, so an item they held
@@ -95,7 +94,7 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'could not judge the new rows'
   assert_equal "$(outcome)" FAILED
   assert_not_called 'wt new'
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"cluster"]'   # the pick's hold, named (ar-10368)
 }
 
 # /code-review high on ar-9861: the room line waits for its read's picks, and only a timed pass arms pass_stopped, so a

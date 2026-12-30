@@ -24,7 +24,7 @@ wt_archive_refs_clear() {
 bundle_rooted() {
   [ -n "$(git -C "$3" for-each-ref --count=1 refs/remotes/ 2>/dev/null)" ] || return 0
   [ -n "$(LC_ALL=C sed -n '/^$/q; /^-/{p;q}' "$1")" ] && return 0
-  panel_fail "kept $2: its HEAD shares no history with any remote of $(wt_repo_name "$3"), so its bundle would carry a whole foreign history; push its branch to save that work"
+  panel_fail "kept $2: its HEAD shares no history with any remote of $(panel_session_name "$3"), so its bundle would carry a whole foreign history; push its branch to save that work"
   return 3
 }
 
@@ -59,19 +59,19 @@ cmd_archive() {
   1) ;;
   *) panel_fail "kept $name: $work"; return 2 ;;
   esac
-  occ=$(wt_occupied_reason "$path") || { panel_fail "kept $name: $occ"; return 1; }
-  ! out=$(wt_submodule_worktrees "$path") || { panel_fail "kept $name: a submodule worktree lives off it: $out"; return 1; }
+  occ=$(agent-core wt occupied-reason "$path") || { panel_fail "kept $name: $occ"; return 1; }
+  ! out=$(agent-core wt submodule-worktrees "$path") || { panel_fail "kept $name: a submodule worktree lives off it: $out"; return 1; }
   # A bundle of the superproject holds none of a submodule's own commits or edits.
   while IFS=$'\t' read -r _ sub; do
     [ -e "$path/$sub/.git" ] || continue
-    [ -z "$(git -C "$path/$sub" status --porcelain 2>/dev/null)" ] && wt_submodule_pushed "$path/$sub" ||
+    [ -z "$(git -C "$path/$sub" status --porcelain 2>/dev/null)" ] && agent-core wt submodule-pushed "$path/$sub" ||
       { panel_fail "kept $name: submodule $sub holds work its bundle would not save"; return 1; }
-  done < <(wt_submodule_list "$path")
+  done < <(agent-core wt submodule-list "$path")
 
-  main=$(wt_main_repo "$path") || { panel_fail "kept $name: cannot resolve its repo"; return 2; }
-  repo=$(wt_repo_name "$main")
+  main=$(main_checkout "$path") || { panel_fail "kept $name: cannot resolve its repo"; return 2; }
+  repo=$(panel_session_name "$main")
   lock=$(wt_archive_lock "$repo")
-  wt_lock "$lock" || { panel_fail "kept $name: another archive or revive of $repo is running"; return 2; }
+  agent-core wt lock "$lock" || { panel_fail "kept $name: another archive or revive of $repo is running"; return 2; }
   wt_archive_refs_clear "$main"
   wt_archive_tree "$path" "$main" "$repo"
   rc=$?
@@ -89,27 +89,42 @@ wt_unsaved_gitlinks() {
   ls=$(git -C "$1" -c core.quotePath=false ls-tree -r "$2") || return 1
   # The leading blank line keeps the first file non-empty, so NR == FNR never spills into the second.
   awk -F'\t' 'NR == FNR { ok[$0] = 1; next } substr($1, 1, 7) == "160000 " && !($2 in ok) { print $2 }' \
-    <(echo; wt_submodule_list "$1" | cut -f2) <(printf '%s\n' "$ls")
+    <(echo; agent-core wt submodule-list "$1" | cut -f2) <(printf '%s\n' "$ls")
+}
+
+# wt_snapshot_tree <path> -- prints the tree of <path>'s working files, uncommitted work included,
+# built in a scratch index. On failure it prints git's first error line and returns 1. Run it in
+# $(...): its EXIT trap removes the index on a kill (add -A takes minutes on a large tree) and ends
+# with the subshell, so the caller's own EXIT trap is untouched.
+wt_snapshot_tree() {
+  local path=$1 gidx idx out tree
+  gidx=$(git -C "$path" rev-parse --path-format=absolute --git-path index) || return 1
+  idx=$(mktemp) || return 1
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -f $(printf '%q' "$idx")" EXIT
+  # A copy of the tree's own index keeps its stat cache, so add -A hashes only what changed (a
+  # Unity tree is 15-20 GB); a tree with no index starts from HEAD.
+  if { cp "$gidx" "$idx" 2>/dev/null || GIT_INDEX_FILE=$idx git -C "$path" read-tree HEAD; } &&
+    out=$(GIT_INDEX_FILE=$idx git -C "$path" add -A 2>&1) && tree=$(GIT_INDEX_FILE=$idx git -C "$path" write-tree); then
+    printf '%s\n' "$tree"
+  else
+    grep -m1 -e '^error:' -e '^fatal:' <<<"$out"
+    tree=
+  fi
+  rm -f "$idx"; trap - EXIT
+  [ -n "$tree" ]
 }
 
 # wt_archive_tree <path> <main> <repo> -- cmd_archive's bundle-verify-remove, under its lock.
 wt_archive_tree() {
-  local path="$1" main="$2" repo="$3" name branch head ref tree idx snap dir file out rc
+  local path="$1" main="$2" repo="$3" name branch head ref tree snap dir file out rc
   name=${path##*/}
-  branch=$(wt_branch_of "$path")
+  branch=$(git -C "$path" branch --show-current 2>/dev/null)
   head=$(git -C "$path" rev-parse HEAD) || { panel_fail "kept $name: no HEAD"; return 2; }
   if [ -n "$branch" ]; then ref="$WT_ARCHIVE_REFS/branch/$branch"; else ref="$WT_ARCHIVE_REFS/detached"; fi
-  idx=$(mktemp) || return 2
-  # A copy of the tree's own index keeps its stat cache, so add -A hashes only what changed (a
-  # Unity tree is 15-20 GB); a tree with no index starts from HEAD.
-  if { cp "$(git -C "$path" rev-parse --path-format=absolute --git-path index)" "$idx" 2>/dev/null ||
-    GIT_INDEX_FILE=$idx git -C "$path" read-tree HEAD; } && out=$(GIT_INDEX_FILE=$idx git -C "$path" add -A 2>&1) &&
-    tree=$(GIT_INDEX_FILE=$idx git -C "$path" write-tree); then
-    rm -f "$idx"
-  else
-    rm -f "$idx"
-    # A nested repo with no commit fails add -A ("does not have a commit checked out"); name it.
-    out=$(grep -m1 -e '^error:' -e '^fatal:' <<<"$out")
+  # A nested repo with no commit fails add -A ("does not have a commit checked out"); out names it.
+  if ! tree=$(wt_snapshot_tree "$path"); then
+    out=$tree
     panel_fail "kept $name: could not snapshot its uncommitted work${out:+: $out}"
     return 2
   fi
@@ -163,18 +178,18 @@ cmd_bundle_state() {
   name=${file##*/}
   name=${name%@*}
   main=$(wt_repo_of_name "$name") || { printf 'unknown\tno repo cuts worktrees named like %s\n' "$name"; return 2; }
-  repo=$(wt_repo_name "$main")
+  repo=$(panel_session_name "$main")
   git -C "$main" bundle verify -q "$file" >/dev/null 2>&1 || { printf 'unknown\tthe bundle does not verify against %s\n' "$main"; return 2; }
   heads=$(git -C "$main" bundle list-heads "$file") || { printf 'unknown\tcannot read the bundle\n'; return 2; }
   ref=$(awk -v p="$WT_ARCHIVE_REFS/" '$2 ~ "^" p "(branch/|detached$)" { print $2; exit }' <<<"$heads")
   [ -n "$ref" ] || { printf 'unknown\tnot a wt archive\n'; return 2; }
   case "$ref" in "$WT_ARCHIVE_REFS"/branch/*) branch=${ref#"$WT_ARCHIVE_REFS"/branch/} ;; esac
   lock=$(wt_archive_lock "$repo")
-  wt_lock "$lock" || { printf 'unknown\tan archive or revive of %s is running\n' "$repo"; return 2; }
+  agent-core wt lock "$lock" || { printf 'unknown\tan archive or revive of %s is running\n' "$repo"; return 2; }
   wt_archive_refs_clear "$main"
   if git -C "$main" fetch -q "$file" "+$ref:$ref" 2>/dev/null &&
     head=$(git -C "$main" rev-parse --verify "$ref^" 2>/dev/null); then
-    def=$(wt_default_branch "$main") && base=$(wt_base_ref "$main" "$def") || base=''
+    def=$(agent-core wt default-branch "$main") && base=$(agent-core wt base-ref "$main" "$def") || base=''
     n=$(git -C "$main" rev-list --count "$head" --not --remotes 2>/dev/null) || n=''
     if [ -z "$n" ]; then
       printf 'unknown\tcannot count its commits\n'
@@ -184,7 +199,7 @@ cmd_bundle_state() {
       # remote whatever HEAD's state, so it alone keeps the bundle.
       what=''
       if [ "$n" -gt 0 ] && ! { [ -n "$base" ] && git -C "$main" merge-base --is-ancestor "$head" "$base"; } &&
-        ! wt_in_merged_pr "$main" "$branch" "$head"; then
+        ! agent-core wt in-merged-pr "$main" "$branch" "$head"; then
         what="$n commits"
       fi
       git -C "$main" diff --quiet "$head" "$ref" 2>/dev/null || what="${what:+$what and }uncommitted work"
@@ -214,9 +229,9 @@ wt_revive_bundle() {
   name=${name%@*}
   path="$WT_ROOT/$name"
   { [ ! -e "$path" ] && [ ! -L "$path" ]; } || panel_die "$name is taken: another tree is there now"
-  ! wt_session_exists "$name" || panel_die "$name is taken: a live session holds the name"
+  ! agent-core wt session-server "$name" >/dev/null || panel_die "$name is taken: a live session holds the name"
   main=$(wt_repo_of_name "$name") || panel_die "no repo cuts worktrees named like $name"
-  repo=$(wt_repo_name "$main")
+  repo=$(panel_session_name "$main")
   git -C "$main" bundle verify -q "$file" >/dev/null 2>&1 || panel_die "$file does not verify against $main"
   heads=$(git -C "$main" bundle list-heads "$file") || panel_die "cannot read $file"
   ref=$(awk -v p="$WT_ARCHIVE_REFS/" '$2 ~ "^" p "(branch/|detached$)" { print $2; exit }' <<<"$heads")
@@ -224,11 +239,11 @@ wt_revive_bundle() {
   case "$ref" in "$WT_ARCHIVE_REFS"/branch/*) branch=${ref#"$WT_ARCHIVE_REFS"/branch/} ;; esac
   lock="$WT_LOCK_DIR/new-$repo.lock"
   alock=$(wt_archive_lock "$repo")
-  wt_lock "$lock" || panel_die "already preparing a worktree for $repo"
-  wt_lock "$alock" || { rm -f "$lock"; panel_die "an archive or revive of $repo is running"; }
+  agent-core wt lock "$lock" || panel_die "already preparing a worktree for $repo"
+  agent-core wt lock "$alock" || { rm -f "$lock"; panel_die "an archive or revive of $repo is running"; }
   # shellcheck disable=SC2064 # expand now: these are local, and gone by the time EXIT fires
   trap "wt_archive_refs_clear $(printf '%q' "$main"); rm -f $(printf '%q %q' "$lock" "$alock")" EXIT
-  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
+  ! agent-core wt slot-claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   wt_archive_refs_clear "$main"
   git -C "$main" fetch -q "$file" "+$ref:$ref" || panel_die "cannot fetch from $file"
   snap=$(git -C "$main" rev-parse --verify "$ref^{commit}") && base=$(git -C "$main" rev-parse --verify "$snap^") ||
@@ -245,7 +260,8 @@ wt_revive_bundle() {
   fi
   host_creds git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
   touch -- "$file"
-  wt_heal_submodule_urls "$path"
+  agent-core wt heal-submodule-urls "$path"
   wt_hold "$path"
   printf 'revived %s from %s on %s\n' "$name" "$file" "${branch:-a detached HEAD}"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

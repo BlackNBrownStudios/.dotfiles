@@ -1,26 +1,34 @@
-//! agent-core: the CLI the shared bash libs call for logic that lives in Rust. One group per lib it
-//! replaced, each its own module; `agent-core <group> <verb> ARGS`. There is no bash tool behind it,
+//! agent-core: the CLI the shared bash libs and hooks call for logic that lives in Rust. One group per
+//! lib or hook it replaced, each its own module; `agent-core <group> <verb> ARGS`. There is no bash tool behind it,
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
 mod audit;
+mod autopull;
 mod budget;
 mod calls;
 mod capabilities;
+mod checkout;
+mod compact;
+mod conf;
+mod context_guard;
+mod factory;
 mod hosts;
 mod judge;
 mod machine_mode;
-pub(crate) mod pick;
+mod plans;
 mod pr_ci;
-mod project;
+pub(crate) mod project;
 mod prom;
+mod prompt;
 mod proof;
 mod sandbox;
 mod session;
 mod settings;
 pub mod state;
-mod telemetry;
+pub mod telemetry;
 mod wake;
+mod wt;
 
 use std::io::Write;
 
@@ -28,7 +36,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -52,16 +60,23 @@ pub fn run(args: &[String]) -> i32 {
     };
     let code = match group.as_str() {
         "audit" => audit::run(rest),
+        "autopull" => autopull::run(rest),
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
+        "checkout" => checkout::run(rest),
+        "compact" => compact::run(rest),
+        "conf" => conf::run(rest),
+        "context-guard" => context_guard::run(rest),
+        "factory" => factory::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
-        "pick" => pick::run(rest),
+        "plans" => plans::run(rest),
         "pr-ci" => pr_ci::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),
+        "prompt" => prompt::run(rest),
         "proof" => proof::run(rest),
         "sandbox" => sandbox::run(rest),
         "live" => session::live(rest),
@@ -70,6 +85,7 @@ pub fn run(args: &[String]) -> i32 {
         "settings" => settings::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
+        "wt" => wt::run(rest),
         g => usage(&format!("unknown group '{g}'")),
     };
     let _ = std::io::stdout().flush();
@@ -90,7 +106,6 @@ mod tests {
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["hosts"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
-        assert_eq!(code(&["pick"]), EX_USAGE);
         assert_eq!(code(&["pr-ci"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "verdict"]), EX_USAGE);
         assert_eq!(code(&["pr-ci", "ci", "extra"]), EX_USAGE);
@@ -99,10 +114,17 @@ mod tests {
         assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
         assert_eq!(code(&["telemetry"]), EX_USAGE);
         assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
-        assert_eq!(code(&["telemetry", "launch-env", "maybe"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "launch-env"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "launch-env", "on", "dir"]), EX_USAGE);
+        assert_eq!(code(&["plans"]), EX_USAGE);
+        assert_eq!(code(&["plans", "tidy"]), EX_USAGE);
+        assert_eq!(code(&["compact", "bogus"]), EX_USAGE);
+        assert_eq!(code(&["context-guard", "extra"]), EX_USAGE);
         assert_eq!(code(&["project"]), EX_USAGE);
         assert_eq!(code(&["project", "slug"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);
+        assert_eq!(code(&["wt"]), EX_USAGE);
+        assert_eq!(code(&["wt", "landed"]), EX_USAGE);
         assert_eq!(code(&["live", "ids", "extra"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f", "x"]), EX_USAGE);

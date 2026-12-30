@@ -37,7 +37,7 @@ upsert_split() {
 # for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
 say_outbox() {
   local held
-  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no new row: a line for it waits in the outbox or was turned away"
+  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '$held': it has no new row: a line for it waits in the outbox or was turned away"
   else say "$1: sent to the outbox, where inbox-triage files it"; fi
 }
 
@@ -45,7 +45,7 @@ say_outbox() {
 # said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
 # One in UPSERT_OWNED is held, which board_upsert said.
 say_rowless() {
-  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: ${3:0:60} has no open board row, so no red item yet"
+  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: $3 has no open board row, so no red item yet"
 }
 
 # board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line> keeps exactly one open agent-board row
@@ -74,8 +74,10 @@ say_rowless() {
 # upsert_split finds no title for, or too long for a cause, is a failed write. A reopen that fails is
 # said and the key is filed as a new row, and a row whose add or edit fails is said and skipped, so
 # one stuck row never stops the pass (ar-4064: one failed add skipped every red fix promotion after
-# it). An add the board's daily cap refuses (exit 6) is said, counted in UPSERT_CAPPED and tried again
-# next pass; a firing alert's row and a red marked urgent pass the cap.
+# it). Every add is --board-only: a red the board's intake gate would keep as an improvement (below
+# high) is refused (exit 6) with nothing written, never sent to the outbox, where the gate turned away
+# about 996 lines a day (ar-12242); its watch or alert is its record. A refusal, by the gate or a
+# pause, is said, counted in UPSERT_CAPPED and asked again next pass.
 # Each write names its row by id (a caused row always has one): the key's row is its first open row
 # with its cause. A twin a race left open on the cause (ar-5690) is dropped as a dup of that row, its
 # children moving under it; a twin being done is left and said.
@@ -131,12 +133,12 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" 2>"$err") || rc=$?; cat "$err" >&2
+      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" --board-only 2>"$err") || rc=$?; cat "$err" >&2
       case $rc in
         0) added=$((added + 1)) ;;
         3) if upsert_owned "$p" "$out" "$err" "$human"; then owned+=("${mem[@]%%$'\t'*}"); else failed+=("$p"); fi ;;
         # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
-        6) say "$p: the board refused this row (a pause or the intake gate); the next pass tries it again"; capped=$((capped + 1)) ;;
+        6) say "$p: the board refused this row (its intake gate or a pause), so nothing was sent; the next pass asks again"; capped=$((capped + 1)) ;;
         4) say_outbox "$p" "$out" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
@@ -267,16 +269,16 @@ upsert_report() {
   local did="$UPSERT_ADDED added, $UPSERT_EDITED refreshed"
   [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
   [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
-  [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's daily cap"
+  [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED refused by the board's intake gate or pause"
   [ ${#UPSERT_OWNED[@]} -eq 0 ] || did+=", ${#UPSERT_OWNED[@]} owned already"
-  did+="${2:+, $2}"
+  did+="${2:+, $2}${3:+; $3}"
   say "$(grep -c . <<<"$1") rows due: $did"
   if [ -n "${UPSERT_FAILED:-}" ]; then
     say "board write failed for $UPSERT_FAILED"
     report_outcome FAILED "board write failed for $UPSERT_FAILED; $did"
     return 1
   elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
-    if [ $((${UPSERT_CAPPED:-0} + ${#UPSERT_OWNED[@]})) -eq 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
+    if [ $((${UPSERT_CAPPED:-0} + ${#UPSERT_OWNED[@]})) -eq 0 ]; then report_outcome NOOP "every row already current${3:+; $3}"; else report_outcome NOOP "$did"; fi
   else
     report_outcome WORKED "$did"
   fi
@@ -335,20 +337,20 @@ triage_filed() {
     if [[ "$route" == owned:?* ]]; then
       trip=$(watch_trip "$key")
       if trip_items "$items" "$trip" </dev/null && cause_op closed "$citems" "$cause" "$trip" 2>/dev/null; then
-        say "triage: $cause (${key:0:60}) closed ok this trip, ${route#owned:} owns it: no row" >&2
+        say "triage: $cause ($key) closed ok this trip, ${route#owned:} owns it: no row" >&2
         continue
       fi
     fi
     if [ "$route" = alert ]; then
       [[ "$standing" != *" $cause "* ]] || continue
       if ask=$(triage_ask_stands "$items" "$cause"); then
-        say "triage: $cause (${key:0:60}) stands on ask $ask: no row" >&2
+        say "triage: $cause ($key) stands on ask $ask: no row" >&2
         standing+="$cause "
         continue
       fi
     fi
     if [ "$cause" != - ] && cause_op proving "$items" "$cause" 2>/dev/null; then
-      say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
+      say "triage: $cause ($key) has a fix its probe cannot read yet: no row" >&2
       continue
     fi
     printf '%s\n' "$line"
@@ -610,7 +612,7 @@ triage_promote() {
     if [ "$route" = alert ]; then
       [[ "$standing" != *" $cause "* ]] || continue
       if ask=$(triage_ask_stands "$items" "$cause"); then
-        say "triage: $cause (${key:0:60}) stands on ask $ask: no item"
+        say "triage: $cause ($key) stands on ask $ask: no item"
         standing+="$cause "
         continue
       fi
@@ -620,14 +622,14 @@ triage_promote() {
     # the window spends it on earlier firings' fixes and asks the human (alert_trip)
     if [[ "$key" == 'check(alert): '* ]]; then
       trip=$(alert_trip "$key")
-      [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
+      [ -n "$trip" ] || { say "triage: $cause ($key) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
     fi
     # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_op tries), and one alert's
     # firing outlasts the window when its CronJob runs less often (ar-10954), so a trip older than that reads the items from the
     # trip: ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip, aged out of the 7 days, and the red was filed again (ar-6326).
     citems=$items
     [[ "$route" != alert && "$route" != owned:?* && "$kind" != ' alert' ]] || trip_items "$items" "$trip" </dev/null ||
-      { say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"; continue; }
+      { say "triage: $cause ($key) cannot read the queue since its trip: no item"; continue; }
     tries=$(cause_op tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # An unreadable count is neither spent nor a try.
     [[ "$tries" =~ ^-?[0-9]+$ ]] || continue
@@ -878,10 +880,11 @@ group_live() {
 # triage_retire <dry> -> closes each check(watch), fix(hold), fix(logs), fix(unit), fix(runner) or check(red) row nobody works (todo, or an agent-board row started with no live item: row_in_hand) whose
 # key left reds_live and whose cause group has no member left in it (group_live), so a recovered fault stops reading as a red; if it comes back, triage files it
 # again. Only a reading that says "not red" closes a row. These stay open: every row when the queue or the
-# board cannot be read, a watch whose probe could not run (ERROR), a log row log_recent does not read
+# board cannot be read, a watch whose probe could not run (ERROR), a watch row until its watch has read OK
+# for TRIAGE_CLEAR_HOLD seconds (its .since), a log row log_recent does not read
 # as recovered (its error in a newest run, too few runs, no ledger), every hold row when a repo's runs
 # could not be read, every unit row when systemctl cannot list the failed units, every alert row until three
-# readings of the alert watch in a row are without its alert (alerts_held),
+# readings of the alert watch in a row, spanning TRIAGE_CLEAR_HOLD, are without its alert (alerts_held),
 # a runner row unless its runner's last-outcome reads a verdict that is not FAILED or STALLED (runner_cleared: off
 # its lease's holder a runner reads no row, which says nothing of it), every check(red) row when TRIAGE_RED_CMD
 # failed, and a ci- hold whose
@@ -921,10 +924,8 @@ triage_retire() {
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
     ! group_live "$row" "$live" || continue
-    # a row: watch still red with no readable since has no key to keep its row by: it stays
-    if n=$(key_watch "$key") && [ -z "$(watch_since "$n")" ]; then
-      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in TRIP|ERROR) continue ;; esac
-    fi
+    # a watch row stays while red with no since, or until its watch reads OK past TRIAGE_CLEAR_HOLD (settle.rs watch_stays)
+    ! { n=$(key_watch "$key") && ! bench_store watch-cleared --watch "$n" --now "$t"; } || continue
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue
     [[ $key == 'check(alert): '* ]] && [ "$held" = '*' ] && continue
@@ -1036,3 +1037,4 @@ triage_act() {
   extra=$(printf '%s' "$([ "$q" -gt 0 ] && echo "$q queued as red fixes")${h:+$([ "$h" -gt 0 ] && echo " $h for the human")}${did:+ $did}" | sed 's/^ //')
   upsert_report "$rows" "$extra"
 }
+# Rust or bash: Rust, `src/triage/` beside improve | carried by: hamster P299 | system: telemetry

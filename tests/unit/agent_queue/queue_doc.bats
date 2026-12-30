@@ -28,9 +28,9 @@ section() {
   awk -v h="## $1" '$0 == h {f=1; next} f && /^## / {exit} f' "$DOC"
 }
 
-# default_of <file> <var>: N from `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
+# default_of <file> <var>: N from `VAR=N`, `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
 default_of() {
-  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
+  sed -nE "s/^$2=([0-9]+)([[:space:]].*)?$/\1/p; s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).
@@ -66,8 +66,9 @@ native_lease_verbs() {
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
   local code doc
+  # One line may carry several case arms (core.sh main's reap and start arms), so each arm is read on its own.
   code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
-    sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
+    sed 's/;;/\n/g' | grep -F 'lease_guard "$1"' | sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
   # A native verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
   code=$(printf '%s\n' "$code" $(native_lease_verbs) | sort)
   [ -n "$code" ]
@@ -266,7 +267,7 @@ conf_value() { sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"'"; }
 
 # jobs_named <doc> <priv> <pub>: every runner agent-land files a job item for (`"<runner> {slug}"`) is named in
 # Job items, and every runner Job items names (`<runner>` (`agentctl-...`) is an overlay conf that admit.rs
-# job_check takes (a KIND neither call nor persistent, EFFECT=none, RESTART unset or no) whose COMMAND is a .local/bin script of either repo.
+# job_check takes (a KIND neither call nor persistent, EFFECT=none, RESTART unset or no) whose COMMAND is a .local/bin script of either repo or a fleet front.
 # Why: agent-land filed `--run "deploy-step <slug>"` from #6288 while deploy-step.conf sat on an unlanded private
 # branch, so every one-command After deploy: step was refused and dropped (ar-10612).
 jobs_named() {
@@ -285,7 +286,10 @@ jobs_named() {
     [ "$(conf_value "$conf" EFFECT)" = none ] || { echo "$r has EFFECT=$(conf_value "$conf" EFFECT), and job_check takes only EFFECT=none"; return 1; }
     case "$(conf_value "$conf" RESTART)" in '' | no) ;; *) echo "$r has RESTART=$(conf_value "$conf" RESTART), which job_check refuses"; return 1 ;; esac
     cmd=$(conf_value "$conf" COMMAND)
-    [ -x "$3/.local/bin/${cmd##*/}" ] || [ -x "$2/.local/bin/${cmd##*/}" ] || { echo "$r's COMMAND $cmd is a .local/bin script of neither repo"; return 1; }
+    # A fleet front's entry is a link to its release binary, which a run that builds nothing lacks: its [[bin]] stands for it.
+    [ -x "$3/.local/bin/${cmd##*/}" ] || [ -x "$2/.local/bin/${cmd##*/}" ] \
+      || { [ -L "$3/.local/bin/${cmd##*/}" ] && grep -qxF "name = \"${cmd##*/}\"" "$3/.local/src/fleet/Cargo.toml"; } \
+      || { echo "$r's COMMAND $cmd is a .local/bin script or fleet front of neither repo"; return 1; }
   done
 }
 

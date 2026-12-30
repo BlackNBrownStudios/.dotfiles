@@ -25,13 +25,14 @@ backends() {
 }
 
 # views: the files that are a view of the fleet: the waybar modules and config, the Hyprland binds, the
-# tmux fleet and questions panels, agent-panel's sources, the nvim cockpit and the Termux tools.
+# tmux fleet panel, agent-panel's sources, the nvim cockpit and the Termux tools (termux-lease is Rust in the fleet crate).
 views() {
   git -C "$REPO_ROOT" ls-files -- "$REPO_ROOT/.config/waybar/"'*.sh' "$REPO_ROOT/.config/waybar/"'config.*' \
-    "$REPO_ROOT/.local/lib/"'waybar-config.sh' "$REPO_ROOT/.config/hypr/conf/"'*.lua' \
-    "$REPO_ROOT/.local/src/tmux/"'fleet.sh' "$REPO_ROOT/.local/src/tmux/"'questions.sh' \
+    "$REPO_ROOT/.local/src/fleet/src/control_menu/"'*.rs' "$REPO_ROOT/.config/hypr/conf/"'*.lua' \
+    "$REPO_ROOT/.local/src/fleet/src/fleet_view/"'*.rs' \
     "$REPO_ROOT/.local/src/agent-panel/src/"'*.rs' "$REPO_ROOT/.config/nvim/local-plugins/notes.nvim/lua/notes/"'cockpit.lua' \
-    "$REPO_ROOT/.local/bin/"'termux-*' "$REPO_ROOT/.local/bin/"'notes-termux-bootstrap' | sort
+    "$REPO_ROOT/.local/bin/"'termux-*' "$REPO_ROOT/.local/bin/"'notes-termux-bootstrap' \
+    "$REPO_ROOT/.local/src/fleet/src/termux_lease/"'mod.rs' | sort
 }
 
 # uses <file>: how many lines of a view run a backend as a command (comments left out): the tool's name,
@@ -65,10 +66,10 @@ uses() {
   assert_equal "$(grep -v '^#' "$BASELINE" | cut -f1 | sort | uniq -d | wc -l)" 0
 }
 
-@test "waybar, Hyprland and the tmux fleet and questions panels are at zero; a bare backend counts (negative control)" {
+@test "waybar, Hyprland and the tmux fleet panel are at zero; a bare backend counts (negative control)" {
   local f
   for f in .config/waybar/machine_mode.sh .config/waybar/machine_mode_click.sh .config/hypr/conf/leader.lua \
-    .config/hypr/conf/keybindings.lua .local/src/tmux/fleet.sh .local/src/tmux/questions.sh; do
+    .config/hypr/conf/keybindings.lua .local/src/fleet/src/fleet_view/mod.rs; do
     assert_equal "$(uses "$REPO_ROOT/$f")" 0
     run grep -c "^$f"$'\t' "$BASELINE"
     assert_output 0
@@ -81,12 +82,13 @@ uses() {
 
 @test "each verb the kblab test stub routes is a leaf of the tree and runs the tool the stub runs" {
   local stub="$REPO_ROOT/tests/helpers/stubs/kblab" noun verb bin sub n=0
-  # One-line routes: "noun verb") exec <bin> <sub> "$@" ;;
-  while read -r noun verb bin sub; do
+  # One-line routes: "noun verb") exec <bin> <sub>... "$@" ;;
+  while read -r noun verb bin subs; do
     n=$((n + 1))
+    sub="$(printf '%s' "$subs" | sed -E 's/ /", "/g')"
     grep -qF -- "b(\"$noun\", \"$verb\", \"$bin\", &[\"$sub\"]" "$TREE"/fleet.rs "$TREE"/lab.rs \
-      || { echo "stub routes $noun $verb to $bin $sub; the tree has no such leaf" >&2; return 1; }
-  done < <(sed -n -E 's/^  "([a-z]+) ([a-z]+)"\) exec ([a-z-]+) ([a-z-]+) .*$/\1 \2 \3 \4/p' "$stub")
+      || { echo "stub routes $noun $verb to $bin $subs; the tree has no such leaf" >&2; return 1; }
+  done < <(sed -n -E 's/^  "([a-z]+) ([a-z]+)"\) exec ([a-z-]+) ([a-z -]+) "\$@" ;;$/\1 \2 \3 \4/p' "$stub")
   [ "$n" -ge 10 ]
   # Ask answer/release and runner verbs are action rows.
   local asks="$REPO_ROOT/.local/src/hub-core/src/action_table/ask_rows.rs"

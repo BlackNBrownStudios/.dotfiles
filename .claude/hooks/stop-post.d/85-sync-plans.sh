@@ -14,7 +14,7 @@
 #
 # Measured 2026-08-09, before this change: 456 of 514 distinct plan names existed
 # in 2+ project dirs and one sat in 7 unrelated ones -- 2,272 redundant copies.
-# The blast radius was not disk: session-preflight.sh lists plans at turn 1,
+# The blast radius was not disk: the preflight lists plans at turn 1,
 # regen-anchor.sh lists them again in the anchor, and regen-lab-feed.sh links the
 # directory into the human-facing lab feed, so every session opened by advertising
 # other projects' plans as its own.
@@ -121,3 +121,4 @@ while IFS= read -r f; do
 done < <(find "$SRC_DIR" -maxdepth 1 -type f -name '*.md' -mtime -1 2>/dev/null)
 
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: dispatch

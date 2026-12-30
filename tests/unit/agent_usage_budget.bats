@@ -6,6 +6,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/prom_lib_curl'
   sandbox_init basic
   export AU="$REPO_ROOT/.local/bin/agent-usage"
   export BUDGET_LEDGER="$HOME/budget" TOKENS_DIR="$HOME/token-usage" CLAUDE_ACCT_CONFIG="$HOME/accounts"
@@ -49,6 +50,7 @@ prom_q() {
   [ -s "$f" ] || return 1; printf '{"status":"success","data":{"result":%s}}' "$(cat "$f")"
 }
 EOF
+  prom_lib_curl   # the native reader's curl answers from prom_q above
   chmod +x "$HOME/bin/"*
 }
 
@@ -237,7 +239,7 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   run "$AU" budget --wri
   assert_failure
   [ ! -e "$o" ]
-  # a failed write is FAILED with the reason the Python side gave
+  # a failed write is FAILED with the reason the verb gave
   rm "$BUDGET_LEDGER"
   run "$AU" budget --write
   assert_failure

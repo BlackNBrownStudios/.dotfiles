@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agentctl-session-outcomes, scores and links: Langfuse pushes, the item ledger, landed PRs, rework, lessons and session links.
 # One of the tests/unit/session_outcomes/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 66 (estimated by test share of the old session_outcomes.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -923,8 +922,8 @@ STUB
   [ -z "$(mark)" ]
 }
 
-@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails" {
-  export SO_LESSONS_DIR="$SANDBOX/lessons" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
+@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons parser reads them; no corpus is empty" {
+  export SO_LESSONS_DIR="$SANDBOX/lessons"
   mkdir -p "$SO_LESSONS_DIR"
   cat > "$SO_LESSONS_DIR/a.md" <<'EOF'
 # Lessons
@@ -953,9 +952,7 @@ EOF
 {"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
 {"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
 EOF
-  SO_LESSONS_CMD=false run "$SUBJECT" lessons --cached --json --seen
-  assert_failure 1
-  SO_LESSONS_CMD=false "$SUBJECT" lessons --cached --json > "$SANDBOX/lessons.json"
+  "$SUBJECT" lessons --cached --json > "$SANDBOX/lessons.json"
   run jq -c 'has("seen")' "$SANDBOX/lessons.json"
   assert_output false
   run "$SUBJECT" lessons --cached --seen

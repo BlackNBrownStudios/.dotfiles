@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # worktree.sh, what a closed worktree leaves behind: orphan daemons and panes, done, revive, archive and bundle-state.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 43 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -24,11 +23,17 @@ orphan_tree() {
   T="$WT_ROOT/repo-agent-1"
   mkdir -p "$T/Library/mcp-server"
   fake_proc 500 "$T/Library/mcp-server" "$T/Library/mcp-server/server" 1030
-  # Stubbed, so no test here signals a real pid. The fake process exits on TERM unless told not to.
-  kill() {
-    printf '%s\n' "$*" >> "$SANDBOX/kill.log"
-    [ -e "$SANDBOX/kill.ignored" ] || rm -rf "$WT_PROC_ROOT/500"
-  }
+  # Stubbed on PATH, where agent-core finds them, so no test here signals a real pid. The fake process
+  # exits on TERM unless told not to.
+  cat > "$SANDBOX/bin/kill" <<SH
+#!/bin/sh
+printf '%s\\n' "\$*" >> "$SANDBOX/kill.log"
+[ -e "$SANDBOX/kill.ignored" ] || rm -rf "$WT_PROC_ROOT/500"
+SH
+  printf '#!/bin/sh\n' > "$SANDBOX/bin/waitpid"
+  chmod +x "$SANDBOX/bin/kill" "$SANDBOX/bin/waitpid"
+  # The bash side (orphans, settle) would reach the builtin first: send it to the same stub.
+  kill() { "$SANDBOX/bin/kill" "$@"; }
   waitpid() { :; }
 }
 
@@ -117,14 +122,16 @@ EOF
     fi
   }
   # The kernel's side of cgroup.kill: by the wait after the write, every process in that scope is gone.
-  waitpid() {
-    [ -e "$SANDBOX/kill.ignored" ] && return 0
-    local k
-    for k in "$WT_CGROUP_ROOT"/s/*/cgroup.kill; do
-      [ "$(cat "$k" 2>/dev/null)" = 1 ] && : > "${k%/*}/cgroup.procs"
-    done
-    return 0
-  }
+  # On PATH, where `agent-core wt await-exit` runs it.
+  cat > "$SANDBOX/bin/waitpid" <<SH
+#!/bin/bash
+[ -e "$SANDBOX/kill.ignored" ] && exit 0
+for k in "$WT_CGROUP_ROOT"/s/*/cgroup.kill; do
+  [ "\$(cat "\$k" 2>/dev/null)" = 1 ] && : > "\${k%/*}/cgroup.procs"
+done
+exit 0
+SH
+  chmod +x "$SANDBOX/bin/waitpid"
 }
 
 # -- done: kill, then reap, on the server --
@@ -250,7 +257,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "an orphan whose parent is init does not pin the tree" {
   orphan_tree
   printf 'PPid:\t1\n' > "$WT_PROC_ROOT/500/status"
-  run wt_reap_reason "$T"
+  run agent-core wt reap-reason "$T"
   assert_success
 }
 
@@ -277,20 +284,20 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "a path with glob characters matches itself and no other tree" {
   fake_proc 600 "$SANDBOX/a[1]/x" /bin/true 2000
   fake_proc 601 "$SANDBOX/a1/x" /bin/true 2000
-  run wt_pids_inside "$SANDBOX/a[1]"
+  run agent-core wt pids-inside "$SANDBOX/a[1]"
   assert_output 600
 }
 
 @test "an idle slot is not recycled over a daemon that will not exit" {
   orphan_tree
   touch "$SANDBOX/kill.ignored"
-  run wt_recycle "$T" 1 origin/main
+  run agent-core wt recycle "$T" 1 origin/main
   assert_failure
 }
 
 @test "recycling a slot ends its orphan daemon" {
   orphan_tree
-  wt_recycle "$T" 1 origin/main
+  agent-core wt recycle "$T" 1 origin/main
   assert_equal "$(cat "$SANDBOX/kill.log")" '-TERM 500'
 }
 
@@ -298,7 +305,9 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   # The daemon's parent is systemd even while its editor runs, so the editor check is what
   # protects it.
   orphan_tree
-  wt_editor_open() { [ "$1" = "$T" ]; }
+  # an editor whose working directory is $T: agent-core's editor check finds it there
+  fake_proc 700 "$T" /opt/Unity/Editor/Unity 400
+  echo Unity > "$WT_PROC_ROOT/700/comm"
   run cmd_gc
   assert_output --partial 'a Unity editor has it open'
   [ -d "$T" ]
@@ -309,7 +318,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   make_unity_tree
   T="$WT_ROOT/repo-agent-1"
   fake_proc 500 "$T/Library" "$T/Library/server" 400
-  run wt_reap_reason "$T"
+  run agent-core wt reap-reason "$T"
   assert_failure
   assert_output 'a running process is inside it'
 }
@@ -319,7 +328,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   make_unity_tree
   T="$WT_ROOT/repo-agent-1"
   fake_proc 500 "$T" "$T/target/server" 1030
-  run wt_reap_reason "$T"
+  run agent-core wt reap-reason "$T"
   assert_failure
   assert_output 'a running process is inside it'
 }
@@ -360,7 +369,8 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "orphans leaves a server alone while its editor is open" {
   orphan_project
-  wt_editor_open() { [ "$1" = "$P" ]; }
+  # the editor check is agent-core's; this stands in for an editor open on $P
+  agent-core() { if [ "$1 $2" = "wt editor-open" ]; then [ "$3" = "$P" ]; else command agent-core "$@"; fi; }
   run cmd_orphans
   assert_success
   assert_output --partial 'no orphans'
@@ -496,13 +506,13 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "done closes a session that is on ANOTHER tmux server" {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
-  tmux_live_servers() { printf 'hub\nlab\n'; }
-  : > "$NOTES_FIXTURE/tmux.sessions.hub"
+  live_server hub
+  live_server lab
   printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  TMUX=/tmp/tmux-1000/hub,1,0 run cmd_done repo-agent-1
+  TMUX="$TMUX_TMPDIR/tmux-$(id -u)/hub,1,0" run cmd_done repo-agent-1
   assert_success
   run cat "$NOTES_FIXTURE/tmux.jobs"
-  assert_output --partial "close.sh -L 'lab' session 'repo-agent-1'"
+  assert_output --partial "tmux-close -L 'lab' session 'repo-agent-1'"
 }
 
 @test "done from a Claude session arms the wind-down for its Stop hook, no timed kill" {

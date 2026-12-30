@@ -77,6 +77,19 @@ SS
   done
 }
 
+# A checkout's git facts are agent-core's (src/checkout_work.rs); the tests ask them by these names.
+# A submodule's superproject base is the panel's wp_base, as wp_git passes it.
+super_base() {
+  local sup
+  sup=$(git -C "$1" rev-parse --show-superproject-working-tree 2>/dev/null)
+  [ -z "$sup" ] || wp_base "$sup"
+}
+ahead_paths() { agent-core checkout ahead-paths "$@"; }
+ahead_files() { ahead_paths "$@" | grep -c . || true; }
+dirty_paths() { agent-core checkout dirty "$1" "${2:-}" "${3:-}" "${4:-}"; }
+unlanded_files() { agent-core checkout unlanded "$1" "$2" "$(super_base "$1")"; }
+submodule_pin() { agent-core checkout pin "$1" "$(super_base "$1")"; }
+
 # The reads and ledger verbs a test asks one at a time, each the binary's own `store <op>`
 # (src/sessions/cli.rs), and the two views under the names the tests call them by.
 fs() { "$REPO_ROOT/.local/bin/fleet-sessions" "$@"; }
@@ -100,35 +113,19 @@ work_blockers() { fs store blockers -- "$@"; }
 
 main_state() { fs store main-state; }
 pr_stuck() { fs store pr-stuck; }
-repo_slug() { fs store repo-slug --cache "${CACHE:-}" -- "$1"; }
-dirty_names() { fs store dirty-names -- "$1"; }
-merged_inpr() { fs store merged-inpr -- "$@"; }
 phases_word() { fs store phases-word -- "$@"; }
 pr_made_here() { fs store pr-made-here -- "$@"; }
-carried_by() { fs store carried-by -- "$2" "$3" "$4" <<<"$1"; }
-# pr_owner <queue lines> <clone> <other repo> <pr> [<sid> <me>]
-pr_owner() { fs store pr-owner --fields pr -- "$2" "$3" "$4" - "${5:-}" "${6:-}" <<<"$1"; }
 
 live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
 self_wait() { fs store self-wait -- "$1"; }
-resume_killed_gate() { fs store resume-killed-gate -- "$1"; }
-pending_wakes() { fs store pending-wakes -- "$@"; }
-wake_phrase() { fs store wake-phrase; }
 
 # in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
 in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
-prs_for() { in_pass prs-for "$@"; }
 pr_of_head() { in_pass pr-of-head "$@"; }
-pr_for_head() { in_pass pr-for-head "$@"; }
-pr_holding_head() { in_pass pr-holding-head "$@"; }
-pr_states() { in_pass pr-states "$@"; }
 branch_runs() { in_pass branch-runs "$@"; }
 gate_ci() { in_pass gate-ci "$@"; }
-gated_row_owner() { in_pass gated-row-owner "$@"; }
 activity_line() { in_pass activity "$@"; }
-item_open_prs() { in_pass item-open-prs "$2" <<<"$1"; }
-superseded_here() { in_pass superseded-here "${@:2:4}" <<<"$1"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
@@ -421,10 +418,9 @@ main_change() {
 
 # closed <jq row>: the row jq builds, as `close --judge` writes it (src/sessions/close.rs, the
 # close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
-# session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
-# true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+# session asking about itself (close --self).
 closed() {
-  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
+  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 \
     fs close --judge "${SELF:-}"
 }
 
@@ -476,30 +472,8 @@ killed_gate_transcript() {
 JSONL
 }
 
-# pending_wakes reads a transcript's CronCreate results ("Scheduled recurring job <id>") less its CronDelete
-# ones ("Cancelled job <id>"); a "cron" line is a live recurring job.
-cron_line() {   # <ts> <result text>
-  jq -nc --arg ts "$1" --arg c "$2" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
-}
-
-# A session-only job a --resume carried over keeps firing: its "Running scheduled task" rows
-# (scheduled_task_fire, taskId = the job id) after the claude start prove it live (ar-2604: hub/dotfiles:1).
-fire_line() {   # <ts> <task id>
-  jq -nc --arg ts "$1" --arg id "$2" '{type: "system", subtype: "scheduled_task_fire", content: "Running scheduled task (Nov 16 9:36am)", timestamp: $ts, taskId: $id}'
-}
-
-# pending_wakes <transcript> <start epoch|-> <now epoch>: what will wake the session by itself, read from the
-# shapes Claude Code writes (probed 2026-11-20 for ar-3598): a tool_result line with its toolUseResult, the
-# assistant tool_use of ScheduleWakeup, the <task-notification> and the TaskStop result that end a Monitor.
+# result_line: a tool_result line with its toolUseResult, the shape Claude Code writes (probed 2026-11-20 for ar-3598).
 result_line() {   # <ts> <result text> <toolUseResult json>
   # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
-}
-wakeup_line() {   # <ts> <ScheduleWakeup input json>
-  # bounded: a test fixture value
-  jq -nc --arg ts "$1" --argjson i "$2" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "w", name: "ScheduleWakeup", input: $i}]}}'
-}
-notice_line() {   # <ts> <task id> <status>
-  jq -nc --arg ts "$1" --arg id "$2" --arg s "$3" '{type: "queue-operation", operation: "enqueue", timestamp: $ts,
-    content: "<task-notification>\n<task-id>\($id)</task-id>\n<tool-use-id>t</tool-use-id>\n<status>\($s)</status>\n<summary>Monitor \"x\" stream ended</summary>\n</task-notification>"}'
 }

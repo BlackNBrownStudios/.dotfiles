@@ -9,6 +9,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 use agent_core::agent::{self, collect, Agent};
+use agent_core::files;
 
 use crate::{dispatched, fzf, render, search, sort};
 
@@ -45,24 +46,14 @@ pub(crate) fn write_rows(
     agent::with_last_active(&mut agents);
     let agents = &agents[..];
     let (rows, map_lines) = render::build(agents, sort, now);
-    write_whole(map_file, &map_lines.join("\n"))?;
+    files::replace(map_file, map_lines.join("\n"))?;
     // A missing index leaves each note to its row text: search still works on what is shown.
     let index = fs::read_to_string(search::index_path()).unwrap_or_default();
-    write_whole(
+    files::replace(
         &search::notes_path(map_file),
-        &search::notes(&rows, agents, &search::index_notes(&index)),
+        search::notes(&rows, agents, &search::index_notes(&index)),
     )?;
     Ok(rows)
-}
-
-/// Write by rename, so a `match` or preview callback reading the file while a reload rewrites
-/// it sees the old file or the new one, never a truncated one.
-fn write_whole(path: &Path, text: &str) -> Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 /// fzf `reload` callback: print fresh rows and rewrite the map file, so a label change made
@@ -197,7 +188,7 @@ pub fn run_move(key: MoveKey, target: &str, map_file: &Path) -> Result<()> {
         };
         sort::save_order(&order_file, &order)?;
         let swapped = swap_lines(&notes, target, n);
-        write_whole(&notes_file, &swapped)?;
+        files::replace(&notes_file, &swapped)?;
         swapped
     };
     let pos = search::filter(&notes, &query, &topics)

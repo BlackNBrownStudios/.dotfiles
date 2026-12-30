@@ -1,11 +1,10 @@
-//! `phases-resolve`: an item add --plan filed follows its plan's lines as they read now. Its
-//! `phase_keys:` finds each line again by its words (plan.rs phase_key), else by its P<N> label when
-//! exactly one line carries it; `phases:` takes the numbers those lines sit at, `phase_keys:` their
-//! words now, and a queued item's `after:` the wait its first line's marker gives ([`after_now`]),
-//! unless `keep-after` (a start, which judged the hold already). A line gone from the plan, or written
-//! twice, leaves the item as it is and says so. Why: `phases: 5` went on naming phase 5 after the plan
-//! gained lines above it (ar-3190), and a marker edited from (after P3; ...) to (independent; ...)
-//! read as the line gone, so the item went on waiting on P3 (ar-7789).
+//! `phases-resolve`: an item add --plan filed follows its plan's lines as they read now. The lines that
+//! carry its board row's id (`<!-- row:<id> -->`, plan::at_row) are its phases wherever they sit and
+//! however they read: `phases:` takes their numbers, and a queued item's `after:` the wait its first
+//! line's marker gives ([`after_now`]), unless `keep-after` (a start, which judged the hold already). A
+//! row no line carries leaves the item as it is and says so. Why: `phases: 5` went on naming phase 5
+//! after the plan gained lines above it (ar-3190), and a marker edited from (after P3; ...) to
+//! (independent; ...) left the item waiting on P3 (ar-7789).
 //!
 //! `phases-resolve <file> [keep-after] --held [--quiet] --glue <entry>`: one item, the caller holding
 //! the exclusive lock. `phases-resolve --all --glue <entry>`:
@@ -20,11 +19,10 @@
 //! active files; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed busy (--all).
 
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
+use super::gatetag::Gate;
 use super::plan::{self, Phase};
 use super::store;
 use crate::call::Call;
-use crate::ere::digits;
-use crate::json;
 use crate::store::set::write_header;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -106,25 +104,16 @@ fn want_of(groups: &[plan::Group], i: usize) -> Vec<String> {
 }
 
 /// `after:` split into the entries outside the plan, kept as they are, and the phase numbers of the
-/// plan's own siblings (`<sib_of><N>`).
+/// plan's own siblings (`<sib_of><N>`, N a phase label such as `2` or `1b`).
 fn split_sibs<'a>(after: &'a str, sib_of: &str) -> (Vec<String>, Vec<&'a str>) {
     let (mut keep, mut sib) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
         match s.strip_prefix(sib_of) {
-            Some(n) if digits(n) => sib.push(n),
+            Some(n) if plan::is_label(n) => sib.push(n),
             _ => keep.push(s.to_string()),
         }
     }
     (keep, sib)
-}
-
-/// An `after:` as a message shows it: `none` when empty.
-fn none_if_empty(s: &str) -> &str {
-    if s.is_empty() {
-        "none"
-    } else {
-        s
-    }
 }
 
 impl Resolver {
@@ -150,42 +139,32 @@ impl Resolver {
 
     /// One item: Ok(true) when it wrote.
     fn item(&mut self, f: &Path, keep_after: bool) -> Result<bool, i32> {
-        let (keys, plan) = (store::field(f, "phase_keys"), store::field(f, "plan"));
-        if keys.is_empty() || !Path::new(&plan).is_file() {
+        let plan = store::field(f, "plan");
+        let row = super::hold::item_row(&f.to_string_lossy());
+        let id = row.rsplit(':').next().unwrap_or_default().to_string();
+        if id.is_empty() || !Path::new(&plan).is_file() {
             return Ok(false);
         }
         let (cur, slug) = (store::field(f, "phases"), store::field(f, "slug"));
-        let (Some(kv), Some(list)) = (json::parse(&keys), self.list(&plan)) else {
-            return Ok(false);
-        };
-        let Some(now) = plan::resolve(&list, &kv) else {
+        let Some(list) = self.list(&plan) else {
             return Ok(false);
         };
         let mut e = Edit::default();
-        if now == "?" {
-            self.note(&mut e, format!("agent-queue: {slug}: a phase line it was filed for is gone from {plan}, or written twice, so phases: {cur} is kept (agent-queue set {slug} phases=<N>)"));
+        let Some(now) = plan::at_row(&list, &id) else {
+            self.note(&mut e, format!("agent-queue: {slug}: no line of {plan} carries its row {id} (a line deleted, or its <!-- row:{id} --> mark lost), so phases: {cur} is kept (put the mark back, or agent-queue set {slug} phases=<N>)"));
             return self.write(f, e);
-        }
-        if now.is_empty() {
-            return Ok(false);
-        }
-        let (now, nkeys) = now.split_once('\t').unwrap_or((&now, &now));
+        };
         if now != cur {
-            e.set("phases", now.to_string());
+            e.set("phases", now.clone());
             e.said.push(format!(
                 "agent-queue: {slug}: phases: {cur} -> {now}, where its lines sit in {plan} now"
-            ));
-        }
-        if nkeys != keys {
-            e.set("phase_keys", nkeys.to_string());
-            e.said.push(format!(
-                "agent-queue: {slug}: phase_keys: {nkeys}, as its lines read in {plan} now"
             ));
         }
         let path = f.to_string_lossy();
         if !keep_after && store::state_of(&self.dir, &path) == "queued" {
             let first = now.split(' ').next().unwrap_or("");
             self.after_now(f, &plan, &list, first, &slug, &mut e)?;
+            at_now(f, &plan, &list, first, &slug, &mut e);
         }
         self.write(f, e)
     }
@@ -253,7 +232,7 @@ impl Resolver {
             return Ok(());
         };
         let by_hand = !store::field(f, "after_by_hand").is_empty();
-        if !digits(first) || !digits(n) || prefix.is_empty() || by_hand {
+        if !plan::is_label(first) || !plan::is_label(n) || prefix.is_empty() || by_hand {
             return Ok(());
         }
         let Some(want) = self.wanted(plan, list, first, slug, e) else {
@@ -267,7 +246,7 @@ impl Resolver {
         if want_set == sib.iter().copied().collect() {
             return Ok(());
         }
-        let shown = none_if_empty(&cur);
+        let shown = crate::text::or_none(&cur);
         if let Some(why) = behind(f, plan, list, &sib) {
             self.note(
                 e,
@@ -290,7 +269,7 @@ impl Resolver {
         let new = keep.join(" ");
         e.said.push(format!(
             "agent-queue: {slug}: after: {shown} -> {}, as its line in {plan} reads now",
-            none_if_empty(&new)
+            crate::text::or_none(&new)
         ));
         if new.is_empty() {
             e.drop.push("after");
@@ -314,7 +293,7 @@ impl Resolver {
         }
     }
 
-    /// `--all`: every queued item with phase_keys:, each resolved under the exclusive lock.
+    /// `--all`: every queued item with a plan:, each resolved under the exclusive lock.
     fn all(&mut self, c: &Call) -> Result<i32, i32> {
         let queued = self.dir.join("queued");
         let Ok(rd) = std::fs::read_dir(&queued) else {
@@ -327,7 +306,7 @@ impl Resolver {
         files.sort();
         let slugs: Vec<String> = files
             .iter()
-            .filter(|f| !store::field(f, "phase_keys").is_empty())
+            .filter(|f| !store::field(f, "plan").is_empty())
             .map(|f| store::field(f, "slug"))
             .filter(|s| !s.is_empty())
             .collect();
@@ -354,6 +333,57 @@ impl Resolver {
         }
         Ok(0)
     }
+}
+
+/// A queued plan item takes the dated `at:` hold its first line gives now (`(at ...)`, `#at/` or
+/// words, plantags), when no `at:` it has holds as late, so a time written on the line after the
+/// item was filed still holds it: ar-11799's was, and it started 23 hours early (ar-11861). A later
+/// hold replaces the earlier dated ones; one the line no longer gives, or an earlier one, is left
+/// as it is, since a hold is only ever released by its time. An `at:HH:MM` line hold is its filing
+/// day's and is not carried.
+fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut Edit) {
+    let Ok(groups) = plan::groups(list) else {
+        return;
+    };
+    let Some(g) = groups
+        .iter()
+        .find(|g| g.phases.iter().any(|p| p.to_string() == first))
+    else {
+        return;
+    };
+    let tags = store::field(f, "tags");
+    let Some(new) = held_to(&tags, &g.at) else {
+        return;
+    };
+    e.said.push(format!(
+        "agent-queue: {slug}: tags: {} -> {new}, as its line in {plan} holds it now",
+        crate::text::or_none(&tags)
+    ));
+    e.set("tags", new);
+}
+
+/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`, either spelling): None when `at` is no dated
+/// hold or a dated at gate of `tags` holds as late already, else `tags` without its earlier dated ones
+/// plus `at`, written in the board spelling (`at/YYYY-MM-DD/HHMM`).
+fn held_to(tags: &str, at: &str) -> Option<String> {
+    let dated = |t: &str| match Gate::parse(t) {
+        Some(Gate::Moment(m)) => Some(m),
+        _ => None,
+    };
+    let at_m = dated(at)?;
+    if tags
+        .split_whitespace()
+        .any(|t| dated(t).is_some_and(|m| m >= at_m))
+    {
+        return None;
+    }
+    let mut out: Vec<String> = tags
+        .split_whitespace()
+        .filter(|t| dated(t).is_none())
+        .map(String::from)
+        .collect();
+    out.push(Gate::Moment(at_m).board());
+    Some(out.join(" "))
 }
 
 /// Why this host's copy of `plan` is not the one the item `f` was filed from: older than its
@@ -389,6 +419,14 @@ mod tests {
 
     const P4_OLD: &str = "P4: wire the inbox (after P3; needs the return path P3 adds)";
 
+    #[test]
+    fn a_sub_phase_sibling_is_a_sibling() {
+        // ar-11893: P2 (after 1b; ...) is filed after: <prefix>-p1b, which is the plan's own wait.
+        let (keep, sib) = super::split_sibs("pi5-p1b pi5-p2 ar-7 pi5-pfoo", "pi5-p");
+        assert_eq!(sib, vec!["1b", "2"]);
+        assert_eq!(keep, vec!["ar-7", "pi5-pfoo"]);
+    }
+
     /// The queue at `<scratch>/q`, the plan at `<scratch>/mp.md`, and a glue entry whose
     /// `glue plan-phases <plan>` prints `<plan>.json`, the list plan_phase_list would give.
     struct World {
@@ -416,14 +454,18 @@ mod tests {
             self.s.0.join("q")
         }
 
-        /// The plan's open lines, each numbered by its P<N> label.
+        /// The plan's open lines, each numbered by its P<N> label and carrying row `ar-<N>`, or the row
+        /// named after a `|`.
         fn lines(&self, names: &[&str]) {
             let list: Vec<String> = names
                 .iter()
                 .map(|n| {
                     let num: String = n[1..].chars().take_while(char::is_ascii_digit).collect();
-                    let name = crate::json::quote(n);
-                    format!(r#"{{"state":"open","name":{name},"n":{num}}}"#)
+                    let (n, row) = n
+                        .split_once('|')
+                        .map_or((*n, format!("ar-{num}")), |(n, r)| (n, r.to_string()));
+                    let (name, row) = (crate::json::quote(n), crate::json::quote(&row));
+                    format!(r#"{{"state":"open","name":{name},"n":{num},"row":{row}}}"#)
                 })
                 .collect();
             write(
@@ -432,8 +474,9 @@ mod tests {
             );
         }
 
-        /// An item add --plan filed, its key as add wrote it then.
+        /// An item add --plan filed for the line `key` read then: it works row `ar-<N>` of its P<N> label.
         fn item(&self, state: &str, slug: &str, phases: &str, key: &str, after: &str) -> PathBuf {
+            let num: String = key[1..].chars().take_while(char::is_ascii_digit).collect();
             let after = if after.is_empty() {
                 String::new()
             } else {
@@ -443,9 +486,8 @@ mod tests {
             write(
                 &f,
                 &format!(
-                    "slug: {slug}\nproject: game\n{after}plan: {}\nphases: {phases}\nphase_keys: [{}]\nqueued: 2026-12-06T10:00:00Z\n---\nphase\nafter: body\n",
+                    "slug: {slug}\nproject: game\n{after}plan: {}\nphases: {phases}\nrow: game:ar-{num}\nqueued: 2026-12-06T10:00:00Z\n---\nphase\nafter: body\n",
                     self.plan,
-                    crate::json::quote(key)
                 ),
             );
             f
@@ -507,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_edit_moves_a_queued_items_after_and_key_and_back_and_leaves_a_running_one() {
+    fn a_marker_edit_moves_a_queued_items_after_and_back_and_leaves_a_running_one() {
         let w = mp("pr-marker");
         w.lines(&[
             "P3: the return path",
@@ -516,10 +558,6 @@ mod tests {
         ]);
         assert_eq!(w.all(), 0);
         assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1");
-        assert_eq!(
-            w.field("queued", "mp-p4", "phase_keys"),
-            r#"["P4: wire the inbox"]"#
-        );
         assert_eq!(w.field("queued", "mp-p4", "phases"), "4");
         assert_eq!(w.field("running", "mp-p5", "after"), "mp-p3");
         let body = fs::read_to_string(w.q().join("queued/20261206-100000-mp-p4.md")).unwrap();
@@ -538,13 +576,66 @@ mod tests {
     }
 
     #[test]
+    fn a_time_written_on_the_line_after_filing_holds_the_queued_item() {
+        // ar-11861: the hold went on P2's line in words after its item was filed.
+        let w = world("pr-at");
+        let f = w.item("queued", "mp-p2", "2", "P2: delete the picker", "");
+        let f = f.to_str().unwrap();
+        w.lines(&["P2: delete the picker, merge nothing before 2026-12-29 14:00"]);
+        assert_eq!(w.exit(&[f, "--held"]), 0);
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-29/1400");
+        // A later time replaces it; an earlier one, or none, never releases it.
+        w.lines(&["P2: delete the picker (at 2026-12-30 09:00)"]);
+        assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-30/0900");
+        for line in [
+            "P2: delete the picker #at/2026-12-29/0900",
+            "P2: delete the picker",
+        ] {
+            w.lines(&[line]);
+            w.exit(&[f, "--held", "--quiet"]);
+            assert_eq!(w.field("queued", "mp-p2", "tags"), "at/2026-12-30/0900");
+        }
+    }
+
+    #[test]
+    fn held_to_keeps_other_tags_and_a_later_hold() {
+        use super::held_to;
+        assert_eq!(
+            held_to("needs:x at:09:00", "at:2026-12-30T09:00").as_deref(),
+            Some("needs:x at:09:00 at/2026-12-30/0900")
+        );
+        assert_eq!(
+            held_to("at:2026-12-29T09:00 a", "at:2026-12-30T09:00").as_deref(),
+            Some("a at/2026-12-30/0900")
+        );
+        assert_eq!(held_to("at:2026-12-31T00:00", "at:2026-12-30T09:00"), None);
+        // An item written in the board spelling holds the same.
+        assert_eq!(held_to("at/2026-12-31/0000", "at:2026-12-30T09:00"), None);
+        assert_eq!(
+            held_to("at/2026-12-29/0900 a", "at:2026-12-30T09:00").as_deref(),
+            Some("a at/2026-12-30/0900")
+        );
+        assert_eq!(
+            held_to("", "at:09:00"),
+            None,
+            "a day-relative line hold is not carried"
+        );
+        assert_eq!(held_to("", ""), None);
+    }
+
+    #[test]
     fn an_after_emptied_by_its_marker_is_dropped_and_keep_after_leaves_it() {
         let w = world("pr-drop");
         w.item("queued", "mp-p3", "3", "P3: the return path", "");
         let f = w.item("queued", "mp-p4", "4", P4_OLD, "mp-p3");
         w.lines(&["P3: the return path", "P4: wire the inbox (independent)"]);
         let f = f.to_str().unwrap();
-        assert_eq!(w.exit(&[f, "keep-after", "--held"]), 0, "the key moved");
+        assert_eq!(
+            w.exit(&[f, "keep-after", "--held"]),
+            super::EX_NO,
+            "its row's line is still P4"
+        );
         assert_eq!(w.field("queued", "mp-p4", "after"), "mp-p3");
         assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
         let text = fs::read_to_string(f).unwrap();
@@ -568,19 +659,15 @@ mod tests {
         write(&f, &text.replace("---\n", "after_by_hand: 1\n---\n"));
         assert_eq!(w.all(), 0);
         assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
-        assert_eq!(
-            w.field("queued", "mp-p4", "phase_keys"),
-            r#"["P4: wire the inbox"]"#
-        );
 
-        // A label gone: nothing written, said or not.
+        // Its row's line gone: nothing written, said or not.
         w.lines(&["P3: the return path", "P5: docs"]);
         let g = w.item("queued", "mp-p4", "4", P4_OLD, "ext-1 mp-p3");
         let g = g.to_str().unwrap();
         assert_eq!(w.exit(&[g, "--held", "--quiet"]), super::EX_NO);
         assert_eq!(w.exit(&[g, "--held"]), super::EX_NO);
 
-        // A plan copy older than the item: after: stays, the key still follows.
+        // A plan copy older than the item: after: stays, and the row's line is still P4: nothing to write.
         w.lines(&["P3: the return path", "P4: wire the inbox (independent)"]);
         let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
         fs::File::options()
@@ -589,8 +676,26 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        assert_eq!(w.exit(&[g, "--held"]), 0);
+        assert_eq!(w.exit(&[g, "--held"]), super::EX_NO);
         assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
+    }
+
+    #[test]
+    fn a_line_renumbered_and_reworded_is_found_by_its_row() {
+        let w = world("pr-row");
+        let f = w.item("queued", "mp-p4", "4", "P4: wire the inbox", "");
+        w.lines(&[
+            "P3: the return path",
+            "P4: a step inserted above it|ar-9",
+            "P5: wire every inbox, reworded|ar-4",
+        ]);
+        let f = f.to_str().unwrap();
+        assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
+        assert_eq!(w.field("queued", "mp-p4", "phases"), "5");
+        // NEGATIVE CONTROL: the words and the number of the line it was filed for move nothing.
+        w.lines(&["P3: the return path", "P4: wire the inbox|ar-9"]);
+        assert_eq!(w.exit(&[f, "--held", "--quiet"]), super::EX_NO);
+        assert_eq!(w.field("queued", "mp-p4", "phases"), "5");
     }
 
     #[test]
@@ -624,6 +729,53 @@ mod tests {
         fs::remove_file(twin).unwrap();
         assert_eq!(w.exit(&[f, "--held"]), 0);
         assert_eq!(w.field("queued", "mp-p4", "after"), "mp-p3");
+    }
+
+    #[test]
+    fn a_stale_plan_copy_says_why_it_keeps_after_and_a_newer_one_drops_a_wait() {
+        let w = world("pr-stale");
+        let after = "mp-p12 mp-p13 mp-p14";
+        let f = w.item("queued", "mp-p7", "7", "P7: re-measure", after);
+        for n in ["12", "13", "14"] {
+            let key = format!("P{n}: fix {n}");
+            w.item("queued", &format!("mp-p{n}"), n, &key, "");
+        }
+        let sib = ["12", "13", "14"];
+        let behind = |w: &World| {
+            let text = fs::read_to_string(format!("{}.json", w.plan)).unwrap();
+            let list = super::plan::phases(&text).unwrap();
+            super::behind(&f, &w.plan, &list, &sib)
+        };
+
+        // Written after the item, with no line for the phases after: names (ar-7949).
+        w.lines(&["P7: re-measure (independent)"]);
+        let why = behind(&w).unwrap();
+        assert!(why.starts_with("has no line for phase 12"), "{why}");
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p7", "after"), after);
+
+        // On the newer copy, an edit that drops one wait of several clears it (ar-7789).
+        let lines = |seven: &str| {
+            w.lines(&[
+                "P12: fix 12 (independent)",
+                "P13: fix 13 (independent)",
+                "P14: fix 14 (independent)",
+                seven,
+            ]);
+        };
+        lines("P7: re-measure (after P12, P13, P14; needs the count)");
+        assert_eq!(behind(&w), None);
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p7", "after"), after);
+        lines("P7: re-measure (after P13, P14; needs the count)");
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p7", "after"), "mp-p13 mp-p14");
+
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+        let plan = fs::File::options().write(true).open(&w.plan).unwrap();
+        plan.set_modified(old).unwrap();
+        let why = behind(&w).unwrap();
+        assert!(why.starts_with("is older than the item"), "{why}");
     }
 
     #[test]

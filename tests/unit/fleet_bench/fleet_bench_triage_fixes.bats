@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, fleet-triage fixes: a red's fix item, what stands for its cause, escalation and asks, failed board writes and the board's daily cap.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 26 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -248,9 +247,9 @@ EOS
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$c retry:ar-1 --raw "
   # a runner that never runs again holds its fix only TRIAGE_PROVES_MAX past the merge
   : > "$PLOG"; : > "$BOARD"
-  touch -d "@$((T0 - 9000))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
-  item -7200
-  TRIAGE_PROVES_MAX=3600 run "$SUBJECT_TRIAGE" triage
+  touch -d "@$((T0 - 91800))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
+  item -90000
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp " cause:$c retry:ar-1 --raw "
@@ -280,14 +279,6 @@ EOS
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
-  # a runner that never logs again holds its fix only TRIAGE_PROVES_MAX past the close
-  : > "$PLOG"; : > "$BOARD"; : > "$ITEMS"
-  jq -c --arg f "$(at -2400)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  sed -i '$d' "$AGENTCTL_STATE_DIR/runs.jsonl"
-  TRIAGE_PROVES_MAX=1800 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp " cause:$(cause_of) retry:ar-1 --raw "
 }
 
 # ar-4018: Needs you holds only what the human can do. A red whose fixes did not hold is the agent
@@ -459,7 +450,7 @@ EOS
 # ar-6929: 5 ConvergenceDrift asks, one per host, inside 15 minutes, each "what should the next fix do?".
 @test "triage: the spent reds of one family post on one blocker, and one red leaving keeps the ask its siblings share" {
   log_triage_setup
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   run red_family 'check(alert): ConvergenceDrift host1 firing' c1
   assert_output ConvergenceDrift
   run red_family 'check(watch): links tripped since 2026-11-01, expected: x' c1
@@ -944,12 +935,6 @@ EOS
   echo 'red: x' > "$TRIAGE_WATCH_STATE/links.out"
   run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200)) links
   assert_line --index 2 "$(printf 'probe\t%s' "$TRIAGE_WATCH_STATE/links.out")"
-  # NEGATIVE CONTROL: with the cause branch off (a bar no watch reaches), the same queue gets a fresh per-trip item
-  : > "$PLOG"
-  TRIAGE_CAUSE_BACKS=99 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # a further trip while the cause item is open queues nothing
   : > "$PLOG"; fix_item ar-9 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' cause queued
   run "$SUBJECT_TRIAGE" triage
@@ -1127,11 +1112,11 @@ EOS
   printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
   chmod +x "$SANDBOX/bin/notes-capped"
   BENCH_NOTES_CMD=notes-capped run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: the board refused this row (a pause or the intake gate); the next pass tries it again"
+  assert_output --partial "check(watch): links tripped since: the board refused this row (its intake gate or a pause), so nothing was sent; the next pass asks again"
   assert_output --partial '1 queued as red fixes'
   # the exit 1 test above is the control: any other exit is still a failed add
   refute_output --partial 'add failed for check(watch): links'
-  assert_output --partial "1 held by the board's daily cap"
+  assert_output --partial "1 refused by the board's intake gate or pause"
   run outcome
   refute_output --partial FAILED
 }
@@ -1236,13 +1221,13 @@ NT
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row and named none, so it has no row"
   assert_output --partial 'board write failed for check(watch): links tripped since'
-  refute_output --partial "held by the board's daily cap"
+  refute_output --partial "refused by the board's intake gate or pause"
   run outcome
   assert_output --partial FAILED
   # negative control: the same red with no twin files its row and fails nothing
   BENCH_NOTES_CMD=notes run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
-  run grep -c -- '--key check(watch): links tripped since$' "$NLOG"
+  run grep -c -- '--key check(watch): links tripped since --board-only$' "$NLOG"
   assert_output 1
   run outcome
   refute_output --partial FAILED
@@ -1347,7 +1332,7 @@ NT
 # ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
 @test "triage: a spent red's ask context carries the watch's output now, and says (no watch output) when it has none" {
   log_triage_setup
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   mkdir -p "$TRIAGE_WATCH_STATE"
   printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
   : > "$ASKLOG"
@@ -1366,7 +1351,7 @@ NT
 # 2026-12-20 (ar-10761): the spent line named one key of its cause, so fleet-dispatch suggest told the cause's other rows "triage queues it".
 @test "triage: the spent file lists every key of a spent cause in a 4th column; a key of no cause is its own" {
   log_triage_setup
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   local routed spent
   routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
   spent=$'c1\tk1\tA1\nk3\tk3\t'

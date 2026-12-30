@@ -18,6 +18,8 @@ use crate::machines::{self, Machine, Pool};
 use crate::prom::{self, Series, W};
 use crate::workload::{self, Space};
 
+pub mod page;
+
 /// Keeps a machine's run ledger series only while its textfile is fresh, as `cc:host_local_done_24h`.
 const LOCAL_FRESH: &str =
     r#"and on (instance) (time() - node_textfile_mtime_seconds{file=~".*fleet_local.prom"} < 180)"#;
@@ -368,14 +370,6 @@ impl Infra {
         self.kpis = self.kpis();
     }
 
-    /// GitHub-hosted jobs running now (`cc:github_hosted_running`), 0 when the rule is absent.
-    pub fn github_hosted(&self) -> f64 {
-        self.cc_values()
-            .get("cc:github_hosted_running")
-            .copied()
-            .unwrap_or(0.0)
-    }
-
     /// The error as a person reads it, when Prometheus did not answer.
     pub fn error_text(&self) -> Option<&str> {
         self.error.as_ref().map(Shown::full)
@@ -401,7 +395,6 @@ impl Infra {
             (Some(l), format!("{d} rollup {}", word(l)))
         };
         let g = &self.ci.glance;
-        let hosted = self.github_hosted();
         let queue = format!("{} queued, {} runners up", g.queued, g.up_line());
         let (nodes_l, nodes_r) = roll("k3s");
         let (beats_l, beats_r) = roll("machines");
@@ -426,17 +419,7 @@ impl Infra {
                 beats_r,
                 beats_l,
             ),
-            tile(
-                "CI RUNNING",
-                g.busy.to_string(),
-                if hosted > 0.0 {
-                    format!("{queue}, +{hosted:.0} github-hosted")
-                } else {
-                    queue
-                },
-                ci_r,
-                ci_l,
-            ),
+            tile("CI RUNNING", g.busy.to_string(), queue, ci_r, ci_l),
             tile(
                 "AGENT RUNNERS",
                 format!("{} failed", count("cc:runners_failed")),

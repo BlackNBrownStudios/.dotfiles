@@ -1,5 +1,8 @@
 //! agent-queue `settle-after`, native (was lib/settle.sh): the queued items after: an item that closed failed
-//! (chain_of, the failed item left out), which hold_for reads as dead for good (ar-6144). They go back to their
+//! or was returned to its row (dead_close; chain_of, that item left out), which hold_for reads as dead for good
+//! (ar-6144; returned: ar-12293, an after: set by hand on an item a return then closed while the waiter was not
+//! queued, so the return's cascade missed it). "The failed item" below is that item, whichever of the two it was. A
+//! drop or another cancel is left alone: its row never runs again, and its chain is the cleanup loop's. They go back to their
 //! board rows, each still waiting on the failed item's row (#after/<its id>, returnchain.rs), when that row runs
 //! again on its own: the failed item has a row, every item after it has one, none is the human's work
 //! (human_work), and the row has tries left (tries). Each closes returned, its cancel_cause naming the failed item,
@@ -7,11 +10,12 @@
 //! on each item as dead_ask:, so a later call files none while it is pending and acts on its answer once answered
 //! (return, retry, drop); the ask's resume runs this again with its id. Before any of that, a live item that took
 //! over the failed one's PR takes the items waiting on it, with no return and no ask (regate), and a chain of
-//! validate items closes cancelled with no ask. A slug live again, closed other than failed, or with nothing after
-//! it, is left alone.
+//! validate items closes cancelled with no ask. A slug live again, closed ok, or with nothing after it, is left
+//! alone.
 //!
-//! A queued slug is no failed close: when its own ask: hold or its wait on a board row can never release (own_dead) it goes back to its
-//! board row with the queued items after it, the row carrying that #ask/ or #after/ gate for the board to settle, or, when an
+//! A queued slug is no failed close: when its own ask: hold, its wait on a board row, or its after: on a review whose PR
+//! closed unmerged (ar-11105) can never release (own_dead) it goes back to its board row with the queued items after it,
+//! the row carrying that #ask/, #after/ or #pr/ gate for the board to settle, or, when an
 //! item of that chain has no row to carry it, one ask is filed (release it off that hold, or drop the chain),
 //! its id stamped as hold_ask:. `--all` runs both for each queued item whose dead hold names a failed slug or whose
 //! own hold is dead: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
@@ -42,16 +46,19 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: agent-queue settle-after <slug> [<ask id>] | --all";
 
-/// The items after a failed close, read under a lock: its done file and the queued items after it (slug, file),
-/// it left out.
+/// The items after a failed or cancelled close, read under a lock: its done file, the status it closed with
+/// (dead_close), and the queued items after it (slug, file), it left out.
 struct Failed {
     sf: PathBuf,
+    st: String,
     items: Vec<(String, String)>,
 }
 
-/// A queued item held on a dead ask: its ask: tag, and it and the queued items after it (slug, file), it first.
+/// A queued item whose own hold is dead (own_dead): that hold, and it and the queued items after it (slug, file), it first.
 struct Dead {
     da: String,
+    /// The PR a dead `after/<review>` waits on, which closed unmerged; empty for any other dead hold.
+    pr: String,
     items: Vec<(String, String)>,
 }
 
@@ -88,18 +95,19 @@ fn run(s: &Setting, args: &[String]) -> Result<i32, i32> {
 
 impl Settle<'_> {
     /// settle-after for each failed slug the dead hold of a queued item names (dead_root), then the dead-ask
-    /// settle for each queued item held on a closed ask or a dropped board row (own_dead).
+    /// settle for each queued item held on a closed ask, a dropped board row or a review of a PR closed unmerged
+    /// (own_dead).
     fn all(&self) -> Result<i32, i32> {
         let (roots, held) = reads::locked(self.s, || {
             let (mut roots, mut held) = (BTreeSet::new(), BTreeSet::new());
             let mut ev = Eval::new(&self.w);
             for f in store::items_in(&self.s.dir.join("queued")) {
                 match dead_root(&mut ev, &f) {
-                    Some((root, st)) if st == "failed" => {
+                    Some((root, st)) if dead_close(&st, &self.end_of(&root)) => {
                         roots.insert(root);
                     }
                     Some((_, st)) if st != ROW_DROPPED => {}
-                    _ if own_dead(&mut ev, &f).is_empty() => {}
+                    _ if own_dead(&mut ev, &f).0.is_empty() => {}
                     _ => {
                         held.insert(store::field(&f, "slug"));
                     }
@@ -142,7 +150,10 @@ impl Settle<'_> {
         if self.validates(&c) {
             drop(lock);
             drop(guard);
-            let why = format!("{slug} failed, so there is nothing left to validate");
+            let why = format!(
+                "{slug} {}, so there is nothing left to validate",
+                how(&c.st)
+            );
             return Ok(self.return_failed(slug, &why, "", true));
         }
         let f = Facts::of(&c);
@@ -187,7 +198,7 @@ impl Settle<'_> {
         }
         // A return files no ask, and it reads the chain again under the queue lock: the settle lock goes.
         drop(guard);
-        let rc = self.return_failed(slug, &format!("{slug} failed"), "", false);
+        let rc = self.return_failed(slug, &format!("{slug} {}", how(&c.st)), "", false);
         if rc == 0 {
             return Ok(0);
         }
@@ -221,6 +232,13 @@ impl Settle<'_> {
 
     /// settle_chain: the queued items after the done-failed `slug`; none when `slug` is live again, did not close
     /// failed, or nothing waits on it. The caller holds the lock.
+    /// The end_reason of `slug`'s latest done file; empty with none.
+    fn end_of(&self, slug: &str) -> String {
+        store::latest_done(&self.s.dir, slug)
+            .map(|f| store::field(&f, "end_reason"))
+            .unwrap_or_default()
+    }
+
     fn failed(&self, slug: &str) -> Result<Option<Failed>, i32> {
         if find(self.s, slug, false)?.is_some() {
             return Ok(None);
@@ -228,14 +246,15 @@ impl Settle<'_> {
         let Some(sf) = store::latest_done(&self.s.dir, slug) else {
             return Ok(None);
         };
-        if store::field(&sf, "status") != "failed" {
+        let st = store::field(&sf, "status");
+        if !dead_close(&st, &store::field(&sf, "end_reason")) {
             return Ok(None);
         }
         let items: Vec<_> = chain_of(&self.s.dir.join("queued"), slug, &sf.to_string_lossy())
             .into_iter()
             .filter(|(s, _)| s != slug)
             .collect();
-        Ok((!items.is_empty()).then_some(Failed { sf, items }))
+        Ok((!items.is_empty()).then_some(Failed { sf, st, items }))
     }
 
     /// The return of the items after the failed `slug`, read again under the queue lock, each recording the
@@ -250,7 +269,7 @@ impl Settle<'_> {
             Ok(None) => return 0,
             Err(rc) => return rc,
         };
-        let cause = cause(slug, &store::field(&c.sf, "end_reason"));
+        let cause = cause(slug, &c.st, &store::field(&c.sf, "end_reason"));
         let aq_by = env("AGENT_QUEUE_BY");
         let r = Ret {
             slug,
@@ -266,8 +285,9 @@ impl Settle<'_> {
     }
 
     /// settle_taker: the live item that took over the failed `slug`'s work, if any: another active item of the same
-    /// project, outside the chain, that lists a PR the failed item listed (pr: or open_pr:), else one that names
-    /// #of/<slug> in its brief or tags and lists a PR. A PR either side marks partial: yes is shared by design (a
+    /// project, outside the chain, that is the failed job's session (from: item:<slug>, slug job_fix(slug), which
+    /// reap files before the close, ar-11973), else one that lists a PR the failed item listed (pr: or open_pr:),
+    /// else one that names #of/<slug> in its brief or tags and lists a PR. A PR either side marks partial: yes is shared by design (a
     /// multi-phase PR), so it is no takeover. An item that already closed ok is not searched (done/ is large and the
     /// tick is frequent); a miss falls to the return or the ask. In process, with no fork per item: this runs under
     /// the exclusive lock on each reap tick (ar-10204).
@@ -279,6 +299,7 @@ impl Settle<'_> {
         } else {
             Vec::new()
         };
+        let (fix, from) = (job_fix(slug), format!("item:{slug}"));
         let mut via = None;
         for st in store::ACTIVE {
             for f in store::items_in(&self.s.dir.join(st)) {
@@ -288,6 +309,9 @@ impl Settle<'_> {
                 }
                 if c.items.iter().any(|(x, _)| *x == s) {
                     continue;
+                }
+                if s == fix && field(&f, "from") == from {
+                    return Some(s);
                 }
                 let tp = prs_of(&field(&f, "pr"), &field(&f, "open_pr"));
                 if tp.is_empty() || !field(&f, "partial").is_empty() {
@@ -330,7 +354,7 @@ impl Settle<'_> {
                 ok = false;
                 continue;
             }
-            if !store::field(p, "phase_keys").is_empty()
+            if !store::field(p, "plan").is_empty()
                 && set_header(p, &[("after_by_hand", "yes")]).is_err()
             {
                 ok = false;
@@ -338,9 +362,15 @@ impl Settle<'_> {
             item_set(
                 self.s,
                 p,
-                &format!("after={new}: {slug} failed, {taker} took over its PR"),
+                &format!(
+                    "after={new}: {slug} {}, {taker} took over its PR",
+                    how(&c.st)
+                ),
             );
-            println!("re-gated {s} onto {taker}, which took over the PR of failed {slug}");
+            println!(
+                "re-gated {s} onto {taker}, which took over the PR of {} {slug}",
+                how(&c.st).trim_start_matches("was ")
+            );
         }
         unstamp(&c.items) && ok
     }
@@ -408,7 +438,7 @@ impl Settle<'_> {
         let list = names(&c.items);
         let n = c.items.len();
         let (opts, rec) = self.chain_options(slug, why, row, rowless, &c.sf, &list);
-        let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed failed", cut(&title, 120));
+        let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed {}", cut(&title, 120), c.st);
         if !end.is_empty() {
             ctx += &format!(" (end {end})");
         }
@@ -416,23 +446,30 @@ impl Settle<'_> {
             ctx += &format!(": {}", cut(&note, 200));
         }
         ctx += &format!(". The {n} queued items after it ({list}) start only once it lands, so as they are they never start. They were not sent back on their own because {why}.");
-        let q = format!("{slug} failed: what happens to the {n} queued items waiting on it?");
+        let q = format!(
+            "{slug} {}: what happens to the {n} queued items waiting on it?",
+            how(&c.st)
+        );
         let wait = format!("the items wait on {slug} for good");
         match self.post(slug, &c.sf, &opts, rec, &wait, &ctx, &q) {
             Err(e) => {
-                eprintln!("agent-queue: the ask for the {n} items after failed {slug} did not post ({e}), so they stay as they are for the next settle-after");
+                eprintln!("agent-queue: the ask for the {n} items after {} {slug} did not post ({e}), so they stay as they are for the next settle-after", how(&c.st).trim_start_matches("was "));
                 Ok(1)
             }
             Ok(aid) => {
                 self.stamp(slug, &aid)?;
-                println!("asked {aid}: {slug} failed, {n} items after it ({list})");
+                println!(
+                    "asked {aid}: {slug} {}, {n} items after it ({list})",
+                    how(&c.st)
+                );
                 Ok(0)
             }
         }
     }
 
     /// The chain ask's options and the one recommended: return while every item after `slug` has a row, else
-    /// retry (once, while its row has tries left) or drop.
+    /// retry (once, while its row has tries left, and only for a failed close: a returned one runs again from its
+    /// row, so a retry would queue it twice) or drop.
     fn chain_options(
         &self,
         slug: &str,
@@ -461,7 +498,8 @@ impl Settle<'_> {
                 opts += &format!(" (it failed again after the retry ask {again} answered)");
             }
             let spent = !row.is_empty() && self.tries(sf) == Some(0);
-            rec = if again.is_empty() && !spent {
+            let failed = store::field(sf, "status") == "failed";
+            rec = if failed && again.is_empty() && !spent {
                 "retry"
             } else {
                 "drop"
@@ -495,12 +533,15 @@ impl Settle<'_> {
             why: &format!("nothing else decides it: {why}"),
             context: ctx,
             resume: &format!("run: agent-queue settle-after {slug}"),
+            task: "",
+            blocker: "",
+            agent: "",
             question: q,
         })
     }
 
     /// settle_stamp: each queued item after the failed `slug` that does not name the ask yet gets dead_ask: <aid>,
-    /// and the record an item-set line for it (the queue stage takes only item-* actions, flow.json).
+    /// and the record an item-set line for it (the queue stage takes only item-* actions, the pipeline).
     fn stamp(&self, slug: &str, aid: &str) -> Result<(), i32> {
         let _lock = exclusive(self.s)?;
         let Some(c) = self.failed(slug)? else {
@@ -509,7 +550,7 @@ impl Settle<'_> {
         for (_, f) in &c.items {
             let p = Path::new(f);
             if store::field(p, "dead_ask") != aid && set_header(p, &[("dead_ask", aid)]).is_ok() {
-                item_set(self.s, p, &format!("dead_ask={aid}: {slug} failed"));
+                item_set(self.s, p, &format!("dead_ask={aid}: {slug} {}", how(&c.st)));
             }
         }
         Ok(())
@@ -554,11 +595,15 @@ impl Settle<'_> {
                 Ok(rc)
             }
             "return" | "drop" => {
-                Ok(self.return_failed(slug, &format!("{slug} failed"), aid, pick == "drop"))
+                let st = store::latest_done(&self.s.dir, slug)
+                    .map(|f| store::field(&f, "status"))
+                    .unwrap_or_default();
+                let why = format!("{slug} {}", how(&st));
+                Ok(self.return_failed(slug, &why, aid, pick == "drop"))
             }
             _ => {
                 if resume {
-                    eprintln!("agent-queue: ask {aid} on the items after failed {slug} is answered '{}', which picks none of its options, so they stay queued: settle them by hand (agent-queue return <slug> --why <why>)", or_nothing(&ans));
+                    eprintln!("agent-queue: ask {aid} on the items after {slug} is answered '{}', which picks none of its options, so they stay queued: settle them by hand (agent-queue return <slug> --why <why>)", or_nothing(&ans));
                 }
                 Ok(0)
             }
@@ -592,19 +637,19 @@ impl Settle<'_> {
         if store::state_of(&self.s.dir, &fs) != "queued" {
             return Ok(None);
         }
-        let da = own_dead(&mut Eval::new(&self.w), &f);
+        let (da, pr) = own_dead(&mut Eval::new(&self.w), &f);
         if da.is_empty() {
             return Ok(None);
         }
         let items = chain_of(&self.s.dir.join("queued"), slug, &fs);
-        Ok(Some(Dead { da, items }))
+        Ok(Some(Dead { da, pr, items }))
     }
 
     /// settle_dead_ask: a queued item whose ask: hold can never release (cancelled, gone, or answered with another
     /// option) goes back to its board row with the queued items after it, as a return sends them: its row carries
     /// that #ask/ gate (writers.rs pending_gates), so the board settles it as any dead ask gate (fleet-dispatch
     /// settle_answered_gates: posed again, followed to a joined ask, dropped or held). The board row owns a wait on
-    /// the human, not the queue. An item in that chain with no row cannot carry it, so one ask is filed instead
+    /// the human, not the queue. An after: on a review whose PR closed unmerged goes the same way, as a #pr/ gate. An item in that chain with no row cannot carry it, so one ask is filed instead
     /// (release the item off the closed ask, or drop the chain), its id stamped as hold_ask: on the item (not
     /// dead_ask:, which a failed after: reads); its resume runs this again with the id. A slug not queued, or with
     /// no dead ask, is left alone.
@@ -686,9 +731,35 @@ impl Settle<'_> {
         return_chain(self.s, &self.w, &r, &d.items, lock)
     }
 
-    /// dead_ask_post: file the one ask for a queued item whose ask: hold is dead and that could not go back to its
-    /// row (`why`): release (take that tag off, so it starts) or drop the chain; recommend release for a cancelled
-    /// or missing ask, drop for one answered with another option.
+    /// What dead_post says of the dead hold `d.da`: its kind, how the item waits on it, and whether drop is the
+    /// recommended answer (an ask answered with another option, or a PR closed unmerged).
+    fn dead_words(&self, d: &Dead) -> (&'static str, String, bool) {
+        let da = &d.da;
+        match crate::queue::gatetag::ask_spec(da).as_deref() {
+            _ if !d.pr.is_empty() => {
+                let review = da.strip_prefix("after/").unwrap_or(da);
+                let waits = format!(
+                    "waits for {} to merge ({review} is its review), and that PR closed unmerged",
+                    d.pr
+                );
+                ("PR", waits, true)
+            }
+            Some(ask) => {
+                let st = self.pending(ask);
+                let waits = format!("waits on {da}, and that ask is {st}");
+                ("ask", waits, st.starts_with("answered"))
+            }
+            None => (
+                "board row",
+                format!("waits on {da}, and that board row is dropped or gone"),
+                false,
+            ),
+        }
+    }
+
+    /// dead_ask_post: file the one ask for a queued item whose own hold is dead and that could not go back to its
+    /// row (`why`): release (take that hold off, so it starts) or drop the chain; recommend release for a cancelled
+    /// or missing ask or a dropped row, drop for an ask answered with another option and for a PR closed unmerged.
     fn dead_post(&self, slug: &str, why: &str) -> Result<i32, i32> {
         let Some(d) = reads::locked(self.s, || self.dead_chain(slug))?? else {
             return Ok(0);
@@ -698,27 +769,20 @@ impl Settle<'_> {
         let list = names(&d.items);
         let n = d.items.len();
         let da = &d.da;
-        let (kind, st) = match da.strip_prefix("ask:") {
-            Some(ask) => ("ask", self.pending(ask)),
-            None => ("board row", "dropped or gone".into()),
-        };
+        let (kind, waits, drops) = self.dead_words(&d);
         let mut opts =
             format!("release=take {da} off {slug}, so it starts on the next pass with room");
         if n != 1 {
             opts += " and the items after it once it lands";
         }
         opts += &format!("|drop=drop {list} from the queue and close their board rows undelivered");
-        let rec = if st.starts_with("answered") {
-            "drop"
-        } else {
-            "release"
-        };
+        let rec = if drops { "drop" } else { "release" };
         let more = if n == 1 {
             String::new()
         } else {
             format!(", nor do the {} queued items after it", n - 1)
         };
-        let ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board. {slug} ({}) waits on {da}, and that {kind} is {st}, so it never starts{more}. It was not sent back to its board row, where the board would settle the closed {kind}, because {why}.", cut(&title, 120));
+        let ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board. {slug} ({}) {waits}, so it never starts{more}. It was not sent back to its board row, where the board would settle the closed {kind}, because {why}.", cut(&title, 120));
         let q = format!("{slug} waits on a closed {kind}: release it or drop {list}?");
         let wait = format!("{slug} waits on a closed {kind} for good");
         match self.post(slug, &f0, &opts, rec, &wait, &ctx, &q) {
@@ -816,21 +880,26 @@ impl Settle<'_> {
     }
 }
 
-/// The item's first own hold that can never release: an ask: tag whose ask is closed (asks.rs dead), else
-/// `after/<id>` for a board row in its after: that was dropped. Empty when it has none.
-fn own_dead(ev: &mut Eval, f: &Path) -> String {
+/// The item's first own hold that can never release, and the PR of a dead review: an ask: tag whose ask is closed
+/// (asks.rs dead), else `after/<id>` for a board row in its after: that was dropped, else `after/<slug>` for a
+/// review in its after: whose PR closed unmerged (ar-11105), with that PR. Empty when it has none.
+fn own_dead(ev: &mut Eval, f: &Path) -> (String, String) {
     let tags = store::field(f, "tags");
     let ask = tags.split_whitespace().find(|t| {
-        t.strip_prefix("ask:")
-            .is_some_and(|spec| !spec.is_empty() && asks::dead(&ev.ask_pending(spec)))
+        crate::queue::gatetag::ask_spec(t).is_some_and(|spec| asks::dead(&ev.ask_pending(&spec)))
     });
     if let Some(t) = ask {
-        return t.to_string();
+        return (t.to_string(), String::new());
     }
-    store::field(f, "after")
+    let row = store::field(f, "after")
         .split_whitespace()
         .find(|s| ev.after_status(s) == ROW_DROPPED)
-        .map_or(String::new(), |s| format!("after/{s}"))
+        .map(|s| (format!("after/{s}"), String::new()));
+    row.or_else(|| {
+        let (s, pr) = ev.dead_review(f)?;
+        Some((format!("after/{s}"), pr))
+    })
+    .unwrap_or_default()
 }
 
 /// The header `f` holds the dead hold `da` (own_dead) in, and its value with that hold taken off.
@@ -888,13 +957,30 @@ fn title_of(f: &Path) -> String {
     }
 }
 
-/// settle_cause: the cancel_cause of an item returned after the failed `slug`.
-fn cause(slug: &str, end: &str) -> String {
-    let mut c = format!("returned with {slug}, which closed failed");
+/// settle_cause: the cancel_cause of an item returned after `slug`, which closed `st` (dead_close).
+fn cause(slug: &str, st: &str, end: &str) -> String {
+    let mut c = format!("returned with {slug}, which closed {st}");
     if !end.is_empty() {
         c += &format!(" (end {end})");
     }
     c
+}
+
+/// Whether a close with status `st` and end_reason `end` is one settle-after takes the items after it back for:
+/// failed, or cancelled by a return (`returned`), whose row runs again, so their rows can wait on it, and which
+/// reopen can queue again (its retry). A drop or another cancel closed its row for good: an `after/<row>` on it
+/// would never clear and reopen refuses it, so its chain stays for the cleanup loop (a drop cancels it, cause kept).
+fn dead_close(st: &str, end: &str) -> bool {
+    st == "failed" || (st == "cancelled" && end == "returned")
+}
+
+/// What a settled close did, in the record's words: `failed`, or `was returned` for a returned cancel (dead_close).
+fn how(st: &str) -> &'static str {
+    if st == "failed" {
+        "failed"
+    } else {
+        "was returned"
+    }
 }
 
 /// A row's key, `${row#*:}`: what follows its board.
@@ -968,6 +1054,13 @@ fn no_return_why(slug: &str, f: &Facts) -> String {
     }
 }
 
+/// The slug of the session item a failed job `slug` files (fleet-dispatch reap, JOB_FAIL=session): its first 36
+/// characters and `-fix`, so the filed slug stays within a slug's length.
+pub fn job_fix(slug: &str) -> String {
+    let short: String = slug.chars().take(36).collect(); // mechanism: a slug's length less `-fix`
+    format!("{short}-fix")
+}
+
 /// `after` with `slug` replaced by `taker`, each word once (word_list).
 fn regated(after: &str, slug: &str, taker: &str) -> String {
     let swapped: Vec<&str> = after
@@ -1002,12 +1095,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cause_names_the_failed_item_and_its_end() {
+    fn cause_names_the_failed_item_its_status_and_its_end() {
         assert_eq!(
-            cause("fa", "timeout"),
+            cause("fa", "failed", "timeout"),
             "returned with fa, which closed failed (end timeout)"
         );
-        assert_eq!(cause("fa", ""), "returned with fa, which closed failed");
+        assert_eq!(
+            cause("fa", "failed", ""),
+            "returned with fa, which closed failed"
+        );
+        assert_eq!(
+            cause("ca", "cancelled", "returned"),
+            "returned with ca, which closed cancelled (end returned)"
+        );
+    }
+
+    #[test]
+    fn a_failed_or_returned_close_is_settled_and_a_drop_ok_or_a_dropped_row_is_not() {
+        assert!(dead_close("failed", ""));
+        assert!(dead_close("failed", "timeout"));
+        assert!(dead_close("cancelled", "returned"));
+        // NEGATIVE CONTROL: a drop or a plain cancel closed its row for good; ok is met; a dropped row is
+        // own_dead's (its row carries the gate); empty is live.
+        assert!(!dead_close("cancelled", ""));
+        assert!(!dead_close("cancelled", "stopped"));
+        assert!(!dead_close("ok", ""));
+        assert!(!dead_close(ROW_DROPPED, ""));
+        assert!(!dead_close("", ""));
     }
 
     #[test]
@@ -1034,6 +1148,13 @@ mod tests {
         assert!(names_word("redo,#of/fa,x", "#of/fa"));
         assert!(!names_word("redo #of/fab", "#of/fa"));
         assert!(!names_word("redo x#of/fa", "#of/fa"));
+    }
+
+    #[test]
+    fn a_job_fix_slug_keeps_36_characters_of_the_job_s() {
+        assert_eq!(job_fix("deploy"), "deploy-fix");
+        let long = "a".repeat(50);
+        assert_eq!(job_fix(&long), format!("{}-fix", &long[..36]));
     }
 
     #[test]

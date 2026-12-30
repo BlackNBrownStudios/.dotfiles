@@ -94,21 +94,30 @@ fn parked(dir: &Path, sess: &str, sids: &str) -> bool {
 
 /// The rows that hold units or load, then the ones whose session is alive.
 fn live_held(c: &Call) -> Result<i32, String> {
+    let dispatch = match need(c, "--runner")? {
+        "dispatch" => true,
+        "other" => false,
+        r => return Err(format!("{}: --runner {r} is not dispatch or other", c.op)),
+    };
+    lines(live_lines(c, dispatch, &c.stdin_text()?)?)
+}
+
+/// live-held's lines over `sessions` (item_sessions' lines), the runner's own (`dispatch`) or the
+/// others', with the flags of live-held but `--runner`.
+pub(super) fn live_lines(c: &Call, dispatch: bool, sessions: &str) -> Result<Vec<String>, String> {
     let me = crate::hosts::this_host();
     let snap = c.flag("--snap").unwrap_or_default();
-    lines(
-        held_rows(c)?
-            .into_iter()
-            .filter(|r| {
-                let key = format!("{}|{}|{}", r.host, r.server, r.sess);
-                match (r.host.is_empty() || r.host == me, asked(snap, &key)) {
-                    (false, Some(rc)) => rc != 1,
-                    _ => super::hostlive::session_live(&r.server, &r.sess, &r.host),
-                }
-            })
-            .map(|r| r.line)
-            .collect(),
-    )
+    Ok(held_rows(c, dispatch, sessions)?
+        .into_iter()
+        .filter(|r| {
+            let key = format!("{}|{}|{}", r.host, r.server, r.sess);
+            match (r.host.is_empty() || r.host == me, asked(snap, &key)) {
+                (false, Some(rc)) => rc != 1,
+                _ => super::hostlive::session_live(&r.server, &r.sess, &r.host),
+            }
+        })
+        .map(|r| r.line)
+        .collect())
 }
 
 /// The rc a pass already asked for `key` (`<host>|<server>|<session>`), a line of `--snap`.
@@ -129,12 +138,7 @@ struct Row {
     line: String,
 }
 
-fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
-    let dispatch = match need(c, "--runner")? {
-        "dispatch" => true,
-        "other" => false,
-        r => return Err(format!("{}: --runner {r} is not dispatch or other", c.op)),
-    };
+fn held_rows(c: &Call, dispatch: bool, sessions: &str) -> Result<Vec<Row>, String> {
     let mut held = Held {
         dispatch,
         parked: Path::new(need(c, "--parked")?),
@@ -150,7 +154,7 @@ fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
         held.harnesses = harness_map(need(c, "--harnesses")?);
         held.freed = read(c)?.map(|d| freed_items(&d)).unwrap_or_default();
     }
-    Ok(c.stdin_text()?
+    Ok(sessions
         .lines()
         .filter_map(|l| held.row(l))
         .map(|r| {
@@ -165,6 +169,18 @@ fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
         .collect())
 }
 
+/// live-held's flags, which headroom takes too.
+pub(super) const FLAGS: &[&str] = &[
+    "--runner",
+    "--parked",
+    "--profiles",
+    "--run-types",
+    "--harnesses",
+    "--file",
+    "--since",
+    "--snap",
+];
+
 pub(super) const OPS: &Ops = &[
     ("live-counts", &["--file", "--since"], 0, |c| {
         lines(
@@ -175,25 +191,11 @@ pub(super) const OPS: &Ops = &[
                 .collect(),
         )
     }),
-    (
-        "live-held",
-        &[
-            "--runner",
-            "--parked",
-            "--profiles",
-            "--run-types",
-            "--harnesses",
-            "--file",
-            "--since",
-            "--snap",
-        ],
-        0,
-        live_held,
-    ),
+    ("live-held", FLAGS, 0, live_held),
 ];
 
 /// The document a call names, unless it is older than the call's `--since`.
-fn read(c: &Call) -> Result<Option<Value>, String> {
+pub(super) fn read(c: &Call) -> Result<Option<Value>, String> {
     let since = c.flag("--since").map(|_| int(c, "--since")).transpose()?;
     Ok(document(Path::new(need(c, "--file")?), since))
 }
@@ -268,5 +270,69 @@ mod tests {
             .is_some());
         assert_eq!(h.row(&row("i", "s", "dispatch", "claude", "", "")), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The run units the item lines (agent-queue --json, as item_sessions reads them with `me`) hold on
+    /// this machine, through the live_runs rule: live_units in the bats fixtures.
+    fn units_here(d: &Held<'_>, items: &str, me: &str) -> i64 {
+        let held: Vec<String> =
+            super::super::active::item_sessions(&crate::json::values(items), me)
+                .iter()
+                .filter_map(|l| d.row(l))
+                .map(|r| r.splitn(4, '\x1f').nth(3).unwrap_or_default().to_string())
+                .collect();
+        super::super::pace::units_on(&held.join("\n"), "")
+    }
+
+    /// fleet_dispatch_headroom.bats five_of_six_units: two heavy runs and a light one, all this
+    /// runner's; `h1` gets `extra` fields.
+    fn five_of_six(extra: &str) -> String {
+        let it = |s: &str, w: &str, x: &str| {
+            format!(
+                r#"{{"slug":"{s}","session":"lab:game-agent-{s}","project":"game","state":"running","by":"dispatch","area":"area-{s}","weight":"{w}","agent":"claude"{x}}}"#
+            )
+        };
+        [
+            it("h1", "heavy", extra),
+            it("h2", "heavy", ""),
+            it("l1", "light", ""),
+        ]
+        .join("\n")
+    }
+
+    // a parked runner session holds no run unit (ar-11951)
+    #[test]
+    fn a_parked_runner_session_or_window_holds_no_run_unit() {
+        let dir = std::env::temp_dir().join(format!("live-units-park-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = held(&dir, true);
+        let items = five_of_six("");
+        assert_eq!(units_here(&d, &items, ""), 5);
+        // a ledger of the session that names no session id: claude-acct park's
+        std::fs::write(
+            dir.join("game-agent-h1"),
+            "session=game-agent-h1\nserver=lab\nwhy=park\nparked=1\n",
+        )
+        .unwrap();
+        assert_eq!(units_here(&d, &items, ""), 3);
+        // a ledger of one of its windows parks it too
+        std::fs::remove_file(dir.join("game-agent-h1")).unwrap();
+        std::fs::write(dir.join("game-agent-l1:2"), "").unwrap();
+        assert_eq!(units_here(&d, &items, ""), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // fleet_dispatch_headroom.bats "live units: a run recorded under this machine's own name (placed
+    // here while a peer held the lease) is this machine's" (ar-11951)
+    #[test]
+    fn a_run_recorded_under_this_machine_s_own_name_holds_its_units_here() {
+        let dir = std::env::temp_dir().join(format!("live-units-host-{}", std::process::id()));
+        let d = held(&dir, true);
+        assert_eq!(units_here(&d, &five_of_six(r#","host":"ws""#), "ws"), 5);
+        // NEGATIVE CONTROL: a peer's name is that peer's run, off this machine's units
+        assert_eq!(
+            units_here(&d, &five_of_six(r#","host":"other-peer""#), "ws"),
+            3
+        );
     }
 }

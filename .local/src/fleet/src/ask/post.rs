@@ -7,7 +7,7 @@
 use super::due::Out;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
+use super::{check, delay, due, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
 use crate::store::set;
 use crate::store::text::oneline;
 use crate::var;
@@ -411,7 +411,7 @@ fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
 }
 
 /// The characters an ask's question may hold when AGENT_ASK_QUESTION_MAX sets no other number.
-pub const QUESTION_MAX: usize = 150; // mechanism: a question is read on a phone
+pub const QUESTION_MAX: usize = 150; // limit(size): a question is read on a phone; no work waits on it
 
 /// How the refusal of a session's second open ask starts; the open ask's id and question follow.
 pub const HOLDS_ONE: &str = "agent-ask post: this session already has pending ask ";
@@ -874,7 +874,41 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
     if !p.sets.is_empty() {
         rows.push(("set", p.sets.clone()));
     }
+    let notes = agent_core::sheet_rows::notes_dir();
+    if let Some((row, opt)) = row_wait(&due::project_codes(), &notes, p, &task) {
+        rows.push(("waits_row", row));
+        rows.push(("waits_option", opt));
+    }
     rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect()
+}
+
+/// Whether an option's note says it waits: one of after, once, until, when, as a whole word.
+fn says_a_wait(note: &str) -> bool {
+    note.to_lowercase()
+        .split(|c: char| !c.is_ascii_lowercase())
+        .any(|w| matches!(w, "after" | "once" | "until" | "when"))
+}
+
+/// The board row the ask waits on and the option it answers: the one option whose note says a
+/// wait and names one open board row (`<code>-<n>`, not the ask's own task row), as "land after
+/// you run the deploy-key script (row ar-8847)" does; a note that only mentions a row links none. The row's close answers that option (`settle_released`), so the ask never
+/// outlives the step it waited on (F465ZV stayed open 7 days after ar-8847 was done, ar-12069).
+/// None when no option, or more than one, names an open row, or the sheets cannot be read.
+fn row_wait(codes: &[String], notes: &Path, p: &Post, task: &str) -> Option<(String, String)> {
+    if codes.is_empty() || !agent_core::sheet_rows::sheets_readable(notes) {
+        return None;
+    }
+    let mut hits = asks::pipe_fields(&p.options)
+        .into_iter()
+        .zip(asks::pipe_fields(&p.option_notes))
+        .filter(|(_, note)| says_a_wait(note))
+        .filter_map(|(opt, note)| {
+            let mut rows = due::rows_named(codes, note);
+            rows.retain(|r| r != task && agent_core::sheet_rows::board_row_open(notes, r));
+            (rows.len() == 1).then(|| (rows.remove(0), opt.to_string()))
+        });
+    let one = hits.next()?;
+    hits.next().is_none().then_some(one)
 }
 
 /// An ask whose `--text` hit work with evidence it needs no run (a duplicate, already done) is
@@ -1147,6 +1181,43 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_one_option_whose_note_names_an_open_row_waits_on_it() {
+        use crate::test_util::{write, Scratch};
+        let s = Scratch::new("row-wait");
+        let sheet = s.0.join("lab/projects/current/agent-runtime/README.md");
+        let rows = |mark: &str| {
+            format!("- [{mark}] run(deploy): add the deploy key #owner/human <!-- id:ar-8847 -->\n- [ ] fix(x): the asker's own row <!-- id:ar-5 -->\n")
+        };
+        write(&sheet, &rows(" "));
+        let codes = vec!["ar".to_string()];
+        let post = |options: &str, notes: &str| Post {
+            options: options.into(),
+            option_notes: notes.into(),
+            ..Post::default()
+        };
+        // F465ZV's shape: land waits on the human's row, close names none.
+        let f465 = post("land|close", "land #67 after you run the deploy-key script (row ar-8847)|close #67 and keep the mirror off");
+        assert_eq!(
+            row_wait(&codes, &s.0, &f465, "pr-67"),
+            Some(("ar-8847".into(), "land".into()))
+        );
+        // Negative controls: the row closed, the asker's own task row, two options on rows, one note
+        // naming two rows, no tracker codes, unreadable sheets.
+        let mention = post("land|close", "land #67|close #67, tracked in ar-8847");
+        assert_eq!(row_wait(&codes, &s.0, &mention, ""), None);
+        let own = post("go|stop", "go once ar-5 is done|stop");
+        assert_eq!(row_wait(&codes, &s.0, &own, "ar-5"), None);
+        let two = post("a|b", "a after ar-8847|b after ar-5");
+        assert_eq!(row_wait(&codes, &s.0, &two, ""), None);
+        let both = post("a|b", "a after ar-8847 and ar-5|b");
+        assert_eq!(row_wait(&codes, &s.0, &both, ""), None);
+        assert_eq!(row_wait(&[], &s.0, &f465, ""), None);
+        assert_eq!(row_wait(&codes, &s.0.join("none"), &f465, ""), None);
+        write(&sheet, &rows("x"));
+        assert_eq!(row_wait(&codes, &s.0, &f465, ""), None);
+    }
+
     #[test]
     fn a_join_keeps_only_the_same_set_and_options() {
         let post = |sets: &str, options: &str| Post {

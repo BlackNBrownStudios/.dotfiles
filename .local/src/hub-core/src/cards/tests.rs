@@ -222,21 +222,18 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
 #[test]
 fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     use crate::flow::tests::{pipe, queue as q};
-    // No stats read: the big number is the running count, with no Held or On deck part.
-    let c = queue(&q(), Some(&Ok(Some(pipe(2.25)))), 0);
+    // The list was not read: the big number is the running count, with no Held or On deck part.
+    let mut unread = q();
+    unread.errors.push(Shown::note("agent-queue list: exit 1"));
+    let c = queue(&unread, Some(&Ok(Some(pipe(2.25)))), 0);
     assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     assert!(c
         .parts
         .iter()
         .all(|p| p.label != "Held" && p.label != "On deck"));
-    // The stats say how many of the two queued items nothing holds: that is on deck, the
-    // rest is Held, and a held item is no segment of the bar.
-    let mut held = q();
-    held.stats.as_mut().unwrap().sitting = Some(crate::queue::Sitting {
-        queued: 2,
-        runnable: 1,
-        ..Default::default()
-    });
+    // Of the three queued items one has no hold: that is on deck, the rest is Held, and a held
+    // item is no segment of the bar.
+    let held = q();
     let c = queue(&held, Some(&Ok(Some(pipe(2.25)))), 0);
     assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     let parts: Vec<_> = c
@@ -246,7 +243,7 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         .take(2)
         .collect();
     // Running and On a PR are the Home head's counts, so the card does not say them twice.
-    assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
+    assert_eq!(parts, [("On deck", "1"), ("Held", "2")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
     // An item an ask holds is Needs you's fact (the ask), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
@@ -297,7 +294,7 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
         [
             "Running",
             "On a PR",
-            "Up next: 2 ready, 0 urgent, 2 high",
+            "Up next: 1 ready, 0 urgent, 1 high",
             "Flow"
         ]
     );
@@ -313,7 +310,8 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
     assert_eq!(list(1), [("work e", "repo#7")]);
     assert_eq!(
         list(2).iter().map(|r| r.0).collect::<Vec<_>>(),
-        ["work b", "work c"]
+        ["work b"],
+        "a held item is not up next"
     );
     assert!(list(2)[0].1.starts_with("high - dotfiles - "));
     // Nothing running or parked: Running reads 0 and each list says so, never goes missing.
@@ -357,8 +355,8 @@ fn held_queue() -> crate::queue::Queue {
             mqtt("summary_dispatch", "room_load", 11.0),
             mqtt("summary_dispatch", "room_load_at_hold", 30.0),
             mqtt("summary_dispatch", "room_load_cap", 25.0),
-            mqtt("summary_dispatch", "room_max_live", 40.0),
-            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "room_units_max", 40.0),
+            mqtt("summary_dispatch", "room_live_runs", 20.0),
             mqtt("summary_shepherd", "unhandled", 1.0),
             mqtt("watch_queue_starved", "tripped", 1.0),
         ],
@@ -395,7 +393,7 @@ fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_
             .find(|p| p.label == l)
             .map(|p| (p.value.full(), p.level))
     };
-    assert_eq!(part("Sessions"), Some(("20 of 40", Level::Ok)));
+    assert_eq!(part("Run units"), Some(("20 of 40", Level::Ok)));
     assert_eq!(part("Load"), Some(("30 of 25", Level::Red)));
 }
 
@@ -415,25 +413,25 @@ fn the_same_queue_flowing_is_one_green_row_and_an_ok_card() {
         flow(&c).iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         ["Flowing"]
     );
-    assert!(c.parts.iter().all(|p| p.label != "Sessions"));
+    assert!(c.parts.iter().all(|p| p.label != "Run units"));
 }
 
 #[test]
 fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part() {
-    // 24.6 is over a cap of 24.5; a pass that sent no load has a Sessions part and no Load part.
+    // 24.6 is over a cap of 24.5; a pass that sent no load has a Run units part and no Load part.
     let mut held = held_queue();
     let mut room = |load: &[(&str, f64)]| {
         let mut series = vec![
             mqtt("summary_dispatch", "last_pass_epoch", 990.0),
-            mqtt("summary_dispatch", "room_max_live", 40.0),
-            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "room_units_max", 40.0),
+            mqtt("summary_dispatch", "room_live_runs", 20.0),
         ];
         series.extend(load.iter().map(|(k, v)| mqtt("summary_dispatch", k, *v)));
         held.verdict = Some(crate::queue_verdict::Verdict::from_series(&series, 1000));
         let c = queue(&held, None, 1000);
         let load = c.parts.iter().find(|p| p.label == "Load");
         (
-            c.parts.iter().any(|p| p.label == "Sessions"),
+            c.parts.iter().any(|p| p.label == "Run units"),
             load.map(|p| (p.value.full().to_string(), p.level)),
         )
     };

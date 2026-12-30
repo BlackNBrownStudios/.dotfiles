@@ -32,8 +32,6 @@ src/
 .local/share/applications/mimeinfo.cache
 .local/share/applications/intent.cache
 
-.fonts/.uuid
-
 
 Media/Pictures
 Media/Videos
@@ -52,26 +50,7 @@ Media/Music
 
 .config/nvim/lazy-lock.json
 
-# Windsurf - ignore everything except settings
-.config/Windsurf/*
-!.config/Windsurf/User/
-.config/Windsurf/User/*
-!.config/Windsurf/User/settings.json
-
 .config/Code/*
-
-.codeium/*
-!.codeium/windsurf/
-.codeium/windsurf/cascade
-.codeium/windsurf/implicit
-.codeium/windsurf/installation_id
-.codeium/windsurf/codemaps/
-!.codeium/windsurf/mcp_config.json
-!.codeium/windsurf/user_settings.pb
-
-.cursor/*
-!.cursor/mcp.json
-!.cursor/user_settings.pb
 
 # Claude Code - DEFAULT-DENY. The personal agent brain (CLAUDE.md, client/infra
 # skills, kb-*/release agents) lives in the private overlay ~/.dotfiles-private.
@@ -88,9 +67,8 @@ Media/Music
 # Path-scoped rules for sessions in this repo (AGENTS.md "Path-scoped rules"): text moved out of the
 # public CLAUDE.md, so as public as it.
 !.claude/rules/
-# The work machine's core Claude rules and settings (docs/operations/work-machine.md): generic, no
-# fleet and nothing private, so public.
-!.claude/core/
+# The fleet's Claude settings, a personal machine's ~/.claude/settings.json (.stow-local-links).
+!.claude/fleet/
 # .mcp.json (personal MCP endpoints) lives in the private overlay.
 # Skills: an ALLOWLIST. Everything under .claude/skills is ignored, then the generic
 # skills are named back in one at a time; anything client- or infra-specific lives in
@@ -142,6 +120,7 @@ Media/Music
 !.claude/skills/ops/playground-headless-test/
 !.claude/skills/ops/board-cleanup/
 !.claude/skills/ops/ci-cleanup/
+!.claude/skills/ops/fix/
 !.claude/skills/ops/fix-ci/
 !.claude/skills/ops/context-trim/
 !.claude/skills/ops/docs-cleanup/
@@ -162,6 +141,7 @@ Media/Music
 !.claude/skills/research/asset-store-audit/
 !.claude/skills/authoring/playground-ingest/
 !.claude/skills/authoring/playground-new-content/
+!.claude/skills/workstreams/code-cleanup/
 !.claude/skills/workstreams/code-hygiene/
 !.claude/skills/workstreams/coordinate/
 !.claude/skills/workstreams/discuss/
@@ -254,7 +234,7 @@ test_notifications.sh
 .k8s-rc
 .ssh/config
 .ssh/README.md
-.bin/csa-firefox-auth-bridge
+.local/bin/csa-firefox-auth-bridge
 .config/agentctl/
 # fleet-pulse: GATUS_BASE names real infra, and `token` is the shared
 # bearer token for every heartbeat. Both live in the private overlay.
@@ -386,13 +366,13 @@ __pycache__/
 # stow symlink into this repo, so the private overlay's tmux-servers/work.conf
 # deploys to a path that lands physically inside this checkout.
 #
-# It MUST deploy -- servers.sh discovers worlds by globbing $MANIFEST_DIR/*.conf,
+# It MUST deploy -- tmx discovers worlds by globbing $MANIFEST_DIR/*.conf,
 # so an undeployed manifest is a world that does not exist. And it must NOT be
 # committed here: client names and repo layouts are exactly what the private
 # overlay is for.
 .config/tmux-servers/work.conf
 
-# Per-machine world opt-out read by servers.sh/sessionizer.sh (world_hidden). Machine-local
+# Per-machine world opt-out read by tmx/sessionizer.sh (tmux-world). Machine-local
 # by definition, and the folded ~/.config link above would otherwise land it in this repo.
 .config/tmux-servers/hidden
 

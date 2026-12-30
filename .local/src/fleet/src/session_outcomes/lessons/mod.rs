@@ -5,9 +5,7 @@ pub mod effect;
 #[cfg(test)]
 mod tests;
 
-use crate::ask::sys::{run, with, Opt};
 use crate::clock::day_shape;
-use crate::dispatch::sys::var;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
@@ -46,29 +44,43 @@ pub(super) fn dir() -> PathBuf {
     agent_core::store::env_dir("SO_LESSONS_DIR", "lessons")
 }
 
-/// Each `*.md` of the corpus with its text, by name; none for no corpus.
-fn files(dir: &Path) -> Vec<(String, String)> {
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    let mut out: Vec<(String, String)> = entries
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .filter(|(name, _)| !name.starts_with('.') && name.ends_with(".md"))
-        .map(|(name, path)| {
-            let text = std::fs::read(path).unwrap_or_default();
-            (name, String::from_utf8_lossy(&text).into_owned())
-        })
-        .collect();
+/// What a run says when a lesson file, or the corpus folder, did not read: that file costs its own
+/// lessons, never the others'.
+pub(super) const PART: &str = "a lesson file did not read";
+
+/// Each `*.md` of the corpus with its text, by name; none for no corpus. True when a file, or the folder
+/// itself, did not read: a dangling link is a file that did not read.
+fn files(dir: &Path) -> (Vec<(String, String)>, bool) {
+    let listed = std::fs::read_dir(dir);
+    let mut part = listed.is_err() && dir.is_dir();
+    let mut out = Vec::new();
+    for entry in listed.into_iter().flatten() {
+        let Ok(entry) = entry else {
+            part = true;
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !name.ends_with(".md") {
+            continue;
+        }
+        match std::fs::read(entry.path()) {
+            Ok(text) => out.push((name, String::from_utf8_lossy(&text).into_owned())),
+            Err(_) => part = true,
+        }
+    }
     out.sort();
-    out
+    (out, part)
 }
 
 /// The lessons that carry a sig, by sig. A lesson opts in by ending with `<!-- sig:YYYY-MM-DD <regex> -->`:
 /// the regex (jq's) matches the mistake as a Bash command, anchored so a grep for its words does not
 /// count, and a transcript read counts a hit only on a later day than the date, so the session that wrote
 /// the lesson is not its first recurrence. The same sig in several files is one lesson, dated by its
-/// first writing.
-pub(super) fn sigs(dir: &Path) -> Vec<Lesson> {
+/// first writing. True when a lesson file did not read ([`PART`]): the lessons are those that did.
+pub(super) fn sigs(dir: &Path) -> (Vec<Lesson>, bool) {
     let mut first = BTreeMap::<String, Lesson>::new();
-    for (file, text) in files(dir) {
+    let (corpus, part) = files(dir);
+    for (file, text) in corpus {
         for (line, since, sig) in text.lines().filter_map(marker) {
             if first.get(sig).is_some_and(|l| l.since.as_str() <= since) {
                 continue;
@@ -82,7 +94,15 @@ pub(super) fn sigs(dir: &Path) -> Vec<Lesson> {
             first.insert(sig.to_string(), lesson);
         }
     }
-    first.into_values().collect()
+    (first.into_values().collect(), part)
+}
+
+/// What a `run` reads of the corpus: each lesson's `{sig, since}`, and the note it gives when a lesson
+/// file did not read.
+pub(super) fn run_sigs(dir: &Path) -> (Vec<Value>, Option<String>) {
+    let (lessons, part) = sigs(dir);
+    let note = part.then(|| format!("{PART}, its hits are not counted"));
+    (lessons.iter().map(Lesson::dated).collect(), note)
 }
 
 /// A line's last well-formed sig marker: the text before it, its date and its regex.
@@ -119,7 +139,7 @@ fn claim(line: &str) -> String {
 /// is read, the later one on a tie. The title drops inline markers, so a marker edit never changes it.
 fn seen(dir: &Path) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
-    for (file, text) in files(dir) {
+    for (file, text) in files(dir).0 {
         if text.contains(SEEN) {
             rows.extend(seen_in(&file, &text, &starts(&dir.join(&file))?));
         }
@@ -133,25 +153,15 @@ fn seen(dir: &Path) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// The line each lesson of a file starts on and its title. The `lessons` CLI is the one parser of that
-/// (`fat --max 0` lists every lesson); `SO_LESSONS_CMD` names another.
+/// The line each lesson of a file starts on and its title, as the one lessons parser reads them
+/// ([`crate::lessons::starts`]).
 fn starts(file: &Path) -> Result<Vec<(usize, String)>, String> {
-    let command = var("SO_LESSONS_CMD").unwrap_or_else(|| "lessons".into());
-    let path = file.to_string_lossy();
-    let got = run(
-        &with(&command, &["fat", "--max", "0", &path]),
-        &Opt::default(),
-    );
-    if !got.ok() {
-        return Err(format!("{command} fat {path} exited {}", got.code));
-    }
+    let src = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let inline = Ere::new(" *<!--[^>]*-->");
-    let start = |row: &str| {
-        let mut cells = row.split('\t');
-        let at = cells.next()?.rsplit(':').next()?.parse().ok()?;
-        Some((at, inline.replace(cells.nth(1)?, "", true)))
-    };
-    Ok(got.out.lines().filter_map(start).collect())
+    Ok(crate::lessons::starts(&src)
+        .into_iter()
+        .map(|(at, t)| (at, inline.replace(&t, "", true)))
+        .collect())
 }
 
 /// One row per marked lesson of a file, a mark belonging to the last lesson that starts at or above it.

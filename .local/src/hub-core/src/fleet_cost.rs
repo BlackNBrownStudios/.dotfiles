@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// Older than this the block says it is stale: four missed tries of the sampler's 30 minutes, the
 /// limit `fleet-bench kpi` uses for the same file. `budget.json` shares it, written on the same
-/// 30 minutes by the fleet-budget runner (`FILE_STALE_SECS` in agent-usage-budget.py).
+/// 30 minutes by the fleet-budget runner (`FILE_STALE_SECS` in fleet/src/usage/budget/mod.rs).
 pub(crate) const STALE_SECS: i64 = 2 * 3600;
 /// Below this a dollar figure is rounding, not money.
 const CENT: f64 = 0.005;

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # tmux-servers.sh - which tmux servers this user has: the one place that walks the socket dir.
-# Sourced by panel-lib.sh (so every panel), fleet-sessions, fleet-presence and worktree.sh; run as a
+# Sourced by panel-lib.sh (so every panel), fleet-sessions and worktree.sh; run as a
 # program (`bash tmux-servers.sh all`) by claude-acct and fleet-shepherd. No `set` options and no
 # globals, so any script may source it.
 # The Owners row in .local/src/docs/fleet-states.md forbids a second walk of the dir.
@@ -23,7 +23,7 @@ tmux_servers_all() {
 }
 
 # tmux_live_servers -- the servers that answer, by name, one per line. A socket file can outlive
-# its server, so only one that answers has-session counts. servers.sh lists worlds with it;
+# its server, so only one that answers has-session counts. tmx lists worlds with the same rule (agent-core tmux.rs);
 # worktree.sh needs it because a worktree's agent may be running on any of them.
 tmux_live_servers() {
   local s
@@ -40,3 +40,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     *) echo "usage: tmux-servers.sh all" >&2; exit 2 ;;
   esac
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

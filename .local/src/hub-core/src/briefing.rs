@@ -1096,6 +1096,61 @@ pub struct Night {
     pub errors: Vec<Shown>,
 }
 
+/// The areas as a table, so the web draws each as a row card on a phone like every list of
+/// records (ui.md rule 9): the area is the title, its level the pill, its line and a queued fix
+/// the facts, the details on a tap.
+impl crate::table::Row for NightRow {
+    const COLUMNS: &'static [&'static str] = &["area", "state", "what", "fix", "details"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "area";
+    const GLANCE: &'static [&'static str] = &["state", "what", "fix"];
+    const STATUS: &'static str = "state";
+
+    fn val(&self, col: &str) -> crate::table::Val {
+        use crate::table::Val;
+        match col {
+            "area" => Val::word(self.area.name),
+            "state" => Val::word(self.area.level.word()),
+            "what" => Val::word(self.area.line.full()),
+            "fix" => Val::word(
+                self.fix
+                    .as_ref()
+                    .and_then(|f| f.queue_item.as_deref())
+                    .unwrap_or(""),
+            ),
+            "details" => Val::word(
+                &self
+                    .area
+                    .details
+                    .iter()
+                    .map(Shown::full)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        true
+    }
+}
+
+/// What `/api/briefing` sends: the night, and the head of its areas' table.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NightPage {
+    #[serde(flatten)]
+    pub night: Night,
+    pub table: crate::table::Summary,
+}
+
+impl From<Night> for NightPage {
+    fn from(night: Night) -> Self {
+        let (_, table) = crate::table::View::default().summary(&night.rows);
+        Self { night, table }
+    }
+}
+
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
 pub fn fix_task(a: &Area, since: i64) -> String {
     let mut s = format!("{} {}.", fix_head(a.name, since), a.line.full());
@@ -1169,17 +1224,10 @@ pub fn night(i: &Inputs) -> Night {
 /// The newest `system-health-*.md` written at or after `since`: its "## Issues Detected"
 /// bullets, each without its "-> do:" hint.
 pub fn host_issues(dir: &Path, since: i64) -> Vec<String> {
-    let newest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("system-health-") && n.ends_with(".md"))
-        })
-        .max();
+    let newest = agent_core::paths::files_named(dir, |n| {
+        n.starts_with("system-health-") && n.ends_with(".md")
+    })
+    .pop();
     let Some(f) = newest else { return vec![] };
     let fresh = std::fs::metadata(&f)
         .and_then(|m| m.modified())

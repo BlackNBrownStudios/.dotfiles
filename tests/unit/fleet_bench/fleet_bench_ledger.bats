@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, asks and the ledger (src/bench/native): asks in hub Home's order, and the worktrees_held and lesson_held_share KPIs.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -173,13 +172,13 @@ roster_of() {
   assert_success
 }
 
-@test "ledger: lesson_held_share is held over held plus recurring; ? with no verdict yet or no cache" {
+@test "ledger: lesson_held_share is held over held plus recurring; - with no verdict yet, ? with no cache" {
   kpi_setup
   BENCH_LESSONS_CMD='echo {"held":3,"recurring":1,"no_baseline":2,"early":5}' run "$SUBJECT" ledger
   assert_success
   assert_line 'lesson_held_share=0.75'
   BENCH_LESSONS_CMD='echo {"held":0,"recurring":0,"no_baseline":2,"early":5}' run "$SUBJECT" ledger
-  assert_line 'lesson_held_share=?'
+  assert_line 'lesson_held_share=-'
   BENCH_LESSONS_CMD=false run "$SUBJECT" ledger
   assert_line 'lesson_held_share=?'
 }
@@ -188,6 +187,6 @@ roster_of() {
   kpi_setup
   run "$SUBJECT" ledger
   assert_success
-  assert_line 'lesson_held_share=?'
+  assert_line 'lesson_held_share=-'
   refute_output --partial insight_expired_share
 }

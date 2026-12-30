@@ -3,11 +3,12 @@
 //! the ops the bash steps used to call one by one (named_row, slugify, add_gates, board_gates, start_gate,
 //! check_after, land_step, job_keep_gates), with the project, weight and landing-after reads they made in
 //! bash. What add.rs reads from bash before the call and passes in: the caller (lib/caller.sh), the tmux
-//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (plan_epic).
+//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (planfile::epic).
 
 use super::addcheck::named_row;
 use super::gate::find_item;
 use super::hold::{Eval, World};
+use super::owners::own_refs;
 use super::takes::{slugify, word_list, SLUG_MAX, SLUG_TEXT_MAX};
 use super::{admit, store, writers};
 use project_map::Registry;
@@ -94,7 +95,7 @@ pub struct Resolve<'a> {
     pub project: &'a str,
     pub from: &'a str,
     pub row: &'a str,
-    /// The epic as given, else the plan's (plan_epic, read in bash).
+    /// The epic as given, else the plan's (planfile::epic).
     pub epic: &'a str,
     pub want: &'a str,
     /// AQ_ITEM_PLAN: the add is a phase of this plan.
@@ -200,8 +201,8 @@ fn names_landing(text: &str) -> bool {
 }
 
 /// landing_after: the `after:` of a queue item's session's landing of its own open PR (the item has a `pr:`
-/// or `open_pr:`, the text names a landing): the item's own `after:` slugs that are still live, so the
-/// landing waits on what its item waited on. Nothing for a board pull (`pull`) or any other follow-up.
+/// or `open_pr:`, the text names a landing): the item's own `after:` slugs that are still live, or are a
+/// review of another PR not merged yet, so the landing waits on what its item waited on. Nothing for a board pull (`pull`) or any other follow-up.
 pub fn landing_after(w: &World, item: &str, pull: bool, text: &str) -> String {
     if item.is_empty() || pull {
         return String::new();
@@ -214,9 +215,14 @@ pub fn landing_after(w: &World, item: &str, pull: bool, text: &str) -> String {
         return String::new();
     }
     let mut e = Eval::new(w);
+    let own = own_refs(&f);
     word_list(&head("after"))
         .into_iter()
-        .filter(|s| e.after_status(s).is_empty())
+        .filter(|s| match e.after_status(s).as_str() {
+            "" => true,
+            "ok" => e.unmerged_review(s, &own).is_some(),
+            _ => false,
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -246,7 +252,7 @@ pub struct Admit<'a> {
     /// The gates holding a row the phase takes in Waiting: the add waits on them too, filed as that row.
     pub held: &'a str,
     /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
-    /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
+    /// on its author).
     pub queue_holds: bool,
 }
 
@@ -276,6 +282,11 @@ pub struct Admitted {
 /// admission row of a land step is on, asked only for a land step. A queue item's session adding with no
 /// --from is from the item.
 pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<Admitted, String> {
+    // The PRs that are the add's own work, as owners.rs own_refs reads them once it is an item.
+    let head = if a.title.is_empty() { a.line } else { a.title };
+    let mut own = admit::pr_list(a.pr);
+    own.extend(admit::land_objects(head));
+    let own = own.join(" ");
     let mut out = Admitted {
         from: a.from.to_string(),
         after: a.after.to_string(),
@@ -284,7 +295,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
     if a.running && !a.after.is_empty() {
         writers::check_after(&w.dir, "", a.after, a.slug)?;
         writers::start_gate(
-            w,
+            Eval::new(w).owning(&own),
             a.slug,
             a.after,
             "",
@@ -303,7 +314,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         } else {
             a.after.to_string()
         };
-        let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed)?;
+        let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed, &own)?;
         let pulled = a.pulled || (out.under_way && land_pull());
         admit::job_keep_gates(a.mode, pulled, &g.rows)?;
         out.held_board = !a.held.is_empty()
@@ -316,7 +327,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
                 chain: "",
                 verb: "hold",
                 keep_after: "",
-                own_pr_set: "",
+                own_pr_set: &own,
             };
             let own = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
             out.gates = word_list(&format!("{own} {}", a.held)).join(" ");
@@ -554,6 +565,32 @@ mod tests {
         }
     }
 
+    // ar-11105: an add waits for the merge of a PR it only follows, never of the one it lands.
+    #[test]
+    fn admit_holds_an_add_on_a_review_only_when_the_pr_is_not_its_own() {
+        let s = Scratch::new("addsteps-review");
+        let w = world(&s);
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let try_add = |running: bool, line: &str, pr: &str| {
+            let mut a = add();
+            (a.running, a.after, a.queue_holds) = (running, "v", true);
+            (a.title, a.line, a.text, a.pr) = (line, line, line, pr);
+            admit(&w, &a, || false)
+        };
+        let held = try_add(false, "land o/s#1 once o/r#7 merges", "").unwrap();
+        assert_eq!(held.hold, "pr:o/r#7 not merged, which v reviewed");
+        assert_eq!(try_add(false, "land o/r#7 (b)", "").unwrap().hold, "");
+        assert!(try_add(true, "carry on", "").is_err());
+        assert!(try_add(true, "carry on", "o/r#7").is_ok());
+        // A landing its session files waits on what its item waits on: that merge, unless it is the item's own.
+        let after = |pr: &str| {
+            item(&w, "running", "me", &format!("after: v\npr: {pr}\n"));
+            landing_after(&w, "me", false, "land it")
+        };
+        assert_eq!(after("o/s#1"), "v");
+        assert_eq!(after("o/r#7"), "");
+    }
+
     #[test]
     fn admit_gates_an_add_and_names_board_gates_only_off_the_pull() {
         let s = Scratch::new("addsteps-admit");
@@ -587,7 +624,7 @@ mod tests {
         let e = admit(&w, &a, || unreachable!()).unwrap_err();
         assert!(e.starts_with("cannot hold new on the board"), "{e}");
         // NEGATIVE CONTROL: a job keeps its hold in queued/ (no row carries --run), dispatch's own add
-        // and a plan's phase are the reap's, and an add that can start now is queued.
+        // is the reap's, and an add that can start now is queued.
         (a.after, a.mode) = ("dep", "job");
         assert!(!admit(&w, &a, || unreachable!()).unwrap().held_board);
         (a.mode, a.queue_holds) = ("oneshot", true);

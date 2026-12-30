@@ -189,7 +189,7 @@ fn registry(env: &Env, headless: &[Value]) -> Result<String, String> {
 /// scans the windows again.
 fn lessons(env: &Env) -> String {
     match effect::refresh(env) {
-        Ok(n) => format!("lessons: {n} window(s) scanned"),
+        Ok(said) => format!("lessons: {said}"),
         Err(why) => {
             warn(&format!("lessons: {why}"));
             "lessons: scan failed".to_string()
@@ -226,7 +226,7 @@ fn append(env: &Env, lines: &[Value]) -> Result<(), String> {
         made.map_err(|e| format!("mkdir {} failed: {e}", dir.display()))?;
         let updated = line.at("updated").text();
         let file = dir.join(format!("{}.jsonl", json::head(&updated, 7)));
-        files::append(&file, &format!("{}\n", line.to_json()))
+        files::append(&file, format!("{}\n", line.to_json()))
             .map_err(|e| format!("append to {} failed: {e}", file.display()))?;
     }
     Ok(())

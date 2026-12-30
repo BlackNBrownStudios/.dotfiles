@@ -112,13 +112,8 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize) {
         .filter(|s| !is_machine(s) && s["by"].as_str() == Some("dispatch"))
         .count();
     let hand = live.len() - other - run;
-    // The machine's own run units stop at what its measured memory holds (`units_max`); an older pass wrote only `max_live`.
-    let units = h.and_then(|h| {
-        Some((
-            h["live_runs"].as_i64()?,
-            h["units_max"].as_i64().or_else(|| h["max_live"].as_i64())?,
-        ))
-    });
+    // The machine's own run units stop at what its measured memory holds (`units_max`).
+    let units = h.and_then(|h| Some((h["live_runs"].as_i64()?, h["units_max"].as_i64()?)));
     let units = units.map_or("run units unknown".to_string(), |(u, m)| {
         format!("{u}/{m} run units")
     });
@@ -253,8 +248,13 @@ pub fn read_fleet(shepherd: Result<Value, String>) -> Capacity {
     read(
         shepherd,
         &read_state(&crate::boards::fleet_state()).0,
-        &crate::boards::dispatch_dir().join("headroom.json"),
+        &headroom_path(),
     )
+}
+
+/// Where the last dispatch pass writes its `headroom.json`.
+pub fn headroom_path() -> std::path::PathBuf {
+    agent_core::store::dispatch_dir().join("headroom.json")
 }
 
 #[cfg(test)]
@@ -288,7 +288,7 @@ mod tests {
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40})),
+                headroom: Some(json!({"live_runs":2,"units_max":40})),
                 timers: Some(on()),
                 ..Sources::default()
             },
@@ -301,11 +301,10 @@ mod tests {
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
         // Nothing to act on: the web leaves every part out.
         assert!(c.parts.iter().all(|p| p.quiet));
-        // A memory room under the pace target is the size the header names.
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"units_max":6})),
+                headroom: Some(json!({"live_runs":2,"units_max":6})),
                 timers: Some(on()),
                 ..Sources::default()
             },
@@ -321,7 +320,7 @@ mod tests {
         let c = build(
             &sessions(),
             Sources {
-                headroom: Some(json!({"live_runs":2,"max_live":40,"held":"HOLD"})),
+                headroom: Some(json!({"live_runs":2,"units_max":40,"held":"HOLD"})),
                 timers: Some(on()),
                 ..Sources::default()
             },
@@ -438,7 +437,7 @@ mod tests {
             &[],
             Sources {
                 headroom: Some(
-                    json!({"live_runs":0,"max_live":40,"held":"fleet-assess says HOLD"}),
+                    json!({"live_runs":0,"units_max":40,"held":"fleet-assess says HOLD"}),
                 ),
                 timers: Some(on()),
                 ..Sources::default()
@@ -457,7 +456,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hub-capacity-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let h = d.join("headroom.json");
-        std::fs::write(&h, r#"{"live_runs":2,"max_live":40,"held":null}"#).unwrap();
+        std::fs::write(&h, r#"{"live_runs":2,"units_max":40,"held":null}"#).unwrap();
         let c = read(stats(), &sessions(), &h);
         assert!(c.parts[0].text.full().contains("2/40 run units"));
         let old =

@@ -9,8 +9,6 @@ use crate::land::gate::ctx::{opt, run};
 use crate::land::gate::fail;
 use crate::land::plumb::lastline;
 use crate::plans;
-use crate::queue::owners::task_plan_phases;
-use crate::queue::planscan::{expand_home, realpath_m};
 use crate::queue::rowverbs::row_id as is_row_id;
 use crate::queue::writers::row_id;
 
@@ -89,6 +87,17 @@ pub(super) fn notes(args: &[&str]) -> (i32, String) {
     (rc, both)
 }
 
+/// The line a close-merged of IDS that exited RC adds: none for a row's own exit, which its line already says; past
+/// those the verb itself failed, so each row is left to close by hand.
+pub(super) fn close_failed(rc: i32, ids: &[String]) -> Option<String> {
+    (rc > ROW_EXITS).then(|| {
+        format!(
+            "rows: agent-queue close-merged failed (exit {rc}); close by hand: {}",
+            ids.join(" ")
+        )
+    })
+}
+
 /// `notes board --json <args>` read, None when it failed.
 pub(super) fn board(args: &[&str]) -> Option<Value> {
     let words: Vec<&str> = ["board", "--json"].iter().chain(args).copied().collect();
@@ -111,74 +120,6 @@ fn marker_id(out: &str) -> Option<&str> {
             .find_map(|w| w.strip_prefix("id:"))
             .filter(|id| !id.is_empty())
     })
-}
-
-/// The live plan approved for board row ID or for ITEM: `_live/<id>.md`, `_live/<item>.md`, or one the approval ledger
-/// names whose title opens with the id. None unless it is exactly one, still open.
-fn plan_for_row(store: &str, id: &str, item: &str, home: &str) -> Option<String> {
-    let (id, item) = (id.to_lowercase(), item.to_lowercase());
-    let live = format!("{store}/_live");
-    let plain = |s: &&String| {
-        s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
-    };
-    let mut found: Vec<String> = [&id, &item]
-        .into_iter()
-        .filter(plain)
-        .map(|n| format!("{live}/{n}.md"))
-        .collect();
-    let code = id.split_once('-').is_some_and(|(c, n)| {
-        !c.is_empty()
-            && c.bytes().all(|b| b.is_ascii_alphanumeric())
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    });
-    if code {
-        let ledger = crate::var_or("PLAN_LEDGER", &format!("{store}/approved.jsonl"));
-        let head = format!("# {id}");
-        let titled = |f: &String| {
-            let title = plans::read(f).and_then(|t| {
-                t.lines()
-                    .find(|l| l.starts_with("# "))
-                    .map(str::to_lowercase)
-            });
-            title.is_some_and(|t| {
-                let rest = t.strip_prefix(&head).map(|r| r.chars().next());
-                rest.is_some_and(|c| {
-                    c.is_none_or(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-                })
-            })
-        };
-        let named = json::values(&std::fs::read_to_string(ledger).unwrap_or_default());
-        let named = named
-            .iter()
-            .filter_map(|v| v.str_at("plan").rsplit('/').next())
-            .filter(|b| !b.is_empty());
-        found.extend(named.map(|b| format!("{live}/{b}")).filter(titled));
-    }
-    let real = found
-        .iter()
-        .filter_map(|f| std::fs::canonicalize(f).ok())
-        .filter(|p| p.is_file());
-    let mut real: Vec<String> = real.map(|p| p.display().to_string()).collect();
-    real.sort();
-    real.dedup();
-    real.retain(|f| {
-        plans::pointer(f, home).is_none() && !plans::superseded(f) && !open_phases(f).is_empty()
-    });
-    match &real[..] {
-        [f] => Some(f.clone()),
-        _ => None,
-    }
-}
-
-fn open_phases(plan: &str) -> Vec<String> {
-    let list = plans::phase_list(plan);
-    list.iter()
-        .filter(|p| p.str_at("state") == "open")
-        .map(|p| p.str_at("name").to_string())
-        .collect()
 }
 
 /// The set arguments that name ROW's lane and profile on an item.
@@ -396,10 +337,11 @@ impl Land {
     /// releases check` name the PR: unity-core-playground #3792, #3795 and #3804 were named by no row (ar-10649). It is
     /// added on its project's agent board from the item's title, typed by `ptask propose`, under the vouched `--origin
     /// agent-land` that admission row notes-admit-landed lets past the outbox, and recorded as the item's row; the board
-    /// step closes it with the PR as proof. Left out: an item whose row waits in the outbox (`intake:`, which
-    /// inbox-triage files and links), and the work with a record of its own that add files no row for (queue/addrun.rs
-    /// story): a job, a board: or ask: item, a canary or a trainee. A twin (add exits 3) is not adopted: it is a word
-    /// match, and closing it with this PR would close an open row for other work.
+    /// step closes it with the PR as proof. An `intake:` item lands here with no row when inbox-triage folded its outbox
+    /// line into another row, and an ask's item has no board row, yet the check reads one for both (ar-5591: platform
+    /// #1786, unity-core-playground #3956 #4072 #4079 #4096). Left out: the work with a record of its own that add files
+    /// no row for (queue/addrun.rs story): a job, a board: item or a trainee. A twin (add exits 3) is not
+    /// adopted: it is a word match, and closing it with this PR would close an open row for other work.
     // gate: none
     pub(super) fn landed_row(&mut self) -> Gate {
         if self.row.is_some() || self.apart() {
@@ -454,7 +396,7 @@ impl Land {
     /// A row to be on the agent board of the item's project; none for a project with no board, which has no row for a
     /// release to read.
     fn agent_board(&self) -> Option<Row> {
-        let reg = super::place::registry()?;
+        let reg = crate::registry()?;
         let board = reg.board(&self.c.of("project"))?;
         let lab = reg.tracker(&board).and_then(|t| t.get("lab"));
         Some(Row {
@@ -470,10 +412,9 @@ impl Land {
         let of = |k: &str| self.c.of(k);
         let from = of("from");
         of("mode") == "job"
-            || ["board:", "ask:"].iter().any(|p| from.starts_with(p))
-            || ["canary", "trainee"].contains(&from.as_str())
+            || from.starts_with("board:")
+            || from == "trainee"
             || !of("takes").is_empty()
-            || !of("intake").is_empty()
     }
 
     /// The words of a new row for the item, as `ptask propose` types its title, else its task's first line; or why not.
@@ -546,12 +487,8 @@ impl Land {
         let r = self.c.aq(&args);
         print!("{}", r.out);
         eprint!("{}", r.err);
-        if r.rc > ROW_EXITS {
-            println!(
-                "rows: agent-queue close-merged failed (exit {}); close by hand: {}",
-                r.rc,
-                ids.join(" ")
-            );
+        if let Some(line) = close_failed(r.rc, ids) {
+            println!("{line}");
         }
     }
 
@@ -569,91 +506,6 @@ impl Land {
             Err(2) => left("is superseded"),
             Err(3) => left("deferred a phase"),
             Err(_) => {}
-        }
-    }
-
-    /// An item that names no plan, landed with no --plan, ticks the one approved plan its board row has when that plan
-    /// has exactly one open phase: a hand session's plan, whose item no chain carries, read overdue and then orphaned
-    /// (ar-7074, plans_unqueued).
-    pub(super) fn hand_plan(&mut self) {
-        let c = &self.c;
-        if !c.plan.is_empty()
-            || !c.phase.is_empty()
-            || c.partial
-            || self.failing()
-            || !c.of("plan").is_empty()
-        {
-            return;
-        }
-        let row = c.of("row");
-        let key = row.split_once(':').map_or("", |(_, k)| k);
-        let Some(plan) = plan_for_row(&c.plan_store, key, &c.item, &crate::var("HOME")) else {
-            return;
-        };
-        let open: Vec<String> = open_phases(&plan)
-            .into_iter()
-            .filter(|p| !p.is_empty())
-            .collect();
-        let [phase] = &open[..] else { return };
-        let whose = if key.is_empty() { &c.item } else { key };
-        println!("plan: no plan named, {plan} is the approved plan for {whose}; its one open phase is ticked");
-        (self.c.plan, self.c.phase) = (plan, phase.clone());
-    }
-
-    /// Each plan phase this landing finishes, as (plan, N), whether or not the call names it: the item's `plan:` and
-    /// `phases:`, else the phases its task names, and each phase its row or a row it takes names in that row's brief (a
-    /// "close out ar-N" item of one plan runs another plan's phase through the row). Read before the merge, while the
-    /// rows are open. Why: a phase item filed with no plan:, or run from its row, merged with its box open, as the tick
-    /// waited on a --plan the session had to pass by hand, while plan_landed read it landed (2026-12-17, ar-10389).
-    pub(super) fn landed_phases(&mut self) {
-        if self.c.partial || self.failing() {
-            return;
-        }
-        let of = |k: &str| self.c.of(k);
-        let (plan, phases, row, takes) = (of("plan"), of("phases"), of("row"), of("takes"));
-        let own = row.split_once(':').map_or("", |(_, k)| k);
-        let mut ids: Vec<&str> = takes
-            .split_whitespace()
-            .map(row_id)
-            .chain([own])
-            .filter(|id| is_row_id(id))
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut named = if plan.is_empty() || phases.is_empty() {
-            task_plan_phases(&of("task"))
-        } else {
-            vec![(plan, phases)]
-        };
-        if !ids.is_empty() {
-            let args: Vec<&str> = ids.iter().flat_map(|id| ["--id", id]).collect();
-            for r in board(&args).unwrap_or(Value::Null).at("rows").items() {
-                let d = r.at("details");
-                let brief = d.as_str().map_or_else(
-                    || {
-                        d.items()
-                            .iter()
-                            .map(Value::text)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    },
-                    str::to_string,
-                );
-                named.extend(task_plan_phases(&brief));
-            }
-        }
-        self.land_phases.clear();
-        for (plan, phases) in named {
-            let plan = realpath_m(&expand_home(&plan));
-            // A pointer stub is one phase of its canonical plan, whatever number named the stub.
-            let (plan, phases) = plans::pointer(&plan, &crate::var("HOME"))
-                .map_or((plan, phases), |(p, n)| (p, n.to_string()));
-            for n in phases.split([',', ' ']).filter(|n| !n.is_empty()) {
-                let one = (plan.clone(), n.to_string());
-                if !self.land_phases.contains(&one) {
-                    self.land_phases.push(one);
-                }
-            }
         }
     }
 
@@ -719,6 +571,35 @@ mod tests {
         assert_eq!(row_tags("odd", "#size/9"), "#normal #size/s");
     }
 
+    /// ar-5591: an ask's item (platform #1786) and items whose outbox line inbox-triage folded into another row
+    /// (unity-core-playground #3956 #4072 #4079 #4096) landed with no row and were skipped, so the release check named
+    /// their PRs for weeks. Work with a record of its own still gets none.
+    #[test]
+    fn only_work_with_a_record_of_its_own_is_apart_from_a_landed_row() {
+        let c = crate::test_util::calls::Script::new();
+        let apart = |it: &str| {
+            let mut l = super::super::tests::scripted(&c, "");
+            l.c.it = crate::json::parse(it).unwrap();
+            l.apart()
+        };
+        for it in [
+            r#"{"from":"ask:yBpSPX"}"#,
+            r#"{"from":"session","intake":"2026-12-22T09:38:07Z"}"#,
+            r#"{"from":"human","intake":"2026-12-15T19:40:45Z"}"#,
+            r#"{"from":"item:dev-lane-steam","intake":"2026-12-22T20:09:01Z"}"#,
+        ] {
+            assert!(!apart(it), "{it} gets a row");
+        }
+        for it in [
+            r#"{"from":"board:game:gm-1"}"#,
+            r#"{"from":"trainee"}"#,
+            r#"{"from":"session","mode":"job"}"#,
+            r#"{"from":"session","takes":"game:gm-2"}"#,
+        ] {
+            assert!(apart(it), "{it} has a record of its own");
+        }
+    }
+
     #[test]
     fn a_row_names_its_sheet() {
         let r = Row {
@@ -739,30 +620,5 @@ mod tests {
             .join(" "),
             "ptask b"
         );
-    }
-
-    #[test]
-    fn the_rows_plan_is_the_one_open_one() {
-        let store = std::env::temp_dir().join(format!("plan-for-row-{}", std::process::id()));
-        let live = store.join("_live");
-        std::fs::create_dir_all(&live).unwrap();
-        let put = |n: &str, t: &str| std::fs::write(live.join(n), t).unwrap();
-        put("titled.md", "# AR-7: do it\n## Phases\n- [ ] one\n");
-        put("other.md", "# ar-70: no\n## Phases\n- [ ] one\n");
-        std::fs::write(
-            store.join("approved.jsonl"),
-            "{\"plan\":\"/x/titled.md\"}\n{\"plan\":\"/x/other.md\"}\n",
-        )
-        .unwrap();
-        let s = store.display().to_string();
-        let got = |id: &str, item: &str| {
-            plan_for_row(&s, id, item, "/h").map(|p| p.rsplit('/').next().unwrap().to_string())
-        };
-        assert_eq!(got("ar-7", "x"), Some("titled.md".into()));
-        assert_eq!(got("ar-8", "other"), Some("other.md".into()));
-        assert_eq!(got("ar-7", "other"), None); // two
-        put("titled.md", "# AR-7: do it\n## Phases\n- [x] one\n");
-        assert_eq!(got("ar-7", "x"), None);
-        std::fs::remove_dir_all(&store).unwrap();
     }
 }

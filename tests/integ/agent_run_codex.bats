@@ -9,7 +9,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
   mkdir -p "$HOME/.config/agentctl/roles" "$HOME/.config/agentctl/mcp"
   printf '{"mcpServers":{}}\n' > "$HOME/.config/agentctl/mcp/none.json"
   printf '{"mcpServers":{"docs":{"command":"docs-mcp","args":["--stdio"]}}}\n' > "$HOME/.config/agentctl/mcp/docs.json"
@@ -130,7 +131,7 @@ room_row() {
 }
 
 @test "a codex run is held by its cap, 5h window or parent, never by pace or live sessions, and an unread source goes through" {
-  room_row codex false pace '["pace","max_live","committed"]'
+  room_row codex false pace '["pace","max_live"]'
   codex_run --role observe -p "x"
   assert_success
   for r in capped five_hour parent; do

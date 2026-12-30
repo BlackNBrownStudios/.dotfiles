@@ -32,7 +32,7 @@ main_runs() {
 # rc as main_runs: 1 when the store cannot answer (stale, or any failure: the caller reads unknown, never
 # none), 3, and nothing, for a repo it does not list, which the caller decides. stderr is the reader's own.
 # --partial prints what `all` printed on rc 1 too (every repo's rows, a stale one's as last read), for a
-# caller to whom a stale row is still true: a MERGED PR stays merged (wt_merged_pr_heads' head pass).
+# caller to whom a stale row is still true: a MERGED PR stays merged (`agent-core wt merged-pr-heads`' head pass).
 pr_store() {
   local out rc=0 partial=''
   [ "${1-}" != --partial ] || { partial=1; shift; }
@@ -44,3 +44,4 @@ pr_store() {
     *) return 1 ;;
   esac
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

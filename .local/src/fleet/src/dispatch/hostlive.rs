@@ -84,7 +84,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// `words` on that fleet worker over the one ssh path, or here when `host` is empty.
-fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
+pub(super) fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
     if host.is_empty() {
         return run(words, o);
     }
@@ -329,10 +329,11 @@ fn oom_killed(run: &Run, started: i64) -> bool {
 /// killed the run's own process in it, which only the kernel log names. A scope is OOMPolicy=continue
 /// (acct/launch.rs), so a kill of a child (hp-victus's rustc) leaves the run going and is no witness,
 /// though the unit logs one line for both (ar-11284). opencode's npm package names its binary opencode.exe
-/// on Linux too; the leading dot is allowed for a wrapper that renames it.
+/// on Linux too; the leading dot is allowed for a wrapper that renames it. codex is a native binary named
+/// codex in both installs, the Arch package and npm's platform package, whose node launcher spawns it.
 fn oom_line(journal: &str, unit: &str) -> bool {
     let unit = unit.replace('\\', r"\\");
-    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|\.?opencode(\.exe)?|agy),"))
+    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|codex|\.?opencode(\.exe)?|agy),"))
         .is_match(journal)
 }
 
@@ -355,16 +356,16 @@ pub fn run_oomed_verb(args: &[String]) -> i32 {
 }
 
 /// A tmux session on a server, here or on a fleet worker (`host`, empty for here).
-struct Tmux<'a> {
-    server: &'a str,
-    session: &'a str,
-    host: &'a str,
+pub(super) struct Tmux<'a> {
+    pub server: &'a str,
+    pub session: &'a str,
+    pub host: &'a str,
 }
 
 impl Tmux<'_> {
     /// False only on evidence: tmux says the session is gone, or its worker left the roster, so nothing
     /// could ever answer for it. A worker that does not answer cannot tell, and cannot-tell is live.
-    fn live(&self) -> bool {
+    pub(super) fn live(&self) -> bool {
         if self.host.is_empty() || self.host == hosts::this_host() {
             return has_session(self.server, self.session, crate::status);
         }
@@ -408,7 +409,7 @@ fn gone(r: &Ran) -> bool {
     r.code == 1 || (r.code == NO_ANSWER && r.err.contains(OFF_ROSTER))
 }
 
-/// Close each headless run's replay once its item has left the run. cmd_start records the session as
+/// Close each headless run's replay once its item has left the run. The start records the session as
 /// `replay/<slug>@<session>` (server, session, host), one per run of the slug, since a move to queued/
 /// drops the item's own `session:`.
 fn reap_replays(dir: &Path) {
@@ -557,13 +558,21 @@ mod tests {
         assert!(killed(
             "Started x\nsystemd-oomd killed 12 process(es) in this unit.\nConsumed 1s"
         ));
-        for task in ["claude", "opencode", "opencode.exe", ".opencode", "agy"] {
+        for task in [
+            "claude",
+            "codex",
+            "opencode",
+            "opencode.exe",
+            ".opencode",
+            "agy",
+        ] {
             assert!(killed(&kernel(unit, task)), "{task}");
         }
-        // NEGATIVE CONTROL: a child alone, another item, a longer slug's tail, the line the unit logs for
-        // either, and an oomd line that killed nothing
+        // NEGATIVE CONTROL: a child alone (codex-code-mode is codex's helper, its comm cut to 15), another
+        // item, a longer slug's tail, the line the unit logs for either, and an oomd line that killed nothing
         for journal in [
             kernel(unit, "rustc"),
+            kernel(unit, "codex-code-mode"),
             kernel(r"fix\x2dother", "claude"),
             kernel(r"fix\x2dcrash\x2dtwo", "claude"),
             "The kernel OOM killer killed some processes in this unit.".into(),

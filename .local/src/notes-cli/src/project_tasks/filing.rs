@@ -3,43 +3,6 @@
 use super::*;
 use crate::admission;
 
-/// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
-/// as needed) and wake the triager. A line already in the inbox ([`inbox_twin`]) is not written
-/// twice, so a writer that stopped part way can run again. Returns the sheet and the inbox line
-/// that holds `block`: its first line, or the twin it kept.
-pub(crate) fn inbox_put(
-    p: &Profile,
-    proj_dir: &Path,
-    name: &str,
-    block: &[String],
-) -> Result<(PathBuf, String)> {
-    let path = ensure_task_sheet(proj_dir, name)?;
-    let content = fs::read_to_string(&path)?;
-    let first = block.first().map_or("", |b| b.trim_end());
-    if let Some(twin) = inbox_twin(&sheet::inbox_lines(&content), first) {
-        return Ok((path, twin));
-    }
-    write_sheet(&path, &sheet::put_in_inbox(&content, block))?;
-    inbox_changed(p);
-    Ok((path, first.to_string()))
-}
-
-/// The file every inbox writer touches, the event the triager's path unit waits on:
-/// `<state_dir>/inbox.changed` (`~/.local/state/notes/inbox.changed` by default). A path
-/// unit takes no glob, so one flag stands in for every sheet.
-pub(crate) fn inbox_flag(p: &Profile) -> PathBuf {
-    p.state_dir.join("inbox.changed")
-}
-
-/// Touch [`inbox_flag`]. Best effort: a missing state dir must not fail the write it follows.
-pub(crate) fn inbox_changed(p: &Profile) {
-    let flag = inbox_flag(p);
-    if let Some(dir) = flag.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    let _ = fs::write(&flag, format!("{}\n", chrono::Local::now().to_rfc3339()));
-}
-
 /// The tag a human's want carries on the agent board, put there by the writer.
 pub(super) const WANT_TAG: &str = "#requested";
 
@@ -146,6 +109,8 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
+    /// `--board-only`: a row the intake gate refuses writes nothing, not even an outbox line (ar-12242).
+    pub(crate) board_only: bool,
     /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
     pub(crate) cause: Option<Cause>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
@@ -286,6 +251,7 @@ impl Writer {
             ingest: false,
             runner: runner_name.is_some(),
             key: None,
+            board_only: false,
             cause: None,
             person: !automated && origin.is_none(),
             session: session.is_some(),
@@ -306,6 +272,11 @@ impl Writer {
             key: key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
             ..self
         }
+    }
+
+    /// This writer, filing its row on the board or not at all (`ptask add --board-only`).
+    pub fn board_only(self, board_only: bool) -> Writer {
+        Writer { board_only, ..self }
     }
 
     /// This writer, filing a row about `pr` (`ptask add --pr`), held to `<owner>/<repo>#<N>`.
@@ -332,6 +303,7 @@ impl Writer {
             ingest: false,
             runner: false,
             key: None,
+            board_only: false,
             cause: None,
             person: false,
             session: false,
@@ -482,7 +454,7 @@ pub(super) fn parent_script(argv: &[String]) -> Option<&str> {
 }
 
 /// Is `text` a session's follow-up: an outbox line its writer tagged `#from/<writer>`
-/// ([`inbox_followup`]), as `agentctl-inbox-triage`'s `is_session` reads it.
+/// ([`inbox_followup`]), as `notes inbox-triage`'s `is_session` reads it.
 pub(super) fn session_line(text: &str) -> bool {
     md::find_hashtags(text)
         .iter()
@@ -690,7 +662,7 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
     GATE_KINDS.iter().copied().find(|k| tag.starts_with(k))
 }
 
-/// `new` plus the `#size/x` and `#pts/N` of `old` when `new` types neither, and each gate tag of
+/// `new` plus the `#size/x` of `old` when `new` types none, and each gate tag of
 /// `old` ([`GATE_KINDS`]) as it was cased, for each kind `new` types none of: the sizing is the
 /// row's estimate and a gate is what the row waits on, neither is words, so a retext keeps both.
 /// Every other tag is exactly what `--text` types, so leaving `#plan` out clears it. A `new` that
@@ -704,7 +676,7 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// reason, so it takes none from `old`. The row's owner rides over too
 /// ([`crate::agent_sheet::carry_owner`]).
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
-    let sizing = |t: &String| t.starts_with("size/") || t.starts_with("pts/");
+    let sizing = |t: &String| t.starts_with("size/");
     let typed = md::find_hashtags(new);
     let out = if typed.iter().any(sizing) {
         new.trim().to_string()
@@ -773,6 +745,7 @@ pub(super) fn new_rows(
         let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::at_gate::refuse_unread("", &typed)?;
+        projects::refuse_retired_tag("", &typed)?;
         let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {
@@ -801,8 +774,8 @@ fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
     moved.apply(&row)
 }
 
-/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The "filed today"
-/// views read it back with [`filed_on`].
+/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
+/// Filed today reads it back with [`filed_on`].
 pub(crate) fn filed_token(day: chrono::NaiveDate) -> String {
     format!("filed:{}", day.format("%Y-%m-%d"))
 }
@@ -985,8 +958,8 @@ pub(super) fn file_via(
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
-    let linked = pass.linked().is_some();
-    let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
+    let own = origin_item(&line.text).map_or_else(Vec::new, |i| crate::gate::rows_worked(p, &i));
+    let dup_id = dup_target(&how.how, as_is, pass.linked(), &dest.base, &line, &own);
     let spec = RowSpec::of(&how.how, &details, as_is);
     let (new_dest, written) = match (dup_id.as_deref(), spec) {
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,

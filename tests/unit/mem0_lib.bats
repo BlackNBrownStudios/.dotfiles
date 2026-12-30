@@ -8,9 +8,11 @@ setup() {
   ENVF="$BATS_TEST_TMPDIR/mem0.env"
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
-  unset MEM0_BASE_URL MEM0_USER_ID MEM0_SECRET MEM0_ENV
+  unset MEM0_BASE_URL MEM0_USER_ID MEM0_SECRET MEM0_ENV MEM0_API_KEY CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
 }
 
+# no_sops: a sops that fails and logs each run, so a case proves the exported names are read without it.
+no_sops() { printf '#!/bin/sh\necho ran >> "%s"\nexit 127\n' "$BATS_TEST_TMPDIR/sops.ran" > "$BATS_TEST_TMPDIR/bin/sops"; chmod +x "$BATS_TEST_TMPDIR/bin/sops"; }
 stub_sops() { printf '#!/bin/sh\necho "MEM0_API_KEY: \\"%s\\""\n' "$1" > "$BATS_TEST_TMPDIR/bin/sops"; chmod +x "$BATS_TEST_TMPDIR/bin/sops"; }
 
 @test "mem0_load exports the three names, expanding \$HOME in the secret path" {
@@ -57,6 +59,32 @@ header = "CF-Access-Client-Secret: s3c"'
   assert_failure
 }
 
+@test "mem0_key and mem0_curl_auth read an exported key and Access pair without sops" {
+  no_sops
+  MEM0_API_KEY=m0sk_env run bash -c ". '$LIB'; mem0_key"
+  assert_success
+  assert_output m0sk_env
+  MEM0_API_KEY=m0sk_env CF_ACCESS_CLIENT_ID=id.env CF_ACCESS_CLIENT_SECRET=s3c run bash -c ". '$LIB'; mem0_curl_auth"
+  assert_success
+  assert_output 'header = "X-API-Key: m0sk_env"
+header = "CF-Access-Client-Id: id.env"
+header = "CF-Access-Client-Secret: s3c"'
+  MEM0_SECRET=/x MEM0_API_KEY="rbw login password" run bash -c ". '$LIB'; mem0_key"
+  assert_failure
+  assert_output --partial "no mem0 key could be read from the exported MEM0_API_KEY"
+  [ ! -e "$BATS_TEST_TMPDIR/sops.ran" ]
+  # an Access name the environment lacks still comes from the sops file
+  printf '#!/bin/sh\necho "CF_ACCESS_CLIENT_ID: \\"id.access\\""\necho "CF_ACCESS_CLIENT_SECRET: \\"s3c\\""\n' > "$BATS_TEST_TMPDIR/bin/sops"
+  MEM0_SECRET=/x MEM0_API_KEY=m0sk_env run bash -c ". '$LIB'; mem0_curl_auth"
+  assert_success
+  assert_output 'header = "X-API-Key: m0sk_env"
+header = "CF-Access-Client-Id: id.access"
+header = "CF-Access-Client-Secret: s3c"'
+  run bash -c ". '$LIB'; mem0_key"
+  assert_failure
+  assert_output --partial "MEM0_API_KEY and MEM0_SECRET are unset"
+}
+
 # mem0 as a program: curl answers each call from $REPLIES/<METHOD>, first line the status, the rest the
 # body, and logs `<METHOD> <url> <json>`.
 ID=11111111-2222-3333-4444-555555555555
@@ -67,7 +95,7 @@ mem0_home() {
   mkdir -p "$REPLIES"
   cat > "$BATS_TEST_TMPDIR/bin/curl" <<'EOF'
 #!/bin/bash
-cat > /dev/null
+cat > "$CURL_LOG.auth"
 json=""
 while [ $# -gt 0 ]; do
   case "$1" in -X) m=$2; shift ;; --data-binary) json=$2; shift ;; --max-time) t=$2; shift ;; esac
@@ -189,4 +217,18 @@ reply() { printf '%s\n%s\n' "$2" "$3" > "$REPLIES/$1"; }
   run "$LIB" drop --json "$ID"
   assert_failure 2
   [ ! -s "$CURL_LOG" ]
+}
+
+@test "mem0 add posts a memory with an exported key and no sops" {
+  mem0_home
+  no_sops
+  reply POST 200 "{\"results\":[{\"event\":\"ADD\",\"id\":\"$ID\"}]}"
+  MEM0_API_KEY=m0sk_env CF_ACCESS_CLIENT_ID=id.env CF_ACCESS_CLIENT_SECRET=s3c run "$LIB" add Prefers plain tables
+  assert_success
+  assert_output "$ID"
+  assert_equal "$(cat "$CURL_LOG")" 'POST https://mem0.test/memories 30 {"messages":[{"role":"user","content":"Prefers plain tables"}],"user_id":"me","infer":false}'
+  assert_equal "$(cat "$CURL_LOG.auth")" 'header = "X-API-Key: m0sk_env"
+header = "CF-Access-Client-Id: id.env"
+header = "CF-Access-Client-Secret: s3c"'
+  [ ! -e "$BATS_TEST_TMPDIR/sops.ran" ]
 }

@@ -6,12 +6,8 @@
 # is the most urgent, in every caller; a caller that wants the other polarity compares the other way.
 #
 #   prio_rank <word>           the rank of urgent|high|normal|low, rc 1 and nothing for any other word
-#   prio_sort_rank <word>      the same, but an unknown word or none ranks after the last word
 #   prio_text_rank_set <text>  the rank of the `#<word>` tag in a row's text, set in PRIO (no subshell);
 #                              untagged is row_default's
-#   prio_text_word <text>      the word of the tag in the text, nothing when it has none; a row tagged twice
-#                              takes the most urgent word, as prio_text_rank_set does
-#   prio_valid <word>          rc 0 for a priority word
 #
 # Variables: PRIO_WORDS (the array, in rank order), PRIO_ALT (urgent|high|normal|low, for a regex),
 # PRIO_LIST (urgent, high, normal or low, for a message), PRIO_RANK_JSON (the {word: rank} object, for
@@ -51,10 +47,6 @@ prio_rank() {
   return 1
 }
 
-prio_valid() { prio_rank "$1" >/dev/null; }
-
-prio_sort_rank() { prio_rank "$1" || echo "${#PRIO_WORDS[@]}"; }
-
 # The words are tried in rank order, the default's own word skipped, so a row tagged #low and #normal
 # is low, as the first tag found by rank, and no tag is the default.
 prio_text_rank_set() {
@@ -66,14 +58,4 @@ prio_text_rank_set() {
   done
 }
 
-prio_text_word() {
-  local i w
-  for i in "${!PRIO_WORDS[@]}"; do   # the default word last, as prio_text_rank_set ranks it
-    [ "$i" != "$PRIO_DEFAULT_RANK" ] || continue
-    w=${PRIO_WORDS[i]}
-    [[ " $1 " =~ [[:space:]]"#$w"[[:space:]] ]] && { echo "$w"; return 0; }
-  done
-  w=${PRIO_WORDS[PRIO_DEFAULT_RANK]}
-  [[ " $1 " =~ [[:space:]]"#$w"[[:space:]] ]] && echo "$w"
-  return 0
-}
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

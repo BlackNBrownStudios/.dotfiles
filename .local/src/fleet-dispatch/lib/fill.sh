@@ -18,7 +18,7 @@ promote() {
   out=$(walk_env; dispatch_store promote-row --tags "$2" ${3:+--task "$3"} ${4:+--repeat 1} ${5:+--mode "$5"} \
     ${START_NOW:+--now 1} ${PROMOTE_RESTART:+--restart 1} ${PROMOTE_HAND:+--hand 1} ${PROMOTE_TYPE:+--type "$PROMOTE_TYPE"} \
     ${GATE_CLEAR:+--clear "$GATE_CLEAR"} <<<"${GATES_LOADED:+${GATES_OUT:+$GATES_OUT$'\x1d'}}$1") || return
-  # shellcheck disable=SC2034  # both are cmd_start's to read
+  # shellcheck disable=SC2034  # both are read past promote's return (cmd_pull_after)
   IFS=$ROW_US read -r PROMOTED EPIC_TOOK <<<"${out%%$'\n'*}"
   [[ $out != *$'\n'* ]] || printf '%s\n' "${out#*$'\n'}"
 }
@@ -33,8 +33,7 @@ fill_op() {
   st=$(scratch_mktemp) || { say "fill: no temp file"; return 1; }
   (walk_env; export TRIAGE_ROUTES; [ -z "${ACTIVE_SNAP+x}" ] || export ACTIVE_SNAP
    printf '%s\x1d\x1d%s\x1d' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store "$op" --state "$st" --dry "$dry" \
-     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --batch "$JUDGE_BATCH" \
-     --entry "$SPLIT_DIR/fleet-dispatch" --pull-secs "$WORKER_PULL_SECS" --wake-file "$DISPATCH_PROMOTE_WAKE" \
+     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --pull-secs "$WORKER_PULL_SECS" --wake-file "$DISPATCH_PROMOTE_WAKE" \
      --rounds "$DISPATCH_PROMOTE_ROUNDS" --scratch "${SCRATCH:-}" "$@"); rc=$?
   IFS=$'\x1f' read -r ran filled held short drained jrc why fresh moved <"$st" || :
   rm -f "$st"
@@ -47,7 +46,7 @@ fill_op() {
 }
 
 # fill_day -- promote every row the day picks offer into the queue (fill.rs): the pass calls it once, early, so a requested
-# or sprint row is queued before the preempt and the queue pass read the queue. promote_ready, judge_once and
+# or sprint row is queued before the queue pass reads the queue. promote_ready, judge_once and
 # fill_held_record are its other entries, and `fill` the verb by hand.
 fill_day() { fill_op fill-day; }
 promote_ready() { fill_op promote-ready --drained "${FILL_DRAINED:-}" --started "${STARTED:-}"; }
@@ -96,7 +95,7 @@ cmd_pull_after() {
     pri=$(agent-queue show "$PROMOTED" --json 2>/dev/null | jq -r '.priority // empty')
     # Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
     case "$pri" in normal|low) say "pull-after $id: $PROMOTED is $pri priority, so a pass starts it in its turn"; continue ;; esac
-    cmd_start --item "$PROMOTED" </dev/null 3<&- || say "pull-after $id: $PROMOTED could not start now, so it stays queued for a pass"
+    start_session --item "$PROMOTED" </dev/null 3<&- || say "pull-after $id: $PROMOTED could not start now, so it stays queued for a pass"
   done 3< <(jq -c --arg g "after/$id" 'INDEX(.projects[]?; .project) as $p
     | .rows[]?, (.waiting[]? | select($p[.project].version as $v | $v == null or .version == $v)) | select(.state == "open" and .id != null and (.owner == "agent" or .type == "epic") and ((.tags // []) | index($g)))
     | {profile: (.profile // ""), project, owner, key: .id, raw: (.raw // .text // "")}' <<<"$board")
@@ -127,3 +126,4 @@ pull_closed_after() {
 
 # take_approved_rows -- the human's rows whose #ask/<id>/<option> gate cleared become the agent's (approved.rs), said and logged.
 take_approved_rows() { picks_store take-approved; }
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

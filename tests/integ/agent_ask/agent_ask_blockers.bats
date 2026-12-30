@@ -2,7 +2,6 @@
 # agent-ask blockers: one ask per blocker, shared across sessions, its answer typed into each, reopen on answer for them, and an ask's check: a gh-login ask against the live login, any ask against its own.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 11 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
@@ -469,7 +468,7 @@ FAKE
 loop_ask() {
   env -u CLAUDE_CODE_SESSION_ID TRIAGE_ASK_CMD="$AGENT_ASK" KPI_BOARD=demo \
     TRIAGE_SPENT_FILE="$BATS_TEST_TMPDIR/$1/spent" TRIAGE_HELD_FILE="$BATS_TEST_TMPDIR/$1/held" \
-    bash -c '. "$1"; scratch_open loop-ask || exit 1; triage_spent_ask c1 "check(watch): gate-budget tripped since" "ar-1 o/r#5, ar-2 o/r#6" "[]" "" ar-2 "the bound counts idle hours" 2' _ "$REPO_ROOT/.local/bin/fleet-triage"
+    bash -c '. "$1"; scratch_open loop-ask || exit 1; triage_spent_ask c1 "check(watch): gate-budget tripped since" "ar-1 o/r#5, ar-2 o/r#6" "[]" "" ar-2 "the bound counts idle hours" 2' _ "$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
 }
 
 # 2026-12-22 (ar-11439): dotfiles-gate-budget was asked as sOxfME on one machine and as aJA7Kr on another while

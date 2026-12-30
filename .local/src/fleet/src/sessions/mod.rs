@@ -1,7 +1,7 @@
 //! fleet-sessions' leaves: the bucket a row reads from its facts (bucket), the agent browsers a tick closes, the git facts a pass caches per
 //! checkout (slug, forge remote, default base, fetch), a repo's PR-store list and
 //! the PR-queue reads over the files it writes beside the PR cache (prs_store, prs), whose a PR is
-//! and the validate verdict on its head (proof), the shepherd ledger and session labels (mark, escalate, label), and
+//! and the validate verdict on its head (proof), and
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
 //! the wait reads over a session's processes (waits), the process probes that read them from /proc (probes) and its transcript's background tasks (tasks),
@@ -20,6 +20,7 @@
 //! that runs a pass, ticks, and writes and publishes what it built (driver). The verbs (verbs) read
 //! their settings once (conf), answer close --self from the pushed document (held) where a pass would be
 //! blind or slow, and serve `store <op>` (cli): the pass's child and the single reads the tests call.
+//! `empty-wakes` is the Stop hook that stops a session re-arming an empty Monitor (empty_wakes).
 
 pub mod board;
 pub mod browsers;
@@ -29,6 +30,7 @@ pub mod close;
 pub mod collect;
 pub mod conf;
 pub mod driver;
+pub mod empty_wakes;
 pub mod facts;
 pub mod fills;
 pub mod git;
@@ -39,7 +41,6 @@ pub mod health;
 pub mod held;
 pub mod items;
 pub mod landing;
-pub mod ledger;
 pub mod own_prs;
 pub mod pass;
 pub mod plan_items;

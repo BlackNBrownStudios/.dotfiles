@@ -7,18 +7,15 @@
 //! function: `Facts` documents each. A position read as a
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
-use crate::ere::Ere;
 use std::ops::ControlFlow::{self, Break, Continue};
 
 /// The settings the classifier reads (conf.rs): FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,
-/// HUNG_REASON, ENDED_REASON and CANARY_SLUG_RE.
+/// HUNG_REASON and ENDED_REASON.
 pub struct Rule {
     pub idle_min: i64,
     pub stale_min: i64,
     pub hung: String,
     pub ended: String,
-    /// Empty: no slug is a canary.
-    pub canary: String,
 }
 
 /// session_bucket's arguments, by their 1-based bash position:
@@ -29,7 +26,7 @@ pub struct Rule {
 ///                <main_red: workflows this session's merged PR is a suspect for, or -> \
 ///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
 ///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
-///                <open job: gate|queue|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a gate-test-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
@@ -201,34 +198,6 @@ impl Facts {
         a[n - 1] = v.to_string();
         Facts(a)
     }
-}
-
-/// The slug of a canary item still running for this session (`own:`, or `moved:` while it runs
-/// under another name), else none. Every lane runs the same four-step canary brief, and a canary's
-/// dirty tree is its run's diff, which nothing ever lands (ar-5878).
-pub fn canary_open(item: &str, rule: &Rule) -> Option<String> {
-    let s = if let Some(s) = item.strip_prefix("own:") {
-        s
-    } else if item.starts_with("moved:") && item.contains("(running in ") {
-        &item["moved:".len()..]
-    } else {
-        return None;
-    };
-    if rule.canary.is_empty() {
-        return None;
-    }
-    let re = Ere::new(&rule.canary);
-    before_first(s, " ")
-        .split(',')
-        .find(|slug| re.is_match(slug))
-        .map(str::to_string)
-}
-
-/// What an open canary does next, as its brief words it (canary-queue.sh canary_brief).
-pub fn canary_step(slug: &str) -> String {
-    format!(
-        "canary {slug} still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close {slug}; a canary opens no PR"
-    )
 }
 
 /// validate_failed_bucket reads DONE: the item went back to the queue and nothing here is outside
@@ -423,24 +392,19 @@ pub fn bucket_facts(f: &Facts, rule: &Rule) -> String {
                 format!("STALLED PR #{pr} closed without merging")
             }
         }
-        _ => no_pr_bucket(f, rule),
+        _ => no_pr_bucket(f),
     }
 }
 
 /// bucket_facts with no PR: the work left in the tree, else the plan's answer.
-fn no_pr_bucket(f: &Facts, rule: &Rule) -> String {
+fn no_pr_bucket(f: &Facts) -> String {
     let (dirty, ahead, nm) = (f.dirty(), f.ahead(), f.names());
-    match canary_open(f.item(), rule) {
-        Some(cs) if gt(dirty, 0) => {
-            format!("STALLED {dirty} dirty file(s){nm}, {}", canary_step(&cs))
-        }
-        Some(cs) if gt(ahead, 0) => format!(
-            "STALLED {ahead} file(s) not on the default branch, {}",
-            canary_step(&cs)
-        ),
-        _ if gt(dirty, 0) => format!("STALLED {dirty} dirty file(s){nm}, no PR"),
-        _ if gt(ahead, 0) => format!("STALLED {ahead} file(s) not on the default branch, no PR"),
-        _ => clean_bucket(f),
+    if gt(dirty, 0) {
+        format!("STALLED {dirty} dirty file(s){nm}, no PR")
+    } else if gt(ahead, 0) {
+        format!("STALLED {ahead} file(s) not on the default branch, no PR")
+    } else {
+        clean_bucket(f)
     }
 }
 
@@ -561,9 +525,18 @@ fn asked_bucket(f: &Facts, b: String) -> String {
 }
 
 /// A session with an open question carries on with what does not depend on the answer: the
-/// bucket stays NEEDS, but one whose activity alone would read working says so.
+/// bucket stays NEEDS, but one whose activity alone would read working says so, and one whose own PR
+/// conflicts says so too, so the conflict is a fact of its own to nudge: the ask does not stop the base
+/// merge, and a PR left conflicting behind an ask stayed blocked past pr_blocked_h_max (.dotfiles#7335, ar-12104).
 fn ask_bucket(f: &Facts, rule: &Rule) -> String {
     let alone = session_bucket(&f.with(3, "0"), rule);
+    if alone == format!("STALLED PR #{} conflicts with the default branch", f.pr()) {
+        return format!(
+            "NEEDS {} pending ask(s), PR #{} conflicts with the default branch",
+            f.asks(),
+            f.pr()
+        );
+    }
     let busy = ["WORKING busy", "WORKING shell", "WORKING subagent"]
         .iter()
         .any(|p| alone.starts_with(p))
@@ -633,11 +606,15 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     if detached == "-" || job == "agent" {
         return Continue(note);
     }
-    let what = if job == "test" { "test" } else { "gate" };
+    let what = if matches!(job, "test" | "marked") {
+        "test"
+    } else {
+        "gate"
+    };
     if ge(idle, rule.idle_min) && session_finished(f, rule) {
         return Continue(format!(", detached {what} still running"));
     }
-    if !(lt(idle, stale) || job == "queue") {
+    if !(lt(idle, stale) || matches!(job, "queue" | "marked")) {
         return Continue(format!(", detached {what} idle over {stale}m"));
     }
     // A wait the facts name (CI running, a train, the landing queue) says more.
@@ -670,8 +647,9 @@ fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     } else if quiet && (job == "jobs" || job == "none") {
         // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
         ", background shell is not a gate or test".into()
-    } else if lt(idle, stale) || job == "queue" {
-        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346).
+    } else if lt(idle, stale) || matches!(job, "queue" | "marked") {
+        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346); marked: a
+        // gate-test-run the session marked, which its own cap ends (ar-11860).
         return Break(format!("WORKING shell{cn}"));
     } else {
         // The threshold, not the minutes: a reason that changed every pass would re-nudge.
@@ -704,7 +682,7 @@ pub fn work_blockers(ids: &str, f: &Facts, rule: &Rule) -> String {
                 "OPEN" => open_blockers(f, rule, &mut w),
                 "CLOSED" if !w.merged => w.b.push(format!("PR #{} closed without merging", f.pr())),
                 "CLOSED" => {}
-                _ => no_pr_blockers(f, rule, &mut w),
+                _ => no_pr_blockers(f, &mut w),
             }
             plan_blockers(f, &mut w);
         }
@@ -788,27 +766,16 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
     }
 }
 
-fn no_pr_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
+fn no_pr_blockers(f: &Facts, w: &mut Blockers) {
     let (dirty, ahead, nm) = (f.dirty(), f.ahead(), f.names());
     if num(dirty).unwrap_or(0) + num(ahead).unwrap_or(0) <= 0 {
         w.item = lander_rest(&w.item, f.landers(), f.job());
     }
-    match canary_open(f.item(), rule) {
-        Some(cs) if gt(dirty, 0) => {
-            w.b.push(format!("{dirty} dirty file(s){nm}, {}", canary_step(&cs)))
-        }
-        Some(cs) if gt(ahead, 0) => w.b.push(format!(
-            "{ahead} file(s) not on the default branch, {}",
-            canary_step(&cs)
-        )),
-        _ => {
-            if gt(dirty, 0) {
-                w.b.push(format!("{dirty} dirty file(s){nm}, no PR"));
-            }
-            if gt(ahead, 0) {
-                w.b.push(format!("{ahead} file(s) not on the default branch, no PR"));
-            }
-        }
+    if gt(dirty, 0) {
+        w.b.push(format!("{dirty} dirty file(s){nm}, no PR"));
+    }
+    if gt(ahead, 0) {
+        w.b.push(format!("{ahead} file(s) not on the default branch, no PR"));
     }
 }
 
@@ -864,7 +831,6 @@ pub(crate) mod tests {
             stale_min: 120,
             hung: "HUNG".into(),
             ended: "ENDED".into(),
-            canary: "^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$".into(),
         }
     }
 
@@ -923,6 +889,26 @@ pub(crate) mod tests {
         );
         assert_eq!(
             session_bucket(&f("idle 0 1 0 30 1 0 0 - - - 1"), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+    }
+
+    #[test]
+    fn an_ask_beside_a_conflicting_ready_pr_names_the_conflict() {
+        let r = rule();
+        let ask = "idle 0 1 0 30 1 0 0 9 OPEN PASS 1 - - - yes";
+        assert_eq!(
+            session_bucket(&f(ask), &r),
+            "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch"
+        );
+        // CI running: the conflict is not the blocker yet, the ask reads as before.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "PENDING")]), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        // CI red: the conflict rides on the red's reason and is no conflict nudge, ask or not.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "FAIL")]), &r),
             "NEEDS 1 pending ask(s)"
         );
     }
@@ -1166,38 +1152,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_open_canary_names_its_brief_not_a_pr() {
-        let r = rule();
-        let slug = "canary-telemetry-r-1975-2026w50-haiku";
-        assert_eq!(
-            canary_open(&format!("own:x,{slug}"), &r).as_deref(),
-            Some(slug)
-        );
-        assert_eq!(
-            canary_open(&format!("moved:{slug} (running in lab:a)"), &r).as_deref(),
-            Some(slug)
-        );
-        assert_eq!(
-            canary_open(&format!("moved:{slug} moved on (done)"), &r),
-            None
-        );
-        assert_eq!(canary_open("own:ar-1", &r), None);
-        let off = Rule {
-            canary: String::new(),
-            ..rule()
-        };
-        assert_eq!(canary_open(&format!("own:{slug}"), &off), None);
-        let row = at(
-            "idle 0 0 0 30 1 2 0 - - - 1",
-            &[(20, &format!("own:{slug}"))],
-        );
-        assert_eq!(
-            session_bucket(&row, &r),
-            format!("STALLED 2 dirty file(s), {}", canary_step(slug))
-        );
-    }
-
-    #[test]
     fn a_lander_that_ended_its_turn_leaves_nothing_here() {
         assert_eq!(lander_rest("own:a,b", "b", "-"), "own:a");
         assert_eq!(lander_rest("own:a", "a", "-"), "-");
@@ -1325,3 +1279,6 @@ pub(crate) mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod classifier_tests;

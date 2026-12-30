@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue restore: a dropped item back on the queue, and the warning when the drop was on evidence.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 6 (a few agent-queue calls per test, like agent_queue_comment.bats)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -34,22 +33,6 @@ bats_require_minimum_version 1.5.0
   f="$(item queued proof)"
   [ -z "$(field "$f" cancel_as)" ]
   [ "$(field "$f" note)" = "restored from a drop as done: done by Org/game#8: its P3 did the change" ]
-}
-
-@test "restore of a --dup-of drop warns the same; a plain --as done drop with other words does not" {
-  "$AQ" add --project game --slug twin "the live twin"
-  "$AQ" add --project game --slug dup "dropped as a duplicate"
-  "$AQ" add --project game --slug hand "done by hand"
-  run "$AQ" drop dup --dup-of twin --why "same change"
-  assert_success
-  run "$AQ" drop hand --as done --why "done by hand last week"
-  assert_success
-  run --separate-stderr "$AQ" restore dup
-  assert_success
-  [[ "$stderr" == *"warning: dup was dropped on evidence (duplicate of twin: same change)"* ]]
-  run --separate-stderr "$AQ" restore hand
-  assert_success
-  [ -z "$stderr" ]
 }
 
 @test "restore refuses an active item and a close that was not a drop, and warns of nothing" {

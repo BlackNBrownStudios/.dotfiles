@@ -14,6 +14,7 @@
 //! - `reds-live --now T`: the row key of each thing red now, given the hold records on stdin.
 //! - `alerts-held --watches DIR --now T [--keep]`: the check(alert) row keys a triage pass may not close yet,
 //!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell.
+//! - `watch-cleared --watch N --now T`: exits 0 when the row of watch N may close this pass, 1 when it stays (settle.rs).
 //! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
 //! - `ci-moved`: the moved-repo map of the PR ledger.
@@ -41,7 +42,7 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 15] = [
+const OPS: [&str; 16] = [
     "triage-rows",
     "log-lines",
     "log-rows",
@@ -53,6 +54,7 @@ const OPS: [&str; 15] = [
     "watch-keys",
     "triage-alerts",
     "alerts-held",
+    "watch-cleared",
     "alert-trip",
     "runner-verdicts",
     "failed-units",
@@ -134,6 +136,10 @@ fn run_live(c: &Call) -> Result<i32, String> {
             crate::call::whole(c, "--now")?,
             c.flag("--keep").is_some(),
         )?),
+        "watch-cleared" => settle::watch_cleared_op(
+            crate::call::need(c, "--watch")?,
+            crate::call::whole(c, "--now")?,
+        )?,
         "alert-trip" => shown(
             &live::alert_trip(c.word(0, "a row key")?)
                 .map(|t| format!("{t}\n"))

@@ -115,6 +115,7 @@ impl Writer {
             ingest: false,
             runner: true,
             key: None,
+            board_only: false,
             cause: None,
             name: Some(origin.or(from).unwrap_or(OUTBOX_ORIGIN).to_string()),
             refused: None,

@@ -1,4 +1,4 @@
-"""Shared plumbing for the Python PreToolUse hooks: load a sibling hook, print the deny, run decide().
+"""Shared plumbing for the Python PreToolUse hooks: load a sibling hook, print the deny, record it, run decide().
 
 A hook imports this as `import hooklib`. Python puts the script's real directory (the symlink
 followed) on sys.path, so the import finds this file in the checkout the hook itself came from,
@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # a heredoc opener: `<<WORD`, `<<-'WORD'`, never a `<<<` here-string
@@ -37,6 +38,36 @@ def bash_command(data, words=()):
 def cwd_of(data):
     """The directory the payload's command runs in."""
     return data.get("cwd") or os.getcwd()
+
+
+_SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
+
+
+def scratch(p):
+    """True when path p sits under a scratch root (the global scratch rule): /tmp, /var/tmp, /dev,
+    ~/.cache, $TMPDIR and $XDG_CACHE_HOME, as written or resolved."""
+    global _SCRATCH
+    if _SCRATCH is None:
+        roots = ["/tmp", "/var/tmp", "/dev", os.path.expanduser("~/.cache")]
+        roots += [os.environ[k] for k in ("TMPDIR", "XDG_CACHE_HOME") if os.environ.get(k)]
+        _SCRATCH = {f(r).rstrip("/") + "/" for r in roots for f in (os.path.normpath, os.path.realpath)}
+    return any((c + "/").startswith(r) for c in (p, os.path.realpath(p)) for r in _SCRATCH)
+
+
+def scratch_repo(d):
+    """True when d is in a git repo whose common git dir is scratch. A linked worktree in /tmp of a
+    real clone shares that clone's stash, config and hooks, so it is not; nor is a dir with no repo,
+    or one git cannot answer for (fail closed: the guard keeps its deny)."""
+    if not d or not os.path.isdir(d):
+        return False
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    common = r.stdout.strip() if r.returncode == 0 else ""
+    return bool(common) and scratch(common)
 
 
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
@@ -89,13 +120,64 @@ def context(text, event="PostToolUse"):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
 
-def run(decide, emit=deny):
-    """A hook's entry point: deny (or another `emit`, such as context) when decide(payload) returns a
-    reason. Fail-open, always exit 0."""
+# a guard's name, as every deny reason leads with it (README, "<hook-name>: ")
+LEAD = re.compile(r"([a-z][a-z0-9-]+): ")
+
+
+def denials_path():
+    """The one denial record every guard appends to; `fleet-bench guards` (BENCH_DENIALS) reads it."""
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(state, "guards", "denials.jsonl")
+
+
+def record_denial(data, reason, guards=()):
+    """Append one line per guard the reason names: {ts, guard, session, tool}. The reason's own lead is
+    one guard (its file's name when it has none); a later paragraph's lead counts only when it is one of
+    `guards`, the hooks a joining hook (walker-guards) ran, so a blank line in a quoted command never
+    reads as a guard. One write of whole lines with O_APPEND, so concurrent hooks never interleave.
+    Fail-open: a record that cannot be written leaves the deny as it was."""
+    m = LEAD.match(reason)
+    names = [m.group(1) if m else os.path.splitext(os.path.basename(sys.argv[0]))[0] or "unnamed"]
+    for part in reason.split("\n\n")[1:]:
+        m = LEAD.match(part)
+        if m and m.group(1) in guards and m.group(1) not in names:
+            names.append(m.group(1))
+    ts, sid, tool = int(time.time()), data.get("session_id") or "", data.get("tool_name") or ""
+    lines = "".join(json.dumps({"ts": ts, "guard": g, "session": sid, "tool": tool}) + "\n" for g in names)
     try:
-        r = decide(json.load(sys.stdin))
+        path = denials_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, lines.encode())
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def run(decide, emit=deny, refuses=None, guards=()):
+    """A hook's entry point: deny (or another `emit`, such as context) when decide(payload) returns a
+    reason, and record it as a denial when it refuses (deny, or `refuses=True` for an emit of another
+    shape; `guards` as record_denial reads it). Fail-open, always exit 0."""
+    try:
+        data = json.load(sys.stdin)
+        r = decide(data)
         if r:
             emit(r)
+            if refuses or (refuses is None and emit is deny):
+                record_denial(data, r, guards)
     except Exception:
         pass
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    # `hooklib.py record REASON`, the payload on stdin: a shell hook's deny records through the same writer.
+    if sys.argv[1:2] == ["record"] and len(sys.argv) == 3:
+        try:
+            payload = json.load(sys.stdin)
+        except ValueError:
+            payload = {}
+        record_denial(payload if isinstance(payload, dict) else {}, sys.argv[2])
     sys.exit(0)

@@ -166,7 +166,7 @@ fn u_and_l_wait_for_a_snapshot_so_the_first_one_lands_folded() {
         (a.cv.tokens.open, a.cv.tokens.day, a.cv.langfuse),
         (None, false, None)
     );
-    assert!(screen(&mut a, 100, 60).contains(crate::tokens::no_snapshot().trim()));
+    assert!(screen(&mut a, 100, 60).contains("no snapshot in"));
 }
 
 #[test]
@@ -208,7 +208,6 @@ fn a_tab_request_switches_the_running_board() {
     // Entering Runners and Sessions read the fleet and fleet-bench; mark them already reading
     // so no test runs them.
     a.fleet_read.busy = true;
-    a.forecast_read.busy = true;
     a.handle(Msg::Tab(Tab::Sessions, Some("fleet".into())));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
     a.handle(key(Tab::Sessions.digit()));
@@ -299,7 +298,7 @@ fn entering_alerts_reads_the_reds_then_draws_the_join() {
     let s = screen(&mut a, 160, 80);
     let at = |w: &str| s.find(w).unwrap_or_else(|| panic!("no {w} in {s}"));
     assert!(
-        at("HEALTH") < at("FIRING  3") && at("FIRING  3") < at("watch gateway-errors"),
+        at("HEALTH") < at("FIRING (3)") && at("FIRING (3)") < at("watch gateway-errors"),
         "{s}"
     );
     assert!(!s.contains("FIXES"), "Fixes is its own inner tab: {s}");
@@ -495,27 +494,14 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     assert!(a.av.table.is_default());
     assert!(!a.alerts_key(KeyEvent::from(KeyCode::Esc)));
     // Right shows Watches in place of the firing table, whose keys rest there; Left is back.
-    assert!(!screen(&mut a, 160, 80).contains("LAST RUN"));
+    assert!(!screen(&mut a, 160, 80).contains("last run"));
     a.scroll = 5;
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
     assert_eq!((a.av.on(), a.scroll), ("watches", 0));
     let s = screen(&mut a, 160, 80);
-    assert!(s.contains("LAST RUN") && !s.contains("SOURCE"), "{s}");
-    assert!(
-        s.contains("+1 ok (w shows them)") && !s.contains("disk"),
-        "{s}"
-    );
-    a.handle(key('w'));
-    assert!(
-        screen(&mut a, 160, 80).contains("disk"),
-        "w shows the ok watches"
-    );
-    a.handle(key('w'));
-    assert!(
-        !screen(&mut a, 160, 80).contains("disk"),
-        "and folds them again"
-    );
+    assert!(s.contains("last run") && !s.contains("source"), "{s}");
+    assert!(s.contains("disk"), "every watch, the ok ones too: {s}");
     assert!(
         !a.alerts_key(KeyEvent::from(KeyCode::Char('f'))),
         "no table here"
@@ -655,16 +641,16 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
         a.tv.table.view.state.is_empty(),
         "the link opens the default chip"
     );
-    // A child list's link searches every chip; a flow target's `tasks agents` is a chip.
+    // A child list's link searches every open row; a flow target's `tasks open` is a chip.
     a.follow(&Link::to(Kind::Children, "ar-2"));
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
-        ("all", "tag:=of/ar-2")
+        ("tree", "tag:=of/ar-2")
     );
-    a.handle(Msg::Tab(Tab::Tasks, Some("agents".into())));
+    a.handle(Msg::Tab(Tab::Tasks, Some("open".into())));
     assert_eq!(
         (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
-        ("agents", "")
+        ("open", "")
     );
     // Projects is the list again: every project's rows are Tasks'.
     a.go(Tab::Projects);
@@ -765,17 +751,17 @@ fn hub_tab_ci_lands_on_infras_ci_section() {
     let s = screen(&mut a, 160, 12);
     assert_eq!(a.tab, Tab::Infra);
     assert!(top(&s).starts_with("CI RUNNERS  3 running"), "{s}");
-    // Machines the same way, its headline numbers first, and n/N step between the section
+    // Machines the same way, its headline tiles first, and n/N step between the section
     // headings from there (a short screen, so the pools are a scroll away).
     let (t, q) = crate::tabreq::parse("machines").unwrap();
     a.handle(Msg::Tab(t, q));
     let s = screen(&mut a, 160, 6);
-    assert!(top(&s).starts_with("nodes "), "{s}");
+    assert!(top(&s).starts_with("NODES "), "{s}");
     a.handle(key('n'));
     let s = screen(&mut a, 160, 6);
-    assert!(top(&s).starts_with("JOB KINDS  all"), "{s}");
+    assert!(top(&s).starts_with("JOB KINDS ("), "{s}");
     a.handle(key('N'));
-    assert!(top(&screen(&mut a, 160, 6)).starts_with("nodes "));
+    assert!(top(&screen(&mut a, 160, 6)).starts_with("NODES "));
 }
 
 #[test]
@@ -787,12 +773,12 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
     for w in [
         "[Machines]",
-        "MACHINES  all",
-        "JOB KINDS  all",
+        "MACHINES (",
+        "JOB KINDS (",
         "CI RUNNERS",
-        "CI MACHINES  all",
-        "RUNNERS  3 jobs running",
-        "WAITING  all",
+        "CI MACHINES (",
+        "+ 3 jobs running",
+        "WAITING FOR A RUNNER (",
         "Local Unity: ",
         "PIPELINES",
         "Enter opens",
@@ -846,7 +832,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     // Machines holds the machines and the pools, in that order; CI is its own.
     assert_eq!(a.infra_inner, "machines");
     let at = |s: &str, t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    assert!(at(&s, "MACHINES  all") < at(&s, "JOB KINDS  all"), "{s}");
+    assert!(at(&s, "MACHINES (") < at(&s, "JOB KINDS ("), "{s}");
     assert!(!s.contains("GOVERNOR") && !s.contains("POWER"), "{s}");
     assert!(!s.contains("CI RUNNERS"), "{s}");
     let right = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right)));
@@ -854,7 +840,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     assert!(top(&s).starts_with(" Machines [CI runners]"), "{s}");
     assert!(
-        s.contains("CI RUNNERS") && !s.contains("JOB KINDS  all"),
+        s.contains("CI RUNNERS") && !s.contains("JOB KINDS ("),
         "{s}"
     );
     // Runs, Pipelines and Tests, then Jobs.
@@ -875,7 +861,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
         "{s}"
     );
     assert!(
-        s.contains("Enter opens the table") && !s.contains("JOB KINDS  all"),
+        s.contains("Enter opens the table") && !s.contains("JOB KINDS ("),
         "{s}"
     );
     // Right from Jobs is Providers (the wrap: the test below); Left back again.
@@ -1017,7 +1003,12 @@ fn enter_opens_the_jobs_table_and_esc_comes_back() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert_eq!(a.infra_open, Some(Opened::Jobs));
     let s = screen(&mut a, 120, 20);
-    assert!(top(&s).starts_with("all 1  running 0"), "{s}");
+    // The Jobs section's head and lines lead; its state chips follow them.
+    assert!(
+        s.lines()
+            .any(|l| l.trim_start().starts_with("all 1  running 0")),
+        "{s}"
+    );
     assert!(s.lines().last().unwrap().contains("Esc back"), "{s}");
     // A filter clears first; the next Esc goes back to the summary.
     a.handle(key('f'));

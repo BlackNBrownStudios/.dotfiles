@@ -11,7 +11,7 @@
 # this same path and gets the holder's verdicts.
 # A dead sentinel leaves every .state frozen at its last value, so a reader that
 # trusts .state alone shows an unpolled OK as green. Every reader that shows a
-# watch (fleet.sh, fleet-triage triage and health, agent-mqtt-publish ->
+# watch (fleet-view, fleet-triage triage and health, agent-mqtt-publish ->
 # Prometheus) asks this file instead of keeping its own copy of the rule.
 
 # The dir every reader reads the verdicts from (above); a test points it at a sandbox.
@@ -22,7 +22,7 @@ WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 # on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
 # failed (no build, or one that predates the op) is status 2, said on stderr, so a reader can tell
 # "not stale" from "could not read". A reader keeps the three apart (ar-8863): 2 is UNKNOWN, never fresh,
-# unquarantined or normal (fleet.sh shows UNKNOWN, agent-mqtt-publish sends null, fleet-bench health reads
+# unquarantined or normal (agent-mqtt-publish sends null, fleet-bench health reads
 # UNKNOWN as ERROR), so `watch_x && flag=...` alone is wrong for a reader.
 _WATCH_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench"
 _watch_store() {
@@ -56,8 +56,6 @@ watch_is_stale() { _watch_store watch-stale "$1" "${2:-}" "${3:-}"; }
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quarantine)}" || return 2; printf '%s' "$d"; }
-# watch_dir -> the watch manifests' directory, <name>.yaml (.yaml.paused while paused): $WATCH_DIR, else the watches store.
-watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; printf '%s' "$d"; }
 
 # watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
 # this machine's probe output: each RED line, else a vendor-check's worst rows, else its last line)
@@ -82,3 +80,4 @@ watch_quarantined() {
   q="$(watch_quarantine_dir)" || return 2   # not "not quarantined": the dir could not be read
   _watch_store watch-quarantined "$1" "$2" "${3:-}" --quarantine "$q"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

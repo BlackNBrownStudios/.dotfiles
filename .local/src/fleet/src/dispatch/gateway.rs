@@ -10,7 +10,7 @@
 
 use super::claude_start::{self, refuse, Launch};
 use super::op::{item, Ops};
-use super::routing::{is_canary, Router};
+use super::routing::Router;
 use super::{key_text, ladder, launch, ready, sys};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
@@ -64,8 +64,7 @@ fn in_repo_dir(cwd: &str, repo: &str) -> bool {
 
 /// A sandboxed run's shell pieces. The jail is the cleared env plus the run's tmp for srt's sockets
 /// (TMPDIR) and for the child, which srt hands CLAUDE_CODE_TMPDIR as its TMPDIR (else /tmp/claude,
-/// masked here); srt runs on this run's settings. The run, its replay and the oracle a canary's score
-/// runs (BENCH_CANARY_WRAP) all go inside them.
+/// masked here); srt runs on this run's settings. The run and its replay go inside them.
 struct Jail {
     env: String,
     srt: String,
@@ -109,8 +108,13 @@ impl Start<'_> {
         self.router.sources.text(self.h, key)
     }
 
-    fn timeout(&self) -> String {
-        format!("timeout {}m", self.text("timeout_min"))
+    /// The head of every headless run's program (codex, opencode, agy): the run is in an
+    /// agent-<project>-<item>-<pid>.scope, as a claude run is (claude-acct run), so an OOM kill is
+    /// logged under the item, which reap reads (hostlive.rs). It goes after the line's env assignments
+    /// and `env -u` drops, so AGENT_QUEUE_ITEM names the scope (ar-11293). claude-lazer's scope is the
+    /// one its telemetry_env prefix opens.
+    fn run_head(&self) -> String {
+        format!("claude-acct scope timeout {}m", self.text("timeout_min"))
     }
 
     fn pair(&self) -> String {
@@ -247,42 +251,16 @@ impl Start<'_> {
     /// `cmd` inside the harness's timeout and what follows the run: the opening of the launch line,
     /// whose `{` replay closes, and its tail.
     ///
-    /// A canary's steps the brief leaves out read and write fleet state, so they run here, outside the
-    /// sandbox, before and after it; the run can neither reach its oracle nor write its score. The
-    /// oracle runs the code the model wrote, so the score runs that command back inside the jail. A
-    /// start that fails skips the run and the score (the tree was never put at base, so a score there
-    /// would grade the merged code) and closes the item cancelled with what the start printed; before,
-    /// 40 runs of 2026-11-30 left no reason at all (ar-7427). The tail writes why the session ended to
-    /// the item, which the score reads, so a provider refusal or a timeout scores not run, never a model
-    /// fail. The score is told the harness and model the start launched, since a run that ends in
-    /// seconds scores before the start records them.
+    /// Every run, a trainee's (a pair model-lane has not promoted, whose PR waits on a review) and a
+    /// direct one's, is followed by its landing, given the run's exit status (`rc`, which replay
+    /// keeps), so a run that did not end clean lands nothing (direct.rs).
     ///
-    /// A trainee's run is followed by its review hand-off, which reads the diff the run left whatever
-    /// way it ended; a direct run's by its landing, given the run's exit status (`rc`, which replay
-    /// keeps), so a run that did not end clean lands nothing.
-    ///
-    /// The run is in an agent scope, as a claude run is (claude-acct run): an OOM kill is logged under
-    /// the item, which reap reads (hostlive.rs), and ends the run, not the pane's tail.
-    fn wrap(&self, sid: &str, jail: &Jail, cmd: &str) -> (String, String) {
-        let (slug, h) = (q(&self.slug), q(self.h));
-        let timeout = format!(
-            "AGENT_QUEUE_ITEM={slug} claude-acct scope {}",
-            self.timeout()
-        );
-        if is_canary(self.it) {
-            let canary = q(&key_text(self.it, "canary"));
-            let wrap = q(&format!("{} {}", jail.env, jail.srt));
-            let log = q(&format!("fleet-dispatch run-log {h} {sid}"));
-            return (
-                format!("{{ canary_err=$(fleet-bench canary start {canary} 2>&1) && printf '%s\\n' \"$canary_err\" || {{ fleet-dispatch canary-close {slug} --no-start \"$canary_err\"; false; }}; }} && {{ {timeout} {cmd}"),
-                format!("fleet-dispatch record-end {slug} {h} {sid}; BENCH_CANARY_WRAP={wrap} BENCH_CANARY_HARNESS={h} BENCH_CANARY_MODEL={} AGENT_QUEUE_ITEM={slug} BENCH_CANARY_RUN_LOG={log} fleet-bench canary score {canary} && fleet-dispatch canary-close {slug}", q(self.model)),
-            );
-        }
-        let tail = if self.direct.is_empty() {
-            format!("fleet-dispatch trainee-review {slug}")
-        } else {
-            format!("fleet-dispatch direct-land {slug} --rc $rc")
-        };
+    /// The run's agent scope (run_head) holds the run alone, so an OOM kill ends the run, not the
+    /// pane's tail.
+    fn wrap(&self, cmd: &str) -> (String, String) {
+        let slug = q(&self.slug);
+        let timeout = format!("AGENT_QUEUE_ITEM={slug} {}", self.run_head());
+        let tail = format!("fleet-dispatch direct-land {slug} --rc $rc");
         (format!("{{ {timeout} {cmd}"), tail)
     }
 
@@ -350,7 +328,7 @@ impl Start<'_> {
     /// (other harnesses' sessions) and auth.json stay masked. No srt refuses the start.
     fn opencode(&self) -> Result<Launch, i32> {
         const PUBLIC: &str = "OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1";
-        let (h, sid) = (self.h, format!("ses_eval{}", nanos()));
+        let (h, sid) = (self.h, format!("ses_eval{}", crate::clock::nanos()));
         let (slug, sbx) = (q(&self.slug), self.text("sandbox"));
         let cdir = expand_home(&self.text("config_dir"));
         let run_of = |cmd: &str| {
@@ -368,7 +346,7 @@ impl Start<'_> {
                 }
                 cmd += &format!(" OPENCODE_CONFIG_DIR={} {PUBLIC}", q(&cdir));
             }
-            let cmd = run_of(&format!("{cmd} {}", self.timeout()));
+            let cmd = run_of(&format!("{cmd} {}", self.run_head()));
             return Ok(Launch {
                 cmd,
                 sid,
@@ -389,7 +367,7 @@ impl Start<'_> {
             "{} AGENT_QUEUE_ITEM={slug} OPENCODE_CONFIG={} OPENCODE_CONFIG_DIR={} {PUBLIC} XDG_DATA_HOME={} XDG_CACHE_HOME={} XDG_STATE_HOME={} AGENT_RUN_PAIR={}",
             jail.env, q(cfg), q(cdir), sub("data"), sub("cache"), sub("state"), self.pair()
         );
-        let (cmd, tail) = self.wrap(&sid, &jail, &format!("{env} {}", jail.srt));
+        let (cmd, tail) = self.wrap(&format!("{env} {}", jail.srt));
         let viewer = format!("opencode --standalone --session {sid}");
         let cmd = self.replay(&run_of(&cmd), &tail, &env, &viewer, &jail);
         Ok(Launch {
@@ -404,34 +382,36 @@ impl Start<'_> {
     /// no switch for its global rules or its subagent tools, so the jail is what holds it: the shell it
     /// gives the model sees the worktree, agy's binary and state and the run's tmp. agent-agy, outside
     /// the jail, keeps the run's log in the masked run dir. Print mode takes the brief as -p's value, so
-    /// every flag goes ahead of it. The viewer is agy's TUI on the run's conversation.
+    /// every flag goes ahead of it. The viewer is agy's TUI on the run's conversation. The TUI asks whether to
+    /// trust a folder its settings do not list, and print mode does not, so a fresh worktree's replay sat on that
+    /// prompt (ar-12005): the viewer trusts the run's own worktree, for its session alone (--settings is never
+    /// saved, and the saved permissions.deny still holds). agy names the conversation itself, once it runs, so
+    /// AGENT_RUN_SID carries the id the item claims to agent-core's row.
     fn agy(&self) -> Result<Launch, i32> {
         let h = self.h;
         if self.text("sandbox").is_empty() {
             let f = &self.router.sources.file;
             return Err(refuse(2, &format!("{h} runs agy, which runs only in a lane sandbox (sandbox: in {f}); nothing started")));
         }
-        let sid = format!("agy_{}", nanos());
+        let sid = format!("agy_{}", crate::clock::nanos());
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
         let log = q(&format!("{run}/{sid}.jsonl"));
         let env = format!(
-            "{} AGENT_QUEUE_ITEM={} AGENT_RUN_PAIR={}",
+            "{} AGENT_QUEUE_ITEM={} AGENT_RUN_PAIR={} AGENT_RUN_SID={sid}",
             jail.env,
             q(&self.slug),
             self.pair()
         );
-        let (cmd, tail) = self.wrap(
-            &sid,
-            &jail,
-            &format!("agent-agy run --log {log} -- {env} {}", jail.srt),
-        );
+        let (cmd, tail) = self.wrap(&format!("agent-agy run --log {log} -- {env} {}", jail.srt));
         let cmd = format!(
             "{cmd} agy --output-format stream-json --dangerously-skip-permissions --model {} -p {}",
             q(&self.id),
             q(self.brief)
         );
-        let viewer = format!("agy $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
+        // The pane's own directory is the worktree, on whichever host it opened (wt new names it there).
+        let trust = "\"$(jq -nc --arg d \"$PWD\" '{trustedWorkspaces: [$d]}')\"";
+        let viewer = format!("agy --settings {trust} $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
         Ok(Launch {
             cmd,
@@ -463,9 +443,9 @@ impl Start<'_> {
         };
         let mut cmd = format!(
             "AGENT_QUEUE_ITEM={} env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY {} agent-codex {verb} -m {} --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --skip-git-repo-check",
-            q(&self.slug), self.timeout(), q(&self.id)
+            q(&self.slug), self.run_head(), q(&self.id)
         );
-        // An item's effort (a canary lane's) overrides config.toml's.
+        // An item's effort overrides config.toml's.
         let effort = key_text(self.it, "effort");
         if !effort.is_empty() {
             cmd += &format!(" -c model_reasoning_effort={}", q(&effort));
@@ -544,13 +524,6 @@ impl Start<'_> {
     }
 }
 
-/// The epoch in nanoseconds, which a run's id carries.
-fn nanos() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
-}
-
 /// The id the map gives the pair's model, or why it names none.
 fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
     let s = &router.sources;
@@ -573,19 +546,28 @@ fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
 }
 
 fn gateway_launch(c: &Call) -> Result<i32, String> {
-    let (it, router) = (item(c)?, Router::load()?);
+    Ok(match launch_of(c, &item(c)?)? {
+        Ok(l) => l.print(),
+        Err(rc) => rc,
+    })
+}
+
+/// The launch of `it` on the harness and model the call's flags name (`LAUNCH_FLAGS`), or the
+/// refusal's exit, said; Err when the harness map cannot be read.
+pub(super) fn launch_of(c: &Call, it: &Value) -> Result<Result<Launch, i32>, String> {
+    let router = Router::load()?;
     let (h, model) = (need(c, "--harness")?, need(c, "--model")?);
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let id = match model_id(&router, h, model) {
         Ok(id) => id,
-        Err(why) => return Ok(refuse(2, &why)),
+        Err(why) => return Ok(Err(refuse(2, &why))),
     };
     let start = Start {
         router: &router,
-        it: &it,
+        it,
         h,
         model,
-        slug: key_text(&it, "slug"),
+        slug: key_text(it, "slug"),
         id,
         cwd: need(c, "--cwd")?,
         host: of("--host"),
@@ -593,10 +575,7 @@ fn gateway_launch(c: &Call) -> Result<i32, String> {
         brief: of("--brief"),
         account: c.flag("--account"),
     };
-    Ok(match start.launch() {
-        Ok(l) => l.print(),
-        Err(rc) => rc,
-    })
+    Ok(start.launch())
 }
 
 const LAUNCH_FLAGS: &[&str] = &[
@@ -677,39 +656,17 @@ mod tests {
     }
 
     #[test]
-    fn a_run_is_followed_by_what_its_kind_owes() {
+    fn every_run_is_followed_by_its_landing() {
         let r = Router::of(MAP, "{}");
-        let jail = Jail::new("/run", "s1");
         let row = parse(r#"{"slug":"x"}"#).unwrap();
         let mut s = start(&r, &row, "go", "glm");
         let trainee = (
             "{ AGENT_QUEUE_ITEM=x claude-acct scope timeout 120m CMD".to_string(),
-            "fleet-dispatch trainee-review x".to_string(),
+            "fleet-dispatch direct-land x --rc $rc".to_string(),
         );
-        assert_eq!(s.wrap("s1", &jail, "CMD"), trainee);
+        assert_eq!(s.wrap("CMD"), trainee);
         s.direct = "go:glm";
-        assert_eq!(
-            s.wrap("s1", &jail, "CMD").1,
-            "fleet-dispatch direct-land x --rc $rc"
-        );
-        let canary = parse(r#"{"slug":"x","from":"canary","canary":"c1"}"#).unwrap();
-        let (cmd, tail) = start(&r, &canary, "go", "glm").wrap("s1", &jail, "CMD");
-        assert!(
-            cmd.starts_with("{ canary_err=$(fleet-bench canary start c1 2>&1)"),
-            "{cmd}"
-        );
-        assert!(
-            cmd.ends_with("&& { AGENT_QUEUE_ITEM=x claude-acct scope timeout 120m CMD"),
-            "{cmd}"
-        );
-        assert!(
-            tail.starts_with("fleet-dispatch record-end x go s1; BENCH_CANARY_WRAP="),
-            "{tail}"
-        );
-        assert!(
-            tail.ends_with("fleet-bench canary score c1 && fleet-dispatch canary-close x"),
-            "{tail}"
-        );
+        assert_eq!(s.wrap("CMD"), trainee);
     }
 
     #[test]
@@ -738,11 +695,38 @@ mod tests {
         let r = Router::of(MAP, "{}");
         let it = parse(r#"{"slug":"x","effort":"high"}"#).unwrap();
         let cmd = start(&r, &it, "codex", "sol").codex().cmd;
-        assert!(cmd.starts_with("AGENT_QUEUE_ITEM=x env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY timeout 60m agent-codex run -m gpt-sol "), "{cmd}");
+        assert!(cmd.starts_with("AGENT_QUEUE_ITEM=x env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY claude-acct scope timeout 60m agent-codex run -m gpt-sol "), "{cmd}");
         assert!(
             cmd.ends_with(" -c model_reasoning_effort=high --color never do\\ it"),
             "{cmd}"
         );
+    }
+
+    #[test]
+    fn every_headless_launcher_runs_its_program_in_one_agent_scope() {
+        let map = r#"{"harnesses":{
+            "codex":{"timeout_min":60,"models":{"sol":"gpt-sol"}},
+            "oc":{"launcher":"opencode","timeout_min":90,"config":"/c.json","models":{"q":"q/q"}}}}"#;
+        let r = Router::of(map, "{}");
+        let it = parse(r#"{"slug":"x"}"#).unwrap();
+        let once = |cmd: &str, after: &str| {
+            assert_eq!(cmd.matches("claude-acct scope").count(), 1, "{cmd}");
+            assert!(cmd.contains(after), "{cmd}");
+        };
+        once(
+            &start(&r, &it, "codex", "sol").codex().cmd,
+            "-u CODEX_API_KEY claude-acct scope timeout 60m agent-codex run ",
+        );
+        let oc = start(&r, &it, "oc", "q").opencode().unwrap().cmd;
+        once(
+            &oc,
+            "-u LITELLM_MASTER_KEY claude-acct scope timeout 90m opencode run ",
+        );
+        assert!(oc.starts_with("AGENT_QUEUE_ITEM=x "), "{oc}");
+        // Sandboxed opencode and agy put their run through wrap, whose scope holds the run, not the tail.
+        let (run, tail) = start(&r, &it, "oc", "q").wrap("CMD");
+        once(&run, "AGENT_QUEUE_ITEM=x claude-acct scope timeout 90m CMD");
+        assert!(!tail.contains("claude-acct scope"), "{tail}");
     }
 
     #[test]

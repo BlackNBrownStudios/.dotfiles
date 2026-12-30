@@ -13,8 +13,8 @@
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
-# from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
-# (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, dotfiles-autopull, fleet-bench,
+# from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh,
+# tmx/worlds.rs, agent-ask, dotfiles-autopull, fleet-bench,
 # fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
 # from text, so fleet_host_panel sends this file ahead of it.
 
@@ -131,7 +131,7 @@ origin_store_name() {
 # environment. A link dotfiles-autopull has not built yet exits 127,
 # and says so (fleet-node ready names it too). A caller that branches on a rule's exit code treats a code
 # the rule does not name (127 unbuilt, 64 usage) as a failure, never as its "no": read as "not Forgejo",
-# an unbuilt client sent home-config's work to its GitHub mirror (wt_trunk_remote, ar-3218).
+# an unbuilt client sent home-config's work to its GitHub mirror (agent-core wt trunk-remote, ar-3218).
 # Each process reads its own token: one from the environment never skips so_forgejo_auth's host check. It
 # starts empty here, in the file that reads it, so a lib loaded on first call (agent-queue's lazy_lib)
 # cannot read it before forge-pr.sh loads (ar-10310).
@@ -162,9 +162,6 @@ forge_repo_name() { fleet_forge repo-name "$1"; }
 # forge_failover_file <checkout> -> the path of the repo's failover state file. Its one writer is
 # forge-failover; it exists exactly while the repo lands on GitHub.
 forge_failover_file() { fleet_forge failover-file "$1"; }
-
-# forge_failover_on <checkout> -- exit 0 while forge-failover has the repo landing on GitHub.
-forge_failover_on() { fleet_forge failover-on "$1"; }
 
 # forge_canonical <checkout> -- exit 0 when the repo's canonical forge is Forgejo: it commits the
 # mirror workflow and forge-failover is not on. With failover on, every reader (agent-land,
@@ -246,7 +243,7 @@ repo_fetch() {
   name=${name%/.git}
   name=${name##*/}
   name=${name#.}
-  name=${name//./_} # wt_repo_name's rule (panel_session_name)
+  name=${name//./_} # wt's repo name rule (panel_session_name)
   lockdir=${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
   mkdir -p "$lockdir" 2>/dev/null
   {
@@ -306,3 +303,4 @@ so_forgejo_git_env() {
 so_checkout_store_key() {
   [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

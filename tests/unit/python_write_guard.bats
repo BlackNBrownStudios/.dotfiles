@@ -22,19 +22,19 @@ decision() {
 denied() { assert_output --partial 'python-write-guard: '; }
 
 @test "a str.replace patch of a named file is denied, naming Edit and the path, in every python form" {
-  run decision "$(printf 'python3 - <<%sEOF%s\np = "%s/CLAUDE.md"\ns = open(p).read()\nassert "x" in s\nopen(p, "w").write(s.replace("x", "y"))\nEOF' "'" "'" "$R")"
+  run decision "$(printf 'python3 - <<%sEOF%s\np = "%s/.env"\ns = open(p).read()\nassert "x" in s\nopen(p, "w").write(s.replace("x", "y"))\nEOF' "'" "'" "$R")"
   denied
-  assert_output --partial "patches $R/CLAUDE.md"
+  assert_output --partial "patches $R/.env"
   assert_output --partial 'Use Edit'
   for c in \
-    $'cd /w && python3 <<EOF\nfrom pathlib import Path\np = Path("SKILL.md")\nt = p.read_text()\np.write_text(t.replace("a", "b", 1))\nEOF' \
-    $'python3 - <<EOF\nwith open("/w/AGENTS.md") as f:\n    s = f.read()\nwith open("/w/AGENTS.md", "w") as f:\n    f.write(s.replace("x", "y"))\nEOF' \
-    $'python3 - <<EOF\nimport os\nroot = os.path.expanduser("~/r")\np = f"{root}/memory/a.md"\ns = open(p).read()\ns = s.replace("x", "y")\ns = s.replace("z", "w")\nopen(p, "w").write(s)\nEOF' \
-    $'python3 - <<EOF\nwith open("/w/memory/MEMORY.md", "r+") as f:\n    s = f.read(); f.seek(0); f.write(s.replace("a", "b")); f.truncate()\nEOF' \
-    $'python3 - <<EOF\np = "/w/memory/MEMORY.md"\nopen(p, "w").write(open(p).read().replace("a", "b"))\nEOF\necho done # shlex cannot split this comment\'s quote' \
-    $'python3 - 2>&1 <<EOF\np = "/w/memory/MEMORY.md"\nopen(p, "w").write(open(p).read().replace("a", "b"))\nEOF' \
-    $'python3 -W ignore -X utf8 - <<EOF\np = "/w/memory/MEMORY.md"\nopen(p, "w").write(open(p).read().replace("a", "b"))\nEOF' \
-    "bash -c \"python3 -c 's = open(\\\"/w/memory/MEMORY.md\\\").read(); open(\\\"/w/memory/MEMORY.md\\\",\\\"w\\\").write(s.replace(\\\"a\\\", \\\"b\\\"))'\""; do
+    $'cd /w && python3 <<EOF\nfrom pathlib import Path\np = Path(".env")\nt = p.read_text()\np.write_text(t.replace("a", "b", 1))\nEOF' \
+    $'python3 - <<EOF\nwith open("/w/.env.local") as f:\n    s = f.read()\nwith open("/w/.env.local", "w") as f:\n    f.write(s.replace("x", "y"))\nEOF' \
+    $'python3 - <<EOF\nimport os\nroot = os.path.expanduser("~/.config/gh")\np = f"{root}/hosts.yml"\ns = open(p).read()\ns = s.replace("x", "y")\ns = s.replace("z", "w")\nopen(p, "w").write(s)\nEOF' \
+    $'python3 - <<EOF\nwith open("/w/.github/workflows/ci.yml", "r+") as f:\n    s = f.read(); f.seek(0); f.write(s.replace("a", "b")); f.truncate()\nEOF' \
+    $'python3 - <<EOF\np = "/w/.github/workflows/ci.yml"\nopen(p, "w").write(open(p).read().replace("a", "b"))\nEOF\necho done # shlex cannot split this comment\'s quote' \
+    $'python3 - 2>&1 <<EOF\np = "/w/.github/workflows/ci.yml"\nopen(p, "w").write(open(p).read().replace("a", "b"))\nEOF' \
+    $'python3 -W ignore -X utf8 - <<EOF\np = "/w/.github/workflows/ci.yml"\nopen(p, "w").write(open(p).read().replace("a", "b"))\nEOF' \
+    "bash -c \"python3 -c 's = open(\\\"/w/.github/workflows/ci.yml\\\").read(); open(\\\"/w/.github/workflows/ci.yml\\\",\\\"w\\\").write(s.replace(\\\"a\\\", \\\"b\\\"))'\""; do
     run decision "$c"
     denied
     assert_output --partial 'Use Edit'
@@ -42,17 +42,17 @@ denied() { assert_output --partial 'python-write-guard: '; }
 }
 
 @test "a cd moves the path a relative write resolves against" {
-  run decision $'cd /w && python3 <<EOF\nfrom pathlib import Path\np = Path("SKILL.md")\np.write_text(p.read_text().replace("a", "b"))\nEOF'
-  assert_output --partial 'patches /w/SKILL.md'
+  run decision $'cd /w && python3 <<EOF\nfrom pathlib import Path\np = Path(".env")\np.write_text(p.read_text().replace("a", "b"))\nEOF'
+  assert_output --partial 'patches /w/.env'
 }
 
 @test "a heredoc run through a wrapper resolves against the cwd at its own line" {
-  run decision $'cd /a && python3 x.py; cd /b; uv run python - <<EOF\nopen("CLAUDE.md", "w").write("x")\nEOF'
-  assert_output --partial "literal string to /b/CLAUDE.md"
+  run decision $'cd /a && python3 x.py; cd /b; uv run python - <<EOF\nopen(".env", "w").write("x")\nEOF'
+  assert_output --partial "literal string to /b/.env"
 }
 
 @test "a handle name reused for a read still counts its write" {
-  run decision $'python3 - <<EOF\nwith open("/w/memory/MEMORY.md", "w") as f:\n    f.write("x")\nwith open("/w/memory/MEMORY.md") as f:\n    s = f.read()\nEOF'
+  run decision $'python3 - <<EOF\nwith open("/w/.github/workflows/ci.yml", "w") as f:\n    f.write("x")\nwith open("/w/.github/workflows/ci.yml") as f:\n    s = f.read()\nEOF'
   denied
 }
 
@@ -61,7 +61,7 @@ denied() { assert_output --partial 'python-write-guard: '; }
   denied
   assert_output --partial "literal string to $R/.github/workflows/x.yml"
   assert_output --partial 'Use Write'
-  run decision $'python3 - <<EOF\nfrom pathlib import Path\nPath("/w/.agent/lessons/n.md").write_text("""# title\nbody\n""")\nEOF'
+  run decision $'python3 - <<EOF\nfrom pathlib import Path\nPath("/w/.env").write_text("""# title\nbody\n""")\nEOF'
   assert_output --partial 'Use Write'
 }
 
@@ -100,22 +100,21 @@ denied() { assert_output --partial 'python-write-guard: '; }
     assert_output allow
   done
   # The same patch of a guarded file is still denied: the narrowing is by target, not by form.
-  run decision $'python3 - <<EOF\np = "/w/CLAUDE.md"\ns = open(p).read()\nopen(p, "w").write(s.replace("x", "y"))\nEOF'
+  run decision $'python3 - <<EOF\np = "/w/.env"\ns = open(p).read()\nopen(p, "w").write(s.replace("x", "y"))\nEOF'
   denied
 }
 
-@test "guarded: context-budget-guard's paths, workflow files and settings.json Edit denies; their look-alikes pass" {
-  # context-budget-guard.sh's path test (its kind= branches): CLAUDE.md/AGENTS.md/SKILL.md by name, .md under memory/ or in .agent/lessons.
-  for p in /w/CLAUDE.md /w/sub/AGENTS.md /w/s/SKILL.md /w/memory/MEMORY.md /w/p/memory/a.md /h/.agent/lessons/dotfiles.md \
-    /w/.github/workflows/ci.yml /w/.github/workflows/a.yaml \
+@test "guarded: workflow files and settings.json Edit denies; their look-alikes and budget files pass" {
+  for p in /w/.github/workflows/ci.yml /w/.github/workflows/a.yaml \
     /w/.env /w/app/.env.local /w/certs/k.pem "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts" "$HOME/.config/gh/hosts.yml" /etc/shadow; do
     run decision "python3 -c 'open(\"$p\", \"w\").write(\"hello\")'"
     denied
   done
   run decision $'python3 - <<EOF\nimport os\np = os.path.expanduser("~/.config/gh/hosts.yml")\ns = open(p).read()\nopen(p, "w").write(s.replace("a", "b"))\nEOF'
   denied
-  for p in /w/src/memory/cache.py /w/CLAUDE.md.bak /w/SKILL.md.orig /w/MEMORY.md /h/.agent/lessons/x.json /h/.agent/lessons/old/x.md \
-    /w/.envrc /w/docs/env.md; do
+  # A budget file (CLAUDE.md, SKILL.md, memory, lessons) passes: agent-core context-guard only warns on an Edit of one (ar-11899).
+  for p in /w/CLAUDE.md /w/sub/AGENTS.md /w/s/SKILL.md /w/p/memory/a.md /h/.agent/lessons/dotfiles.md \
+    /w/.github/workflows.yml /w/.envrc /w/docs/env.md; do
     run decision "python3 -c 'open(\"$p\", \"w\").write(\"hello\")'"
     assert_output allow
   done
@@ -149,12 +148,12 @@ denied() { assert_output --partial 'python-write-guard: '; }
 }
 
 @test "walker-guards runs it on Bash with the same deny, never in a Codex run; fail-open" {
-  run decision "python3 -c 'open(\"/w/CLAUDE.md\", \"w\").write(\"hello\")'"
+  run decision "python3 -c 'open(\"/w/.env\", \"w\").write(\"hello\")'"
   denied
-  HOOK="${HOOK%/*}/walker-guards.py" run decision "python3 -c 'open(\"/w/CLAUDE.md\", \"w\").write(\"hello\")'"
+  HOOK="${HOOK%/*}/walker-guards.py" run decision "python3 -c 'open(\"/w/.env\", \"w\").write(\"hello\")'"
   denied
   export CODEX_THREAD_ID=cx
-  HOOK="${HOOK%/*}/walker-guards.py" run decision "python3 -c 'open(\"/w/CLAUDE.md\", \"w\").write(\"hello\")'"
+  HOOK="${HOOK%/*}/walker-guards.py" run decision "python3 -c 'open(\"/w/.env\", \"w\").write(\"hello\")'"
   unset CODEX_THREAD_ID
   assert_output allow
   run bash -c "echo 'not json' | python3 '$HOOK'"

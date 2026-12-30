@@ -5,11 +5,11 @@
 
 use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
+use crate::core_cli::telemetry;
 use crate::json::{self, Value};
 use crate::{env_set, which};
 use agent_core::cmd::unit_part;
-use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -110,63 +110,60 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
             1
         });
     }
-    let rows = accounts_json(c);
-    let Some(b) = best(&rows) else {
-        eprintln!("claude-acct: no usage data, using the default account");
-        return Ok(String::new());
+    let (say, dir) = told(&accounts_json(c));
+    for l in say {
+        eprintln!("{l}");
+    }
+    Ok(dir)
+}
+
+/// What `pick` with no name says on stderr for `rows`, and the dir it prints (empty: main).
+pub(crate) fn told(rows: &[Value]) -> (Vec<String>, String) {
+    let Some(b) = best(rows) else {
+        return (
+            vec!["claude-acct: no usage data, using the default account".into()],
+            String::new(),
+        );
     };
     let name = b.get("name").map(Value::text).unwrap_or_default();
-    eprintln!("claude-acct: {name} ({})", note(b));
+    let mut say = vec![format!("claude-acct: {name} ({})", note(b))];
     let room = b.get("room");
     if room.and_then(|r| r.get("ok")) == Some(&Value::Bool(false)) {
         let why = room
             .and_then(|r| r.get("why"))
             .map(Value::text)
             .unwrap_or_else(|| "null".into());
-        eprintln!(
+        say.push(format!(
             "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
-        );
+        ));
     }
-    if !rows.is_empty() && rows.iter().all(|r| r.at("room").at("capped").truthy()) {
-        eprintln!(
+    if rows.iter().all(|r| r.at("room").at("capped").truthy()) {
+        say.push(
             "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
+                .into(),
         );
     }
-    Ok(b.get("dir").map(Value::text).unwrap_or_default())
+    (say, b.get("dir").map(Value::text).unwrap_or_default())
 }
 
-/// `~/.config/shared-hooks/claude-telemetry.sh`, the one home of a Claude start's export environment and
-/// of the guard that keeps it on the LAN, run as a program (its header names the verbs).
-pub fn telemetry(home: &Path) -> PathBuf {
-    home.join(".config/shared-hooks/claude-telemetry.sh")
-}
-
-/// The environment claude-telemetry.sh's `verb` gives a command, read from an `env -0` run under it.
-/// Empty where the file is not deployed; empty too, said on stderr, where it is broken or older than its
-/// verbs (it then runs nothing and may still exit 0), so no start ever waits on telemetry working.
-pub fn telemetry_env(home: &Path, verb: &str) -> Vec<(OsString, OsString)> {
-    let f = telemetry(home);
-    if !f.is_file() {
+/// claude-telemetry.sh's environment for this start, labelled for this directory and queue item; none
+/// where it is not deployed, and none, said on stderr, where it fails, so no start waits on telemetry.
+fn launch_env() -> Vec<(OsString, OsString)> {
+    let home = agent_core::session::home();
+    if !telemetry::file(&home).is_file() {
         return Vec::new();
     }
-    let mut cmd = Command::new("bash");
-    cmd.arg(&f).args([verb, "env", "-0"]);
-    cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
-    let out = crate::output(&mut cmd).ok().filter(|o| o.status.success());
-    let out = out.map_or_else(Vec::new, |o| o.stdout);
-    let vars: Vec<_> = out.split(|b| *b == 0).filter_map(env_pair).collect();
-    if vars.is_empty() {
-        let f = f.display();
-        eprintln!("{f} {verb} ran nothing, so this start has no telemetry");
+    match telemetry::sourced(&home) {
+        Ok(s) => {
+            let dir = std::env::current_dir().unwrap_or_default();
+            let item = env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
+            s.launch_vars(&dir.to_string_lossy(), &item)
+        }
+        Err(why) => {
+            eprintln!("claude-acct: {why}, so this start has no telemetry");
+            Vec::new()
+        }
     }
-    vars
-}
-
-/// One `NAME=value` of an `env -0`.
-fn env_pair(line: &[u8]) -> Option<(OsString, OsString)> {
-    let at = line.iter().position(|b| *b == b'=').filter(|at| *at > 0)?;
-    let word = |b: &[u8]| OsStr::from_bytes(b).to_os_string();
-    Some((word(&line[..at]), word(&line[at + 1..])))
 }
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
@@ -187,7 +184,7 @@ fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
         (pick(c, "").unwrap_or_default(), args)
     };
     let mut cmd = Command::new(exe);
-    cmd.envs(telemetry_env(&agent_core::session::home(), "launch"));
+    cmd.envs(launch_env());
     if dir.is_empty() {
         cmd.env_remove("CLAUDE_CONFIG_DIR");
     } else {
@@ -202,8 +199,26 @@ fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
     // An account session's harness is claude, which the Stop hook records when none is set: a
     // gateway parent's AGENT_HARNESS (claude-lazer) must not label it.
     cmd.env_remove("AGENT_HARNESS");
-    cmd.args(["scope", "claude"]).args(args);
+    cmd.args(["scope", "claude"]);
+    if is_hand_start(args) {
+        cmd.arg("--settings").arg(hand_settings(&c.local));
+    }
+    cmd.args(args);
     exec_or_die("run", &mut cmd)
+}
+
+/// The settings a session the human opens runs on, over the shared ones: its wider compaction window.
+/// A flag, not an env var, so nothing the session starts inherits it. `local` is `<checkout>/.local`.
+pub(crate) fn hand_settings(local: &Path) -> PathBuf {
+    local.with_file_name(".config/claude/hand-settings.json")
+}
+
+/// Whether `run`'s arguments open a session for the human: not a headless `-p` child, nor a caller
+/// that brings its own `--settings`, which Claude would read instead of this one.
+fn is_hand_start(args: &[String]) -> bool {
+    !args.iter().any(|a| {
+        matches!(a.as_str(), "-p" | "--print" | "--settings") || a.starts_with("--settings=")
+    })
 }
 
 /// exec `cmd`; on failure the shell's codes, 127 for a command not found and 126 for any other.
@@ -424,19 +439,25 @@ mod tests {
     }
 
     #[test]
-    fn a_telemetry_file_that_runs_nothing_gives_no_environment_and_a_good_one_its_own() {
-        let s = crate::test_util::Scratch::new("telemetry-env");
-        let f = telemetry(&s.0);
-        assert!(telemetry_env(&s.0, "launch").is_empty(), "not deployed");
-        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        // One older than its verbs only sets variables and exits 0; one with a syntax error exits 2.
-        for bad in ["export A=1\n", "if then\n"] {
-            std::fs::write(&f, bad).unwrap();
-            assert!(telemetry_env(&s.0, "launch").is_empty(), "{bad}");
+    fn a_hand_start_gets_a_wider_window_and_a_headless_or_configured_one_nothing() {
+        let words = |a: &str| a.split(' ').map(String::from).collect::<Vec<_>>();
+        for hand in ["", "-r sid-1", "--permission-mode plan -c"] {
+            assert!(is_hand_start(&words(hand)), "{hand}");
         }
-        std::fs::write(&f, "export T9=\"$1 a=b\"; exec \"${@:2}\"\n").unwrap();
-        let got = telemetry_env(&s.0, "launch");
-        assert!(got.contains(&("T9".into(), "launch a=b".into())), "{got:?}");
+        for not in ["-p hi", "--print hi", "--settings /x", "--settings=/x"] {
+            assert!(!is_hand_start(&words(not)), "{not}");
+        }
+        // The file it names sets a wider window than the shared settings a dispatched session runs on.
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
+        let window = |f: &Path| {
+            let v = json::parse(&std::fs::read_to_string(f).unwrap()).unwrap();
+            v.get("autoCompactWindow").and_then(Value::as_f64).unwrap()
+        };
+        let hand = window(&hand_settings(&root.join(".local")));
+        assert!(
+            hand > window(&root.join(".claude/fleet/settings.json")),
+            "{hand}"
+        );
     }
 
     #[test]
@@ -467,6 +488,41 @@ mod tests {
             "a rank that is not a number sorts first"
         );
         assert!(best(&rows(&[r#"{"name":"m","rank":1,"state":"unread"}"#])).is_none());
+    }
+
+    #[test]
+    fn told_names_the_pick_warns_past_its_pace_and_hints_lazer_only_when_every_account_is_spent() {
+        let (say, dir) = told(&[]);
+        assert_eq!(
+            say,
+            ["claude-acct: no usage data, using the default account"]
+        );
+        assert_eq!(dir, "", "no rows: the default account");
+        let r = rows(&[
+            r#"{"name":"main","dir":"","rank":1,"state":"ok","five_hour":100,"week_used":40,"room":{"ok":false,"why":"15 points over its weekly pace","capped":true}}"#,
+            r#"{"name":"alt","dir":"/a","rank":2,"state":"ok","five_hour":20,"week_used":99,"room":{"ok":true,"capped":false}}"#,
+        ]);
+        let (say, dir) = told(&r);
+        assert_eq!(dir, "", "refused, and still picked");
+        assert_eq!(
+            say,
+            [
+                "claude-acct: main (5h 100%, 7d 40%)",
+                "claude-acct: main would be refused an automatic start, 15 points over its weekly pace; this start goes ahead",
+            ],
+            "an account with room left: no Lazer hint"
+        );
+        let r = rows(&[
+            r#"{"name":"main","dir":"","rank":2,"state":"ok","five_hour":100,"week_used":40,"room":{"capped":true}}"#,
+            r#"{"name":"alt","dir":"/a","rank":1,"state":"ok","five_hour":20,"week_used":100,"room":{"capped":true}}"#,
+        ]);
+        let (say, dir) = told(&r);
+        assert_eq!(dir, "/a", "the pick stays on the subscription");
+        assert_eq!(say.len(), 2, "{say:?}");
+        assert!(
+            say[1].contains("cl --lazer runs Sonnet on the Lazer reserve"),
+            "{say:?}"
+        );
     }
 
     #[test]

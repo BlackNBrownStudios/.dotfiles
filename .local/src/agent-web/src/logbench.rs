@@ -1,5 +1,5 @@
 //! Log Day's "Sessions with a time record": the day-log record's bench sessions
-//! (`hub_core::log_bench`) as a table on the shared table, under the view keys `b`. The
+//! (`hub_core::log_bench`), as the section it describes, under the view keys `b`. The
 //! record is kept per day and outdated by a `log` event, so a keystroke in the search re-reads
 //! nothing.
 
@@ -12,7 +12,7 @@ use axum::Json;
 use hub_core::boards;
 use hub_core::log_bench::{self, BenchSession};
 use hub_core::table::Keys;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::cache::EventCache;
@@ -45,6 +45,16 @@ impl Cache {
     }
 }
 
+/// The page of sessions the view keeps, as the section `log_bench` describes.
+fn shown(ss: &[BenchSession], q: &HashMap<String, String>) -> Value {
+    let (rows, table) = Keys::of(q, "b").cut(ss, hub_core::layout::page_rows("bench"));
+    let rows: Vec<&BenchSession> = rows.iter().collect();
+    json!({
+        "page": [log_bench::section(&rows, Some(table.clone()))],
+        "table": table,
+    })
+}
+
 pub async fn get(
     State(s): State<Shared>,
     Query(q): Query<HashMap<String, String>>,
@@ -54,9 +64,7 @@ pub async fn get(
         return Err(bad(StatusCode::BAD_REQUEST, "date is YYYY-MM-DD"));
     }
     let ss = s.bench.sessions(day).await;
-    Ok(Json(
-        Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench")),
-    ))
+    Ok(Json(shown(&ss, &q)))
 }
 
 #[cfg(test)]
@@ -75,17 +83,15 @@ mod tests {
     #[test]
     fn a_bench_query_returns_only_the_matching_sessions_and_a_summary() {
         let ss = [session("one", "1/2", 0.0), session("two", "2/2", 3.0)];
-        let q: HashMap<String, String> = [("bq".to_string(), "two".to_string())].into();
-        let v = Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench"));
-        assert_eq!(v["rows"].as_array().map(Vec::len), Some(1));
-        assert_eq!(v["rows"][0]["name"]["text"], "two");
-        assert_eq!(v["table"]["total"], 2);
-        assert_eq!(v["table"]["shown"], 1);
-        let q: HashMap<String, String> = [("bs".to_string(), "red".to_string())].into();
-        assert_eq!(
-            Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench"))["rows"][0]
-                ["name"]["text"],
-            "two"
-        );
+        for (k, v) in [("bq", "two"), ("bs", "red")] {
+            let v = shown(&ss, &[(k.to_string(), v.to_string())].into());
+            let rows = v["page"][0]["parts"][0]["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 1, "{k}");
+            assert_eq!(rows[0]["cells"][0]["v"], "two");
+            assert_eq!(
+                (&v["table"]["total"], &v["table"]["shown"]),
+                (&json!(2), &json!(1))
+            );
+        }
     }
 }

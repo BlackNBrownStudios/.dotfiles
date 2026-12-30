@@ -20,7 +20,7 @@ pub struct Switch {
     pub from: String,
     /// The state it moves work into, as an id (`queued`).
     pub to: String,
-    /// The same in the states' words: `agent backlog -> up next`.
+    /// The same in the states' words: `agent board -> up next`.
     pub path: String,
     /// The agent-hold resource Hold and Release write; empty for a stage with no switch (intake).
     /// Sent as `hold`.
@@ -116,7 +116,7 @@ impl Stages {
         row.held.as_ref().map(|h| {
             let why = h.reason.full();
             // `-` is a hold with no end: the human's is one set until released, which only their
-            // release ends (agent-hold release takes `--by human` for it, ar-7723).
+            // release ends (ar-7723).
             let human = h.by == crate::vocab::HUMAN;
             let until = match (h.until.as_str(), human) {
                 ("" | "-", true) => " until released".to_string(),
@@ -124,23 +124,22 @@ impl Stages {
                 (u, _) => format!(" until {u}"),
             };
             format!(
-                "held by {} since {}{until}{}{} (agent-hold release {}{})",
+                "held by {} since {}{until}{}{} (kblab hold release {})",
                 h.by,
                 h.since,
                 if why.is_empty() { "" } else { ": " },
                 why,
-                h.resource,
-                if human { " --by human" } else { "" }
+                h.resource
             )
         })
     }
 }
 
-/// The registry the views read: `agent_core::stages::read()`, and in a unit test with no
-/// `AGENT_FLOW_FILE` the public fixture, as notes-cli's ledger reads it.
+/// The pipeline the views read: `agent_core::stages::read()`, and in a unit test with no
+/// `AGENT_FACTORY_DIR` the public fixture's, as notes-cli's ledger reads it.
 pub fn registry() -> Result<Registry, String> {
     #[cfg(test)]
-    if std::env::var_os("AGENT_FLOW_FILE").is_none() {
+    if std::env::var_os("AGENT_FACTORY_DIR").is_none() {
         return Ok(agent_core::stages::fixture());
     }
     agent_core::stages::read()
@@ -177,11 +176,11 @@ mod tests {
         assert_eq!(ids, want);
         let promote = s.rows.iter().find(|r| r.stage == "promote").unwrap();
         assert_eq!(promote.to, "queued");
-        assert_eq!(promote.path, "agent backlog -> up next");
+        assert_eq!(promote.path, "agent board -> up next");
         assert!(promote.held.is_some());
         assert_eq!(
             s.stop("promote").as_deref(),
-            Some("held by human since Dec 01 10:00 until released: verify (agent-hold release promote --by human)")
+            Some("held by human since Dec 01 10:00 until released: verify (kblab hold release promote)")
         );
         // Negative control: an agent's hold with no end is no "until released", and anyone releases it.
         let mut agent = holds.clone();
@@ -190,14 +189,14 @@ mod tests {
             Stages::of(Ok(reg.clone()), &agent)
                 .stop("promote")
                 .as_deref(),
-            Some("held by fleet-pace since Dec 01 10:00: verify (agent-hold release promote)")
+            Some("held by fleet-pace since Dec 01 10:00: verify (kblab hold release promote)")
         );
         // A hold with an end says it.
         let mut until = holds.clone();
         until.rows[0].until = "Dec 01 14:00".into();
         assert_eq!(
             Stages::of(Ok(reg.clone()), &until).stop("promote").as_deref(),
-            Some("held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release promote --by human)")
+            Some("held by human since Dec 01 10:00 until Dec 01 14:00: verify (kblab hold release promote)")
         );
         // A hold on a resource no stage names stops none.
         assert_eq!(s.rows.iter().filter(|r| r.held.is_some()).count(), 1);

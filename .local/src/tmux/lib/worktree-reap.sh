@@ -8,9 +8,9 @@ wt_land() {
   local path="$1" name
   [ -d "$path" ] || panel_die "no such worktree: $path"
   name="$(basename "$path")"
-  wt_to_agent_world "$name"
+  WT_SERVER=$(agent-core wt agent-world "$name" || printf %s "$WT_SERVER")
   wt_ensure_session "$name" "$path" || panel_die "could not create session $name"
-  wt_focus "$name"
+  agent-core wt focus "$name"
 }
 
 # wt_settle <path> -- after the kill and before the reap: let the killed session's processes
@@ -23,14 +23,26 @@ wt_land() {
 # anyway. waitpid's timeout is a guard; whatever is still there afterwards is what reap reports.
 wt_settle() {
   local path="$1" pids
-  wt_session_exists "$(panel_session_name "$path")" && return 0
-  wt_pane_inside "$path" && return 0
-  pids=$(wt_pids_inside "$path" exe)
+  agent-core wt session-server "$(panel_session_name "$path")" >/dev/null && return 0
+  agent-core wt pane-inside "$path" && return 0
+  pids=$(agent-core wt pids-inside "$path" exe)
   # shellcheck disable=SC2086 # one pid per word
   [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
-  pids=$( { wt_pids_inside "$path"; wt_pids_inside "$path" exe; } | sort -u)
+  pids=$( { agent-core wt pids-inside "$path"; agent-core wt pids-inside "$path" exe; } | sort -u)
   # shellcheck disable=SC2086
-  [ -z "$pids" ] || wt_await_exit $pids
+  [ -z "$pids" ] || agent-core wt await-exit $pids
+}
+
+# wt_reap [--after-kill] <path> -- cmd_reap, holding the slot's claim from its check to the removal, so a
+# `wt new` never picks the tree while it goes (ar-11282). Every reap goes through here.
+wt_reap() {
+  local a=("$@") path rc=0
+  [ "${a[0]:-}" != --after-kill ] || a=("${a[@]:1}")
+  path="$(realpath "${a[0]:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${a[0]:-$PWD}"
+  agent-core wt slot-take "${path##*/}" || panel_fail "kept ${path##*/}: a wt new is preparing it" || return 1
+  cmd_reap "$@" || rc=$?
+  agent-core wt slot-drop "${path##*/}"
+  return "$rc"
 }
 
 cmd_reap() {
@@ -38,33 +50,33 @@ cmd_reap() {
   [ "${1:-}" = --after-kill ] && settle=1 && shift
   path="$(realpath "${1:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${1:-$PWD}"
   [ "$settle" -eq 0 ] || wt_settle "$path"
-  if reason=$(wt_reap_reason "$path" --fetch); then
+  if reason=$(wt_work_reason_fetched "$path") && reason=$(agent-core wt occupied-reason "$path"); then
     :
   else
     panel_fail "kept $(basename "$path"): $reason" || return 1
   fi
-  wt_end_leftovers "$path" || return 1
+  agent-core wt end-leftovers "$path" || return 1
 
   name="$(basename "$path")"
-  # A husk has no worktree for git to remove, and wt_reap_reason has just proved it holds
+  # A husk has no worktree for git to remove, and agent-core wt reap-reason has just proved it holds
   # nothing but tool caches and nobody is in it.
-  if wt_is_husk "$path"; then
+  if agent-core wt is-husk "$path"; then
     rm -rf -- "$path" || panel_fail "could not remove $path" || return 1
     printf 'reaped %s (no git, tool caches only)\n' "$name"
     return 0
   fi
 
-  main=$(wt_main_repo "$path") || panel_die "cannot resolve the repo for $path"
+  main=$(main_checkout "$path") || panel_die "cannot resolve the repo for $path"
   # Captured BEFORE the removal -- afterwards there is no worktree left to ask.
-  branch="$(wt_branch_of "$path")"
+  branch="$(git -C "$path" branch --show-current 2>/dev/null)"
 
   # From the MAIN repo, never from inside the directory being removed. git's own dirty check
   # runs again here, which is a second lock on the same door -- deliberately, because
-  # wt_reap_reason's snapshot and this moment are not the same instant.
+  # agent-core wt reap-reason's snapshot and this moment are not the same instant.
   #
   # Except for submodules: git refuses ANY worktree with an initialised submodule ("working
   # trees containing submodules cannot be moved or removed"), clean or not, so `done` never
-  # removed a unity-core-playground worktree and they piled up at 15-20 GB each. wt_dirty_count
+  # removed a unity-core-playground worktree and they piled up at 15-20 GB each. agent-core wt dirty-count
   # already counts edits, untracked files and unpushed commits inside submodules, so a tree it
   # calls clean is safe to remove with --force; the count is taken again right before.
   #
@@ -72,11 +84,11 @@ cmd_reap() {
   # tree is staying. A tree that never had one fails the unlock harmlessly. Another tool's lock
   # stays on even if it appeared after the policy check, so git refuses the removal below.
   local out dirty
-  wt_foreign_lock "$path" >/dev/null || git -C "$main" worktree unlock "$path" 2>/dev/null || :
+  agent-core wt foreign-lock "$path" >/dev/null || git -C "$main" worktree unlock "$path" 2>/dev/null || :
   if ! out=$(git -C "$main" worktree remove "$path" 2>&1); then
     case "$out" in
     *'containing submodules'*)
-      if ! dirty=$(wt_dirty_count "$path"); then
+      if ! dirty=$(agent-core wt dirty-count "$path"); then
         out="git status fails: $dirty"
       elif [ "$dirty" -eq 0 ]; then
         out=$(git -C "$main" worktree remove --force "$path" 2>&1) && out=''
@@ -89,7 +101,7 @@ cmd_reap() {
     fi
   fi
 
-  # Take the branch with it: every cut starts a new one (wt_branch_name), so a branch reap
+  # Take the branch with it: every cut starts a new one (agent-core wt branch-name), so a branch reap
   # leaves behind is never used again.
   #
   # `-d`, never `-D`. git's own safe-delete refuses a branch that is not merged into HEAD or
@@ -114,9 +126,9 @@ wt_repo_of_name() {
   local main repo best='' len=0
   while IFS= read -r main; do
     [ -n "$main" ] || continue
-    repo=$(wt_repo_name "$main")
+    repo=$(panel_session_name "$main")
     case "$1" in "$repo"-?*) [ "${#repo}" -le "$len" ] || { best="$main" len=${#repo}; } ;; esac
-  done < <(wt_scan_repos)
+  done < <(agent-core wt scan-repos)
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
@@ -150,18 +162,18 @@ cmd_revive() {
   [ "$branch" != HEAD ] || branch=''
   # A tree still there is kept unless it is on another branch: then `new` re-cut the slot.
   if [ -e "$path" ] || [ -L "$path" ]; then
-    wt_is_linked "$path" && { [ -z "$branch" ] || [ "$(wt_branch_of "$path")" = "$branch" ]; } ||
+    is_linked_checkout "$path" && { [ -z "$branch" ] || [ "$(git -C "$path" branch --show-current 2>/dev/null)" = "$branch" ]; } ||
       panel_die "$name is taken: another tree is there now"
     printf 'kept %s\n' "$name"
     return 0
   fi
   [ "${path%/*}" = "$WT_ROOT" ] || panel_die "not a worktree path: $path is not directly under $WT_ROOT"
-  ! wt_session_exists "$name" || panel_die "$name is taken: a live session holds the name"
+  ! agent-core wt session-server "$name" >/dev/null || panel_die "$name is taken: a live session holds the name"
   main=$(wt_repo_of_name "$name") || panel_die "no repo cuts worktrees named like $name"
-  repo=$(wt_repo_name "$main")
+  repo=$(panel_session_name "$main")
   wt_repo_lock "$repo"
-  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
-  remote=$(wt_trunk_remote "$main") || panel_die "cannot tell which remote $main lands on"
+  ! agent-core wt slot-claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
+  remote=$(agent-core wt trunk-remote "$main") || panel_die "cannot tell which remote $main lands on"
   cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
   # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
   # add: wt's own hold comes off and prune drops it. Another tool's lock stays, and the add fails.
@@ -170,7 +182,7 @@ cmd_revive() {
     '$0 == w { f = 1; next } /^worktree / { f = 0 } f && /^locked/ { sub(/^locked ?/, ""); print; exit }')
   [[ "$held" != "${WT_HOLD_REASON%%:*}:"* ]] || git -C "$main" worktree unlock "$path" 2>/dev/null || :
   git -C "$main" worktree prune 2>/dev/null || :
-  def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
+  def=$(agent-core wt default-branch "$main") || panel_die "cannot resolve the default branch of $main"
   [ "$branch" != "$def" ] || branch=''
   mkdir -p "$WT_ROOT" || panel_die "cannot create $WT_ROOT"
   if [ -n "$branch" ] && git -C "$main" show-ref --verify --quiet "refs/heads/$branch"; then
@@ -180,12 +192,13 @@ cmd_revive() {
   elif [ -n "$branch" ] && git -C "$main" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
     host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "origin/$branch" >&2 || panel_die "git worktree add failed: $path"
   else
-    base=$(wt_base_ref "$main" "$def") || panel_die "no $def in $main to branch from"
+    base=$(agent-core wt base-ref "$main" "$def") || panel_die "no $def in $main to branch from"
     n="${name#"$repo"-}"
-    branch=$(wt_branch_name "$main" "${n#agent-}")
+    branch=$(agent-core wt branch-name "$main" "${n#agent-}")
     host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "$base" >&2 || panel_die "git worktree add failed: $path"
   fi
-  wt_heal_submodule_urls "$path"
+  agent-core wt heal-submodule-urls "$path"
   wt_hold "$path"
   printf 'revived %s on %s\n' "$name" "$branch"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

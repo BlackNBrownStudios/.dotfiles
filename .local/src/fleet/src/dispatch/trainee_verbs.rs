@@ -13,12 +13,13 @@
 //! `fleet-dispatch trainee-patch <slug>`: the base commit, then the diff, of a run that waits for
 //! review here; the dispatching machine reads a fleet worker's run through it (trainee_fetch).
 
-use super::direct::{git, git_out, linked_base, restore};
+use super::direct::{git, git_out, linked_base, restore, take_no_diff};
 use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
+use crate::clock;
 use crate::json::Value;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
@@ -28,6 +29,9 @@ use std::process::{Command, Stdio};
 
 /// The `judged_by` of the run type a trainee's run is (run-types.json).
 const JUDGE: &str = "trainee-review";
+
+/// The end a provider refusal records (END_REASONS), the one whose reject stamps ladder_provider_end:.
+const PROVIDER_END: &str = "provider";
 
 fn saved(slug: &str, ext: &str) -> PathBuf {
     Path::new(&sys::trainee_dir()).join(format!("{slug}.{ext}"))
@@ -56,17 +60,6 @@ pub fn patch_verb(args: &[String]) -> i32 {
         .and_then(|()| out.write_all(&patch))
         .and_then(|()| out.flush());
     i32::from(done.is_err())
-}
-
-/// The kind of no-diff the run declared in `file`'s first line, the file then removed so it never
-/// counts as the run's diff; empty with no file.
-fn take_no_diff(file: &Path) -> &'static str {
-    if !file.is_file() {
-        return "";
-    }
-    let text = std::fs::read(file).unwrap_or_default();
-    let _ = std::fs::remove_file(file);
-    super::trainee::no_diff_kind(text.split(|b| *b == b'\n').next().unwrap_or_default())
 }
 
 /// Why the run's session ended (item_end), read where the run ran: the review runs there, so the
@@ -170,18 +163,29 @@ fn file_outcome(id: &str, it: &Value, outcome: &str, why: &str, cause: &str) -> 
     run(&log, &Opt::silent()).ok() && run(&words, &Opt::silent()).ok()
 }
 
-/// The row back on the normal queue on claude, the note saying why.
+/// The row back on the normal queue on claude, the note saying why. The reject is the trainee run's
+/// rating, so its approval record goes (review_fix, trainee_run): the row Claude lands next is no
+/// approved diff, and its close rates no trainee run ok (agent-queue move, trainee_outcome; ar-11913).
+/// A provider end also stamps ladder_provider_end:, which outlives the end_reason: the next start clears:
+/// provider_hold_scan holds the trainee's source from it, even once a kick has started the row on claude
+/// before any pass read it queued (ar-10063 restarted 3 minutes after its end and held nothing, ar-11966).
 fn requeue(slug: &str, note: &str, cause: &str, end: &str) -> bool {
     let note = format!("note={note}");
-    let set = [
+    let stamp = format!("ladder_provider_end={}", clock::utc_z(clock::now()));
+    let mut set = vec![
         "set",
         slug,
         "agent=claude",
         "model=",
         "pin=",
         "routed=",
+        "review_fix=",
+        "trainee_run=",
         &note,
     ];
+    if end == PROVIDER_END {
+        set.push(&stamp);
+    }
     let mut moved = vec!["move", slug, "queued"];
     if !cause.is_empty() {
         moved.extend(["--cause", cause]);
@@ -337,7 +341,7 @@ fn unbuildable(repo: &str, base: &str) -> Option<String> {
 }
 
 /// The reject of a run that left no diff, by what it declared or how its session ended.
-fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
+pub(super) fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
     let trainee = key_text(it, "trainee");
     let ends = match sys::end_lists() {
         Ok(e) => e,

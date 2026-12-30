@@ -482,17 +482,18 @@ install_rust() {
 # builds, and what readers outside the installer read. The dir is the crate's own, never the workspace
 # root its binary lands under (bin_path): home-config's fleet-worker role hashes each dir as its install
 # key, and .local/src changes with nearly every merge.
-local_rust_tools() {
-    printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
-        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
-}
+# The list is data, local-rust-tools.list beside this file: fleet-node ready (Rust) and dotfiles-autopull
+# read the same file. Exported with the function, which a child bash runs without this file's location.
+LOCAL_RUST_TOOLS_LIST="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/local-rust-tools.list"
+export LOCAL_RUST_TOOLS_LIST
+local_rust_tools() { cat "$LOCAL_RUST_TOOLS_LIST"; }
 
-# build_tool <name> <build dir>: its release build, in the host's one build slot and its own scope (build-scope.sh). A
+# build_tool <name> <build dir>: its release build, in its turn and its own scope (build-scope.sh). A
 # failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.
 build_tool() {
     local rc=0
     log_info "Building $1 (cargo build --release --bin $1)..."
-    (cd "$2" && build_run '' '' cargo build --release --bin "$1") || rc=$?
+    (cd "$2" && build_run '' '' '' cargo build --release --bin "$1") || rc=$?
     case $rc in
         0) ;;
         76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
@@ -505,9 +506,12 @@ build_tool() {
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
 # With names (build_local_rust_tools agent-panel agent-web) it builds just those.
-# With FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built:
-# the fleet-agent image copies the binaries a content-keyed earlier build made there
-# (containers/fleet-agent/collect-tools.sh), so a run compiles only what that build lacks.
+# In a git checkout dotfiles-autopull --build makes the binaries, in the one build tree its passes keep
+# warm, so a tool a pass already built at HEAD costs a no-op and not a second compile (ctl-hel1, hc-2333).
+# A tree with no .git (the fleet-agent image's snapshot, which no autopull keeps) builds in place; there,
+# with FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built: the
+# image copies in the binaries a content-keyed earlier build made (containers/fleet-agent/collect-tools.sh),
+# so a run compiles only what that build lacks.
 # shellcheck disable=SC2120 # names are passed by hand (a PR's After deploy line), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
@@ -519,42 +523,53 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
-    # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
-    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
-    # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
-    # shellcheck source=../../lib/build-scope.sh
-    . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-    # shellcheck source=../../lib/crate-links.sh
-    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
-
-    local entry name src bin
-    while IFS= read -r entry; do
-        name="${entry%%:*}"
-        [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="$HOME/.dotfiles/${entry#*:}"
-        bin=$(bin_path "$HOME/.dotfiles" "${entry#*:}" "$name")
-        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            ln -sf "$bin" "$HOME/.local/bin/$name"
-            log_info "$name prebuilt -> ~/.local/bin/$name"
-            continue
-        fi
-        build_tool "$name" "$src" || { [[ $? -ne 76 ]] || return 0; continue; }
-        ln -sf "$bin" "$HOME/.local/bin/$name"
-        log_info "✓ Installed $name -> ~/.local/bin/$name"
-    done < <(local_rust_tools)
-
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
-    while IFS=$'\t' read -r name bin; do
+    # shellcheck source=../../lib/crate-links.sh
+    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
+    local name bin how dir names=() bins=() hows=() dirs=()
+    while IFS=$'\t' read -r name bin how dir; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="${bin%/target/release/*}"
-        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            log_info "$name prebuilt, linked by stow as ~/.local/bin/$name"
+        names+=("$name") bins+=("$bin") hows+=("$how") dirs+=("$dir")
+    done < <(
+        local_rust_tools | while IFS=: read -r name dir; do
+            printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
+        done
+        crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+        done
+    )
+    [[ ${#names[@]} -gt 0 ]] || return 0
+
+    local by_autopull=''
+    if [[ -d "$HOME/.dotfiles/.git" ]]; then
+        by_autopull=1
+        bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
+            log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
+    else
+        # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
+        # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
+        # in its turn among the host's builds (ar-10550).
+        # shellcheck source=../../lib/build-scope.sh
+        . "$HOME/.dotfiles/.local/lib/build-scope.sh"
+    fi
+
+    local i
+    for i in "${!names[@]}"; do
+        name=${names[i]} bin=${bins[i]}
+        if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
+            build_tool "$name" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
+        elif [[ ! -x "$bin" ]]; then
+            log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue
         fi
-        build_tool "$name" "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" || { [[ $? -ne 76 ]] || return 0; continue; }
-        log_info "Built $name, linked by stow as ~/.local/bin/$name"
-    done < <(crate_links "$HOME/.dotfiles")
+        if [[ "${hows[i]}" == ln ]]; then
+            ln -sf "$bin" "$HOME/.local/bin/$name"
+            log_info "$name -> ~/.local/bin/$name"
+        else
+            log_info "$name in place, linked by stow as ~/.local/bin/$name"
+        fi
+    done
 }
 
 # --- fleet: what an agent session runs (fleet-node install) -----------------
@@ -792,6 +807,32 @@ setup_ssh_key() {
     fi
 }
 
+# Links each submodule path (relative to the checkout, the cwd) as one directory: dotfiles-deploy
+# once the fleet crate is built, before that first-link.sh, which adds missing links and repairs nothing.
+link_submodules() {
+    local sub only=()
+    if [ -x ./.local/bin/dotfiles-deploy ]; then
+        for sub; do only+=(--only "$sub"); done
+        ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+            || log_warn "a submodule is not one directory link (see the SKIP line above)"
+    else
+        ( . ./.local/src/installation_scripts/lib/first-link.sh && first_link_submodules "$PWD" "$@" ) \
+            || log_warn "a submodule could not be linked; dotfiles-deploy --apply repairs it once built"
+    fi
+}
+
+# Links every overlay path that resolves to nothing. Not built yet: dotfiles-autopull attaches
+# them after its first build.
+attach_overlay_missing() {
+    local dd="$HOME/.dotfiles/.local/bin/dotfiles-deploy"
+    if [ -x "$dd" ]; then
+        "$dd" --apply --missing \
+            || log_warn "dotfiles-deploy could not attach every overlay path; run it to see which"
+    else
+        log_warn "dotfiles-deploy is not built yet; dotfiles-autopull attaches what stow skipped after its build"
+    fi
+}
+
 # Apply dotfiles with stow
 apply_dotfiles() {
     log_section "Applying dotfiles"
@@ -822,16 +863,15 @@ apply_dotfiles() {
         # (ar-6981). Link each before stow runs: stow leaves a directory link it owns alone.
         # One whose $HOME parent is reached through a link is skipped: --only also repairs the
         # fold above a path, and an unfold moves files, which is a hand step, never this one.
-        local sub up home only=()
+        local sub up home subs=()
         home="$(cd -P -- "$HOME" && pwd -P)"
         while read -r _ sub; do
             up="${sub%/*}"
             if [ ! -e "$HOME/$up" ] || [ "$(cd -P -- "$HOME/$up" && pwd -P)" = "$home/$up" ]; then
-                only+=(--only "$sub")
+                subs+=("$sub")
             fi
         done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
-        [ "${#only[@]}" -eq 0 ] || ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
-            || log_warn "a submodule is not one directory link (see the SKIP line above)"
+        [ "${#subs[@]}" -eq 0 ] || link_submodules "${subs[@]}"
     fi
 
     # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
@@ -869,7 +909,12 @@ apply_dotfiles() {
 # exist - a public-only machine gets the public half and nothing dangles.
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
-    [ -x "$sd" ] || return 0
+    if [ ! -x "$sd" ]; then
+        # skill-deploy is not built yet: link the missing ones; it resolves the rest once built.
+        ( . "$HOME/.dotfiles/.local/src/installation_scripts/lib/first-link.sh" && first_link_skills "$HOME/.dotfiles" "$HOME/.dotfiles-private" ) \
+            || log_warn "some skills could not be linked; skill-deploy links them once built"
+        return 0
+    fi
     # Non-fatal: a conflict must not abort an install.
     "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }
@@ -926,8 +971,7 @@ setup_dotfiles_private() {
     # stow silently skips any overlay path that a pre-existing (public-pointing)
     # symlink already occupies, so on a folded box it attaches nothing. Link whatever
     # still resolves to nothing - idempotent, a file in $HOME is never replaced.
-    "$HOME/.dotfiles/.local/bin/dotfiles-deploy" --apply --missing \
-        || log_warn "dotfiles-deploy could not attach every overlay path; run it to see which"
+    attach_overlay_missing
 
     # Again, now that the private half exists: apply_dotfiles ran before the
     # overlay was cloned, so its pass linked only the public skills.
@@ -1227,3 +1271,4 @@ export -f setup_keyd setup_theme install_music post_install_notes
 export -f _csv_has module_selected step _collect_modules validate_module_names print_modules run_install
 export -f install_all
 export -f _resolve_pkg_name install_package_list
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -1,6 +1,8 @@
 //! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
 //! localtime_r), so the calendar needs no dependency and reads TZ as `date` does.
 
+pub const DAY: i64 = 86_400; // mechanism: seconds in a day
+
 #[repr(C)]
 struct Tm {
     sec: i32,
@@ -25,8 +27,19 @@ extern "C" {
 /// Whole seconds since the epoch, now: agent-core's one clock.
 pub use agent_core::now;
 
+/// The epoch in nanoseconds: a run id or a scratch name that two calls in one second must not share.
+pub fn nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
 pub fn now_f64() -> f64 {
+    #[cfg(test)]
+    if let Some(t) = crate::test_util::calls::tick() {
+        return t as f64;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
@@ -88,6 +101,11 @@ pub fn local_day(t: i64) -> String {
     iso(t, true)[..10].to_string()
 }
 
+/// `date +%F` now, in the local zone.
+pub fn today() -> String {
+    local_day(now())
+}
+
 /// `printf '%(%Y-%m-%dT%H:%M)T'` for `t`, in the local zone: the minute the hold tags compare against.
 pub fn local_minute(t: i64) -> String {
     iso(t, true)[..16].to_string()
@@ -145,22 +163,6 @@ pub fn next_midnight(t: i64) -> Option<i64> {
     civil_epoch([y, m, d + 1], [0; 3])
 }
 
-/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
-/// end carries into the next, as timegm does.
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// C's isspace in the C locale.
-pub(crate) fn c_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 /// Seconds since the epoch of an ISO time a queue header holds (`started:`): `YYYY-MM-DDTHH:MM:SS`
 /// then `Z`, `+HH:MM` or `+HHMM` (UTC and an offset), or nothing (local time, as `date -d` reads it).
 pub fn iso_epoch(s: &str) -> Option<i64> {
@@ -190,7 +192,7 @@ pub fn iso_epoch(s: &str) -> Option<i64> {
             sign * ((v / 100) * 3600 + (v % 100) * 60)
         }
     };
-    let days = days_from_civil(n[0], n[1], n[2]);
+    let days = agent_core::days_from_civil(n[0], n[1], n[2]);
     Some(days * 86_400 + n[3] * 3600 + n[4] * 60 + n[5] - off)
 }
 
@@ -278,7 +280,8 @@ fn clock_on([y, m, d]: [i64; 3], s: &str) -> Option<i64> {
     match zone.trim_start() {
         "" => civil_epoch([y, m, d], hms),
         zone => Some(
-            days_from_civil(y, m, d) * 86_400 + hour * 3600 + min * 60 + sec - zone_secs(zone)?,
+            agent_core::days_from_civil(y, m, d) * 86_400 + hour * 3600 + min * 60 + sec
+                - zone_secs(zone)?,
         ),
     }
 }
@@ -420,7 +423,7 @@ pub fn day_num(s: &str) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
         return None;
     }
-    Some(days_from_civil(y, m, dd))
+    Some(agent_core::days_from_civil(y, m, dd))
 }
 
 /// jq's `fromdateiso8601` as UTC seconds: glibc strptime of `%Y-%m-%dT%H:%M:%SZ`, where each
@@ -432,7 +435,7 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let b = s.as_bytes();
     let mut at = 0;
     let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
-        while b.get(at).copied().is_some_and(c_space) {
+        while b.get(at).copied().is_some_and(crate::text::blank) {
             at += 1;
         }
         let start = at;
@@ -463,25 +466,6 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
         -2 => Err("mktime not supported on this platform".into()),
         t => Ok(t),
     }
-}
-
-/// `strflocaltime("%Gw%V")` for `t`: the ISO 8601 week-based year and week, `2026w49`.
-pub fn local_iso_week(t: i64) -> String {
-    let tm = broken_down(t, true);
-    let year = i64::from(tm.year) + 1900;
-    // weeks in an ISO year: 53 when it starts on a Thursday, or a Wednesday in a leap year
-    let p = |y: i64| (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400)).rem_euclid(7);
-    let weeks = |y: i64| if p(y) == 4 || p(y - 1) == 3 { 53 } else { 52 };
-    let wday = if tm.wday == 0 { 7 } else { i64::from(tm.wday) };
-    let week = (i64::from(tm.yday) + 1 - wday + 10) / 7;
-    let (y, w) = if week < 1 {
-        (year - 1, weeks(year - 1))
-    } else if week > weeks(year) {
-        (year + 1, 1)
-    } else {
-        (year, week)
-    };
-    format!("{y}w{w:02}")
 }
 
 /// jq's `ep` on a string (fleet-bench's JQ_LIB, a queue or gh time): the first `.digits` cut, then
@@ -583,20 +567,6 @@ mod tests {
         assert_eq!(local_epoch(&local_minute(t)), Some(t));
         assert_eq!(iso_epoch(&format!("{}:00", local_minute(t))), Some(t));
         assert_eq!(local_epoch("12:30"), None);
-    }
-
-    #[test]
-    fn iso_week_matches_date() {
-        // noon UTC, so any zone within 11 hours keeps the day: 2021-01-03 is week 53 of 2020,
-        // 2024-12-30 week 1 of 2025, 2026-12-08 week 50
-        for (t, want) in [
-            (1_609_675_200, "2020w53"),
-            (1_735_560_000, "2025w01"),
-            (1_796_731_200, "2026w50"),
-            (1_704_110_400, "2024w01"),
-        ] {
-            assert_eq!(local_iso_week(t), want, "t={t}");
-        }
     }
 
     #[test]

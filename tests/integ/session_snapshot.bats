@@ -20,8 +20,7 @@ setup() {
 
 # stub <name> <body> - a command that appends its argv to $CALLS, then runs the body.
 stub() {
-  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$CALLS" "$2" > "$SANDBOX/bin/$1"
-  chmod +x "$SANDBOX/bin/$1"
+  stub_bin "$1" "echo \"$1 \$*\" >> \"$CALLS\""$'\n'"$2"
 }
 
 # held <resource> - exit 0 while agent-hold lists it as held.
@@ -123,6 +122,15 @@ esac'
   assert_output --partial "down: agent-hold set $H failed; nothing left set"
   [ ! -e "$AGENT_MAINTENANCE" ] || fail "marker written after a failed hold"
   ! held dispatch || fail "the hold was left up"
+}
+
+@test "a marker down cannot write lifts the holds it took" {
+  mkdir -p "$SANDBOX/ro" && chmod a-w "$SANDBOX/ro"
+  AGENT_MAINTENANCE="$SANDBOX/ro/maintenance" run "$SNAP" down
+  assert_failure 1
+  assert_output --partial "nothing left set"
+  ! held dispatch || fail "dispatch left held with no marker to undo it"
+  ! held "$H" || fail "runners left held with no marker to undo it"
 }
 
 @test "down waits on another down or up holding the lock, and sets nothing when it times out" {

@@ -36,7 +36,9 @@ use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
 mod evals;
-pub use evals::{evals_of, joins, summed, Summed};
+pub use evals::{evals_of, summed, Summed};
+mod page;
+pub use page::{page, page_of, part_key, Opts};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
@@ -214,7 +216,7 @@ fn month_first(now: i64) -> String {
 }
 
 /// `days` oldest first, as `spend_history::read` gives them. A nightly session row is what the
-/// session spent that day (`agent-usage-burn.py other_harnesses` books the day's delta), so the days
+/// session spent that day (`fleet_cost.rs other_harnesses` books the day's delta), so the days
 /// sum as they are. A session unpriced on some day and priced on none is the unpriced count.
 pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
     let first = month_first(now);
@@ -267,9 +269,6 @@ pub struct Costs {
     pub live: Option<crate::spend_history::Day>,
     /// The Burn section: claude-acct's pace figures summed, and the dispatch drip.
     pub burn: Burn,
-    /// The Allowance section: the burn allowance in force (`settings`); the numbers themselves are
-    /// the Settings tab's.
-    pub pace: crate::settings::View,
     /// The Consumers section's inputs: the gateway snapshot and the runners' confs.
     pub consumers: crate::gateway::Read,
     /// `fleet-bench sections --json`; empty when it failed (named in `errors`).
@@ -316,7 +315,7 @@ impl Paths {
         Paths {
             calls: crate::fleet::Paths::from_env().calls,
             notes_state: crate::fleet::Paths::from_env().notes_state,
-            headroom: crate::boards::dispatch_dir().join("headroom.json"),
+            headroom: crate::capacity::headroom_path(),
             tokens: crate::boards::token_usage_dir(),
             fleet_cost: crate::boards::fleet_cost(),
             budget: crate::boards::budget(),
@@ -357,11 +356,7 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
     read_files(&mut c, paths, now);
     read_work(&mut c, runner);
     day_work(&mut c);
-    // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
-    // A failed read is the view's own `error`, which the two sections show: it is not a read error
-    // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
-    let conf = read_burn_card(&mut c, runner, paths, now);
-    c.pace = crate::settings::view(conf, &c.burn);
+    read_burn_card(&mut c, paths, now);
     c.consumers = crate::gateway::read(runner, &paths.gateway);
     c
 }
@@ -466,26 +461,19 @@ fn older_items(runner: &dyn Runner) -> Result<Arc<Vec<queue::Item>>, String> {
 /// The Costs card's sources alone: the fleet cost, the month's bills and the Burn headline. The
 /// one-shot card builders (`hub cards`, `hub --once`) read this, not `read`, so they run neither
 /// `fleet-bench` nor the calls and token files the tab alone draws.
-pub fn read_card(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
+pub fn read_card(paths: &Paths, now: i64) -> Costs {
     let mut c = Costs {
         at: now,
         ..Costs::default()
     };
     read_cash(&mut c, paths, now);
-    // The settings read is the Limits sections' too; the card draws none.
-    let _ = read_burn_card(&mut c, runner, paths, now);
+    read_burn_card(&mut c, paths, now);
     c
 }
 
-/// The Burn headline's sources and the allowance named on it, shared by `read` and `read_card`.
-/// Their errors join `errors` and `card_errors`. Returns the `settings --json` read for the
-/// Limits sections.
-fn read_burn_card(
-    c: &mut Costs,
-    runner: &dyn Runner,
-    paths: &Paths,
-    now: i64,
-) -> Result<crate::settings::Settings, String> {
+/// The Burn headline's sources, shared by `read` and `read_card`. Their errors join `errors` and
+/// `card_errors`.
+fn read_burn_card(c: &mut Costs, paths: &Paths, now: i64) {
     let mut errs = vec![];
     let base = crate::prom::base();
     if let Err(e) = &base {
@@ -495,11 +483,6 @@ fn read_burn_card(
     let errs = Shown::notes(errs);
     c.card_errors.extend(errs.iter().cloned());
     c.errors.extend(errs);
-    let conf = crate::settings::read(runner);
-    if let Some(a) = conf.as_ref().ok().and_then(|c| c.named()) {
-        c.burn.set_allowance(a);
-    }
-    conf
 }
 
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
@@ -1265,7 +1248,6 @@ pub struct Board {
     pub totals_note: &'static str,
     pub direct: Direct,
     pub burn: Burn,
-    pub pace: crate::settings::View,
     /// The Consumers section in its own order; a surface re-sorts it with `gateway::build`.
     pub consumers: crate::gateway::Consumers,
     /// The sections that need a look (layout section ids), which an inner tab's label counts so
@@ -1436,7 +1418,7 @@ pub fn board(
             .into_iter()
             .filter(|col| cols.contains(&&*col.key))
             .map(|col| table::Column {
-                role: table::role_of(&col.key, cols[0], CUT_GLANCE).into(),
+                role: table::role_of(&col.key, cols[0], "", CUT_GLANCE).into(),
                 ..col
             })
             .collect(),
@@ -1464,7 +1446,6 @@ pub fn board(
         totals_note: TOTALS_NOTE,
         direct: direct(&c.spend_days, c.at),
         burn: c.burn.clone(),
-        pace: c.pace.clone(),
         amber: amber(c, &consumers),
         consumers,
         tokens: c.tokens.clone(),

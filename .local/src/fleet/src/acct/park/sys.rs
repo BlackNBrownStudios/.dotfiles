@@ -1,12 +1,13 @@
 //! What park, unpark and move read and run: /proc, the session registry, tmux, the park lock, the
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
-//! tmux-servers, claude-telemetry) are run as programs, so each stays the one home of its own
-//! logic; the wake budget is agent_core::wake.
+//! tmux-servers) are run as programs, so each stays the one home of its own logic, and
+//! claude-telemetry.sh is sourced once for its environment (`core_cli::telemetry::sourced`); the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{core, launch};
+use crate::core_cli::telemetry;
 use crate::dispatch_conf::{fleet_started, Conf};
 use crate::env_set;
 use crate::json::{self, Value};
@@ -185,25 +186,16 @@ pub fn wake(env: &Env) -> agent_core::wake::Wake {
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its
-/// queue item, then claude-telemetry.sh's `launch-env`, then the model pin of a session the fleet
+/// queue item, then the launch-line prefix claude-telemetry.sh's environment gives, then the model pin of a session the fleet
 /// started. Says so on stderr when it cannot build one.
 pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
-    let f = launch::telemetry(&env.home);
     let mut out = String::new();
     if !item.is_empty() {
         out = format!("AGENT_QUEUE_ITEM={} ", agent_core::conf::shell_quote(item));
     }
-    let got = f
-        .is_file()
-        .then(|| stdout_of(program(&f, &["launch-env", cwd]).env("AGENT_QUEUE_ITEM", item)))
-        .flatten()
-        .filter(|e| !e.is_empty());
-    match got {
-        Some(e) => out.push_str(&e),
-        None => eprintln!(
-            "claude-acct: no launch env from {}; the resume exports no telemetry",
-            f.display()
-        ),
+    match telemetry::sourced(&env.home) {
+        Ok(s) => out.push_str(&s.prefix(cwd, item)),
+        Err(why) => eprintln!("claude-acct: no launch env: {why}; the resume exports no telemetry"),
     }
     let pin = queue::add::queue_dir().and_then(|dir| model_pin(&dir, item, Conf::load));
     match pin {
@@ -442,30 +434,31 @@ pub fn exited(
     false
 }
 
-/// Step the folder trust prompt: true when one is showing, after its next key (Enter on the
-/// selected Yes, else Down to it).
-pub fn trust_step(env: &Env, server: &str, pane: &str) -> bool {
-    let screen = capture(server, pane);
-    const YES: &str = "Yes, I trust this folder";
+/// The key a trust prompt on `screen` takes next: Enter on a selected Yes, else Down to it; None
+/// when no trust prompt shows. The Yes line ends in the place's kind: "folder", or "repository"
+/// for a worktree whose main checkout was never trusted, which matched no prompt and left two
+/// worker starts on it for 15 hours (ar-12281).
+fn trust_key(screen: &str) -> Option<&'static str> {
+    const YES: &str = "Yes, I trust this ";
     if !screen.contains(YES) {
-        return false;
-    }
-    if !leave_mode(&env.libs(), server, pane) {
-        return true;
+        return None;
     }
     let selected = screen.match_indices(YES).any(|(i, _)| {
         let before = screen[..i].trim_end_matches(' ');
         before.ends_with(TRUST_CURSOR)
     });
-    tmux_do(
-        server,
-        &[
-            "send-keys",
-            "-t",
-            pane,
-            if selected { "Enter" } else { "Down" },
-        ],
-    )
+    Some(if selected { "Enter" } else { "Down" })
+}
+
+/// Step the folder trust prompt: true when one is showing, after its next key (trust_key).
+pub fn trust_step(env: &Env, server: &str, pane: &str) -> bool {
+    let Some(key) = trust_key(&capture(server, pane)) else {
+        return false;
+    };
+    if !leave_mode(&env.libs(), server, pane) {
+        return true;
+    }
+    tmux_do(server, &["send-keys", "-t", pane, key])
 }
 
 /// Resumed, stepping through the folder trust prompt on the way: the same conversation already ran
@@ -491,7 +484,7 @@ pub fn ready_or_trusted(env: &Env, server: &str, pane: &str, text: &str) -> bool
 
 // --- the park lock ----------------------------------------------------------------------
 
-/// One park, move or unpark of a session's ledgers at a time. fleet-dispatch's preempt and its
+/// One park, move or unpark of a session's ledgers at a time. fleet-dispatch's PR-wait park and its
 /// unpark, fleet-shepherd's budget park, fleet-pace and the human each decide from their own read
 /// of the pane; two at once would type two resumes into one pane. A holder runs at most two waits
 /// (a move), so a wait of three sees its result. A dot file, so ledger readers skip it.
@@ -628,6 +621,25 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
+    #[test]
+    fn trust_key_steps_the_folder_and_the_repository_wording_and_nothing_else() {
+        let folder = " Quick safety check: Is this a project you created or one you trust?\n \u{276f} No, exit\n   Yes, I trust this folder\n";
+        assert_eq!(trust_key(folder), Some("Down"));
+        let picked = " Quick safety check?\n   No, exit\n \u{276f} Yes, I trust this folder\n";
+        assert_eq!(trust_key(picked), Some("Enter"));
+        // the worktree wording (ar-12281): the main checkout was never trusted
+        let repo = " Trust this repository?\n /home/u/dev/freelance\n Opened from /home/u/.worktrees/freelance-agent-1\n \u{276f} No, exit\n   Yes, I trust this repository\n";
+        assert_eq!(trust_key(repo), Some("Down"));
+        let repo_picked =
+            " Trust this repository?\n   No, exit\n \u{276f} Yes, I trust this repository\n";
+        assert_eq!(trust_key(repo_picked), Some("Enter"));
+        // NEGATIVE CONTROL: a ready claude shows no prompt and takes no key
+        assert_eq!(
+            trust_key("  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle)\n"),
+            None
+        );
+    }
+
     fn stat(root: &Path, pid: &str, comm: &str, ppid: &str) {
         write(
             &root.join(pid).join("stat"),
@@ -641,7 +653,9 @@ mod tests {
         for (slug, origin) in [
             ("fleet", "origin: run\n"),
             ("own", ""),
+            // A fleet item resumed once: a human's own resume records no origin (ar-11643).
             ("back", "origin: resume\n"),
+            ("scratch", "origin: scratch\n"),
         ] {
             write(
                 &s.0.join(format!("running/20261223-110302-{slug}.md")),
@@ -653,11 +667,14 @@ mod tests {
             Ok(Conf::from(Path::new("/nonexistent"), live))
         };
         let pin = |slug: &str| model_pin(&s.0, slug, conf).unwrap();
-        assert_eq!(
-            pin("fleet"),
-            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 "
-        );
-        for slug in ["own", "back", "gone", ""] {
+        for slug in ["fleet", "back"] {
+            assert_eq!(
+                pin(slug),
+                "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ",
+                "{slug}"
+            );
+        }
+        for slug in ["own", "scratch", "gone", ""] {
             assert_eq!(pin(slug), "", "{slug}");
         }
     }
@@ -717,6 +734,25 @@ mod tests {
             got[0].cmd
         );
         assert!(bg_shells(&s.0, "77").is_empty());
+    }
+
+    #[test]
+    fn a_shell_listing_is_its_pid_and_command_cut_at_100_characters() {
+        let long = "x".repeat(150);
+        let shells = [
+            Shell {
+                pid: "302".into(),
+                cmd: "scripts/test/suite.sh'".into(),
+            },
+            Shell {
+                pid: "303".into(),
+                cmd: long,
+            },
+        ];
+        let got = shell_lines(&shells, "  shell ");
+        assert_eq!(got[0], "  shell 302  scripts/test/suite.sh'");
+        assert_eq!(got[1], format!("  shell 303  {}", "x".repeat(95)));
+        assert!(shell_lines(&[], "    ").is_empty());
     }
 
     #[test]

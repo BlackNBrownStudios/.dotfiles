@@ -2,22 +2,27 @@
 //!
 //! A lock key is `<project>:<path>` (a file the item's work changes) or one merge's
 //! `<project>/deploy-pr-<N>` and `<project>/after-merge`, lowercased. An item holds from its start
-//! until reap closes it, so a session that ended unreaped still holds. Work waits only on work that
-//! changes the same files, since that is all two changes need kept apart: held by area, one parked
-//! item once held 11 queued items and about 72 rows (ar-10103).
+//! until reap closes it, so a session that ended unreaped still holds, but not while it waits on a
+//! gate or in review on a pending ask (`holding::Marks::holds`). Work waits only on work that
+//! changes the same files by more than a rebase resolves alone (`SMALL`), since that is all two
+//! changes need kept apart: held by area, one parked item once held 11 queued items and about 72
+//! rows (ar-10103), and held by every file a PR lists, one header line in 366 files held 21.
 //!
 //! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}`; holders: `<slug> TAB <key>` of each lock held
-//! pass-queue --want kept|held [--points 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
+//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held
+//! pass-queue --want kept|held [--sizes 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
 
+use super::holding::{closed_prs, pending_asks, Marks};
 use super::op::{lines, Ops};
 use super::sys;
 use crate::call::{need, say, Call};
 use crate::clock;
 use crate::ere::{word_char, Ere};
 use crate::json::{self, Value};
+use crate::queue::order::{starts_before, Age};
+use crate::queue::{add::queue_dir, lists, owners};
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -26,17 +31,18 @@ use std::time::Duration;
 const WT_TTL: Duration = Duration::from_secs(120); // mechanism: a cache age, not a limit on work
 /// How long a PR's file list serves: it moves only with a push, and each read is a forge call.
 const PR_TTL: Duration = Duration::from_secs(600); // mechanism: a cache age, not a limit on work
+/// The most lines a PR may change in a file and leave it unlocked: a one-line header or a two-line
+/// doc fix rebases under any other edit, and a pass held 26 of 49 held items on changes this small
+/// (21 on #7051's one header line in each of 366 files), while the next smallest held change was 6
+/// lines (2026-12-28 23:06, the lease holder). A worktree's diff has no such count: work still being
+/// written locks every file it touches.
+const SMALL: u64 = 3; // mechanism: what a rebase resolves alone, not a limit on work
 /// A list this old is of an item long gone, so a miss removes it.
 const LIST_KEEP: Duration = Duration::from_secs(86_400); // mechanism: a cache age, not a limit on work
 /// How far a worktree's cut may trail its item's `started:`: a `wt new` typed inside tmux returns
 /// before its pane cuts the tree, so a start can be recorded first. DISPATCH_START_WT_S, the longest
 /// a local `wt new` may run.
 const CUT_TRAILS: i64 = 600; // mechanism: the order of two records; measured: 558 local starts' "wt" step to 2026-12-16: p99 41s, max 316s
-
-/// The title line of the marker reap writes for a red item it holds for its watch (settle.sh
-/// watch_wait), and for a partial parked for its final landing (settle.sh PARTIAL_LAND_TITLE).
-const WATCH_TITLE: &str = "fix(red): ";
-const LAND_TITLE: &str = "chore(land): ";
 
 /// The words of a key: `(. // "" | tostring)` split on whitespace.
 pub(super) fn words(it: &Value, key: &str) -> Vec<String> {
@@ -48,7 +54,7 @@ pub(super) fn words(it: &Value, key: &str) -> Vec<String> {
 }
 
 /// Work of its own in flight: a branch or a PR.
-fn in_flight(it: &Value) -> bool {
+pub(super) fn in_flight(it: &Value) -> bool {
     ["branch", "pr", "open_pr"]
         .iter()
         .any(|k| !words(it, k).is_empty())
@@ -56,6 +62,14 @@ fn in_flight(it: &Value) -> bool {
 
 fn tagged(it: &Value, tag: &str) -> bool {
     words(it, "tags").iter().any(|t| t == tag)
+}
+
+/// Whether the item's work changes no repo file, whatever paths its task names: a validate item reads a
+/// PR, and else waits behind the author's files while the author waits on its verdict (ar-10415,
+/// ar-9852); a shaping one rewrites its board row (hc-2276 sat queued behind files it never
+/// touches, ar-12064).
+fn changes_none(it: &Value) -> bool {
+    ["validate", "shaping"].iter().any(|t| tagged(it, t))
 }
 
 /// The number that leads `s`, when a `-` ends it.
@@ -70,7 +84,7 @@ fn lead_number(s: &str) -> Option<&str> {
 /// at a time, while steps of different merges run at once. One merge's steps can be a migrate then
 /// a restart, and a step checks what its apply made live (#6099). Two repos of one project can
 /// share a PR number: those merges then wait on each other too.
-fn merge_keys(it: &Value) -> Option<Vec<String>> {
+pub(super) fn merge_keys(it: &Value) -> Option<Vec<String>> {
     let slug = it.at("slug").as_str()?;
     let project = it.at("project").text().to_ascii_lowercase();
     if let Some(n) = slug.strip_prefix("after-deploy-").and_then(lead_number) {
@@ -158,17 +172,16 @@ fn gate_form(p: &str) -> bool {
     matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
 }
 
-/// The repo paths the item's task, title and plan phase name, sorted: all the files a queued item
+/// The repo paths the item's task and title name (a phase's brief carries its line), sorted: all the files a queued item
 /// can be known by before it has changed any. One that names none locks nothing and starts, and git
 /// resolves what two edits of one file make at rebase. A path leading with `/` or `~` is outside
-/// the repo. A validate item reads a PR and writes none, so it names none: else it waits behind the
-/// author's files while the author waits on its verdict (ar-10415, ar-9852).
+/// the repo. An item that changes no repo file names none (`changes_none`).
 fn named_paths(it: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    if tagged(it, "validate") {
+    if changes_none(it) {
         return out;
     }
-    for key in ["task", "title", "phase_keys"] {
+    for key in ["task", "title"] {
         let v = it.at(key);
         if !v.truthy() {
             continue;
@@ -221,109 +234,6 @@ pub(super) fn partial_rest(it: &Value) -> Vec<String> {
         }
     }
     rest
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
-    Watch,
-    Land,
-}
-
-/// The stuck markers reap wrote, by slug: which wait each names and when it was written.
-struct Marks(HashMap<String, (Mark, i64)>);
-
-impl Marks {
-    fn load(dir: &Path) -> Marks {
-        let files = std::fs::read_dir(dir.join("stuck")).into_iter().flatten();
-        Marks(
-            files
-                .flatten()
-                .filter_map(|e| {
-                    let text = std::fs::read(e.path()).ok()?;
-                    let text = String::from_utf8_lossy(&text);
-                    let title = text.lines().nth(1)?;
-                    let mark = if title.starts_with(WATCH_TITLE) {
-                        Mark::Watch
-                    } else if title.starts_with(LAND_TITLE) {
-                        Mark::Land
-                    } else {
-                        return None;
-                    };
-                    let slug = e.file_name().to_string_lossy().into_owned();
-                    Some((slug, (mark, std::fs::metadata(e.path()).ok()?.mtime())))
-                })
-                .collect(),
-        )
-    }
-
-    /// A marker of this kind written since the item's `started:`, so a `--repeat` rerun's live
-    /// session is not read by an old run's marker.
-    fn on(&self, it: &Value, mark: Mark) -> bool {
-        let slug = it.at("slug").as_str().unwrap_or_default();
-        let started = it
-            .at("started")
-            .as_str()
-            .and_then(|s| clock::from_utc_iso(s).ok())
-            .unwrap_or(0);
-        self.0
-            .get(slug)
-            .is_some_and(|(m, at)| *m == mark && *at >= started)
-    }
-
-    fn partial(it: &Value) -> bool {
-        it.at("partial").text() == "yes"
-    }
-
-    /// A partial parked for its final landing: in review under its marker, or past
-    /// DISPATCH_ORPHAN_HOURS queued on the ask reap posted, its marker gone (ar-9811).
-    fn parked_partial(&self, it: &Value) -> bool {
-        Self::partial(it)
-            && match it.at("state").as_str() {
-                Some("review") => self.on(it, Mark::Land),
-                Some("queued") => words(it, "tags").iter().any(|t| t.starts_with("ask:")),
-                _ => false,
-            }
-    }
-
-    /// Whether an active item holds its locks. A queued one holds only with work in flight (with
-    /// none, hc-1865 kept hc-1864 off for 11h, ar-8361) and no hold: one parked on an ask, a time or
-    /// another item holds nothing, and its landing rebases onto what merged meanwhile (ar-10103).
-    /// Nor does a red item in review only for its watch to read OK, every PR of it merged (ar-3447
-    /// and ar-4665 held agent-runtime/watch for days, ar-8064), nor a parked partial whose every PR
-    /// landed (ucp-4319, ar-9022) or was `closed` unmerged: nothing of it is in flight, and its ask
-    /// decides retry or close (ar-9835).
-    fn holds(&self, it: &Value, closed: &HashSet<String>) -> bool {
-        let state = it.at("state").as_str();
-        if state == Some("queued") && !(in_flight(it) && *it.at("hold") == Value::Null) {
-            return false;
-        }
-        if self.parked_partial(it) {
-            let named = !words(it, "pr").is_empty() || !words(it, "open_pr").is_empty();
-            let settled = partial_rest(it)
-                .iter()
-                .all(|r| closed.contains(&r.to_ascii_lowercase()));
-            return !(named && settled);
-        }
-        let prs = words(it, "pr").len();
-        let landed = prs > 0 && words(it, "merged").len() >= prs;
-        !(state == Some("review") && !Self::partial(it) && landed && self.on(it, Mark::Watch))
-    }
-}
-
-/// The PRs the PR store reads closed unmerged, `owner/repo#n` lowercased. Exit 1 is a repo synced
-/// over 30 minutes ago, the rest still printed: a PR it reads closed stays closed. Any other failure
-/// reads none closed, so every rest keeps its hold (ar-9835).
-fn closed_prs() -> HashSet<String> {
-    let r = sys::read(&["schedules-sync", "prs", "all", "--state", "closed"], None);
-    let rows = if matches!(r.code, 0 | 1) {
-        json::parse(r.out.trim())
-    } else {
-        None
-    };
-    rows.iter()
-        .flat_map(|v| v.items())
-        .map(|p| format!("{}#{}", p.at("repo").text(), p.at("number").text()).to_ascii_lowercase())
-        .collect()
 }
 
 /// The file lists a pass keeps, so 20 items are no git or forge call each.
@@ -398,7 +308,7 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// The branches `wt` cuts worktree `name`'s slot on (worktree-repo.sh wt_branch_name). Another
+/// The branches `wt` cuts worktree `name`'s slot on (`agent-core wt branch-name`, [`crate::wt::repo::branch_name`]). Another
 /// slot's, as a PR head checked out here, is none of them.
 fn cut_branches(name: &str) -> Ere {
     let slot = name.rsplit_once("-agent-").map_or("", |(_, n)| n);
@@ -477,12 +387,12 @@ fn worktree_list(it: &Value, lists: &Lists, root: &Path, me: &str) -> Vec<String
     lists.get(&format!("wt-{name}-{cut}"), WT_TTL, || worktree_files(&wt))
 }
 
-/// The repo paths an active item locks: those its open PRs change and its worktree's diff, read
-/// both, since a session can open a PR from another repo's checkout and a worktree can hold edits no
-/// push has sent. The paths its task names count only while those files are not known: it is not in
-/// review and has no PR open, or a PR's list could not be read (an open PR changes a file, so an
-/// empty list is a failed read). A task also names files it never edits, and 8 of 15 false waits
-/// were on one of those (ar-11164).
+/// The repo paths an active item locks: those its open PRs change by more than `SMALL` lines and
+/// its worktree's diff, read both, since a session can open a PR from another repo's checkout and a
+/// worktree can hold edits no push has sent. The paths its task names count only while those files
+/// are not known: it is not in review and has no PR open, or a PR's list could not be read (an open
+/// PR changes a file, so an empty list is a failed read). A task also names files it never edits,
+/// and 8 of 15 false waits were on one of those (ar-11164).
 fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> BTreeSet<String> {
     let prs = open_prs(it);
     let mut unknown = prs.is_empty() && it.at("state").as_str() != Some("review");
@@ -490,21 +400,29 @@ fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> BTreeSet<Stri
     for r in &prs {
         let list = if agent_core::forge::pr_ref(r) {
             let (repo, n) = sys::split_ref(r);
-            let key = format!("pr-{}_{n}", repo.replace('/', "_"));
+            let key = format!("prl-{}_{n}", repo.replace('/', "_"));
             lists.get(&key, PR_TTL, || {
-                let got = sys::forge_pr(&["files", repo, n], false);
+                let got = sys::forge_pr(&["files", "--lines", repo, n], false);
                 got.ok().then_some(got.out)
             })
         } else {
             vec![]
         };
         unknown |= list.is_empty();
-        files.extend(list);
+        files.extend(list.iter().filter_map(|l| locked(l)).map(String::from));
     }
     if unknown {
         files.extend(named_paths(it));
     }
     files
+}
+
+/// The path of one `<lines> TAB <path>` line of a PR's list when its change is worth a lock: more
+/// than `SMALL` lines, or no count (a binary file, or a rename or mode change at 0 lines).
+fn locked(line: &str) -> Option<&str> {
+    let (count, path) = line.split_once('\t').unwrap_or(("-", line));
+    let lines = count.parse::<u64>().ok().filter(|&n| n > 0);
+    lines.is_none_or(|n| n > SMALL).then_some(path)
 }
 
 /// Each lock an active item holds, as (slug, key).
@@ -520,8 +438,9 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
         .iter()
         .any(|it| marks.parked_partial(it) && !partial_rest(it).is_empty());
     let closed = if waits { closed_prs() } else { HashSet::new() };
+    let asked = pending_asks(active, &agent_core::asks::root());
     let mut out = vec![];
-    for it in active.iter().filter(|it| marks.holds(it, &closed)) {
+    for it in active.iter().filter(|it| marks.holds(it, &closed, &asked)) {
         let keys = merge_keys(it).unwrap_or_else(|| {
             let project = it.at("project").text();
             item_files(it, &lists, &root, &me)
@@ -542,47 +461,257 @@ pub(super) struct Runnable {
     pub held: Vec<Value>,
 }
 
+/// Who has taken each lock key: the holders, then each item let through in queue order. The one rule of
+/// what waits on a file, read by the pass (`split`), the return step (`hold_files`) and a row's start
+/// (`Locks`), so an item one of them lets in is never sent back by another (ar-12064).
+struct Taken(HashMap<String, String>);
+
+impl Taken {
+    fn new(holders: &[(String, String)]) -> Taken {
+        Taken(
+            holders
+                .iter()
+                .map(|(slug, key)| (key.clone(), slug.clone()))
+                .collect(),
+        )
+    }
+
+    /// The lock the item waits on and who has it, as (slug, key).
+    fn held(&self, it: &Value) -> Option<(String, String)> {
+        self.held_by(it, |_| true)
+    }
+
+    /// `held`, of the locks whose holder `counts` lets hold this item.
+    fn held_by(&self, it: &Value, counts: impl Fn(&str) -> bool) -> Option<(String, String)> {
+        if never_waits(it) {
+            return None;
+        }
+        let slug = it.at("slug").text();
+        lock_keys(it).into_iter().find_map(|k| {
+            let by = self.0.get(&k).filter(|by| **by != slug && counts(by))?;
+            Some((by.clone(), k))
+        })
+    }
+
+    /// `held`; an item that waits on none takes its own locks, but for those another has.
+    fn wait(&mut self, it: &Value) -> Option<(String, String)> {
+        let held = self.held(it);
+        if held.is_none() && takes_locks(it) {
+            for k in lock_keys(it) {
+                self.0.entry(k).or_insert_with(|| it.at("slug").text());
+            }
+        }
+        held
+    }
+}
+
+/// The tag of an item a person started, which no file lock holds (`promote`'s past_files): the reap would
+/// give its row back without the brief, mode or model it was started with.
+pub(super) const PAST_FILES: &str = "past-files";
+
+/// Whether a queued item takes the locks of the files it names: not one with work in flight, whose own
+/// PR and worktree say what it changes, nor a red.
+fn takes_locks(it: &Value) -> bool {
+    !in_flight(it) && !tagged(it, "red")
+}
+
+/// Whether no lock holds the item: work in flight, a red, so work that waits on its fix is never stuck
+/// behind it, and what a person started.
+fn never_waits(it: &Value) -> bool {
+    !takes_locks(it) || tagged(it, PAST_FILES)
+}
+
+/// Whether nothing the queue itself reads holds the item, and it is a session's to run.
+fn startable(it: &Value) -> bool {
+    it.at("state").as_str() == Some("queued")
+        && *it.at("hold") == Value::Null
+        && it.at("mode").as_str() != Some("job")
+}
+
+/// The path of a file lock's key, None for a merge's: those last one merge, so its next step waits
+/// queued.
+fn file_of(key: &str) -> Option<&str> {
+    key.split_once(':').map(|(_, path)| path)
+}
+
+/// What a row or item waiting on a file is said to wait on: the hold `hold_files` gives, a refused
+/// start and a candidate's gate_wait.
+pub(super) const FILE_HOLD: &str = "^file [^ ]+, which [^ ]+ changes$";
+
+fn file_hold(by: &str, path: &str) -> String {
+    format!("file {path}, which {by} changes")
+}
+
+/// Who changes the file that a candidate's gate_wait (`waits on ` and a `file_hold`) names; None for
+/// any other wait.
+pub(super) fn file_changer(gate_wait: &str) -> Option<&str> {
+    let (_, by) = (gate_wait.strip_prefix("waits on file ")?).split_once(", which ")?;
+    by.strip_suffix(" changes")
+}
+
+/// The active items with each queued one that waits on a file given that wait as its `hold`, which the
+/// queue does not store: a lock is read from its holder's PR and worktree, and goes with them.
+pub fn hold_files(mut active: Vec<Value>) -> Vec<Value> {
+    // a worktree and a PR are read a holder, so only when an item could wait on one
+    if !active
+        .iter()
+        .any(|it| startable(it) && !named_paths(it).is_empty())
+    {
+        return active;
+    }
+    let Ok(live) = agent_core::live::rows() else {
+        return active;
+    };
+    let live = agent_core::live::ids(&live).into_iter().collect();
+    let holders = holders(&active);
+    put_holds(&mut active, &holders, &live);
+    active
+}
+
+fn put_holds(active: &mut [Value], holders: &[(String, String)], live: &HashSet<String>) {
+    let mut taken = Taken::new(holders);
+    for it in active.iter_mut().filter(|it| startable(it)) {
+        if run_held(it, live, &mut |_| None).is_some() {
+            continue;
+        }
+        if let Some((by, key)) = taken.wait(it) {
+            if let Some(path) = file_of(&key) {
+                it.put("hold", Value::Str(file_hold(&by, path)));
+            }
+        }
+    }
+}
+
+/// The locks taken, and the items that took theirs from the queue with nothing begun.
+struct Line {
+    taken: Taken,
+    queued: HashMap<String, Value>,
+    age: Age,
+}
+
+impl Line {
+    fn of(active: &[Value], holders: &[(String, String)], age: Age) -> Line {
+        let mut taken = Taken::new(holders);
+        let mut queued = HashMap::new();
+        for it in active.iter().filter(|it| startable(it)) {
+            if taken.wait(it).is_none() && !never_waits(it) {
+                queued.insert(it.at("slug").text(), it.clone());
+            }
+        }
+        Line { taken, queued, age }
+    }
+
+    /// The lock a row's item `it` would wait on. One that starts before the queued item that has the file
+    /// waits on nothing: it goes first, and that item back to its own row.
+    fn held(&self, it: &Value) -> Option<(String, String)> {
+        self.taken.held_by(it, |by| {
+            let behind = self.queued.get(by);
+            !behind.is_some_and(|q| starts_before(it, q, &self.age).unwrap_or(false))
+        })
+    }
+}
+
+/// The work a board row's start would queue, as far as its file locks go.
+pub(super) struct Work<'a> {
+    pub project: &'a str,
+    /// The row's id.
+    pub id: &'a str,
+    pub task: &'a str,
+    pub tags: &'a str,
+    pub priority: &'a str,
+}
+
+impl Work<'_> {
+    /// Its item. The asker is not known here, so it claims no place among the human's asks.
+    fn item(&self) -> Value {
+        let text = |s: &str| Value::Str(s.to_string());
+        Value::obj(vec![
+            ("slug", text(self.id)),
+            ("state", text("queued")),
+            ("project", text(self.project)),
+            ("task", text(self.task)),
+            ("tags", text(self.tags)),
+            ("priority", text(self.priority)),
+            ("asker", text("agent")),
+        ])
+    }
+
+    /// Whether it names a file it would change.
+    pub(super) fn names_files(&self) -> bool {
+        !named_paths(&self.item()).is_empty()
+    }
+}
+
+/// The file locks a board row's start would meet: the holders' and those of the items queued to start.
+/// Each read is made once, for the first row that needs it.
+#[derive(Default)]
+pub(super) struct Locks {
+    /// None when the queue did not read.
+    line: OnceCell<Option<Line>>,
+    /// The rows whose newest item went back to them with a PR or a branch.
+    returned: OnceCell<HashSet<String>>,
+}
+
+impl Locks {
+    fn read() -> Option<Line> {
+        let active = sys::queue_items(&["list", "--json", "--state", "active"])?;
+        Some(Line::of(&active, &holders(&active), lists::aging_clock()?))
+    }
+
+    /// Why a row waits on a file, None when it does not: it names none another has, it starts before the
+    /// queued item that has it, or its start reopens an item with work in flight, which never waits. Err
+    /// when the queue did not read.
+    pub(super) fn wait(&self, work: &Work) -> Result<Option<String>, String> {
+        if !work.names_files() {
+            return Ok(None);
+        }
+        let line = self.line.get_or_init(Locks::read);
+        let line = line.as_ref().ok_or("the queue did not read")?;
+        let Some((by, key)) = line.held(&work.item()) else {
+            return Ok(None);
+        };
+        let returned = self.returned.get_or_init(|| {
+            queue_dir().map_or_else(|_| HashSet::new(), |d| owners::rows_with_returned_work(&d))
+        });
+        let row = format!("{}:{}", work.project, work.id);
+        let own = returned.contains(&row.to_ascii_lowercase());
+        Ok(file_of(&key)
+            .filter(|_| !own)
+            .map(|path| file_hold(&by, path)))
+    }
+}
+
 /// Split the `queued` items nothing in the queue holds, each with `t`, the epoch it became runnable.
 ///
 /// Held on gate `live`: a requeue keeps its `sessions:`, and a pass started a second session on an
 /// item whose first sat idle (ar-8533). Held on gate `files`: an item that names a path another
 /// holds, and of several queued ones naming one path all but the first in queue order (the start
-/// order), since 9 dispatch fixes ran at once on 2026-12-14. One with work in flight is never held,
-/// nor a red, so work that waits on its fix is never stuck behind it. A job is no session: it takes
-/// no run unit, start_jobs starts it, and neither list has it.
+/// order), since 9 dispatch fixes ran at once on 2026-12-14 (`Taken`); the next reap sends one with a row
+/// back to it (heldrows.rs). Held on gate `merge-queue`, a red
+/// too: a lander for which `queued_pr` names its PR in its merge queue (queued::held), since the queue
+/// merges it with no session. A job is no session: it takes
+/// no run unit, start-jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],
     holders: &[(String, String)],
     live: &HashSet<String>,
+    mut queued_pr: impl FnMut(&Value) -> Option<String>,
 ) -> Runnable {
-    let mut taken: HashMap<String, String> = holders
-        .iter()
-        .map(|(slug, key)| (key.clone(), slug.clone()))
-        .collect();
+    let mut taken = Taken::new(holders);
     let mut out = Runnable::default();
     for it in queued {
         if *it.at("hold") != Value::Null || it.at("mode").as_str() == Some("job") {
             continue;
         }
-        let slug = it.at("slug").text();
         let mut row = it.clone();
-        let text = |s: &str| Value::Str(s.to_string());
-        let mut held = None;
-        if let Some(sid) = words(it, "sessions").into_iter().find(|s| live.contains(s)) {
-            held = Some(vec![("gate", text("live")), ("by", Value::Str(sid))]);
-        } else if !in_flight(it) && !tagged(it, "red") {
-            let keys = lock_keys(it);
-            let other = |k: &&String| taken.get(*k).is_some_and(|by| *by != slug);
-            if let Some(k) = keys.iter().find(other) {
-                held = Some(vec![
-                    ("gate", text("files")),
-                    ("by", text(&taken[k])),
-                    ("lock", text(k)),
-                ]);
-            } else {
-                taken.extend(keys.into_iter().map(|k| (k, slug.clone())));
-            }
-        }
+        let held = run_held(it, live, &mut queued_pr).or_else(|| {
+            let (by, key) = taken.wait(it)?;
+            Some(vec![
+                ("gate", Value::Str("files".into())),
+                ("by", Value::Str(by)),
+                ("lock", Value::Str(key)),
+            ])
+        });
         let list = match held {
             Some(why) => {
                 row.put("held", Value::obj(why));
@@ -600,13 +729,41 @@ pub(super) fn split(
     out
 }
 
-/// `split` over what this machine reads now: the active items' locks and its live Claude sessions.
-/// A failed read of those is refused, never taken for none live.
-pub(super) fn read(queued: &[Value], active: &[Value]) -> Result<Runnable, String> {
+/// The gates ahead of the file locks, as `held:` fields: `live` while a session of the item's own is live,
+/// else `merge-queue` when `queued_pr` names its PR in its merge queue. `say` is the clause held_mark logs.
+fn run_held(
+    it: &Value,
+    live: &HashSet<String>,
+    queued_pr: &mut impl FnMut(&Value) -> Option<String>,
+) -> Option<Vec<(&'static str, Value)>> {
+    let sid = words(it, "sessions").into_iter().find(|s| live.contains(s));
+    let (gate, by, say) = match sid {
+        Some(sid) => ("live", sid.clone(), format!("session {sid} is still live")),
+        None => {
+            let pr = queued_pr(it)?;
+            let say = format!("PR {pr} is in its merge queue");
+            ("merge-queue", pr, say)
+        }
+    };
+    Some(vec![
+        ("gate", Value::Str(gate.to_string())),
+        ("by", Value::Str(by)),
+        ("say", Value::Str(say)),
+    ])
+}
+
+/// `split` over what this machine reads now: the active items' locks and its live Claude sessions, with
+/// `queued_pr` as the merge-queue gate (a pass's pick reads queued::held, once a pass; a count such as stats
+/// passes one that holds nothing, so a poll makes no forge call). A failed read is refused, never taken for none live.
+pub(super) fn read(
+    queued: &[Value],
+    active: &[Value],
+    queued_pr: impl FnMut(&Value) -> Option<String>,
+) -> Result<Runnable, String> {
     let live = agent_core::live::rows()
         .map_err(|e| format!("this machine's live sessions do not read ({e})"))?;
     let live = agent_core::live::ids(&live).into_iter().collect();
-    Ok(split(queued, &holders(active), &live))
+    Ok(split(queued, &holders(active), &live, queued_pr))
 }
 
 fn runnable_op(c: &Call) -> Result<i32, String> {
@@ -620,12 +777,13 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
         return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
     }
     let queued = json::slurp(&c.stdin_text()?, "stdin")?;
-    pick(want, &queued, &active)
+    pick(want, &queued, &active, "")
 }
 
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
-fn pick(want: &str, queued: &[Value], active: &[Value]) -> Result<i32, String> {
-    let r = match read(queued, active) {
+/// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
+fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
+    let r = match split_here(queued, active, scratch) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -640,18 +798,37 @@ fn pick(want: &str, queued: &[Value], active: &[Value]) -> Result<i32, String> {
     lines(rows.iter().map(Value::to_json).collect())
 }
 
-/// `pass-queue`: `runnable` with its own reads, the queued list (`--points` joins each row's points) and the
+/// `read` with the pass's merge-queue gate, kept in `scratch`.
+fn split_here(queued: &[Value], active: &[Value], scratch: &str) -> Result<Runnable, String> {
+    let in_queue = super::queued::held(scratch, queued);
+    read(queued, active, |it| {
+        in_queue.get(&it.at("slug").text()).cloned()
+    })
+}
+
+/// The queued and held items (`agent-queue list`, `--sizes` joining each row's size), None when
+/// the list fails.
+fn queued_list(sized: bool) -> Option<Vec<Value>> {
+    let mut list = vec!["list", "--json"];
+    list.extend(sized.then_some("--sizes"));
+    list.extend(["--state", "queued,held"]);
+    let r = sys::queue_read(&list);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// The runnable queue items over `active` (pass-queue --want kept, no sizes), or why it does not read.
+pub(super) fn runnable_kept(active: &[Value], scratch: &str) -> Result<Vec<Value>, String> {
+    let queued = queued_list(false).ok_or("runnable: agent-queue list failed")?;
+    Ok(split_here(&queued, active, scratch)?.kept)
+}
+
+/// `pass-queue`: `runnable` with its own reads, the queued list (`--sizes` joins each row's size) and the
 /// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
 fn pass_queue_op(c: &Call) -> Result<i32, String> {
     let want = need(c, "--want")?;
-    let mut list = vec!["list", "--json"];
-    list.extend(c.flag("--points").map(|_| "--points"));
-    list.extend(["--state", "queued"]);
-    let r = sys::queue_read(&list);
-    let queued = match json::slurp(&r.out, "agent-queue list")
-        .ok()
-        .filter(|_| r.ok())
-    {
+    let queued = match queued_list(c.flag("--sizes").is_some()) {
         Some(q) => q,
         None => {
             say(sys::TOOL, "runnable: agent-queue list failed");
@@ -672,14 +849,14 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
         );
         return Ok(1);
     };
-    pick(want, &queued, &active)
+    pick(want, &queued, &active, c.flag("--scratch").unwrap_or(""))
 }
 
 pub(crate) const OPS: &Ops = &[
     ("runnable", &["--want", "--active"], 0, runnable_op),
     (
         "pass-queue",
-        &["--want", "--points", "--snap", "--scratch"],
+        &["--want", "--sizes", "--snap", "--scratch"],
         0,
         pass_queue_op,
     ),
@@ -696,6 +873,13 @@ mod tests {
     fn named(task: &str) -> Vec<String> {
         let it = Value::obj(vec![("task", Value::Str(task.into()))]);
         named_paths(&it).into_iter().collect()
+    }
+
+    #[test]
+    fn the_changer_of_a_file_is_read_back_from_the_wait_that_names_it() {
+        let wait = format!("waits on {}", file_hold("hc-1", "x/y.rs"));
+        assert_eq!(file_changer(&wait), Some("hc-1"));
+        assert_eq!(file_changer("after/gm-2: gm-2 is open"), None);
     }
 
     #[test]
@@ -749,40 +933,6 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_frees_only_the_run_it_was_written_for() {
-        let at = clock::from_utc_iso("2026-12-01T00:00:00Z").unwrap();
-        let marks = Marks(HashMap::from([
-            ("w".to_string(), (Mark::Watch, at)),
-            ("l".to_string(), (Mark::Land, at)),
-        ]));
-        let none = HashSet::new();
-        let holds = |t: &str| marks.holds(&item(t), &none);
-        assert!(!holds(
-            r#"{"slug":"w","state":"review","pr":"o/r#1","merged":"abc","started":"2026-11-30T00:00:00Z"}"#
-        ));
-        assert!(holds(
-            r#"{"slug":"w","state":"review","pr":"o/r#1","merged":"abc","started":"2026-12-02T00:00:00Z"}"#
-        ));
-        assert!(holds(
-            r#"{"slug":"w","state":"review","pr":"o/r#1 o/r#2","merged":"abc"}"#
-        ));
-        assert!(!holds(
-            r#"{"slug":"l","state":"review","partial":"yes","pr":"o/r#1","landed_by":"x=o/r#1"}"#
-        ));
-        let open = r#"{"slug":"l","state":"review","partial":"yes","pr":"o/r#1"}"#;
-        assert!(holds(open));
-        assert!(!marks.holds(&item(open), &HashSet::from(["o/r#1".to_string()])));
-        // a queued item holds only with work in flight and no gate of its own
-        assert!(holds(
-            r#"{"slug":"q","state":"queued","pr":"o/r#1","hold":null}"#
-        ));
-        assert!(!holds(
-            r#"{"slug":"q","state":"queued","pr":"o/r#1","hold":"after:x"}"#
-        ));
-        assert!(!holds(r#"{"slug":"q","state":"queued","hold":null}"#));
-    }
-
-    #[test]
     fn of_two_items_on_one_path_the_first_starts_and_a_red_never_waits() {
         let q: Vec<Value> = [
             r#"{"slug":"a","project":"p","task":"fix x/a.sh","queued":"2026-12-01T00:00:00Z"}"#,
@@ -793,6 +943,8 @@ mod tests {
             r#"{"slug":"f","project":"p","sessions":"s0 s1"}"#,
             r#"{"slug":"g","project":"p","hold":"at:x"}"#,
             r#"{"slug":"h","project":"p","mode":"job"}"#,
+            r#"{"slug":"i","project":"p","pr":"o/r#7","pr_owner":"land","task":"fix x/i.sh"}"#,
+            r#"{"slug":"j","project":"p","task":"fix x/i.sh"}"#,
         ]
         .map(item)
         .into();
@@ -800,9 +952,14 @@ mod tests {
             &q,
             &[("z".into(), "p:x/held.sh".into())],
             &HashSet::from(["s1".to_string()]),
+            |it| (it.at("slug").text() == "i").then(|| "o/r#7".into()),
         );
         let slugs = |v: &[Value]| v.iter().map(|i| i.at("slug").text()).collect::<String>();
-        assert_eq!(slugs(&r.kept), "ade");
+        assert_eq!(
+            slugs(&r.kept),
+            "adej",
+            "a lander held for its queue takes no file lock"
+        );
         assert_eq!(r.kept[0].at("t"), &Value::Num(1_796_083_200.0));
         let why: Vec<String> = r.held.iter().map(|i| i.at("held").to_json()).collect();
         assert_eq!(
@@ -810,7 +967,8 @@ mod tests {
             [
                 r#"{"gate":"files","by":"a","lock":"p:x/a.sh"}"#,
                 r#"{"gate":"files","by":"z","lock":"p:x/held.sh"}"#,
-                r#"{"gate":"live","by":"s1"}"#,
+                r#"{"gate":"live","by":"s1","say":"session s1 is still live"}"#,
+                r#"{"gate":"merge-queue","by":"o/r#7","say":"PR o/r#7 is in its merge queue"}"#,
             ]
         );
     }
@@ -881,18 +1039,189 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The active queue ar-12064 was filed on: items queued behind another's file with no hold.
+    const AGE: Age = Age { step: 0, now: 0 };
+
+    fn locked_queue() -> Vec<Value> {
+        let rows = r#"[
+            {"slug":"first","task":"edit a/b.rs"},
+            {"slug":"second","task":"edit a/b.rs and c/d.rs"},
+            {"slug":"behind","task":"edit x/y.rs"},
+            {"slug":"free","task":"edit c/d.rs"},
+            {"slug":"red","task":"edit x/y.rs","tags":"red"},
+            {"slug":"own-pr","task":"edit x/y.rs","open_pr":"o/r#1"},
+            {"slug":"shape","task":"edit x/y.rs","tags":"shaping"},
+            {"slug":"idle","task":"edit x/y.rs","sessions":"s1"},
+            {"slug":"asked","task":"edit x/y.rs","hold":"ask:k=a (pending)"}
+        ]"#;
+        let mut items = item(rows).items().to_vec();
+        for it in &mut items {
+            it.put("state", Value::Str("queued".into()));
+            it.put("project", Value::Str("p".into()));
+        }
+        items
+    }
+
+    fn holds_of(active: &[Value]) -> Vec<(String, String)> {
+        let held = active.iter().filter(|it| it.at("hold").truthy());
+        held.map(|it| (it.at("slug").text(), it.at("hold").text()))
+            .collect()
+    }
+
+    #[test]
+    fn a_queued_item_behind_a_file_says_so_and_only_one_that_would_edit_it() {
+        let holders = [("hc-1".to_string(), "p:x/y.rs".to_string())];
+        let live = HashSet::from(["s1".to_string()]);
+        let mut active = locked_queue();
+        put_holds(&mut active, &holders, &live);
+        let said = |slug: &str, hold: &str| (slug.to_string(), hold.to_string());
+        let want = [
+            said("second", "file a/b.rs, which first changes"),
+            said("behind", "file x/y.rs, which hc-1 changes"),
+            said("asked", "ask:k=a (pending)"),
+        ];
+        assert_eq!(holds_of(&active), want);
+        assert!(want[..2]
+            .iter()
+            .all(|(_, hold)| Ere::new(FILE_HOLD).is_match(hold)));
+        // the pass's own split holds the same items on gate files
+        let split = split(&locked_queue()[..], &holders, &live, |_| None);
+        let files = split.held.iter();
+        let files = files.filter(|it| it.at("held").at("gate").as_str() == Some("files"));
+        let slugs: Vec<String> = files.map(|it| it.at("slug").text()).collect();
+        assert_eq!(slugs, ["second", "behind"]);
+        // the holder merged, closed or was dropped: its lock goes with it
+        let mut active = locked_queue();
+        put_holds(&mut active, &[], &live);
+        assert_eq!(holds_of(&active).len(), 2);
+    }
+
+    #[test]
+    fn a_merge_steps_wait_is_no_file_hold() {
+        let step =
+            r#"{"slug":"after-merge-abc1234-7-r","project":"p","state":"queued","task":"t"}"#;
+        let mut active = vec![item(step)];
+        let key = lock_keys(&active[0])[0].clone();
+        assert_eq!(file_of(&key), None);
+        put_holds(&mut active, &[("other".into(), key)], &HashSet::new());
+        assert_eq!(holds_of(&active), []);
+    }
+
+    /// What a promote and a return read of one row agrees, so neither undoes the other.
+    #[test]
+    fn a_row_waits_on_the_file_its_returned_item_waited_on_until_the_holder_goes() {
+        let locks = |holders: &[(String, String)], returned: &[&str]| Locks {
+            line: OnceCell::from(Some(Line::of(&locked_queue(), holders, AGE))),
+            returned: OnceCell::from(
+                returned
+                    .iter()
+                    .map(|r| r.to_string())
+                    .collect::<HashSet<_>>(),
+            ),
+        };
+        let hc = [("hc-1".to_string(), "p:x/y.rs".to_string())];
+        let work = |project, id, task, tags| Work {
+            project,
+            id,
+            task,
+            tags,
+            priority: "medium",
+        };
+        let wait = |l: &Locks, id, task, tags| l.wait(&work("p", id, task, tags)).unwrap();
+        let l = locks(&hc, &["p:mine"]);
+        let why = Some("file x/y.rs, which hc-1 changes".to_string());
+        assert_eq!(wait(&l, "row", "edit x/y.rs", ""), why);
+        // a queued item's own lock, taken in queue order
+        let queued = Some("file a/b.rs, which first changes".to_string());
+        assert_eq!(wait(&l, "row", "edit a/b.rs", "tier3"), queued);
+        // none of these: no file, another project's, a red, a shaping, the row of the holder, and one
+        // whose returned item has a PR
+        assert_eq!(wait(&l, "row", "edit it", ""), None);
+        assert_eq!(l.wait(&work("q", "row", "edit x/y.rs", "")), Ok(None));
+        assert_eq!(wait(&l, "row", "edit x/y.rs", "red alert"), None);
+        assert_eq!(wait(&l, "row", "edit x/y.rs", "shaping"), None);
+        assert_eq!(wait(&l, "hc-1", "edit x/y.rs", ""), None);
+        assert_eq!(wait(&l, "mine", "edit x/y.rs", ""), None);
+        // the holder gone, the row starts
+        let alone = [("hc-1".to_string(), "p:z/w.rs".to_string())];
+        let held = Some("file z/w.rs, which hc-1 changes".to_string());
+        assert_eq!(wait(&locks(&alone, &[]), "row", "edit z/w.rs", ""), held);
+        assert_eq!(wait(&locks(&[], &[]), "row", "edit z/w.rs", ""), None);
+        // an unread queue is an error, but only for a row that names a file
+        let unread = Locks {
+            line: OnceCell::from(None),
+            ..Locks::default()
+        };
+        assert!(unread.wait(&work("p", "row", "edit x/y.rs", "")).is_err());
+        assert_eq!(unread.wait(&work("p", "row", "edit it", "")), Ok(None));
+    }
+
+    #[test]
+    fn a_row_that_starts_first_passes_a_queued_holder_but_no_begun_one() {
+        let mut queue = item(
+            r#"[{"slug":"low","task":"edit a/b.rs","priority":"low"},
+                {"slug":"mine","task":"edit c/d.rs","priority":"low","tags":"past-files"}]"#,
+        )
+        .items()
+        .to_vec();
+        for it in &mut queue {
+            it.put("state", Value::Str("queued".into()));
+            it.put("project", Value::Str("p".into()));
+        }
+        let hc = [("hc-1".to_string(), "p:x/y.rs".to_string())];
+        let locks = Locks {
+            line: OnceCell::from(Some(Line::of(&queue, &hc, AGE))),
+            returned: OnceCell::from(HashSet::new()),
+        };
+        let wait = |task, priority| {
+            let work = Work {
+                project: "p",
+                id: "row",
+                task,
+                tags: "",
+                priority,
+            };
+            locks.wait(&work).unwrap()
+        };
+        assert_eq!(wait("edit a/b.rs", "urgent"), None);
+        assert_eq!(wait("edit a/b.rs", "medium"), None);
+        // its equal was queued first, a person's start is not returned, and hc-1 has begun
+        assert!(wait("edit a/b.rs", "low").is_some());
+        assert!(wait("edit c/d.rs", "urgent").is_some());
+        assert!(wait("edit x/y.rs", "urgent").is_some());
+    }
+
+    #[test]
+    fn what_a_person_started_waits_on_no_file_and_still_has_its_own() {
+        let mut active = item(
+            r#"[{"slug":"mine","task":"edit x/y.rs and a/b.rs","tags":"past-files"},
+                {"slug":"next","task":"edit a/b.rs"}]"#,
+        )
+        .items()
+        .to_vec();
+        for it in &mut active {
+            it.put("state", Value::Str("queued".into()));
+            it.put("project", Value::Str("p".into()));
+        }
+        let hc = [("hc-1".to_string(), "p:x/y.rs".to_string())];
+        put_holds(&mut active, &hc, &HashSet::new());
+        let next = (
+            "next".to_string(),
+            "file a/b.rs, which mine changes".to_string(),
+        );
+        assert_eq!(holds_of(&active), [next]);
+    }
+
     #[test]
     fn a_wt_branch_is_told_from_one_an_agent_cuts() {
         // wt's own naming, so a new format there fails here
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmux/lib/worktree-repo.sh");
-        let mut cmd = std::process::Command::new("bash");
-        cmd.args([
-            "-c",
-            "so_forge_remote() { return 1; }; . \"$1\"; wt_branch_name . 7",
-        ])
-        .arg("_")
-        .arg(lib);
-        let named = String::from_utf8(crate::output(&mut cmd).unwrap().stdout).unwrap();
+        let t = crate::wt::fixture::Scratch::new("locks-wt-branch");
+        let main = crate::wt::fixture::repo(&t.0);
+        let named = crate::wt::repo::branch_name(
+            main.to_str().unwrap(),
+            "7",
+            &crate::wt::repo::stamp_now(),
+        );
         let cuts = cut_branches("repo-agent-7");
         assert!(cuts.is_match(named.trim()), "{named:?}");
         assert!(cuts.is_match("agent-7-261201-094841-2"));
@@ -915,8 +1244,8 @@ mod tests {
         let lists = Lists(dir.clone());
         let hour = Duration::from_secs(3600);
         // the PR's list as a pass kept it, so no forge is asked
-        lists.get("pr-o_r_1", hour, || Some("x/a.rs\n".into()));
-        lists.get("pr-o_r_2", hour, || None);
+        lists.get("prl-o_r_1", hour, || Some("40\tx/a.rs\n".into()));
+        lists.get("prl-o_r_2", hour, || None);
         let files = |head: &str| {
             let it = item(&format!(r#"{{"task":"fix x/b.rs",{head}}}"#));
             Vec::from_iter(item_files(&it, &lists, Path::new("/nonexistent"), "me"))
@@ -937,6 +1266,62 @@ mod tests {
             files(r#""state":"review","pr":"o/r#1 o/r#2","landed_by":"s=o/r#2""#),
             ["x/a.rs"]
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_sweep_of_one_line_a_file_holds_no_queued_item_and_a_rewrite_still_does() {
+        let dir = std::env::temp_dir().join(format!("locks-sweep-{}", std::process::id()));
+        let lists = Lists(dir.clone());
+        let hour = Duration::from_secs(3600);
+        // #7051: one header line added to each of 366 bash files
+        let sweep: String = (0..366).map(|i| format!("1\tx/f{i}.sh\n")).collect();
+        lists.get("prl-o_r_1", hour, || Some(sweep));
+        lists.get("prl-o_r_2", hour, || {
+            Some("120\tx/f7.sh\n2\tx/doc.md\n".into())
+        });
+        lists.get("prl-o_r_3", hour, || {
+            Some("-\tx/logo.png\n0\tx/moved.sh\n".into())
+        });
+        let holds = |slug: &str, pr: &str| {
+            let it = item(&format!(
+                r#"{{"slug":"{slug}","project":"p","state":"review","pr":"{pr}","task":"sweep"}}"#
+            ));
+            let files = item_files(&it, &lists, Path::new("/nonexistent"), "me");
+            Vec::from_iter(
+                files
+                    .into_iter()
+                    .map(|f| (slug.to_string(), format!("p:{f}"))),
+            )
+        };
+        let queued: Vec<Value> = [
+            "x/f7.sh",
+            "x/f300.sh",
+            "x/doc.md",
+            "x/logo.png",
+            "x/moved.sh",
+        ]
+        .map(|f| {
+            item(&format!(
+                r#"{{"slug":"q-{f}","project":"p","task":"fix {f}"}}"#
+            ))
+        })
+        .into();
+        let none = HashSet::new();
+        let sweep = holds("sweep", "o/r#1");
+        assert!(sweep.is_empty(), "{sweep:?}");
+        let r = split(&queued, &sweep, &none, |_| None);
+        assert_eq!((r.kept.len(), r.held.len()), (5, 0));
+        // NEGATIVE CONTROL: a PR that rewrites x/f7.sh still holds the item naming it, its two-line
+        // doc fix does not; a binary file and a 0-line change have no count, so they lock
+        let r = split(&queued, &holds("rewrite", "o/r#2"), &none, |_| None);
+        let why: Vec<String> = r.held.iter().map(|i| i.at("held").to_json()).collect();
+        assert_eq!(
+            why,
+            [r#"{"gate":"files","by":"rewrite","lock":"p:x/f7.sh"}"#]
+        );
+        let held = split(&queued, &holds("bin", "o/r#3"), &none, |_| None).held;
+        assert_eq!(held.len(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

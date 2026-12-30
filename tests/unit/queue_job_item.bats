@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-dispatch, mode: job items (ar-3040): a queued item whose run: is an agentctl runner starts through agentctl with
 # no model session, keeps every hold, and closes on the runner's own outcome word. agentctl, systemctl and claude are stubs.
-# Not a tests/unit/fleet_dispatch/*.bats file: tests/unit/test_pick_part2.bats requires those to be left out by an agentctl change, and this one names it. It loads the fleet_dispatch fixtures.
+# It loads the fleet_dispatch fixtures.
 
 load 'fleet_dispatch/common'
 
@@ -12,9 +12,11 @@ job_fixture() {
   export AGENTCTL_CONF_DIR="$SANDBOX/agents" AGENT_QUEUE_NOW=12:00 DISPATCH_REAP_GRACE=60
   project game beta "$SANDBOX/repos/game"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
-  stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
+  # busy is agentctl's own rule (tests/integ/agentctl_start_args.bats); here it reads the stub unit's state.
+  stub agentctl 'if [ "$1" = busy ]; then case "$(cat "$NOTES_FIXTURE/unit.state" 2>/dev/null)" in active | activating | reloading | deactivating) exit 0 ;; esac; exit 1; fi
+echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemctl 'cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
+  stub systemctl '[ "$2" != reset-failed ] || { echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; exit 0; }; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
   stub agent-hold '[ ! -e "$NOTES_FIXTURE/dispatch.held" ] || [ "$2" != dispatch ] || exit 1
 if [ "$1 $2" = "check unity" ] && [ ! -e "$NOTES_FIXTURE/unity.free" ]; then echo "held: unity (since 11:00 by unity-agent-1: a build)"; exit 1; fi; exit 0'
 }
@@ -103,6 +105,28 @@ job_running() {
   assert_not_called "agentctl start"
 }
 
+@test "a kick with no run unit free starts a queued job whose runner is idle, and leaves it queued while the runner is live (ar-12166)" {
+  job_fixture
+  job_add deploy "at:01:00"
+  run_room 0
+  fleet_state 0
+  echo active > "$NOTES_FIXTURE/unit.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "game-build is running, so it stays queued"
+  assert_output --partial "kick: run units full"
+  assert_not_called "agentctl start"
+  [ -n "$(qitem queued deploy)" ] || fail "a kick claimed a job whose runner is live"
+  # The runner's stop wakes the next kick, which starts the job with every unit still full.
+  echo inactive > "$NOTES_FIXTURE/unit.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "kick: run units full"
+  assert_output --partial "started job deploy: game-build"
+  assert_called "agentctl start game-build --no-block -- all beta"
+  [ -n "$(qitem running deploy)" ] || fail "the kick did not start the job"
+}
+
 @test "a refused start keeps the item's hold: tag, which the claim strips" {
   job_fixture
   job_add held "at:01:00 hold:unity"
@@ -111,8 +135,8 @@ job_running() {
   assert_success
   assert_called "agentctl start game-build"
   [ -n "$(qitem queued held)" ] || fail "a refused start did not requeue the item"
-  run agent-queue list --json --state queued
-  assert_output --partial "hold:unity"
+  run agent-queue list --json --state queued,held
+  assert_output --partial "hold/unity"
 }
 
 @test "a job item whose runner conf is gone is closed failed, not left to retry" {
@@ -170,7 +194,7 @@ job_running() {
   job_fixture
   echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
   . "$HOME/.local/lib/agent-proof.sh"
-  local d; d=$(proof_state_dir); mkdir -p "$d"
+  local d; d=$(proof_state_dir); mkdir -p "$d/game-build"
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"
   printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
@@ -193,6 +217,67 @@ job_running() {
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
   assert_not_called "filed"
+  # The run's finish time and its item are on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
+  local filed; filed=$(cat "$d/game-build/fail_filed")
+  [[ "$filed" =~ ^[0-9]+\ .+-fix$ ]] || fail "fail_filed does not name the run and its item: $filed"
+}
+
+@test "reap: a filed session item resets the runner's failed unit, so triage files no second red for the run (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add owned; job_running owned 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed owned-fix for a session"
+  assert_called "systemctl --user reset-failed agentctl@game-build.service"
+}
+
+@test "reap: a later run of the runner in the ledger keeps the unit's failed state, which no item owns (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add first; job_running first 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  job_run_line FAILED "$(date -d '-100 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed first-fix for a session"
+  [ -s "$(proof_state_dir)/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
+  assert_not_called "reset-failed"
+}
+
+@test "reap: a refused session item leaves no fail_filed, so fleet-liveness still pages the failed run" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add refused; job_running refused 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  local real="$SANDBOX/bin/agent-queue.real"
+  mv "$SANDBOX/bin/agent-queue" "$real"   # the stub takes its path, so it would exec itself
+  stub agent-queue '[ "$1" != add ] || exit 1; exec "'"$real"'" "$@"'
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "was refused; file it by hand"
+  [ ! -e "$HOME/.local/state/agentctl/game-build/fail_filed" ] || fail "a refused filing was recorded as filed"
+  assert_not_called "reset-failed"
+}
+
+@test "reap: a failed job files its -fix before the close, so an item waiting --after on it goes to the -fix with no ask (ar-11973)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add gated; job_running gated 600
+  legacy waiter "after: gated" --project game "runs once the deploy step is done"
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  [ "$(agent-queue show gated --json | jq -r '.state + " " + .status')" = "done failed" ] || fail "the job did not close failed"
+  [ "$(agent-queue show gated-fix --json | jq -r .state)" = queued ] || fail "no -fix was filed"
+  run agent-queue show waiter --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the waiting item left the queue: $output"
+  [ "$(jq -r .after <<<"$output")" = gated-fix ] || fail "the waiting item was not re-gated onto the -fix: $output"
+  [ -z "$(jq -r '.dead_ask // ""' <<<"$output")" ] || fail "an ask was stamped on the waiting item"
+  [ -z "$(ls "$HOME"/.agent/asks/*/*.md 2>/dev/null)" ] || fail "settle-after filed an ask"
 }
 
 @test "reap: a re-queued job that fails again after its -fix closed ok files a session again" {
@@ -255,6 +340,22 @@ job_running() {
   assert_success
   assert_called "agentctl start game-build --no-block -- all beta"
   [ -n "$(qitem running hand2)" ]
+}
+
+# ar-10844: DRY is a pass's shell variable, never exported, so start_session hands it to the Rust start as --dry.
+@test "a dry pass's start of a job item says what it would run and starts nothing; the same start for real runs it" {
+  job_fixture
+  job_add dryhand "at:01:00"
+  DRY=1 run start_session --item dryhand
+  assert_success
+  assert_output --partial "would start job dryhand: agentctl start game-build -- all beta"
+  assert_not_called 'agentctl start'
+  [ -n "$(qitem queued dryhand)" ] || fail "a dry start moved the job item"
+  # Negative control: DRY=0 starts it.
+  DRY=0 run start_session --item dryhand
+  assert_success
+  assert_called "agentctl start game-build --no-block -- all beta"
+  [ -n "$(qitem running dryhand)" ]
 }
 
 @test "reap: a running job item with no started time is left running and named, not read from midnight" {

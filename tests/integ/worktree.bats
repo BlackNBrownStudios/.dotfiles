@@ -30,7 +30,7 @@ setup() {
   unset CLAUDE_CODE_SESSION_ID TMUX_PANE # run from inside a Claude session, `wt done` would arm its sentinel
   mkdir -p "$WT_ROOT"
 
-  # The stub answers has-session with EXISTS by default (wind-down.sh needs that shape).
+  # The stub answers has-session with EXISTS by default (wind-down needs that shape).
   # For a worktree nobody is sitting in, "gone" is the honest answer.
   : > "$NOTES_FIXTURE/tmux.no-session"
 }
@@ -210,7 +210,7 @@ declare_game_in_hub() {
   assert_success
   assert_equal "${lines[-1]}" game-agent-1
   assert_called 'tmux -L lab new-session -ds game-agent-1'
-  assert_called 'tmx goto lab game-agent-1'
+  assert_called 'land lab game-agent-1'
   assert_not_called 'switch-client'
   assert_not_called 'tmux -L hub new-session'
 }
@@ -403,36 +403,36 @@ EOS
   WT_NEW_CMD='touch ran-here' run "$WT" new --detach -c "$MAIN"
   assert_success
   assert_called '_prepare'
-  assert_called '_run'
+  assert_called 'wt\ run'
   assert_equal "$(cat "$HOME"/.local/state/wt/cmd/cmd.*)" 'touch ran-here'
 
-  # The pane's _prepare gets the `_run` of the staged file, and becomes it in the worktree.
+  # The pane's _prepare gets the `wt run` of the staged file, and becomes it in the worktree.
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
-  WT_NEW_CMD='' SHELL="$(type -P bash)" run "$WT" _prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh "$(printf '%q ' "$WT" _run "$f")"
+  WT_NEW_CMD='' SHELL="$(type -P bash)" run "$WT" _prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh "$(printf '%q ' agent-core wt run "$f")"
   assert_success
   [ -e "$WT_ROOT/repo-agent-1/ran-here" ] || fail "the pane did not run the command in the worktree"
-  [ ! -e "$f" ] || fail "_run left the command's file behind"
+  [ ! -e "$f" ] || fail "wt run left the command's file behind"
 }
 
 # ar-6527: a dispatch start's command carries the item's whole brief, and tmux refuses a command
 # over about 16 KB ("command too long"): one 15 KB brief failed every kick on 2026-11-29 and held
-# the queue behind it. The command goes to the pane through a file, so tmux sees a short `_run`.
+# the queue behind it. The command goes to the pane through a file, so tmux sees a short `wt run`.
 @test "new hands a command past tmux's limit to the pane whole, through a file" {
   make_repo
   long="printf %s $(head -c 20000 /dev/zero | tr '\0' x) > ran-long"
   WT_NEW_CMD="$long" run "$WT" new --server lab --detach -c "$MAIN"
   assert_success
   assert_called 'tmux -L lab new-session -ds repo-agent-1'
-  assert_called '_run'
+  assert_called 'wt run'
   [ "$(wc -c < "$NOTES_FIXTURE/calls.log")" -lt 4000 ] || fail "the command rode on the tmux command line"
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
   assert_equal "$(stat -c %a "$f")" 600
   assert_equal "$(cat "$f")" "$long"
   cd "$WT_ROOT/repo-agent-1"
-  SHELL="$(type -P bash)" run "$WT" _run "$f"
+  SHELL="$(type -P bash)" run agent-core wt run "$f"
   assert_success
   assert_equal "$(wc -c < ran-long)" 20000
-  [ ! -e "$f" ] || fail "_run left the command's file behind"
+  [ ! -e "$f" ] || fail "wt run left the command's file behind"
 }
 
 @test "new --claude starts Claude in the pane through claude-acct run, the launcher cl uses" {
@@ -598,6 +598,71 @@ EOS
   refute_line --partial "$WT_ROOT/repo-agent-1" < <(git -C "$MAIN" worktree list)
 }
 
+@test "reap holds the slot's claim while it removes the tree, so a new beside it cuts another slot (ar-11282)" {
+  # A closing session's reap removed an idle tree that a dispatch start had just picked to recycle, and the
+  # start failed "could not reset idle worktree". A git wrapper parks the reap in its worktree remove.
+  make_repo
+  add_wt repo-agent-1
+  local real st="$HOME/.local/state/wt"
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/gitbin"
+  mkfifo "$SANDBOX/at-remove" "$SANDBOX/go-remove"
+  cat > "$SANDBOX/gitbin/git" <<EOS
+#!/usr/bin/env bash
+case " \$* " in *" worktree remove "*)
+  if mkdir "$SANDBOX/held-remove" 2>/dev/null; then # each wait has a guard: a failed check leaves none hung
+    timeout 30 bash -c 'echo in > "\$1"' _ "$SANDBOX/at-remove"; timeout 30 cat "$SANDBOX/go-remove" >/dev/null
+  fi ;;
+esac
+exec $(printf '%q' "$real") "\$@"
+EOS
+  chmod +x "$SANDBOX/gitbin/git"
+  PATH="$SANDBOX/gitbin:$PATH" "$WT" reap "$WT_ROOT/repo-agent-1" > "$SANDBOX/reap.out" 2>&1 3>&- &
+  local reaper=$!
+  bail() { kill "$reaper" 2>/dev/null; fail "$1: $(cat "$SANDBOX/reap.out")"; }
+  timeout 30 cat "$SANDBOX/at-remove" >/dev/null || bail "the reap never reached its remove"
+  [ "$(readlink "$st/slot-repo-agent-1.claim")" = "$reaper" ] || bail "the reap holds no claim on its slot"
+  WT_LOCK_WAIT=0 run "$WT" new -c "$MAIN"
+  timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go-remove" || true
+  wait "$reaper" || fail "the reap failed: $(cat "$SANDBOX/reap.out")"
+  assert_success
+  assert_equal "${lines[-1]}" repo-agent-2
+  refute_output --partial 'reusing idle repo-agent-1'
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the reap kept the tree"
+  [ ! -L "$st/slot-repo-agent-1.claim" ] || fail "the reap's claim outlived it"
+}
+
+@test "reap keeps a tree a wt new has claimed, and leaves that claim alone (ar-11282)" {
+  make_repo
+  add_wt repo-agent-1
+  local st="$HOME/.local/state/wt"
+  mkdir -p "$st"
+  ln -s "$$" "$st/slot-repo-agent-1.claim"
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'kept repo-agent-1: a wt new is preparing it'
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "removed a tree a wt new had claimed"
+  assert_equal "$(readlink "$st/slot-repo-agent-1.claim")" "$$"
+}
+
+@test "a dead claim is taken over by one taker at a time, and a guard a killed taker left goes after a minute (ar-11282)" {
+  make_repo
+  add_wt repo-agent-1
+  local st="$HOME/.local/state/wt" dead
+  mkdir -p "$st/slot-repo-agent-1.claim.take"
+  sh -c 'exit 0' & dead=$!; wait "$dead"
+  ln -s "$dead" "$st/slot-repo-agent-1.claim"
+  # Another taker is inside its takeover: this one keeps out, so the two never both hold the slot.
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "took over a claim another taker was taking over"
+  touch -d '2 minutes ago' "$st/slot-repo-agent-1.claim.take"
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_success
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "a stale guard pinned the slot"
+  [ ! -e "$st/slot-repo-agent-1.claim" ] && [ ! -e "$st/slot-repo-agent-1.claim.take" ] || fail "the takeover left its claim or guard"
+}
+
 # ── gc ───────────────────────────────────────────────────────────────────────
 
 @test "gc reaps the eligible and NAMES the ones it kept, with the reason" {
@@ -749,7 +814,7 @@ EOS
   assert_failure
   assert_output --partial 'dirty'
   [ -d "$WT_ROOT/repo-agent-1" ] || fail "refused and deleted it anyway"
-  assert_not_called 'close.sh session'
+  assert_not_called 'tmux-close session'
   assert_not_called 'run-shell'
 }
 
@@ -763,7 +828,7 @@ EOS
   run "$WT" done "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'unpushed'
-  assert_not_called 'close.sh session'
+  assert_not_called 'tmux-close session'
 }
 
 @test "done schedules the kill and THEN the reap, backgrounded on the server" {
@@ -778,11 +843,11 @@ EOS
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
   assert_success
   assert_output --partial 'run-shell -b'
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
   assert_output --partial 'reap'
 
   local chain="$output"
-  case "${chain%%close.sh session*}" in
+  case "${chain%%tmux-close session*}" in
   *reap*) fail "the reap is scheduled BEFORE the kill -- it would refuse every time" ;;
   esac
 }
@@ -798,7 +863,7 @@ EOS
   run "$WT" done "$WT_ROOT/repo-agent-1/tests"
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
   refute_output --partial "session 'tests'"
 }
 
@@ -809,7 +874,7 @@ EOS
   run "$WT" done repo-agent-1
   assert_success
   run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "close.sh session 'repo-agent-1'"
+  assert_output --partial "tmux-close session 'repo-agent-1'"
 }
 
 @test "done outside tmux with no session reaps directly instead of deferring" {

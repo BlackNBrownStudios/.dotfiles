@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, improve, retro and upsert: the KPI to work on next, its claim and verdict, retro's guard rows, and board_upsert under the cap.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 17 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -93,6 +92,41 @@ bats_require_minimum_version 1.5.0
   [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 1 ]
 }
 
+@test "improve: a row tagged #kpi/<k> no claim names is claimed, open before closed; a tagged outbox line owns its KPI; no twin is filed (ar-11979)" {
+  kpi_setup; kpi_fixture
+  # a row improve file sent to the outbox (notes add exit 4) owns its KPI while it waits there
+  printf '1\t- [ ] fix(ci): retry flaky steps once #kpi/revert_rate #agent\n' > "$BOARD.outbox"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_success
+  assert_equal "$(jq -r .kpi <<<"$output")" interrupts_per_day
+  run "$SUBJECT_TRIAGE" improve file revert_rate 'fix(ci): retry flaky steps once'
+  assert_failure 1
+  assert_output --partial 'waits in the outbox'
+  refute grep -q ' add ' "$NLOG"
+  # inbox-triage gave it an id: the newest open row is claimed from its filed check line, before the
+  # closed one or the older twin. A closed row is claimed only from its check line, never a dup; a row of
+  # another lane, project or profile, one whose claim already got its verdict, and a KPI not past are left
+  rm "$BOARD.outbox"
+  export BENCH_BOARD_CMD='notes board --json'
+  jq -nc 'def r($id; $k): {id: $id, project: "agent-runtime", owner: "agent", profile: "personal", tags: ["kpi/\($k)"]};
+    def chk($k; $v): {details: ["was: x", "check: kpi \($k) from \($v) (max 1), read 14d after the PR lands; kpi-thresholds is not edited"]};
+    {rows: [r("ar-50"; "revert_rate"), r("ar-51"; "revert_rate") + chk("revert_rate"; 0.4), r("ar-52"; "ci_red_per_pr"),
+            r("ar-70"; "interrupts_per_day") + {owner: "human"}, r("ar-71"; "interrupts_per_day") + {project: "game"},
+            r("ar-72"; "interrupts_per_day") + {profile: "work"}],
+     done: [r("ar-60"; "revert_rate") + chk("revert_rate"; 0.3), r("ar-61"; "interrupts_per_day") + chk("interrupts_per_day"; 1),
+            r("ar-62"; "interrupts_per_day"), r("ar-64"; "interrupts_per_day") + chk("interrupts_per_day"; 0.6) + {dup: "ar-1"},
+            r("ar-65"; "interrupts_per_day") + chk("interrupts_per_day"; 0.5)]}' > "$BOARD.feed"
+  jq -nc '{type: "claim", at: 1, kpi: "interrupts_per_day", subject: "ar-61", from: 1, bound: "max", threshold: 0.2},
+    {type: "verdict", at: 2, kpi: "interrupts_per_day", subject: "ar-61", verdict: "flat"}' > "$FLEET_BENCH_DIR/effect.jsonl"
+  run "$SUBJECT_TRIAGE" improve --json
+  assert_failure 1
+  run jq -sc '[.[] | select(.at > 2) | del(.at)] | sort_by(.subject)' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[{"type":"claim","kpi":"revert_rate","subject":"ar-51","from":0.4,"bound":"max","threshold":0.1},{"type":"claim","kpi":"interrupts_per_day","subject":"ar-65","from":0.5,"bound":"max","threshold":0.2}]'
+  # a rerun claims nothing more
+  run "$SUBJECT_TRIAGE" improve --json
+  [ "$(wc -l < "$FLEET_BENCH_DIR/effect.jsonl")" -eq 4 ]
+}
+
 @test "improve claim: a row id or item:slug adopts a KPI with no board write; a bad subject exits 2, a claimed KPI is refused; list shows both" {
   kpi_setup; kpi_fixture
   run "$SUBJECT_TRIAGE" improve claim revert_rate ar-141
@@ -105,8 +139,8 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'already claimed by ar-141'
   run "$SUBJECT_TRIAGE" improve claim interrupts_per_day item:judge-stage-3
   assert_success
-  # a claim makes no notes call, so no board write
-  [ ! -s "$NLOG" ] || fail "a claim called notes: $(cat "$NLOG")"
+  # a claim makes no board write: its one notes call reads the outbox
+  ! grep -v '^outbox list$' "$NLOG" || fail "a claim called notes: $(cat "$NLOG")"
   run "$SUBJECT_TRIAGE" improve list
   assert_line 'live claims: 2, 2 on open work'
   assert_line '  ar-141 revert_rate from 0.25 (max 0.1), 0d'
@@ -261,7 +295,7 @@ check_fixture() {
   kpi_setup
   printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- %s -->\n' "$(caused 'check(watch): board-chain tripped since' hm-5)" > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   assert_line --partial 'started on the human sheet, left there'
@@ -295,7 +329,7 @@ check_fixture() {
   assert_output 'full: board_days 10 past board_days_max 2, board_open 3'
   jq -c '.rows[1].weight = 1' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   rows=$(printf '%s\n' 'fix(x): one' 'fix(x): one #size/s' '#high' 'fix(x): asked' 'fix(x): asked #requested' '#low' | paste - - -)
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_line --partial '2 added, 0 refreshed'
   refute_output --partial held
@@ -329,7 +363,7 @@ check_fixture() {
   board_row / 'check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->'
   board_row ' ' 'check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, z' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   refute_output --partial 'board write failed'
@@ -376,7 +410,7 @@ check_fixture() {
   kpi_setup
   board_row ' ' '#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   assert_output --partial '0 added'
@@ -401,7 +435,7 @@ check_fixture() {
   kpi_setup
   export BENCH_UPSERT_LOCK="$SANDBOX/upsert.lock" BENCH_UPSERT_LOCK_WAIT=0
   rows=$(printf '%s\t%s\t%s\n' 'check(alert): NodeDown hp-victus firing' 'check(alert): NodeDown hp-victus firing, alertmanager-fleet tripped since 2026-11-25' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   # another filer holds the lock: this one writes nothing and says why, instead of racing it
   exec 8>"$BENCH_UPSERT_LOCK"; flock 8
   run up
@@ -424,7 +458,7 @@ check_fixture() {
 @test "upsert: a filing the board door refuses because a live item owns its cause (exit 3, the owner on stdout) is a no-op, so the runner records NOOP (ar-9810)" {
   kpi_setup
   rows=$(printf '%s\t%s\t%s\n' 'fix(ci): the pr 5902 checks red' 'fix(ci): the pr 5902 checks red since 2026-12-15' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   ADD_RC=3 ADD_OUT=$'cause:x\tfix-item\trunning\t' run up
   assert_success
   assert_output --partial 'live item fix-item owns its cause'
@@ -540,6 +574,30 @@ check_fixture() {
   run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
   assert_output 1
+}
+
+@test "retro: a lesson file that does not read is named, files the other lessons' rows and retires none (ar-10952)" {
+  kpi_setup; rm "$KPI_THRESHOLDS"
+  mkdir -p "$SO_LESSONS_DIR"
+  printf -- '- **2026-10-02** **Never killall node.** why <!-- sig:2026-10-02 (^|\\s)killall\\s -->\n' > "$SO_LESSONS_DIR/dotfiles.md"
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  out_row game '{session_id: "s1", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1}}'
+  out_row game '{session_id: "s2", project: "game", lesson_hits: {"(^|\\s)killall\\s": 2}}'
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial 'a lesson file did not read, so no lesson row retires'
+  run grep -c 'lesson "never killall node." recurred in 2 sessions' "$BOARD"
+  assert_output 1
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 1
+  # negative control: once every file reads, the row whose lesson is gone retires
+  rm "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  refute_output --partial 'did not read'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
 }
 
 @test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {

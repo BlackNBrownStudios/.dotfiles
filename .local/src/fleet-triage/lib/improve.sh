@@ -1,153 +1,15 @@
 # shellcheck shell=bash
-# fleet-triage lib/improve.sh: One KPI past its threshold at a time with a check written first: the improve subcommand (file, claim, list) and the retro verdicts on claims whose PR landed.
+# fleet-triage lib/improve.sh: retro, the verdicts on improve's claims whose PR landed, and its guard rows. The improve verb is native (src/triage in the fleet crate); retro reads the effect ledger and files its rows through that code's store ops.
 # Function definitions only, and TRIAGE_WRITER; the entry point sources it (docs/architecture.md "Fleet code").
 
 # The writer fleet-bench's caused rows name (their origin), and the runner name notes must see to take that
 # --origin and to let it retire them.
 TRIAGE_WRITER=fleet-bench # mechanism: the runner name notes vouches an origin by, no operator choice
 
-# improve_closes <live claims json> -> the record of how each claim's subject closed, one notes-log
-# line each: the log since the oldest claim, plus for a row the log has no close for, its close from
-# the feed (`notes board --json --id`, whose marker holds every close however it was made). Why:
-# ar-579 and ar-596 closed with no log line, so their claims never got a verdict and held the cap
-# (ar-4768). Fails when the log cannot be read; an unreadable feed adds nothing.
-improve_closes() {
-  local days log feed='{"rows":[]}' i
-  local -a ids=()
-  # bounded: a number, flag or timestamp
-  days=$(jq -r --argjson now "$(now)" 'if length == 0 then 1 else ($now - (map(.at) | min)) / 86400 | floor + 2 end' <<<"$1") || return 1
-  log=$($BENCH_LOG_CMD --days "$days") || return 1
-  while IFS= read -r i; do ids+=(--id "$i"); done < <(jq -r '[.[].subject | select(startswith("item:") | not)] | unique | .[]' <<<"$1")
-  [ "${#ids[@]}" = 0 ] || feed=$($BENCH_NOTES_CMD board --json "${ids[@]}" 2>/dev/null) || feed='{"rows":[]}'
-  jq -e '.rows | type == "array"' >/dev/null 2>&1 <<<"$feed" || feed='{"rows":[]}'
-  # A row with an open copy has not closed (a reopened row's old close stays in its version note). A
-  # feed close is a date, so it is read as that day's end, which never starts the verdict wait early.
-  jq -c --slurpfile log <(printf '%s\n' "$log") '
-    ($log | map(select(.action | IN("done", "dropped", "dup")) | .id)) as $logged
-    | [.rows[] | select(.state != "done") | .id] as $reopened
-    | $log[], (.rows[] | select(.state == "done" and .closed != null and (.id | IN($logged[]) | not) and (.id | IN($reopened[]) | not))
-        | {id, ts: "\(.closed)T23:59:59Z",
-           action: (if ((.marker // "") | test("(^| )dropped")) then "dropped" elif .dup then "dup" else "done" end),
-           why: (if (.prs // []) == [] then null else "pr:\(.prs[-1])" end)})' <<<"$feed"
-}
-
-# improve_live_closes -> improve_closes for the live claims; [] when none or the log cannot be read
-improve_live_closes() {
-  local claims
-  claims=$(effect_lines | jq -sc "$IMPROVE_JQ"'live') && [ "$claims" != "[]" ] && improve_closes "$claims" || true
-}
-
-# improve_pick <kpi json> -> the KPI furthest past its threshold that no live claim owns, as
-# {kpi, value, threshold, bound, last}; nothing when none is.
-# board_days and board_open are never picked: a session whose job is shrinking the board would
-# delete rows the human filled on purpose. Nor is
-# systems_no_skill: it is report-only, since a system with no skill yet is a gap to read, not a red.
-# The churn_* rows are report-only too: a row filed to bring runtime merges down is itself runtime churn,
-# and the runtime-churn watch is what reports them.
-improve_pick() {
-  jq -c --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
-    ($e | live | map(.kpi)) as $owned
-    | [to_entries[] | select(.value.status == "past" and (.key | IN("board_days", "board_open", "systems_no_skill") | not) and (.key | startswith("churn_") | not) and (.key | IN($owned[]) | not))
-       | {kpi: .key, value: .value["7d"], threshold: .value.threshold, bound: .value.bound, gap: (.value | gap)}]
-    | sort_by(-.gap) | first // empty
-    | del(.gap) | . + {last: (.kpi as $k | $e | last_verdict($k))}' <<<"$1"
-}
-
-# improve_target <kpi json> <kpi> -> the KPI as {kpi, value, threshold, bound}, or a why and a failure:
-# it must be past its threshold and unclaimed. One subject may claim each KPI its lever moves.
-improve_target() {
-  local why
-  why=$(jq -r --arg k "$2" --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
-    ($e | live) as $live | .[$k] as $v
-    | if $v == null then "no KPI named \($k)"
-      elif $v.status != "past" then "\($k) is not past its threshold (\($v.status))"
-      elif ($live | any(.kpi == $k)) then "\($k) is already claimed by \([$live[] | select(.kpi == $k) | .subject] | first)"
-      else empty end' <<<"$1") || return 1
-  [ -z "$why" ] || { say "improve: $why"; return 1; }
-  jq -c --arg k "$2" '.[$k] | {kpi: $k, value: .["7d"], threshold, bound}' <<<"$1"
-}
-
-# improve_claim_write <subject> <{kpi, value, threshold, bound}>: append the claim, its baseline
-improve_claim_write() {
-  mkdir -p "$DIR"
-  # bounded: a number, flag or timestamp
-  jq -c --argjson at "$(now)" --arg s "$1" \
-    '{type: "claim", at: $at, kpi, subject: $s, from: .value, bound, threshold}' <<<"$2" >> "$EFFECT"
-}
-
-# improve_add <text> <detail> [<reason>] [<cause>] -> the new row's id on the agent board; 3 when its twin
-# is open, or when the queue item that owns its cause refused it (owner-check). A <reason> is a slug of
-# priority-reasons.tsv for the priority the text names; with none the row is filed as the text says, and
-# the priority pass judges it. A <cause> (retro's kpi rows, which retro_retire closes) is filed as
-# fleet-bench's; with none the row is the caller's, as `improve file` from a session is.
-improve_add() {
-  local out rc=0 why=() cause=() name=${AGENTCTL_NAME:-}
-  [ -z "${3:-}" ] || why=(--why "$3")
-  [ -z "${4:-}" ] || { cause=(--cause "$4"); name=$TRIAGE_WRITER; }
-  out=$(AGENTCTL_NAME=$name $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$1" --detail "$2" "${why[@]}" --origin "$TRIAGE_WRITER" "${cause[@]}") || rc=$?
-  [ "$rc" = 0 ] || return "$rc"
-  grep -oE '<!-- id:[a-z]+-[0-9]+' <<<"$out" | awk 'NR==1' | sed 's/^<!-- id://' | grep . ||
-    { say "improve: the row was added but notes printed no id, so nothing claims it"; return 1; }
-}
-
-improve_kpis() { kpi_now "$(now)" || { say "improve: kpi unreadable"; return 2; }; }
-
-# improve [--json]: the pick; exit 1 when nothing is due
-improve_show() {
-  local json pick
-  json=$(improve_kpis) || return 2
-  pick=$(improve_pick "$json") || return 2
-  [ -n "$pick" ] || return 1
-  if [ "$1" = --json ]; then printf '%s\n' "$pick"; return 0; fi
-  jq -r '"\(.kpi) 7d \(.value) past \(.bound) \(.threshold)" + (if .last then ", last \(.last.subject) \(.last.verdict)" else "" end)' <<<"$pick"
-}
-
-# improve file <kpi> <text>: add the row tagged #kpi/<kpi> with its check as a detail line, and
-# claim it with the KPI's 7d value now as the baseline. A KPI past its bar is a measured fault, so the row
-# carries --why runtime-fault, one of the reasons the agent-runtime admission gate takes from a session (private .config/agentctl/QUEUE.md, "Admission"; fault and feature are not among them)
-improve_file() {
-  local json t text id rc=0
-  json=$(improve_kpis) || return 2
-  t=$(improve_target "$json" "$1") || return 1
-  text="$2 #kpi/$1"
-  row_size_default text
-  # bounded: a numeric setting
-  id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
-    '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")" runtime-fault) || rc=$?
-  case $rc in
-    0) ;;
-    3) say "improve: a row with that text is already open; claim it: fleet-triage improve claim $1 <its id>"; return 3 ;;
-    4) say "improve: the row went to the outbox for inbox-triage; claim it once it has an id: fleet-triage improve claim $1 <its id>"; return 0 ;;
-    *) say "improve: the add failed ($rc)"; return 1 ;;
-  esac
-  improve_claim_write "$id" "$t"
-  printf '%s claims %s from %s\n' "$id" "$1" "$(jq -r .value <<<"$t")"
-}
-
-# improve claim <kpi> <ar-N|item:slug>: record a row or queue item that already owns the KPI; the
-# board is not written
-improve_claim() {
-  local json t
-  [[ "$2" =~ ^([a-z]+-[0-9]+|item:[a-z0-9][a-z0-9-]*)$ ]] || { say "improve: claim takes a row id (ar-N) or item:<slug>, not $2"; return 2; }
-  json=$(improve_kpis) || return 2
-  t=$(improve_target "$json" "$1") || return 1
-  improve_claim_write "$2" "$t"
-  printf '%s claims %s from %s\n' "$2" "$1" "$(jq -r .value <<<"$t")"
-}
-
-# improve list [--json]: the live claims with their age, and the newest verdicts
-improve_list() {
-  local rows
-  # bounded: a number, flag or timestamp
-  rows=$(effect_lines | jq -sc --argjson now "$(now)" --slurpfile c <(improve_live_closes) "$IMPROVE_JQ"'
-    (open_live($c) | map(.subject)) as $open
-    | {live: (live | map(. + {age_d: (($now - .at) / 86400 | floor), open: (.subject | IN($open[]))})), open_n: ($open | length),
-     verdicts: (map(select(.type == "verdict")) | sort_by(.at) | reverse | .[:20])}') || return 1
-  if [ "$1" = --json ]; then printf '%s\n' "$rows"; return 0; fi
-  jq -r '"live claims: \(.live | length), \(.open_n) on open work",
-    (.live[] | "  \(.subject) \(.kpi) from \(.from) (\(.bound) \(.threshold)), \(.age_d)d\(if .open then "" else ", closed: waits for its verdict" end)"),
-    "verdicts:", (.verdicts[] | "  \(.subject) \(.kpi) \(.verdict) \(.from) -> \(.after // "-")\(if .pr then " (pr:\(.pr))" else "" end)")' <<<"$rows"
-}
+# The ledger and board ops retro shares with the native improve verb (src/triage/mod.rs).
+improve_closes() { bench_store improve-closes <<<"$1"; }
+improve_claim_write() { bench_store improve-claim "$1" <<<"$2"; }
+improve_add() { bench_store improve-add --why "${3:-}" --cause "${4:-}" -- "$1" "$2"; }
 
 # improve_check: retro's read of each live claim. A row closed with a PR, or an item moved to done
 # with one, BENCH_EFFECT_DAYS or more ago gets a verdict from the KPI's 7d value now against the
@@ -162,7 +24,7 @@ improve_list() {
 improve_check() {
   local claims log json since items v line verdict id n=0 imp=0 flt=0 reg=0 unp=0
   IMPROVE_LINE='' IMPROVE_WHY='' IMPROVE_FAIL=''
-  claims=$(effect_lines | jq -sc "$IMPROVE_JQ"'live') || { IMPROVE_FAIL="effect ledger unreadable"; return 1; }
+  claims=$(bench_store improve-live) || { IMPROVE_FAIL="effect ledger unreadable"; return 1; }
   if [ "$claims" = "[]" ]; then IMPROVE_WHY="no live improvement claim"; return 0; fi
   log=$(improve_closes "$claims") || { IMPROVE_FAIL="notes log unreadable"; return 1; }
   json=$(kpi_now "$(now)") || { IMPROVE_FAIL="kpi unreadable"; return 1; }
@@ -214,18 +76,6 @@ improve_check() {
   IMPROVE_LINE="$n checked: $imp improved, $flt flat, $reg regressed, $unp unproven"
 }
 
-# improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]
-cmd_improve() {
-  local usage="usage: fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]"
-  case "${1:-}" in
-    ""|--json) improve_show "${1:-}" ;;
-    file) [ $# -eq 3 ] && [ -n "$3" ] || { say "$usage"; return 2; }; improve_file "$2" "$3" ;;
-    claim) [ $# -eq 3 ] || { say "$usage"; return 2; }; improve_claim "$2" "$3" ;;
-    list) improve_list "${2:-}" ;;
-    *) say "$usage"; return 2 ;;
-  esac
-}
-
 # retro_guard_rows -> one "check(lesson): guard <hash>:<TAB>text<TAB>priority" line per lesson whose sig
 # hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
 # sweep found again in BENCH_GUARD_SEEN or more sweeps (its seen marker, keyed by its file and title; a
@@ -234,15 +84,15 @@ cmd_improve() {
 # Both kinds come from BENCH_LESSONS_CMD --seen, which exits non-zero when the lessons cannot be parsed.
 # The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
+# rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {
-  local doc sig claim since file n h key title last
+  local doc sig claim since file n key title last
   doc=$($BENCH_LESSONS_CMD --seen) && jq -e '.lessons and .seen' <<<"$doc" >/dev/null || return 1
   # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_SEEN" '.lessons as $sigs | .seen[] | select(.seen >= $min)
     | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r title claim file last n; do
-    h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
-    key="check(lesson): guard $h:"
+    key="check(lesson): guard $(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8):"
     printf '%s\t%s lesson "%s" was found again in %s dream sweeps, from %s, last %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
       "$key" "$key" "${claim//, /; }" "$n" "$file" "$last" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
   done
@@ -251,23 +101,25 @@ retro_guard_rows() {
     .lessons[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
     | select($n >= $min) | [$s.sig, $s.claim, $s.since, "\($s.project).md", $n] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r sig claim since file n; do
-    h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
-    key="check(lesson): guard $h:"
+    key="check(lesson): guard $(printf '%s' "$sig" | sha1sum | cut -c1-8):"
     printf '%s\t%s lesson "%s" recurred in %s sessions, from %s, written %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
       "$key" "$key" "${claim//, /; }" "$n" "$file" "$since" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
   done
+  # a lesson file that did not read: the rows above are those of the lessons that did
+  ! jq -e '.unread' <<<"$doc" >/dev/null || return 3
 }
 
-# retro_retire <guard rows>: closes each open lesson row whose lesson left retro_guard_rows, and each
+# retro_retire <guard rows> [part]: closes each open lesson row whose lesson left retro_guard_rows, and each
 # find-the-cause row (cause kpi:<kpi>) whose KPI's 7d value is back to the from of its newest regressed
 # verdict (move reads flat or improved), by their causes. Retro files both as fleet-bench, as triage does,
-# so each retire names its own prefix (--within). An unreadable kpi or effect ledger closes no kpi row.
+# so each retire names its own prefix (--within). An unreadable kpi or effect ledger closes no kpi row,
+# and a lesson file that did not read (part) no lesson row: its lesson is not known to have left.
 retro_retire() {
   local keep=() k c json verdicts
   while IFS=$'\t' read -r k _; do
     [ -n "$k" ] && c=$(key_cause "$k") && keep+=("$c")
   done <<<"$1"
-  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
+  [ -n "${2:-}" ] || AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared lesson rows were not all retired"
   json=$(kpi_now "$(now)") && verdicts=$(effect_lines | jq -sc '[.[] | select(.type == "verdict" and .verdict == "regressed")]') ||
     { say "retro: kpi or the effect ledger unreadable, so no kpi row retires"; return 0; }
@@ -280,25 +132,26 @@ retro_retire() {
     say "retro: the cleared kpi rows were not all retired"
 }
 
-# retro reads each live improvement claim (improve_check), queues no canary (fleet-dispatch
-# keeps DISPATCH_CANARY_KEEP canaries queued, canary_top_up), and keeps exactly one open agent-board row per lesson that keeps recurring
+# retro reads each live improvement claim (improve_check), queues no canary, and keeps exactly one open agent-board row per lesson that keeps recurring
 # (`check(lesson): guard <hash>:`), closing the rest (retro_retire). A KPI past its threshold gets
 # no row here: `fleet-triage improve` names one at a time, and its row carries the check.
 cmd_retro() {
-  local grows why=()
+  local grows rc=0 part="" why=()
   improve_check || { report_outcome FAILED "$IMPROVE_FAIL"; return 1; }
   if [ -n "$IMPROVE_LINE" ]; then say "$IMPROVE_LINE"; else why+=("$IMPROVE_WHY"); fi
-  grows=$(retro_guard_rows) || { report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1; }
+  grows=$(retro_guard_rows) || rc=$?
+  case $rc in 0) ;; 3) part="a lesson file did not read, so no lesson row retires" ;; *) report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1 ;; esac
   if [ -z "$grows" ]; then
-    why+=("no lesson recurred")
-    retro_retire ""
-    if [ -n "$IMPROVE_LINE" ]; then report_outcome WORKED "$IMPROVE_LINE"; return 0; fi
+    why+=("no lesson recurred" ${part:+"$part"})
+    retro_retire "" "$part"
+    if [ -n "$IMPROVE_LINE" ]; then report_outcome WORKED "$IMPROVE_LINE${part:+; $part}"; return 0; fi
     say "${why[*]}"
     report_outcome NOOP "$(IFS=';'; echo "${why[*]}")"
     return 0
   fi
   # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
   AGENTCTL_NAME=$TRIAGE_WRITER board_upsert "$grows" || return 1
-  retro_retire "$grows"
-  upsert_report "$grows" "$IMPROVE_LINE"
+  retro_retire "$grows" "$part"
+  upsert_report "$grows" "$IMPROVE_LINE" "$part"
 }
+# Rust or bash: Rust, `src/triage/` beside improve | carried by: hamster P296 | system: telemetry

@@ -1,8 +1,8 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
-//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The ssh
-//! path (`fleet_host`, `_fh_ssh`, the panel walk) stays in that lib: it runs ssh and tmux.
+//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
+//! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
 //!
-//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and the three roster times) are [`DEFAULTS`];
+//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and FLEET_FETCH_SECS) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
 //! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
 //! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
@@ -62,7 +62,7 @@ pub fn lease_elsewhere() -> bool {
     held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
 }
 
-/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// The machine that holds `lease` (fleet or tools): empty
 /// for this one, the other machine's name, none when no holder is known (a holder named for this machine
 /// is its own lapsed record). Both reads are local, no network.
 pub fn lease_holder(lease: &str) -> Option<String> {
@@ -108,21 +108,24 @@ pub struct Timing {
 }
 
 /// Each roster setting's environment name and default.
-pub const DEFAULTS: [(&str, &str); 5] = [
+pub const DEFAULTS: [(&str, &str); 3] = [
     ("FLEET_HOSTS_GROUP", "fleet_workers"),
     // home-config's group of hosts that run CI
     ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
     // seconds a fetch may take before the roster stays as last fetched
     ("FLEET_FETCH_SECS", "20"),
-    // a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
-    ("FLEET_ROSTER_MAX_SECS", "900"),
-    // seconds after a failed fetch before a read tries again
-    ("FLEET_ROSTER_RETRY_SECS", "60"),
 ];
+
+/// A roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence.
+/// The prefix of what the roster reads say (`crate::said`).
+const TOOL: &str = "fleet-hosts";
+const ROSTER_FRESH_SECS: u64 = 900; // mechanism: a roster younger than one pass cadence is read as it is
+/// Seconds after a failed fetch before a read tries again.
+const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
-    DEFAULTS.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+    crate::table_default(&DEFAULTS, name)
 }
 
 /// What the roster verbs read from the environment.
@@ -160,8 +163,8 @@ impl Cfg {
             timing: (|| {
                 Ok(Timing {
                     fetch_secs: env_secs("FLEET_FETCH_SECS")?,
-                    max_secs: env_secs("FLEET_ROSTER_MAX_SECS")?,
-                    retry_secs: env_secs("FLEET_ROSTER_RETRY_SECS")?,
+                    max_secs: ROSTER_FRESH_SECS,
+                    retry_secs: ROSTER_RETRY_SECS,
                 })
             })(),
         }
@@ -263,7 +266,10 @@ pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
         }
         return true;
     }
-    eprintln!("fleet-hosts: fetching {rf} in {hc} failed, so the roster is as last fetched");
+    crate::said::say(
+        TOOL,
+        &format!("fetching {rf} in {hc} failed, so the roster is as last fetched"),
+    );
     if let Some(st) = &st {
         touch(&with_suffix(st, ".failed"));
     }
@@ -326,13 +332,16 @@ pub fn text(cfg: &Cfg) -> Option<String> {
     }
     let hc = inventory_repo()?;
     let Some(rf) = roster_ref(&hc) else {
-        eprintln!("fleet-hosts: {hc} has no default branch on a remote, so the fleet roster reads as empty");
+        crate::said::say(
+            TOOL,
+            &format!("{hc} has no default branch on a remote, so the fleet roster reads as empty"),
+        );
         return None;
     };
     match &cfg.timing {
         Ok(t) => fresh(&hc, &rf, t),
         Err(e) => {
-            eprintln!("fleet-hosts: {e}");
+            crate::said::say(TOOL, e);
             return None;
         }
     }
@@ -347,7 +356,12 @@ pub fn text(cfg: &Cfg) -> Option<String> {
     match out {
         Some(o) => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
         None => {
-            eprintln!("fleet-hosts: {rf} in {hc} has no ansible/inventory.yml, so the fleet roster reads as empty");
+            crate::said::say(
+                TOOL,
+                &format!(
+                    "{rf} in {hc} has no ansible/inventory.yml, so the fleet roster reads as empty"
+                ),
+            );
             None
         }
     }
@@ -610,8 +624,9 @@ pub fn parse(text: &str, group: &str) -> Result<Vec<Value>, String> {
 /// [`parse`] of the roster text, the reason on stderr and no hosts when it does not parse.
 fn hosts_of(text: &str, group: &str) -> Vec<Value> {
     parse(text, group).unwrap_or_else(|e| {
-        eprintln!(
-            "fleet-hosts: the inventory does not read ({e}), so the fleet roster reads as empty"
+        crate::said::say(
+            TOOL,
+            &format!("the inventory does not read ({e}), so the fleet roster reads as empty"),
         );
         Vec::new()
     })
@@ -855,6 +870,17 @@ mod tests {
     use crate::test_util::Scratch;
 
     #[test]
+    fn a_roster_that_does_not_read_says_so_to_an_in_process_caller_not_to_stderr() {
+        let (hosts, said) = crate::said::kept(|| hosts_of("all: [", "fleet_workers"));
+        assert!(hosts.is_empty());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("fleet-hosts: the inventory does not read"),
+            "{said:?}"
+        );
+    }
+
+    #[test]
     fn host_name_is_what_uname_prints() {
         let out = crate::output(Command::new("uname").arg("-n")).unwrap();
         let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -981,7 +1007,7 @@ all:
     #[test]
     fn each_setting_has_one_default_and_an_unknown_name_has_none() {
         assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
-        assert_eq!(default_of("FLEET_ROSTER_MAX_SECS"), Some("900"));
+        assert_eq!(default_of("FLEET_FETCH_SECS"), Some("20"));
         assert!(DEFAULTS
             .iter()
             .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));

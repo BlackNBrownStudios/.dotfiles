@@ -9,7 +9,7 @@
 
 use std::process::{Command, Stdio};
 
-use super::ctx::{aside, last, piped, run, Ctx};
+use super::ctx::{last, piped, run, Ctx};
 use super::{die, fail, Gate, Stop};
 use crate::land::plumb::lastline;
 
@@ -206,7 +206,7 @@ fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
         eprintln!("agent-land: requeueing {item} behind hold {res} failed: {e}");
         return Ok(());
     }
-    let r = c.aq(&["set", item, &format!("open_pr={}", c.pr_ref)]);
+    let r = c.aq(&["set", item, &format!("open_pr=+{}", c.pr_ref)]);
     if r.rc != 0 {
         eprintln!(
             "agent-land: could not record open_pr:{} on {item}: {}",
@@ -229,7 +229,7 @@ pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
     let Some(line) = c.nwo().filter(|r| ours(r)).and_then(|_| held(c, &res, &[])) else {
         return Ok(());
     };
-    let why = aside(why);
+    let why = crate::text::paren(why);
     if c.own_run() {
         return requeue(c, &res, &line, &format!("{what} failed{why}"));
     }

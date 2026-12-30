@@ -4,8 +4,7 @@
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
 # ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
-# build) borrow them (crate_borrow); tests/pick.sh picks the tests that run one when a change rebuilds
-# its crate (fronts).
+# build) borrow them (crate_borrow).
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
 
@@ -86,8 +85,24 @@ crate_links_at() {
   done
 }
 
+# gone_entries <checkout> <rev> -> the built binary path of each tool whose bash entry (.local/src/<tool>/<tool>)
+# <checkout>'s HEAD has and <rev> deletes, when a workspace member at <rev> still builds it. The old binary is a
+# front that needs that entry (fleet lib's bash_dir) and exits 78 once a fast-forward deletes it, so
+# dotfiles-autopull stages its native build and puts it in before the fast-forward (ar-11572).
+gone_entries() {
+  local path t
+  git -C "$1" diff --name-only --no-renames --diff-filter=D HEAD "$2" -- .local/src 2>/dev/null |
+    while IFS= read -r path; do
+      t=${path#.local/src/}
+      [ "$t" = "${t%%/*}/${t%%/*}" ] || continue
+      t=${t%%/*}
+      bin_crate "$1" "$t" "$2" >/dev/null || continue
+      printf '%s\n' "$1/.local/src/target/release/$t"
+    done
+}
+
 # bin_crate <checkout> <bin> [rev] -> the workspace member dir (relative to <checkout>) whose Cargo.toml
-# declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
+# declares [[bin]] <bin>, the crate a tool's code lives in now that every member builds
 # into the one .local/src/target; read at [rev] when given (a pull builds a head whose members the checkout
 # lacks yet); fails when no member does
 bin_crate() {
@@ -99,6 +114,16 @@ bin_crate() {
     return 0
   done
   return 1
+}
+
+# member_pkgs <checkout> <rev> -> the [package] names, space separated, of the workspace members in the third field of
+# each rust_crates line on stdin, as each member's Cargo.toml at <rev> names it (notes-cli builds the package notes)
+member_pkgs() {
+  local _c _b m
+  while IFS=$'\t' read -r _c _b m; do
+    [ -n "$m" ] || continue
+    crate_file "$1" "$m/Cargo.toml" "$2" | awk '/^\[/ { p = ($0 == "[package]") } p && $1 == "name" { gsub(/"/, "", $3); print $3; exit }'
+  done | tr '\n' ' ' | sed 's/ $//'
 }
 
 # crate_file <checkout> <path> [rev] -> <path>'s content, at [rev] when given, else on disk
@@ -125,3 +150,4 @@ bin_path() {
 # ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
 # Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
 ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
+# Rust or bash: Bash: bootstrap, the installer sources it before the stow, and autopull and dotfiles-deploy use it to build and link the crate fronts that do not exist yet | carried by: stays | system: dispatch

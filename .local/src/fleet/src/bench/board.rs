@@ -3,7 +3,8 @@
 //! render that report, `tree` lists every open row of both owners as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
-use super::vals::{cnt, str_or_empty};
+use super::vals::cnt;
+pub use crate::bench_store::{values, values_in, values_with};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::store::text::cut;
@@ -15,35 +16,6 @@ use std::path::Path;
 /// A board row dispatch may pull: an agent's, in a project whose automation is on.
 pub fn agent_row(r: &Value) -> bool {
     r.at("owner").as_str() == Some("agent") && r.at("automation") != &Value::Bool(false)
-}
-
-/// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
-pub fn values(f: &Path) -> Result<Vec<Value>, String> {
-    values_with(f, |v| v)
-}
-
-/// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
-/// never holds the whole of every row.
-pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
-    values_in_with(&crate::outcomes::read(f)?, &f.display().to_string(), each)
-}
-
-/// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
-pub fn values_in(text: &str, name: &str) -> Result<Vec<Value>, String> {
-    values_in_with(text, name, |v| v)
-}
-
-fn values_in_with(
-    text: &str,
-    name: &str,
-    mut each: impl FnMut(Value) -> Value,
-) -> Result<Vec<Value>, String> {
-    json::stream(text)
-        .map(|r| {
-            r.map(|(v, _)| each(v))
-                .map_err(|_| format!("{name}: not JSON"))
-        })
-        .collect()
 }
 
 /// `$f[0]` of `--slurpfile f`: the file's first value, null when it holds none.
@@ -104,8 +76,8 @@ pub fn uncomment(s: &str) -> String {
 fn board_of(row: &Value) -> String {
     format!(
         "{}/{}",
-        str_or_empty(row, "profile"),
-        str_or_empty(row, "project")
+        crate::json::field(row, "profile"),
+        crate::json::field(row, "project")
     )
 }
 
@@ -141,20 +113,6 @@ pub struct Reads {
     pub owned: Value,
     pub doctor: Value,
     pub room: Value,
-}
-
-impl Reads {
-    /// The files board_reads writes: board.{feed,items,owned,doctor,room} in `dir`.
-    pub fn load(dir: &Path) -> Result<Reads, String> {
-        let f = |n: &str| first(&dir.join(format!("board.{n}")));
-        Ok(Reads {
-            feed: f("feed")?,
-            items: f("items")?,
-            owned: f("owned")?,
-            doctor: f("doctor")?,
-            room: f("room")?,
-        })
-    }
 }
 
 /// The counts of a set of rows (board_json's `counts`); `stale` is how many are doing with no
@@ -199,10 +157,7 @@ fn counts(
             count(&|r| r.or("details", &Value::Arr(vec![])).len() == 0.0),
         ),
         ("no_brief".into(), count(&|r| !brief(r))),
-        (
-            "no_points".into(),
-            count(&|r| r.at("points") == &Value::Null),
-        ),
+        ("no_size".into(), count(&|r| !r.at("size").truthy())),
         (
             "no_epic".into(),
             count(&|r| {
@@ -317,7 +272,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
                 ("age_d".into(), Value::Num(a as f64)),
                 (
                     "text".into(),
-                    Value::Str(cut(&untag(str_or_empty(x, "text")), 90)),
+                    Value::Str(cut(&untag(crate::json::field(x, "text")), 90)),
                 ),
             ])
         })
@@ -346,7 +301,7 @@ const COUNT_KEYS: [&str; 14] = [
     "untriaged",
     "no_detail",
     "no_brief",
-    "no_points",
+    "no_size",
     "no_epic",
     "over_14d",
     "over_30d",
@@ -385,7 +340,7 @@ pub fn table(r: &Value, oldest: usize) -> String {
         d(r.at("queue_active")),
         d(r.at("doctor"))
     );
-    o.push_str("\n| board | rows | doing | stale doing | urgent | high | normal | low | untriaged | no detail | no brief | no points | no epic | >14d | >30d | doctor lines |\n");
+    o.push_str("\n| board | rows | doing | stale doing | urgent | high | normal | low | untriaged | no detail | no brief | no size | no epic | >14d | >30d | doctor lines |\n");
     o.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let boards = r.at("boards").items();
     for b in boards {
@@ -616,8 +571,8 @@ impl<'a> Tree<'a> {
         }
         let key = format!(
             "{}:{}",
-            str_or_empty(row, "project"),
-            str_or_empty(row, "id")
+            crate::json::field(row, "project"),
+            crate::json::field(row, "id")
         );
         match self.item.get(&key).filter(|v| v.truthy()) {
             Some(slug) => format!("agent: {}", show(slug)),
@@ -627,7 +582,7 @@ impl<'a> Tree<'a> {
 
     fn line(&self, row: &Value, depth: usize, board: &str) -> String {
         let mut title =
-            "+ ".repeat(depth) + &cut(&uncomment(&untag(str_or_empty(row, "text"))), 100);
+            "+ ".repeat(depth) + &cut(&uncomment(&untag(crate::json::field(row, "text"))), 100);
         let own = board_of(row);
         if own != board {
             let _ = write!(title, " [{own}]");
@@ -778,7 +733,7 @@ mod tests {
 
     #[test]
     fn titles_lose_their_tags_and_comment() {
-        assert_eq!(untag("fix(a): newest #pts/3"), "fix(a): newest");
+        assert_eq!(untag("fix(a): newest #size/m"), "fix(a): newest");
         assert_eq!(untag("a #x b #y"), "a b");
         assert_eq!(untag("a # b ##c"), "a # b");
         assert_eq!(
@@ -849,7 +804,7 @@ mod tests {
         let t = 1_793_160_000;
         let today = clock::local_day(t);
         let rows = format!(
-            r#"[{{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-1","since":"{today}","details":["goal: x","check: y"],"points":1,"parent":"e"}},
+            r#"[{{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-1","since":"{today}","details":["goal: x","check: y"],"size":"s","parent":"e"}},
                {{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-2","text":"t #x"}},
                {{"profile":"p","project":"b","owner":"agent","state":"open","id":"b-1","automation":false}},
                {{"profile":"p","project":"a","owner":"human","state":"open","id":"h"}}]"#
@@ -940,11 +895,11 @@ mod tests {
             clock::day_of(today - 40),
         );
         [
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-1","priority":"urgent","untriaged":false,"points":3,"parent":"g-100","details":["goal: x","check: y"],"since":"D3","text":"fix(a): newest #pts/3"}"#.to_string(),
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-2","priority":"low","untriaged":true,"points":null,"parent":null,"details":G2,"since":"D40","text":"feat(b): oldest #low"}"#.replace("G2", g2),
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-3","priority":"high","untriaged":false,"points":5,"parent":"g-100","details":["goal: x"],"since":"D20","text":"fix(c): live item"}"#.to_string(),
-            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-4","priority":"high","untriaged":false,"points":5,"parent":"g-100","details":["check: y"],"since":"D3","text":"fix(d): no live item"}"#.to_string(),
-            r#"{"profile":"bnb","project":"other","owner":"agent","state":"open","id":"o-1","priority":"normal","untriaged":false,"points":1,"parent":"o-9","details":["goal: x","check: y"],"since":"D3","text":"chore(e): other board"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-1","priority":"urgent","untriaged":false,"size":"m","parent":"g-100","details":["goal: x","check: y"],"since":"D3","text":"fix(a): newest #size/m"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"open","id":"g-2","priority":"low","untriaged":true,"size":null,"parent":null,"details":G2,"since":"D40","text":"feat(b): oldest #low"}"#.replace("G2", g2),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-3","priority":"high","untriaged":false,"size":"l","parent":"g-100","details":["goal: x"],"since":"D20","text":"fix(c): live item"}"#.to_string(),
+            r#"{"profile":"personal","project":"game","owner":"agent","state":"doing","id":"g-4","priority":"high","untriaged":false,"size":"l","parent":"g-100","details":["check: y"],"since":"D3","text":"fix(d): no live item"}"#.to_string(),
+            r#"{"profile":"bnb","project":"other","owner":"agent","state":"open","id":"o-1","priority":"normal","untriaged":false,"size":"s","parent":"o-9","details":["goal: x","check: y"],"since":"D3","text":"chore(e): other board"}"#.to_string(),
             r#"{"profile":"personal","project":"game","owner":"human","state":"open","id":"g-5","priority":"high","since":"D40","text":"a human row"}"#.to_string(),
             r#"{"profile":"personal","project":"game","owner":"agent","state":"done","id":"g-6","priority":"high","since":"D40","text":"a closed row"}"#.to_string(),
         ]
@@ -986,7 +941,7 @@ mod tests {
             ("untriaged", 1.0),
             ("no_detail", 1.0),
             ("no_brief", 3.0),
-            ("no_points", 1.0),
+            ("no_size", 1.0),
             ("no_epic", 1.0),
             ("over_14d", 2.0),
             ("over_30d", 1.0),

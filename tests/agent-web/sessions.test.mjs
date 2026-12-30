@@ -91,7 +91,7 @@ test("the header draws only the parts with something to act on: a stopped timer 
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /kb-tiles roomy stats|LIVE|DISPATCH|dispatch on/, "the live count is the table's own chip and an on timer says nothing, so no tile restates them");
-  assert.match(html, /<div class="capline"><span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.match(html, /<div class="capline"><span class="captext capwarn" title="shepherd timer stopped">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, />21 sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.doesNotMatch(html, /live sessions have no queue item/, "the live chip is the one live total");
@@ -244,7 +244,7 @@ test("the table is the server's rows in its order, with the state chips and the 
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.match(html, /<button class="" data-ts="ended today" title="ended today">ended today <span class="n">1<\/span><\/button>/);
   assert.doesNotMatch(html, /kb-tile/, "the bucket column already says each row's state, so the states are chips, not tiles");
-  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">live <span class="n">2<\/span>/, "live, the opening view, is the lit first chip");
+  assert.match(html, /<div class="seg fseg kb-scroll"><button class="on" data-ts="">live <span class="n">2<\/span>/, "live, the opening view, is the lit first chip");
   assert.match(html, /<button class="" data-ts="all">all <span class="n">3<\/span>/, "the ended rows are one chip away, under all");
   assert.ok(html.indexOf("seg fseg") < html.indexOf("tqbar"), "the chip row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
@@ -334,7 +334,7 @@ test("from 900px an open session lists the table's rows beside it, the open one 
   await run(`openSession("hub/b:1-id")`);
   const html = boxes.side.innerHTML;
   assert.equal((html.match(/class="srow/g) || []).length, 3, "every row of the table's page");
-  assert.match(html, /<button class="srow on" data-key="hub\/b:1">/, "the open session is marked");
+  assert.match(html, /<button class="srow kb-rowcard on" data-key="hub\/b:1">/, "the open session is marked");
   assert.match(html, /data-ts=/, "the state chips filter it");
   assert.deepEqual(plain(run("__asked")), [], "a read table that holds the open session is not read again to draw it");
   await new Promise(setImmediate);
@@ -508,6 +508,7 @@ test("on a phone the Sessions tab draws the compact rows in place of the table, 
   const h = body();
   assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one compact row each");
   assert.doesNotMatch(h, /<table|<tr/, "phone: no wide table");
+  assert.doesNotMatch(h, /class="panel"/, "phone: no box round the cards");
   mqPhone.matches = false;
 });
 

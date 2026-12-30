@@ -43,6 +43,7 @@ impl Row for Slot {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "host";
     const GLANCE: &'static [&'static str] = &["state", "ran", "job"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -87,7 +88,8 @@ impl Row for Slot {
 /// The queued jobs on both surfaces: what each needs and the hosts that can take it, the ones no
 /// online runner can take under `stuck`.
 impl Row for Queued {
-    const COLUMNS: &'static [&'static str] = &["job", "pool", "ref", "n", "wait", "needs", "can"];
+    const COLUMNS: &'static [&'static str] =
+        &["job", "pool", "ref", "n", "wait", "needs", "can", "starts"];
     const STATES: &'static [&'static str] = &["all", "stuck", "free"];
     const FACETS: &'static [&'static str] = &["pool", "needs", "can"];
     const LEAD: &'static str = "job";
@@ -102,6 +104,7 @@ impl Row for Queued {
             "n" => Val::Num(self.n as f64),
             "wait" => Val::Num(self.wait as f64),
             "needs" => Val::Text(self.labels.join(", ")),
+            "starts" => self.starts.map(|t| t as f64).into(),
             "can" if self.can.is_empty() => Val::None,
             "can" => Val::Text(
                 self.can

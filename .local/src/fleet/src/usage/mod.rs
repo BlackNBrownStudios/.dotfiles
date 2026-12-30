@@ -1,6 +1,6 @@
-//! agent-usage's Rust side: what a Claude session cost, in tokens, models, wall time and dollars.
-//! The verbs in [`VERBS`] run native behind its front; the bash entry keeps the rest, and its
-//! header is the one usage text.
+//! agent-usage: what a Claude session cost, in tokens, models, wall time and dollars, and what the
+//! fleet pays this month (`budget`). Native in full: [`cli`] serves every verb in [`VERBS`], and
+//! `usage.txt` is the one usage text.
 //!
 //! Two sources, and they are not equivalent:
 //! 1. Prometheus: Claude Code's own OTel metrics, keyed by `session_id`, which is also the
@@ -20,6 +20,7 @@
 //! the registry and nothing else. `session` and `backfill` may query Prometheus.
 
 pub mod backfill;
+pub mod budget;
 pub mod burn;
 mod burn_lanes;
 mod burn_peers;
@@ -28,8 +29,9 @@ mod burn_scan;
 mod burn_sources;
 pub mod changelog;
 mod check;
-mod command_words;
+pub(crate) mod command_words;
 pub mod export;
+mod fleet_cost;
 pub mod langfuse;
 pub mod registry;
 pub mod requests;
@@ -37,6 +39,9 @@ pub mod session;
 pub mod spend;
 pub mod tokens;
 pub mod transcript;
+mod wakes;
+
+use std::path::{Path, PathBuf};
 
 use crate::front::Verb;
 
@@ -52,12 +57,30 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("langfuse", langfuse::run),
     ("spend", spend::run),
     ("export", export::run),
+    ("fleet-cost", fleet_cost::run),
+    ("wakes", wakes::run),
+    ("budget", budget::run),
 ];
 
-/// agent-usage has no store ops: `store` is a usage error, as any other unknown verb is.
-pub fn store(_args: &[String]) -> i32 {
-    eprintln!("agent-usage: store has no ops");
-    2
+const USAGE_TEXT: &str = include_str!("usage.txt");
+
+/// The whole command line: a verb in [`VERBS`] runs, no verb or `-h` prints the usage, and an
+/// unknown one is refused with it.
+pub fn cli(args: &[String]) -> i32 {
+    let (verb, rest) = match args.split_first() {
+        Some((verb, rest)) => (verb.as_str(), rest),
+        None => ("", args),
+    };
+    if matches!(verb, "" | "-h" | "--help" | "help") {
+        return put(USAGE_TEXT);
+    }
+    match VERBS.iter().find(|(name, _)| *name == verb) {
+        Some((_, run)) => run(rest),
+        None => {
+            eprint!("agent-usage: unknown command '{verb}'\n{USAGE_TEXT}");
+            1
+        }
+    }
 }
 
 /// A verb's command line: its one positional (the last wins) and its flags.
@@ -117,6 +140,43 @@ fn put(text: &str) -> i32 {
         }
         _ => 0,
     }
+}
+
+/// The `*.jsonl` files one level under the folders of `root` whose name `dir` passes and whose mtime
+/// (epoch seconds) `fresh` passes, in byte order.
+fn jsonl_under(
+    root: &Path,
+    dir: impl Fn(&str) -> bool,
+    fresh: impl Fn(f64) -> bool,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for d in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if !dir(&d.file_name().to_string_lossy()) {
+            continue;
+        }
+        for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            let p = f.path();
+            let new = f
+                .metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|t| fresh(t.as_secs_f64()));
+            if new && p.extension().is_some_and(|e| e == "jsonl") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Where Claude Code keeps its transcripts: `$PROJECTS_ROOT`, else `~/.claude/projects`.
+fn projects_root() -> PathBuf {
+    std::env::var_os("PROJECTS_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".claude/projects"))
 }
 
 /// A verb called without its positional: its usage line, exit 2.

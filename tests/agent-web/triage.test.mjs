@@ -59,6 +59,28 @@ const REVIEW = {
   live: ["0123456789", "abcdefabcd"],
 };
 
+// Serialized hub-core parts beside the task rows; action tests use the real shared drawer.
+const cols = ["title", "project", "source", "since", "hold", "answer"].map((key, i) => ({ key, name: ["line", "project", "source", "age", "why held", "kept answer"][i], num: key === "since" }));
+const fixtureTable = () => ({ kind: "table", pre: "i", id: "qi", hint: "search, or project:dotfiles source:red -owner:agent", view: TABLE, cols,
+  empty: { text: "Nothing waits in the outbox or a project's inbox." }, rows: LINES.map((l, i) => ({ cells: [
+    { v: l.words, ctl: { ctl: "inbox-approve", target: String(i), lead: true } },
+    { v: l.from, ...(l.owner == null ? { tone: "dim" } : { href: `#projects/${l.from}` }) },
+    { v: l.source }, { v: l.since == null ? "-" : i === 0 ? "3h00m" : "10m" },
+    { v: l.held?.text || "", tone: "warn" },
+    { v: l.off ? `${l.held.text}: no sweep reads it` : l.says?.text || "no kept answer yet: Propose keeps one", tone: "dim", ctl: { ctl: "inbox-actions", target: String(i), intake: [
+      ...[["file", "File as..."], ["dup", "Dup of..."], ["skip", "Skip: why"], ["sheet", "To sheet"]].map(([key, label]) => ({ key, label, off: l.off || !l.hash ? { role: "note", text: "unkept" } : null })),
+      ...(l.owner == null ? [{ key: "move", label: "Move to...", off: l.off ? { role: "note", text: "off" } : null }] : []),
+      { key: "edit", label: "Edit" }, { key: "drop", label: "Drop" },
+    ] } },
+  ] })) });
+REVIEW.page = [{ id: "inbox", parts: [
+  { kind: "line", runs: [{ text: { text: "runner" }, tone: "dim" }, { text: { text: "inbox-triage" }, href: "#sessions/runners/inbox-triage" }, { text: { text: ": on" }, tone: "dim" }] },
+  { kind: "ctl", ctl: "inbox-review", target: "" },
+  { kind: "line", runs: [{ text: { text: "#inbox/off:" }, tone: "dim" }, { text: { text: "game" }, tone: "warn" }, { text: { text: "every project in Flow, intake" }, href: "#flow/gates" }] },
+  { kind: "ctl", ctl: "inbox-switches", target: "" },
+  fixtureTable(),
+] }];
+
 let posts = [], prompts = [], asks = [], reads = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
@@ -72,7 +94,7 @@ const ctx = vm.createContext({
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "app.js", "table.js", "page.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
 
@@ -90,22 +112,32 @@ const click = async (t, i, extra = {}) => {
 };
 const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
+test("the shipped page loads the shared drawer before inbox control registration", () => {
+  const html = readFileSync(new URL("../src/index.html", dir), "utf8");
+  assert.ok(html.indexOf('/static/page.js') < html.indexOf('/static/triage.js'));
+});
+
 test("the inbox is the shared table: its bar, sortable headers, state tiles, and each line's project, source, age, why held and kept answer", async () => {
   const h = await shown();
-  assert.doesNotMatch(h, /<h2/, "the rail's panel head names it; the panel draws no head of its own");
+  assert.doesNotMatch(h.replace(/<dialog[^]*?<\/dialog>/g, ""), /<h2/, "the rail's panel head names it; the panel draws no head of its own (the Filters sheet's title is the kit's)");
   assert.match(h, /<div data-tbl="i">/, "its view keys are the i-prefixed ones");
   assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
   assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");
   for (const label of ["line", "project", "age", "source", "why held", "kept answer"]) assert.match(h, new RegExp(`title="sort by ${label}">${label}<`));
   assert.match(h, /data-fkey="owner"/, "the undrawn owner column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
-  assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on/);
+  assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>.*: on/);
   assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
-  // The cells follow the server's column order, as the headers do.
-  assert.match(row(h, "fix waybar chip"), /fix waybar chip<\/td><td><span class="muted">outbox<\/span><\/td><td>3h00m<\/td><td>human<\/td><td><\/td><td><div class="muted">file on dotfiles: fix\(waybar\): x<\/div>/);
-  assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a><\/td><td>10m<\/td><td>follow-up<\/td><td><span class="warn">left: needs a human call<\/span><\/td>/);
-  assert.match(row(h, "new idea"), /<td>-<\/td><td>capture<\/td>.*no kept answer yet: Propose keeps one/, "a line outside the log's window has no age");
-  assert.match(row(h, "jump"), /<td>-<\/td><td>red<\/td><td><span class="warn">inbox off<\/span><\/td>/);
+  const kept = row(h, "fix waybar chip"), inbox = row(h, "P6 review");
+  assert.match(kept, /fix waybar chip/);
+  assert.match(kept, /class="muted">outbox/);
+  assert.match(kept, /3h00m/);
+  assert.match(kept, /file on dotfiles: fix\(waybar\): x/);
+  assert.match(inbox, /href="#projects\/agent-runtime">agent-runtime/);
+  assert.match(inbox, /10m/);
+  assert.match(inbox, /class="warn">left: needs a human call/);
+  assert.match(row(h, "new idea"), /no kept answer yet: Propose keeps one/);
+  assert.match(row(h, "jump"), /class="warn">inbox off/);
 });
 
 test("a search, a tile or a sort reads the server's view under the i keys, and the URL keeps it", async () => {
@@ -136,7 +168,7 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   const h = await shown();
   assert.match(h, /data-t="inbox" data-p="home\/agent-runtime" data-v="off"[^>]*>agent-runtime on<\/button>/);
   assert.match(h, /data-t="inbox" data-p="home\/game" data-v="on"[^>]*>game <span class="warn">off<\/span><\/button>/);
-  assert.match(h, /every project in <a class="wl" href="#flow\/gates">Flow, intake<\/a>/);
+  assert.match(h, /href="#flow\/gates">every project in Flow, intake<\/a>/);
   await click("inbox", 0, { dataset: { t: "inbox", p: "home/game", v: "on" } });
   assert.deepEqual(posts, [["/api/action/project-switch", { profile: "home", target: "game", field: "inbox", value: "on", confirm: true }]]);
   assert.match(panel.innerHTML, /game inbox on\./);
@@ -163,6 +195,7 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
   assert.match(inbox, /data-t="drop" data-i="2"[^>]*>Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
   assert.match(off, /data-t="approve" data-i="3" aria-label="approve"[^>]* disabled/);
+  assert.match(off, /<td[^>]*><input type="checkbox" data-t="approve"/, "the tick box leads the line's cell");
   assert.match(off, /data-t="drop" data-i="3"[^>]*>Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
@@ -233,8 +266,8 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await shown();
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
-  run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "agentctl-inbox-triage --report --json: no such command" }] }); tri.render();`);
-  assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  run(`tri.data.page[0].parts.unshift({ kind: "line", runs: [{ text: { text: "not read: notes inbox-triage --report --json: no such command" }, tone: "bad" }] }); tri.render();`);
+  assert.match(panel.innerHTML, /class="bad">not read: notes inbox-triage --report --json: no such command<\/span>/);
 });
 
 

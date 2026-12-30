@@ -103,7 +103,7 @@ impl Progs for Real {
 }
 
 /// Where the cause list comes from: RED_CAUSES_FILE (fleet-dispatch reap reads the list once a pass) when set,
-/// else `fleet-triage triage --causes` bounded by RED_CAUSES_TIMEOUT_S.
+/// else `fleet-triage triage --causes` bounded by 60 s.
 struct Causes {
     file: String,
     secs: String,
@@ -112,13 +112,11 @@ struct Causes {
 impl Causes {
     fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).unwrap_or_default();
-        let secs = var("RED_CAUSES_TIMEOUT_S");
-        // mechanism: a bound on one read, past which the close goes through, no operator choice; measured: six
-        // reads took 7.5 to 10.1 s on the workstation at load 2.6 to 5 (2026-12-16)
-        let secs = if secs.is_empty() { "60".into() } else { secs };
         Causes {
             file: var("RED_CAUSES_FILE"),
-            secs,
+            // mechanism: a bound on one read, past which the close goes through, no operator choice; measured: six
+            // reads took 7.5 to 10.1 s on the workstation at load 2.6 to 5 (2026-12-16)
+            secs: "60".into(),
         }
     }
 }
@@ -163,15 +161,32 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
         }
         "red-causes-file" => {
             let f = Path::new(c.need("--file")?);
-            if json_cause_needs(&item).is_empty() {
-                return Ok(0);
-            }
-            let read = f.exists() || red_causes_file(p, &Causes::from_env(), f)?;
-            crate::call::emit(f.to_string_lossy().as_bytes());
-            Ok(if read { 0 } else { 3 })
+            Ok(match causes_file(&item, f)? {
+                None => 0,
+                Some(read) => {
+                    crate::call::emit(f.to_string_lossy().as_bytes());
+                    if read {
+                        0
+                    } else {
+                        3
+                    }
+                }
+            })
         }
         op => Err(format!("store: no op {op}")),
     }
+}
+
+/// The pass's red causes list `f` a red close of `item` reads (fleet-dispatch reap's RED_CAUSES_FILE): None
+/// for an item whose close reads no cause, else whether the list was read (written now, or by an earlier close
+/// of this pass); a list that could not be read leaves `f` empty.
+pub(crate) fn causes_file(item: &Value, f: &Path) -> Result<Option<bool>, String> {
+    if json_cause_needs(item).is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        f.exists() || red_causes_file(&Real, &Causes::from_env(), f)?,
+    ))
 }
 
 /// red-causes-file's write: the cause list into `f` through `f.tmp`; false when it could not be read, `f` then empty.
@@ -563,7 +578,7 @@ pub(crate) fn watch_close_held(p: &dyn Progs, st: &Path, w: &str, epoch: &str) -
     route_owned(p, w).is_none() && quarantine(p, w).is_none()
 }
 
-/// cause_needs of a queue item's JSON: the red-cause-needs op, which fleet-dispatch's reap_red_causes reads.
+/// cause_needs of a queue item's JSON: the red-cause-needs op, which causes_file reads for fleet-dispatch's reap closes.
 fn json_cause_needs(j: &Value) -> Vec<String> {
     let (tags, title) = json_red(j);
     cause_needs(&Red {

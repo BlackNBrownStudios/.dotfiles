@@ -25,14 +25,34 @@ pub(super) struct Gate<'a> {
     pub dry: bool,
 }
 
-/// The id of the first ask for this plan, in any project, that `keep` holds to.
+/// The id of the first ask for this plan, in any project, that `keep` holds to. The ask names the plan
+/// by whichever path the add that posted it was given, and a plan sits both in an account's plans and in
+/// its `_live/` mirror: so a path matches itself, or one of the same file name when either is in `_live/`.
+/// Two projects' plans of one name elsewhere stay two plans.
 fn plan_ask(root: &Path, plan: &str, keep: impl Fn(&Ask) -> bool) -> Option<String> {
-    let want = format!("plan-epic-answer {plan} ");
     files(root, Scope::All).into_iter().find_map(|f| {
         let ask = Ask::read(&f)?;
-        let mine = format!("{} ", ask.get("resume")).contains(&want);
+        let mine = resume_plan(ask.get("resume")).is_some_and(|p| same_plan(p, plan));
         (mine && keep(&ask)).then(|| ask.id_or(&f).to_string())
     })
+}
+
+/// The plan a `run: plan-epic-answer <plan> <project>` resume names: everything up to its last word, so a
+/// path with a space in it stays whole (a project name has none).
+fn resume_plan(resume: &str) -> Option<&str> {
+    let (_, rest) = resume.split_once("plan-epic-answer ")?;
+    rest.trim_end().rsplit_once(' ').map(|(p, _)| p)
+}
+
+/// One plan at `a` and `b`: the same path, or the same file name with either in a `_live/` mirror.
+fn same_plan(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    let live = |p: &Path| {
+        p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|d| d == "_live")
+    };
+    a == b || (a.file_name() == b.file_name() && (live(a) || live(b)))
 }
 
 /// The id of a live ask for this plan, whose answer files the epic.
@@ -88,6 +108,9 @@ fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
         why: "its open phases are work nobody queued",
         context: &context,
         resume: &resume,
+        task: "",
+        blocker: "",
+        agent: "",
         question: &question,
     })
     .unwrap_or_else(|why| {
@@ -148,9 +171,10 @@ fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
 pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let verdicts = planfile::verdicts(n, None, None, &[plan.to_string()]);
     let Some(v) = verdicts.first() else {
-        if let Some(id) = plans::read(plan).and_then(|t| plans::epic_id(&t)) {
-            close_moot_ask(g, plan, &format!("is {id}"));
-        }
+        // no `epic: new` line: the plan passes this gate, so an ask to approve its epic asks nothing
+        let id = plans::read(plan).and_then(|t| plans::epic_id(&t));
+        let state = id.map_or("is no new one".to_string(), |id| format!("is {id}"));
+        close_moot_ask(g, plan, &state);
         return Ok(());
     };
     let line = v.split_once('\t').map_or(v.as_str(), |(_, x)| x);
@@ -177,5 +201,40 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
             Err(die(format!("{plan}: its epic: new proposal was dropped ({why}): name an open epic on its epic: line, or propose another")))
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resume_plan, same_plan};
+
+    #[test]
+    fn a_resume_names_its_plan_whole_though_its_path_has_a_space() {
+        assert_eq!(
+            resume_plan("run: plan-epic-answer /t/sb space/my-plan.md level"),
+            Some("/t/sb space/my-plan.md")
+        );
+        assert_eq!(resume_plan("run: other /p.md level"), None);
+    }
+
+    #[test]
+    fn a_plan_is_its_path_or_its_live_mirror_never_another_projects_plan_of_one_name() {
+        assert!(same_plan("/a/plans/x.md", "/a/plans/x.md"));
+        assert!(same_plan(
+            "/h/.agent/plans/_live/x.md",
+            "/h/.claude-bnb/plans/x.md"
+        ));
+        assert!(same_plan(
+            "/h/.claude/plans/x.md",
+            "/h/.agent/plans/_live/x.md"
+        ));
+        assert!(!same_plan(
+            "/h/.agent/plans/a/refactor.md",
+            "/h/.agent/plans/b/refactor.md"
+        ));
+        assert!(!same_plan(
+            "/h/.agent/plans/_live/x.md",
+            "/h/.claude/plans/y.md"
+        ));
     }
 }

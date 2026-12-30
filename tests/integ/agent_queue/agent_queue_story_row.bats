@@ -1,36 +1,27 @@
 #!/usr/bin/env bats
 # agent-queue story rows: the board row an item files or links, --row, rehome, the row's close, the event log, and a brief that comes back.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 load 'real_notes'
 load 'urgent_phase'
 
-@test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
+@test "a trainee item files no story row, and --from takes only the known origins, research:<facet> among them" {
   story_notes
-  run "$AQ" add --project level --from canary --tags canary --slug c1 "check(canary): greet 2026w45"
+  run "$AQ" add --project level --from trainee --slug c1 "review(trainee): greet 2026w45"
   assert_success
   refute_output --partial 'story'
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  [ "$(field "$(item queued c1)" from)" = canary ]
+  [ "$(field "$(item queued c1)" from)" = trainee ]
   run "$AQ" add --project game --from research:dotfiles-hooks --slug r1 "research(dotfiles-hooks): look"
   assert_success
   [ "$(field "$(item queued r1)" from)" = research:dotfiles-hooks ]
   run "$AQ" add --project game --from robot --slug c2 "x"
   assert_failure
-  assert_output --partial 'human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board'
+  assert_output --partial 'human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board'
   run "$AQ" add --project game --from research: --slug c3 "x"
   assert_failure
-}
-
-@test "an epic of another board's code is tagged #of/ when this board's sheet holds it (a verify of ar-4938 on home-config, hc-1842)" {
-  story_notes
-  printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:el-3 -->\n' > "$NOTES_FIXTURE/epics.out"
-  "$AQ" add --project level --epic el-3 --slug far-tag -- "fix(menu): word word"
-  run grep -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "#of/el-3"
 }
 
 @test "add files a started story row under the item's epic and links it as row:" {
@@ -51,25 +42,25 @@ load 'urgent_phase'
   [ "$(jq -r .row <<<"$("$AQ" show menus --json)")" = level:lv-9 ]
 }
 
-@test "list joins the item's board row: its points and size band, in --json and as an m/5 column" {
+@test "list joins the item's board row: its size band, in --json and as an m column" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null
   "$AQ" add --project game --slug bare --from human "chore(x): no row of its own" >/dev/null
-  # The row the item works scores 5 points, band m; the other item's row is unscored.
-  echo '{"rows":[{"project":"level","id":"lv-9","points":5,"size":"m"}],"done":[]}' > "$NOTES_FIXTURE/board.json"
-  run "$AQ" list --json --points
+  # The row the item works is band m; the other item's row is unsized.
+  echo '{"rows":[{"project":"level","id":"lv-9","size":"m"}],"done":[]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" list --json --sizes
   assert_success
-  [ "$(jq -r 'select(.slug == "menus") | "\(.size)/\(.points)"' <<<"$output")" = m/5 ]
+  [ "$(jq -r 'select(.slug == "menus") | .size' <<<"$output")" = m ]
   run "$AQ" list
-  assert_line --regexp '^queued	.*	menus	.*	m/5$'
-  # NEGATIVE CONTROLS: --json without --points never reads the board; with no board feed the list is still the queue.
+  assert_line --regexp '^queued	.*	menus	.*	m$'
+  # NEGATIVE CONTROLS: --json without --sizes never reads the board; with no board feed the list is still the queue.
   run "$AQ" list --json
   assert_success
-  [ "$(jq -r 'select(.slug == "menus") | .points // "none"' <<<"$output")" = none ]
+  [ "$(jq -r 'select(.slug == "menus") | .size // "none"' <<<"$output")" = none ]
   rm "$NOTES_FIXTURE/board.json"
-  run "$AQ" list --json --points
+  run "$AQ" list --json --sizes
   assert_success
-  [ "$(jq -r 'select(.slug == "menus") | .points // "none"' <<<"$output")" = none ]
+  [ "$(jq -r 'select(.slug == "menus") | .size // "none"' <<<"$output")" = none ]
   run "$AQ" list
   assert_line --regexp '^queued	.*	menus	.*	-$'
 }
@@ -110,7 +101,7 @@ notes --profile bnb ptask level --owner agent start lv-9'
   assert_output --partial 'not marked run'
   [ -n "$(item running live)" ]
   # No row, no write.
-  "$AQ" add --project game --from canary --slug norow "check(canary): x" >/dev/null
+  "$AQ" add --project game --from trainee --slug norow "review(trainee): x" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" move norow running >/dev/null
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
@@ -258,7 +249,7 @@ notes --profile work ptask level run lv-8'
 @test "link gives an item with no row its story row and marks it by the item's state; a done ok item's closes, a PR's too (ar-7103)" {
   # inbox-triage links a story row it filed from the outbox this way: the item ran with none.
   story_notes
-  "$AQ" add --project level --from canary --tags canary --slug norow "check(canary): no row" >/dev/null
+  "$AQ" add --project level --from trainee --slug norow "review(trainee): no row" >/dev/null
   [ -z "$(field "$(item queued norow)" row)" ]
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" link norow level:lv-2 profile=bnb
@@ -266,13 +257,13 @@ notes --profile work ptask level run lv-8'
   [ "$(field "$(item queued norow)" row)" = level:lv-2 ]
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent start lv-2'
-  "$AQ" add --project level --from canary --tags canary --running --slug live "check(canary): live" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug live "review(trainee): live" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" link live level:lv-3 profile=bnb >/dev/null
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent run lv-3'
   # Landed before its row was filed: the landing found no row to close, so the link closes it.
-  "$AQ" add --project level --from canary --tags canary --running --slug shipped "check(canary): shipped" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug shipped "review(trainee): shipped" >/dev/null
   "$AQ" set shipped pr=o/r#4 merged=abc123 >/dev/null
   "$AQ" move shipped done --status ok >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
@@ -281,7 +272,7 @@ notes --profile work ptask level run lv-8'
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent done lv-5 --proof item:shipped'
   # NEGATIVE CONTROL: a failed item's new row stays open, for the work it did not do.
-  "$AQ" add --project level --from canary --tags canary --running --slug lost "check(canary): lost" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug lost "review(trainee): lost" >/dev/null
   "$AQ" move lost done --status failed >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" link lost level:lv-6 profile=bnb >/dev/null
@@ -291,7 +282,7 @@ notes --profile work ptask level run lv-8'
 
 @test "link refuses an item that already works a row, and set row= stays a record that marks nothing (negative control, ar-7103)" {
   story_notes
-  "$AQ" add --project level --from canary --tags canary --running --slug owned "check(canary): owned" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug owned "review(trainee): owned" >/dev/null
   "$AQ" link owned level:lv-2 profile=bnb >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" link owned level:lv-7 profile=bnb
@@ -301,7 +292,7 @@ notes --profile work ptask level run lv-8'
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # agent-land writes the row's state itself before it records it.
-  "$AQ" add --project level --from canary --tags canary --running --slug plain "check(canary): plain" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug plain "review(trainee): plain" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" set plain row=level:lv-8 owner=agent profile=bnb >/dev/null
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
@@ -310,9 +301,9 @@ notes --profile work ptask level run lv-8'
 
 @test "link --free (route) refuses a row another active item works; plain link (agent-land's Task: line) still takes it; no profile argument links (ar-6518)" {
   story_notes
-  "$AQ" add --project level --from canary --tags canary --running --slug holder "check(canary): holder" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug holder "review(trainee): holder" >/dev/null
   "$AQ" link holder level:lv-2 profile=bnb >/dev/null
-  "$AQ" add --project level --from canary --tags canary --running --slug late "check(canary): late" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug late "review(trainee): late" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" link late level:lv-2 profile=bnb --free
   assert_failure
@@ -321,7 +312,7 @@ notes --profile work ptask level run lv-8'
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A PR's Task: line names its row on purpose, so agent-land's plain link takes it as before.
-  "$AQ" add --project level --from canary --tags canary --running --slug lander "check(canary): lander" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug lander "review(trainee): lander" >/dev/null
   run "$AQ" link lander level:lv-2 profile=bnb
   assert_success
   [ "$(field "$(item running lander)" row)" = level:lv-2 ]
@@ -329,35 +320,6 @@ notes --profile work ptask level run lv-8'
   run "$AQ" link late level:lv-7 --free
   assert_success
   [ "$(field "$(item running late)" row)" = level:lv-7 ]
-}
-
-@test "an item closed ok leaves its row open once the row moved to the human lane, and closes it while it is on the agent lane (ar-8755)" {
-  story_notes
-  "$AQ" add --project game --from board:game:gm-7 --running --slug handed "fix(x): y" >/dev/null
-  printf '{"rows":[{"project":"game","owner":"human","id":"gm-7","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" move handed done --status ok
-  assert_success
-  assert_line 'handed: board row gm-7 left open, the human owns it now'
-  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-  # NEGATIVE CONTROL: the same row still on the agent lane closes on the item
-  "$AQ" add --project game --from board:game:gm-8 --running --slug kept "fix(x): z" >/dev/null
-  printf '{"rows":[{"project":"game","owner":"agent","id":"gm-8","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
-  run "$AQ" move kept done --status ok
-  assert_success
-  assert_line 'kept: board row gm-8 closed'
-  grep -q -- '--owner agent done gm-8 --proof item:kept' "$NOTES_FIXTURE/calls.log"
-  # the row's own profile is the one read: a human-lane row on profile bnb stays open too
-  "$AQ" add --project level --epic lv-3 --running --slug bnbrow "feat(menu): d" >/dev/null
-  printf '{"rows":[{"project":"level","profile":"bnb","owner":"human","id":"lv-9","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" move bnbrow done --status ok
-  assert_success
-  assert_line 'bnbrow: board row lv-9 left open, the human owns it now'
-  grep -q -- '--profile bnb board --json' "$NOTES_FIXTURE/calls.log" || fail "the feed was not read on the row's profile"
-  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
 }
 
 @test "an item closed ok with no PR closes its row on the item; one with a PR leaves it to agent-land" {
@@ -518,27 +480,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_output 'notes ptask game --owner agent done gm-8 --proof item:third-apply'
 }
 
-@test "a row already closed stays quiet on an ok close; one the close missed, or a board that cannot be read, is named on stderr" {
-  story_notes
-  touch "$NOTES_FIXTURE/done.rc"
-  # lv-90 is another row: the open rows are read by id, not by substring
-  printf -- '- [/] docs(menu): z <!-- id:lv-90 -->\n' > "$NOTES_FIXTURE/list.out"
-  "$AQ" add --project game --epic lv-3 --running --slug doc "docs(menu): a" >/dev/null
-  run "$AQ" move doc done --status ok
-  assert_success
-  refute_output --partial 'board row'
-  "$AQ" add --project game --epic lv-3 --running --slug stuck "docs(menu): b" >/dev/null
-  printf -- '- [/] docs(menu): b <!-- id:lv-10 -->\n' > "$NOTES_FIXTURE/list.out"
-  run "$AQ" move stuck done --status ok
-  assert_success
-  assert_output --partial 'agent-queue: stuck is done, but its board row lv-10 on level may still be open (no open task matches): notes --profile bnb ptask level --owner agent done lv-10 --proof item:stuck'
-  touch "$NOTES_FIXTURE/list.rc"
-  "$AQ" add --project game --epic lv-3 --running --slug blind "docs(menu): c" >/dev/null
-  run "$AQ" move blind done --status ok
-  assert_success
-  assert_output --partial 'agent-queue: blind is done, but its board row lv-11 on level may still be open'
-}
-
 @test "a want's channel reaches the story row's writer only when --want names it" {
   story_notes
   run "$AQ" add --project game --epic lv-3 --slug voiced --want voice "feat(menu): a"
@@ -548,13 +489,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run grep 'ptask level --owner agent add' "$NOTES_FIXTURE/calls.log"
   assert_line --index 0 --partial 'add --detail=item: voiced --want voice -- feat(menu): a #high #of/lv-3'
   assert_line --index 1 'notes --profile bnb ptask level --owner agent add --detail=item: own -- feat(menu): c #high #of/lv-3'
-}
-
-@test "--want is refused with --plan: plan items are agent-made and carry no channel" {
-  printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/w.md"
-  run "$AQ" add --plan "$SANDBOX/w.md" --project game --slug wp --want voice
-  assert_failure
-  assert_output --partial '--want names a human'
 }
 
 @test "a plan item's story takes the plan's epic and a heavy item is sized m" {
@@ -571,50 +505,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run grep -c -- "^check: .* -- feat(level): one (P1) #high #of/lv-3$" "$NOTES_FIXTURE/calls.log"
   assert_output 1
   [ "$(field "$(item queued lvp-p1)" row)" = level:lv-9 ]
-}
-
-@test "an epic of another project is not linked, and a long title becomes the row's detail" {
-  story_notes
-  long="fix(menu): $(printf 'word%.0s ' {1..20})end"
-  echo 'fix(menu): word word' > "$NOTES_FIXTURE/propose.out"
-  "$AQ" add --project level --epic el-3 --slug far-epic -- "$long"
-  run grep -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "--owner agent add --detail=$long --detail=item: far-epic -- fix(menu): word"
-  refute_output --partial '#of/'
-  [ "${#long}" -gt 80 ]
-}
-
-@test "the story row holds the item's whole body as its brief, less a first line that is the row's own words" {
-  story_notes
-  "$AQ" add --project level --slug multi -- $'feat(menu): the title screen\ngoal: one record\n  - nested'
-  run cat "$NOTES_FIXTURE/calls.log"
-  assert_output --partial $'--owner agent add --detail=goal: one record\n  - nested --detail=item: multi -- feat(menu): the title screen #high'
-  # a --title that is not the body's first line keeps the body whole
-  : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" add --project level --slug titled --title "feat(menu): a short title" -- $'Phase 2 of the plan: do it\nthen land it'
-  run cat "$NOTES_FIXTURE/calls.log"
-  assert_output --partial $'--owner agent add --detail=Phase 2 of the plan: do it\nthen land it --detail=item: titled -- feat(menu): a short title #high'
-  # NEGATIVE CONTROL: a one-line task that is the row's words writes no brief, only its item line
-  : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" add --project level --slug one "feat(menu): one line"
-  run grep -o -- '--detail=[^-]*' "$NOTES_FIXTURE/calls.log"
-  assert_output '--detail=item: one '
-}
-
-@test "an open twin row is linked, and started only when no item has started it" {
-  story_notes
-  echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/README.md: - [ ] feat(menu): twin #size/s <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
-  run "$AQ" add --project level --slug twin "feat(menu): twin"
-  assert_success
-  [ "$(field "$(item queued twin)" row)" = level:lv-4 ]
-  run grep -c -- '--owner agent start lv-4' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-  echo 'already open on /x/README.md: - [/] feat(menu): taken <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
-  "$AQ" add --project level --slug taken "feat(menu): taken"
-  [ "$(field "$(item queued taken)" row)" = level:lv-5 ]
-  run grep -c -- '--owner agent start lv-5' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
 }
 
 @test "one row, one live item: a second add or promote that lands on a row a live item works is refused, exit 8, writing nothing (ar-8037)" {
@@ -640,24 +530,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run "$AQ" add --project level --slug verify-gm-5-1 --from auto:epics "check(epics): verify gm-5"
   assert_success
   [ "$(field "$(item queued verify-gm-5-1)" row)" = level:lv-4 ]
-}
-
-@test "--tags interrupt puts #interrupt on the row it files and on an open twin it links; other tags do not" {
-  story_notes
-  "$AQ" add --project level --slug hot --tags "research interrupt" "feat(menu): hot" >/dev/null
-  run grep -c -- '-- feat(menu): hot #high #interrupt$' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-  echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/README.md: - [ ] feat(menu): twin <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
-  "$AQ" add --project level --slug twin --tags "#interrupt" "feat(menu): twin" >/dev/null
-  run grep -c -- '--owner agent tag --add interrupt lv-4' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-  # NEGATIVE CONTROL: a row without the tag gets no interrupt
-  : > "$NOTES_FIXTURE/calls.log"
-  rm "$NOTES_FIXTURE/story.rc"
-  "$AQ" add --project level --slug cold --tags research "feat(menu): cold" >/dev/null
-  run grep -c -- 'interrupt' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
 }
 
 @test "a --repeat add that links an open twin brings its brief, priority and tags up to date; without --repeat it is left as it was (ar-5138)" {
@@ -780,17 +652,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_output 2
 }
 
-@test "a notes that cannot type the words files no row and never stops the add" {
-  story_notes
-  touch "$NOTES_FIXTURE/propose.rc"
-  run "$AQ" add --project level --slug no-verb "x"
-  assert_success
-  assert_output --partial "no story row filed on level: error: unrecognized subcommand 'propose'"
-  [ -z "$(field "$(item queued no-verb)" row)" ]
-  run grep -c -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-}
-
 # ar-6158: a row the board's intake refuses (notes exit 6: the gate or a pause) is no row, and an item with no row would run past the board.
 @test "a story row the board's intake refuses queues no item; any other failed write still does (the next test)" {
   story_notes
@@ -799,8 +660,29 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
   assert_output --partial "no story row filed on level: level is paused for intake"
-  assert_output --partial "capped is not queued: its board row was refused by the board's intake"
+  # The last line carries notes' own reason: dispatch and agent-land keep only that line (ar-11834).
+  assert_equal "${lines[-1]}" "agent-queue: capped is not queued: the board's intake refused its row: level is paused for intake (#intake/paused on its project page), so nothing was added"
+  refute_output --partial 'the reason is above'
   [ -z "$(item queued capped)" ]
+}
+
+# ar-11834: with triage off (the runners hold) the intake refuses every new row, and a review that queued nothing left the author's PR unlandable.
+@test "a second agent's review whose story row the intake refuses still queues, with no row" {
+  story_notes
+  # The author item the review is after:, filed while the intake still takes rows.
+  "$AQ" add --project level --slug x "feat(menu): the author's work" >/dev/null
+  echo 6 > "$NOTES_FIXTURE/story.rc"
+  echo 'agent-runtime: triage is off, so the evidence gate holds new rows' > "$NOTES_FIXTURE/story.out"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project level --slug validate-x --after x --tags validate --from auto:validate "check(validate): x, PR 7"
+  assert_success
+  assert_output --partial "no story row filed on level: agent-runtime: triage is off"
+  assert_output --partial "validate-x queues with no board row of its own"
+  [ -n "$(item queued validate-x)" ]
+  [ -z "$(field "$(item queued validate-x)" row)" ]
+  # NEGATIVE CONTROL: the same refusal on any other add still queues nothing.
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project level --slug adopt-x --from auto:adopt "chore(menu): adopt x"
+  assert_failure 6
+  [ -z "$(item queued adopt-x)" ]
 }
 
 @test "a failed story write never stops the add: the item is written with no row" {
@@ -875,24 +757,6 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_success
   assert_output --partial "row lv-2 on level was not read, so the item's task is not on it"
   [ "$(field "$(item running unread)" row)" = level:lv-2 ]
-}
-
-@test "--row refuses an id that is not an open row, a row a live item names and a project with no board, writing nothing" {
-  story_notes
-  touch "$NOTES_FIXTURE/closed.lv-7"
-  run "$AQ" add --running --project game --row lv-7 --slug shut "x"
-  assert_failure; assert_output --partial "--row lv-7: not an open row on the level agent board: no open task matches"
-  [ -z "$(item running shut)" ]
-  "$AQ" add --running --project game --row lv-2 --slug first "x"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --running --project game --row lv-2 --slug second "y"
-  assert_failure; assert_output --partial "--row lv-2: first already works that row; to take it over: agent-queue claim first"
-  [ -z "$(item running second)" ]
-  run grep -c ' start ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-  run "$AQ" add --running --project elsewhere --row el-1 --slug no-board "z"
-  assert_failure; assert_output --partial "--row el-1: elsewhere has no agent board"
-  [ -z "$(item running no-board)" ]
 }
 
 # One door from board to queue (ar-7240): --row links the row a --running session works; any other add

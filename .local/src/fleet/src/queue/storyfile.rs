@@ -219,6 +219,21 @@ fn gate_list(f: &Filing) -> (String, Vec<String>) {
     (gates, tags)
 }
 
+/// The `--why` of a plan phase's own pass, which notes' intake gate admits from that phase's item
+/// (gate.rs `split_admits`, admission row `notes-gate-split`).
+pub const PHASE_PASS: &str = "epic-turn";
+
+/// Whether an add is the timed remainder of the caller's own plan phase: the calling item has a
+/// plan (`plan`), the add waits on a time (an at gate) and its text names that plan's file. That
+/// is the one-shot "Work that can only run later" add, a phase's part sent to run later (P1b of a
+/// P1): with no reason the gate refused its outbox line and triage dropped it (ar-11894).
+pub fn phase_remainder(plan: &str, tags: &str, text: &str) -> bool {
+    let file = plan.rsplit('/').next().unwrap_or_default();
+    file.ends_with(".md")
+        && tags.split_whitespace().any(super::gatetag::is_time)
+        && text.contains(file)
+}
+
 /// Who files the row, as notes' `--origin` says it: a want names its channel instead, an add by hand none.
 fn origin_of(f: &Filing, keep: bool) -> Option<&'static str> {
     if !f.want.is_empty() {
@@ -359,12 +374,15 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
-/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+/// The hashtags a new row carries after its words: its gates, its needs tags (`needs_tags`), its size
+/// (plantags::size_tag; only a new row takes it: a taken or twin row keeps its own).
 fn row_tags(t: &Target) -> String {
     let needs = needs_tags(t.f.tags);
     t.gate_tags
         .iter()
-        .chain(&needs)
+        .map(String::as_str)
+        .chain(needs.iter().map(String::as_str))
+        .chain(super::plantags::size_tag(t.f.tags))
         .map(|g| format!(" #{g}"))
         .collect()
 }
@@ -433,7 +451,10 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
 fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said) -> bool {
     let project = &t.project;
     match rc {
-        4 if t.keep => said.out.push("inbox".into()),
+        4 if t.keep => {
+            said.refused = last_line(out).to_string();
+            said.out.push("inbox".into());
+        }
         4 => {
             t.no_row(said, if t.f.want.is_empty() {
                 "new work from a session or runner goes to the outbox for triage, so the item has no row"
@@ -464,7 +485,9 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
         3 => return open_twin(t, out.contains(": - [ ] "), id, brief, said),
         6 => {
             // The board's intake refused it (notes EXIT_GATED): nothing was written.
-            t.no_row(said, last_line(out));
+            let why = last_line(out);
+            t.no_row(said, why);
+            said.refused = why.to_string();
             said.out.push("gated".into());
         }
         _ => t.no_row(said, last_line(out)),
@@ -737,6 +760,42 @@ mod tests {
         assert!(n.saw("env AQ_OVERLAP_SELF=fix-thing"));
         assert!(n.saw("home|ptask ar --owner agent start ar-9"));
         assert!(!n.saw("--origin"), "no plan, no owed work: no origin");
+        assert!(n.saw("--detail=more words --detail=item: fix-thing"));
+        // Words that are not the body's first line keep the body whole as the brief.
+        let n = Fake::new(&[
+            ("propose", 0, "Short words"),
+            ("--owner agent add", 0, "row ar-9"),
+        ]);
+        file_story(&n, &reg(), &free, &filing());
+        assert!(n.saw("--detail=Fix the thing\nmore words --detail=item: fix-thing"));
+    }
+
+    #[test]
+    fn a_timed_add_naming_the_callers_plan_is_its_phase_pass() {
+        let plan = "/h/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
+        let text = "P1b read one CI peak's senders from ~/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
+        let at = "at:2026-12-29T11:30 needs:cluster";
+        assert!(phase_remainder(plan, at, text));
+        // NEGATIVE CONTROLS: no hold, no plan on the caller, another plan's file.
+        assert!(!phase_remainder(plan, "needs:cluster", text));
+        assert!(!phase_remainder("", at, text));
+        assert!(!phase_remainder(
+            "/h/.agent/plans/home-config/other.md",
+            at,
+            text
+        ));
+        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                why: PHASE_PASS,
+                tags: at,
+                ..filing()
+            },
+        );
+        assert!(n.saw("--why epic-turn"), "{:?}", n.calls);
     }
 
     #[test]
@@ -852,12 +911,16 @@ mod tests {
             ),
             Said {
                 out: vec!["inbox".into()],
-                err: vec![]
+                err: vec![],
+                refused: "last line".into(),
             }
         );
         let s = run(6, &filing());
         assert_eq!(s.out, ["gated"]);
         assert_eq!(s.err, ["agent-queue: no story row filed on ar: last line"]);
+        // The refusal carries notes' own line, since notes' output is read and never printed.
+        assert_eq!(s.refused, "last line");
+        assert!(run(9, &filing()).refused.is_empty());
         assert_eq!(
             run(9, &filing()).err,
             ["agent-queue: no story row filed on ar: last line"]
@@ -912,6 +975,24 @@ mod tests {
         assert_eq!(
             file_story(&n, &reg(), &free, &filing()).out,
             ["ar\thome\tar-9"]
+        );
+    }
+
+    #[test]
+    fn an_open_twin_takes_the_interrupt_tag_and_no_plain_one() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
+        let f = Filing {
+            tags: "research interrupt",
+            ..filing()
+        };
+        file_story(&n, &reg(), &free, &f);
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            ["ar:ar-5 home agent interrupt"]
         );
     }
 
@@ -1330,6 +1411,11 @@ mod tests {
         assert_eq!(
             e,
             "--row ar-7: could not check the queue for an item on that row"
+        );
+        assert_eq!(
+            n.count("--owner agent start"),
+            1,
+            "a refused link starts no row"
         );
         let e = link_row(&n, &r, "m.json", &own(None), "x-1", "nolab").unwrap_err();
         assert_eq!(e, "--row x-1: nolab has no agent board (no lab or code in m.json, nor a board key naming one)");

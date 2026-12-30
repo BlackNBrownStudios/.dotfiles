@@ -5,7 +5,7 @@
 //! lands on its page. A request is the tab's name, then an optional word: for Projects a project
 //! (`projects bnb/demo`, what the projects popup sends to land on one project's rows) or an inner
 //! tab, for Tasks a search of every project's rows (`tasks id:=ar-1`, a row's link) or a chip
-//! (`tasks agents`), and for Infra the section to open (`infra ci`, what `hub tab ci` sends).
+//! (`tasks open`), and for Infra the section to open (`infra ci`, what `hub tab ci` sends).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -79,9 +79,7 @@ pub fn request(dir: &Path, t: Tab, query: Option<&str>) -> std::io::Result<()> {
         }
     }
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join("tab.tmp");
-    std::fs::write(&tmp, word)?;
-    std::fs::rename(&tmp, dir.join("tab"))
+    agent_core::files::replace(&dir.join("tab"), word)
 }
 
 /// Take the request left while no hub ran: read it and remove it, so it is acted on once.

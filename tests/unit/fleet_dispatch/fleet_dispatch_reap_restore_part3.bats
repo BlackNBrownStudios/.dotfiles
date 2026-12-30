@@ -1,49 +1,8 @@
 #!/usr/bin/env bats
 # The third part of fleet_dispatch_reap_restore.bats (see its header), split so CI shards can spread them: the whole file ran about 700 s on one core, past a pool shard's 10 min guard (PR run 47961421642, ar-8167).
 # The fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 162 (measured, PR run 47961421642 and main run 47749452614; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-
-# 2026-11-18: 11 sandboxed glm canaries on razer-laptop ended in two minutes, and the shared opencode log had
-# rotated past them before anyone read it, so none could be called fault or weakness (ar-4133).
-@test "run-log: the lines of the harness's opencode log the run claiming the session wrote, and none of another run's (negative control)" {
-  jq -n --arg d "$SANDBOX/oc-h" '{harnesses: {h: {launcher: "opencode", sandbox: "fleet", config_dir: $d}}}' > "$SANDBOX/harnesses.json"
-  HARNESSES="$SANDBOX/harnesses.json"
-  run_log() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fleet-dispatch" run-log "$@"; }
-  mkdir -p "$SANDBOX/oc-h/run/data/opencode/log"
-  cat > "$SANDBOX/oc-h/run/data/opencode/log/opencode.log" <<'LOG'
-timestamp=2026-11-18T09:00:00.000Z level=INFO run=aa11 message="cli starting" args="[\"run\",\"--session\",\"ses_evala\",\"--title\",\"x\"]"
-timestamp=2026-11-18T09:00:01.000Z level=INFO run=bb22 message="cli starting" args="[\"run\",\"--session\",\"ses_evalb\"]"
-timestamp=2026-11-18T09:00:02.000Z level=ERROR run=aa11 message="provider error" cause="402 budget"
-timestamp=2026-11-18T09:00:03.000Z level=INFO run=bb22 message="session.idle"
-LOG
-  run run_log h ses_evala
-  assert_success
-  assert_equal "${#lines[@]}" 2
-  assert_line --index 1 --partial 'run=aa11 message="provider error"'
-  refute_output --partial 'run=bb22'
-  # A session id that is a prefix of another's claims no run of it.
-  run run_log h ses_eval
-  assert_output ''
-  run run_log h ses_evala ses_evalb
-  assert_equal "${#lines[@]}" 4
-  # A start line with no run= field claims no run, so lines with none are not pulled in.
-  printf '%s\n' 'level=INFO message="cli starting" args="[\"run\",\"--session\",\"ses_evalc\"]"' 'level=INFO message="no run here"' >> "$SANDBOX/oc-h/run/data/opencode/log/opencode.log"
-  run run_log h ses_evalc
-  assert_success
-  assert_output ''
-  # A harness with no run dir, or no log yet, prints nothing; an id that is not one is refused.
-  run run_log nope ses_evala
-  assert_success
-  assert_output ''
-  rm "$SANDBOX/oc-h/run/data/opencode/log/opencode.log"
-  run run_log h ses_evala
-  assert_success
-  assert_output ''
-  run run_log h 'ses;rm'
-  assert_failure 2
-}
 
 # 2026-11-19: opencode-go's 5h budget ran out in one burst and 8 canary and trainee runs died at their first message (ar-3778).
 @test "provider hold: a run that ended on a provider refusal holds its source until the harness's hold_min after its end; a source it does not name is open" {
@@ -92,7 +51,7 @@ LOG
   started_item tr lab:game-agent-1 run '' human queued
   # sessions is no settable field (agent-queue claim writes it), so the test writes the front-matter line itself.
   tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
-  agent-queue set tr trainee=go:glm end_reason=provider >/dev/null; tr_sessions ses_evalt
+  agent-queue set tr trainee=go:glm end_reason=provider "ladder_provider_end=$(date -u +%FT%TZ)" >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
   run provider_hold_why go
   assert_success
@@ -104,7 +63,7 @@ LOG
   assert_output --partial 'go: a run on go ended on a provider refusal'
   # A claude run after the trainee (a second session) that ended on its own provider fault is not the trainee source's refusal.
   rm -f "$PROVIDER_ENDS"
-  tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
+  agent-queue set tr ladder_provider_end= >/dev/null; tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
   provider_hold_scan
   run provider_hold_why go
   assert_failure
@@ -114,18 +73,40 @@ LOG
   provider_hold_scan
   run provider_hold_why go
   assert_failure
-  # A direct run sent back on a provider end (the direct-land verb) holds its source like a trainee's.
-  rm -f "$PROVIDER_ENDS"
-  agent-queue set tr trainee= direct=go:glm end_reason=provider >/dev/null; tr_sessions ses_evald
-  provider_hold_scan
-  run provider_hold_why go
-  assert_success
   # A trainee item sent back on a non-provider end holds nothing.
   rm -f "$PROVIDER_ENDS"
   agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
   run provider_hold_why go
   assert_failure
+}
+
+# 2026-12-16: ar-10063's glm trainee ended on a provider refusal and a kick restarted the row on claude 3 minutes later,
+# before any pass read it queued; the start cleared its end_reason, so no hold was written (ar-11966).
+@test "provider hold: a trainee provider end holds its source after the row is re-run on claude, once, from its ladder_provider_end stamp" {
+  jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
+  HARNESSES="$SANDBOX/harnesses.json"
+  started_item tr lab:game-agent-1 run '' human queued
+  ended=$(date -u -d '-10 minutes' +%FT%TZ)
+  agent-queue set tr trainee=go:glm end_reason=provider "ladder_provider_end=$ended" >/dev/null
+  # The re-run on claude: the start clears end_reason, and the claude session follows the trainee's.
+  agent-queue move tr running >/dev/null
+  f=$(qitem running tr); sed -i '/^sessions: /d' "$f"; sed -i 's/^agent: .*$/&\nsessions: ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a/' "$f"
+  assert_equal "$(qfield "$f" end_reason)" ''
+  : > "$FLEET_DISPATCH_JOURNAL"
+  provider_hold_scan
+  assert_equal "$(wc -l < "$PROVIDER_ENDS")" 1
+  IFS=$'\t' read -r key src until < "$PROVIDER_ENDS"
+  assert_equal "$key $src" "tr@$ended go"
+  # Held from the end, not from the scan: 300 minutes after the stamp.
+  assert_equal "$until" "$(( $(date -d "$ended" +%s) + 300 * 60 ))"
+  grep -q "^provider hold: tr ended on a provider refusal, so go takes no start until" "$FLEET_DISPATCH_JOURNAL" || fail "no hold line: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  # A second pass reads the run once: one row, no second line.
+  provider_hold_scan
+  assert_equal "$(wc -l < "$PROVIDER_ENDS")" 1
+  assert_equal "$(grep -c '^provider hold: ' "$FLEET_DISPATCH_JOURNAL")" 1
+  run provider_hold_why go
+  assert_success
 }
 
 @test "provider hold: a hold still standing survives a scan that reads no queue, and ladder_open_why turns the harness away" {

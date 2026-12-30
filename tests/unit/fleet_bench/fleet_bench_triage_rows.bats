@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, fleet-triage rows (the native reds ops, src/fleet/src/bench/native/reds): watch, unit, runner and log rows, board keys, and how a row closes or reopens.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 39 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -386,6 +385,28 @@ EOF
   assert_output WORKED
 }
 
+# 2026-12-28: 69 of 169 machine-row reopens came under an hour after a clear pass closed the row (ar-11671).
+@test "triage: a watch row stays on a clear pass and closes once the watch reads OK past TRIAGE_CLEAR_HOLD" {
+  triage_setup
+  export TRIAGE_CLEAR_HOLD=3600
+  watch drift OK -1800 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
+  BENCH_NOW=$T0 run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'check(watch): drift tripped since' "$BOARD"
+  assert_output 1
+  BENCH_NOW=$((T0 + 1799)) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'retire: check(watch): drift tripped since'
+  # OK for the whole hold: it closes
+  BENCH_NOW=$((T0 + 1800)) run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'check(watch): drift tripped since' "$BOARD"
+  assert_output 0
+  run grep -c -- '--owner agent done .* --proof run:fleet-bench-triage-' "$NLOG"
+  assert_output 1
+}
+
 # 2026-12-04: the rows and the retire each read the queue, the holds and the runner logs, about 12s a pass twice over (ar-7459).
 @test "triage: one pass reads the queue once for its hold rows and its retire, and still retires a recovered row" {
   triage_setup
@@ -510,6 +531,28 @@ EOF
   run grep -c -- 'reopen' "$NLOG"
   assert_output 0
   run grep -c -- '--owner agent add check(watch): spend tripped since' "$NLOG"
+  assert_output 1
+}
+
+# ar-12242 (2026-12-29): reds the gate turns away were sent to the outbox anyway, 996 lines a day and none filed.
+@test "triage: every add is --board-only, so a red the intake gate refuses writes nothing and one it takes is added" {
+  triage_setup
+  watch drift TRIP -25200 normal
+  watch spend TRIP -25200 high
+  export GATE_REFUSES='--why fault'
+  run "$SUBJECT_TRIAGE" triage
+  unset GATE_REFUSES
+  assert_success
+  assert_output --partial "check(watch): drift tripped since: the board refused this row (its intake gate or a pause), so nothing was sent"
+  assert_output --partial "1 refused by the board's intake gate or pause"
+  run grep -c -- '--owner agent add check(watch): drift tripped since .* --why fault .* --board-only$' "$NLOG"
+  assert_output 1
+  run grep -c 'check(watch): drift' "$BOARD"
+  assert_output 0
+  # NEGATIVE CONTROL: the high red the gate takes is added, by the same --board-only add
+  run grep -c -- '--owner agent add check(watch): spend tripped since .* --why runtime-fault .* --board-only$' "$NLOG"
+  assert_output 1
+  run grep -c 'check(watch): spend' "$BOARD"
   assert_output 1
 }
 
@@ -765,9 +808,8 @@ key_of() {
   triage_setup
   watch spend TRIP -25200 high
   board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
-  # a flag the binary refuses fails every watch-reds call, as a stale or missing build does
-  export TRIAGE_WATCH_HIGH_AFTER=x
-  run "$SUBJECT_TRIAGE" triage --dry-run
+  # every watch-keys call fails, as with a stale or missing build
+  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$TRIAGE_SRC"
   assert_output --partial 'retire: cannot read the watch keys'
   refute_output --partial 'retire: check(watch): spend'
 }

@@ -2,7 +2,6 @@
 # fleet-dispatch, `start` of a stacked phase, the rollup of an item, and the briefs of handed-off and validate items.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 48 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -393,6 +392,39 @@ lane_event() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
 }
 
+# ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
+# --end, filed "runs end on stopped" for claude:-. A job runs no model, and one whose runner sets JOB_FAIL=session
+# opens its own session when it fails; a job whose runner does not still counts.
+@test "rollup: three failed jobs of a JOB_FAIL=session runner file no fix(runs) row; three of another runner, or three failed sessions, do" {
+  rollup_setup
+  mkdir -p "$SANDBOX/agents"
+  printf 'NAME=deploy-step\nKIND=oneshot\nEFFECT=none\nJOB_FAIL=session\n' > "$SANDBOX/agents/deploy-step.conf"
+  export AGENTCTL_CONF_DIR="$SANDBOX/agents"
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --mode job --run "deploy-step job-$i" --slug job-$i >/dev/null
+    agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  refute_output --partial 'fix(runs)'
+  run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # NEGATIVE CONTROL: the same jobs once their runner files no session are a cause.
+  sed -i '/^JOB_FAIL=/d' "$SANDBOX/agents/deploy-step.conf"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+  # NEGATIVE CONTROL: three failed closes from model sessions are a cause.
+  printf 'JOB_FAIL=session\n' >> "$SANDBOX/agents/deploy-step.conf"
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
+    agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1
@@ -533,39 +565,41 @@ EOF
   # vq <slug> <after> -> a queued validate item
   vq() { started_item "$1" '' '' '' auto:validate queued; sed -i "s/^---\$/tags: validate\n${2:+after: $2\n}---/" "$(qitem queued "$1")"; }
   vq validate-none ''
-  run cmd_start --item validate-none
+  run start_session --item validate-none
   assert_failure 2
   assert_output --partial 'validate-none is a validate item whose after: names no author item but itself'
   vq validate-self validate-self
-  run cmd_start --item validate-self
+  run start_session --item validate-self
   assert_failure 2
   assert_output --partial 'validate-self is a validate item whose after: names no author item but itself'
   vq validate-fix-crash-01234567 fix-crash
-  run cmd_start --server default --session s9 --cwd "$SANDBOX/repos/game" --resume abc-123 --item validate-fix-crash-01234567
+  run start_session --server default --session s9 --cwd "$SANDBOX/repos/game" --resume abc-123 --item validate-fix-crash-01234567
   assert_failure 2
   assert_output --partial 'validates fix-crash, which conversation abc-123 worked: a second agent validates it, never its author'
-  run cmd_start --server lab --session game-agent-9 --cwd "$SANDBOX/repos/game" --resume other-1 --item validate-fix-crash-01234567
+  run start_session --server lab --session game-agent-9 --cwd "$SANDBOX/repos/game" --resume other-1 --item validate-fix-crash-01234567
   assert_failure 2
   assert_output --partial 'validates fix-crash, whose session is lab:game-agent-9'
   # A fresh start is a new conversation: the check passes it on (here to the after: hold).
-  run cmd_start --item validate-fix-crash-01234567
+  run start_session --item validate-fix-crash-01234567
   refute_output --partial 'never its author'
   assert_not_called 'claude --resume abc-123'
 }
 
 # ar-3645: an item on a PR that already merged is that work done; a session started on it finds nothing to do.
-@test "start closes a queued item whose recorded PR already merged and starts no session; an open PR starts as before" {
+# ar-12298: a bare close here skipped agent-land's finish, so the merged PR's After deploy: steps were never filed.
+@test "start hands a queued item whose recorded PR already merged to a headless agent-land and starts no session; an open PR starts as before" {
   pr_item MERGED
+  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; false'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   agent-queue add --project game --slug land-12 --pr o/game#13 "land PR 13" >/dev/null
   agent-queue add --project game --slug land-14 --pr o/game#14 "land PR 14" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
   assert_failure 4
-  assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
-  done12="$(ls "$AGENT_QUEUE_DIR"/done/*/*-land-12.md)" || fail "land-12 is not done"
-  assert_equal "$(qfield "$done12" status)" ok
-  assert_equal "$(qfield "$done12" merged)" "$OID"
+  grep -qF 'queue item land-12: PR o/game#13 green at' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the headless landing"
+  grep -q '^systemd-run --user --unit fleet-land-land-12 .*agent-land 13 --repo o/game --item land-12$' "$NOTES_FIXTURE/calls.log" || fail "no headless agent-land for land-12"
+  assert_equal "$(agent-queue show land-12 --json | jq -r '[.state, (.headless_land | split(" ") | .[0])] | join("|")')" "queued|$OID"
   assert_not_called 'wt new'
-  assert_not_called 'claude'
+  ! grep -q '^claude ' "$NOTES_FIXTURE/calls.log" || fail "a session started"  # the agent-land unit's PATH may name a claude dir
   # negative control: the same item with its PR open is not closed
   printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-14
@@ -636,6 +670,8 @@ EOF
 @test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {
   pr_item MERGED
   agent-queue add --project game --slug land-12 --pr o/game#13 --tags "red watch" "check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
+  # A Forgejo PR: agent-land takes only GitHub's, so dispatch closes this one itself (ar-12298).
+  stub forge-pr "[ \"\$1\" = ref-forge ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; echo git.example/o/game"
   stub watch-companion-loop 'echo "wait=${SENTINEL_LOCK_WAIT:-unset}" >> "$NOTES_FIXTURE/watch.waits"; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
   echo 75 > "$NOTES_FIXTURE/watch.rc"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12
@@ -675,6 +711,77 @@ EOF
   [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
 }
 
+# Origin hand makes an interactive session the human's own (agent-core caller.rs), so only the human's start records it.
+@test "start --item records origin hand for the human and run for an agent or a caller it cannot read; a caller that names one keeps it" {
+  two_items
+  local n=0 want fake named slug
+  while IFS='|' read -r want named fake; do
+    n=$((n + 1)) slug=who-$n
+    agent-queue add --project game --slug "$slug" "$slug" >/dev/null
+    START_ORIGIN=$named AGENT_CALLER_FAKE=$fake run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "$slug"
+    assert_success
+    assert_equal "$slug $(qfield "$(qitem running "$slug")" origin)" "$slug $want"
+  done <<'CALLERS'
+hand||{"kind":"human"}
+run||{"kind":"session","item":"x","claude":true}
+run||{"kind":"unknown"}
+hand|hand|{"kind":"machine"}
+ask|ask|{"kind":"machine"}
+CALLERS
+}
+
+# 2026-12-22 (ar-11526): ucp-4835 failed validation and went back to the queue while its session dea4a317 still landed
+# the PR on the workstation; razer-laptop held the lease, read only its own Claude, and started 686e076f on it.
+# The requeue keeps the host its run was on as ran_on:, and the start asks that host.
+@test "start --item refuses a requeued item whose Claude still runs on the host it last ran on; once that ends it starts (ar-11526)" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  export WORKER_HOME="$SANDBOX/worker-home"
+  stub wt 'printf "wt %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  started_item far lab:game-agent-1 run
+  sed -i 's/^session: .*/&\nsessions: conv-far\nhost: razer-laptop/' "$(qitem running far)"
+  agent-queue move far queued >/dev/null
+  assert_equal "$(agent-queue show far --json | jq -r '[.state, .host // "", .ran_on // "", .by // "", .last_by // ""] | join("|")')" "queued||razer-laptop||dispatch"
+  # the ssh stub runs the worker's command here with WORKER_HOME as its home: this registry is the worker's live Claude
+  mkdir -p "$WORKER_HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-far"}' "$$" > "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_failure 6
+  assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
+  assert_not_called 'wt new'
+  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
+  # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
+  rm "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_success
+  assert_called 'wt new'
+  [ -n "$(qitem running far)" ] || fail "the start did not move the item to running"
+}
+
+# ar-11526: 686e076f's brief said ucp-4835's PR was green at 6e66a0d7, its land try's stamp, while dea4a317 had pushed f2eda43f.
+@test "a restart of a requeued land item names the PR's head as its forge reads it now, not the head its land try stamped (ar-11526)" {
+  local old=6e66a0d7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa new=f2eda43fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  pr_item OPEN
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$new" > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug land-v --pr o/game#14 "land the fix" >/dev/null
+  agent-queue set land-v pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-v
+  assert_success
+  assert_called "Its PR o/game#14 is open and green at ${old:0:12}"
+  assert_called "Its head has moved since that try was stamped at ${old:0:12}: it is at ${new:0:12} now"
+  # NEGATIVE CONTROL: a PR still at the stamped head gets no such line.
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$old" > "$NOTES_FIXTURE/pr.state"
+  : > "$NOTES_FIXTURE/calls.log"
+  agent-queue add --project game --slug land-w --pr o/game#15 "land the fix again" >/dev/null
+  agent-queue set land-w pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-w
+  assert_success
+  assert_called "Its PR o/game#15 is open and green at ${old:0:12}"
+  assert_not_called 'Its head has moved'
+}
+
 @test "start --resume of one conversation refuses while another conversation of the same item still runs (ar-8533)" {
   project game beta "$SANDBOX/repos/game"
   : > "$NOTES_FIXTURE/tmux.sessions.default"
@@ -693,4 +800,20 @@ EOF
     --cwd "$SANDBOX/repos/game" --resume conv-b --item both
   assert_success
   assert_called 'AGENT_QUEUE_ITEM=both '
+}
+
+# ar-12195: origin hand makes an interactive session the human's (agent-core caller.rs), so a resume of a fleet item must
+# not record it, and a resume of the human's own item must keep it.
+@test "start --resume records origin resume on a dispatched item and keeps hand on the human's" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  local want
+  for want in run:resume hand:hand; do
+    agent-queue add --project game --running --slug "rs-${want%%:*}" "rs" >/dev/null
+    agent-queue set "rs-${want%%:*}" "origin=${want%%:*}" >/dev/null
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session "s-${want%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "conv-${want%%:*}" --item "rs-${want%%:*}"
+    assert_success
+    assert_equal "${want%%:*} $(qfield "$(qitem running "rs-${want%%:*}")" origin)" "${want%%:*} ${want##*:}"
+  done
 }

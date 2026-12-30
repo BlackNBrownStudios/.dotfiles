@@ -11,8 +11,7 @@ use std::process::Stdio;
 
 /// The bash `die`: the message on stderr, exit 2.
 pub fn die(msg: &str) -> i32 {
-    eprintln!("fleet-shepherd: {msg}");
-    2
+    crate::die("fleet-shepherd", msg)
 }
 
 /// `HH:MM UTC MM-DD`, a log line's stamp.
@@ -38,7 +37,7 @@ pub fn log(ctx: &Ctx, text: &str) -> Result<(), String> {
     mkdir_ledger(ctx)?;
     sys::append(
         &ctx.ledger.join("log.md"),
-        &format!("- {}: {text}\n", line_stamp(now())),
+        format!("- {}: {text}\n", line_stamp(now())),
     )
     .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
 }
@@ -76,7 +75,7 @@ pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
         mkdir_ledger(ctx).and_then(|()| {
             sys::append(
                 &ctx.ledger.join("log.md"),
-                &format!("\n## {} {text}\n", day_stamp(now())),
+                format!("\n## {} {text}\n", day_stamp(now())),
             )
             .map_err(|e| format!("cannot write {}/log.md: {e}", ctx.ledger.display()))
         })
@@ -92,7 +91,7 @@ pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
 /// One record per rundown or chat answer. The body is read before anything is written, so an
 /// empty one leaves no file and no log line. The human's requests go in here, not in the body:
 /// the 22:50Z rundown of 2026-11-04 was a narrow answer that left out the CI cleanup they had just
-/// asked for. They are read before the new file exists, because `requests` counts finished ones
+/// asked for. They are read before the new file exists, because requests.rs counts finished ones
 /// from the last rundown.
 fn rundown(ctx: &Ctx, title: &str) -> i32 {
     if title.is_empty() {
@@ -104,15 +103,10 @@ fn rundown(ctx: &Ctx, title: &str) -> i32 {
     if body.chars().all(char::is_whitespace) {
         return die("log --rundown: the body comes on stdin and was empty");
     }
-    let r = sys::run_both(cmd(&["fleet-bench", "requests"]));
-    let requests = if r.rc == 0 {
-        r.out
-    } else {
-        format!(
-            "## Your requests\n\nUnreadable, so this record does not say what the human is waiting on: {}",
-            r.out
-        )
-    };
+    let requests = super::requests::text(ctx, now()).map_or_else(
+        |e| format!("## Your requests\n\nUnreadable, so this record does not say what the human is waiting on: {e}"),
+        |t| t.trim_end_matches('\n').to_string(),
+    );
     let t = now();
     let stamp = day_stamp(t);
     let iso = utc_iso(t);
@@ -137,7 +131,7 @@ fn rundown(ctx: &Ctx, title: &str) -> i32 {
         .unwrap_or_default();
     let _ = sys::append(
         &ctx.ledger.join("log.md"),
-        &format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
+        format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
     );
     println!("{}", f.display());
     0

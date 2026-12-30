@@ -9,6 +9,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   DESK="$REPO_ROOT/.local/bin/desk"
+  ln -sf "$REPO_ROOT/.local/src/target/release/control-menu" "$SANDBOX/bin/control-menu"   # desk chip reads the waybar config through it
   STATE="$HOME/.local/state/desk/parts"
   export FX="$BATS_TEST_TMPDIR"
   for b in pkill dunstctl waybar dunst; do
@@ -193,7 +194,7 @@ on_waybar() { mkdir -p "$(dirname "$STATE")" && echo "bar=waybar-classic" > "$ST
 }
 
 # A config.base with a chip per way one runs (poll, once, stream, gated), plus format
-# icons, an empty exec and a stream that ends, for `desk chip`.
+# icons, an empty exec and a stream that ends, for `desk chip`, which reads it through `control-menu config` (linked in setup).
 chip_fixture() {
   export DESK_WAYBAR_DIR="$BATS_TEST_TMPDIR/waybar"
   mkdir -p "$DESK_WAYBAR_DIR"
@@ -456,7 +457,7 @@ sys.exit(1 if bad else 0)
 
 @test "noctalia's work pod is waybar's group/status: the fleet switch, the heart, Providers, Needs, then the chain in flow order" {
   # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
-  # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
+  # and not the other, or out of the pipeline's order hub-core's chain.rs emits, shows here.
   waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
   chain="custom/fleet-switch custom/health custom/providers custom/needs custom/chain-inbox custom/projects custom/chain-queued custom/chain-running custom/ci custom/chain-done"
   run python3 -c '

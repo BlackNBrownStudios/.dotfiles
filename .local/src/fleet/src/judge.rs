@@ -67,9 +67,16 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 }
 
 /// AGENT_ASK_<key> when set (empty too), else ask-judge.conf's `<key>` when not empty, else
-/// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled.
+/// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled. A held script's variable
+/// stands in for the environment's.
 pub fn conf(key: &str, default: &str) -> String {
-    let var = |k: &str| std::env::var(k).ok();
+    let var = |k: &str| {
+        #[cfg(test)]
+        if let Some(v) = crate::test_util::calls::var(k) {
+            return Some(v);
+        }
+        std::env::var(k).ok()
+    };
     conf_from(key, default, &var, &agent_core::session::home())
 }
 
@@ -116,22 +123,11 @@ fn item_asks(item: &str) -> Vec<String> {
         .strip_prefix("ask:")
         .map(str::to_string)
         .into_iter()
-        .chain(tags.split(' ').filter_map(|t| {
-            let id = t.strip_prefix("ask:")?;
-            Some(id.split('=').next().unwrap_or("").to_string())
-        }))
+        .chain(tags.split(' ').filter_map(crate::queue::gatetag::ask_id))
         .collect();
     ids.sort();
     ids.dedup();
     ids
-}
-
-/// An ask file's `<key>: ` line's value, the first such line.
-fn field(text: &str, key: &str) -> Option<String> {
-    let lead = format!("{key}: ");
-    text.lines()
-        .find_map(|l| l.strip_prefix(lead.as_str()))
-        .map(str::to_string)
 }
 
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
@@ -166,7 +162,7 @@ pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<
             if !text.lines().any(|l| l == "judge_human_only: true") {
                 continue;
             }
-            let why = field(&text, "judge_human_only_evidence").unwrap_or_default();
+            let why = agent_core::line_value(&text, "judge_human_only_evidence").to_string();
             let ev = format!("it carries out ask {id}, which the judge flagged human-only: {why}");
             return pick("critical", ev);
         }
@@ -679,6 +675,52 @@ mod tests {
         assert!(derive("not json").is_none());
         let missing = ok.replace("\"taste\":{\"met\":false", "\"taste\":{\"met\":null");
         assert!(derive(&missing).is_none());
+    }
+
+    // ar-10173 (fleet-scope), ar-11485 (ci-capacity), p11Rae (takes-away)
+    #[test]
+    fn every_human_criterion_and_an_irreversible_act_names_the_rule_however_safe_the_type() {
+        let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
+        let clear = decision("self", false, true);
+        for c in ["fleet-scope", "ci-capacity", "takes-away"] {
+            assert!(words("HUMAN_CRITERIA").iter().any(|w| w == c), "{c}");
+        }
+        for c in words("HUMAN_CRITERIA") {
+            let set = clear.replacen(
+                &format!("\"{c}\":{{\"met\":false"),
+                &format!("\"{c}\":{{\"met\":true"),
+                1,
+            );
+            assert_ne!(set, clear, "{c}");
+            let v = derive(&one(&set)).unwrap();
+            assert_eq!(v.at("rule").text(), c);
+            assert_eq!(v.at("answerable"), &Value::Bool(false), "{c}");
+            if c == "external" {
+                assert_eq!(v.at("human_only"), &Value::Bool(true));
+            }
+        }
+        let irreversible = decision("self", false, false);
+        let bundle = format!("{clear},{irreversible}");
+        for d in [&irreversible, &bundle] {
+            let v = derive(&one(d)).unwrap();
+            assert_eq!(v.at("rule").text(), "reversible");
+            assert_eq!(v.at("answerable"), &Value::Bool(false));
+            assert_eq!(v.at("human_only"), &Value::Bool(true));
+        }
+        // grounded is noted, never a stop
+        let ungrounded = clear.replacen(
+            "\"grounded\":{\"met\":true",
+            "\"grounded\":{\"met\":false",
+            1,
+        );
+        let v = derive(&one(&ungrounded)).unwrap();
+        assert_eq!(v.at("rule").text(), "ship_deploy");
+        assert_eq!(v.at("answerable"), &Value::Bool(true));
+        assert_eq!(v.at("met").text(), "reversible");
+        // no type, no impact, or a level the judge may not give: no verdict
+        assert!(derive(&one(&clear).replace("\"type\":\"ship_deploy\",", "")).is_none());
+        assert!(derive(&one(&clear.replace("\"impact\"", "\"other\""))).is_none());
+        assert!(derive(&one(&decision("critical", false, true))).is_none());
     }
 
     #[test]

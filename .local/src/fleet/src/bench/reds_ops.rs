@@ -106,12 +106,7 @@ pub fn keep_since(file: &str, text: &str) -> std::io::Result<()> {
     if let Some(dir) = Path::new(file).parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = format!("{file}.{}.tmp", std::process::id());
-    let wrote = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file));
-    if wrote.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    wrote
+    agent_core::files::replace(Path::new(file), text)
 }
 
 /// A row for each red item with no state on this machine (triage.rs red_rows), each dated from

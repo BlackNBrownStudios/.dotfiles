@@ -63,7 +63,7 @@ jobs:
       # The PR's head with all history for the merge base, but no old file contents: the check
       # reads trees and the few blobs it diffs. Only .github is written out unless overlay needs
       # the whole tree.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: repo
@@ -74,7 +74,7 @@ jobs:
           sparse-checkout: ${{ inputs.overlay && '/*' || '/.github/' }}
       # The checker from dotfiles main, never the PR's copy.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
@@ -141,6 +141,7 @@ jobs:
           fronts: fleet-bench
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # .local/bin/fleet-bench, the link into the binary: the bash entry no longer answers rules (#7448, ar-12136).
       - name: Rules register (fleet-bench rules --check)
         if: inputs.overlay
         run: |
@@ -148,4 +149,4 @@ jobs:
           HOME=$(mktemp -d) BENCH_LIB_DIR="$PWD/guard/.local/lib" \
             RULES_REGISTER="$reg" \
             RULES_PROSE_BASELINE="$PWD/repo/.config/agentctl/rules-prose-baseline" \
-            guard/.local/src/fleet-bench/fleet-bench rules --check
+            guard/.local/bin/fleet-bench rules --check

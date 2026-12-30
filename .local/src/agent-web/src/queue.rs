@@ -254,7 +254,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items
-/// only), why a stuck row is (`state_word`, `stuck`, `state_why`: the title's second line) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
+/// only), whether it is stuck (`state_word`, `stuck`; why is the qt table's title cell, flow::items) and the cells the row's own columns hold (`Row::val`, what a filter on them matches):
 /// `waits_for`, `source`, `row_id`, `ci` (a review row's PR as the PR store has it, else its own session's PR CI state) and `ci_tone` (its hue,
 /// `vocab::tone`).
 pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
@@ -266,9 +266,6 @@ pub(crate) fn row_view(r: &QueueRow, now: chrono::DateTime<chrono::Utc>) -> serd
     v["state_word"] = r.state_word().into();
     if r.stuck() {
         v["stuck"] = true.into();
-    }
-    if let Some(why) = r.state_why() {
-        v["state_why"] = why.into();
     }
     for (key, col) in [
         ("waits_for", "hold"),
@@ -351,7 +348,7 @@ pub async fn history(
     State(s): State<Shared>,
     Query(q): Query<SlugQuery>,
 ) -> ApiResult<Json<hub_core::item_history::History>> {
-    if !hub_queue::is_slug(&q.slug) {
+    if !hub_core::projects::safe_name(&q.slug) {
         return Err(bad(
             StatusCode::BAD_REQUEST,
             format!("not a queue slug: {}", q.slug),
@@ -371,7 +368,7 @@ pub async fn need(
     State(s): State<Shared>,
     Query(q): Query<SlugQuery>,
 ) -> ApiResult<Json<Vec<serde_json::Value>>> {
-    if !hub_queue::is_slug(&q.slug) {
+    if !hub_core::projects::safe_name(&q.slug) {
         return Err(bad(
             StatusCode::BAD_REQUEST,
             format!("not a queue slug: {}", q.slug),
@@ -409,7 +406,7 @@ pub async fn act_as<T: Send + 'static>(
 /// The item as agent-queue holds it now (`agent-queue show --json`, about 0.1 s), what a write
 /// answers with so the page puts it in its list without a re-read; None when it cannot be shown.
 pub(crate) async fn shown(slug: String) -> Option<serde_json::Value> {
-    if !hub_queue::is_slug(&slug) {
+    if !hub_core::projects::safe_name(&slug) {
         return None;
     }
     let item = crate::cache::off(move || hub_queue::show(&System, &slug)).await;

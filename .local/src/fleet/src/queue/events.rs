@@ -1,8 +1,8 @@
 //! What the queue asks dispatch to do now, as a file in <queue dir>/events: `<slug>.start`, start this
 //! queued item (writers::start_at_add), and `<row id>.pull`, an item of this row closed ok, so pull the
 //! rows gated `#after/` it (moveverbs.rs). The queue writes one and wakes dispatch, and never runs it:
-//! dispatch takes them (`fleet-dispatch serve-events`, dispatch/events.rs) on a kick and on each timed pass,
-//! on the lease holder, which gets another machine's through the store sync.
+//! dispatch takes them (`fleet-dispatch serve-events`, dispatch/events.rs) on the write
+//! (fleet-dispatch-events.path) and on each timed pass, on the lease holder, which gets another machine's through the store sync.
 //!
 //! An event is served once at most. One that is lost, or whose start fails, leaves its item in queued/ and
 //! its rows on the board, where a pass finds them, so nothing here is retried.

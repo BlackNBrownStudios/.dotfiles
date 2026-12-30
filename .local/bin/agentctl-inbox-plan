@@ -53,23 +53,18 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$HERE/../lib/inbox-epics.sh"
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE, BOARD_TAGS_ERE: keyed_title
-# shellcheck source=../src/inbox-triage/lib/route.sh
-. "$HERE/../src/inbox-triage/lib/route.sh"   # blocker_of: the lines an open row waits on
-# shellcheck source=../src/inbox-triage/lib/seen.sh
-. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused: the boards a kept line waits on
-# shellcheck source=/dev/null
-. "$HERE/../lib/prompt-render.sh"
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
 # script in its repo, as the conf's PROMPT path resolves to the same file once stowed.
 PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
-# shellcheck source=/dev/null
-. "$HERE/../src/agent-run/lib/budget.sh"
+# shellcheck source=../lib/exit-codes.sh
+. "$HERE/../lib/exit-codes.sh"   # EX_BUDGET
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
 DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; IMPROVED=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
 GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admission") did not take the row
+
 INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
@@ -150,7 +145,7 @@ refused() {
 # else would ever take it off the Inbox (ar-10738); `inbox restore` puts it back. A line too big for
 # one row stays for its shaping session (board-keys.sh shaped), and one the plan sized l is tagged
 # #size/l first, so it has one (ar-10947). A person's line stays, and so does one an open row waits on
-# (route.sh blocker_of): dropped, its gated row would start again with the blocker unowned. Counts
+# (notes inbox-triage --blocked-by): dropped, its gated row would start again with the blocker unowned. Counts
 # DECLINED and returns 3; returns 1, nothing recorded, when the drop fails, so the next pass tries again.
 line_refused() {
   local why="$2" from raw text requested to
@@ -164,7 +159,7 @@ line_refused() {
       text="$to"
     fi
   fi
-  if [ "$requested" != true ] && [ "$DRY" != 1 ] && ! shaped "$text" && ! blocker_of "$text" "$BOARD" >/dev/null \
+  if [ "$requested" != true ] && [ "$DRY" != 1 ] && ! shaped "$text" && ! notes inbox-triage --blocked-by "$text" <<<"$BOARD" >/dev/null \
     && ! notes ptask "$from" --exact inbox drop --why "refused: $why" -- "$raw" >/dev/null; then
     say "$from: refused, but not dropped from the Inbox; the next pass tries again: $text"
     FAILED=$((FAILED + 1)); return 1
@@ -189,7 +184,7 @@ brief_refused() {
 # add_splits <project> <id> <lane> <line> <split row>...: add each split row (a SPLIT_JQ line, its brief
 # as its goal and check detail lines, which the agent board's door asks for) under <id>, with <line>'s
 # #why/ reason and gates as the planned row has them (line_words; the intake gate refuses a
-# critical row that names no reason, ar-8462) but not its #pts/, which sizes the whole line; then write the
+# critical row that names no reason, ar-8462); then write the
 # plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
 # board did not take (ar-6670 and ar-6675 said "split: 5 rows" with
 # none under them). Sets SPLIT_WHY, the record's words for it.
@@ -200,7 +195,7 @@ add_splits() {
   for r; do
     IFS=$'\x1f' read -r r goal check <<<"$r"
     r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
-    r="$(line_words "$r" "$line" 0)"
+    r="$(line_words "$r" "$line")"
     brief=()
     [ -z "$goal" ] || [ -z "$check" ] || brief=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
     notes ptask "$p" "${lanes[@]}" add "${brief[@]}" -- "$r #of/$id" >/dev/null 2>&1
@@ -334,7 +329,9 @@ plan_row() {
   [ "$BACKFILL" = 1 ] && backfill=1
   project_epics="$(epics_of "$p" "$epics")"
   # A template that does not render is this script's fault, not the row's: no refusal on the record.
-  prompt_render_into prompt "$PLAN_PROMPT" || { say "$at: $PLAN_PROMPT did not render"; proof_why "$at: its prompt did not render"; FAILED=$((FAILED + 1)); return 1; }
+  # Its values go to the renderer on stdin as NUL-ended name=value records; the x keeps a trailing newline.
+  prompt="$(for _v in $(agent-core prompt vars "$PLAN_PROMPT"); do [ -z "${!_v+x}" ] || printf '%s=%s\0' "$_v" "${!_v}"; done | agent-core prompt render "$PLAN_PROMPT" && printf x)" || { say "$at: $PLAN_PROMPT did not render"; proof_why "$at: its prompt did not render"; FAILED=$((FAILED + 1)); return 1; }
+  prompt="${prompt%x}"
   [ -n "$repo" ] && add=(--add-dir "$repo")
   wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { say "$at: no scratch dir for the model call"; proof_why "$at: no scratch dir for the model call"; FAILED=$((FAILED + 1)); return 1; }
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
@@ -487,10 +484,10 @@ door_refused() {
 # gate_kept <row json> <stderr> <planned size>: a filing the board held (exit GATE_RC). The
 # gate's own rule (a session's row with no evidence, notes gate.rs `refusal`) holds these words for
 # good, so the line is kept as an improvement of <project> and leaves the Inbox, as triage keeps a
-# gate refusal (route.sh file_routed; the human, 2026-12-08: a non-critical line never waits in the
+# gate refusal (notes inbox-triage file_routed; the human, 2026-12-08: a non-critical line never waits in the
 # inbox). A line `notes improve` refuses too (board work, exit 3) is refused (line_refused). Any other failure, of the write or of the drop after it, records nothing, so the next pass
 # tries again (the write first, as triage's improve_line: a kept line is found kept). A paused board
-# clears, so the line waits in the Inbox, recorded as triage records one (route.sh `paused: <board>:`): each pass
+# clears, so the line waits in the Inbox, recorded as triage records one (notes inbox-triage `paused: <board>:`): each pass
 # would else pay a model call to be turned away again. Returns 3, or 1 on a failure.
 gate_kept() {
   local from p text raw why
@@ -562,7 +559,7 @@ hold_row() {
 waiting_lines() {
   local board="$1" left p got out="" rc=0
   [ -s "$RECORD" ] || return 0
-  left="$(jq -cn --arg paused "$(intake_paused)" "$PLAN_LEFT_JQ" "$RECORD" 2>/dev/null)" || { say "the chain event log did not parse"; proof_why "the chain event log did not parse"; return 1; }
+  left="$(jq -cn --arg paused "$(notes projects --switches 2>/dev/null | awk -F'\t' '$2 == "intake" && $3 == "paused" { print $1 }' | sort -u)" "$PLAN_LEFT_JQ" "$RECORD" 2>/dev/null)" || { say "the chain event log did not parse"; proof_why "the chain event log did not parse"; return 1; }
   [ "$left" != '{}' ] || return 0
   while IFS= read -r p; do
     got="$(notes ptask "$p" inbox --json 2>/dev/null)" || { say "$p: cannot read the inbox"; proof_why "$p: cannot read the inbox"; rc=1; continue; }
@@ -620,15 +617,15 @@ main() {
   load_rows "$board" || rc=1
   rows="$ROWS"
   # The unit by name, not $NAME: a caller's AGENTCTL_NAME is its own. Every line needs a model call (a held one too: its row is planned before the session opens on it), so
-  # at the conf's budget it starts none (budget_skip): kicks come after every triage pass, and each
+  # at the conf's budget it starts none (`agent-core budget skip`): kicks come after every triage pass, and each
   # would be a pass that plans nothing.
   if [ "$KICK" = 1 ]; then
     [ -n "$rows" ] || return 0
     local over v=()
-    mapfile -t v < <(budget_conf inbox-plan)
-    if over="$(BUDGET_DAY_USD="${v[1]:-}" MAX_CALLS_HOUR="${v[2]:-}" budget_over inbox-plan)"; then
+    mapfile -t v < <(agent-core budget conf inbox-plan)
+    if over="$(BUDGET_DAY_USD="${v[1]:-}" MAX_CALLS_HOUR="${v[2]:-}" agent-core budget over inbox-plan)"; then
       say "at its budget, not started: $over"
-      budget_skip inbox-plan "$over"
+      agent-core budget skip inbox-plan "$over" "${_AGENT_PROOF_WHY[@]}" || true
       return 0
     fi
     systemctl --user start --no-block agentctl@inbox-plan.service || { say "could not start inbox-plan"; return 1; }
@@ -681,3 +678,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open inbox-plan || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: notes

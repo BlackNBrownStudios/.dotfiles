@@ -65,13 +65,11 @@ cmd_new() {
   esac
   [ -d "$dir" ] || panel_die "not a directory: $dir"
 
-  local main repo def slot n kind path name start
-  main=$(wt_main_repo "$dir") || panel_die "not inside a git repository: $dir"
-  repo=$(wt_repo_name "$main")
+  local main repo def n kind path name start cands
+  main=$(main_checkout "$dir") || panel_die "not inside a git repository: $dir"
+  repo=$(panel_session_name "$main")
 
-  wt_to_agent_world
-
-  wt_repo_lock "$repo"
+  WT_SERVER=$(agent-core wt agent-world || printf %s "$WT_SERVER")
 
   # Prefix+F runs this with its output thrown away, so until the session exists the status
   # line is the only place to say anything.
@@ -82,15 +80,14 @@ cmd_new() {
   # The slot is chosen BEFORE the fetch, against the trunk already on disk: that is what makes
   # landing instant. Safe, because the trunk only moves forward -- a worktree landed on the
   # old tip is landed on the new one.
-  def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
-  wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  slot=$(wt_next_slot "$repo" "$main") || return
-  n="${slot%%$PANEL_TAB*}"
-  kind="${slot#*$PANEL_TAB}"
+  def=$(agent-core wt default-branch "$main") || panel_die "cannot resolve the default branch of $main"
+  agent-core wt base-ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
+  cands=$(agent-core wt slot-candidates "$repo" "$main")
+  wt_repo_lock "$repo"
+  # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
+  wt_claim_slot "$repo" "$main" "$cands" || return
   path="$WT_ROOT/$repo-agent-$n"
   name="$repo-agent-$n"
-  # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
-  wt_slot_claim "$name" "$repo"
 
   # In tmux: create the session now, running the slow half in its first pane, and go there.
   # Doing that work in the background first meant ~20 s of nothing (a whole asset-library
@@ -103,7 +100,7 @@ cmd_new() {
     [ "$kind" = recycle ] || start="$main"
     # WT_NEW_CMD rides as an argument: the pane gets the SERVER's environment, not ours, and
     # `new-session -e` would leave it in the session's, where every later window inherits it.
-    # The argument is its `_run` (wt_pane_cmd), never the command itself, which can pass tmux's limit.
+    # The argument is its `wt run` (wt_pane_cmd), never the command itself, which can pass tmux's limit.
     wt_pane_cmd "$WT_NEW_CMD" || panel_die "could not stage the pane command for $name"
     tmux new-session -ds "$name" -c "$start" \
       "$(printf '%q ' "$SELF" _prepare "$main" "$path" "$n" "$kind" "$WT_PANE_RUN" "$pin")" ||
@@ -112,7 +109,7 @@ cmd_new() {
     if [ "$detach" = 1 ]; then
       :
     else
-      wt_focus "$name"
+      agent-core wt focus "$name"
     fi
     return 0
   fi
@@ -121,6 +118,21 @@ cmd_new() {
   wt_ensure_session "$name" "$path" || panel_die "could not create session $name"
   printf '%s\n' "$name"
   [ "$detach" = 1 ] || panel_focus_session "$name"
+}
+
+# wt_claim_slot <repo> <main> <candidates> -- pick a slot (wt_next_slot) and claim it, setting the caller's n and kind. In
+# this shell, not a subshell, as the claim's EXIT trap must live as long as `new`. A reap that took the slot's
+# claim after the pick read it (wt_slot_take) keeps it, so pick again: the pick skips a claimed slot, and the
+# reap's tree is gone or kept once it lets go. Bounded, as each lost race is a different reap (ar-11282).
+wt_claim_slot() {
+  local slot _try
+  for _try in 1 2 3; do
+    slot=$(agent-core wt next-slot "$1" "$2" -- $3) || return
+    n="${slot%%$PANEL_TAB*}"
+    kind="${slot#*$PANEL_TAB}"
+    agent-core wt slot-claim "$1-agent-$n" "$1" && { trap "agent-core wt slot-drop $1-agent-$n" EXIT; return 0; }
+  done
+  panel_die "could not claim a $1 slot: a reap held each one picked"
 }
 
 # wt_new_remote <host> <dir> -- `new` on a fleet worker (fleet-hosts.sh): the same verb runs
@@ -139,7 +151,7 @@ wt_new_remote() {
 
 # wt_hold <path> -- git-lock a worktree, so that only `reap` can remove it.
 #
-# wt_reap_reason binds only the callers that ask it. On 2026-11-06 a session cleaning up after
+# agent-core wt reap-reason binds only the callers that ask it. On 2026-11-06 a session cleaning up after
 # its finished run typed `git worktree remove` on dotfiles-agent-4, 57 s after dispatch had
 # re-cut that slot for another session; the tree was clean, so git let it go. A lock is the one
 # check git makes itself, so it binds every harness, the WorktreeRemove hook and any script:
@@ -155,32 +167,32 @@ wt_hold() {
 }
 
 # wt_prepare <main> <path> <n> <recycle|fresh> [<commit>] -- the slow half of `new`: fetch, then start a
-# new branch (wt_branch_name) at the trunk, or at <commit> when one is pinned (`new --base`: it must
+# new branch (agent-core wt branch-name) at the trunk, or at <commit> when one is pinned (`new --base`: it must
 # exist after the fetch, else the cut fails rather than falling back to the trunk), by resetting the
 # idle worktree in place or cutting a fresh one.
 wt_prepare() {
   local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause remote branch
-  remote=$(wt_trunk_remote "$main") || return 1
+  remote=$(agent-core wt trunk-remote "$main") || return 1
   # Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
   cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
   if [ -n "$pin" ]; then
     base=$(git -C "$main" rev-parse --verify --quiet "$pin^{commit}") ||
       panel_fail "--base $pin is no commit in $main after the fetch" || return 1
   else
-    def=$(wt_default_branch "$main") || panel_fail "cannot resolve the default branch of $main" || return 1
-    base=$(wt_base_ref "$main" "$def") || panel_fail "no $def in $main to branch from" || return 1
+    def=$(agent-core wt default-branch "$main") || panel_fail "cannot resolve the default branch of $main" || return 1
+    base=$(agent-core wt base-ref "$main" "$def") || panel_fail "no $def in $main to branch from" || return 1
   fi
 
   if [ "$kind" = recycle ]; then
-    wt_recycle "$path" "$n" "$base" || panel_fail "could not reset idle worktree $path onto $base" || return 1
+    host_creds agent-core wt recycle "$path" "$n" "$base" || panel_fail "could not reset idle worktree $path onto $base" || return 1
     panel_warn "reusing idle $(basename "$path"), reset onto $base"
   else
     mkdir -p "$WT_ROOT" || panel_fail "cannot create $WT_ROOT" || return 1
-    branch=$(wt_branch_name "$main" "$n") || panel_fail "no branch name for $path (its trunk remote, above)" || return 1
+    branch=$(agent-core wt branch-name "$main" "$n") || panel_fail "no branch name for $path (its trunk remote, above)" || return 1
     host_creds git -C "$main" worktree add "$path" -b "$branch" "$base" >&2 ||
       panel_fail "git worktree add failed: $path" || return 1
     # A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
-    wt_heal_submodule_urls "$path"
+    agent-core wt heal-submodule-urls "$path"
   fi
   wt_link_vendor "$main" "$path"
   # A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate is
@@ -221,3 +233,4 @@ cmd_prepare() {
   cd "$main" || exit 1
   exec "${SHELL:-/bin/sh}" -l
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

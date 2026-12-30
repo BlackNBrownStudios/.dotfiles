@@ -8,11 +8,10 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a batch review whose start failed stays queued and the next pass starts it on the floor, filing no second one (ar-3788)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
-  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #pts/1" >/dev/null
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
+  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #size/s" >/dev/null
   agent-queue set w-1 agent=gotrain trainee=gotrain:glm >/dev/null
   agent-queue move w-1 running >/dev/null; agent-queue move w-1 review >/dev/null
   printf 'diff --git a/x b/x\n' > "$d/w-1.patch"; echo base0 > "$d/w-1.base"
@@ -30,7 +29,7 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial "trainee floor: $b, the batch review still queued, did not start this pass"
   assert_equal "$(batches)" "$b"
-  # Room returns: the floor starts that same item past the pace target, and files no second.
+  # Room returns: the floor starts that same item, and files no second.
   acct "main:ok"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial "did not start this pass"
@@ -42,13 +41,12 @@ load 'fleet_dispatch_run_trainee'
 # Plan trainee-steady-queue P4: the review leaves Claude's critical path when no account has room.
 @test "trainee floor: with no Claude room the batch review goes to lanes.yaml reviewer_fallback (codex), with room it stays on opus; no fallback waits" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
+  local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
   local fb=',"reviewer_fallback":{"harness":"codex","model":"sol"}'
   for s in w-1 w-2; do
-    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #size/s" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
     printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo base0 > "$d/$s.base"
   done
@@ -89,11 +87,10 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(agent-queue show "$b" --json | jq -r '[.state, .agent, .model] | join(" ")')" 'running claude opus'
 }
 
-@test "trainee floor: a board row that names no file is promoted and started (ar-4739)" {
+@test "trainee floor: a board row that names no file, in a repo with no cargo or npm tree, is promoted and started (ar-4739, ar-11912)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
-  row game agent tr-vague "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-vague -->"
+  run_room 1
+  row game agent tr-vague "- [ ] fix(menu): the pause menu title is wrong #size/s #high $T <!-- id:tr-vague -->"
   verdict game agent tr-vague dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -102,10 +99,9 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a row is judged with its full brief, as promote queues it; one whose detail lines name a path outside the repo is not promoted (ar-2488)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
-  row game agent tr-brief "- [ ] fix(menu): tidy the pause menu #pts/1 #high $T <!-- id:tr-brief -->"
-  row game agent tr-plain "- [ ] fix(menu): fix the pause title #pts/1 #low $T <!-- id:tr-plain -->"
+  run_room 1
+  row game agent tr-brief "- [ ] fix(menu): tidy the pause menu #size/s #high $T <!-- id:tr-brief -->"
+  row game agent tr-plain "- [ ] fix(menu): fix the pause title #size/s #low $T <!-- id:tr-plain -->"
   # The path sits past DISPATCH_DETAIL_CHARS, so only the full brief from the board read shows it.
   local details
   details=$(jq -cn --arg pad "$(printf '%*s' "$DISPATCH_DETAIL_CHARS" '' | tr ' ' x)" '["goal: compare the last two runs " + $pad, "approach: read the report under ~/.agent/outcomes"]')
@@ -124,8 +120,8 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: the harness whose last trainee start is oldest walks the board first, not the first by name, and trainee-pool shows that order (ar-7624)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   # atrain sorts before gotrain by name and spends its own free source, as nim did before opencode-go.
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
   srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
@@ -148,7 +144,7 @@ load 'fleet_dispatch_run_trainee'
   LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
   assert_output $'gotrain\natrain'
   # One row the pool holds: the readout and the pass both give it to gotrain, and atrain finds none.
-  row game agent tr-one "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-one -->"
+  row game agent tr-one "- [ ] fix(menu): the pause menu title is wrong #size/s #high $T <!-- id:tr-one -->"
   verdict game agent tr-one dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success

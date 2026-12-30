@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agentctl-docs-cleanup queues its pass where the queue lets it start (high, tagged cleanup), and a
-# pass that sat queued past DOCS_CLEANUP_STARVED_DAYS is a failure, not another quiet NOOP night.
+# pass that sat queued past STARVED_DAYS (agentctl-docs-cleanup) is a failure, not another quiet NOOP night.
 # A pass the add filed as a board row (exit 5, QUEUE.md "Admission") and left unstarted that long is starved the same way. agent-queue, notes and skill-drift are stubs; the stub queue records what it was asked to add.
 # Each drifted area is its own pass, add and row line (ar-5138): the stub baseline drifts in docs alone unless SKILLS_JSON adds a skills finding.
 
@@ -11,12 +11,16 @@ setup() {
   BIN="$HOME/.local/bin"
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
   mkdir -p "$BIN" "$HOME/.local/lib" "$HOME/.agent/lessons"
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  # The copies resolve their stores through the repo's helper (agent-store.sh), linked where they look.
+  # The runner is the fleet crate's front, which finds the tools beside it from its checkout: the copy
+  # sits where a build puts it and its .local/bin link where the checkout has it, beside the stubs.
+  mkdir -p "$HOME/.local/src/target/release"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$HOME/.local/src/target/release/"
+  ln -s ../src/target/release/agentctl-docs-cleanup "$BIN/agentctl-docs-cleanup"
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
+  # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
   ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
-  printf 'proof_outcome() { printf "%%s\\n" "$2" >> "$BATS_TEST_TMPDIR/verdicts"; }\n' > "$HOME/.local/lib/agent-proof.sh" # each night's verdict, one a line
   printf '#!/usr/bin/env bash\necho docs-cleanup\n' > "$BIN/agentctl"
   cat > "$BIN/agent-queue" <<'STUB'
 #!/usr/bin/env bash
@@ -53,6 +57,8 @@ case "$1" in
 esac
 STUB
   chmod +x "$BIN"/*
+  # The outcome goes where agentctl reads it, and agent-queue, a tool of the same crate, is called through its stub.
+  export AGENTCTL_STATE_DIR="$BATS_TEST_TMPDIR/state" FLEET_TOOL_STUBS="$BIN"
   export AGENTCTL_INBOX="$BATS_TEST_TMPDIR/inbox" DOCS_CLEANUP_LESSONS="$HOME/.agent/lessons" ADD_LOG="$BATS_TEST_TMPDIR/add.log" ROW_SEQ="$BATS_TEST_TMPDIR/row.seq"
 }
 
@@ -196,13 +202,13 @@ STUB
   ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial "docs-cleanup-pass-docs held by the board's intake, filed again next night"
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output NOOP
   [ ! -s "$AGENTCTL_INBOX/row" ] || fail "a held pass kept a row line"
   # the next night the board takes it: the same area files its row
   ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
 }
 
@@ -210,7 +216,7 @@ STUB
   ADD_RC=1 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
   assert_output --partial 'could not file pass docs-cleanup-pass-docs'
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output FAILED
 }
 
@@ -229,7 +235,7 @@ STUB
   GATE_REFUSAL="agent-runtime takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask" ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial "docs-cleanup-pass-docs refused by the board's intake gate, not filed"
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output NOOP
   [ ! -s "$AGENTCTL_INBOX/row" ] || fail "a gated pass kept a row line"
   [ ! -e "$AGENTCTL_INBOX/held" ] || fail "a gate refusal started the held streak"
@@ -248,7 +254,7 @@ STUB
   SKILLS_JSON='{"findings":[{"type":"NOCMD"}]}' GATE_REFUSAL="agent-runtime takes a session's row only as an evidenced fault" ADD_RC=5 ADD_RC_SKILLS=6 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial "docs-cleanup-pass-skills refused by the board's intake gate, not filed"
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
 }
 
@@ -256,7 +262,7 @@ STUB
   SKILLS_JSON='{"findings":[{"type":"NOCMD"}]}' ADD_RC=5 ADD_RC_SKILLS=6 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial "docs-cleanup-pass-skills held by the board's intake"
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
   run cut -f4 "$AGENTCTL_INBOX/row"
   assert_output docs
@@ -265,13 +271,13 @@ STUB
 @test "a pass the outbox takes (exit 5, inboxed line, no row id) is a filed night with no row line, not FAILED" {
   INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
   [ ! -s "$AGENTCTL_INBOX/row" ] || fail "an inboxed pass kept a row line"
   # the next night adds to the same outbox line: still not FAILED
   INBOXED=1 ADD_RC=5 run "$BIN/agentctl-docs-cleanup"
   assert_success
-  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  run cat "$AGENTCTL_STATE_DIR/docs-cleanup/last-outcome"
   assert_output WORKED
 }
 

@@ -76,10 +76,6 @@ proof_why() {
   _AGENT_PROOF_WHY+=("$r")
 }
 
-# proof_reasons - the reasons given since the last report as one line, the first few distinct
-# ones and the rest counted. proof_report clears them, so call it before that.
-proof_reasons() { _proof_core reasons "${_AGENT_PROOF_WHY[@]}"; }
-
 # proof_watch FILE... - record a fingerprint (mtime and size) of each artifact before the run:
 # agent-core prints T0, a newline, then one FILE=mtime:size line each.
 proof_watch() {
@@ -139,3 +135,4 @@ proof_start_args() { _proof_core start-args "$1" || true; }
 proof_runner_outcome() {
   [ -z "${AGENTCTL_NAME:-}" ] || proof_outcome "$AGENTCTL_NAME" "$1" "${2:-}"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

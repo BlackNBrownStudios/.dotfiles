@@ -1,47 +1,17 @@
-//! What the ladder reads and says with no program of its own: the canary top-up's idle stamp, the
-//! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
-//! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
-//! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
+//! What the ladder reads and says with no program of its own: the line a headless run's replay shows, a direct run's PR body, the provider holds and a harness's
+//! lane-sandbox run dir. The verbs run-result and provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
+//! (provider_hold_scan) stays bash in lib/trainee.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{self, int, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
-use crate::call::{emit, need, say, Call};
+use crate::call::{emit, need, say};
 use crate::clock;
 use crate::json::{self, Value};
-use agent_core::pick::graph::find;
 use std::path::{Path, PathBuf};
-
-/// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
-/// week's and under `min` minutes old at `now`. Every lane such a top-up skipped waits on a source's
-/// room, a provider hold, a spent monthly quota or a lane with no source, and its week's set queued
-/// already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
-/// cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about
-/// 20s (ar-7459). A new week asks at once, since its set is not queued yet. Bash's `read` refused a
-/// file with no newline (the writer always ends its line), and read the rest of the line as the
-/// epoch, so a third word is no number.
-pub fn canary_idle(stamp: &str, now: i64, min: i64) -> bool {
-    let Some((line, _)) = stamp.split_once('\n') else {
-        return false;
-    };
-    let line = line.trim_matches([' ', '\t']);
-    let (week, at) = line
-        .split_once([' ', '\t'])
-        .map_or((line, ""), |(w, a)| (w, a.trim_matches([' ', '\t'])));
-    if week != clock::local_iso_week(now)
-        || at.is_empty()
-        || !at.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    at.parse::<i64>()
-        .is_ok_and(|at| now.saturating_sub(at) < min.saturating_mul(60))
-}
 
 /// The run-result line of a review hand-off's patch: its files and its added and removed lines,
 /// counting no header line of a file's diff (`---`/`+++`) until its first hunk.
@@ -114,13 +84,16 @@ pub fn item_line(it: &Value) -> String {
     }
 }
 
-/// A direct run's PR body: the task it ran and the Task: line the board reads (agent-land stamps
-/// the Item: line).
-pub fn direct_pr_body(it: &Value, pair: &str, key: &str) -> String {
-    let mut out = format!(
-        "{}\n\nDirect run: {pair}, which model-lane score promoted for this class. It ran in its lane sandbox, and this PR lands on its checks with no review.",
-        it.at("task").text()
-    );
+/// A sandboxed run's PR body: the task it ran, how it lands, and the Task: line the board reads
+/// (agent-land stamps the Item: line). A pair model-lane has not promoted (`unproven`, the item's
+/// `trainee:`) lands only on a second agent's review, which agent-land's land rules ask for.
+pub fn direct_pr_body(it: &Value, pair: &str, key: &str, unproven: bool) -> String {
+    let how = if unproven {
+        "which model-lane score has not promoted for this class. It ran in its lane sandbox, and this PR lands on its checks and a second agent's review."
+    } else {
+        "which model-lane score promoted for this class. It ran in its lane sandbox, and this PR lands on its checks with no review."
+    };
+    let mut out = format!("{}\n\nDirect run: {pair}, {how}", it.at("task").text());
     if !key.is_empty() {
         out.push_str(&format!("\n\nTask: {key}"));
     }
@@ -167,58 +140,6 @@ pub fn holds(ledger: &str, sources: &str, now: i64) -> String {
     format!("{{{}}}", kv.join(","))
 }
 
-/// The ` run=<id> ` field of an opencode log line: the first ` run=` followed by a word and a space.
-fn run_id(line: &[u8]) -> Option<&[u8]> {
-    let mut from = 0;
-    while let Some(i) = find(&line[from..], b" run=").map(|i| from + i) {
-        let start = i + 5;
-        let end = line[start..]
-            .iter()
-            .position(|b| *b == b' ')
-            .map(|n| start + n);
-        if let Some(end) = end.filter(|e| *e > start) {
-            return Some(&line[start..end]);
-        }
-        from = i + 1;
-    }
-    None
-}
-
-/// cmd_run_log: the lines of an opencode log that the runs claiming `ids` wrote. A run claims an id
-/// when its `cli starting` line passes it as `--session`, and every line it writes carries its
-/// `run=` field; a line with no such field belongs to no run.
-pub fn run_log(log: &[u8], ids: &[String]) -> Vec<u8> {
-    let lines: Vec<&[u8]> = log.split(|b| *b == b'\n').collect();
-    // a log that ends on a newline has no line after it
-    let lines = match lines.split_last() {
-        Some(([], rest)) => rest,
-        _ => &lines[..],
-    };
-    let wants: Vec<Vec<u8>> = ids
-        .iter()
-        .map(|id| format!("\\\"--session\\\",\\\"{id}\\\"").into_bytes())
-        .collect();
-    let mut keep: Vec<&[u8]> = vec![];
-    for l in lines {
-        if find(l, b"message=\"cli starting\"").is_none() {
-            continue;
-        }
-        if let Some(rid) = run_id(l) {
-            if wants.iter().any(|w| find(l, w).is_some()) && !keep.contains(&rid) {
-                keep.push(rid);
-            }
-        }
-    }
-    let mut out = vec![];
-    for l in lines {
-        if run_id(l).is_some_and(|r| keep.contains(&r)) {
-            out.extend_from_slice(l);
-            out.push(b'\n');
-        }
-    }
-    out
-}
-
 /// ladder.sh `ladder_counts`: the active items of agent `harness` that a ladder run took (their
 /// `trainee` or `direct` starts `<harness>:`) and whose run is under way: past queued, not running.
 /// One that records a PR (`open_pr:` or `pr:`) was approved and only waits on CI to merge, so it holds
@@ -253,14 +174,11 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     Ok(n)
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("ladder-counts", &["--harness"], 0, |c| {
-        let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
-        emit(n.to_string());
-        Ok(0)
-    }),
-];
+pub(crate) const OPS: &Ops = &[("ladder-counts", &["--harness"], 0, |c| {
+    let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
+    emit(n.to_string());
+    Ok(0)
+})];
 
 /// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
 /// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).
@@ -330,14 +248,6 @@ fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-fn canary_idle_op(c: &Call) -> Result<i32, String> {
-    let min = int(c, "--min")?;
-    // no stamp is no idle top-up, and says nothing (the runner log read the open error each pass, ar-10208)
-    let stamp = readable(need(c, "--stamp")?).unwrap_or_default();
-    let idle = canary_idle(&String::from_utf8_lossy(&stamp), clock::now(), min);
-    Ok(op::verdict(idle))
-}
-
 /// `fleet-dispatch run-result <slug>`: a headless run's replay line, from its trainee patch when
 /// that has any bytes, else from its queue item (none: "no queue item").
 pub fn run_result_verb(args: &[String]) -> i32 {
@@ -355,34 +265,6 @@ pub fn run_result_verb(args: &[String]) -> i32 {
         return text_out(&patch_line(&p));
     }
     text_out(&item_line(&sys::show(slug).unwrap_or(Value::Null)))
-}
-
-/// `fleet-dispatch run-log <harness> <session id>...`: the lines of the harness's lane-sandbox
-/// opencode log the runs claiming those ids wrote; exit 2 refuses a bad harness or id, and a harness
-/// with no run dir or log prints nothing.
-pub fn run_log_verb(args: &[String]) -> i32 {
-    let h = args.first().map_or("", String::as_str);
-    let ids = args.get(1..).unwrap_or(&[]);
-    // a word no awk or path can read as more
-    if !sys::harness_word(h) {
-        say(TOOL, "run-log: no harness");
-        return 2;
-    }
-    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
-        say(TOOL, &format!("run-log: {id} is not a session id"));
-        return 2;
-    }
-    let map = harness_map(&sys::harnesses());
-    let Some(dir) = harness_run_dir(&map, h) else {
-        return 0;
-    };
-    let Some(log) = readable(&format!("{dir}/data/opencode/log/opencode.log")) else {
-        return 0;
-    };
-    let out = run_log(&log, ids);
-    use std::io::Write;
-    let _ = std::io::stdout().write_all(&out);
-    0
 }
 
 /// `fleet-dispatch provider-holds`.
@@ -412,7 +294,7 @@ pub fn provider_holds() -> String {
     holds(&ledger, &sources.join("\n"), clock::now())
 }
 
-/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
+/// The verdict on `p` for an entry with a `projects` key: whether it may run the
 /// project; why not, when its list is not a list of names.
 pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
     let Value::Arr(ps) = entry.at("projects") else {
@@ -538,22 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn canary_idle_holds_this_week_under_the_window_only() {
-        let now = 1_766_000_000;
-        let week = clock::local_iso_week(now);
-        assert!(canary_idle(&format!("{week} {}\n", now - 60), now, 60));
-        // NEGATIVE CONTROL: past the window, another week, no newline, a third word, no epoch
-        assert!(!canary_idle(&format!("{week} {}\n", now - 3600), now, 60));
-        assert!(!canary_idle(&format!("1999w01 {}\n", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week} {}", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week} {} x\n", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week}\n"), now, 60));
-        assert!(!canary_idle("", now, 60));
-        // a window of 0 never holds
-        assert!(!canary_idle(&format!("{week} {now}\n"), now, 0));
-    }
-
-    #[test]
     fn patch_line_counts_files_and_hunk_lines_not_headers() {
         let p = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b\n+c\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+d\n";
         assert_eq!(patch_line(p), "patch written, 2 files, +3 -1");
@@ -591,11 +457,17 @@ mod tests {
     #[test]
     fn direct_pr_body_names_the_task_line_only_with_a_key() {
         let it = json::parse(r#"{"task":"fix: x"}"#).unwrap();
-        let body = direct_pr_body(&it, "go:glm", "ar-1");
+        let body = direct_pr_body(&it, "go:glm", "ar-1", false);
         assert!(body.starts_with("fix: x\n\nDirect run: go:glm, "));
+        assert!(body.contains("with no review."));
         assert!(body.ends_with("\n\nTask: ar-1"));
         // NEGATIVE CONTROL: no key, no Task: line
-        assert!(!direct_pr_body(&it, "go:glm", "").contains("Task:"));
+        assert!(!direct_pr_body(&it, "go:glm", "", false).contains("Task:"));
+        // an unproven pair's PR says it waits on a review, never that it lands without one
+        let unproven = direct_pr_body(&it, "go:glm", "ar-1", true);
+        assert!(unproven.contains("has not promoted"));
+        assert!(unproven.contains("a second agent's review."));
+        assert!(!unproven.contains("no review"));
     }
 
     #[test]
@@ -615,39 +487,6 @@ mod tests {
         assert!(all.starts_with("{\"go\":\"a run on go "), "{all}");
         assert!(!all.contains("nim"));
         assert_eq!(holds("", "go\n", now), "{}");
-    }
-
-    #[test]
-    fn run_log_keeps_the_lines_of_the_runs_that_claimed_the_ids() {
-        let log = concat!(
-            "t=1 run=aa11 message=\"cli starting\" args=\"[\\\"run\\\",\\\"--session\\\",\\\"ses_a\\\"]\"\n",
-            "t=2 run=bb22 message=\"cli starting\" args=\"[\\\"run\\\",\\\"--session\\\",\\\"ses_b\\\"]\"\n",
-            "t=3 run=aa11 message=\"provider error\"\n",
-            "t=4 message=\"cli starting\" args=\"[\\\"--session\\\",\\\"ses_c\\\"]\"\n",
-            "t=5 message=\"no run\"\n",
-        );
-        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let out = String::from_utf8(run_log(log.as_bytes(), &ids(&["ses_a"]))).unwrap();
-        assert_eq!(out.lines().count(), 2);
-        assert!(out.contains("t=3 run=aa11"));
-        assert!(!out.contains("bb22"));
-        assert_eq!(
-            run_log(log.as_bytes(), &ids(&["ses_a", "ses_b"]))
-                .split(|b| *b == b'\n')
-                .count(),
-            4
-        );
-        // NEGATIVE CONTROL: a prefix of an id claims nothing, and a start with no run= claims no run
-        assert!(run_log(log.as_bytes(), &ids(&["ses_"])).is_empty());
-        assert!(run_log(log.as_bytes(), &ids(&["ses_c"])).is_empty());
-        assert!(run_log(log.as_bytes(), &[]).is_empty());
-    }
-
-    #[test]
-    fn run_id_wants_a_space_after_the_word() {
-        assert_eq!(run_id(b"x run=ab y"), Some(&b"ab"[..]));
-        assert_eq!(run_id(b"x run=ab"), None);
-        assert_eq!(run_id(b"x run= run=cd e"), Some(&b"cd"[..]));
     }
 
     #[test]

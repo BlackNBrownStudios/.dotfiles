@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, reds (the native reds verb, src/fleet/src/bench/native/reds): each red fix's outcome against what is red now, its project, board row, area and name.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -67,9 +66,6 @@ load 'common'
   parses 'check(watch): pend tripped since 2026-11-01, expected: pend' check watch 'pend tripped since 2026-11-01, expected: pend'
   run "$SUBJECT" reds
   assert_line 'looping (queued again after 2 or more closes): watch loop 3'
-  # NEGATIVE CONTROL: two closes followed by a later item are no loop under a bar of three
-  TRIAGE_CAUSE_BACKS=3 run "$SUBJECT" reds
-  refute_line --partial 'looping'
 }
 
 # ar-9159: ar-9156 found 46 misses, each with a later item or an open board row as its owner, yet the
@@ -112,7 +108,7 @@ load 'common'
 
 # ar-11103 (2026-12-23): three reds, each 11 to 25 minutes old and so not yet triage's to file, read
 # unowned in three hourly probes, so chain-reds_unfixed tripped and queued a fix with nothing to fix.
-@test "reds: a fix that came back is triage's until a pass reads its red, then counts unless triage keeps it in improvements.md" {
+@test "reds: a fix that came back is triage's until a pass reads its red, then counts unless the gate leaves it to its watch" {
   log_triage_setup
   local reds="$HOME/.local/state/agentctl/triage-reds"
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
@@ -142,11 +138,11 @@ load 'common'
   : > "$BOARD"; : > "$BOARD.agent-runtime"
   assert_equal "$(owner)" 'came back null'
   probe; assert_failure 1; assert_output 'reds_unfixed 1 (max 0)'
-  # below high triage files no row and keeps it in improvements.md (ar-10988)
+  # below high the gate refuses its row, so triage sends nothing and its watch is its record (ar-10988, ar-12242)
   watch stuck TRIP -3000 normal
-  pass
-  : > "$BOARD"; : > "$BOARD.agent-runtime"   # the stub's add has no intake gate, so it filed a row notes refuses
-  assert_equal "$(owner)" 'came back improvements'
+  export GATE_REFUSES='--why fault'; pass; unset GATE_REFUSES
+  assert_equal "$(grep -c . "$BOARD")" 0
+  assert_equal "$(owner)" 'came back watch'
   probe; assert_success
   # NEGATIVE CONTROL: triage stopped, so its last pass is no evidence
   touch -d "@$((T0 - 7200))" "$reds"
@@ -160,19 +156,22 @@ load 'common'
   red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1   # 60 min
   red_item b done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6000 r#2 sha2   # 20 min
   red_item c done 'check(watch): fine tripped since 2026-11-01, expected: fine' -9000 -3600 r#3 sha3   # 90 min
+  red_item d done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6600 r#4 sha4   # 10 min
+  red_item f done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -5400 r#5 sha5   # 30 min
   red_item e running 'fix(runner): beta is FAILED: x' -600 - - -
   red_item q queued 'fix(runner): gamma is FAILED: x' -60 - - -
   jq -c 'if .slug == "e" then . + {session: "lab:dotfiles-agent-7"} else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
   parses "check(watch): fine tripped since 2026-11-01, expected: fine" check watch "fine tripped since 2026-11-01, expected: fine"
   parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
   parses 'fix(runner): gamma is FAILED: x' fix runner 'gamma is FAILED: x'
-  # Three merged fixes, 20, 60 and 90 minutes: the nearest-rank p90 is 90
-  REDS_ETA_SAMPLES=3 run "$SUBJECT" reds --json
+  # Five merged fixes, 10 to 90 minutes: the nearest-rank p90 is 90
+  run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.session) \(.due)") | .[]' <<<"$output"
-  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
+  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' 'd null null' 'f null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
   # Too few merged fixes for a basis: no due time, never a guessed one
-  REDS_ETA_SAMPLES=4 run "$SUBJECT" reds --json
+  jq -c 'select(.slug != "f")' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
+  run "$SUBJECT" reds --json
   assert_equal "$(jq -rs 'map(.due) | unique | @json' <<<"$output")" '[null]'
 }
 

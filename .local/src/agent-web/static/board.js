@@ -129,12 +129,12 @@ function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 const bPend = (verb, r) => `board:${verb}:${bSel(r)}`;
 // The opened row, under its line in the table: its whole text and tags, then its actions.
 function bRow(r, i) {
-  const tags = [r.version, r.tier && "tier " + r.tier, r.worker && "worker " + r.worker,
+  const tags = [r.version, r.tier && "tier " + r.tier,
     r.size && "size " + r.size, r.ask && "#ask", ...(r.tags || []).map((t) => "#" + t)]
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
-    "owner " + esc(r.owner), r.state === "doing" ? "<b>in progress</b>" : "",
+    "owner " + esc(r.owner), r.state === "doing" ? "<b>started</b>" : "",
     r.since ? "since " + esc(r.since) : "", r.id ? `<code>${esc(r.id)}</code>` : "",
     r.epic || r.parent ? "epic " + bEpic(r, i) : "",
   ].filter(Boolean).join(", ");
@@ -164,7 +164,7 @@ function bRow(r, i) {
 // What a row is leads (its type and area, each its own filterable column), then the epic it
 // serves, then what to do about it. Version, size, tier, since and the whole line are the opened
 // row's (bRow), so the table fits the screen. Cells run in hub-core's COLUMNS order, as tblHead draws.
-const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"], pts: ["pts", "n"] };
+const B_COLS = { section: ["section"], type: ["type"], area: ["area"], title: ["title"], epic: ["epic"], priority: ["priority"], state: ["state"], when: ["when"], project: ["project"], owner: ["owner"], id: ["id"] };
 const B_SPAN = Object.keys(B_COLS).length;
 // The epics chip lists epics only (hub-core `Row::in_default` keeps them out of every other chip but an `id:=` link's),
 // each with what hangs under it: the epic, its rows (a count that opens them), priority, project, id.
@@ -195,8 +195,8 @@ function bLine(r, i) {
     `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
-    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
-    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
+    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
+    `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
 
@@ -217,13 +217,13 @@ function bEpicLine(r, i) {
 
 function bBody() {
   const t = bst.feed.table, rows = bst.feed.rows;
-  // Lines still in an inbox are rows the triager has not filed: the Filed today chip is the ones it has.
+  // Lines still in an inbox are rows the triager has not filed: the tiers line's Filed today counts the ones it has.
   const waiting = bst.feed.inbox || 0;
   // One line, one separator: the tiers (hub-core Tiers::words, `|` already), the inboxes.
   const parts = [esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : ""].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + (parts.length ? `<div class="muted qstats">${parts.join(" | ")}</div>` : "") +
-    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${errText(e)}`)) +
+    errPanels((bst.feed.errors || []).map((e) => errText(e))) +
     (rows.length
       ? bEpics() && bEpicGap(t)
         ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })
@@ -250,9 +250,9 @@ function bSaveDraft() {
 // agent's. hub-core's Row::actions decides the buttons, so the patched row offers what the
 // read one will.
 const B_PATCH = {
-  start: (x) => Object.assign(x, { state: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
+  start: (x) => Object.assign(x, { state: "doing", state_word: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
   lane: (x) => Object.assign(x, { owner: "agent", actions: (x.actions || []).filter((a) => a !== "lane") }),
-  done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
+  done: (x) => Object.assign(x, { state: "done", state_word: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
 // The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog

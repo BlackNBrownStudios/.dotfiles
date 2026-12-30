@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # unit-stop-reason.sh -- why a planner stopped or restarted a user unit, left for the unit's own stop hook.
-# A planner (dotfiles-autopull restart_stale, fleet-lease follow) writes one line to the unit's file just
+# A planner (agent-core autopull restart, fleet-lease follow) writes one line to the unit's file just
 # before its systemctl call; the unit's ExecStopPost reads it and removes it (agent-web-exit stop). A stop
 # with no file is one nobody planned: a crash, an OOM kill, a kill by hand.
 #
@@ -25,3 +25,4 @@ note_stop_reason() {
 # failed), so the next unplanned stop is not read as this planned one. A blocking restart that failed may
 # still be stopping the unit, so it keeps the file and leaves it to the reader's age check.
 drop_stop_reason() { rm -f "$(stop_reason_file "$1")"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

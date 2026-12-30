@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: the PR body and the shape gate: the happy path, the Item line, body scoring and scratch copies, tier 3 and shape-grow.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 27 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -62,7 +61,6 @@ git merge-base --is-ancestor origin/main HEAD
 git -C . rev-parse --path-format=absolute --git-common-dir
 git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
@@ -85,9 +83,9 @@ git rev-parse HEAD
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
-gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 git merge-base --all origin/main HEAD
 git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD
+gh api repos/o/r/pulls/42/files --paginate --jq .[] | ("") as $p | $p + .filename, (.previous_filename // empty | $p + .)
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 git rev-list --first-parent --merges origin/main..HEAD
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef

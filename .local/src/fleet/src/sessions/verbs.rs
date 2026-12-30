@@ -1,17 +1,18 @@
 //! fleet-sessions' verbs, all served in process over one Conf (conf.rs): the views of the state
-//! document (views.rs), the shepherd ledger and the labels (ledger.rs), and the passes (driver/).
+//! document (views.rs), the shepherd ledger and the labels (shepherd marks.rs), and the passes (driver/).
 //! `store` is the pass's own child and the single reads the tests call (cli.rs).
 
 use super::driver::{self, Mode};
-use super::ledger::{Live, Refused};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, held};
 use crate::clock::now;
+use crate::shepherd::marks::{Live, Refused};
 use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str = "--fresh|--json|--write|mark|nudged|escalate|label|tick|explain|close|stages";
+const VERBS: &str =
+    "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages|empty-wakes";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -20,6 +21,10 @@ pub fn main(args: &[String]) -> i32 {
     let words = args.get(1..).unwrap_or(&[]);
     if verb == "store" {
         return cli::run(words);
+    }
+    // The Stop hook exits 0 whatever fails, a conf that does not load too, so it loads its own.
+    if verb == "empty-wakes" {
+        return super::empty_wakes::main();
     }
     // A verb's --help is the usage, before the verb reads its arguments: `escalate --help` died on an
     // unset word in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.
@@ -47,7 +52,6 @@ pub fn main(args: &[String]) -> i32 {
         "stages" => stages,
         "mark" => mark,
         "escalate" => |c, w| as_holder(c, "escalate", w),
-        "nudged" => |c, w| ledger(c, "nudged", w),
         "label" => |c, w| ledger(c, "label", w),
         v => {
             eprintln!("fleet-sessions: unknown verb: {v} ({VERBS})");
@@ -166,12 +170,14 @@ fn stages(conf: &Conf, words: &[String]) -> i32 {
     }
 }
 
+/// `mark <sid> <fact>`; a flag where the sid goes is refused, so a retired `mark --close` call
+/// cannot record a nudge for a session named `--close`. The close claim is the shepherd's, in process.
 fn mark(conf: &Conf, words: &[String]) -> i32 {
-    match words.first().map(String::as_str) {
-        Some("--close") => as_holder(conf, "mark-close", &words[1..]),
-        Some("--release") => as_holder(conf, "mark-release", &words[1..]),
-        _ => as_holder(conf, "mark", words),
+    if words.first().is_some_and(|w| w.starts_with('-')) {
+        eprintln!("usage: fleet-sessions mark <sid> <fact>");
+        return EX_USAGE;
     }
+    as_holder(conf, "mark", words)
 }
 
 /// A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
@@ -186,7 +192,7 @@ fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
     }
 }
 
-/// The ledger verb `op` (ledger.rs, where each rule and its why live); a call missing its words says its
+/// The ledger verb `op` (shepherd marks.rs, where each rule and its why live); a call missing its words says its
 /// usage and exits 2.
 pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
     let l = conf.ledger();
@@ -202,10 +208,10 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         };
     }
     let usage = match op {
-        "mark-close" => "mark --close <sid>",
-        "mark-release" => "mark --release <sid>",
+        "mark-close" => "store mark-close <sid>",
+        "mark-release" => "store mark-release <sid>",
         "mark" => "mark <sid> <fact>",
-        "nudged" => "nudged <sid> <fact>",
+        "nudged" => "store nudged <sid> <fact>",
         "escalated" => "store escalated <sid> <fact>",
         _ => "escalate <sid> <fact>",
     };
@@ -220,7 +226,16 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         "mark-close" => l.mark_close(sid, now()),
         "mark-release" => l.mark_release(sid, now()),
         "mark" => l.mark(sid, fact, now()),
-        _ => l.escalate(sid, fact, &conf.bench, now()),
+        _ => match crate::bench_store::bench_write_dir() {
+            Ok(bench) => l.escalate(sid, fact, &bench, now()).and_then(|()| {
+                match crate::shepherd::marks::human_finding(sid, fact) {
+                    Some(key) => crate::shepherd::capacity::file_row(key, &bench, now())
+                        .map_err(|why| Refused(1, format!("fleet-sessions: {why}"))),
+                    None => Ok(()),
+                }
+            }),
+            Err(why) => Err(Refused(1, why)),
+        },
     };
     done.map_or_else(refused, |()| 0)
 }
@@ -249,6 +264,8 @@ mod tests {
         }
         assert_eq!(run(&["nope"]), EX_USAGE);
         assert_eq!(run(&["--fresh", "nope"]), EX_USAGE);
+        // the shepherd's ledger checks are in process (marks.rs): no verb for them, and no flag as a sid
+        assert_eq!(run(&["nudged", "s", "f"]), EX_USAGE);
         for v in VERBS.split('|') {
             assert!(SYNOPSIS.contains(&format!("fleet-sessions {v}")), "{v}");
         }

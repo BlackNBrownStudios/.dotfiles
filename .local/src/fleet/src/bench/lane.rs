@@ -6,7 +6,7 @@
 
 use super::prs::{canon_ref, repo_name, PrsIn};
 use super::review::{epoch, number};
-use super::vals::{n, str_or_empty};
+use super::vals::n;
 use crate::json::Value;
 
 const LANE: &str = "Landing lane";
@@ -29,7 +29,7 @@ fn holder(p: &Value) -> Option<u64> {
         }
     });
     let lane = pending.next()?;
-    let text = str_or_empty(lane, "description");
+    let text = crate::json::field(lane, "description");
     let n = text
         .split_once("waiting for lane, #")?
         .1
@@ -175,8 +175,8 @@ mod tests {
         let out = super::super::prs::prs(AT, &r).unwrap();
         let class = |p: &Value| {
             (
-                str_or_empty(p, "ref").to_owned(),
-                str_or_empty(p, "class").to_owned(),
+                crate::json::field(p, "ref").to_owned(),
+                crate::json::field(p, "class").to_owned(),
             )
         };
         out.at("prs").items().iter().map(class).collect()
@@ -289,6 +289,13 @@ mod tests {
         let wait = ("guard", PR, 11, "QUEUED", "null");
         assert_eq!(state(&rolled(&[old, wait])), Some("PENDING"));
         assert_eq!(class(&[old, wait]), "blocked");
+        // .dotfiles#6869's gate guard pair beside a check still queued: pending, not red (ar-11383)
+        let pair = [
+            ("gate guard", PR, 51049080115, DONE, CUT),
+            ("gate guard", PR, 51049210448, DONE, PASS),
+            ("tests", PR, 51049210448, "QUEUED", "null"),
+        ];
+        assert_eq!(state(&rolled(&pair)), Some("PENDING"));
         // a newer red, a lone cancel and a cancel after a pass stay red
         assert_eq!(class(&[old, ("guard", PR, 11, DONE, FAIL)]), "blocked");
         assert_eq!(class(&[old]), "blocked");

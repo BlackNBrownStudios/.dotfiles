@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_start_brief.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 158 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_start_brief.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
@@ -197,7 +196,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game \
     --server default --session fix-crash --cwd "$SANDBOX/repos/game" --resume abc-123
   assert_success
-  assert_called "tmux -L default new-session -d -P -F #{pane_id} -s fix-crash -c $SANDBOX/repos/game ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --permission-mode bypassPermissions --resume abc-123"
+  assert_called "tmux -L default new-session -d -P -F #{pane_id} -s fix-crash -c $SANDBOX/repos/game ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --permission-mode bypassPermissions --resume abc-123 --settings $REPO_ROOT/.config/claude/hand-settings.json"
   # No item from a start: the human's own conversation (a scratch send, a restore of their session).
   assert_not_called '@dispatch'
   assert_not_called 'start fix crash'
@@ -209,7 +208,7 @@ load 'common'
 
 # 2026-11-12: every restored or scratch-sent hand session came back labelled dispatch, and so
 # did each window the human opened in it with Prefix+c.
-@test "start --resume of a hand item (no origin) does not tag the session; the item records origin resume" {
+@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin, a scratch one keeps scratch (ar-11643)" {
   project game beta "$SANDBOX/repos/game"
   started_item mine hub:dotfiles
   : > "$NOTES_FIXTURE/tmux.sessions.default"
@@ -218,7 +217,17 @@ load 'common'
   assert_success
   assert_not_called '@dispatch'
   f=$(qitem running mine)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" sessions)" 'default:mine resume abc-123'
+  # No origin: origin=resume would read as a fleet item, whose next resume carries the model pin.
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)|$(qfield "$f" sessions)" 'default:mine||abc-123'
+  # A scratch send's item keeps scratch, and only a fleet item resumed records origin=resume.
+  started_item sent hub:dotfiles scratch
+  started_item ran hub:dotfiles run
+  for s in sent:def-456 ran:ghi-789; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session "${s%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "${s#*:}" --item "${s%%:*}"
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem running sent)" origin)|$(qfield "$(qitem running ran)" origin)" 'scratch|resume'
 }
 
 
@@ -228,7 +237,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session fix-crash \
     --cwd "$SANDBOX/repos/game" --resume abc-123 --prompt "Answer to ask Ab12: b"
   assert_success
-  assert_called "--resume abc-123 Answer\\ to\\ ask\\ Ab12:\\ b"
+  assert_called "--resume abc-123 --settings $REPO_ROOT/.config/claude/hand-settings.json Answer\\ to\\ ask\\ Ab12:\\ b"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --item x --prompt hi
   assert_failure 2
   assert_output --partial 'first message of a --resume'
@@ -361,7 +370,7 @@ load 'common'
   row game human 'add a new map' "- [ ] add a new map $T"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_success
-  assert_line --index 0 'ready     game (beta) human, fleet, fix crash on load, high: fix crash on load [fleet, #high, beta]'
+  assert_line --index 0 'ready     game (beta) human, board, fix crash on load, high: fix crash on load [board, #high, beta]'
   assert_line --index 1 'unjudged  game (beta) human: add a new map'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run --json
   assert_equal "$(jq -r '"\(.state) \(.key)"' <<<"$output" | paste -sd, -)" 'ready fix crash on load,unjudged add a new map'
@@ -373,14 +382,14 @@ load 'common'
 
 
 # ar-545: on 2026-11-06 dispatch was held and every start was a hand, plan or after: start, which
-# defaulted to opus (35 opus items to 5 sonnet). The pick lives in cmd_start, so every start gets it.
+# defaulted to opus (35 opus items to 5 sonnet). The pick lives in start_session, so every start gets it.
 @test "a hand start with no --model starts the model-lane pick and logs the run" {
   game_ready
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
     case "$1" in classify) echo "{\"lane\":\"sonnet\",\"by\":\"rule\",\"model\":\"sonnet\",\"dispatch_model\":\"sonnet\"}" ;; log) echo run-8 ;; esac'
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
   assert_called 'model-lane classify Fix the menu sides --floor sonnet'
   assert_called 'claude --model sonnet'
@@ -537,7 +546,7 @@ load 'common'
   [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
-  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
+  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\} --disallowedTools'
 }
 
 
@@ -551,6 +560,7 @@ load 'common'
   assert_success
   assert_called 'claude --model haiku --effort high'
   assert_called '--resume abc-123'
+  assert_not_called '--settings'   # a fleet item stays on the shared compaction window
 }
 
 
@@ -584,9 +594,9 @@ load 'common'
   stub claude-acct '[ "$1" = trust ] && { echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/trust.rc" 2>/dev/null || echo 0)"; }; exit 0'
   agent-queue add --project game --slug a "do a"
   agent-queue add --project game --slug p --mode plan "plan p"
-  cmd_start --item a >/dev/null || fail "start a"
+  start_session --item a >/dev/null || fail "start a"
   echo 1 > "$NOTES_FIXTURE/trust.rc"
-  run cmd_start --item p
+  run start_session --item p
   assert_success
   assert_output --partial 'game-agent-1: claude did not show "plan mode on"; look at its pane'
   assert_called 'claude-acct trust lab =game-agent-1: bypass permissions on'
@@ -600,7 +610,7 @@ load 'common'
   stub claude-acct '[ "$1" = trust ] && echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   echo '{"harnesses": {"claude": {}}}' > "$HOME/.config/agentctl/harnesses.json"
   agent-queue add --project game --slug a "do a"
-  run cmd_start --item a
+  run start_session --item a
   assert_success
   assert_output --partial "start: claude's ready is unknown, so its pane is not waited on: it states no ready (ready in $HOME/.config/agentctl/harnesses.json)"
   assert_not_called 'claude-acct trust'
@@ -612,10 +622,10 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug a "do a"
   stub wt 'exit 1'
-  run cmd_start --item a
+  run start_session --item a
   assert_failure
   [ -n "$(qitem queued a)" ] || fail "a left queued/"
-  run cmd_start --item nope
+  run start_session --item nope
   assert_failure
   assert_output --partial 'no queue item: nope'
 }
@@ -625,7 +635,7 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug first "do first"
   legacy second "after: first" --project game "do second"
-  run cmd_start --item second
+  run start_session --item second
   assert_failure
   assert_output --partial 'start: second waits on after first'
   assert_not_called 'wt new'
@@ -704,7 +714,7 @@ load 'common'
   # The session filed its own item (no origin): a hand session, so no @dispatch label.
   assert_not_called '@dispatch'
   f=$(qitem running plan-work)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin)" 'default:planned resume'
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)" 'default:planned|'
 
   # Once the transcript shows the plan approved, the resume goes on in the mode it ran in.
   transcript conv-plan '{"permissionMode":"plan"}
@@ -793,6 +803,46 @@ load 'common'
 
 # ar-7240: one door from board to queue. `agent-queue add --row` without --running queues nothing and names
 # this form, so a row is queued by its id through the same promote as the Board tab's Start (--raw).
+# ar-12064: ten items sat queued up to 11 days behind files other items changed, which the pass skipped and no reap returned.
+@test "promote leaves a row on its board while other work has a file it names, and a queued one goes back at a reap; it queues once the holder is gone (ar-12064)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): edit lib/b.sh to drop x $T <!-- id:gm-2 -->"
+  task_item first '' queued game 'fix lib/a.sh'
+  # A pass's promote, with no hand in it.
+  pass_row() { jq -cn --arg k "$1" --arg t "$2" '{profile: "bnb", project: "game", owner: "agent", key: $k, text: $t}' | dispatch_store promote-row; }
+  a="- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  run pass_row gm-1 "$a"
+  assert_failure
+  assert_output --partial 'skip game: gm-1: waits on file lib/a.sh, which first changes'
+  assert_not_called 'ptask game --owner agent --exact start -- - [ ] fix(game): edit lib/a.sh'
+  # NEGATIVE CONTROL: a row that names another file.
+  run pass_row gm-2 "- [ ] fix(game): edit lib/b.sh to drop x $T <!-- id:gm-2 -->"
+  assert_success
+  # One queued before the check returns to its row; the item it waits on has no row, so that one stays.
+  agent-queue add --project game --slug late "edit lib/a.sh as well" >/dev/null
+  agent-queue set late row=game:gm-1 >/dev/null
+  run cmd_reap
+  assert_success
+  grep -qF 'reap: held item late returned to its board row (file lib/a.sh, which first changes)' "$FLEET_DISPATCH_JOURNAL" || fail "the blocked item was not returned"
+  [ -n "$(qitem queued first)" ] || fail "the item that has the file left the queue"
+  agent-queue drop first --why "not needed" >/dev/null
+  run pass_row gm-1 "$a"
+  assert_success
+}
+
+@test "a row a person promotes is queued past a file lock, and no reap sends it back (ar-12064)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  task_item first '' queued game 'fix lib/a.sh'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row gm-1
+  assert_success
+  [[ " $(qfield "$(qitem queued gm-1)" tags) " == *' past-files '* ]] || fail "the item is not marked: $(cat "$(qitem queued gm-1)")"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem queued gm-1)" ] || fail "the reap returned what a person queued"
+}
+
 @test "promote --row queues a row by its id as --raw does; an id not on the board, or both forms, is refused" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'

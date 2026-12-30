@@ -13,7 +13,7 @@ Each rule is one line with its why and its check. `repo-layout-check <repo>` run
 5. A roster or set has one file, and code reads that file instead of restating it as a constant. Why: the playground's nightly workflow list lives in five places. Check: review.
 6. One test layout per repo, stated in the layout table. Why: the playground has `scripts/test/tests/` plus 15 test files colocated with their code. Check: review.
 7. Generated files, locks and runtime state are not tracked. Why: `.notes` tracks `.inbox.lock` and `.wrangler/cache`. Check: not yet.
-8. The layout table sits in `docs/architecture.md` under `## Layout`, its first column backticked paths, one row per top-level entry and per `scripts/` or `tools/` subsystem folder. Why: `systems.md` already requires that doc, so this adds no file. Check: tool.
+8. The layout table sits in `docs/architecture.md` under `## Layout`, its first column backticked paths, one row per top-level entry and per `scripts/` or `tools/` subsystem folder. A row whose path is no longer tracked is a gap too. Why: `systems.md` already requires that doc, so this adds no file. Check: tool.
 
 A stow repo such as dotfiles mirrors `$HOME`, so its table documents that tree. Rule 2 applies to a `scripts/` or `tools/` folder; in a stow repo the same rule is the subsystem folder: `.local/bin` holds what is on PATH, a one-file command or a link to a tool's entry point, and a tool with more than one concern is a folder `.local/src/<tool>/` (rule 3: its entry point, which sources `lib/<concern>.sh` for its own code so every function stays in one process with its locks and globals, and `docs/`), as `.local/src/agent-run/` is, with code two or more tools share in `.local/lib/`. Why: fleet-dispatch grew to 11,016 lines in one flat file while this doc allowed a flat `.local/bin`. Check: `shape-grow` holds each code file under `.local/bin`, `.local/lib` and `.local/src` to its repo's `.config/shape-grow/size.conf` caps (a file or function over its cap does not grow), so a tool grows by a new file in its folder; the fleet tools still flat in `.local/bin` move under epic ar-6688. A table path may be a shell glob (`*.md`), so one row can cover a family of root files. A project that is a folder of a monorepo is not checked on its own: the monorepo's own project entry is.
 
@@ -26,7 +26,7 @@ The docs every repo carries, as one picture. A line ending `[row: ...]` is check
   AGENTS.md            rules for this repo only, read by every CLI; under the
                        context budget; no restated global rule
                        [row: Root AGENTS.md and CLAUDE.md are each under]
-                       [no restated rule: context-budget-guard, skill-drift --dups]
+                       [no restated rule: agent-core context-guard, skill-drift --dups]
   CLAUDE.md            "@AGENTS.md" plus Claude-only lines; absent when the repo
                        has nothing repo-specific
                        [row: A root AGENTS.md comes with]
@@ -51,7 +51,7 @@ per project, outside the repo (homes per the global CLAUDE.md Memory Routing tab
   board: epic(docs) row            where a failing docs row files [project-stage-check --file]
 ```
 
-The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles repo, read by `context-budget-guard.sh` and by the `docs` rows. A folder of a monorepo is held to the rows that read its own folder; the root-file rows apply at the repo root.
+The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles repo, read by `agent-core context-guard` and by the `docs` rows. A folder of a monorepo is held to the rows that read its own folder; the root-file rows apply at the repo root.
 
 ## The table
 
@@ -66,7 +66,7 @@ The budget numbers are in `.config/context-budget/budget.conf` of the dotfiles r
 | `docs/` | These docs |
 ```
 
-`repo-layout-check` matches a tracked top-level entry to a row by its path with the trailing `/` dropped.
+`repo-layout-check` matches a tracked top-level entry to a row by its path with the trailing `/` dropped. A row may name a path at any depth, or a shell glob, and must match something git tracks. dotfiles runs the check as a Rust test, `layout_check::tests::this_repos_tree_meets_its_layout_table`, in CI's rust job.
 
 ## Changing this doc
 

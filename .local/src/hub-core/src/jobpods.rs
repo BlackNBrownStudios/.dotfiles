@@ -203,7 +203,7 @@ impl Booked {
     }
 
     /// `17.2 61%`: units taken, and their share of the node's; bare with no allocatable read.
-    pub fn taken_cell(&self) -> String {
+    pub(crate) fn taken_cell(&self) -> String {
         match self.cpu_alloc > 0.0 {
             true => format!("{} {}", cores(self.cpu), percent(self.cpu / self.cpu_alloc)),
             false => cores(self.cpu),
@@ -211,7 +211,7 @@ impl Booked {
     }
 
     /// `28G/70G`: memory taken of allocatable; bare with none read.
-    pub fn mem_cell(&self) -> String {
+    pub(crate) fn mem_cell(&self) -> String {
         let b = crate::host_now::bytes;
         match self.mem_alloc > 0.0 {
             true => format!("{}/{}", b(self.mem), b(self.mem_alloc)),
@@ -261,13 +261,12 @@ pub struct Units {
     pub brief: Shown,
     /// `taken 72.4 of 108 (67%), free 35.6, real use 25.1 (23%)`.
     pub line: Shown,
-    /// The TAKEN BY header (`TAKEN_BY`) and its rows as cells, a `free` row last.
-    pub columns: Vec<&'static str>,
+    /// The TAKEN BY rows as cells (`TAKEN_BY` heads them), a `free` row last.
     pub rows: Vec<Vec<String>>,
 }
 
 /// The TAKEN BY table's header.
-pub const TAKEN_BY: [&str; 5] = ["TAKEN BY", "PODS", "EACH", "UNITS", "SHARE"];
+pub const TAKEN_BY: [&str; 5] = ["taken by", "pods", "each", "units", "share"];
 
 impl Units {
     /// The share of the pool taken, 0 with no total.
@@ -305,7 +304,6 @@ impl Units {
             share(self.taken),
             cores(self.free)
         ));
-        self.columns = TAKEN_BY.to_vec();
         self.rows = self
             .by
             .iter()
@@ -1059,7 +1057,6 @@ pub(crate) mod tests {
             u.line,
             "taken 23.1 of 64 (36%), free 40.9, real use 16.0 (25%)"
         );
-        assert_eq!(u.columns, TAKEN_BY);
         let rows: Vec<String> = u.rows.iter().map(|r| r.join("|")).collect();
         assert_eq!(
             rows,

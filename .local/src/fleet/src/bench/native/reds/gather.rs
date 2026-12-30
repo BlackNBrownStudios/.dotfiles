@@ -9,7 +9,7 @@ use super::{hold, live};
 use crate::bench::{board, reds, routes, watch};
 use crate::ere::Ere;
 use crate::json::Value;
-use crate::triage_files::fresh;
+use crate::triage_files::{fresh, SPENT_STALE_MIN};
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -140,15 +140,11 @@ fn rowed(rows: &str) -> Vec<String> {
 }
 
 /// What the last triage pass read red (TRIAGE_REDS_FILE); None when none finished in the last
-/// TRIAGE_SPENT_STALE_MIN minutes, so a stopped triage holds no red back from reds_unfixed.
+/// `SPENT_STALE_MIN` minutes, so a stopped triage holds no red back from reds_unfixed.
 fn seen(now: i64) -> Option<reds::Seen> {
     let file = conf::get("TRIAGE_REDS_FILE");
-    let stale = conf::whole("TRIAGE_SPENT_STALE_MIN")
-        .ok()?
-        .try_into()
-        .ok()?;
     let now = UNIX_EPOCH + Duration::from_secs(now.try_into().ok()?);
-    let text = fresh(Path::new(&file), stale, now)?;
+    let text = fresh(Path::new(&file), SPENT_STALE_MIN, now)?;
     let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
     let at = at.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
     Some(reds::seen(&String::from_utf8_lossy(&text), at))
@@ -233,10 +229,6 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
     Ok((reds::rows(&items, &f).map_err(fail)?, partial))
 }
 
-fn lines_of(vs: &[Value]) -> String {
-    vs.iter().map(|v| v.to_json() + "\n").collect()
-}
-
 /// The reds KPI lines: merged fixes whose red is back or never went (reds_unfixed), and the median
 /// minutes from queued to merged (red_fix_min_p50), `?` when the queue cannot be read; reds_unfixed
 /// alone is `?` on a partial read, since it reads what is red now and who owns it.
@@ -296,7 +288,7 @@ pub fn reds_verb(args: &[String]) -> i32 {
         }
     }
     if json {
-        io::out(&lines_of(&rows));
+        io::out(&io::json_lines(&rows));
         return 0;
     }
     if rows.is_empty() {
@@ -337,7 +329,7 @@ fn done_items(cache: &Cache, now: i64, days: i64) -> Option<String> {
 fn reds_flag(cache: &Cache, now: i64) -> Result<(Vec<String>, Option<io::Temp>), String> {
     match reds_json(cache, now) {
         Ok((rows, _)) => {
-            let t = io::Temp::new(lines_of(&rows).as_bytes())?;
+            let t = io::Temp::new(io::json_lines(&rows).as_bytes())?;
             Ok((vec!["--reds".into(), t.arg()], Some(t)))
         }
         Err(()) => Ok((vec!["--no-reds".into()], None)),

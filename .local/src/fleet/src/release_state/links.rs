@@ -36,11 +36,11 @@ pub fn link_facts(
     mut fetched: HashMap<String, bool>,
 ) -> Value {
     let ships = || p.visible.iter().filter(|n| p.ships(n));
-    let repos: BTreeSet<String> = ships().map(|n| scope::repo_name(&p.reg, n)).collect();
+    let repos: BTreeSet<String> = ships().map(|n| p.reg.repo_name(n).to_string()).collect();
     let mut environments = Vec::new();
     let mut workflows = Vec::new();
     for key in repos {
-        let slug = scope::field(&p.reg, &key, "github");
+        let slug = p.reg.field(&key, "github");
         if !slug.is_empty() {
             environments.push((key.clone(), environments_of(&slug)));
         }
@@ -105,7 +105,7 @@ fn workflows_of(dir: &str, fetched: &mut HashMap<String, bool>) -> Value {
             let base = f.rsplit('/').next().unwrap_or(f);
             let deploy = names.is_match(base) || {
                 let (_, code) = tags::git(dir, &["show", &format!("{at}:{f}")]);
-                let code = agent_core::pick::uncomment(code.as_bytes());
+                let code = crate::text::uncomment(code.as_bytes());
                 markers.is_match(&String::from_utf8_lossy(&code))
             };
             Value::obj(vec![("path", text(f)), ("deploy", Value::Bool(deploy))])
@@ -134,7 +134,7 @@ fn versions<'a>(
     let mut roots: HashMap<String, String> = HashMap::new();
     let mut out = Vec::new();
     for proj in ships.filter(|n| !manual(n)) {
-        let lab = scope::field(&p.reg, proj, "lab");
+        let lab = p.reg.field(proj, "lab");
         if lab.is_empty() {
             continue;
         }
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn a_marker_in_a_step_is_a_deploy_and_in_a_comment_is_not() {
         let deploys = |yaml: &str| {
-            let code = agent_core::pick::uncomment(yaml.as_bytes());
+            let code = crate::text::uncomment(yaml.as_bytes());
             Ere::icase(DEPLOY_MARKERS).is_match(&String::from_utf8_lossy(&code))
         };
         assert!(deploys("jobs:\n  a:\n    run: Docker push x\n"));

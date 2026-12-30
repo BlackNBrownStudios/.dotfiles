@@ -2,7 +2,7 @@
 //! (sessions/close.rs: quiet FLEET_IDLE_CLOSE_MIN, or a DONE row whose item is back in the queue,
 //! nothing that would lose work), so it re-proves none of it but the quiet, which still_quiet reads
 //! again right before it acts.
-//! - Empty prompt, nothing typed yet: claim (mark --close, once per session) and type
+//! - Empty prompt, nothing typed yet: claim (mark_close, once per session) and type
 //!   `/wind-down auto`, `/wind-down quiet` for CHAT. Typing is the one model-free way in; a
 //!   SendMessage to another permission mode waits unseen. A pane another send holds (exit 75) gives
 //!   its claim back.
@@ -11,7 +11,7 @@
 //!   close (a red stopped it), it is quiet again with nothing to land: close it.
 //!
 //! A window closes only unshown, with Claude in front (an editor's buffer is not in the scrollback)
-//! and no turn running in its footer, by wind-down.sh close (scrollback, window, a reap that refuses
+//! and no turn running in its footer, by wind-down close (scrollback, window, a reap that refuses
 //! a dirty tree), its own open asks set to reopen it first (logged once in .reopen-failed when one
 //! cannot be). A failed close is recorded in .close-failed (not tried again) and paged once
 //! (close_page). A worker's pane goes over ssh (pane_run). Having acted, it refreshes the document
@@ -20,7 +20,7 @@
 use super::ledger::note;
 use super::rows::{self, clean, Doc};
 use super::screen::{idle_prompt, working_footer};
-use super::sys::{self, cmd, now};
+use super::sys::{self, now};
 use super::Ctx;
 use crate::json::Value;
 use crate::kept::Call;
@@ -192,7 +192,7 @@ fn close_page(ctx: &Ctx, sid: &str, target: &str, fact: &str) {
     if !taken {
         return;
     }
-    let _ = sys::append(&paged, &format!("{sid}\n"));
+    let _ = sys::append(&paged, format!("{sid}\n"));
     note(
         ctx,
         &format!("close-failed: {target}: paged, closing its window failed ({fact})"),
@@ -412,7 +412,7 @@ fn close_how(ctx: &Ctx, row: &Row, start: i64, in_mode: bool, screen: &str) -> O
     })
 }
 
-/// Close the row's window by wind-down.sh close. True when it closed.
+/// Close the row's window by wind-down close. True when it closed.
 fn close_window(
     ctx: &Ctx,
     row: &Row,
@@ -444,7 +444,7 @@ fn close_window(
         let line = format!("{sid} {}", row.asks);
         let ledger = ctx.ledger.join(".reopen-failed");
         if !has_line(&ledger, &line) {
-            let _ = sys::append(&ledger, &format!("{line}\n"));
+            let _ = sys::append(&ledger, format!("{line}\n"));
             note(ctx, &format!("close: {target}: its asks ({}) could not be set to reopen it, so its window stays for the next check ({fact})", row.asks));
         }
         return false;
@@ -463,7 +463,7 @@ fn close_window(
             false
         }
         _ => {
-            let _ = sys::append(&failed, &format!("{sid}\n"));
+            let _ = sys::append(&failed, format!("{sid}\n"));
             note(
                 ctx,
                 &format!("close: {target}: closing its window failed ({fact})"),
@@ -474,11 +474,11 @@ fn close_window(
     }
 }
 
-/// Claim the row (mark --close) and type its close. True when it typed or gave the claim back.
+/// Claim the row (marks.rs mark_close) and type its close. True when it typed or gave the claim back.
 fn type_close(ctx: &Ctx, row: &Row, p: &Place) -> bool {
     let (sid, target, close, fact) = (row.sid.as_str(), row.target.as_str(), row.close, &row.fact);
     if !still_quiet(ctx, p.host, &p.at, target, row.quiet_from)
-        || sys::quiet(cmd(&["fleet-sessions", "mark", "--close", sid])) != 0
+        || ctx.marks(|l| l.mark_close(sid, now())).is_err()
     {
         return false;
     }
@@ -487,7 +487,7 @@ fn type_close(ctx: &Ctx, row: &Row, p: &Place) -> bool {
     } else {
         CLOSE_AUTO
     };
-    let release = || sys::quiet(cmd(&["fleet-sessions", "mark", "--release", sid])) == 0;
+    let release = || ctx.marks(|l| l.mark_release(sid, now())).is_ok();
     let min = ctx.idle_close_min;
     // --wait 0: a pane another send holds is not waited on, so the screen just read is the one
     // typed into; nothing was typed, so the claim goes back and the next check types it.

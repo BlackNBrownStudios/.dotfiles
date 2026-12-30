@@ -31,7 +31,7 @@
 # window is also the only thing that can still be there when you toggle back.
 #
 # THE EDITOR WINDOW IS FOUND BY A WINDOW OPTION AND NEVER BY NAME. .zshrc's precmd hook
-# rewrites every window's name to the git branch on each prompt, and `automatic-rename off`
+# rewrites a window's automatic name to the git branch on each prompt, and `automatic-rename off`
 # does not stop it - so the moment you quit the editor and land in its shell, a name-based
 # marker is gone. tags.sh reached the same conclusion for the same reason (.tmux.conf:220).
 
@@ -153,17 +153,16 @@ cmd_ensure() {
 
   # `<cmd>; exec <shell>` and not a bare `<cmd>`: quitting the editor must not destroy the
   # window, or you lose its place in the list and the next toggle builds a new one somewhere
-  # else. Same reasoning servers.sh:130 gives for preferring send-keys to a session command,
+  # else. Same reasoning the old servers.sh gave for preferring send-keys to a session command,
   # but as the window command rather than as keystrokes, which has no shell-not-ready race.
   #
   # The shell is RESOLVED and interpolated, not left as a `$SHELL` for the window's own sh to
   # expand: under run-shell that variable is unset, and `exec ""` closes the window.
-  win="$(tmux new-window -P -F '#{window_id}' -d -c "$root" -t "$sess:" \
+  win="$(tmux new-window -P -F '#{window_id}' -d -n "$EDITOR_WINDOW_NAME" -c "$root" -t "$sess:" \
     "$EDITOR_WINDOW_CMD; exec $(printf '%q' "$(_fallback_shell)")" 2>/dev/null)"
   [ -n "$win" ] || { panel_fail "tmux would not create the editor window"; return 1; }
 
   tmux set-option -w -t "$win" "$EDITOR_MARK" 1
-  tmux rename-window -t "$win" "$EDITOR_WINDOW_NAME" 2>/dev/null || true
 
   # Put it FIRST. The target is the first window's real index, not a literal 1: base-index
   # is a setting and the list can have gaps, so `-t "$sess:1"` would fail outright on a
@@ -222,7 +221,7 @@ cmd_toggle() {
   [ -n "$win" ] || { panel_fail "no editor window to switch to"; return 1; }
 
   # Self-healing: you quit the editor, the window fell through to its shell. Re-enter it
-  # rather than delivering you to a bare prompt. This is servers.sh:183-192's "the landing
+  # rather than delivering you to a bare prompt. This is tmx land's "the landing
   # page is back at a shell" repair, applied to a window instead of a session.
   #
   # ONLY for a window that already existed. A window created a moment ago is a RACE: the
@@ -251,3 +250,4 @@ root) cmd_root ;;
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: ${1:-} (try --help)" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

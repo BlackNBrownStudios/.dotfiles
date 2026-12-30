@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run.bats (see its header), split off fleet_dispatch_run_part2.bats so neither weighs past the 220 s a file may (ci.md, ar-9862).
-# shard-seconds: 200 (main run 49717914442's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 
@@ -74,7 +73,7 @@ load 'run'
 }
 
 @test "suggest --write: a real pass stores what suggest --json prints; a dry pass writes none; a failed read, or an empty one with notes down, keeps the last" {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent 'game row' "- [ ] game row #high $T"
   verdict game agent 'game row' skip   # cached, so the pass calls no judge and promotes nothing
@@ -159,7 +158,7 @@ load 'run'
 }
 
 @test "with no account room a pass routes a Sonnet-lane item to the source with room, and records the route" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   route_ready
   srcs codex:ok:5 reserve:ok:20
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -169,7 +168,7 @@ load 'run'
   assert_called 'agent-codex run -m gpt-6.1-sol'
   assert_called 'claude-acct room --source codex'
   assert_called 'model-lane log --item fix-menu --task Fix the menu sides --lane sonnet --by rule --picked sonnet --ran sol --harness codex'
-  # the verdict that routed it is the one logged: model-lane is asked once, not again by cmd_start
+  # the verdict that routed it is the one logged: model-lane is asked once, not again by start_session
   [ "$(grep -c '^model-lane classify' "$NOTES_FIXTURE/calls.log")" -eq 1 ]
   assert_not_called '--lane eval'
   f=$(qitem running fix-menu)

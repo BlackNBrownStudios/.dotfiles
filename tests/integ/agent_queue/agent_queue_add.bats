@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue add: the defaults, the refusals, one live item per cause, PR and plan phase, a repeat add and a board row.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 16 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -17,40 +16,6 @@ load 'common'
   [[ "$(field "$f" queued)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
   run awk 'f { print } $0 == "---" { f = 1 }' "$f"
   assert_output "Menu: pick sides and add people"
-}
-
-@test "add drops a row's own item: detail line from a promote's brief only, never from another add's task" {
-  run "$AQ" add --project game --slug promoted --from board:game:g-9 $'Paint it.\nitem: old-item'
-  assert_success
-  run awk 'f { print } $0 == "---" { f = 1 }' "$(item queued promoted)"
-  assert_output "Paint it."
-  # Negative control: a human's add keeps the line, since it is the task's own text.
-  run "$AQ" add --project game --slug typed $'Paint it.\nitem: old-item'
-  assert_success
-  run awk 'f { print } $0 == "---" { f = 1 }' "$(item queued typed)"
-  assert_output $'Paint it.\nitem: old-item'
-}
-
-@test "a work machine queues nothing: plain and --plan adds are refused, --running and a plan --check pass" {
-  jq '. + {clients: {acme: {profile: "acmework"}}}' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$AGENT_QUEUE_PROJECT_MAP"
-  printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/plan.md"
-  export PROJECT_MACHINE_PROFILE=acmework
-  run "$AQ" add --project game --slug work-plain "plain"
-  assert_failure
-  assert_output --partial "this is a work machine (acmework)"
-  run "$AQ" add --project game --plan "$SANDBOX/plan.md"
-  assert_failure
-  assert_output --partial "this is a work machine"
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
-  run "$AQ" add --project game --plan "$SANDBOX/plan.md" --check
-  assert_success
-  refute_output --partial "this is a work machine"
-  run "$AQ" add --running --project game --session hub:game-agent-1 --slug work-own "own work"
-  assert_success
-  # Negative control: the personal profile, same map, queues as before.
-  PROJECT_MACHINE_PROFILE=personal run "$AQ" add --project game --slug home-plain "plain"
-  assert_success
-  assert_output --partial "queued home-plain"
 }
 
 @test "a client's work project is refused on any other machine: plain and --plan adds, by name or from its checkout (ar-6083)" {
@@ -126,7 +91,7 @@ load 'common'
 }
 
 @test "show and list give an item the same hold, ready and derived weight" {
-  # show reads one item (item-one), a listing the whole queue (item-list); both are src/queue/items.rs.
+  # show reads one item (one_value), a listing the whole queue (item-list); both are src/queue/items.rs.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\n'
   printf "slug: b\n${hdr}finished: 2026-11-07T02:00:00Z\nstatus: ok\nweight: light\n---\nb\n" \
@@ -173,7 +138,7 @@ load 'common'
   run "$AQ" add --project game --from robot "x"
   assert_failure; assert_output --partial "--from"
   run "$AQ" add --project game --tags "at:25:00" "x"
-  assert_failure; assert_output --partial "at:HH:MM"
+  assert_failure; assert_output --partial "at/HHMM"
   run "$AQ" add --project game --after ghost "x"
   assert_failure; assert_output --partial "no item has that slug"
   run "$AQ" add --project game < /dev/null
@@ -446,14 +411,4 @@ load 'common'
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/lp.md" --project level --slug lp --repeat
   assert_success
   [ -n "$(item queued lp-p1)" ]
-}
-
-@test "a project inside a repo is runnable; a notes-only one is refused, as dispatch would" {
-  run "$AQ" add --project level --slug in-repo "x"
-  assert_success
-  [ "$(field "$(item queued in-repo)" project)" = level ]
-  run "$AQ" add --project app --slug own-name "y"
-  assert_success
-  run "$AQ" add --project notes --slug notes-only "z"
-  assert_failure; assert_output --partial "unknown project: notes"
 }

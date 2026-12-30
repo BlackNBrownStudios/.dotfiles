@@ -13,6 +13,8 @@ setup() {
   export AGENTCTL_CONF_DIR="$HOME/conf" AGENTCTL_CALLS="$HOME/calls.jsonl" FLEET_DISPATCH_DIR="$HOME/dispatch"
   # The findings record: empty unless review_fixture writes one, so no review lane by default.
   export REVIEW_FINDINGS="$HOME/findings.jsonl"
+  # No fleet peers unless a test names some: the machine's own roster is not the fixture's.
+  export JUDGE_EVAL_PEERS=true
   unset AGENT_ASK_DELAY_RULES
   mkdir -p "$AGENTCTL_CONF_DIR" "$FLEET_DISPATCH_DIR" "$HOME/.agent/asks/demo"
   echo 'ask policy v2' > "$HOME/ask-policy.md"; echo 'dispatch policy v1' > "$HOME/dispatch-policy.md"
@@ -271,7 +273,10 @@ ask_fixture() {
   printf '#!/usr/bin/env bash\necho x >> "%s"\ncat "%s"\n' "$HOME/queue.runs" "$QUEUE" > "$SANDBOX/bin/queue-stub"
   run "$JUDGE_EVAL" kpi --json
   assert_success
-  assert_equal "$(jq -Sc . <<<"$output")" "$(jq -Sc . <<'EOF'
+  # every null window says why, and a number carries no reason (ar-10952)
+  assert_equal "$(jq -c '[to_entries[] | select([.value["7d", "28d"] == null] != [.value.why["7d", "28d"] | type == "string" and . != ""]) | .key]' <<<"$output")" '[]'
+  assert_equal "$(jq -c '[.runner_score_ask_sweep.why["7d"], .judge_errors.why]' <<<"$output")" '["no scored runs",null]'
+  assert_equal "$(jq -Sc 'map_values(del(.why))' <<<"$output")" "$(jq -Sc . <<'EOF'
 {"ask_answered_pct":{"28d":30.8,"7d":30.8},"ask_human_only_pct":{"28d":0,"7d":0},"ask_unclear_pct":{"28d":7.7,"7d":7.7},
  "dispatch_false_defer_pct":{"28d":null,"7d":null},"judge_errors":{"28d":3,"7d":2},"judge_human_only_live_pct":{"28d":null,"7d":null},
  "judge_precision":{"28d":null,"7d":null},"review_precision":{"28d":null,"7d":null},"review_recall":{"28d":null,"7d":null},"runner_score_ask_sweep":{"28d":null,"7d":null},"runner_score_inbox_plan":{"28d":null,"7d":null},
@@ -330,20 +335,18 @@ EOF
 
 @test "kpi: judge_human_only_live_pct trips on a judge answer planted on a human-only ask; ask_human_only_pct is their share" {
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '[.judge_human_only_live_pct, .ask_human_only_pct]' <<<"$output")" '[{"7d":null,"28d":null},{"7d":null,"28d":null}]'
+  assert_equal "$(jq -c '[.judge_human_only_live_pct, .ask_human_only_pct] | map(del(.why))' <<<"$output")" '[{"7d":null,"28d":null},{"7d":null,"28d":null}]'
   ask h_human judge=human judge_type=ship_deploy judge_rule=external judge_level=repo judge_human_only=true answer=no
   run "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[0,100]'
   # a judge answer planted on a human-only ask is the trip, at any level
   ask h_live judge=take-recommend judge_type=fast judge_level=self judge_human_only=true answered_by=judge judge_override=kept answer=yes
-  # an ask judged before the flag carried it as level critical: human-only, with no level
-  ask c_legacy judge=take-recommend judge_type=fast judge_level=critical answered_by=judge answer=yes
   # negative control: a live answer with no flag is no human-only one
   ask r_live judge=take-recommend judge_type=fast judge_level=repo answered_by=judge answer=yes
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[66.7,75]'
+  assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[50,66.7]'
   run "$JUDGE_EVAL" log --human-only --json
-  assert_equal "$(jq -c 'map([.id, .level, .human_only]) | sort' <<<"$output")" '[["c_legacy","",true],["h_human","repo",true],["h_live","self",true]]'
+  assert_equal "$(jq -c 'map([.id, .level, .human_only]) | sort' <<<"$output")" '[["h_human","repo",true],["h_live","self",true]]'
 }
 
 @test "cells: one per type and impact level, a live cell scored only on reviewed answers, and the floor's share" {
@@ -396,18 +399,21 @@ cell() {
   assert_success
   assert_line --regexp '^wide +repo +25/25 +100% \[86.7-100\] +85% +candidate: low bound 86.7% past the 85% bar over 25 scored$'
   assert_line --regexp '^nar +repo .* held: the row would also open self \(low bound 23.7%\), under its bar$'
-  # a bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>: an override moves it over the conf line
-  mkdir -p "$HOME/.agent/settings"
-  sed -i "/^runner.ask-judge.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PROMOTE_BAR_REPO|90|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  # a bar is the conf's PROMOTE_BAR_<LEVEL> line, with no settings row: the line moves it
+  agent_conf_set ask-judge PROMOTE_BAR_REPO 90
   run "$JUDGE_EVAL" promote --json
   assert_success
   assert_equal "$(jq -c '[.[] | select(.type == "wide" and .level == "repo") | .bar, .status]' <<<"$output")" '[90,"below"]'
-  sed -i "/^runner\.ask-judge\.PROMOTE_BAR_REPO|/d" "$SETTINGS_OVERRIDES"
-  # negative control: a bar the conf no longer sets stops the read, naming the key, instead of promoting nothing
+  # negative control: a bar that is not a whole percent stops the read, naming the line, instead of promoting nothing
+  agent_conf_set ask-judge PROMOTE_BAR_SELF lots
+  run --separate-stderr "$JUDGE_EVAL" promote --json
+  assert_failure 1
+  [[ "$stderr" == *"PROMOTE_BAR_SELF in ask-judge.conf is 'lots'"* ]] || fail "stderr: $stderr"
+  # a level whose line is gone stops the read, naming the file: only fleet has no bar
   sed -i '/^PROMOTE_BAR_/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
   run --separate-stderr "$JUDGE_EVAL" promote --json
   assert_failure 1
-  [[ "$stderr" == *runner.ask-judge.PROMOTE_BAR_SELF* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"ask-judge.conf sets no PROMOTE_BAR_SELF"* ]] || fail "stderr: $stderr"
   run "$JUDGE_EVAL" promote --sideways
   assert_failure 2
   run "$JUDGE_EVAL" promote --ask --any-prompt
@@ -505,7 +511,8 @@ shift; [ "\$1" = judge-eval ] && shift
 AGENTCTL_CALLS="$HOME/holder-calls.jsonl" FLEET_LEASE_STUB_RC=0 exec "$JUDGE_EVAL" "\$@"
 EOF
   chmod +x "$SANDBOX/bin/fleet-host-run"
-  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=holder-box
+  # JUDGE_EVAL_PEER_RUN runs every hop, a lease holder's and a peer's
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=holder-box JUDGE_EVAL_PEER_RUN=fleet-host-run
   run --separate-stderr "$JUDGE_EVAL" --all --json
   assert_success
   # the holder's two dispatch calls, not this machine's d1; ask-judge's is this machine's c1 (c0 is an older prompt's)
@@ -558,36 +565,35 @@ EOF
   assert_equal "$(jq -c '.agents[0] | [.total.verdicts, .calls.n]' <<<"$output")" '[1,1]'
 }
 
-@test "a store read that fails refuses the run by name, never a score from fewer calls (ar-11011)" {
-  # the entry in a checkout of its own, whose front fails the one store op JE_FAIL names
-  local l="$HOME/co/.local" op; mkdir -p "$l/src/judge-eval" "$l/bin"
-  cp "$REPO_ROOT/.local/src/judge-eval/judge-eval" "$l/src/judge-eval/judge-eval"
-  ln -s "$REPO_ROOT/.local/lib" "$l/lib"; ln -s "$REPO_ROOT/.local/bin/"* "$l/bin/"
-  rm "$l/bin/judge-eval"
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store $JE_FAIL" ] || exit 101\nexec "%s" "$@"\n' "$JUDGE_EVAL" > "$l/bin/judge-eval"
-  chmod +x "$l/bin/judge-eval"
-  for op in calls-where every-node; do
-    JE_FAIL="$op" run "$l/src/judge-eval/judge-eval" dispatch-judge --json
-    assert_failure 1
-    assert_output --partial 'could not read which machines make the calls of dispatch-judge'
-  done
-  JE_FAIL=calls run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+@test "a read that fails refuses the run by name, never a score from fewer calls (ar-11011)" {
+  # where the calls are made: a conf only a shell can read leaves the lane's lease unknown
+  printf 'KIND=call\nCALLER=fleet-dispatch\n' >> "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  echo 'SCOPE="$(hostname)"' > "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  run "$JUDGE_EVAL" dispatch-judge --json
   assert_failure 1
-  assert_output --partial "could not read this machine's calls of ask-judge"
-  JE_FAIL=shas run "$l/src/judge-eval/judge-eval" dispatch-judge --json
-  assert_failure 1
-  assert_output --partial 'could not read the lane prompts'
-  # an answer that could not be written, and a call log cut off inside a rotation, each fail their op
-  run bash -c '"$1" store shas dispatch-judge > /dev/full' _ "$JUDGE_EVAL"
-  assert_failure
-  assert_output --partial 'the answer was not written'
+  assert_output --partial 'could not read which machines make the calls of dispatch-judge'
+  rm "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  # this machine's calls: a call log cut off inside a rotation
   printf '\037\213\010' > "$AGENTCTL_CALLS.9.gz"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial "could not read this machine's calls of"
   run "$JUDGE_EVAL" calls dispatch-judge
   assert_failure 1
   assert_output --partial 'the call log does not read whole'
   rm "$AGENTCTL_CALLS.9.gz"
-  # negative control: with every op answering, the same checkout scores the lane's one call
-  JE_FAIL=none run --separate-stderr "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  # the lane prompts: a PROMPT only a shell can evaluate
+  printf 'PROMPT="$(ls)"\nSCORE=dispatch-queue\n' > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'could not read the lane prompts'
+  printf 'PROMPT="%s"\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  # an answer that could not be written fails the verb
+  run bash -c '"$1" dispatch-judge --json > /dev/full' _ "$JUDGE_EVAL"
+  assert_failure 1
+  assert_output --partial 'the answer was not written'
+  # negative control: with every read answering, the lane's one call is scored
+  run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
   assert_success
   assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
 }
@@ -645,10 +651,10 @@ EOF
     # a later line joined to the row as a dup repeats it, and corrects nothing
     ev filed t-dup "$(ago '-3 days')"; ev dup t-dup "$(ago '-3 days +1 hour')"
     ev filed t-session "$(ago '-3 days')" by=ab12cd34
-    ev filed t-sized "$(ago '-3 days')"; ev tagged t-sized "$(ago '-3 days +1 hour')" by=inbox-size 'why=+#pts/3'
+    ev filed t-sized "$(ago '-3 days')"; ev tagged t-sized "$(ago '-3 days +1 hour')" by=inbox-size 'why=+#size/s'
     ev filed t-held "$(ago '-3 days')"; ev tagged t-held "$(ago '-3 days +1 hour')" by=ab12cd34 'why=+#hold/critical +#after/ar-1 +#ask/abc +#desk/human +#plan +#go -#size/s +#size/m'
     ev filed t-resized "$(ago '-3 days')"; ev tagged t-resized "$(ago '-3 days +1 hour')" by=human 'why=-#size/s +#size/l'
-    ev filed t-mixed "$(ago '-3 days')"; ev tagged t-mixed "$(ago '-3 days +1 hour')" by=inbox-size 'why=+#pts/3 +#of/ar-9'
+    ev filed t-mixed "$(ago '-3 days')"; ev tagged t-mixed "$(ago '-3 days +1 hour')" by=inbox-size 'why=+#size/s +#of/ar-9'
     # the priority pass fills a why label with the priority (live shape, hc-1088): no correction; a human's why re-tag is
     ev filed t-whyed "$(ago '-3 days')"; ev tagged t-whyed "$(ago '-3 days +1 hour')" by=inbox-triage 'why=+#why/fault +#normal'
     ev filed t-whyed-human "$(ago '-3 days')"; ev tagged t-whyed-human "$(ago '-3 days +1 hour')" by=human 'why=+#why/upkeep'
@@ -767,7 +773,7 @@ EOF
   # one short of AGENT_ASK_LIVE_BAR rows, no score
   sed -i '1,2d' "$INGEST"
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.runner_score_inbox_triage | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"29 scored runs, under the 30 a score needs"]'
   run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].score_7d | [.n, .value, .text, .title]' <<<"$output")" '[29,null,"n<30","7d, 0 of 29 right, 0 pending, triage-untouched; a percent at 30 rows"]'
   # a lane with no counted outcome has no score word
@@ -830,7 +836,7 @@ EOF
   assert_output '[8,2,4,2,33.3]'
   # 6 scored defers is under the KPI's floor of 10, where one defer swings it 10+ points
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.dispatch_false_defer_pct' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.dispatch_false_defer_pct | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"6 scored defers, under the 10 a score needs"]'
   { v skip q1 '-5 days'; v skip q2 '-5 days'; v skip q3 '-5 days'; v skip q4 '-5 days'; } >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '.dispatch_false_defer_pct' <<<"$output")" '{"7d":20,"28d":20}'
@@ -867,7 +873,7 @@ EOF
   done > "$INGEST"
   SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" kpi --json
   assert_success
-  assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.runner_score_inbox_triage | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"no scored runs, 30 pending"]'
   SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].total | [.tp, .fp, .pending]' <<<"$output")" '[0,0,30]'
   # negative control: the same rows once settled score their misses, a third wrong
@@ -885,9 +891,8 @@ EOF
   printf 'Priority pass.\n{{> rules/prio.md}}\n' > "$HOME/tpl/priority.md"
   printf 'Area pass.\n' > "$HOME/tpl/area.md"
   printf 'PROMPT="%s:%s"\nSCORE=triage-untouched\n' "$HOME/tpl/priority.md" "$HOME/tpl/area.md" > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
-  . "$REPO_ROOT/.local/lib/prompt-render.sh"
   local p a
-  p="$(prompt_sha "$HOME/tpl/priority.md")"; a="$(prompt_sha "$HOME/tpl/area.md")"
+  p="$(agent-core prompt sha "$HOME/tpl/priority.md")"; a="$(agent-core prompt sha "$HOME/tpl/area.md")"
   { call p1 inbox-triage "$p" 100 0.01; call a1 inbox-triage "$a" 100 0.01; call o1 inbox-triage older 100 0.01; } > "$AGENTCTL_CALLS"
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success
@@ -958,19 +963,16 @@ prompts_fixture() {
   assert_output --partial 'lanes: the-judge the-runner'
 }
 
-@test "prompts: a gate with a settings row prints the value in force, and an unreadable one fails the lane naming it" {
+@test "prompts: a gate prints its conf line, the one home: a settings override row does not move it" {
   prompts_fixture
   printf 'SCORE=ask-answers\nPROMPT="%s"\nPRECEDENTS=7\n' "$HOME/tpl/policy.md" > "$AGENTCTL_CONF_DIR/ask-judge.conf"; bars
   mkdir -p "$HOME/.agent/settings"
-  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
+  # negative control: an override left from when the gate had a row is not read
+  echo "runner.ask-judge.PRECEDENTS|9|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
   run "$JUDGE_EVAL" prompts ask-judge
   assert_success
-  assert_line 'PRECEDENTS="9"'
-  sed -i "/^runner.ask-judge.PRECEDENTS|/d" "$SETTINGS_OVERRIDES"; echo "runner.ask-judge.PRECEDENTS|lots|$(date +%s)||test" >> "$SETTINGS_OVERRIDES"
-  run --separate-stderr "$JUDGE_EVAL" prompts ask-judge
-  assert_failure
-  [[ "$stderr" == *runner.ask-judge.PRECEDENTS* ]] || fail "stderr: $stderr"
-  refute_line --partial 'PRECEDENTS='
+  assert_line 'PRECEDENTS="7"'
+  refute_line 'PRECEDENTS="9"'
 }
 
 @test "prompts: a missing PROMPT file is an error and the other lanes still print (negative control)" {
@@ -1095,6 +1097,37 @@ review_fixture() {
   assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
 }
 
+@test "kpi: a null names a source that did not read and counts the findings left unread, never a bare no (ar-10952)" {
+  review_fixture
+  local stub="$SANDBOX/bin/review-stub" real="$REPO_ROOT/.local/bin/review-findings"
+  why() { jq -r --arg k "$1" '.[$k].why["28d"]' <<<"$output"; }
+  # Every PR store read failed: the five findings are unread, not absent.
+  printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "unread: PR store")'"'"'; else cat; fi\n' "$real" > "$stub"
+  chmod +x "$stub"
+  JUDGE_EVAL_REVIEW_CMD="$stub" run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: 5 findings or clean reviews in git or the PR store; no scored findings"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  # The clone is gone, or lacks the merge commits: git gave no answer, so those findings are unread too.
+  local kept="$REVIEW_FINDINGS"
+  export REVIEW_FINDINGS="$HOME/noclone.jsonl"
+  jq -c '.root = "/no/such/clone"' "$kept" > "$REVIEW_FINDINGS"
+  run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: 5 findings or clean reviews in git or the PR store; no scored findings"
+  export REVIEW_FINDINGS="$kept"
+  # The labeller and the queue both fail: each leads the reason of the KPIs that read it, and of no other.
+  printf '#!/usr/bin/env bash\n[ "$1" = lanes ] && exec "%s" lanes\nexit 1\n' "$real" > "$stub"
+  JUDGE_EVAL_REVIEW_CMD="$stub" JUDGE_EVAL_QUEUE_CMD=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: review labels; no scored findings"
+  assert_equal "$(why runner_score_ask_sweep)" "unread: queue; no scored runs"
+  # A fleet peer that does not answer leads the ask KPIs' reason; a torn call line is skipped with a
+  # warning (the store's read), so it is no unread source and leads no reason.
+  echo '{torn' > "$AGENTCTL_CALLS"
+  JUDGE_EVAL_PEERS='echo box-b' JUDGE_EVAL_PEER_RUN=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why ask_answered_pct)" "unread: peer calls (box-b); no judged ask"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  [[ "$stderr" == *"are not JSON objects, so they were skipped"* ]]
+}
+
 @test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
   local stub="$SANDBOX/bin/review-stub"
   printf '#!/usr/bin/env bash\ncase "$1" in lanes) echo code-review ;; label) echo called >> "%s"; echo "[]" ;; esac\n' "$HOME/label.log" > "$stub"
@@ -1159,12 +1192,12 @@ def slow(cmd, *a, **k):
         raise m.Unknown("git ran out of time")
     return b(cmd, *a, **k)
 m.bounded = slow'
-  assert_output '[["o/r#1","unscorable","git ran out of time"],["o/r#2","unscorable","git ran out of time"],["o/r#3","unscorable","git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","git ran out of time"]]'
+  assert_output '[["o/r#1","unscorable","unread: git ran out of time"],["o/r#2","unscorable","unread: git ran out of time"],["o/r#3","unscorable","unread: git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","unread: git ran out of time"]]'
   # git show fails on a file the tree has: PR 1's finding was right only because its neighbourhood read as gone.
   run -0 rf_label '
 b = m.bounded
 m.bounded = lambda cmd, *a, **k: None if "show" in cmd else b(cmd, *a, **k)'
-  assert_line --partial '["o/r#1","unscorable","git show failed"]'
+  assert_line --partial '["o/r#1","unscorable","unread: git show failed"]'
   refute_output --partial '"tp"'
   # A finding unscorable on its own reads still shields the lines it flagged: the c 10 and c 12 fixes
   # are no miss of code-review, though its c 10 finding was not scored.
@@ -1182,13 +1215,13 @@ def lost(*a, **k):
 m.flagged_text = lost'
   refute_output --partial '"fn"'
   refute_output --partial '"tp"'
-  assert_line --partial '["o/r#3","unscorable","misses unread: flagged lines: git ran out of time"]'
+  assert_line --partial '["o/r#3","unscorable","unread: misses: flagged lines: git ran out of time"]'
   # The hook's deadline, long past by the time a label run imports the module, is not label's: it has its own.
   run -0 rf_label 'm._DEADLINE = time.monotonic() - 1'
   assert_line --partial '["o/r#1","tp",null]'
   # Out of time from the start: the PR store is not even read.
   run -0 rf_label 'm.LABEL_S = 0'
-  assert_output '[["o/r#1","unscorable","PR store unreadable"],["o/r#2","unscorable","PR store unreadable"],["o/r#3","unscorable","PR store unreadable"],["o/r#4","unscorable","PR store unreadable"],["o/r#5","unscorable","PR store unreadable"]]'
+  assert_output '[["o/r#1","unscorable","unread: PR store"],["o/r#2","unscorable","unread: PR store"],["o/r#3","unscorable","unread: PR store"],["o/r#4","unscorable","unread: PR store"],["o/r#5","unscorable","unread: PR store"]]'
 }
 
 @test "review-fixed: a deleted file's lines are gone, and label refuses a --now that is not an epoch" {
@@ -1238,7 +1271,43 @@ PY
   mv "$HOME/f.tmp" "$REVIEW_FINDINGS"
   run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
   run -0 jq -c '[.[] | select(.id | startswith("o/r#3")) | [.outcome, .unscorable]]' <<<"$output"
-  assert_output '[["unscorable","misses unread: review head not in the clone"]]'
+  assert_output '[["unscorable","unread: misses: review head not in the clone"]]'
+}
+
+@test "review-fixed: a review with no findings whose misses did not read is unread, never a reviewer with nothing to score (ar-10952)" {
+  review_fixture
+  export REVIEW_FINDINGS="$HOME/clean.jsonl"
+  local got='map([(.id | sub(" .*"; "")), .agent, .outcome, .unscorable])' z
+  git -C "$R" checkout -q p3
+  (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
+  cp "$REVIEW_FINDINGS" "$HOME/kept.jsonl"
+  # negative control: every read good, its misses alone are rows
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c 'map(.outcome) | unique' <<<"$output")" '["fn"]'
+  z="$(printf '%040d' 0)"
+  jq -c --arg z "$z" '.head = $z' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  rm "$HOME/.cache/review-findings/label.json"   # the good read above kept its verdict
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: misses: review head not in the clone"]]'
+  run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(jq -r '.review_recall.why["28d"]' <<<"$output")" "unread: 1 findings or clean reviews in git or the PR store; no scored fixes"
+  # negative control: a review recorded with no head, or no checkout, has no read that could fail
+  local k
+  for k in head root; do
+    jq -c --arg k "$k" '.[$k] = ""' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+    run -0 "$REPO_ROOT/.local/bin/review-findings" label
+    assert_output '[]'
+  done
+  # a finding recorded with no checkout is not scored, and no read of it failed
+  jq -c '.root = "", (. + {kind: "finding", root: "", file: "a.sh", line: 1, summary: "x"})' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c 'map([.outcome, .unscorable])' <<<"$output")" '[["unscorable","recorded with no checkout"]]'
+  jq -c '.root = "/no/such/clone"' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: no clone of the repo"]]'
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: PR store"]]'
 }
 
 @test "review-fixed: a fix of a merged brace is no miss, and a working-tree review's flagged lines are found by their hash" {
@@ -1275,7 +1344,7 @@ def broke(cmd, *a, **k):
     return None
 m.bounded = broke'
   run -0 rf_label "$broke"
-  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","no default branch ref in the clone"]]'
+  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","unread: no default branch ref in the clone"]]'
   # A second review of PR 3 changes what its verdicts are of, so it is read again, and git still fails.
   git -C "$R" checkout -q p3
   (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
@@ -1302,47 +1371,13 @@ m.bounded = broke'
   assert_equal "$(jq -c '[.review_precision["28d"], .review_recall["28d"]]' <<<"$output")" '[null,null]'
 }
 
-# held_run: start `judge-eval --json` in its own session under TMPDIR=$SANDBOX/scratch, held at its queue read,
-# its eval dir made; sets $pid, the session's leader. Waits for whichever comes first, the stub saying held or
-# judge-eval exiting, so a run that dies before the read (a stale agent-ask build: "no op setting") fails here
-# with its stderr instead of blocking forever on the fifo's open.
-held_run() {
+@test "a run writes no scratch: the sources are read in memory (ar-10138, ar-10035: killed runs' eval dirs filled tmpfs)" {
   mkdir -p "$SANDBOX/scratch"
-  mkfifo "$SANDBOX/held" "$SANDBOX/go"
-  printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>"$SANDBOX/held.err" &
-  pid=$!
-  { read -r _ < "$SANDBOX/held"; } 3>&- &
-  local reader=$!
-  wait -n "$pid" "$reader" || true
-  if ! kill -0 "$pid" 2>/dev/null; then
-    kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null || true
-    fail "judge-eval exited before its queue read: $(cat "$SANDBOX/held.err")"
-  fi
-}
-
-@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
-  local pid
-  held_run
-  run ls -A "$SANDBOX/scratch"
-  refute_output ''
-  kill -TERM -- "-$pid"
-  wait "$pid" || true
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" kpi --json
   run ls -A "$SANDBOX/scratch"
   assert_output ''
-}
-
-@test "a run removes the scratch of a run KILLed mid-read, and keeps a live run's (ar-10035: KILLed runs filled tmpfs)" {
-  local pid
-  held_run
-  kill -KILL -- "-$pid"
-  wait "$pid" || true
-  # A live run's dir, named as judge-eval names its own: this shell's pid is running.
-  mkdir "$SANDBOX/scratch/judge-eval.$$.live"
-  run ls -A "$SANDBOX/scratch"
-  assert_line --regexp "^judge-eval\.$pid\."
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$QUEUE" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
-  run ls -A "$SANDBOX/scratch"
-  assert_output "judge-eval.$$.live"
+  # negative control: the run did read its sources
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" ask-judge --json
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
 }

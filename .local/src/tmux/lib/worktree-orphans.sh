@@ -108,13 +108,13 @@ cmd_orphans() {
   done
   while IFS= read -r root; do
     [ -d "$root/ProjectSettings" ] || continue
-    wt_editor_open "$root" && continue
-    pids=$(wt_orphans_inside "$root" | paste -sd, -)
+    agent-core wt editor-open "$root" && continue
+    pids=$(agent-core wt orphans-inside "$root" | paste -sd, -)
     [ -n "$pids" ] || continue
     n=$((n + 1))
     if [ "$dry" -eq 1 ]; then
       printf 'would end %s  %s\n' "$pids" "$root"
-    elif wt_end_orphans "$root" 2>/dev/null; then
+    elif agent-core wt end-orphans "$root" 2>/dev/null; then
       printf 'ended %s  %s\n' "$pids" "$root"
     else
       printf 'failed %s  %s: outlived SIGTERM\n' "$pids" "$root"
@@ -138,7 +138,7 @@ cmd_orphans() {
     # shellcheck disable=SC2086 # one pid per word
     kill -TERM $pids 2>/dev/null
     # shellcheck disable=SC2086
-    wt_await_exit $pids
+    agent-core wt await-exit $pids
     left=$(wt_scope_leftovers "$cg")
     if [ -z "$left" ]; then
       printf 'ended %s  %s (%s)\n' "$(paste -sd, - <<<"$pids")" "$unit" "$what"
@@ -150,7 +150,7 @@ cmd_orphans() {
     # pid, read again each round for what forked between the read and the kill.
     if ! wt_scope_keeps "$cg" && { echo 1 > "${WT_CGROUP_ROOT:-/sys/fs/cgroup}$cg/cgroup.kill"; } 2>/dev/null; then
       # shellcheck disable=SC2086
-      wt_await_exit $left
+      agent-core wt await-exit $left
       left=$(wt_scope_leftovers "$cg")
     fi
     local round=0
@@ -158,7 +158,7 @@ cmd_orphans() {
       # shellcheck disable=SC2086
       kill -KILL $left 2>/dev/null
       # shellcheck disable=SC2086
-      wt_await_exit $left
+      agent-core wt await-exit $left
       left=$(wt_scope_leftovers "$cg") round=$((round + 1))
     done
     if [ -z "$left" ]; then
@@ -171,3 +171,4 @@ cmd_orphans() {
   [ "$n" -gt 0 ] || panel_hint 'no orphans'
   return "$rc"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

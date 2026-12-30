@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The active states, in the order a lookup and a listing read them. An item that waits on the
 /// human is queued with an `ask:` hold tag; there is no waiting state.
@@ -102,6 +103,21 @@ pub fn done_days(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The mtime of `<dir>/done` and of each day dir under it. Every store write is a rename
+/// (files::replace, move_to) and a sync's checkout unlinks and creates, so each changes its dir's
+/// mtime, which the kernel makes fine-grained once a stat has read it: two equal stamps mean the
+/// done items are as they were. A done read made before the lock is used under it only then (ar-12129).
+pub fn done_stamp(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let mtime = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    let done = dir.join("done");
+    let mut out = vec![(done.clone(), mtime(&done))];
+    out.extend(done_days(dir).into_iter().map(|d| {
+        let t = mtime(&d);
+        (d, t)
+    }));
+    out
+}
+
 /// The most recently finished item with this slug.
 pub fn latest_done(dir: &Path, slug: &str) -> Option<PathBuf> {
     newest_done(slug_files(slug, &done_days(dir)))
@@ -119,6 +135,17 @@ pub fn latest_done_of(dir: &Path, slug: &str, sid: &str) -> Option<PathBuf> {
             .into_iter()
             .filter(|f| names_sid(f, sid)),
     )
+}
+
+/// The PR the validate item in file `f` reviews (its `review_pr:`); empty for any other item, and for a
+/// review filed with no PR recorded. Its close says the review ended, never that the PR merged.
+pub fn reviewed_pr(f: &Path) -> String {
+    let validate = field(f, "tags").split_whitespace().any(|t| t == "validate");
+    if validate {
+        field(f, "review_pr")
+    } else {
+        String::new()
+    }
 }
 
 /// The `status:` of the most recently finished item with this slug.
@@ -256,6 +283,34 @@ mod tests {
         assert_eq!(done_status(d, "a").as_deref(), Some("failed"));
         assert_eq!(latest_done(d, "b"), None);
         assert_eq!(done_status(d, "b"), None);
+    }
+
+    #[test]
+    fn done_stamp_changes_when_a_done_item_or_day_comes_or_is_rewritten() {
+        let s = Scratch::new("stamp");
+        let d = &s.0;
+        // Each dir set back to one old time before a stamp, so a change reads as one on a kernel
+        // whose timestamps are coarse: two writes in one tick would otherwise share an mtime.
+        let old = |d: &Path| {
+            for (p, _) in done_stamp(d) {
+                let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+                fs::File::open(&p).unwrap().set_modified(t).unwrap();
+            }
+            done_stamp(d)
+        };
+        let a = item(d, "done/2026-12-05/a.md", "a", "status: ok\n");
+        let seen = old(d);
+        assert_eq!(seen.len(), 2);
+        assert_eq!(done_stamp(d), seen);
+        agent_core::files::replace(&a, "slug: a\nstatus: failed\n---\n").unwrap();
+        assert_ne!(done_stamp(d), seen);
+        let rewritten = old(d);
+        item(d, "done/2026-12-06/b.md", "b", "");
+        assert_ne!(done_stamp(d), rewritten);
+        // NEGATIVE CONTROL: an active item's write is no change to the done items
+        let again = old(d);
+        item(d, "queued/c.md", "c", "");
+        assert_eq!(done_stamp(d), again);
     }
 
     #[test]

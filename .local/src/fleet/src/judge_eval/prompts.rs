@@ -7,11 +7,11 @@
 //! where its input is built. A PROMPT file that cannot be read, or a lane with no PROMPT, is an
 //! error (exit 1), never a skipped lane.
 
-use super::{blob_sha, colon_list, expand, Confs, TOOL};
-use crate::call::say;
+use super::{colon_list, Confs, TOOL};
 use crate::ere::Ere;
+use crate::prompt::{blob_sha, expand};
+use crate::said::say;
 use crate::text::{cat, or_none};
-use agent_core::settings::Settings;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -101,57 +101,61 @@ pub fn run(args: &[String]) -> i32 {
     if want.is_empty() {
         want = lanes;
     }
-    let ctx = Ctx::from_env();
+    let (ctx, note) = Ctx::from_env();
+    if let Some(n) = note {
+        say(TOOL, &n);
+    }
     let mut rc = 0;
     for a in &want {
-        let (text, ok) = lane(&confs, &ctx, a);
+        let (text, errs) = lane(&confs, &ctx, a);
         let _ = std::io::stdout().lock().write_all(text.as_bytes());
-        if !ok {
+        for e in &errs {
+            say(TOOL, e);
+        }
+        if !errs.is_empty() {
             rc = 1;
         }
     }
     rc
 }
 
-/// What every lane's page reads besides its confs: the settings layer (None when it cannot be
-/// read, so no key has a row, as `agent-core settings has` answers then), the judge's hard stops and
-/// the directories a lane is called from.
+/// Lane `a`'s page under `confs`, as `prompts <a>` prints it, and each problem: what hub-core's lane
+/// page shows in process. A page whose call sites cannot be read says so among the problems.
+pub fn page(confs: &Confs, a: &str) -> (String, Vec<String>) {
+    let (ctx, note) = Ctx::from_env();
+    let (text, mut errs) = lane(confs, &ctx, a);
+    errs.extend(note);
+    (text, errs)
+}
+
+/// What every lane's page reads besides its confs: the judge's hard stops and the directories a lane
+/// is called from.
 struct Ctx {
-    settings: Option<Settings>,
     hard_stops: String,
     call_dirs: Vec<PathBuf>,
 }
 
 impl Ctx {
-    fn from_env() -> Ctx {
+    /// The context, and why no call site is read when the call dirs cannot be found.
+    fn from_env() -> (Ctx, Option<String>) {
         let set = crate::var("JUDGE_EVAL_CALL_DIRS");
         // The directories a lane is called from, colon-separated: the checkout's .local/bin and lib.
-        let call_dirs = if set.is_empty() {
+        let (call_dirs, note) = if set.is_empty() {
             match crate::front::local() {
-                Ok(l) => vec![l.join("bin"), l.join("lib")],
-                Err(e) => {
-                    say(TOOL, &format!("no call sites are read: {e}"));
-                    Vec::new()
-                }
+                Ok(l) => (vec![l.join("bin"), l.join("lib")], None),
+                Err(e) => (Vec::new(), Some(format!("no call sites are read: {e}"))),
             }
         } else {
-            colon_list(&set).into_iter().map(PathBuf::from).collect()
+            (
+                colon_list(&set).into_iter().map(PathBuf::from).collect(),
+                None,
+            )
         };
-        Ctx {
-            settings: crate::front::settings().ok(),
+        let ctx = Ctx {
             hard_stops: agent_core::shlib::judge_words("HARD_STOPS"),
             call_dirs,
-        }
-    }
-
-    /// The setting runner.<id>.<NAME> when it has a registry row (an override or window over its
-    /// conf line; Err naming it when it cannot be read), else the conf line as the conf sets it.
-    fn lane_var(&self, confs: &Confs, id: &str, name: &str) -> Result<String, String> {
-        let key = format!("runner.{id}.{name}");
-        match &self.settings {
-            Some(s) if s.has(&key) => s.require(&key),
-            _ => confs.var(id, name),
-        }
+        };
+        (ctx, note)
     }
 }
 
@@ -192,8 +196,8 @@ fn gate_files(caller: &str) -> Vec<String> {
         .collect()
 }
 
-/// One lane's page, and whether it read without a problem; each problem is said on stderr.
-fn lane(confs: &Confs, ctx: &Ctx, a: &str) -> (String, bool) {
+/// One lane's page, and each problem it met, named `<lane>: <problem>`.
+fn lane(confs: &Confs, ctx: &Ctx, a: &str) -> (String, Vec<String>) {
     let mut errs = Vec::new();
     let mut o = head(confs, a, &mut errs);
     o += &bodies(confs, a, &mut errs);
@@ -208,10 +212,7 @@ fn lane(confs: &Confs, ctx: &Ctx, a: &str) -> (String, bool) {
         o += "\n";
     }
     o += "\n";
-    for e in &errs {
-        say(TOOL, &format!("{a}: {e}"));
-    }
-    (o, errs.is_empty())
+    (o, errs.iter().map(|e| format!("{a}: {e}")).collect())
 }
 
 /// A conf value, or empty with why it does not read added to `errs`, once per value.
@@ -256,7 +257,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
     }
     let prompt = or_say(set, errs);
     for p in colon_list(&prompt) {
-        match expand(Path::new(&p), 0) {
+        match expand(Path::new(&p)) {
             Ok(body) => {
                 o += &format!("\n--- PROMPT {p} (sha {}) ---\n", blob_sha(&body));
                 o += &String::from_utf8_lossy(&body);
@@ -279,7 +280,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
 fn gates(confs: &Confs, ctx: &Ctx, a: &str, errs: &mut Vec<String>) -> String {
     let mut gates = Vec::new();
     for k in LANE_GATE_VARS {
-        match ctx.lane_var(confs, a, k) {
+        match confs.var(a, k) {
             Ok(v) if !v.is_empty() => gates.push(format!("{k}=\"{v}\"")),
             Ok(_) => {}
             Err(e) => {

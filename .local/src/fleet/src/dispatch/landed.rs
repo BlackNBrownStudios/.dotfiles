@@ -4,13 +4,14 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! settle-landed --fields F < active items   close each plan item whose phases are ticked as landed by merged PRs; what came of each row
-//! queued-merged --jobs N --watch-wait S --fields F   close each queued item whose own PRs all merged; exit 3 when a close found a lock busy
-//! settle-after                    agent-queue phases-resolve, settle-after and plan-drift, each one's lines to the journal
+//! queued-merged --jobs N --watch-wait S --fields F [--held WHY]   close each queued item whose own PRs all merged, or hand its one GitHub PR to a headless agent-land held by WHY; exit 3 when a close found a lock busy
+//! settle-after                    agent-queue phases-resolve and settle-after, each one's lines to the journal
 //!
-//! The first two print what the closer did with each row as `closers::tell` does, so the bash calls them
-//! through settle.sh `settled`.
+//! The first two print what the closer did with each row as `closers::tell` does, and a stuck row goes
+//! to stuck.rs reap_stuck.
 
 use super::closers::{close_row, item_pr_state, pr_line, tell};
+use super::headless::Held;
 use super::key_text;
 use super::op::{text_out, Ops};
 use super::startload::{start_merged, Merged, BUSY};
@@ -34,12 +35,17 @@ pub(crate) const OPS: &Ops = &[
     }),
     (
         "queued-merged",
-        &["--jobs", "--watch-wait", "--fields"],
+        &["--jobs", "--watch-wait", "--fields", "--held"],
         0,
         |c| {
             let jobs = need(c, "--jobs")?.parse::<usize>().unwrap_or(8).max(1);
             let (wait, fields) = (need(c, "--watch-wait")?, need(c, "--fields")?);
-            Ok(match queued_merged(jobs, wait, fields) {
+            // A merged PR has no lander to place on a worker, so the gate's why alone holds its headless landing.
+            let held = Held {
+                why: c.flag("--held").unwrap_or(""),
+                remote: false,
+            };
+            Ok(match queued_merged(jobs, wait, fields, &held) {
                 true => BUSY,
                 false => 0,
             })
@@ -274,26 +280,45 @@ fn pr_ref(s: &str) -> Option<Option<String>> {
     Some(s[end..].trim().is_empty().then(|| s[..end].to_string()))
 }
 
+/// queued_merged's gate once it started a headless agent-land.
+const ONE_START: &str = "held: one headless agent-land a queued-merged pass started already";
+
 /// settle_queued_merged: a queued item (no job, no partial, no `merged:` yet) whose own PRs (`pr:` and
 /// `open_pr:`, each `owner/repo#N`) all read MERGED closes as a start would close it
-/// (startload::start_merged), its PRs read `jobs` at once. All must read MERGED: ar-10195-settings-fixture
+/// (startload::start_merged: one GitHub PR goes to a headless agent-land, which `held`, the pass's land_gate
+/// why, may hold), its PRs read `jobs` at once. All must read MERGED: ar-10195-settings-fixture
 /// kept an old merged `pr:` beside an open `open_pr:`. Once a close finds a lock busy the rest wait no
 /// more for it. True when one did. Why: the reap's session reads list no queued item and its PR reads
 /// only review ones, so an item requeued onto its PR and then held by a start gate never read the merge:
 /// ucp-4534 sat 6 days after unity-core-playground#3821 merged (ar-10522).
-fn queued_merged(jobs: usize, wait: &str, fields: &str) -> bool {
-    let todo: Vec<(String, Value)> = sys::queue_items(&["list", "--json", "--state", "queued"])
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(own_prs)
-        .collect();
+fn queued_merged(jobs: usize, wait: &str, fields: &str, held: &Held) -> bool {
+    let todo: Vec<(String, Value)> =
+        sys::queue_items(&["list", "--json", "--state", "queued,held"])
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(own_prs)
+            .collect();
     let mut busy = false;
+    // The gate's why was read once, before the pass: one headless start a pass, so the next reads the load that start
+    // adds (LAND_STARTED) and a backlog of merged items never starts at once.
+    let mut started = false;
+    let once = Held {
+        why: ONE_START,
+        remote: false,
+    };
     for (slug, it, line) in merged_lines(&todo, jobs, fields) {
         let w = if busy { "0" } else { wait };
-        match start_merged(&slug, &it, Some(&line), w) {
+        let gate = if started { &once } else { held };
+        match start_merged(&slug, &it, Some(&line), w, gate) {
             Merged::Busy => busy = true,
             Merged::Closed(done, did) => {
                 tell(&slug, &done, did);
+            }
+            Merged::Landing(said) => {
+                if let Some(s) = said {
+                    started = true;
+                    text_out(&s);
+                }
             }
             Merged::GoOn => {}
         }
@@ -377,26 +402,13 @@ fn merged_lines(
 /// reap_settle_after: the guard for queued items a failed close left waiting on it for good (ar-6144);
 /// agent-queue move settles them as it closes, so this finds only a close from before that, or a settle
 /// that did not finish. First phases-resolve moves each queued plan item's `after:` to its plan lines as
-/// they read now (ar-7789), then settle-after, then plan-drift names each landed phase whose box is
-/// still open (ar-10393; the queue-plan-drift watch is its red, this puts it in the pass log). What each
-/// says goes to the journal, a failure as its last line.
+/// they read now (ar-7789), then settle-after. What each says goes to the journal, a failure as its last
+/// line.
 fn settle_after() {
-    for (verb, all) in [
-        ("phases-resolve", true),
-        ("settle-after", true),
-        ("plan-drift", false),
-    ] {
-        let args: &[&str] = if all { &[verb, "--all"] } else { &[verb] };
-        let r = sys::queue(args).run_both();
+    for verb in ["phases-resolve", "settle-after"] {
+        let r = sys::queue(&[verb, "--all"]).run_both();
         let said = r.out.trim_end_matches('\n');
-        let failed = r.rc != 0;
-        if !all {
-            if failed {
-                sys::logline(&format!("reap: {verb}: {}", said.replace('\n', "; ")));
-            }
-            continue;
-        }
-        if failed {
+        if r.rc != 0 {
             let last = said.rsplit('\n').next().unwrap_or("");
             sys::logline(&format!("reap: agent-queue {verb} --all failed: {last}"));
         }

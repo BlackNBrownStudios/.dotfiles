@@ -9,38 +9,38 @@ import { keptAndOnce, page } from "./tabkit.mjs";
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = (keys, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], columns: keys.map(col), facets: [], ...o });
 
+// /api/log's answer: hub_core::day's page, its headline a dim line under the day's head.
 const rec = {
-  date: "2026-11-05", live: true, gathered_at: null, waiting_total: 0, usage: [], projects: [], timeline: [],
-  counts: { merged: 7, repos: 1, open: 0, nightly: 0, asks: 0 }, hours: { hours: [], rows: [] },
-  bench: { headline: "kept-day-headline", sessions: [] },
+  date: "2026-11-05", prev: null, next: null, latest: "2026-11-05",
+  page: [{ id: "day", head: { name: { role: "plain", text: "Day" }, count: null, tone: "plain", says: null, fold: null }, parts: [{ kind: "line", runs: [{ text: { role: "plain", text: "kept-day-headline" }, tone: "dim" }] }] }],
 };
-const hist = [{ date: "2026-11-05", live: true, merged: 7, areas: {}, repos: 1, sessions: null, ci: null }];
-
-test("Log's Day draws the kept record at once and reads the day and its history once", async () => {
+test("Log's Day draws the kept page at once and reads the day once", async () => {
   await keptAndOnce({
     tab: "log", arg: "day", shows: "log-day", want: "kept-day-headline",
-    kept: { "/api/log": rec, "/api/log/history": { path: "/api/log/history?days=120", v: hist } },
-    reads: ["/api/log", "/api/log/bench", "/api/log/history"],
-    fresh: { "/api/log": rec, "/api/log/history": hist },
+    kept: { "/api/log": rec },
+    reads: ["/api/log", "/api/log/bench"],
+    fresh: { "/api/log": rec },
   });
 });
 
 test("Log's Day keeps the drawn record over a failed re-read and says so above it", async () => {
-  const p = page({ kept: { "/api/log": rec, "/api/log/history": { path: "/api/log/history?days=120", v: hist } } });
+  const p = page({ kept: { "/api/log": rec } });
   await p.show("log", "day");
-  await p.answer({ "/api/log": 502, "/api/log/history": hist });
+  await p.answer({ "/api/log": 502 });
   const html = p.el("log-day").innerHTML;
   assert.match(html, /kept-day-headline/, "the kept record stays");
   assert.match(html, /Last read kept/, "the failed re-read is said above it");
 });
 
 test("Log's Work draws the kept rows at once and reads once", async () => {
-  const work = { rows: [{ status: "ok", at: "2026-11-05T09:30", project: "notes", title: { role: "title", text: "kept-work-row" }, type: "fix", pr_label: null, cost: null }], errors: [], today: "2026-11-05", table: table(["type", "title", "project", "pr", "status", "plan", "cost", "finished"]) };
+  const wt = table(["type", "title", "project", "pr", "status", "plan", "cost", "finished"]);
+  const work = { table: wt, page: [{ id: "work", parts: [{ kind: "table", pre: "", id: "work", hint: "search", view: wt, cols: wt.columns.map(({ key }) => ({ key, name: key })), rows: [{ cells: wt.columns.map(({ key }) => ({ v: key === "title" ? "kept-work-row" : key })) }] }] }] };
   await keptAndOnce({ tab: "log", arg: "work", shows: "log-work", want: "kept-work-row", kept: { "/api/tasks/work": work }, reads: ["/api/tasks/work"], fresh: { "/api/tasks/work": work } });
 });
 
 test("Log's Actions draws the kept ledger at once and reads once", async () => {
-  const acts = { actions: [{ at: 1793942659, actor: "shepherd", verb: "nudge", text: { role: "note", text: "kept-action" }, priority: null, source: "shepherd" }], errors: [], table: table(["when", "actor", "verb", "prio", "source", "text"]) };
+  const keys = ["when", "actor", "verb", "prio", "source", "text"], t = table(keys);
+  const acts = { table: t, page: [{ id: "actions", parts: [{ kind: "table", pre: "", id: "actions", hint: "search", view: t, cols: keys.map((key) => ({ key, name: key })), rows: [{ cells: keys.map((k) => ({ v: k === "text" ? "kept-action" : k })) }] }] }] };
   await keptAndOnce({ tab: "log", arg: "actions", shows: "actions", want: "kept-action", kept: { "/api/actions": { path: "/api/actions?hours=24", v: acts } }, reads: ["/api/actions"], fresh: { "/api/actions": acts } });
 });
 

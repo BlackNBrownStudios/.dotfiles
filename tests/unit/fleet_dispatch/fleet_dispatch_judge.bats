@@ -193,8 +193,8 @@ EOF
   grep -qxF '## Queue items near each row (queued, running, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
   assert_output $'## Queue items near each row (queued, running, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n- fix-landed (landed, o/game#5): menu crashes on resume from sleep\n\n## Answer'
-  # NEGATIVE CONTROL: with DISPATCH_TWIN_TOP 0 no row is shown the queue, and the rows still go
-  DISPATCH_TWIN_TOP=0 run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
+  # NEGATIVE CONTROL: a row no queue item is near is shown no queue, and the row still goes
+  run judge "$(r gm-8 'chore(docs): tidy the glossary')"
   run grep -c 'Queue items near' "$NOTES_FIXTURE/prompt"
   assert_output 0
   grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
@@ -216,7 +216,7 @@ EOF
 }
 
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {
-  DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
+  export DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; echo "{\"verdicts\":[]}"'
   c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "human", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a; c b; c c)"
@@ -315,12 +315,7 @@ judge_n() {
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
   . "$REPO_ROOT/.local/lib/end-reasons.sh"
-  unrated_end limit || fail "limit is unrated"
-  unrated_end handoff || fail "a handoff (agent-queue handoff) is unrated"
-  ! unrated_end timeout || fail "a timeout rates the model"   # negative control
-  ! unrated_end "" || fail "no end is not unrated"
-  unrated_end landed_by_other || fail "a phase other work landed (settle_landed) is unrated"
-  assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff","landed_by_other"]'
+  assert_equal "$UNRATED_ENDS" 'refused limit provider cut handoff landed_by_other'
 }
 
 @test "judged_keys: a failure expires the row's verdicts; DISPATCH_FIX_TRIES since its last cleared hold it" {
@@ -591,7 +586,7 @@ judge_n() {
   printf '# pp\n\nepic: gm-1\n\n## Phases\n\n- [x] P1 done (#1)\n- [ ] P2 two\n' > "$SANDBOX/pp.md"
   row game agent 'plan pp' '- [ ] plan pp: run its open phases #low <!-- id:gm-7 -->'
   board_row game agent gm-7 '[]' "$(jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" '[$d]')"
-  # Called, not run: PROMOTED is what a caller (cmd_start, pull-after) reads after it.
+  # Called, not run: PROMOTED is what a caller (start_session, pull-after) reads after it.
   promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "gm-7"}')" "" "plan pp: run its open phases" > "$SANDBOX/out" ||
     fail "promote failed: $(cat "$SANDBOX/out")"
   grep -qF 'queued game: gm-7' "$SANDBOX/out" || fail "no queued line: $(cat "$SANDBOX/out")"

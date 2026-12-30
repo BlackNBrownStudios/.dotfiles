@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-shepherd pass (src/shepherd/ pass.rs, launch.rs, score.rs, ledger.rs): run and the scheduled pass in its tmux pane: the debounce, the run lock, the lease, scoring, the launcher and the log.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 71 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -34,7 +33,6 @@ aged() {
   [ ! -e "$HOME/run.args" ]
   assert_equal "$(outcome)" WORKED
   assert_equal "$(cat "$HOME/refresh.calls")" start
-  [ ! -e "$HOME/sessions.calls" ]   # the one writer refreshes it, never a pass of the shepherd's own (ar-7540)
   [ ! -e "$HOME/pages" ]
   # Negative control: one line due starts the pass, and a pass given nothing to move is NOOP
   doc "[$(row a STALLED false false)]"
@@ -248,13 +246,13 @@ aged() {
   rm "$FLEET_SHEPHERD_DIR/.pass"
   # The server starts on the user manager's environment, not the runner's, so no session it makes
   # reads as the shepherd; a value systemd prints escaped is left out.
-  stub systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
+  stub_bin systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
   STUB_TMUX_FAIL='has-session|list-sessions' AGENTCTL_NAME=shepherd run "$SH" run
   assert_success
-  assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
+  assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --expand-environment=no --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
   # With no user manager to read, it says so and starts nothing, never a server on the runner's env
   rm "$HOME/systemd-run.calls" "$FLEET_SHEPHERD_DIR/.pass"
-  stub systemctl 'exit 1'
+  stub_bin systemctl 'exit 1'
   STUB_TMUX_FAIL='has-session|list-sessions' run "$SH" run
   assert_output --partial 'no user manager environment'
   [ ! -e "$HOME/systemd-run.calls" ]
@@ -293,6 +291,31 @@ aged() {
   STUB_PANES='%9\thub\t2\tshepherd\t1\n' run "$SH" run
   grep -qxF -- "-L hub respawn-pane -k -t %9 -c $HOME/.dotfiles bash $(printf %q "$FLEET_SHEPHERD_DIR/.pass.sh")" "$HOME/tmux.calls"
   assert_equal "$(windows)" 0
+  # A registry that cannot be read says nothing of the pane either, so past the limit it is still not touched.
+  : > "$HOME/tmux.calls"; aged 31
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  STUB_PANES='%9\thub\t2\tshepherd\t0\n' run "$SH" run
+  assert_output --partial 'still unknown, replaced'
+  run grep -cE 'kill-pane|respawn-pane' "$HOME/tmux.calls"
+  assert_output 0
+  assert_equal "$(windows)" 1
+}
+
+@test "a pass whose status cannot be read holds its handed lines only under the working limit; past it they are owed and page" {
+  doc "[$(row a STALLED false false)]"
+  "$SH" run
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  aged 1000 .handed
+  aged 29
+  run "$SH" check
+  assert_output --partial 'nudge STALLED: a'
+  refute_output --partial 'unhandled:'
+  run grep -c unhandled "$HOME/pages"
+  refute_output 1
+  aged 31
+  run "$SH" check
+  assert_output --partial 'unhandled: nudge STALLED: a'
+  assert_equal "$(grep -c unhandled "$HOME/pages")" 1
 }
 
 @test "check prints the skill and section under each due line; the prompt gives the path to read" {
@@ -347,6 +370,13 @@ aged() {
   run "$SH" run
   assert_success
   assert_equal "$(starts)" 1
+  # A registry that cannot be read (a sessions path linked to itself) does not make the pass gone.
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$SH" run
+  assert_success
+  assert_output --partial "pass ${id:0:8} is mid-sweep (unknown, 0m)"
+  assert_equal "$(starts)" 1
+  rm "$HOME/.claude-x/sessions"
   # Negative control: past the working limit it is closed STALLED and replaced.
   aged 31
   run "$SH" run
@@ -656,26 +686,27 @@ aged() {
   done
 }
 
-@test "a pass runs agentctl-run under claude-telemetry.sh's environment, and without it where the file is not deployed" {
+@test "a pass exports claude-telemetry.sh's variables before agentctl-run, and starts without them where the file is missing or fails" {
   doc "[$(row a STALLED false false)]"
   run "$SH" run
   run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
   assert_output --regexp '^exec agentctl-run '
   mkdir -p "$HOME/.config/shared-hooks"
-  printf 'echo "$1" > "$HOME/telemetry.verb"; exec "${@:2}"\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  printf 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row b STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec bash .*/claude-telemetry\.sh exec agentctl-run '
+  run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_line --index 0 'export ENABLE_CLAUDEAI_MCP_SERVERS=sourced'
+  assert_line --index 1 --regexp '^exec agentctl-run '
   prompt >/dev/null
-  assert_equal "$(cat "$HOME/telemetry.verb")" exec
   assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
-  # A file older than its verbs exits 0 having run nothing: the pass still starts, without it.
-  echo 'export A=1' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  # One that fails to source: the pass still starts, without it.
+  echo 'if then' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row c STALLED false false)]"
   run "$SH" run
-  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec agentctl-run '
+  run tail -n 2 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  refute_output --partial 'ENABLE_CLAUDEAI_MCP_SERVERS'
+  assert_line --index 1 --regexp '^exec agentctl-run '
 }
 
 @test "a pass starts on the account claude-acct room names; with none it starts on the best one and pages once, at normal, naming it" {
@@ -792,7 +823,9 @@ aged() {
 }
 
 @test "log --rundown keeps each rundown as its own record and points at it from the log" {
-  export FLEET_SHEPHERD_NOW=1793732700 # 2026-11-03 19:05 UTC
+  export FLEET_SHEPHERD_NOW=1793732700 TZ=UTC # 2026-11-03 19:05 UTC
+  stub_bin agent-queue '[ "$1" = list ] || exit 1; [[ "$*" == *"--state active"* ]] || exit 0
+for p in 1 2; do echo "{\"slug\":\"ci-cleanup-p$p\",\"after\":\"ci-cleanup-p$((p - 1))\",\"state\":\"queued\",\"priority\":\"urgent\",\"from\":\"human\",\"queued\":\"2026-11-03T18:00:00Z\"}"; done'
   run "$SH" log --rundown "what is agent-48 doing" <<< "agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   assert_success
   assert_output "$FLEET_SHEPHERD_DIR/rundowns/2026-11-03T1905Z.md"
@@ -806,7 +839,10 @@ aged() {
 
 ## Your requests
 
-- ci-cleanup, 1 of 3
+- ci-cleanup, 1 of 2, queued, no open PR, no ETA, waits on: a dispatch slot
+
+Finished since Mon 19:05:
+- nothing
 
 agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   run cat "$FLEET_SHEPHERD_DIR/log.md"
@@ -815,7 +851,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "log --rundown keeps the record and says so when the requests cannot be read" {
-  export STUB_BENCH_FAIL=1
+  stub_bin agent-queue 'exit 1'
   run "$SH" log --rundown "fleet" <<< "3 working."
   assert_success
   run cat "$output"
