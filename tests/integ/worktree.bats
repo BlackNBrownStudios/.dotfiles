@@ -210,7 +210,7 @@ declare_game_in_hub() {
   assert_success
   assert_equal "${lines[-1]}" game-agent-1
   assert_called 'tmux -L lab new-session -ds game-agent-1'
-  assert_called 'tmx goto lab game-agent-1'
+  assert_called 'land lab game-agent-1'
   assert_not_called 'switch-client'
   assert_not_called 'tmux -L hub new-session'
 }
@@ -403,36 +403,36 @@ EOS
   WT_NEW_CMD='touch ran-here' run "$WT" new --detach -c "$MAIN"
   assert_success
   assert_called '_prepare'
-  assert_called '_run'
+  assert_called 'wt\ run'
   assert_equal "$(cat "$HOME"/.local/state/wt/cmd/cmd.*)" 'touch ran-here'
 
-  # The pane's _prepare gets the `_run` of the staged file, and becomes it in the worktree.
+  # The pane's _prepare gets the `wt run` of the staged file, and becomes it in the worktree.
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
-  WT_NEW_CMD='' SHELL="$(type -P bash)" run "$WT" _prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh "$(printf '%q ' "$WT" _run "$f")"
+  WT_NEW_CMD='' SHELL="$(type -P bash)" run "$WT" _prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh "$(printf '%q ' agent-core wt run "$f")"
   assert_success
   [ -e "$WT_ROOT/repo-agent-1/ran-here" ] || fail "the pane did not run the command in the worktree"
-  [ ! -e "$f" ] || fail "_run left the command's file behind"
+  [ ! -e "$f" ] || fail "wt run left the command's file behind"
 }
 
 # ar-6527: a dispatch start's command carries the item's whole brief, and tmux refuses a command
 # over about 16 KB ("command too long"): one 15 KB brief failed every kick on 2026-11-29 and held
-# the queue behind it. The command goes to the pane through a file, so tmux sees a short `_run`.
+# the queue behind it. The command goes to the pane through a file, so tmux sees a short `wt run`.
 @test "new hands a command past tmux's limit to the pane whole, through a file" {
   make_repo
   long="printf %s $(head -c 20000 /dev/zero | tr '\0' x) > ran-long"
   WT_NEW_CMD="$long" run "$WT" new --server lab --detach -c "$MAIN"
   assert_success
   assert_called 'tmux -L lab new-session -ds repo-agent-1'
-  assert_called '_run'
+  assert_called 'wt run'
   [ "$(wc -c < "$NOTES_FIXTURE/calls.log")" -lt 4000 ] || fail "the command rode on the tmux command line"
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
   assert_equal "$(stat -c %a "$f")" 600
   assert_equal "$(cat "$f")" "$long"
   cd "$WT_ROOT/repo-agent-1"
-  SHELL="$(type -P bash)" run "$WT" _run "$f"
+  SHELL="$(type -P bash)" run agent-core wt run "$f"
   assert_success
   assert_equal "$(wc -c < ran-long)" 20000
-  [ ! -e "$f" ] || fail "_run left the command's file behind"
+  [ ! -e "$f" ] || fail "wt run left the command's file behind"
 }
 
 @test "new --claude starts Claude in the pane through claude-acct run, the launcher cl uses" {

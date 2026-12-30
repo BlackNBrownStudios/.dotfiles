@@ -46,6 +46,7 @@ setup() {
   # What a test sources: $SUBJECT is the Rust front, which a shell cannot source.
   SUBJECT_SRC="$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
   SUBJECT_TRIAGE="$REPO_ROOT/.local/bin/fleet-triage"
+  TRIAGE_SRC="$REPO_ROOT/.local/src/fleet-triage/fleet-triage"
   T0=1793160000
   # agent-queue stats, canned: records --since and every argument, and serves $QSTATS when it exists, else fails
   export BENCH_QUEUE_STATS_CMD=qstats-stub QSTATS="$SANDBOX/qstats.json"

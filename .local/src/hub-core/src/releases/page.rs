@@ -623,6 +623,7 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
             legend: vec![],
             unit: Unit::None,
             phone: PHONE_DAYS,
+            numbers: None,
         }),
     ];
     out.push(if c.latency.is_empty() {
@@ -673,6 +674,7 @@ fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
         legend: vec![],
         unit: Unit::Ms,
         phone: 0,
+        numbers: None,
     })
 }
 
