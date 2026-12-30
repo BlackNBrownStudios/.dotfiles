@@ -41,6 +41,21 @@ say_outbox() {
   else say "$1: sent to the outbox, where inbox-triage files it"; fi
 }
 
+# upsert_admits <key> <row text with its priority and #why/ tag> -> status 0 when the board's intake gate
+# takes the row (`notes improve --check` exits 3: board work), 1 when it refuses it, 2 when the check
+# failed. The gate is the one judge, asked before the add so a refused red writes nothing: from a
+# runner the add went to the outbox and the gate turned it away there, 996 lines a day (ar-12242).
+# A refused red's watch or alert is its record, and raising its severity is how it gets a row.
+upsert_admits() {
+  local rc=0
+  $BENCH_NOTES_CMD improve "$KPI_BOARD" --check -- "$2" >/dev/null 2>&1 || rc=$?
+  case $rc in
+    3) return 0 ;;
+    0) say "$1: the board's intake gate refuses it, so no line is sent: its watch or alert is its record"; return 1 ;;
+    *) say "$1: the intake gate check failed (exit $rc), so it has no row"; return 2 ;;
+  esac
+}
+
 # A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
 # said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
 # One in UPSERT_OWNED is held, which board_upsert said.
@@ -59,7 +74,8 @@ say_rowless() {
 # alone is not written. The edit adds the rest as a detail line only when the row's old title held
 # it, a ", " that no title upsert_split gives has (a row filed before titles were cut), so refreshes
 # never pile up lines. An add runs only for a key with no open row, and passes its cause and key
-# (`ptask add --cause --key`), so the writer takes no other key's row for its near twin (ar-4296: two
+# (`ptask add --cause --key`) once the intake gate takes it (upsert_admits: a red it refuses writes nothing),
+# so the writer takes no other key's row for its near twin (ar-4296: two
 # alerts on one label, or one alert on two hosts, were twins, and the second had no row for days); an
 # exit 3 with the owning item's line on stdout is a live queue item that owns the red's cause
 # (`agent-queue owner-check`, ar-9810): said, kept in UPSERT_OWNED and no write. Any other exit 3
@@ -131,6 +147,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
+      upsert_admits "$p" "$text $pri${why:+ #why/$why}"; case $? in 0) ;; 1) continue ;; *) failed+=("$p"); continue ;; esac
       out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" 2>"$err") || rc=$?; cat "$err" >&2
       case $rc in
         0) added=$((added + 1)) ;;

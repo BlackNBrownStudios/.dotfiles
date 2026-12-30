@@ -145,6 +145,9 @@ kpi_setup() {
   cat >> "$SANDBOX/bin/notes" <<'NS'
 echo "$*" >> "$L"
 [ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
+# `notes improve <board> --check -- <text>`: board work (exit 3) unless the text matches the ERE in
+# $GATE_REFUSES, which the gate refuses (exit 0); the gate's own judgment is notes-cli's, tested there
+if [ "$1 $3" = "improve --check" ]; then [ -n "$GATE_REFUSES" ] && [[ "$5" =~ $GATE_REFUSES ]] && exit 0; exit 3; fi
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix

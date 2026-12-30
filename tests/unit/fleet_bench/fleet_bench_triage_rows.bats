@@ -534,6 +534,34 @@ EOF
   assert_output 1
 }
 
+# ar-12242 (2026-12-29): reds the gate turns away were sent anyway, 996 outbox lines a day and none filed.
+@test "triage: a red the intake gate refuses sends no line, one it takes is added, a failed check is a failed key" {
+  triage_setup
+  watch drift TRIP -25200 normal
+  watch spend TRIP -25200 high
+  export GATE_REFUSES='#why/fault'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial "check(watch): drift tripped since: the board's intake gate refuses it, so no line is sent"
+  run grep -c -- '^improve agent-runtime --check -- check(watch): drift tripped since .*#normal #why/fault$' "$NLOG"
+  assert_output 1
+  run grep -c -- '--owner agent add check(watch): drift' "$NLOG"
+  assert_output 0
+  # NEGATIVE CONTROL: the high red the gate takes is added, asked the same way
+  run grep -c -- '^improve agent-runtime --check -- check(watch): spend tripped since .*#high #why/runtime-fault$' "$NLOG"
+  assert_output 1
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
+  assert_output 1
+  # a check that fails is no refusal: the key fails and nothing is added
+  : > "$NLOG"; : > "$BOARD"; unset GATE_REFUSES
+  printf '#!/usr/bin/env bash\n[ "$1" = improve ] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-nogate"
+  chmod +x "$SANDBOX/bin/notes-nogate"
+  BENCH_NOTES_CMD=notes-nogate run "$SUBJECT_TRIAGE" triage
+  assert_output --partial 'the intake gate check failed (exit 1), so it has no row'
+  run grep -c -- '--owner agent add check(watch)' "$NLOG"
+  assert_output 0
+}
+
 @test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {
   triage_setup
   watch spend TRIP -25200 urgent
