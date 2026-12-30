@@ -847,6 +847,17 @@ impl Walk {
         if !restore_tree(at, cwd, id, gone) {
             return;
         }
+        self.launch(pass, at, p, &plan);
+    }
+
+    /// Start the pane's conversation again, then tag its quiet.
+    fn launch(&mut self, pass: &mut Pass, at: &str, p: &Value, plan: &Plan) {
+        let (sess, win, cwd, id) = (
+            p.str_at("session"),
+            p.str_at("window"),
+            p.str_at("cwd"),
+            p.str_at("claude"),
+        );
         let project = project_map::project_for_path(cwd);
         let mut args = vec![
             "--project",
@@ -875,8 +886,10 @@ impl Walk {
         }
         let pane = fs::read_to_string(&self.pane_file).unwrap_or_default();
         emit(format!(
-            "{at}: reopened in {}{for_item}{}",
-            plan.mode, plan.said
+            "{at}: reopened in {}{}{}",
+            plan.mode,
+            plan.for_item(),
+            plan.said
         ));
         self.opened += 1;
         self.tag_quiet(at, pane.trim());
