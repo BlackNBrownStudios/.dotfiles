@@ -1,19 +1,22 @@
-//! `agent-core telemetry <verb>`: the resource labels and launch-line prefix
-//! `.config/shared-hooks/claude-telemetry.sh`'s functions wrap. The exports and the LAN guard stay in
-//! that file (they are the env a shell sources); this is what it computes from them.
+//! Claude Code's launch environment: `.config/shared-hooks/claude-telemetry.sh` holds the exports and the
+//! LAN guard (the env a shell sources); this sources it once for a Rust caller ([`sourced`]) and computes
+//! the resource labels and launch-line prefix from what it gives. `agent-core telemetry <verb>`:
 //!
 //! - `attr CURRENT KEY[=VALUE]...`: CURRENT (an OTEL_RESOURCE_ATTRIBUTES value) with each KEY set to
 //!   VALUE in turn, or dropped when VALUE is empty or missing; every other attribute kept in order
 //! - `launch CURRENT ITEM DIR`: CURRENT labelled for one claude start in DIR: project= for DIR and
 //!   queue.item= for ITEM, and with an ITEM service.name=claude-agentctl, agentctl.runner=fleet-dispatch
-//! - `launch-env on|off CURRENT ITEM DIR`: the launch-line prefix for a claude started as a tmux pane
-//!   command, its exports read from this process's env; `on` (the LAN guard passed) adds the telemetry
-//!   exports and OTEL_RESOURCE_ATTRIBUTES as `launch CURRENT ITEM DIR` labels it
+//! - `launch-env DIR`: the launch-line prefix for a claude started in DIR as a tmux pane command, on the
+//!   queue item AGENT_QUEUE_ITEM names, from the sourced file; exit 1 when it cannot be sourced
 //!
-//! Each prints one line and exits 0.
+//! Each prints one line and exits 0 unless said.
 
 use super::{print_lines, usage};
 use agent_core::conf::shell_quote;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// Drops a parent Claude session's identity: a tmux server started from inside one holds its id,
 /// CHILD_SESSION and ATTENDED flags and messaging socket.
@@ -103,14 +106,127 @@ fn launch_env(env: &dyn Fn(&str) -> Option<String>, labels: Option<&str>) -> Str
     s
 }
 
+/// `~/.config/shared-hooks/claude-telemetry.sh`, the one home of a Claude start's export environment, of
+/// the tools an automated start drops and of the guard that keeps the export on the LAN.
+pub fn file(home: &Path) -> PathBuf {
+    home.join(FILE)
+}
+
+const FILE: &str = ".config/shared-hooks/claude-telemetry.sh";
+
+/// Sources the file in a bash whose HOME is the one it is read from, then prints whether its LAN
+/// guard passed (it defines claude_telemetry_launch only then) and the whole environment, NUL
+/// separated.
+fn source_script() -> String {
+    format!(
+        ". \"$HOME/{FILE}\" || exit 1\n\
+         if declare -F claude_telemetry_launch >/dev/null; then printf 'on\\0'; else printf 'off\\0'; fi\n\
+         exec env -0"
+    )
+}
+
+/// The environment sourcing claude-telemetry.sh gives this process, and whether its LAN guard passed.
+pub struct Sourced {
+    vars: Vec<(OsString, OsString)>,
+    lan: bool,
+}
+
+/// The file sourced once; Err names why there is no environment (not deployed, or it failed to source,
+/// its own words on stderr), so no start ever waits on telemetry working.
+pub fn sourced(home: &Path) -> Result<Sourced, String> {
+    let f = file(home);
+    if !f.is_file() {
+        return Err(format!("{} is missing", f.display()));
+    }
+    let mut cmd = Command::new("bash");
+    cmd.args(["-c", &source_script()]).env("HOME", home);
+    cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
+    let out = fleet_base::output(&mut cmd)
+        .ok()
+        .filter(|o| o.status.success());
+    let out = out.map_or_else(Vec::new, |o| o.stdout);
+    let mut fields = out.split(|b| *b == 0);
+    let lan = match fields.next() {
+        Some(b"on") => true,
+        Some(b"off") => false,
+        _ => return Err(format!("{} failed to source", f.display())),
+    };
+    let vars = fields.filter_map(env_pair).collect();
+    Ok(Sourced { vars, lan })
+}
+
+/// One `NAME=value` of an `env -0`.
+fn env_pair(line: &[u8]) -> Option<(OsString, OsString)> {
+    let at = line.iter().position(|b| *b == b'=').filter(|at| *at > 0)?;
+    let word = |b: &[u8]| OsStr::from_bytes(b).to_os_string();
+    Some((word(&line[..at]), word(&line[at + 1..])))
+}
+
+impl Sourced {
+    /// One variable of the sourced environment.
+    pub fn var(&self, name: &str) -> Option<String> {
+        self.vars
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+    }
+
+    /// The launch's OTEL_RESOURCE_ATTRIBUTES for a claude in `dir` working `item`; None off the LAN.
+    fn labels(&self, dir: &str, item: &str) -> Option<String> {
+        let current = self.var("OTEL_RESOURCE_ATTRIBUTES").unwrap_or_default();
+        self.lan.then(|| launch(&current, item, &project_of(dir)))
+    }
+
+    /// The environment for a claude this process starts in `dir` working `item`: the sourced one, with
+    /// the launch labels on the LAN.
+    pub fn launch_vars(self, dir: &str, item: &str) -> Vec<(OsString, OsString)> {
+        let labels = self.labels(dir, item);
+        let mut vars = self.vars;
+        if let Some(l) = labels {
+            vars.retain(|(k, _)| k != "OTEL_RESOURCE_ATTRIBUTES");
+            vars.push(("OTEL_RESOURCE_ATTRIBUTES".into(), l.into()));
+        }
+        vars
+    }
+
+    /// `export NAME=<%q value>...` of every variable the file exports, the LAN-only ones where its
+    /// guard passed: a script that runs a claude-starting command under them (the shepherd's pass).
+    pub fn exports(&self) -> String {
+        let var = |k: &str| self.var(k);
+        let mut s = assigns(LAUNCH_VARS, &var) + &assigns(&["CLAUDE_AUTO_DROP_TOOLS"], &var);
+        if self.lan {
+            s += &assigns(TELEMETRY_VARS, &var);
+            s += &assigns(&["OTEL_RESOURCE_ATTRIBUTES"], &var);
+        }
+        if s.is_empty() {
+            return s;
+        }
+        format!("export {}\n", s.trim_end())
+    }
+
+    /// The launch-line prefix for a claude started as a tmux pane command in `dir` working `item`. A
+    /// pane runs no rc file and gets the tmux server's environment, which a server started from inside
+    /// a Claude session holds that session's identity and no telemetry endpoint in (measured
+    /// 2026-11-08: 16 of 16 live queue sessions exported no cost), so only its launch line carries these.
+    pub fn prefix(&self, dir: &str, item: &str) -> String {
+        launch_env(&|k: &str| self.var(k), self.labels(dir, item).as_deref())
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let line = match a.as_slice() {
         ["attr", current, edits @ ..] if !edits.is_empty() => edit(current, edits),
         ["launch", current, item, dir] => launch(current, item, &project_of(dir)),
-        ["launch-env", mode @ ("on" | "off"), current, item, dir] => {
-            let labels = (*mode == "on").then(|| launch(current, item, &project_of(dir)));
-            launch_env(&|k: &str| std::env::var(k).ok(), labels.as_deref())
+        ["launch-env", dir] => {
+            let item = std::env::var("AGENT_QUEUE_ITEM").unwrap_or_default();
+            match sourced(&agent_core::session::home()) {
+                Ok(s) => s.prefix(dir, &item),
+                Err(why) => {
+                    eprintln!("telemetry: no launch env: {why}");
+                    return 1;
+                }
+            }
         }
         [verb, ..] => {
             return usage(&format!(

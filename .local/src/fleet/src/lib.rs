@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod agent_web;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
@@ -26,6 +27,7 @@ pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
+pub mod figure;
 pub mod forge;
 pub mod host_ssh;
 pub mod hosts;
@@ -77,6 +79,7 @@ pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
 pub mod voice;
+pub mod web_check;
 
 /// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
 pub(crate) fn die(tool: &str, msg: &str) -> i32 {

@@ -1,6 +1,8 @@
 //! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
 //! localtime_r), so the calendar needs no dependency and reads TZ as `date` does.
 
+pub const DAY: i64 = 86_400; // mechanism: seconds in a day
+
 #[repr(C)]
 struct Tm {
     sec: i32,

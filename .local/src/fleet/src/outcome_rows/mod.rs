@@ -20,7 +20,7 @@ use std::path::PathBuf;
 /// The name the tool's notes go by, on stderr and in the run's line.
 pub const NAME: &str = "session-outcomes";
 
-pub(crate) const DAY: i64 = 86_400; // mechanism: seconds in a day
+pub(crate) use fleet_base::clock::DAY;
 
 /// What the readers read, and the time their windows end at. `SO_OUT`, `SO_SESSIONS` and `SO_NOW`
 /// name others, as they do for the bash entry.

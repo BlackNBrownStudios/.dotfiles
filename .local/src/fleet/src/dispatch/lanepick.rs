@@ -1,8 +1,8 @@
 //! The model a start's item runs on (plan P233): model-lane's pick, and the lane record of the run.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! lane-pick --floor F [--harness H] [--ahead N] SLUG [< items]   model-lane's verdict for a queued Claude item with no pinned model, or nothing (start.sh start_lock_item, queue.sh); in a round of picks, the first N items' verdicts too, asked beside it and kept (`kept`)
-//! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (start.sh start_fresh)
+//! lane-pick --floor F [--harness H] [--ahead N] SLUG [< items]   model-lane's verdict for a queued Claude item with no pinned model, or nothing (startrun.rs lock_item, queue.sh); in a round of picks, the first N items' verdicts too, asked beside it and kept (`kept`)
+//! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (startfresh.rs)
 //! item-size < item   the size its lane is picked for and its start records, or nothing (core.sh item_size)
 
 use super::op::{item, json_of, line, text_out, Ops};
@@ -88,7 +88,7 @@ pub(crate) const OPS: &Ops = &[
 /// body carries the same dispatch boilerplate on every item, and its words would pick the lane. Not the
 /// item's weight either: agent-queue derives that from load (a Unity checkout or a plan is heavy), not
 /// size. The headline's area goes along as the role, as `log` records it: a pair score holds off that
-/// role takes none of it. Every start of an item comes through cmd_start (a pass, a hand start, a plan
+/// role takes none of it. Every start of an item comes through the start (startrun.rs) (a pass, a hand start, a plan
 /// phase, an after: chain), so this is the one place an item's model is picked.
 fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
     let it = sys::show_sized(slug)?;
@@ -116,6 +116,18 @@ fn words(slug: &str, harness: &str, floor: &str) -> Option<Vec<String>> {
         }
     }
     Some(words)
+}
+
+/// The start's pick for one item (startrun.rs lock_item): a verdict its round already kept, else
+/// model-lane's, kept for the round's later picks.
+pub(super) fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
+    let dir = round_dir();
+    if let Some(v) = kept(dir.as_deref(), slug, harness, floor) {
+        return v;
+    }
+    let v = words(slug, harness, floor).and_then(|w| classify(slug, &w));
+    keep(dir.as_deref(), slug, harness, floor, &v);
+    v
 }
 
 /// The verdict `words`' model-lane call answers, None when it fails or names no lane.
@@ -191,11 +203,11 @@ pub(super) fn row_head(text: &str) -> RowHead {
 }
 
 /// What ran the item.
-struct Run<'a> {
-    harness: &'a str,
-    model: &'a str,
+pub(super) struct Run<'a> {
+    pub harness: &'a str,
+    pub model: &'a str,
     /// A trainee or direct run: its harness:model pair is what the log scores.
-    paired: bool,
+    pub paired: bool,
 }
 
 /// The lane record of a run, None when it logs none. A trainee or direct run logs under lane trainee
@@ -225,7 +237,7 @@ fn route(run: &Run, verdict: &Value) -> Option<LaneRoute> {
 /// as its role (fleet-bench models --by role reads it for an item no outcome row names a system for),
 /// and put the run id on the item as `lane_run`, so the item's close reports the outcome (agent-queue
 /// move) and the lane, or a candidate promoted for the class, can demote on evidence.
-fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
+pub(super) fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
     let Some(r) = route(run, verdict).filter(|r| !r.lane.is_empty()) else {
         return;
     };

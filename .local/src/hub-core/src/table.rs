@@ -491,6 +491,16 @@ pub struct Summary {
     pub pager: Option<Pager>,
 }
 
+impl Summary {
+    /// A table head's count: all its rows, or how many of them its view keeps (`3 of 12`).
+    pub fn count(&self) -> String {
+        match self.shown == self.total {
+            true => self.total.to_string(),
+            false => format!("{} of {}", self.shown, self.total),
+        }
+    }
+}
+
 /// A paged table's place: page `page` (from 1) of `pages`, `per` rows a page. The web draws one
 /// pager from it under every paged table (static/table.js `tblPager`); `shown` counts the rows
 /// over every page.

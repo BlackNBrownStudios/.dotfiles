@@ -102,7 +102,7 @@ gone_entries() {
 }
 
 # bin_crate <checkout> <bin> [rev] -> the workspace member dir (relative to <checkout>) whose Cargo.toml
-# declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
+# declares [[bin]] <bin>, the crate a tool's code lives in now that every member builds
 # into the one .local/src/target; read at [rev] when given (a pull builds a head whose members the checkout
 # lacks yet); fails when no member does
 bin_crate() {

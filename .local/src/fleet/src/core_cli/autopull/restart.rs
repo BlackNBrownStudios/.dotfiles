@@ -1,5 +1,5 @@
 //! `restart`: what a build round put in place goes live. A running unit older than its binary is
-//! restarted and its crate's deploy-check run, and a tmux pane whose own process runs a replaced
+//! restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a replaced
 //! binary is respawned.
 
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ const TMUX_SECS: u64 = 10; // mechanism: a guard on a wedged tmux server
 /// One line per stdin line, "<built path>[<TAB><the copy that runs>]" (notes runs a published copy,
 /// which the bash's notes_live finds): one line per unit restarted and per pane respawned. A failed
 /// build leaves the binary on disk in place; a unit older than that binary is restarted either way,
-/// and a restarted unit's crate deploy-check runs at once, so its cold pass is cold.
+/// and a restarted unit's deploy-check runs at once, so its cold pass is cold.
 pub(super) fn run(c: &Ctx, input: &str) {
     let mut runs = Vec::new();
     for line in input.lines().filter(|l| !l.is_empty()) {
@@ -28,28 +28,22 @@ pub(super) fn run(c: &Ctx, input: &str) {
         let Some((dir, _)) = target.rsplit_once("/target/release/") else {
             continue;
         };
-        let mut krate = PathBuf::from(dir);
-        if !krate.join("Cargo.toml").is_file() {
+        if !Path::new(dir).join("Cargo.toml").is_file() {
             continue;
         }
-        // The deploy-check sits in the binary's own crate, a workspace member (agent-web), not the
-        // build root.
-        if let Some(m) = crates::bin_crate(&c.public, bin) {
-            krate = c.public.join(m);
-        }
         if units::restart_stale(c, &format!("{bin}.service"), Path::new(target), bin) {
-            deploy_check(c, &krate);
+            deploy_check(c, bin);
         }
     }
     panes(c, &runs);
 }
 
-/// One line when the crate ships an executable deploy-check, run once its unit restarted on the new
-/// binary: the check proves the new build live (agent-web times every tab). Its last line says what it
+/// One line when `.local/bin/<bin>-deploy-check` is executable, run once its unit restarted on the new
+/// binary: the check proves the new build live (agent-web-deploy-check, a fleet front, times every tab). Its last line says what it
 /// found. It runs under the lock of the build that restarted the unit, on purpose: a restart by the
 /// next round mid-check would time a server that just started.
-fn deploy_check(c: &Ctx, krate: &Path) {
-    let check = krate.join("deploy-check");
+fn deploy_check(c: &Ctx, bin: &str) {
+    let check = c.public.join(format!(".local/bin/{bin}-deploy-check"));
     if !agent_core::paths::executable(&check) {
         return;
     }
@@ -59,9 +53,8 @@ fn deploy_check(c: &Ctx, krate: &Path) {
         c.announce(&format!("~: {}", last_line(&out)));
     } else {
         c.report(&shown, rc, &out);
-        let name = base(krate);
         c.announce(&format!(
-            "~: {name} deploy check failed (exit {rc}): {}; {}",
+            "~: {bin} deploy check failed (exit {rc}): {}; {}",
             last_line(&out),
             c.report_in()
         ));

@@ -13,7 +13,7 @@ use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
 use super::suggest::Keys;
 use crate::links_rules::{started_owner, Started};
-use agent_core::board_count::STUCK;
+use agent_core::board_count::DEAD_GATE;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -262,7 +262,7 @@ impl<'a> Contract<'a> {
             ];
             let group = group::held(gates);
             out.extend(grouped(&group));
-            if group.group == STUCK {
+            if group.reason == DEAD_GATE {
                 out.extend(stuck_move(r, &open));
             }
             Value::obj(out)
@@ -1091,14 +1091,14 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-1 next  ",
-                "gm-2 working  ",
-                "gm-3 on a date date 2026-12-31/0900",
-                "gm-4 on other work plan ",
-                "gm-5 on other work area gm-1",
-                "gm-6 on other work unlisted ",
-                "gm-7 on other work judge ",
-                "of-1 on other work project ",
+                "gm-1 ready  ",
+                "gm-2 started  ",
+                "gm-3 scheduled date 2026-12-31/0900",
+                "gm-4 blocked plan ",
+                "gm-5 blocked area gm-1",
+                "gm-6 blocked unlisted ",
+                "gm-7 blocked judge ",
+                "of-1 blocked project ",
             ]
         );
     }
@@ -1119,10 +1119,7 @@ mod tests {
             .map(|r| said(r).join(" "))
             .collect();
         read.sort();
-        assert_eq!(
-            read,
-            ["gm-1 waits on other work file gm-9", "gm-2 ready next  "]
-        );
+        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
     }
 
     /// Uncounted, 127 rows sat in Waiting that no surface showed, 23 of them never to start.
@@ -1157,10 +1154,10 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-2 stuck ask/k1",
-                "gm-3 on you k2",
-                "gm-4 next ",
-                "gm-5 stuck after/gm-8",
+                "gm-2 blocked ask/k1",
+                "gm-3 blocked k2",
+                "gm-4 ready ",
+                "gm-5 blocked after/gm-8",
             ]
         );
         assert_eq!(report.at("rows").items().len(), 1);

@@ -84,7 +84,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// `words` on that fleet worker over the one ssh path, or here when `host` is empty.
-fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
+pub(super) fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
     if host.is_empty() {
         return run(words, o);
     }
@@ -356,16 +356,16 @@ pub fn run_oomed_verb(args: &[String]) -> i32 {
 }
 
 /// A tmux session on a server, here or on a fleet worker (`host`, empty for here).
-struct Tmux<'a> {
-    server: &'a str,
-    session: &'a str,
-    host: &'a str,
+pub(super) struct Tmux<'a> {
+    pub server: &'a str,
+    pub session: &'a str,
+    pub host: &'a str,
 }
 
 impl Tmux<'_> {
     /// False only on evidence: tmux says the session is gone, or its worker left the roster, so nothing
     /// could ever answer for it. A worker that does not answer cannot tell, and cannot-tell is live.
-    fn live(&self) -> bool {
+    pub(super) fn live(&self) -> bool {
         if self.host.is_empty() || self.host == hosts::this_host() {
             return has_session(self.server, self.session, fleet_base::status);
         }
@@ -409,7 +409,7 @@ fn gone(r: &Ran) -> bool {
     r.code == 1 || (r.code == NO_ANSWER && r.err.contains(OFF_ROSTER))
 }
 
-/// Close each headless run's replay once its item has left the run. cmd_start records the session as
+/// Close each headless run's replay once its item has left the run. The start records the session as
 /// `replay/<slug>@<session>` (server, session, host), one per run of the slug, since a move to queued/
 /// drops the item's own `session:`.
 fn reap_replays(dir: &Path) {
