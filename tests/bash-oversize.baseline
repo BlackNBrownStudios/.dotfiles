@@ -92,8 +92,7 @@
 .local/src/fleet-dispatch/lib/settle.sh 583
 .local/src/fleet-dispatch/lib/trainee.sh 311
 .local/src/fleet-triage/lib/improve.sh 241
-.local/src/fleet-triage/lib/spent-asks.sh 81
-.local/src/fleet-triage/lib/triage.sh 637
+.local/src/fleet-triage/lib/triage.sh 212
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275

@@ -28,7 +28,7 @@ fn untagged(text: &str) -> &str {
 
 /// The task promote gives a row's item: the row's words, its checkbox and leading #tags cut, so a row
 /// filed as `#from/fleet-bench check(alert): ...` gives an item whose title starts with its key, which
-/// brief.rs's cause_line, spent-asks' red_family and triage_kind read.
+/// brief.rs's cause_line and triage/asks.rs red_family and family.rs kind read.
 pub(super) fn row_task(text: &str) -> String {
     untagged(strip_box(text)).to_string()
 }

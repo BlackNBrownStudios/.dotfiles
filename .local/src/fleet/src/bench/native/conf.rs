@@ -55,6 +55,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("REDS_DAYS", "7"),
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
+    ("TRIAGE_FIX_TRIES", "2"),
+    ("TRIAGE_ESCALATE_MODEL", "opus"),
+    (
+        "TRIAGE_HELD_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held",
+    ),
+    ("TRIAGE_HOLD_CMD", "stage_free promote"),
     (
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
@@ -94,6 +101,13 @@ pub const FIXED: &[(&str, &str)] = &[
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
     ("TRIAGE_WATCH_AFTER", "1800"),
+    // triage: the window a cause's fix items are counted in
+    ("TRIAGE_FIX_DAYS", "7"),
+    // triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel
+    ("TRIAGE_ASK_HOLD_SEC", "86400"),
+    // triage: the latest a red fix's proves_at counts after the item closed, and the days back a CronJob's fix is read
+    ("TRIAGE_PROVES_MAX", "86400"),
+    ("TRIAGE_PROVES_DAYS", "35"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),
     // sections the scorecard prints, by gate hours
@@ -142,6 +156,10 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     (
         "TRIAGE_REDS_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
+    ),
+    (
+        "TRIAGE_SPENT_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent",
     ),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),

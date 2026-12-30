@@ -1,0 +1,920 @@
+//! A triage pass's causes, rows and red fixes, once lib/triage.sh's triage_reset_gone to triage_ask_held: which
+//! rows the agent board takes (filed), the human sheet's rows (human), each row's one lane (twins), the red fix
+//! items (promote), the failed units reset (reset_gone) and a cause item's earlier closes (backs). The rules of
+//! a cause's items are causes.rs's, a family's family.rs's, a spent red's ask asks.rs's.
+//!
+//! promote: a red fix runs and merges itself at any hour (policy.md Tier-3 gate), so each guard keeps that from
+//! running away: a promote hold or an unreadable queue queues nothing, an item in hand stands for its cause, and
+//! a cause gets at most TRIAGE_FIX_TRIES items, one escalation (pinned to TRIAGE_ESCALATE_MODEL, fix-red's
+//! root-cause pass) and one `final` item in the window, a watch's in its current trip. Only once that closed with
+//! the red still here is the cause spent: it gets an ask only when the final item named a human-only action
+//! (`capability: <key>`), so Needs you holds a red only for a step an agent cannot take (ask UfRZaR). A red back
+//! after TRIAGE_CAUSE_BACKS or more closes of its family in the window is a loop and gets one owner, an item
+//! tagged `cause`; once it closed with the red back, the cause is spent and asks the human once (ar-6018).
+
+use super::asks::{self, Set};
+use super::family::{self, Back, ALERT};
+use super::upsert::{self, Row};
+use super::upsert_run;
+use super::{notes, run, WRITER};
+use crate::bench::causes::{items_of, Cause};
+use crate::bench::native::reds::live;
+use crate::bench::native::{self, conf};
+use crate::bench::{sources_read, triage};
+use crate::call::{say, Call};
+use crate::json::{self, Value};
+use crate::triage_files::tab_read;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+
+pub const OPS: [&str; 13] = [
+    "triage-reset-gone",
+    "triage-filed",
+    "triage-group",
+    "triage-human",
+    "triage-twins",
+    "triage-promote",
+    "triage-spent-write",
+    "triage-spent-ask",
+    "triage-backs",
+    "triage-red-family",
+    "triage-human-key",
+    "triage-kind",
+    "triage-in-hand",
+];
+
+/// The keys the older read keeps of each fix still waiting on its CronJob's run (ar-10954).
+const PROVES_KEYS: &str =
+    "slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run";
+
+/// One pass's settings and reads.
+struct Pass {
+    set: Set,
+    items_cmd: Vec<String>,
+    /// TRIAGE_NOTIFY_CMD and TRIAGE_PROMOTE_CMD, split.
+    notify: Vec<String>,
+    promote: Vec<String>,
+    cache: Option<PathBuf>,
+    fix_tries: i64,
+    after: i64,
+    most: i64,
+    longest: i64,
+    backs_min: usize,
+    snap: live::Snap,
+    firing: OnceCell<Vec<String>>,
+    /// The older trips' read: the epoch it reads from and its cause items.
+    trip_read: RefCell<Option<(i64, Rc<Value>)>>,
+}
+
+impl Pass {
+    fn read() -> Result<Pass, String> {
+        let snap = match crate::var("TRIAGE_LOG_READ").as_str() {
+            "" => None,
+            "1" => Some(Some(
+                match crate::var("TRIAGE_LOG_LINES").trim_end_matches('\n') {
+                    "" => String::new(),
+                    t => format!("{t}\n"),
+                },
+            )),
+            _ => Some(None),
+        };
+        Ok(Pass {
+            set: Set::read()?,
+            items_cmd: native::words(&conf::get("TRIAGE_ITEMS_CMD")),
+            notify: asks::cmd("TRIAGE_NOTIFY_CMD")?,
+            promote: asks::cmd("TRIAGE_PROMOTE_CMD")?,
+            cache: Some(crate::var("BENCH_READ_CACHE"))
+                .filter(|c| !c.is_empty())
+                .map(PathBuf::from),
+            fix_tries: conf::whole("TRIAGE_FIX_TRIES")?,
+            after: conf::whole("TRIAGE_WATCH_AFTER")?,
+            most: conf::whole("TRIAGE_PROVES_MAX")?,
+            longest: conf::whole("TRIAGE_PROVES_DAYS")? * 86400,
+            backs_min: usize::try_from(conf::whole("TRIAGE_CAUSE_BACKS")?).unwrap_or(0),
+            snap,
+            firing: OnceCell::new(),
+            trip_read: RefCell::new(None),
+        })
+    }
+
+    fn now(&self) -> i64 {
+        self.set.now
+    }
+
+    fn cause(&self, trip: Option<i64>, owned: bool, verdict: i64) -> Cause {
+        Cause {
+            trip,
+            owned,
+            verdict,
+            now: self.now(),
+            after: self.after,
+            most: self.most,
+            longest: self.longest,
+            window: self.set.window,
+        }
+    }
+
+    fn watch(&self, key: &str) -> Option<String> {
+        self.set.routes.key_watch(key)
+    }
+
+    /// triage_queues for a row.
+    fn queues(&self, key: &str, route: &str) -> bool {
+        family::queues(self.watch(key).is_some(), route)
+    }
+
+    fn kind(&self, key: &str) -> &'static str {
+        family::kind(self.watch(key).is_some(), key)
+    }
+
+    /// Each alert firing now, `<name> <label>`, read once a pass.
+    fn firing(&self) -> &[String] {
+        self.firing.get_or_init(|| {
+            live::alerts()
+                .lines()
+                .map(|l| {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    format!("{} {}", f[0], f.get(1).copied().unwrap_or(""))
+                })
+                .collect()
+        })
+    }
+
+    /// watch_trip: the epoch a watch row's watch tripped at; None for any other row.
+    fn watch_trip(&self, key: &str) -> Option<i64> {
+        let w = self.watch(key)?;
+        triage::watch_since(Path::new(&self.set.watch_state), &w)
+            .ok()
+            .flatten()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// runner_verdict_at: the epoch of the newest reading a runner or fix(logs) row rests on, 0 for any other row
+    /// or none read; None when it reads as no number, which counts nothing.
+    fn verdict(&self, key: &str) -> Option<i64> {
+        let sd = live::state_dir();
+        if !(key.starts_with("fix(runner): ") || key.starts_with("fix(logs): "))
+            || sd.as_os_str().is_empty()
+        {
+            return Some(0);
+        }
+        let lines = live::log_lines(self.now(), &self.snap).unwrap_or_default();
+        let v = String::from_utf8_lossy(&triage::verdict_at(&sd, key.as_bytes(), &lines))
+            .trim()
+            .to_string();
+        if v.is_empty() {
+            Some(0)
+        } else {
+            v.parse().ok()
+        }
+    }
+
+    fn read(&self, args: &[&str]) -> Result<Vec<Value>, String> {
+        let mut argv = self.items_cmd.clone();
+        argv.extend(args.iter().map(|a| a.to_string()));
+        let (rc, out) = sources_read::read_cached(self.cache.as_deref(), &argv);
+        if rc != 0 {
+            return Err(format!("{} failed", argv.join(" ")));
+        }
+        json::slurp(&out, "the queue")
+    }
+
+    /// triage_items: the queue items since `from` (the last TRIAGE_FIX_DAYS) as one array, plus each older fix
+    /// still waiting on its CronJob's run, or a monthly job's red is queued again before it (ar-10954).
+    fn items(&self, from: Option<i64>) -> Result<Value, String> {
+        let day = crate::clock::local_day(from.unwrap_or(self.now() - self.set.window));
+        let old = crate::clock::local_day(self.now() - self.longest);
+        let mut all = self.read(&["--since", &day])?;
+        if old < day {
+            let start = crate::clock::epoch_of(&day).unwrap_or(0);
+            let ran = self.now() - self.after;
+            let ep = |i: &Value, k: &str| crate::clock::jq_epoch(i.str_at(k)).unwrap_or(0);
+            all.extend(
+                self.read(&["--since", &old, "--keys", PROVES_KEYS])?
+                    .into_iter()
+                    .filter(|i| {
+                        i.str_at("state") == "done"
+                            && ep(i, "finished") < start
+                            && !json::truthy_text(i.at("proves_run")).is_empty()
+                            && ep(i, "proves_at") >= ran
+                    }),
+            );
+        }
+        Ok(Value::Arr(all))
+    }
+
+    /// trip_items: the items a red counts its trip's tries or owner in: `items` (None), or for an older trip the
+    /// cause items of the last TRIAGE_PROVES_DAYS, or since the trip when that is older still. One read serves
+    /// the pass's older trips in any order: it was 35 MB and 1.6 s an alert (ar-10954).
+    fn trip_items(&self, trip: Option<i64>) -> Result<Option<Rc<Value>>, String> {
+        let Some(t) = trip.filter(|t| *t < self.now() - self.set.window) else {
+            return Ok(None);
+        };
+        let from = t.min(self.now() - self.longest);
+        let mut read = self.trip_read.borrow_mut();
+        if let Some((f, v)) = read.as_ref() {
+            if from >= *f {
+                return Ok(Some(v.clone()));
+            }
+        }
+        *read = None;
+        let items = self.items(Some(from))?;
+        let causes = Value::Arr(
+            items
+                .items()
+                .iter()
+                .filter(|i| i.str_at("tags").contains("cause:"))
+                .cloned()
+                .collect(),
+        );
+        let v = Rc::new(causes);
+        *read = Some((from, v.clone()));
+        Ok(Some(v))
+    }
+
+    /// The promote hold (TRIAGE_HOLD_CMD) is free: `stage_free <stage>` by agent-hold, else the command exits 0.
+    fn hold_free(&self) -> bool {
+        let words = native::words(&conf::get("TRIAGE_HOLD_CMD"));
+        match words.split_first() {
+            Some((w, rest)) if w == "stage_free" => {
+                let flags: Vec<&str> = rest.iter().skip(1).map(String::as_str).collect();
+                crate::stage_hold::stage_line(
+                    &crate::stage_hold::hold_bin(),
+                    rest.first().map_or("", String::as_str),
+                    &flags,
+                )
+                .is_none()
+            }
+            _ => run(&words, None, true).0 == 0,
+        }
+    }
+}
+
+/// The text a bash here-string handed over, its added newline dropped.
+fn arg(text: &str) -> &str {
+    text.strip_suffix('\n').unwrap_or(text)
+}
+
+/// triage_reset_gone: each failed user unit with nothing left to fix that reset-failed ran on (or would, `dry`),
+/// one a line: one whose unit file is gone, or a hand `systemd-run` service left failed (every fleet caller
+/// passes --collect, so only a one-off job keeps its failed state, ar-6975). A failed scope is filed (ar-6516).
+/// Only the failed state systemd keeps is cleared; its owner reads the failure in the journal. A reset that
+/// fails is not printed, so triage_rows files it.
+fn reset_gone(dry: bool) -> String {
+    let systemctl = native::words(&conf::get("TRIAGE_SYSTEMCTL"));
+    let mut out = String::new();
+    for l in triage::units_gone(&live::failed_units().unwrap_or_default()).lines() {
+        let f = tab_read(l, 3);
+        let u = &f[0];
+        let mut argv = systemctl.clone();
+        argv.extend(["--user".into(), "reset-failed".into(), u.clone()]);
+        if dry || run(&argv, None, true).0 == 0 {
+            let note = if dry { "; dry run, not reset" } else { "" };
+            say(
+                WRITER,
+                &format!("reset: {u} failed: {}, {}{note}", f[1], f[2]),
+            );
+            out += &format!("{u}\n");
+        } else {
+            say(WRITER, &format!("reset: could not reset-failed {u}"));
+        }
+    }
+    out
+}
+
+/// triage_filed: the rows for the agent board: each one triage queues, and an unrouted or script row. Any
+/// other alert, owned or human red takes no agent row: dispatch would read an open one as work. Neither does an
+/// alert route's cause whose recorded ask stands (ar-6100), an owned route's cause with an item closed ok this
+/// trip (that close owns the trip, ar-6326), nor a cause whose closed fix still waits on its proves_at
+/// (ar-10954). An unreadable queue reads as no ask and no close, so the row is filed.
+fn filed(p: &Pass, rows: &str) -> String {
+    let items: OnceCell<Option<Value>> = OnceCell::new();
+    let mut standing: HashSet<String> = HashSet::new();
+    let mut out = String::new();
+    for line in rows.lines() {
+        let f = tab_read(line, 6);
+        let (key, route, cause) = (&f[0], f[3].as_str(), &f[4]);
+        if route != "-" && route != "script" && !p.queues(key, route) {
+            continue;
+        }
+        let items = if cause == "-" {
+            None
+        } else {
+            items.get_or_init(|| p.items(None).ok()).as_ref()
+        };
+        if route.strip_prefix("owned:").is_some_and(|o| !o.is_empty()) {
+            let trip = p.watch_trip(key);
+            let closed = match p.trip_items(trip) {
+                Ok(Some(c)) => {
+                    items_of(&c, cause).is_ok_and(|m| p.cause(trip, false, 0).closed(&m))
+                }
+                Ok(None) => items.is_some_and(|i| {
+                    items_of(i, cause).is_ok_and(|m| p.cause(trip, false, 0).closed(&m))
+                }),
+                Err(_) => false,
+            };
+            if closed {
+                say(
+                    WRITER,
+                    &format!(
+                        "triage: {cause} ({key}) closed ok this trip, {} owns it: no row",
+                        &route[6..]
+                    ),
+                );
+                continue;
+            }
+        }
+        if route == "alert" {
+            if standing.contains(cause) {
+                continue;
+            }
+            if let Some(ask) = items.and_then(|i| stands(p, i, cause)) {
+                say(
+                    WRITER,
+                    &format!("triage: {cause} ({key}) stands on ask {ask}: no row"),
+                );
+                standing.insert(cause.clone());
+                continue;
+            }
+        }
+        if cause != "-"
+            && items.is_some_and(|i| {
+                items_of(i, cause).is_ok_and(|m| p.cause(None, false, 0).proving(&m))
+            })
+        {
+            say(
+                WRITER,
+                &format!("triage: {cause} ({key}) has a fix its probe cannot read yet: no row"),
+            );
+            continue;
+        }
+        out += line;
+        out.push('\n');
+    }
+    out
+}
+
+/// triage_ask_stands over the cause's tries in `items`.
+fn stands(p: &Pass, items: &Value, cause: &str) -> Option<String> {
+    let mine = items_of(items, cause).ok()?;
+    asks::stands(&p.set, &p.cause(None, false, 0).tried(&mine))
+}
+
+/// board_key_rows of `board`, its stderr dropped unless `shown`.
+fn board_rows(board: &str, sheet: bool, shown: bool) -> Option<Vec<Row>> {
+    if shown {
+        return upsert_run::key_rows(board, sheet);
+    }
+    let mut args = vec!["ptask", board];
+    if !sheet {
+        args.extend(["--owner", "agent"]);
+    }
+    args.extend(["list", "--all"]);
+    let (rc, out, _) = upsert_run::call(&args, None);
+    (rc == 0).then(|| upsert::rows(&out))
+}
+
+/// `notes <args>` with its output dropped, whether it succeeded.
+fn notes_ok(args: &[&str]) -> bool {
+    run(&notes(args), None, true).0 == 0
+}
+
+/// triage_twins: a row lives in exactly one lane, the one its route names, so once the new lane holds it the
+/// old lane's twin on KPI_BOARD is dropped: a human route's agent-board twin, then each filed key's sheet twin
+/// while the agent board holds that key open (ar-6265). Read every pass, so a twin a failed drop left is retried.
+fn twins(p: &Pass, rows: &str, filed: &str) {
+    let board = &p.set.board;
+    let Some(agent) = board_rows(board, false, false) else {
+        return;
+    };
+    for line in rows.lines() {
+        let f = tab_read(line, 5);
+        let Some(sheet) = f[3].strip_prefix("human:").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if f[0].is_empty() {
+            continue;
+        }
+        let Some(have) = board_rows(sheet, true, false) else {
+            continue;
+        };
+        let Some(id) = family::key_row_id(&have, &f[0]).and(family::key_row_id(&agent, &f[0]))
+        else {
+            continue;
+        };
+        let why = format!("moved to the {sheet} sheet");
+        if !notes_ok(&[
+            "ptask", board, "--owner", "agent", "drop", &id, "--why", &why,
+        ]) {
+            say(
+                WRITER,
+                &format!("twin: could not drop the agent row for {}", f[0]),
+            );
+        }
+    }
+    if filed.is_empty() {
+        return;
+    }
+    let Some(kpi) = board_rows(board, true, false) else {
+        return;
+    };
+    for key in filed.lines().filter(|k| !k.is_empty()) {
+        let Some(id) =
+            family::key_row_id(&kpi, key).filter(|_| family::key_row_id(&agent, key).is_some())
+        else {
+            continue;
+        };
+        if !notes_ok(&[
+            "ptask",
+            board,
+            "drop",
+            &id,
+            "--why",
+            "moved to the agent board",
+        ]) {
+            say(
+                WRITER,
+                &format!("twin: could not drop the sheet row for {key}"),
+            );
+        }
+    }
+}
+
+/// triage_human: a human route's row on that sheet, filed with its key's cause under the upsert lock (two
+/// passes never both file a key), paged once the day it lands, keyed by the row so a watch that trips, clears
+/// and trips does not page again. A row that waits in the outbox (notes exit 4) still pages: the red needs them now.
+fn human(p: &Pass, rows: &str) -> u32 {
+    if !rows.contains("\thuman:") {
+        return 0;
+    }
+    let wait = u64::try_from(conf::whole("BENCH_UPSERT_LOCK_WAIT").unwrap_or(0)).unwrap_or(0);
+    let _lock = match upsert_run::lock(Path::new(&conf::upsert_lock()), wait) {
+        Ok(f) => f,
+        Err(why) => {
+            say(
+                WRITER,
+                &format!("triage: {why}: the human sheet rows wait for the next pass"),
+            );
+            return 0;
+        }
+    };
+    let mut n = 0;
+    for line in rows.lines() {
+        let f = tab_read(line, 5);
+        let (key, pri) = (&f[0], &f[2]);
+        let Some(sheet) = f[3].strip_prefix("human:").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(have) = board_rows(sheet, true, false) else {
+            continue;
+        };
+        if family::key_row_id(&have, key).is_some() {
+            continue;
+        }
+        let Some(c) = crate::board_keys::key_cause(key) else {
+            say(
+                WRITER,
+                &format!("{key}: its key is longer than a cause notes takes, so it has no row"),
+            );
+            continue;
+        };
+        let mut text = f[1].clone();
+        if crate::row_tags::tag_of(&text, "size").is_empty() {
+            text += " #size/s";
+        }
+        let line = format!("{text} {pri}");
+        let why = upsert::why(key, pri);
+        let mut args = vec!["ptask", sheet, "add", &line];
+        if !why.is_empty() {
+            args.extend(["--why", why]);
+        }
+        args.extend(["--origin", WRITER, "--cause", &c]);
+        if !matches!(run(&notes(&args), None, true).0, 0 | 4) {
+            continue;
+        }
+        let mut page = p.notify.clone();
+        page.extend([
+            "-t".into(),
+            "Needs you".into(),
+            "-d".into(),
+            format!("needs:{sheet}:{key}"),
+            format!("{sheet} sheet: {key}"),
+        ]);
+        run(&page, None, true);
+        n += 1;
+    }
+    n
+}
+
+/// group_line: the board line of the fleet-bench row `key`'s cause group is filed on: each routed row of
+/// `cause` in pass order, by its marker or as a member the row records; a key of no cause is its own group.
+fn group_line(board: &[Row], rows: &str, cause: &str, key: &str, members: &str) -> String {
+    let keys: Vec<&str> = if cause == "-" {
+        vec![key]
+    } else {
+        rows.lines()
+            .map(|l| l.split('\t').collect::<Vec<_>>())
+            .filter(|f| f.get(4) == Some(&cause))
+            .map(|f| f[0])
+            .collect()
+    };
+    keys.iter()
+        .find_map(|k| {
+            upsert::key_rows(board, k, members)
+                .first()
+                .map(|r| r.raw.clone())
+                .filter(|r| !r.is_empty())
+        })
+        .unwrap_or_default()
+}
+
+/// The pass's spent causes, `cause TAB key TAB ask` each.
+type SpentLines = Vec<(String, String, String)>;
+
+fn spent_has(spent: &SpentLines, cause: &str) -> bool {
+    spent.iter().any(|(c, _, _)| c == cause)
+}
+
+/// cause_loop: the loop rule for one tripped red. Some(backs) to go on (backs the closes it came back after when
+/// they make it a loop, else none: a loop with no owner yet queues its cause item); None to queue nothing: its
+/// owner is live, its family got one this pass (`owners`), or its owner closed with the red back, which spends
+/// it with its loop ask. An owner that closed cancelled or failed did no root-cause pass, so the first leaves
+/// room for one more; a second spends it too.
+fn cause_loop(
+    p: &Pass,
+    items: &Value,
+    cause: &str,
+    key: &str,
+    trip: i64,
+    spent: &mut SpentLines,
+    owners: &[String],
+) -> Option<Vec<Back>> {
+    let firing = Some(p.firing());
+    let backs = family::backs(items, cause, key, firing, trip, p.now() - p.set.window);
+    if backs.len() < p.backs_min {
+        return Some(Vec::new());
+    }
+    if let Some(last) = family::loop_owner(items, cause, key, firing) {
+        if last.status == "ok" || last.n >= 2 || last.state != "done" {
+            if last.state == "done" && !spent_has(spent, cause) {
+                let slugs: Vec<String> = backs
+                    .iter()
+                    .map(|b| {
+                        if b.fix == "-" {
+                            b.slug.clone()
+                        } else {
+                            format!("{} {}", b.slug, b.fix)
+                        }
+                    })
+                    .collect();
+                let closes = backs.len().to_string();
+                let a = asks::Spent {
+                    cause,
+                    key,
+                    slugs: &slugs.join(", "),
+                    items,
+                    capability: "",
+                    last: &last.slug,
+                    found: &last.found,
+                    closes: &closes,
+                    route: "",
+                };
+                spent.push((cause.into(), key.into(), asks::spent_ask(&p.set, &a)));
+            }
+            return None;
+        }
+    }
+    let fam = family::family_prefix(key);
+    if !fam.is_empty() && owners.contains(&fam) {
+        return None;
+    }
+    Some(backs)
+}
+
+/// triage_promote: how many rows were queued as red fixes (see the module doc for the guards). A row its own
+/// fix item left started with no live item behind it is queued again with --restart (ar-4654), and a promote
+/// that refuses is said with its reason.
+fn promote(p: &Pass, rows: &str) -> u32 {
+    if !p.hold_free() {
+        return 0;
+    }
+    let Ok(items) = p.items(None) else {
+        return 0;
+    };
+    let Some(board) = board_rows(&p.set.board, false, true) else {
+        return 0;
+    };
+    let state = upsert::State::parse(&crate::var("UPSERT_STATE")).unwrap_or_default();
+    let members = upsert_run::members_env();
+    let (mut spent, mut owners): (SpentLines, Vec<String>) = (Vec::new(), Vec::new());
+    let (mut seen, mut standing) = (HashSet::new(), HashSet::new());
+    let mut n = 0;
+    for line in rows.lines() {
+        let f = tab_read(line, 6);
+        let (key, route, cause, tags) =
+            (f[0].as_str(), f[3].as_str(), f[4].as_str(), f[5].as_str());
+        if !p.queues(key, route) {
+            continue;
+        }
+        let kind = p.kind(key);
+        if route == "alert" {
+            if standing.contains(cause) {
+                continue;
+            }
+            if let Some(ask) = stands(p, &items, cause) {
+                say(
+                    WRITER,
+                    &format!("triage: {cause} ({key}) stands on ask {ask}: no item"),
+                );
+                standing.insert(cause.to_string());
+                continue;
+            }
+        }
+        // an alert counts its tries from its firing; with no firing start it gets no item, since counting over
+        // the window spends it on earlier firings' fixes and asks the human
+        let mut trip = p.watch_trip(key);
+        if key.starts_with(ALERT) {
+            trip = live::alert_trip(key);
+            if trip.is_none() {
+                let watch = crate::triage_files::setting(
+                    "TRIAGE_ALERT_WATCH",
+                    &crate::triage_files::process_env,
+                )
+                .unwrap_or_default();
+                say(WRITER, &format!("triage: {cause} ({key}) has no firing start in {watch}'s evidence: no item"));
+                continue;
+            }
+        }
+        // An alert or owned route's trip stands on an item closed ok since it however long ago, and one alert's
+        // firing outlasts the window when its CronJob runs less often, so an older trip reads from the trip (ar-6326).
+        let owned = crate::board_keys::owned_route(route);
+        let trip_read = if owned || kind == " alert" {
+            match p.trip_items(trip) {
+                Ok(c) => c,
+                Err(_) => {
+                    say(
+                        WRITER,
+                        &format!(
+                            "triage: {cause} ({key}) cannot read the queue since its trip: no item"
+                        ),
+                    );
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let citems: &Value = trip_read.as_deref().unwrap_or(&items);
+        let Some(verdict) = p.verdict(key) else {
+            continue;
+        };
+        // An unreadable count is neither spent nor a try.
+        let Ok(mine) = items_of(citems, cause) else {
+            continue;
+        };
+        let tries = p.cause(trip, owned, verdict).tries(&mine);
+        let tried = p.cause(trip, owned, 0).tried(&mine);
+        let mut backs = Vec::new();
+        // an alert or owned route's merges were beside its red, so none came back
+        if let (false, Some(t), true) = (owned, trip, tries >= 0) {
+            match cause_loop(p, &items, cause, key, t, &mut spent, &owners) {
+                Some(b) => backs = b,
+                None => continue,
+            }
+        }
+        let mut last_try = false;
+        if tries > p.fix_tries && backs.is_empty() {
+            // its escalation did not hold: one final item, then spent; a loop's one owner is its cause item instead
+            if let Some(fin) = family::final_of(&tried) {
+                if spent_has(&spent, cause) {
+                    continue;
+                }
+                let capability = asks::human_key(&p.set, &fin.keys).unwrap_or_default();
+                let a = asks::Spent {
+                    cause,
+                    key,
+                    slugs: &family::slugs(&tried),
+                    items: &items,
+                    capability: &capability,
+                    last: &fin.slug,
+                    found: &fin.found,
+                    closes: "",
+                    route,
+                };
+                spent.push((cause.into(), key.into(), asks::spent_ask(&p.set, &a)));
+                continue;
+            }
+            last_try = true;
+        }
+        if !seen.insert(cause.to_string()) || tries < 0 {
+            continue;
+        }
+        let slugs = family::slugs(&tried);
+        let mut more = if tries == 0 {
+            String::new()
+        } else {
+            format!(" retry:{slugs}")
+        };
+        let mut model = false;
+        if tries >= p.fix_tries {
+            more = format!(" escalate{more}");
+            model = true;
+        }
+        if !backs.is_empty() {
+            let mut once: Vec<&str> = Vec::new();
+            for b in &backs {
+                if !once.contains(&b.slug.as_str()) {
+                    once.push(&b.slug);
+                }
+            }
+            more = format!(" cause retry:{}", once.join(","));
+            model = true;
+        }
+        if last_try {
+            more = format!(" final retry:{slugs}");
+            model = true;
+        }
+        let raw = group_line(&board, rows, cause, key, &members);
+        let restart = if raw.starts_with("- [ ]") {
+            false
+        } else if raw.starts_with("- [/]") {
+            let done = family::row_id(&raw).is_some_and(|id| {
+                items
+                    .items()
+                    .iter()
+                    .any(|i| i.str_at("slug") == id && i.str_at("state") == "done")
+            });
+            if !done || family::in_hand(&items, &raw) {
+                continue;
+            }
+            true
+        } else {
+            if let Some(l) = upsert::rowless(kind, &raw, key, &state.owned) {
+                say(WRITER, &l);
+            }
+            continue;
+        };
+        let mut argv = p.promote.clone();
+        argv.push("--agent".into());
+        if restart {
+            argv.push("--restart".into());
+        }
+        argv.extend(["--project".into(), p.set.board.clone()]);
+        if model {
+            argv.extend(["--model".into(), p.set.model.clone()]);
+        }
+        let extra = if tags.is_empty() {
+            String::new()
+        } else {
+            format!(" {tags}")
+        };
+        argv.extend([
+            "--tags".into(),
+            format!("red{kind} cause:{cause}{more}{extra}"),
+            "--raw".into(),
+            raw.clone(),
+        ]);
+        if let Err(err) = queue(&argv) {
+            let head: String = raw.chars().take(5).collect();
+            say(
+                WRITER,
+                &format!("triage: could not queue {key} ({head}): {err}"),
+            );
+            continue;
+        }
+        n += 1;
+        if !backs.is_empty() {
+            owners.push(family::family_prefix(key));
+        }
+    }
+    let text: String = spent
+        .iter()
+        .map(|(c, k, a)| format!("{c}\t{k}\t{a}\n"))
+        .collect();
+    asks::spent_write(&p.set, &text, rows);
+    n
+}
+
+/// Runs the promote, its stdout dropped; Err is its stderr's last line.
+fn queue(argv: &[String]) -> Result<(), String> {
+    let Some((prog, args)) = argv.split_first() else {
+        return Err(String::new());
+    };
+    match crate::output(
+        Command::new(prog)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    ) {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => {
+            let e = String::from_utf8_lossy(&o.stderr);
+            Err(e
+                .trim_end_matches('\n')
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The op's exit code; `c.op` is one of OPS.
+pub fn op(c: &Call) -> Result<i32, String> {
+    use crate::call::put;
+    match c.op.as_str() {
+        "triage-group" => put(&family::group(arg(&c.stdin_text()?))),
+        "triage-kind" => {
+            let key = c.word(0, "a key")?;
+            let watch = Set::read()?.routes.key_watch(key);
+            match family::kind(watch.is_some(), key) {
+                "" => {}
+                k => put(&format!("{k}\n")),
+            }
+        }
+        "triage-in-hand" => {
+            let Some(items) = json::parse(&c.stdin_text()?) else {
+                return Ok(0);
+            };
+            return Ok(i32::from(!family::in_hand(&items, c.word(0, "a raw row")?)));
+        }
+        "triage-red-family" => put(&asks::red_family(
+            &Set::read()?,
+            c.word(0, "a key")?,
+            c.word(1, "a cause")?,
+        )),
+        "triage-human-key" => match asks::human_key(&Set::read()?, c.word(0, "keys")?) {
+            Some(k) => put(&k),
+            None => return Ok(1),
+        },
+        "triage-spent-write" => {
+            let set = Set::read()?;
+            asks::spent_write(&set, c.flag("--spent").unwrap_or(""), arg(&c.stdin_text()?));
+        }
+        "triage-spent-ask" => {
+            let set = Set::read()?;
+            let items = json::parse(&c.stdin_text()?).unwrap_or(Value::Arr(Vec::new()));
+            let f = |k: &str| c.flag(k).unwrap_or("");
+            let a = asks::Spent {
+                cause: crate::call::need(c, "--cause")?,
+                key: crate::call::need(c, "--key")?,
+                slugs: f("--slugs"),
+                items: &items,
+                capability: f("--capability"),
+                last: f("--final"),
+                found: f("--found"),
+                closes: f("--closes"),
+                route: f("--route"),
+            };
+            put(&asks::spent_ask(&set, &a));
+        }
+        "triage-reset-gone" => put(&reset_gone(c.flag("--dry") == Some("1"))),
+        "triage-backs" => {
+            let p = Pass::read()?;
+            let before: i64 = crate::call::need(c, "--before")?
+                .parse()
+                .map_err(|_| "triage-backs: --before is no epoch")?;
+            let Ok(items) = p.items(None) else {
+                say(
+                    WRITER,
+                    &format!(
+                        "triage --backs: cannot read the queue ({})",
+                        conf::get("TRIAGE_ITEMS_CMD")
+                    ),
+                );
+                return Ok(1);
+            };
+            let backs = family::backs(
+                &items,
+                crate::call::need(c, "--cause")?,
+                c.flag("--key").unwrap_or(""),
+                None,
+                before,
+                p.now() - p.set.window,
+            );
+            put(&backs
+                .iter()
+                .map(|b| format!("{}\t{}\t{}\n", b.slug, b.fix, b.finished))
+                .collect::<String>());
+        }
+        op => {
+            let p = Pass::read()?;
+            let rows = c.stdin_text()?;
+            let rows = arg(&rows);
+            match op {
+                "triage-filed" => put(&filed(&p, rows)),
+                "triage-human" => put(&format!("{}\n", human(&p, rows))),
+                "triage-twins" => twins(&p, rows, c.flag("--filed").unwrap_or("")),
+                _ => put(&format!("{}\n", promote(&p, rows))),
+            }
+        }
+    }
+    Ok(0)
+}
