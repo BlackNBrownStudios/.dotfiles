@@ -233,14 +233,6 @@ pub fn now(d: &DispatchNow, at: i64) -> Section {
     }
 }
 
-fn opt(pick: &str, name: &str, on: bool) -> Opt {
-    Opt {
-        pick: pick.into(),
-        name: Shown::note(name),
-        on,
-    }
-}
-
 /// A project's focus choices: normal, or focus for a length (`focus_hours`, besides notes'
 /// default). A focus in force reads as its end, `keep`.
 fn focus(r: &ProjectRow, hours: &[u32]) -> Ctl {
@@ -251,17 +243,17 @@ fn focus(r: &ProjectRow, hours: &[u32]) -> Ctl {
         &r.focus_until
     };
     let mut opts = vec![
-        opt("normal", "normal", !on),
+        Opt::new("normal", "normal", !on),
         if on {
-            opt("keep", &format!("focus until {until}"), true)
+            Opt::new("keep", &format!("focus until {until}"), true)
         } else {
-            opt("focus", "focus", false)
+            Opt::new("focus", "focus", false)
         },
     ];
     opts.extend(
         hours
             .iter()
-            .map(|h| opt(&format!("focus:{h}"), &format!("focus {h}h"), false)),
+            .map(|h| Opt::new(&format!("focus:{h}"), &format!("focus {h}h"), false)),
     );
     Ctl {
         opts,

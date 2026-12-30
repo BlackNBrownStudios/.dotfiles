@@ -354,6 +354,17 @@ pub struct Opt {
     pub on: bool,
 }
 
+impl Opt {
+    /// A choice: the value it sets, its name, whether it is the one in force.
+    pub fn new(pick: &str, name: &str, on: bool) -> Opt {
+        Opt {
+            pick: pick.into(),
+            name: Shown::name(name),
+            on,
+        }
+    }
+}
+
 /// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
 /// the search box's hint, its own head when a section holds more than one table (its state chips
 /// beside it), the view (sort, search, pager; None is a plain list), its columns and rows, and
