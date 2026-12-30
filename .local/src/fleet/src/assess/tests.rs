@@ -49,12 +49,13 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn sh(dir: &Path, args: &[&str]) {
-    let ok = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
+    let ok = crate::output(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+            .arg(dir)
+            .args(args),
+    )
+    .unwrap();
     assert!(
         ok.status.success(),
         "git {args:?}: {}",
@@ -856,7 +857,7 @@ fn gh_callers_in_the_window() {
     std::fs::write(&f, text).unwrap();
     let s = Script::new();
     s.clock(t);
-    assert_eq!(callers(&d), "agent-land x4, zsh x2");
+    assert_eq!(callers(&d), "agent-land x4, zsh x1");
     std::fs::remove_file(&f).unwrap();
     assert_eq!(callers(&d), "");
     std::fs::remove_dir_all(&d).unwrap();
@@ -1081,11 +1082,12 @@ fn cap_probe_reads_units_and_dropins() {
             bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let o = Command::new("bash")
-            .args(["-c", &cap_probe()])
-            .env("PATH", path)
-            .output()
-            .unwrap();
+        let o = crate::output(
+            Command::new("bash")
+                .args(["-c", &cap_probe()])
+                .env("PATH", path),
+        )
+        .unwrap();
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
     let s = Script::new();

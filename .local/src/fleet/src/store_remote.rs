@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn backup_never_carries_the_key() {
-        let key = std::env::current_exe().unwrap().display().to_string();
+        let key = crate::front::own_exe().unwrap().display().to_string();
         assert!(ssh_cmd("origin", &key, false).contains(" -i "));
         assert!(!ssh_cmd("backup", &key, false).contains(" -i "));
     }
