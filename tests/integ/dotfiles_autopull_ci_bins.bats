@@ -23,6 +23,7 @@ ci_run() {
 }
 
 setup_gh() {
+  export SANDBOX # the stub reads it
   ci_run gh-readonly-queue/main/pr-1-abc 1
   cat >"$SANDBOX/bin/gh" <<'STUB'
 #!/bin/bash
