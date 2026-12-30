@@ -1155,7 +1155,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
       # A base that does not build is noted in `built` and leaves the job green; no continue-on-error, so a
-      # build cut at its guard fails the job, which pr-ci.sh reads as the runners' and not the code's (ar-11447).
+      # build cut at its guard fails the job, which agent-core pr-ci (PR_CI_PULL_CUT) reads as the runners' and not the code's (ar-11447).
       - name: Build the merge base's fronts
         id: build
         timeout-minutes: 10
@@ -1349,7 +1349,7 @@ jobs:
         run: |
           echo "::error::no notes binary under the key the notes-bin job gave (the restore above says why). On a rerun more than 3 days old the copy may have expired: push a fresh head."
           exit 1
-      # One test step a part, so one guard bounds the part's tests and pr-ci.sh reads its cut by name; the
+      # One test step a part, so one guard bounds the part's tests and agent-core pr-ci (PR_CI_PULL_CUT) reads its cut by name; the
       # shell's -e stops it at the first file set that fails. Each FILES stays on one line: ci_notes.bats reads it.
       - name: Notes bats (plan)
         if: matrix.part == 'plan'
