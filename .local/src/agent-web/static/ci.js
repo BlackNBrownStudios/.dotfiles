@@ -393,9 +393,8 @@ const prun = tblTab({
   wrap: (h) => `<div data-tbl="${PRUN_PRE}">${h}</div>`,
   body: () => { const t = prunTable(); return t ? viewRows(t) : ""; },
 });
-VIEW_TABS.set("prun", prun);
-
 function pipBody() {
+  VIEW_TABS.set("prun", prun);
   const t = pipTable();
   if (!t) return "";
   return viewRows({ ...t, rows: t.rows.map((r) => ({ ...r, kind: r.key === pip.sel ? "sel" : r.kind })) }, (r, n) => {
