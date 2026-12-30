@@ -11,6 +11,7 @@
 //! answer`; enable and disable are left out on purpose, they change durable schedule state.
 
 use crate::panel::{self, Palette, G_ATTN as ATTN, G_BUSY as BUSY, G_IDLE as IDLE, G_OK as OK};
+use fleet_base::{clock, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -180,9 +181,7 @@ impl View {
             } else if !next.is_empty() {
                 format!(
                     "next {}",
-                    unix(next)
-                        .map(fleet_base::clock::local_hm)
-                        .unwrap_or_default()
+                    unix(next).map(clock::local_hm).unwrap_or_default()
                 )
             } else {
                 String::new()
@@ -273,8 +272,8 @@ impl View {
         if text.is_empty() {
             return out + &self.hint("nothing pending");
         }
-        for l in text.lines().filter(|l| !fleet_base::field(l, 0).is_empty()) {
-            let f = |i| fleet_base::field(l, i);
+        for l in text.lines().filter(|l| !field(l, 0).is_empty()) {
+            let f = |i| field(l, i);
             let kind = if f(4).is_empty() { "question" } else { f(4) };
             let opts = if f(6).is_empty() {
                 String::new()
@@ -317,11 +316,7 @@ impl View {
         let buckets = buckets(parsed.as_ref());
         let mut any = false;
         for l in text.lines() {
-            let (target, glyph, project) = (
-                fleet_base::field(l, 0),
-                fleet_base::field(l, 1),
-                fleet_base::field(l, 2),
-            );
+            let (target, glyph, project) = (field(l, 0), field(l, 1), field(l, 2));
             if target.is_empty()
                 || (!here.is_empty() && target.split(':').next() == Some(here.as_str()))
             {
@@ -343,7 +338,7 @@ impl View {
             } else {
                 c.dim
             };
-            let summary: String = fleet_base::field(l, 3).chars().take(44).collect();
+            let summary: String = field(l, 3).chars().take(44).collect();
             let disp = format!(
                 "  {col}{glyph} {target:<18}{off} {bcol}{b:<8}{off} {dim}{project:<14}{off} {dim}{summary}{off}",
                 off = c.off,
