@@ -172,7 +172,16 @@ fn a_done_row_rolled_into_a_version_note_and_folded_into_another_still_has_its_p
     r.insert("prs".into(), json!(["o/r#9"]));
     r.insert("dup".into(), json!("ar-3"));
     r.insert("sheet".into(), json!("agent/versions/v0.1.0.md"));
+    r["details"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("was: it jams"));
     let p = read(&tools(row), "ar-7", NOW);
+    assert_eq!(
+        lines(&p, "Origin")[..2],
+        ["Was: the door will not shut", "Was: it jams"],
+        "a row triage reworded twice keeps both"
+    );
     assert_eq!(
         (p.state.as_str(), p.since.as_deref()),
         ("done", Some("2026-12-20"))
@@ -257,7 +266,11 @@ fn a_source_that_fails_says_so_and_the_rest_still_reads() {
     assert_eq!(href(&p, "Work", "Item").len(), 2);
 
     let p = read(&Fake(vec![]), "ar-7", NOW);
-    assert_eq!(p.title.full(), "no row ar-7");
+    assert_eq!(
+        p.title.full(),
+        "row ar-7 could not be read",
+        "a failed read is not a missing row"
+    );
     assert_eq!(p.errors.len(), 2, "the row and the items: {:?}", p.errors);
     assert!(p.errors[0].full().contains("notes board"));
 }
@@ -272,7 +285,26 @@ fn an_old_row_reads_items_from_its_filing_day_and_a_very_old_one_says_where_it_c
         old
     );
     row["filed"] = json!("2020-01-01");
+    let s = items_since(serde_json::from_value::<Row>(row.clone()).ok().as_ref());
+    let floor = (queue::days_ago(ITEMS_DAYS_MAX), true);
+    assert_eq!((s.day, s.cut), floor);
+    // A closed row with no filing or opening day reads the whole reach, not the last week.
+    let r = row.as_object_mut().unwrap();
+    r.remove("filed");
+    r.insert("closed".into(), json!("2020-01-01"));
     let s = items_since(serde_json::from_value::<Row>(row).ok().as_ref());
-    assert_eq!((s.day, s.cut), (queue::days_ago(ITEMS_DAYS_MAX), true));
-    assert_eq!(items_since(None).day, queue::days_ago(queue::DONE_DAYS));
+    assert_eq!((s.day, s.cut), floor);
+    let s = items_since(None);
+    assert_eq!((s.day, s.cut), floor);
+}
+
+#[test]
+fn a_batch_items_cost_says_it_is_shared() {
+    let item: Item = serde_json::from_value(json!({"slug": "doors", "state": "done",
+        "takes": "agent-runtime:ar-7 agent-runtime:ar-8", "task": "all doors", "cost_usd": 3.0}))
+    .unwrap();
+    assert_eq!(
+        cost(&[item]).text.full(),
+        "$3.00 over 1 items, 0 sessions, 1 shared with other rows"
+    );
 }

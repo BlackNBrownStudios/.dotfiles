@@ -9,7 +9,9 @@
 //! version note still has a page. Transcripts, screens and job logs are not read here: a surface
 //! loads them when the reader opens one (docs/dashboards.md rule 10).
 //!
-//! Nothing here reads but [`read`]; agent-web's `/api/task/page` draws it.
+//! Nothing here reads but [`read`]. No surface draws it yet: until plan
+//! why-cant-i-cliiick-lucky-kurzweil P2 adds the page, the address opens the Tasks table
+//! searched to the row's id.
 
 use serde::Serialize;
 
@@ -97,10 +99,12 @@ fn row_page(
     now: i64,
     mut errors: Vec<Shown>,
 ) -> TaskPage {
+    let mut title = format!("no row {id}");
     let row = match tasks::row_by_id(runner, project, id) {
         Ok(r) => r,
         Err(why) => {
             errors.push(Shown::note(&why));
+            title = format!("row {id} could not be read");
             None
         }
     };
@@ -111,11 +115,18 @@ fn row_page(
     let since = items_since(row.as_ref());
     let items = items_of(runner, project.as_deref(), id, &since, &mut errors);
     let Some(row) = row else {
-        let mut page = match items.into_iter().next() {
-            Some(item) => item_page(item, now),
-            None => missing(id, vec![]),
+        // With no row, the item working it now speaks for it, else the first one listed.
+        let mut items = items;
+        let at = items
+            .iter()
+            .position(|i| i.state != State::Done)
+            .unwrap_or(0);
+        let mut page = if at < items.len() {
+            item_page(items.swap_remove(at), now)
+        } else {
+            missing(id, vec![])
         };
-        page.title = Shown::name(&format!("no row {id}"));
+        page.title = Shown::name(&title);
         page.errors.splice(0..0, errors);
         return page;
     };
@@ -224,12 +235,17 @@ struct Since {
 }
 
 /// The queue's done window (`queue::DONE_DAYS`), reaching back to the row's filing or opening
-/// day when it is older, at most [`ITEMS_DAYS_MAX`] days.
+/// day when it is older, at most [`ITEMS_DAYS_MAX`] days. A row with neither day (a closed one
+/// often) or no row reads the whole [`ITEMS_DAYS_MAX`] and says where it cut.
 fn items_since(row: Option<&Row>) -> Since {
     let window = queue::days_ago(queue::DONE_DAYS);
     let floor = queue::days_ago(ITEMS_DAYS_MAX);
     let opened = row.and_then(|r| r.filed.as_deref().or(r.since.as_deref()));
     match opened.map(|d| d.get(..10).unwrap_or(d)) {
+        None => Since {
+            day: floor,
+            cut: true,
+        },
         Some(d) if d < floor.as_str() => Since {
             day: floor,
             cut: true,
@@ -259,7 +275,7 @@ fn works(item: &Item, project: Option<&str>, id: &str) -> bool {
 /// The human's words before triage reworded them, the day it was filed, and its intake trace.
 fn origin<'a>(row: &Row, steps: impl Iterator<Item = &'a intake_trace::Step>) -> Vec<Part> {
     let mut parts = vec![];
-    if let Some(was) = row.details.iter().find_map(|d| d.strip_prefix("was:")) {
+    for was in row.details.iter().filter_map(|d| d.strip_prefix("was:")) {
         parts.push(Part::new("Was", was.trim()));
     }
     if let Some(day) = &row.filed {
@@ -400,6 +416,11 @@ fn cost(items: &[Item]) -> Part {
     }
     if priced.len() < items.len() {
         text.push_str(&format!(" ({} not priced yet)", items.len() - priced.len()));
+    }
+    // A batch item's cost is its whole cost, on each row it takes: say so, never split a guess.
+    let shared = items.iter().filter(|i| i.takes_list().count() > 1).count();
+    if shared > 0 {
+        text.push_str(&format!(", {shared} shared with other rows"));
     }
     Part::new("Cost", text)
 }

@@ -27,9 +27,10 @@ pub enum Kind {
     SessionsView,
     /// An agent-queue item, by its slug.
     Queue,
-    /// A board row, task or epic, by its id (`ar-1494`): its page, `#projects/rows/<id>`
-    /// (`task_page`), on Projects' list inner tab. The hub TUI opens the Tasks table filtered to
-    /// exactly that id (`id:=<id>`), which also stays the web's search for it.
+    /// A board row, task or epic, by its id (`ar-1494`): the address of its page,
+    /// `#projects/rows/<id>` on Projects' list inner tab, read by `task_page`. Until a surface
+    /// draws that page, agent-web and the hub TUI open the Tasks table filtered to exactly that
+    /// id (`id:=<id>`), which also stays the web's search for it.
     Row,
     /// The rows under an epic, by the epic's id: the Tasks table filtered to its `of/<id>` tag.
     Children,
