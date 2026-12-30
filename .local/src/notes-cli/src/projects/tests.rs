@@ -179,21 +179,14 @@ fn journey_project(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn a_leaf_row_carries_its_points_and_a_bare_size_tag_is_not_points() {
-    // NEGATIVE CONTROL: `size` and `weight` read #size/ when there are no points, so
-    // fleet-bench could not tell a scored row from a guessed band.
-    let scored = LeafRow::of("- [ ] feat(a): x #size/m #pts/5 <!-- id:ar-1 -->");
-    let banded = LeafRow::of("- [ ] feat(a): y #size/m <!-- id:ar-2 -->");
-    assert_eq!(
-        (scored.pts, scored.size.as_str(), scored.weight),
-        (Some(5), "m", 5)
-    );
-    assert_eq!(
-        (banded.pts, banded.size.as_str(), banded.weight),
-        (None, "m", 3)
-    );
-    let json = serde_json::to_value(&banded).unwrap();
-    assert!(json["pts"].is_null());
+fn a_leaf_row_weighs_its_size_tag_and_a_retired_points_tag_weighs_nothing() {
+    // NEGATIVE CONTROL: a closed row's stray #pts/ (retired) neither sizes nor weighs it.
+    let sized = LeafRow::of("- [ ] feat(a): y #size/m <!-- id:ar-2 -->");
+    let stray = LeafRow::of("- [x] feat(a): x #pts/5 <!-- id:ar-1 -->");
+    assert_eq!((sized.size.as_str(), sized.weight), ("m", 3));
+    assert_eq!((stray.size.as_str(), stray.weight), ("", 1));
+    let json = serde_json::to_value(&sized).unwrap();
+    assert!(json.get("pts").is_none());
 }
 
 #[test]

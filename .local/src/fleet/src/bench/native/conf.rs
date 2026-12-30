@@ -20,7 +20,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::active_cut!()),
     ),
-    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
         concat!("queue_view ", crate::queue::requests::done_cut!()),
@@ -61,8 +60,17 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
     ("LANDED_DAYS", "14"),
-    ("BENCH_BASIS_MIN_N", "3"),
+    (
+        "BENCH_FLEET_COST_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",
+    ),
     ("BENCH_ASKS_ALL_CMD", "ask_list"),
+    ("BENCH_COMMS_CMD", "comms-lint"),
+    (
+        "BENCH_VITALS",
+        "you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item",
+    ),
+    ("BENCH_LESSONS_CMD", "outcome_lessons"),
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
@@ -76,13 +84,15 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 /// The numbers nothing sets: fixed, so the environment never overrides one. Shell code that uses one has it
 /// as a plain `KEY=value` line in the entry, and `the_fixed_values_have_no_switch` holds the two equal.
 pub const FIXED: &[(&str, &str)] = &[
+    // the most often sample refreshes the fleet-cost file, a failed run included
+    ("BENCH_FLEET_COST_EVERY_MIN", "30"),
+    // scored ETAs a basis needs before its median ratio scales new ones
     ("BENCH_CAL_MIN_N", "5"),
+    // the clamp on that factor: a few odd runs cannot shrink an ETA to nothing, nor stretch it to days
     ("BENCH_CAL_MIN", "0.25"),
     ("BENCH_CAL_MAX", "4"),
     ("BENCH_GUARD_RECUR", "2"),
     ("TRIAGE_WATCH_AFTER", "1800"),
-    // the closes `sizes --check` orders the #pts bands over
-    ("BENCH_BANDS_DAYS", "7"),
     // the merged PRs `sections` covers
     ("BENCH_SECTIONS_DAYS", "7"),
     // sections the scorecard prints, by gate hours
@@ -139,6 +149,25 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
 
 /// The settings the entry has no line for, as nothing in bash reads them.
 pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // the sample verb (sample_run.rs). Given <state file> <now>: the live session rows, or status 1
+    // and why the document is stale or missing; not a --write pass of its own (ar-6797)
+    ("BENCH_SESSIONS_CMD", "agent-core state rows"),
+    // measured phases a session or project needs before its median makes ETAs
+    ("BENCH_BASIS_MIN_N", "3"),
+    // an item's names an agent-hold grant can give, and the check that exits 1 while a hold in force
+    // holds them (session_holds)
+    ("BENCH_GRANT_NAMES_CMD", "queue_grant_names"),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
+    // what the Queue tab's pipeline line reads; pushed to the peers only from this default path
+    (
+        "PIPELINE_SNAPSHOT",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json",
+    ),
+    // each project's card: its state and open window, joined once in hub-core
+    ("BENCH_HUB_PROJECTS_CMD", "hub projects --json"),
+    ("BENCH_FLEET_COST_CMD", "agent-usage fleet-cost --json"),
+    // past this the live progress file seals: the most of it a store sync re-hashes and pushes
+    ("BENCH_PROGRESS_SEAL_BYTES", "4194304"),
     ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
     ("BENCH_MIX_CMD", "queue_mix"),
     ("BENCH_LEAD_DAYS", "28"),
@@ -150,8 +179,17 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
         "timeout 30 store-sync-age --peers --notes",
     ),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    (
+        "BENCH_BASH_LEFT_CMD",
+        "timeout 60 $PUB/tests/lint-port-ratchet.py --root $PUB --bash-left origin/main",
+    ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
+    // the one denial record every hook appends to (.claude/hooks/hooklib.py record); `guards` reads it
+    (
+        "BENCH_DENIALS",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/guards/denials.jsonl",
+    ),
     ("PRIO_SAMPLE", "3"),
     ("CHAIN_DAYS", "7"),
     ("CHAIN_LOCK_WAIT_S", "600"),
@@ -203,8 +241,29 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // a roster host whose newest row is older reads dark, a dead runner is not a flat count
     ("WORKTREE_GC_STALE_H", "48"),
     // the config repos by HEAD, colon-separated
-    ("BENCH_CANARY_CONFIG_REPOS", "$PUB:$PRIV"),
+    ("BENCH_CONFIG_REPOS", "$PUB:$PRIV"),
     ("BENCH_GATES_CMD", "gate-guard"),
+    // the judge lanes scored against their ground truth: `kpi --json`
+    ("BENCH_JUDGE_CMD", "judge-eval"),
+    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    ("BENCH_OWNERS_CMD", "fact-owners"),
+    // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
+    // past it the read runs now; 0 keeps nothing (tests)
+    // mechanism: a day, past which a count is no answer for a daily read
+    ("BENCH_KEPT_MAX_S", "86400"),
+    // how long a read with no kept result waits on one already running before it runs its own
+    // mechanism: twice the slowest seen, kpi 112 s
+    ("BENCH_KEPT_WAIT_S", "300"),
+    // <verb>[_json].out a kept read; derived, so host-local and out of the agent store
+    (
+        "BENCH_KEPT_DIR",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept",
+    ),
+    // the kept verbs a machine off the lease holder reads from the holder, whose kept result is the
+    // answer (ledger and rules read this machine's own sources)
+    ("BENCH_HOP_VERBS", "kpi"),
+    // the verbs answered through kept, which kept-step refreshes, plain and --json
+    ("BENCH_KEPT_VERBS", "kpi ledger rules"),
 ];
 
 /// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
@@ -434,6 +493,16 @@ pub(super) fn tokens_dir() -> Result<PathBuf, String> {
     }
 }
 
+/// `BENCH_CLASSES`: the file fleet-dispatch reads (`DISPATCH_CLASSES`); its idle_pool.pools are the
+/// pools pool_busy_share reads.
+pub fn classes() -> String {
+    env_or("BENCH_CLASSES", || {
+        env_or("DISPATCH_CLASSES", || {
+            format!("{}/.config/fleet-dispatch/classes.json", home())
+        })
+    })
+}
+
 /// `BENCH_OUTCOMES_DIR`: the session-outcomes store.
 pub fn outcomes_dir() -> Result<PathBuf, String> {
     match std::env::var_os("BENCH_OUTCOMES_DIR").filter(|v| !v.is_empty()) {
@@ -468,6 +537,10 @@ mod tests {
             "timeout 30 fleet-dispatch provider-holds",
         ),
         ("BENCH_ASKS_ALL_CMD", "agent-ask list --all"),
+        (
+            "BENCH_LESSONS_CMD",
+            "agentctl-session-outcomes lessons --cached --json",
+        ),
     ];
 
     #[test]

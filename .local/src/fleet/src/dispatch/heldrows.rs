@@ -7,7 +7,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! reap-held-rows          the reap step: each held item its row can stand in for returned to it, logged (settle.sh)
-//! held-queued --cut EPOCH a line an item a reap step returns, queued before EPOCH; nothing when the queue is unreadable (headroom.sh)
+//! held-queued --cut EPOCH a line an item a reap step returns, queued before EPOCH; nothing when the queue is unreadable
 
 use super::locks::{hold_files, FILE_HOLD};
 use super::op::{int, lines, Ops};
@@ -64,10 +64,6 @@ fn has(it: &Value, keys: &[&str]) -> bool {
     keys.iter().any(|k| !key_text(it, k).is_empty())
 }
 
-fn has_pr(it: &Value) -> bool {
-    has(it, &["pr", "open_pr"])
-}
-
 /// Whether a `pr:` hold names one of the item's own PRs: the return drops that gate (writers.rs
 /// tag_gate, ar-4042), so its row would start at once and the item come straight back.
 fn own_pr_hold(it: &Value, hold: &str) -> bool {
@@ -106,13 +102,11 @@ pub(super) fn boards() -> impl Fn(&str) -> bool {
     move |p| reg.as_ref().is_some_and(|r| humanwork::boarded(r, p))
 }
 
-/// A queued item a board row can stand in for: it has a row (its PR, branch or salvage stay on the
-/// returned item, which the row's promote reopens), no red, validate or shaping tag (their own paths
-/// settle them, ar-10196) and no `from: item:`, since a step or a lander another item filed carries
-/// fields a row cannot, and its `at:` is a deploy's own wait.
+/// A queued item a board row can stand in for: it has a row (its PR, branch or salvage, and the fields
+/// an item filed by another item carries, stay on the returned item, which the row's promote reopens)
+/// and no red, validate or shaping tag (their own paths settle them, ar-10196).
 fn row_kind(it: &Value) -> bool {
     has(it, &["row"])
-        && !key_text(it, "from").starts_with("item:")
         && !key_text(it, "tags")
             .split(' ')
             .any(|t| matches!(t, "red" | "validate" | "shaping"))
@@ -121,7 +115,7 @@ fn row_kind(it: &Value) -> bool {
 /// The active items and what they say of each other.
 pub struct Queue<'a> {
     queued: Vec<&'a Value>,
-    /// The slugs with a row and no PR, so an `#after/` gate on the row can stand in for the item.
+    /// The slugs with a row, so an `#after/` gate on the row can stand in for the item.
     gates: HashSet<String>,
     /// How many items name each row. A return un-starts the row with no owner check, so an item
     /// whose row another live item works (an ask-resume item on its asker's row) is never returned.
@@ -156,7 +150,7 @@ impl<'a> Queue<'a> {
                 .collect(),
             gates: active
                 .iter()
-                .filter(|it| has(it, &["row"]) && !has_pr(it))
+                .filter(|it| has(it, &["row"]))
                 .map(|it| key_text(it, "slug"))
                 .collect(),
             named,
@@ -183,10 +177,8 @@ impl<'a> Queue<'a> {
     }
 
     /// Why the item's row can carry its hold, None when it cannot:
-    /// - after items that are each live with a row and no PR: the row waits gated `#after/<their
-    ///   rows>`. One after an item with a PR stays queued here (ar-10196) unless its leader goes back
-    ///   too (carried): a leader's open row keeps `#after/` pending whatever PR it has (gate.rs
-    ///   after_line, ar-10426);
+    /// - after items that are each live with a row: the row waits gated `#after/<their rows>`, which
+    ///   stays pending while a leader's row is open, whatever PR it has (gate.rs after_line, ar-10426);
     /// - an `at:` still to come, however near: the row starts at its minute as the item would;
     /// - a gate a row already carries (hold.rs taken_wait), unless it is one that would keep the item
     ///   queued as its own tag (row_gate). One that `never clears` counts only on
@@ -479,8 +471,10 @@ mod tests {
             it("owned", new, r##"{"open_pr":"o/r#4"}"##),
             it("branched", new, r#"{"branch":"b"}"#),
             it("salvaged", new, r#"{"salvage":"s"}"#),
+            // an item another item filed goes back too, and its promote reopens it with its fields
+            it("step", new, r#"{"from":"item:a"}"#),
             // none of these: a dead gate on another row, a gate or a listing nothing could read, no
-            // row, a red, a step another item filed, a shared row
+            // row, a red, a shared row
             it("dead", &own.replace("ar-8", "ar-3"), "{}"),
             it(
                 "unread",
@@ -495,11 +489,12 @@ mod tests {
             ),
             it("norow", takes, r#"{"row":""}"#),
             it("red", new, r#"{"tags":"x red"}"#),
-            it("step", new, r#"{"from":"item:a"}"#),
             it("shared", new, r#"{"row":"ar:sh"}"#),
             it("sharer", "", r#"{"row":"ar:sh"}"#),
         ];
-        let back = ["takes", "rbw", "ar-8", "owned", "branched", "salvaged"];
+        let back = [
+            "takes", "rbw", "ar-8", "owned", "branched", "salvaged", "step",
+        ];
         assert_eq!(roots(&items), back);
         assert_eq!(held(&items), back);
     }
@@ -576,12 +571,12 @@ mod tests {
             held(&chain(r##"{"after":"b","open_pr":"o/r#1"}"##)),
             ["a", "b", "c"]
         );
-        // stacked after an item with a PR
+        // stacked after an item with a PR: its row's `#after/` gate stays pending while that row is open
         let stacked = [
             it("base", "", r##"{"open_pr":"o/r#1"}"##),
             it("a", "after base", r#"{"after":"base"}"#),
         ];
-        assert!(held(&stacked).is_empty());
+        assert_eq!(held(&stacked), ["a"]);
     }
 
     /// ar-12003: a `pr:` hold and a phase a follower its return carries kept queued were gated items
@@ -608,12 +603,13 @@ mod tests {
             it("own", "pr:o/r#9 not merged", r##"{"pr":"o/r#9"}"##),
         ];
         assert_eq!(roots(&items), ["pr", "lead"]);
-        // then goes back on its own, after next, a live item with a row; next goes along with lead
-        assert_eq!(held(&items), ["pr", "lead", "then", "next"]);
+        // next goes along with lead, and then goes back on its own after next: both are live items with a row
+        assert_eq!(held(&items), ["pr", "lead", "next", "then"]);
     }
 
     #[test]
     fn a_leader_stays_queued_while_a_follower_its_return_cannot_carry_waits_on_it() {
+        // lead, next: next has no row; asked, busy: busy's row is worked by resume
         let pause = "hold:x (since 2026-12-28T15:54:28-0800 by x: paused)";
         let items = [
             it("lead", pause, "{}"),
@@ -630,7 +626,9 @@ mod tests {
             it("busy", "after asked", r#"{"after":"asked","row":"ar:b"}"#),
             it("resume", "", r#"{"row":"ar:b"}"#),
         ];
-        assert_eq!(held(&items), Vec::<String>::new());
+        // pinned waits on an item with a PR too, which its row's `#after/` gate carries (ar-12145); solo
+        // goes back with it, and the ones whose follower has no row of its own stay
+        assert_eq!(held(&items), ["solo", "pinned"]);
     }
 
     /// hc-2407 sat queued on an `at:` hours away under a rule that kept the last day's (ar-12064).
@@ -689,7 +687,7 @@ mod tests {
             // a follower with no row of its own keeps its leader queued on the ask
             it("kept", ask, "{}"),
             it("rowless", "after kept", r#"{"after":"kept","row":""}"#),
-            // and so does one that also waits on an item outside the chain, a wait its row would lose
+            // one that also waits on an item outside the chain goes back on its own, gated on both rows
             it("also", ask, "{}"),
             it(
                 "both",
@@ -712,9 +710,9 @@ mod tests {
         // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)
         assert_eq!(
             held(&items),
-            ["next", "asked", "board", "owned", "branched", "led", "session", "adopt"]
+            ["next", "both", "asked", "board", "owned", "branched", "led", "session", "adopt"]
         );
-        assert_eq!(roots(&items), ["next"]);
+        assert_eq!(roots(&items), ["next", "both"]);
     }
 
     #[test]

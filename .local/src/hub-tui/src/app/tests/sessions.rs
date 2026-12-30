@@ -118,16 +118,16 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let t = top(&mut a);
     assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
     assert!(
-        t[1].starts_with("INBOX -> agent backlog -> up next -> running"),
+        t[1].starts_with("INBOX -> agent board -> up next -> running"),
         "{t:?}"
     );
     assert!(!has(&t, "Bottleneck"), "{t:?}");
-    // `]` walks entry by entry: intake, agent backlog (with dispatch's line), promote, up next.
+    // `]` walks entry by entry: intake, agent board (with dispatch's line), promote, up next.
     for _ in 0..2 {
         press(&mut a, KeyCode::Char(']'));
     }
     let t = top(&mut a);
-    assert!(has(&t, "-> AGENT BACKLOG ->"), "{t:?}");
+    assert!(has(&t, "-> AGENT BOARD ->"), "{t:?}");
     assert!(has(&t, "dispatch: Dispatch paused 2h00m"), "{t:?}");
     for _ in 0..3 {
         press(&mut a, KeyCode::Char(']'));
@@ -872,7 +872,7 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     a.handle(Msg::Actions(Box::default()));
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("ACTIONS (0)  Enter filters"), "{s}");
-    assert!(s.contains("nothing in the last 24h"), "{s}");
+    assert!(s.contains("Nothing recorded in the last 24h."), "{s}");
     // A retired day-list name opens the list itself, on Day.
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));

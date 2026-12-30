@@ -5,7 +5,6 @@
 # report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, ungate, link, settle), and starved reads
 # the pass's record of it (starved.rs stuck_rows).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 28 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -70,7 +69,7 @@ contract_board() {
   contract_board
   run cmd_row_state --dry-run
   assert_failure 1
-  assert_line '13 of 25 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
+  assert_line '11 of 25 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
   assert_line '  gm-1 (game): ready, owner dispatch'
   assert_line '  gm-2 (game): started, owner its queue item'
   assert_line '  gm-3 (game): parent, owner its child rows: 1 open child row(s)'
@@ -84,12 +83,12 @@ contract_board() {
   assert_line --regexp '^  gm-10 \(game\): shaping, owner the planner: #plan, waits on inbox-plan[^[]*$'
   assert_line '  gm-11 (game): ready, owner dispatch'
   assert_line '  gm-12 (game): human, owner the human, by one ask: needs shaping (#plan), which its open ask decides: #ask/a1'
-  # An off project's row waits on its project line of the decision sheet, which route posts (plan show-me-all-347-keen-karp P6).
-  assert_line '  ar-1 (arc): project off, owner its project line on the decision sheet, by route: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human [unowned]'
+  # An off project's row is held by that: starting the project is the human's, so no sheet asks (ar-12140).
+  assert_line '  ar-1 (arc): project off, owner the human, by starting its project: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
   # A started row no live item names: its item ended during the pass, so route runs reap's settle on it (ar-8999).
   assert_line '  go-1 (game): started, owner reap, by route: started with no live queue item [unowned]'
-  # A kind the lane turns off, and a row no worker takes for its #needs/human-merge tag, go to the human sheet.
-  assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
+  # A kind the lane turns off is held by that switch: no sheet answer starts it (ar-12140). A #needs/human-merge row's merge is the human's.
+  assert_line '  go-3 (game): human, owner the human, by turning its kind on: kind design is off, so no worker or judge reads it on the lane'
   assert_line '  go-4 (game): human, owner the decision sheet, by route: its row is tagged needs/human-merge, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   # A gate on a row never filed: route takes it off, and the judge reads the row again (plan mighty-dawn P13).
   assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work) [unowned]'
@@ -105,13 +104,14 @@ contract_board() {
   assert_line '  go-14 (game): shaping, owner a shaping item, by route: judge: bundle: two tasks in one [unowned]'
   # The unowned rows come first, so the report leads with what is wrong.
   assert_line --index 1 --partial ' [unowned]'
-  assert_line --index 13 --partial ' [unowned]'
-  refute_line --index 14 --partial ' [unowned]'
+  assert_line --index 11 --partial ' [unowned]'
+  refute_line --index 12 --partial ' [unowned]'
   assert_line '  human, the human, by one ask: 4 (1 unowned)'
-  assert_line '  human, the decision sheet, by route: 3 (3 unowned)'
+  assert_line '  human, the decision sheet, by route: 2 (2 unowned)'
+  assert_line '  human, the human, by turning its kind on: 1'
   refute_line --partial '  none, none: '
   assert_line '  parent, its child rows: 1'
-  assert_line '  project off, its project line on the decision sheet, by route: 1 (1 unowned)'
+  assert_line '  project off, the human, by starting its project: 1'
   assert_line '  ready, dispatch: 4'
   assert_line '  shaping, a shaping item, by route: 2 (2 unowned)'
   assert_line '  shaping, the planner: 1'
@@ -120,11 +120,11 @@ contract_board() {
   assert_line '  waits, the clearer of its gate: 5 (3 unowned)'
   assert_line '  waits, the judge, by route: 1 (1 unowned)'
   assert_line '  waits, the clearer of its gate, by route: 1 (1 unowned)'
-  assert_line --index -1 'board_unowned_rows=13'
+  assert_line --index -1 'board_unowned_rows=11'
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[13,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
+    '[11,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
   # Every row is in one group, and only a started or ready one has no reason: the board and the bar count from these.
   assert_equal "$(jq -c '[.rows[] | select((.group | IN("started", "ready", "blocked", "scheduled") | not)
     or ((.reason == "") != (.group | IN("started", "ready")))) | .key]' <<<"$output")" '[]'
@@ -238,9 +238,9 @@ contract_board() {
   # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
   assert_line '  gs-4 (game): ready, owner dispatch'
   # An epic sized L is not too big, as row-state reads it: this fixture's kind policy holds it, not its size.
-  assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, so no worker or judge reads it on the lane, and no ask puts it to the human [unowned]'
+  assert_line '  gs-5 (game): human, owner the human, by turning its kind on: kind epic is off, so no worker or judge reads it on the lane'
   assert_line '  shaping, a shaping item, by route: 3 (3 unowned)'
-  assert_line --index -1 'board_unowned_rows=4'
+  assert_line --index -1 'board_unowned_rows=3'
   # A shaping row behind a gate of its own reads that gate: promote would refuse it until the gate clears.
   sed -i 's|<!-- id:gs-1 -->|#at/2099-01-01/0000 <!-- id:gs-1 -->|' "$NOTES_FIXTURE/rows.game.agent"
   jq -c 'if .id == "gs-1" then .tags = ["at/2099-01-01/0000"] | .raw |= sub(" <!--"; " #at/2099-01-01/0000 <!--") | .text = .raw else . end' \
@@ -344,19 +344,7 @@ route_board() {
   # NEGATIVE CONTROL: a shaping item for any other plan rule splits or rewrites the row and never drops it
   run grep -c 'agent-queue drop' "$(qitem queued gd-2)"
   assert_output 0
-  # a row an open row gates #after/ on keeps its id even as a duplicate: a drop would remove the id the gate reads
-  run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
-  assert_output --partial 'keep its id'
-  refute_output --partial 'agent-queue drop'
-  # agent-queue's clear_shaping_row (fleet src/queue/setrows.rs SHAPE_LEAD, ar-8899) finds the paragraph by this lead: reword one and the other with it
-  assert_output --regexp '^Shape agent row gd-1 of game, '
-  # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
-  assert_output --partial 'a split: agent-queue move gd-1 done --status ok'
-  # the judge reads a brief cut to the loaded DISPATCH_DETAIL_CHARS, so the session is told that limit, read from it, not copied (ar-11438)
-  assert_output --partial "The judge reads only the first $DISPATCH_DETAIL_CHARS characters of a brief, so put goal, do and check inside them"
-  # NEGATIVE CONTROL: the value is the loaded one, so a changed limit shows in the text
-  DISPATCH_DETAIL_CHARS=123 run shape_brief game gd-2 - 'judge: bundle: r' 'fix(game): two tasks in one'
-  assert_output --partial 'the first 123 characters of a brief'
+  # the brief of a gated duplicate, which keeps its id, is routerows.rs's test a_gated_row_is_shaped_in_place_and_an_ask_by_an_ask
 }
 
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {
@@ -397,8 +385,8 @@ route_board() {
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  grep -qxF 'agent-ask line sheet1 gr-5 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a second device run' "$NOTES_FIXTURE/calls.log" ||
-    fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qF ' - gr-5 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a second device run' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   grep -q '#ask/sheet1/line <!-- id:gr-5 -->' "$NOTES_FIXTURE/rows.game.agent"
   run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -433,106 +421,46 @@ route_board() {
 }
 
 # lab_board -- game (listed, a ready row) beside lab, a project with no lab stage, so dispatch lists none of its rows:
-# lb-1 and lb-2 with no gate, lb-3 the human left on a sheet. agent-ask is the sheet_asks fake.
+# lb-1 and lb-2 with no gate, lb-3 on a pending ask. agent-ask is the sheet_asks fake.
 lab_board() {
   project game beta "$SANDBOX/repos/game"
   project lab '' "$SANDBOX/repos/lab"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
   sheet_asks
+  gate_ask live5 pending
   row game agent gm-1 "- [ ] fix(game): plain and startable $T <!-- id:gm-1 -->"
   row lab agent lb-1 "- [ ] fix(lab): the first $T <!-- id:lb-1 -->"
   row lab agent lb-2 "- [ ] fix(lab): the second $T <!-- id:lb-2 -->"
-  row lab agent lb-3 "- [ ] fix(lab): the human left it $T #ask/sheet5/left <!-- id:lb-3 -->"
+  row lab agent lb-3 "- [ ] fix(lab): waits on an ask $T #ask/live5 <!-- id:lb-3 -->"
 }
 # lab_states -> `<key> <state> <live> <move>` per row of lab_board, as row-state reads it
 lab_states() {
   { cmd_row_state --dry-run --json 2>/dev/null || true; } |
     jq -r '.rows[] | select(.key | IN("gm-1", "lb-1", "lb-2", "lb-3")) | "\(.key) \(.state) \(.live) \(.move // "-")"' | sort
 }
+# why_of_row <key> -> its why
+why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
-@test "route: the rows of a project dispatch does not list go on one line of its decision sheet, start or inbox, recommending leave since each row has a brief; a listed project's row is untouched (plan mighty-dawn P14)" {
+@test "row-state: the rows of a project dispatch does not list are held by that, live, with no move and no line on a decision sheet; a listed project's row is untouched (ar-12140)" {
   lab_board
-  run lab_states
-  assert_output $'gm-1 ready true -\nlb-1 human false project\nlb-2 human false project\nlb-3 human true -'
-  run cmd_route --dry-run
-  assert_success
-  assert_line $'project\tlab\tlb-1\tdispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
-  assert_line $'project\tlab\tlb-2\tdispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
-  assert_equal "${#lines[@]}" 2
-  run grep -E ' (lane|tag|unfile) ' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  : > "$NOTES_FIXTURE/calls.log"
-  run cmd_route
-  assert_success
-  assert_output --partial 'routed 2 unowned row(s) to their owner'
-  # one sheet, one line for the project naming both rows, recommending leave (never start, which recs cannot carry out); each row gated on that line
-  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
-  grep -qE '^context: Decision sheet terms: .* - lab \(project, leave\): rows lb-[12] lb-[12]: dispatch does not list project lab: it has no lab stage' \
-    "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  # the line's two answers are options of the sheet, so agent-ask answer takes either (ar-10079)
-  grep -qx 'options: recs|start-all|sheet-all|leave-all|lab start|lab inbox' "$HOME/.agent/asks/game/sheet1.md" ||
-    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  grep -q '#ask/sheet1/project <!-- id:lb-1 -->' "$NOTES_FIXTURE/rows.lab.agent" || fail "$(cat "$NOTES_FIXTURE/rows.lab.agent")"
-  grep -q '#ask/sheet1/project <!-- id:lb-2 -->' "$NOTES_FIXTURE/rows.lab.agent"
-  # nothing moves before the human answers: no row leaves the agent board, and the left row keeps its gate alone
-  run grep -E '^notes .*(unfile|owner [^ ]+ human|drop|lb-3)' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  # NEGATIVE CONTROL: the listed project's row is untouched
-  run grep -E 'ptask game (--owner agent )?(tag|lane|drop|unfile|done) |gm-1' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  # on the line, each row is the human's and live; a second route moves none again and posts nothing
   run lab_states
   assert_output $'gm-1 ready true -\nlb-1 human true -\nlb-2 human true -\nlb-3 human true -'
+  run why_of_row lb-1
+  assert_output 'dispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
+  # NEGATIVE CONTROL: a gate of the row's own is what it reads, not the project
+  run why_of_row lb-3
+  assert_output '#ask/live5'
+  run cmd_route --dry-run
+  assert_success
+  refute_output --partial 'lb-'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
-  run grep -E '^agent-ask (post|line) ' "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -E '^agent-ask (post|line) |^notes .*ptask [a-z]+( --owner [a-z]+)? (tag|unfile|owner|drop) ' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
-@test "row-state: an unlisted row's cleared #ask/<id> is the human's start only on a decision sheet the human answered (plan mighty-dawn P14)" {
-  lab_board
-  printf '%s\n' 'id: sheet9' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: lab start' \
-    'question: Decision sheet: start, move to your sheet, or leave each lab agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
-    > "$HOME/.agent/asks/game/sheet9.md"
-  gate_ask rep9 answered judge
-  gate_ask rep8 answered human
-  row lab agent lb-4 "- [ ] fix(lab): started on the sheet $T #ask/sheet9 <!-- id:lb-4 -->"
-  row lab agent lb-5 "- [ ] fix(lab): an old ask the judge answered $T #ask/rep9 <!-- id:lb-5 -->"
-  row lab agent lb-6 "- [ ] fix(lab): an old ask the human answered $T #ask/rep8 <!-- id:lb-6 -->"
-  run moves_of lb-4 lb-5 lb-6
-  # the human's start on the sheet is live; NEGATIVE CONTROL: any other cleared ask, the human's included, is no start
-  assert_output $'lb-4 human true -\nlb-5 human false project\nlb-6 human false project'
-}
-
-@test "route: a project line holds all of its rows or none: a row the board will not gate takes the gate off the rows before it, and the new sheet is cancelled (plan mighty-dawn P14)" {
-  lab_board
-  touch "$NOTES_FIXTURE/tag.fail.lb-2"
-  run cmd_route
-  assert_success
-  assert_output --partial 'did not join one line'
-  refute_output --partial 'routed'
-  run grep -c '#ask/sheet1/project' "$NOTES_FIXTURE/rows.lab.agent"
-  assert_output 0
-  grep -q '^agent-ask drop sheet1 ' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  # NEGATIVE CONTROL: with the board taking every gate, the same rows join one line
-  rm "$NOTES_FIXTURE/tag.fail.lb-2"
-  run cmd_route
-  assert_output --partial 'routed 2 unowned row(s)'
-}
-
-@test "route: every row of a project goes on one line (plan mighty-dawn P14)" {
-  lab_board
-  row lab agent lb-7 "- [ ] fix(lab): a third $T <!-- id:lb-7 -->"
-  run cmd_route
-  assert_success
-  assert_output --partial 'routed 3 unowned row(s)'
-  for k in lb-1 lb-2 lb-7; do grep -q "#ask/sheet1/project <!-- id:$k -->" "$NOTES_FIXTURE/rows.lab.agent" || fail "$k not on the line"; done
-  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
-  run grep -c '^agent-ask line ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-}
-
-@test "row-state: a project read that fails is unreadable, never a project line for each project (plan mighty-dawn P14)" {
+@test "row-state: a project read that fails is unreadable, never every project read as unlisted (plan mighty-dawn P14)" {
   lab_board
   touch "$NOTES_FIXTURE/projects.fail"
   run cmd_row_state --dry-run --json
@@ -551,7 +479,7 @@ lab_states() {
   rm "$NOTES_FIXTURE/front-page.fail"
   run lab_states
   assert_line 'gm-1 ready true -'
-  assert_line 'lb-1 human false project'
+  assert_line 'lb-1 human true -'
 }
 
 @test "route: an unasked #rbw/ row and a DISPATCH_T3_SKIP row join the decision sheet; a gated T3 row reads its gate; a ready row is untouched (mighty-dawn P12, ar-7841)" {
@@ -584,17 +512,18 @@ lab_states() {
   # gate pending, plan mighty-dawn P14), and the row after one takes its root's state: none moves again
   run moves_of gk-1 gk-2 gk-4 gk-6
   assert_output $'gk-1 human true -\ngk-2 human true -\ngk-4 waits true -\ngk-6 human true -'
-  # the human answered: start leaves gk-1 a cleared #ask/sheet1 and leave gk-2 #ask/sheet1/left; either is the human's
-  # answer on the secret, so neither row goes on the next sheet while the secret is still missing
-  sed -i -e 's|#ask/sheet1/line <!-- id:gk-1 -->|#ask/sheet1 <!-- id:gk-1 -->|' -e 's|#ask/sheet1/line <!-- id:gk-2 -->|#ask/sheet1/left <!-- id:gk-2 -->|' "$NOTES_FIXTURE/rows.game.agent"
+  # the human answered start, which leaves gk-1 a cleared #ask/sheet1: their answer on the secret, so the row goes on
+  # no further sheet while the secret is still missing. gk-2's line is not settled, so it is not live.
+  sed -i -e 's|#ask/sheet1/line <!-- id:gk-1 -->|#ask/sheet1 <!-- id:gk-1 -->|' "$NOTES_FIXTURE/rows.game.agent"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$HOME/.agent/asks/game/sheet1.md"
   run moves_of gk-1 gk-2
-  assert_output $'gk-1 human true -\ngk-2 human true -'
+  assert_output $'gk-1 human true -\ngk-2 human false -'
 }
 
-# ar-5891 (kind design off) and hc-1028 (an auth row on the human-merge list) reached the human sheet with no
-# capabilities.md key; only an act the human must do belongs there, so their lines recommend leave (ar-7830).
-@test "route: a kind-off and a human-merge row join the decision sheet recommended leave, so recs puts no row on the human sheet; a capability-keyed row still goes (ar-7830)" {
+# hc-1028 (an auth row on the human-merge list) reached the human sheet with no capabilities.md key, so its line names
+# none; recs moves it to the human sheet, never back to a gate on the agent board that nothing clears. A row of a kind
+# that is off names no act of the human's and no answer starts it, so it joins no sheet (ar-12140).
+@test "route: a human-merge row joins the decision sheet recommended sheet with no capability, and recs moves it to the human sheet beside a capability-keyed row; a kind-off row joins none (ar-7830, ar-12140)" {
   route_board
   row game agent gd-1 "- [ ] design(game): a new menu look $T <!-- id:gd-1 -->"
   row game agent gd-2 "- [ ] fix(game): the playtest auth code #tier/3 #needs/human-merge <!-- id:gd-2 -->"
@@ -603,31 +532,36 @@ lab_states() {
   run cmd_route
   assert_success
   local s="$HOME/.agent/asks/game/sheet1.md"
-  grep -q ' - gd-1 (leave): kind design is off' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-2 (leave): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-3 (leave): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
-  # NEGATIVE CONTROL: a skip naming a capabilities.md key keeps its sheet recommendation and the key
+  run grep 'gd-1' "$s"
+  assert_failure
+  grep -q ' - gd-2 (sheet): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-3 (sheet): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
+  # NEGATIVE CONTROL: a skip naming a capabilities.md key carries the key
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
   assert_success
   grep -qxF 'notes --profile bnb ptask game owner gr-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  run grep -E 'owner gd-[123] human' "$NOTES_FIXTURE/calls.log"
+  local k
+  for k in gd-2 gd-3; do
+    grep -qE "ptask game owner $k human( |\$)" "$NOTES_FIXTURE/calls.log" || fail "$k: $(cat "$NOTES_FIXTURE/calls.log")"
+  done
+  run grep -E 'owner gd-1 |owner gd-[23] human .*capability' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  grep -q '#ask/sheet1/left <!-- id:gd-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
-  grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent"
-  grep -q '#ask/sheet1/left <!-- id:gd-3 -->' "$NOTES_FIXTURE/rows.game.agent"
+  run grep '/left' "$NOTES_FIXTURE/rows.game.agent"
+  assert_failure
 }
 
-@test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
+@test "row-state: a line the human's answer did not settle is not live; a line on a pending sheet is (plan naur P4)" {
   route_board
   sheet_asks
   printf '%s\n' 'id: sheet5' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: recs' \
-    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
+    'question: Decision sheet: start each game agent row below, or move it to your sheet?' 'options: recs|start-all|sheet-all' \
     > "$HOME/.agent/asks/game/sheet5.md"
   row game agent gm-8 "- [ ] fix(game): not settled yet $T #ask/sheet5/line <!-- id:gm-8 -->"
-  row game agent gm-9 "- [ ] fix(game): the human left it $T #ask/sheet5/left <!-- id:gm-9 -->"
+  gate_ask live5 pending
+  row game agent gm-9 "- [ ] fix(game): waits on the sheet $T #ask/live5/line <!-- id:gm-9 -->"
   run moves_of gm-8 gm-9
   assert_output $'gm-8 human false -\ngm-9 human true -'
 }
@@ -750,7 +684,7 @@ lab_states() {
   done
   agent-queue set game-holder row=game:gs-2 >/dev/null
   run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5 ge-6
-  assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false settle'
+  assert_output $'ge-6 human true link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false settle'
   # gs-5 is started with no live item, so route's settle (reap's sweeps) takes it, never a link (ar-8999).
   # A live row has no why of its own; its link line says what it links.
   run cmd_route --dry-run
@@ -906,9 +840,9 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(stuck_lines)" 9
-  # ar-1's off project puts it on a project line by route (show-me-all-347-keen-karp P6), so unowned twice it trips too.
-  assert_line --regexp '^ *ar-1 \(arc, project off\): no worker covers arc: '
+  assert_equal "$(stuck_lines)" 7
+  # NEGATIVE CONTROL: ar-1's project is off, so the row is held by that and never trips (ar-12140).
+  refute_line --regexp '^ *ar-1 '
   assert_line --regexp '^ *go-13 \(game, shaping\): judge: prod-write: writes prod data, and it names no person'
   assert_line --regexp '^ *go-5 \(game, waits\): #after/gx-404 waits on a row dropped or never filed: '
   assert_line --regexp '^ *go-7 \(game, waits\): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
@@ -933,7 +867,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run row_state_write; assert_success
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(stuck_lines)" 9
+  assert_equal "$(stuck_lines)" 7
   # A host that retakes the fleet lease keeps its last tenure's record until its first pass: that is no record.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$ROW_STATE"
   run starved_run
@@ -954,7 +888,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   # Each pass appends one record to the dispatch store: the count, above 0 or not, route's turn, the unowned keys and
   # those of them no move takes.
   assert_equal "$(jq -c '[.board_unowned_rows, .over, .routed, (.unowned | length), (.nomove | index("go-8") != null), (.nomove | index("go-6")), (.ts | test("^[0-9-]{10}T[0-9:]{8}Z$"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
-    '[13,true,true,13,true,null,true]'
+    '[11,true,true,11,true,null,true]'
   # One pass above 0 is route's to move in that pass: no page yet.
   run starved_run
   refute_output --partial 'rows unowned with no move'
@@ -964,7 +898,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line --regexp '^rows unowned with no move on two passes in a row: .*go-8'
   # NEGATIVE CONTROL: a row route moves (go-6's sheet move) is the stuck rows', never this line's.
   [[ $(grep '^rows unowned with no move' <<<"$output") != *go-6* ]] || fail "the unowned line names go-6: $output"
-  assert_line --index -1 --partial 'board_unowned_rows read 13 then 13, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
+  assert_line --index -1 --partial 'board_unowned_rows read 11 then 11, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
   # The trip counts its rows for the record stats publishes, so the hub draws it on promote with that count
   # (queue_verdict.rs), never as an urgent item on dispatch; the page's reason line says the same.
   local n; n=$(jq .starve_rows "$STARVED_REC")
@@ -1009,15 +943,15 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
   assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
   [ ! -s "$calls" ] || fail "the dry run settled: $(cat "$calls")"
-  run cmd_route
+  # the settle move is the entry's route-settle (settle.sh route_settle), which route runs with the rows it settles
+  run route_settle ' game:gs-1 game:gs-2'
   assert_success
-  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
   # A sweep that settles nothing (a row inside its grace) says nothing.
   unstart_orphans() { echo unstart_orphans >> "$calls"; }
   : > "$calls"
-  run cmd_route
+  run route_settle ' game:gs-1 game:gs-2'
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
   refute_output --partial 'settled'
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
@@ -1027,6 +961,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run cmd_route
   exec {held}>&-
   assert_success
+  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line --partial 'a reap holds '
   assert_line --partial ' game:gs-1 game:gs-2'
   [ ! -s "$calls" ] || fail "route settled under a held .reap: $(cat "$calls")"

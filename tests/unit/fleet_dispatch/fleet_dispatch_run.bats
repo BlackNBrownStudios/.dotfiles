@@ -33,7 +33,7 @@ load 'run'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  assert_output --partial 'would queue: game (beta) human, fleet, fix crash on load, high: fix crash on load'
+  assert_output --partial 'would queue: game (beta) human, board, fix crash on load, high: fix crash on load'
   assert_not_called 'wt new'
   assert_not_called 'start fix crash'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "dry run queued an item"

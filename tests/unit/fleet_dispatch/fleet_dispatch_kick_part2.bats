@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_kick.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 165 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_kick.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -20,7 +19,7 @@ load 'fleet_dispatch_kick'
 
 
 # systemd drops a wake that lands while the kick runs, so a kick reads the queue again when .wake moved.
-# agent-hold is read once a round: the stub writes the wake on the first read only (the write that lands mid-run).
+# agent-hold is read twice a round (the gate, then the job start's, ar-12166): the stub writes the wake on the first read only (the write that lands mid-run).
 @test "a kick whose wake file moved during its run reads the queue again, once for each move" {
   game_ready
   agent-queue add --project game --slug mine "mine"
@@ -28,12 +27,12 @@ load 'fleet_dispatch_kick'
   stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$*\" >> '$SANDBOX/hold.calls'; [ -e '$SANDBOX/hold.done' ] || { : > '$SANDBOX/hold.done'; echo mid-run > '$FLEET_DISPATCH_DIR/.wake'; };; esac; exit 0"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
-  # Round one starts the item (its start reads the hold again), round two finds the queue empty. The wake landed
+  # Round one starts the item (its start reads the hold again), round two finds the queue empty: 2 + 1 + 2 reads. The wake landed
   # before round one's queue read, which holds it, so no serve reads it again beside the launch (ar-8458).
   assert_output --partial 'kick: started queue item'
   refute_output --partial 'reading it beside them'
   assert_output --partial 'kick: nothing queued to start'
-  assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 3
+  assert_equal "$(grep -c 'check dispatch' "$SANDBOX/hold.calls")" 5
   [ -n "$(qitem running mine)" ] || fail "the item did not start"
 }
 
@@ -42,12 +41,12 @@ load 'fleet_dispatch_kick'
   game_ready
   agent-queue add --project game --slug mine "mine"
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the add is a wake of its own
-  stub agent-hold "echo \"\$*\" >> '$SANDBOX/hold.calls'; exit 0"   # two reads: the gate, then the start's own
+  stub agent-hold "echo \"\$*\" >> '$SANDBOX/hold.calls'; exit 0"   # three reads: the gate, the job start's (ar-12166), then the start's own
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'kick: started queue item'
   refute_output --partial 'nothing queued'
-  assert_equal "$(wc -l < "$SANDBOX/hold.calls")" 2
+  assert_equal "$(wc -l < "$SANDBOX/hold.calls")" 3
   [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the kick's own start wrote a wake"
 }
 
@@ -69,7 +68,7 @@ load 'fleet_dispatch_kick'
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   run cat "$SANDBOX/kick.out"
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 5
-  assert_output --regexp 'kick steps: pr waits [0-9]+s, green reap [0-9]+s, gates '
+  assert_output --regexp 'kick steps: pr waits [0-9]+s, green reap [0-9]+s, jobs [0-9]+s, gates '
   # ar-10364: the room step names its reads, ";"-separated so the pass log still splits the line at "<digit>s, ".
   assert_output --regexp 'room \(active_items [0-9]+\.[0-9]s; room_sessions [0-9]+\.[0-9]s; live_runs [0-9]+\.[0-9]s; probe_hosts [0-9]+\.[0-9]s; own_room [0-9]+\.[0-9]s; workers_free [0-9]+\.[0-9]s[;)]'
   refute_output --partial 'under-used'

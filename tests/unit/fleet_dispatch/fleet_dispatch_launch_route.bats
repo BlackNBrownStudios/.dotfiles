@@ -2,7 +2,6 @@
 # fleet-dispatch, a start's launch env and sandbox, the briefs, route and fill-codex, hosts, focus and the pass order.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 131 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -298,4 +297,20 @@ load 'main'
   start ''
   assert_failure 78
   assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
+}
+
+
+# ar-12201: agy-dispatch-live-check named a harness no file of it could be built for and was skipped no-route on every pass for three hours.
+@test "route answers rc 3 for an item its own harness refuses for what it is, and rc 2 for one only claude takes" {
+  route_ready
+  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json
+  local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' rc=0
+  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
+  agent-queue add --project game --slug x "fix prod dns" >/dev/null
+  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' '' || rc=$?
+  # Its harness refuses it by what it is: no pass lifts that, so the item goes back to its row behind an ask (ar-12201).
+  assert_equal "$rc" 3
+  # Negative control: unpinned, the same item is claude-only (rc 2, waits on its account), never rc 3.
+  rc=0; route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || rc=$?
+  assert_equal "$rc" 2
 }

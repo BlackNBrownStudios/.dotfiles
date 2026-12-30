@@ -10,15 +10,15 @@ board_fixture() {
   today=$(date -d "@$T0" +%F)
   d3=$(date -d "$today - 3 days" +%F); d20=$(date -d "$today - 20 days" +%F); d40=$(date -d "$today - 40 days" +%F)
   jq -c --argjson g2 "$1" '.rows = [
-    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", priority: "urgent", untriaged: false, points: 3, parent: "g-100",
-     details: ["goal: x", "check: y"], since: "'"$d3"'", text: "fix(a): newest #pts/3"},
-    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", priority: "low", untriaged: true, points: null, parent: null,
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", priority: "urgent", untriaged: false, size: "m", parent: "g-100",
+     details: ["goal: x", "check: y"], since: "'"$d3"'", text: "fix(a): newest #size/m"},
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", priority: "low", untriaged: true, size: null, parent: null,
      details: $g2, since: "'"$d40"'", text: "feat(b): oldest #low"},
-    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", priority: "high", untriaged: false, points: 5, parent: "g-100",
+    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", priority: "high", untriaged: false, size: "l", parent: "g-100",
      details: ["goal: x"], since: "'"$d20"'", text: "fix(c): live item"},
-    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-4", priority: "high", untriaged: false, points: 5, parent: "g-100",
+    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-4", priority: "high", untriaged: false, size: "l", parent: "g-100",
      details: ["check: y"], since: "'"$d3"'", text: "fix(d): no live item"},
-    {profile: "bnb", project: "other", owner: "agent", state: "open", id: "o-1", priority: "normal", untriaged: false, points: 1, parent: "o-9",
+    {profile: "bnb", project: "other", owner: "agent", state: "open", id: "o-1", priority: "normal", untriaged: false, size: "s", parent: "o-9",
      details: ["goal: x", "check: y"], since: "'"$d3"'", text: "chore(e): other board"},
     {profile: "personal", project: "game", owner: "human", state: "open", id: "g-5", priority: "high", since: "'"$d40"'", text: "a human row"},
     {profile: "personal", project: "game", owner: "agent", state: "done", id: "g-6", priority: "high", since: "'"$d40"'", text: "a closed row"}]' <<<'{}' > "$SANDBOX/board.json"

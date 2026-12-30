@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # store-sync, queue items and recovery: item close and move merges, lessons, asks, a lost HEAD and the dispatch kick.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 57 (estimated by test share of the old store_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

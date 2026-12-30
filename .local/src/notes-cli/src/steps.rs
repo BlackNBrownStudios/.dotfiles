@@ -697,14 +697,14 @@ mod tests {
                 "added",
                 "outbox",
                 "",
-                "#agent #p:bk one tailwind config #pts/2",
+                "#agent #p:bk one tailwind config",
             ),
             ev(
                 "10:01",
                 "moved",
                 "outbox",
                 "bk",
-                "#agent one tailwind config #of/ar-4791 #pts/2 #normal",
+                "#agent one tailwind config #of/ar-4791 #normal",
             ),
             with(
                 ev(
@@ -712,7 +712,7 @@ mod tests {
                     "filed",
                     "bk",
                     "bk",
-                    "#agent one tailwind config #of/ar-4791 #pts/2 #normal",
+                    "#agent one tailwind config #of/ar-4791 #normal",
                 ),
                 Some("bk-241"),
                 None,

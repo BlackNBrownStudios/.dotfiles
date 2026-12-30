@@ -134,7 +134,7 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert_equal "$(cat "$d/bad_streak")" 2
 }
 
-# A persistent runner (agentctl-inbox-triage --watch) reports once per sweep inside one unit run,
+# A persistent runner (notes inbox-triage --watch) reports once per sweep inside one unit run,
 # with no PENDING seed between: each sweep is a pass, so a failing loop pages on its second sweep.
 @test "every bad report is a pass: a looping runner's failed sweeps make a streak with no seed between" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"

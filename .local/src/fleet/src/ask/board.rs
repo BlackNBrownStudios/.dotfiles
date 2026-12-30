@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn a_rows_ask_gate_names_its_ask_whatever_option_follows() {
-        let feed = r#"{"rows":[{"tags":["of/al-14","ask/vu0t9l/project"]},{"tags":["ask/ab1"]},{"tags":["askew/x","after/ask-1"]},{"state":"done","tags":["ask/gone"]}],"later":[{"tags":["ask/LaT3r/a/b"]}]}"#;
+        let feed = r#"{"rows":[{"tags":["of/al-14","ask/vu0t9l/line"]},{"tags":["ask/ab1"]},{"tags":["askew/x","after/ask-1"]},{"state":"done","tags":["ask/gone"]}],"later":[{"tags":["ask/LaT3r/a/b"]}]}"#;
         let g = gates_of(feed).unwrap();
         let mut ids: Vec<&str> = g.iter().map(String::as_str).collect();
         ids.sort_unstable();

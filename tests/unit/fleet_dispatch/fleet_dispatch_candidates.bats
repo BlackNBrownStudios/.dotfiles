@@ -2,7 +2,6 @@
 # fleet-dispatch, which rows and queue items are candidates, the row gates, and the skip exits.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 82 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -92,31 +91,29 @@ load 'main'
   assert_equal "$(jq -r '"\(.project) \(.stage)"' <<<"$output")" 'build dev'
 }
 
-@test "candidates: only rows assigned to this worker, at a tier it may take" {
+@test "candidates: a worker takes rows up to its own tier, an untiered one at that tier" {
   project game beta "$SANDBOX/repos/game"
   row game human 'untagged' '- [ ] untagged #high'
-  row game human 'tier only' '- [ ] tier only #tier/1'
-  row game human 'other worker' '- [ ] other worker #worker/night #tier/1'
-  row game human 'no tier' '- [ ] no tier #worker/fleet'
-  row game human 'too high' '- [ ] too high #worker/fleet #tier/2'
-  row game human 'assigned' "- [ ] assigned $T"
-  row game human 'stamped' '- [ ] stamped <!-- #worker/fleet #tier/1 -->'
+  row game human 'too high' '- [ ] too high #tier/2'
+  row game human 'tier one' "- [ ] tier one $T"
+  # a tag in the id comment is no tag
+  row game human 'stamped' '- [ ] stamped <!-- #tier/2 -->'
 
   run cmd_candidates
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'assigned'
+  assert_equal "$(jq -r '"\(.key)=\(.tier)"' <<<"$output" | paste -sd,)" 'untagged=1,tier one=1,stamped=1'
 }
 
 @test "candidates: a ci: or infra: row is tier 3 and never a candidate, however it is tagged" {
   project game beta "$SANDBOX/repos/game"
-  echo '{"fleet": {"max_tier": 9}}' > "$DISPATCH_WORKERS"   # even a registry that asks for everything
+  echo '{"board": {"max_tier": 9}}' > "$DISPATCH_WORKERS"   # even a registry that asks for everything
   row game agent 'ci: suite.sh retries a batch' "- [ ] ci: suite.sh retries a batch $T"
   row game agent 'infra: bump the runner' "- [ ] INFRA: bump the runner $T"
   row game agent 'typed ci' "- [ ] ci(runner): retry the batch $T"
   row game agent 'typed infra' "- [ ] infra(k3s): bump the runner $T"
   row game agent 'scoped ci' "- [ ] fix(ci): the gate times out $T"
-  row game agent 'gate row' '- [ ] gate row #worker/fleet #tier/3'
-  row game agent 'tier two' '- [ ] tier two #worker/fleet #tier/2'
+  row game agent 'gate row' '- [ ] gate row #tier/3'
+  row game agent 'tier two' '- [ ] tier two #tier/2'
 
   run cmd_candidates
   assert_success
@@ -129,22 +126,6 @@ load 'main'
   echo '{}' > "$DISPATCH_WORKERS"
   run cmd_candidates
   assert_output ''
-}
-
-@test "candidates: the requested worker takes only #requested rows, in any project, never tier 3" {
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  echo '{"requested": {"max_tier": 9, "only_tag": "requested"}}' > "$DISPATCH_WORKERS"
-  row game agent 'real ask' '- [ ] real ask #requested #worker/requested #tier/2'
-  row game agent 'tagged no ask' '- [ ] tagged no ask #worker/requested #tier/2'
-  row game agent 'lookalike' '- [ ] lookalike #requests #worker/requested #tier/2'
-  row game agent 'tier three' '- [ ] tier three #requested #worker/requested #tier/3'
-  row game agent 'other worker' '- [ ] other worker #requested #worker/fleet #tier/1'
-  row app agent 'other project' '- [ ] other project #requested #worker/requested #tier/2'
-
-  run cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'real ask,other project'
 }
 
 @test "candidates: stage decides which projects dispatch: a prod project's row is judged, an off project's is refused with the off-list reason, a draft's is not read" {
@@ -215,10 +196,10 @@ load 'main'
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-3,sk-4,sk-6,sk-7,sk-8'
   # The fixture's title is the one project-stage-check files, so a reword there fails here.
-  grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
+  grep -qF 'chore(stage): meet the {t} stage standard' "$BATS_TEST_DIRNAME/../../../.local/src/fleet/src/stage_check/file/rollup.rs"
 }
 
-@test "candidates: a worker with no projects or only_tag is unlimited by them" {
+@test "candidates: a worker with no lane is limited by none" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   row game agent 'one' "- [ ] one $T"
@@ -415,7 +396,7 @@ load 'main'
 
 @test "row gates: #after/<row-id> holds the row until that row closes done" {
   project game beta "$SANDBOX/repos/game"
-  row game agent ga-1 "- [ ] feat(game): the map first <!-- id:ga-1 -->"
+  row game agent ga-1 "- [ ] feat(game): the map first #tier/3 <!-- id:ga-1 -->"
   row game agent ga-2 "- [ ] feat(game): then its doors $T #after/ga-1 <!-- id:ga-2 -->"
   run cmd_candidates
   assert_output ''
@@ -644,7 +625,7 @@ load 'main'
 }
 
 @test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area, which holds nothing" {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   # at/0000 is past at any hour, so both rows' gates are clear.
   row game human gh-1 "- [ ] feat(game): the human's row $T #at/0000 <!-- id:gh-1 -->"
@@ -661,7 +642,7 @@ load 'main'
 }
 
 @test "row owner (ar-7683): cleared gates commit an #owner/agent row; an #owner/human row is judged, never picked, never a tier-3 row" {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gh-1 "- [ ] feat(game): the agent's row $T #owner/agent #at/0000 <!-- id:gh-1 -->"
   row game human ga-2 "- [ ] feat(game): the human's row $T #owner/human #at/0000 <!-- id:ga-2 -->"
@@ -705,7 +686,7 @@ load 'main'
 }
 
 @test "picks: a triage red row's unclear skip still picks; a plain row's unclear skip holds it (ar-5240)" {
-  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gr-1 "- [ ] check(watch): game-nightly tripped since 2026-11-24, expected: green $T <!-- id:gr-1 -->"
   row game agent gr-2 "- [ ] fix the nightly somehow $T <!-- id:gr-2 -->"
@@ -732,7 +713,7 @@ load 'main'
 }
 
 @test "picks, the tier-3 gate and suggest leave a triage red on KPI_BOARD to triage_promote; one on any other board still picks (ar-6096)" {
-  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gr-1 "- [ ] check(watch): game-gate-budget tripped since 2026-11-16, expected: x $T <!-- id:gr-1 -->"
   row game agent gr-3 "- [ ] check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gr-3 -->"
@@ -778,7 +759,7 @@ load 'main'
 }
 
 @test "picks, the tier-3 gate and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one or a hand-filed check(watch) row still picks (ar-8987, ar-10559)" {
-  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   # 2026-12-11: the fill queued this alert row without its cause tag, so triage reopened it after its fix landed
   row game agent gt-1 "- [ ] #agent #from/fleet-bench check(alert): NodeDiskLow asus-laptop firing $T <!-- id:gt-1 -->"
@@ -817,7 +798,7 @@ load 'main'
 }
 
 @test "picks and the tier-3 gate leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
-  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gf-1 "- [ ] fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal $T <!-- id:gf-1 -->"
   row game agent gf-2 "- [ ] fix(runner): release-window is STALLED: 2026-12-03 why: 1 failed $T <!-- id:gf-2 -->"
@@ -861,7 +842,6 @@ load 'main'
 @test "human lane: the board worker judges a human row, so a human row is a candidate; an epic on it is never judged (ar-7225)" {
   board_workers
   project game beta "$SANDBOX/repos/game"
-  # no #worker tag: the board worker is the only one that may take them
   row game human gh-1 "- [ ] feat(game): the human's row <!-- id:gh-1 -->"
   row game human gh-2 "- [ ] epic(game): the whole season #high <!-- id:gh-2 -->"
   row game agent ga-1 "- [ ] feat(game): the agent's row <!-- id:ga-1 -->"
@@ -877,7 +857,7 @@ load 'main'
 @test "row-state: every skip rule in the shipped policy maps to exactly one move (shape, sheet or gate)" {
   one_exit() {
     local r n bad=''
-    for r in $(judge_rules "$1"); do
+    for r in $(agent-core judge rules "$1"); do
       [ "$r" != fits ] && [ "$r" != legal-pr ] && [ "$r" != auth-pr ] || continue   # the dispatch rules: no skip, so no exit
       n=0
       [[ " $DISPATCH_PLAN_RULES " != *" $r "* ]] || n=$((n + 1))

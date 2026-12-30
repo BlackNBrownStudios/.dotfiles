@@ -223,7 +223,7 @@ pub const TABS: [Tab; 15] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
+        // agent board the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
@@ -1077,6 +1077,11 @@ pub fn moved(tab: &str, sec: &str) -> Option<(&'static Tab, &'static str)> {
         .iter()
         .find(|m| m.1 == s && resolve(m.0).is_some_and(|t| t.id == id))
         .and_then(|m| Some((resolve(m.2)?, m.3)))
+}
+
+/// The sections of the tab `resolve` finds, in its order; none for a name it does not know.
+pub fn sections(name: &str) -> &'static [&'static str] {
+    resolve(name).map_or(&[], |t| t.sections)
 }
 
 /// A tab id, a title, or a retired name (any case) as the tab it means.

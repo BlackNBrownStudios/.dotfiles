@@ -11,7 +11,6 @@ setup() {
 }
 
 @test "task-tag extension: bun unit tests pass" {
-  # Names the extension so tests/pick.sh picks this file when .config/hunk/extensions/task-tag.ts changes.
   [ -f "$BATS_TEST_DIRNAME/../../.config/hunk/extensions/task-tag.ts" ]
   run bun test "$BATS_TEST_DIRNAME/../hunk/task-tag.test.ts"
   assert_success

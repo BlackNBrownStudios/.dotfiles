@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, the scorecard (lib/scorecard.sh): bottleneck checks, stats, sessions, the scorecard file and its sections (KPIs, breakdown, headline, trainee).
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 31 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -95,7 +94,7 @@ STUB
   refute_output --partial 't/h'
   assert_equal "$(jq -c 'select(.session_id == "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[true,"forgejo"]'
   assert_equal "$(jq -c 'select(.session_id != "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[false,null]'
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "select(.target == \"t/h\") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 3600))
+  run jq -r 'select(.target == "t/h") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv' <<<"$(window_stats $((T0 + 3600)))"
   assert_output "$(printf '60\t0\t0')"
   # the check asked with the item's grant names, as a caller of no session
   grep -qxF 'forgejo --no-caller --for ar-1 row-ar-1' "$SANDBOX/hold.args"
@@ -382,7 +381,7 @@ esac"
   rowj 'nudged: true' > "$SNAP"; sample_at 1200
   rowj 'nudged: false' > "$SNAP"; sample_at 1800
   rowj 'nudged: true' > "$SNAP"; sample_at 2400
-  run bash -c 'source "$1"; window_stats $2 | jq .nudges' _ "$SUBJECT_SRC" $((T0 + 2400))
+  run jq .nudges <<<"$(window_stats $((T0 + 2400)))"
   assert_output 2
 }
 
@@ -464,7 +463,7 @@ esac"
   refute_output --partial 'fleet-bench-nightly'
 }
 
-@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
+@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the release windows, the models, the trainee line, the sources, the sizes, the sections, the agent depth and the session time" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
@@ -479,12 +478,10 @@ esac"
   assert_line --index 6 '## Models'
   assert_line --index 7 '## Trainee'
   assert_line --index 8 '## Sources'
-  assert_line --index 9 '## Canary lanes'
-  assert_line --index 10 '## Task matrix'
-  assert_line --index 11 '## Sizes and kinds'
-  assert_line --index 12 '## Sections'
-  assert_line --index 13 '## Agent depth'
-  assert_line --index 14 '## Session time'
+  assert_line --index 9 '## Sizes and kinds'
+  assert_line --index 10 '## Sections'
+  assert_line --index 11 '## Agent depth'
+  assert_line --index 12 '## Session time'
   refute_line '## Sessions'
   refute_line '## Epic ETAs'
 }
@@ -738,13 +735,13 @@ scorecard_with_data() {
     echo "{\"id\":\"r3\",\"ts\":\"$now_iso\",\"lane\":\"trainee\",\"ran\":\"beam\",\"harness\":\"ocfree\",\"outcome\":\"failed\"}"
     echo "{\"id\":\"r4\",\"ts\":\"$now_iso\",\"lane\":\"opus\",\"ran\":\"opus\",\"outcome\":\"ok\"}"
   } > "$BENCH_LANE_LOG"
-  printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #pts/N\"}]}'" > "$SANDBOX/bin/pool-stub"
+  printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #size/ a trainee takes (s)\"}]}'" > "$SANDBOX/bin/pool-stub"
   chmod +x "$SANDBOX/bin/pool-stub"
   export BENCH_TRAINEE_CMD=pool-stub BENCH_PROMOTE_CMD=true   # model-lane score --dry gives no trainee line
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
   BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_output --partial '- Pool: 0 of 9 open agent-board rows, most turned away: it carries no #pts/N (4)'
+  assert_output --partial '- Pool: 0 of 9 open agent-board rows, most turned away: it carries no #size/ a trainee takes (s) (4)'
   assert_output --partial '- Floor now: shut, k3s nodes red, and the gateway is not ready'
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
   assert_output --partial '| ocfree:beam | 1 | 0 | 0 | 0 | 0 | 0 |'

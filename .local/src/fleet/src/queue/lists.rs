@@ -4,8 +4,8 @@
 //! mix and admission (stats.rs, tallies.rs) and place (rowverbs.rs) read the queue with.
 //!
 //! `list` reads one snapshot (`snap`): the files of the states asked for, ordered as `--order` says
-//! (order.rs), or cut to some keys (`--heads`). With `--points`, or no `--json`, each item then joins the
-//! size and points of the board row it works (`sizing_join`), and text mode prints one TSV line each.
+//! (order.rs), or cut to some keys (`--heads`). With `--sizes`, or no `--json`, each item then joins the
+//! size of the board row it works (`sizing_join`), and text mode prints one TSV line each.
 //! `show` first lets an active plan item read the `phases:` lines where they sit now (that write takes the
 //! lock exclusive), then reads the item's active copy, else its latest done one; with `--sid` it also asks
 //! origin (store-sync fresh) when the copy does not name that session.
@@ -235,9 +235,9 @@ fn board_ids(keys: &[String]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The `points` and `size` of each board row in a `notes board --json` read, by `<project>:<id>`; an
+/// The `size` of each board row in a `notes board --json` read, by `<project>:<id>`; an
 /// open row wins over a closed one. A row with no project or id is left out.
-fn sizes(feed: &str) -> HashMap<String, (Value, Value)> {
+fn sizes(feed: &str) -> HashMap<String, Value> {
     let mut by_key = HashMap::new();
     let Some(board) = json::values(feed).into_iter().next() else {
         return by_key;
@@ -253,15 +253,15 @@ fn sizes(feed: &str) -> HashMap<String, (Value, Value)> {
     for want_open in [false, true] {
         for r in rows.iter().filter(|r| open(r) == want_open) {
             if let Some(k) = keyed(r) {
-                by_key.insert(k, (r.at("points").clone(), r.at("size").clone()));
+                by_key.insert(k, r.at("size").clone());
             }
         }
     }
     by_key
 }
 
-/// `items` with each one's `size` and `points` read from the board row it works: the one size store. An
-/// item with no row, or whose row is gone, keeps the size it was started with and has no points. A board
+/// `items` with each one's `size` read from the board row it works: the one size store. An item with
+/// no row, or whose row is gone, keeps the size it was started with. A board
 /// that cannot be read joins nothing: the list is still the queue.
 fn sizing_join(items: Vec<Value>, feed: Option<String>) -> Vec<Value> {
     let keys: Vec<String> = items
@@ -279,12 +279,9 @@ fn sizing_join(items: Vec<Value>, feed: Option<String>) -> Vec<Value> {
     items
         .into_iter()
         .map(|mut i| {
-            if let Some((points, size)) = i.at("row").as_str().and_then(|r| by_key.get(r)) {
+            if let Some(size) = i.at("row").as_str().and_then(|r| by_key.get(r)) {
                 if size.truthy() {
                     i.put("size", size.clone());
-                }
-                if points.truthy() {
-                    i.put("points", points.clone());
                 }
             }
             i
@@ -312,11 +309,6 @@ fn table(items: Vec<Value>) -> Result<Vec<String>, String> {
             .into_iter()
             .find(|v| v.truthy())
             .unwrap_or(&blank);
-        let sized = if i.at("size").truthy() && i.at("points").truthy() {
-            Value::Str(format!("{}/{}", i.at("size").text(), i.at("points").text()))
-        } else {
-            i.or("size", &blank).clone()
-        };
         let cells = [
             i.at("state"),
             i.at("priority"),
@@ -326,7 +318,7 @@ fn table(items: Vec<Value>) -> Result<Vec<String>, String> {
             hold,
             i.or("tags", &blank),
             i.at("from"),
-            &sized,
+            i.or("size", &blank),
         ];
         let mut row = Vec::new();
         for c in cells {
@@ -346,7 +338,7 @@ fn table(items: Vec<Value>) -> Result<Vec<String>, String> {
 struct ListArgs {
     json_out: bool,
     cached: bool,
-    points: bool,
+    sized: bool,
     brief: bool,
     keys: String,
     state: String,
@@ -402,7 +394,7 @@ fn states_of(state: &str) -> Option<(Vec<String>, Queued)> {
 
 /// `list`'s options, and the states `--state` names.
 fn list_args(args: &[String]) -> Result<ListArgs, i32> {
-    let (mut json_out, mut points, mut brief, mut cached) = (false, false, false, false);
+    let (mut json_out, mut sized, mut brief, mut cached) = (false, false, false, false);
     let (mut keys, mut state) = (String::new(), "active".to_string());
     let (mut date, mut since) = (None, None);
     let mut it = args.iter();
@@ -415,7 +407,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
         };
         match a.as_str() {
             "--json" => json_out = true,
-            "--points" => points = true,
+            "--sizes" => sized = true,
             // A stale open-PR list answers, refreshed behind the read (glue.rs listed_open).
             "--cached" => cached = true,
             "--brief" => brief = true,
@@ -443,14 +435,14 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
         since,
     };
     // The text listing always reads the sizes.
-    let points = points || !json_out;
-    if (brief || !keys.is_empty()) && !(json_out && !points) {
-        return Err(die("--brief and --keys are for --json alone: --points reads the sizes, which need no body cut either way"));
+    let sized = sized || !json_out;
+    if (brief || !keys.is_empty()) && !(json_out && !sized) {
+        return Err(die("--brief and --keys are for --json alone: --sizes reads the sizes, which need no body cut either way"));
     }
     Ok(ListArgs {
         json_out,
         cached,
-        points,
+        sized,
         brief,
         keys,
         state,
@@ -459,7 +451,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
     })
 }
 
-/// The listing in queue order with each item's size and points joined from its board row. The order's
+/// The listing in queue order with each item's size joined from its board row. The order's
 /// board read covers every row a live item works, so with no done item listed the sizes join from that
 /// read instead of a second one (ar-9524).
 fn read_sized(s: &Setting, env: &Env, sel: &Sel) -> Result<Vec<Value>, i32> {
@@ -500,7 +492,38 @@ fn feed_text(mut f: File) -> String {
     text
 }
 
-/// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
+/// Each open item's `lands` field (`landing::field`) from the newest night fleet-bench scored in
+/// `bench` (the bench store, as `bench::progress::dir` reads it); none while no night has.
+fn put_lands(items: &mut [Value], bench: &Path) {
+    use super::landing;
+    if !items.iter().any(|i| i.str_at("state") != "done") {
+        return;
+    }
+    let scores = landing::newest(bench);
+    for i in items.iter_mut().filter(|i| i.str_at("state") != "done") {
+        let Some(queued) = clock::iso_epoch(i.str_at("queued")) else {
+            continue;
+        };
+        if let Some(f) = landing::field(&scores, i.str_at("project"), queued) {
+            i.put("lands", Value::Str(f));
+        }
+    }
+}
+
+/// The listing as `--json` prints it, one item a line, `lands` put on the open ones unless `--keys`
+/// picked the fields.
+fn print_json(mut items: Vec<Value>, lands: bool) -> i32 {
+    if lands {
+        put_lands(
+            &mut items,
+            &agent_core::store::env_dir("FLEET_BENCH_DIR", "bench"),
+        );
+    }
+    super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
+    0
+}
+
+/// `agent-queue list [--json] [--sizes] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
 pub fn list(args: &[String]) -> i32 {
     let env = match env() {
         Ok(e) => e,
@@ -517,7 +540,7 @@ pub fn list(args: &[String]) -> i32 {
     };
     // A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
     // missing (plans_orphaned) would read every item as gone.
-    let items = if a.points {
+    let items = if a.sized {
         read_sized(&s, &env, &a.sel)
     } else if a.keys.is_empty() {
         snap(
@@ -538,8 +561,7 @@ pub fn list(args: &[String]) -> i32 {
     };
     items.retain(|i| a.queued.keeps(i));
     if a.json_out {
-        super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
-        return 0;
+        return print_json(items, a.keys.is_empty());
     }
     if items.is_empty() {
         super::reads::print(&[format!(
@@ -626,7 +648,7 @@ enum Pass {
     Got(Option<Shown>, i32),
 }
 
-/// `agent-queue show <slug> [--json [--points]] [--sid <id>]`: the item's active copy, else its latest
+/// `agent-queue show <slug> [--json [--sizes]] [--sid <id>]`: the item's active copy, else its latest
 /// done one. `--sid` asks for the copy a session works: one that does not name it also reads origin, then
 /// the latest done copy that names it; when none does and the session is the run fleet-dispatch started
 /// for this item, it exits 3 (SHOW_UNSEEN), still printing an older copy when there is one.
@@ -637,36 +659,30 @@ pub fn show(args: &[String]) -> i32 {
     let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
         return die("usage: agent-queue show <slug>");
     };
-    let (mut json_out, mut points, mut sid) = (false, false, String::new());
+    let (mut json_out, mut sized, mut sid) = (false, false, String::new());
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json_out = true,
-            "--points" => points = true,
+            "--sizes" => sized = true,
             "--sid" => match it.next().filter(|v| !v.is_empty()) {
                 Some(v) => sid = v.clone(),
                 None => return die("--sid needs a value"),
             },
-            _ => return die("usage: agent-queue show <slug> [--json [--points]] [--sid <id>]"),
+            _ => return die("usage: agent-queue show <slug> [--json [--sizes]] [--sid <id>]"),
         }
     }
     let s = match setting() {
         Ok(s) => s,
         Err(rc) => return rc,
     };
-    match show_in(&s, slug, json_out, points, &sid) {
+    match show_in(&s, slug, json_out, sized, &sid) {
         Ok(rc) => rc,
         Err(e) => die(e),
     }
 }
 
-fn show_in(
-    s: &Setting,
-    slug: &str,
-    json_out: bool,
-    points: bool,
-    sid: &str,
-) -> Result<i32, String> {
+fn show_in(s: &Setting, slug: &str, json_out: bool, sized: bool, sid: &str) -> Result<i32, String> {
     let dir = s.dir.as_path();
     let world = add::world_args(s);
     let c = add::call("find", &world, vec![])?;
@@ -703,7 +719,7 @@ fn show_in(
         return Ok(super::addops::die(format!("no item: {slug}")));
     };
     match shown {
-        Shown::Json(v) if points => {
+        Shown::Json(v) if sized => {
             let joined = sizing_join(vec![v], None);
             super::reads::print(&[joined[0].to_json()]);
         }
@@ -984,7 +1000,7 @@ mod tests {
         };
         assert!(ok("--json --keys slug") && ok("--json --brief"));
         assert!(!ok("--keys slug") && !ok("--brief"));
-        assert!(!ok("--json --points --brief"));
+        assert!(!ok("--json --sizes --brief"));
         assert!(!ok("--json --state queued --keys slug"));
         assert!(!ok("--json --state held --keys slug"));
         assert!(ok("--json --state queued,held --keys slug"));
@@ -1010,15 +1026,14 @@ mod tests {
     #[test]
     fn sizes_let_an_open_row_win_over_a_closed_one() {
         let feed = r#"{"rows":[
-            {"project":"p","id":"p-1","state":"done","points":1,"size":"s"},
-            {"project":"p","id":"p-1","state":"open","points":3,"size":"m"},
-            {"project":"p","id":"p-2","state":"done","points":2,"size":"l"},
-            {"id":"p-3","state":"open","points":9}]}"#;
+            {"project":"p","id":"p-1","state":"done","size":"s"},
+            {"project":"p","id":"p-1","state":"open","size":"m"},
+            {"project":"p","id":"p-2","state":"done","size":"l"},
+            {"id":"p-3","state":"open","size":"m"}]}"#;
         let by = sizes(feed);
         assert_eq!(by.len(), 2);
-        assert_eq!(by["p:p-1"].0.to_json(), "3");
-        assert_eq!(by["p:p-1"].1.to_json(), "\"m\"");
-        assert_eq!(by["p:p-2"].1.to_json(), "\"l\"");
+        assert_eq!(by["p:p-1"].to_json(), "\"m\"");
+        assert_eq!(by["p:p-2"].to_json(), "\"l\"");
         assert!(sizes("").is_empty());
         assert!(sizes("{}").is_empty());
     }
@@ -1027,7 +1042,7 @@ mod tests {
     fn the_table_groups_by_state_and_dashes_an_empty_cell() {
         let items = vals(
             r##"{"state":"done","priority":"normal","slug":"d","project":"p","mode":"oneshot","status":"ok","tags":"","from":"x"}
-            {"state":"queued","priority":"high","slug":"q","project":"p","mode":"plan","tags":"#a","from":"y","size":"m","points":3}
+            {"state":"queued","priority":"high","slug":"q","project":"p","mode":"plan","tags":"#a","from":"y","size":"m"}
             {"state":"review","priority":"low","slug":"r","project":"p","mode":"oneshot","session":"s1","from":"z","size":"s"}"##,
         );
         let lines = table(items).unwrap();
@@ -1035,7 +1050,7 @@ mod tests {
             lines,
             [
                 "review\tlow\tr\tp\toneshot\ts1\t-\tz\ts",
-                "queued\thigh\tq\tp\tplan\t-\t#a\ty\tm/3",
+                "queued\thigh\tq\tp\tplan\t-\t#a\ty\tm",
                 "done\tnormal\td\tp\toneshot\tok\t-\tx\t-",
             ]
         );
@@ -1046,5 +1061,40 @@ mod tests {
         let ok = table(vals(r#"{"state":"queued","slug":"a\tb"}"#)).unwrap();
         assert!(ok[0].contains("a\\tb"));
         assert!(table(vals(r#"{"state":"queued","slug":"a","tags":["x"]}"#)).is_err());
+    }
+
+    #[test]
+    fn an_open_item_gets_its_lands_field_from_the_newest_night_and_a_done_one_none() {
+        use crate::queue::landing::{self, Est, Score};
+        let dir = std::env::temp_dir().join(format!("lands-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut items = vals(concat!(
+            r#"{"state":"queued","project":"p","queued":"2026-12-29T10:00:00Z"}"#,
+            r#"{"state":"done","project":"p","queued":"2026-12-29T10:00:00Z"}"#,
+            r#"{"state":"running","project":"q","queued":"2026-12-29T10:00:00Z"}"#
+        ));
+        put_lands(&mut items, &dir);
+        assert!(
+            items.iter().all(|i| i.get("lands").is_none()),
+            "no night scored yet"
+        );
+        let shown = Score {
+            t: 1,
+            project: "p".into(),
+            n: 40,
+            by_p85: 34,
+            n_usual: 40,
+            by_usual: 20,
+            now: Some(Est {
+                usual_s: 600,
+                p85_s: 3600,
+                n: 40,
+            }),
+        };
+        std::fs::write(dir.join(landing::FILE), shown.to_json() + "\n").unwrap();
+        put_lands(&mut items, &dir);
+        let lands: Vec<&str> = items.iter().map(|i| i.str_at("lands")).collect();
+        assert_eq!(lands, ["2026-12-29T11:00:00Z", "", landing::NO_ESTIMATE]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

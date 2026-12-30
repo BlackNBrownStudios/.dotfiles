@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # store-sync, a queue twin one host dropped while another started or closed it: which copy the next merge keeps.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 12 (estimated: four tests of two peers each, as store_sync_requeue.bats, with one more sync each)
 
 load 'common'
 

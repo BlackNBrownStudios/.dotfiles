@@ -68,8 +68,9 @@ _pn_core() {
   AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" "$core" project "$@"
 }
 
-# PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
-PROJECT_TYPES="game app infra"
+# project_types -> the closed set of types a map entry may declare, space-joined, from its one home
+# .config/project-map/types (project-map add reads it too); project-map-doctor checks the map against it.
+project_types() { local f; f="$(readlink -f "${BASH_SOURCE[0]}")"; grep -v '^#' "${f%/*/*}/project-map/types" | paste -sd' '; }
 
 # --- the name index: any spelling of a project -> its key ---
 #

@@ -49,7 +49,7 @@ pub(super) fn burn(b: &Board) -> Built {
         cols: burn_cols(),
         rows,
         empty: Some(Shown::note_kept(u.no_data.full())),
-        more: None,
+        ..Default::default()
     }));
     out.extend(burn_lines(&top, u.keys.as_ref()));
     (h, out)
@@ -153,12 +153,7 @@ fn burn_cols() -> Vec<Col> {
 fn burn_lines(top: &[&crate::burn::Account], keys: Option<&crate::burn::Keys>) -> Vec<Part> {
     let mut out = vec![];
     for a in top.iter().filter(|a| !a.note.is_empty()) {
-        let tone = match a.note_level {
-            crate::vocab::Level::Bad => Tone::Bad,
-            crate::vocab::Level::Warn => Tone::Warn,
-            crate::vocab::Level::Neutral => Tone::Dim,
-            crate::vocab::Level::Ok => Tone::Plain,
-        };
+        let tone = Tone::level(a.note_level);
         out.push(Part::Line {
             runs: vec![
                 Run::new(&a.account, Tone::Head),

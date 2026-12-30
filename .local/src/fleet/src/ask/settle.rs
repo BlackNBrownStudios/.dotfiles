@@ -296,8 +296,8 @@ fn returnable(a: &Ask) -> bool {
 }
 
 /// The fields `return` drops: the answer and its delivery, so the human's answer is recorded,
-/// delivered and resumed as a fresh one.
-const RETURN_DROPS: [&str; 10] = [
+/// delivered and resumed as a fresh one, and its row wait, so no closed row answers it over them.
+const RETURN_DROPS: [&str; 12] = [
     "answer",
     "answered_at",
     "answered_by",
@@ -308,6 +308,8 @@ const RETURN_DROPS: [&str; 10] = [
     "delivery_answer",
     "delivery_wait",
     "delivery_wait_since",
+    "waits_row",
+    "waits_option",
 ];
 
 /// One ask of `return`: its row, or None when `--refused` passes it by, or the error.

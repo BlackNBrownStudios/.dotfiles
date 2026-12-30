@@ -7,7 +7,7 @@ use agent_core::fmt::{dur_secs, tokens, usd_est, usd_opt};
 use super::{Board, Line as CostLine};
 use crate::display::Shown;
 use crate::links::{Kind as LinkKind, Link};
-use crate::table::{Dir, Row as _, Summary, Val};
+use crate::table::{Row as _, Summary, Val};
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Meter, Opt, Part, Row, Run, Section,
     Seg, Swatch, Switch, Table, Tile, Tone,
@@ -34,11 +34,7 @@ const NO_LANGFUSE: &str =
 
 /// Every section of Costs in the layout's order; one with nothing to show is left out.
 pub fn page(b: &Board, o: &Opts) -> Vec<Section> {
-    page_of(
-        b,
-        o,
-        crate::layout::resolve("costs").map_or(&[][..], |t| t.sections),
-    )
+    page_of(b, o, crate::layout::sections("costs"))
 }
 
 /// The named sections of Costs in the given order, so a hub showing one inner tab builds only its
@@ -116,10 +112,6 @@ fn cols_of(
             col(k, h, num(i), drop)
         })
         .collect()
-}
-
-fn warn_lines(v: &[Shown]) -> Vec<Part> {
-    v.iter().map(|e| Part::line(e.full(), Tone::Warn)).collect()
 }
 
 /// A share as a whole percent; one that rounds to 0 but is not 0 reads "<1%", so a priced row
@@ -224,7 +216,7 @@ fn totals(b: &Board) -> Vec<Part> {
         Part::line(b.totals_note, Tone::Dim),
         as_of(b),
     ];
-    out.extend(warn_lines(&b.errors));
+    out.extend(Part::lines(b.errors.iter().map(Shown::full), Tone::Warn));
     out
 }
 
@@ -271,7 +263,7 @@ fn sessions(b: &Board) -> Built {
     let f = &b.fleet_cost;
     if f.why.is_none() && d.live {
         out.push(Part::line(f.coverage.full(), Tone::Dim));
-        out.extend(warn_lines(&f.unpriced));
+        out.extend(Part::lines(f.unpriced.iter().map(Shown::full), Tone::Warn));
     }
     (h, out)
 }
@@ -291,7 +283,7 @@ fn group_table(d: &crate::spend_history::DayView, total: Option<Row>) -> Part {
         cols: grp_cols(),
         rows,
         empty: Some(Shown::note_kept("no group")),
-        more: None,
+        ..Default::default()
     })
 }
 
@@ -414,8 +406,8 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
             col("days", "days", true, 7),
         ],
         rows,
-        empty: None,
         more: (d.more > 0).then(|| Shown::note_kept(&format!("+{} more sessions", d.more))),
+        ..Default::default()
     })
 }
 
@@ -559,6 +551,7 @@ fn periods(h: &crate::spend_history::History) -> Part {
         pre: "h",
         id: "costs-per",
         hint: "search, or a month: 2026-11",
+        head: None,
         view: h.table.clone(),
         cols: vec![
             col("period", "period", false, 0),
@@ -685,7 +678,7 @@ fn table(b: &Board) -> Vec<Part> {
         cols,
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Default::default()
     }));
     if let Some(u) = b.unpriced {
         out.push(Part::line(u, Tone::Warn));
@@ -699,19 +692,12 @@ fn table(b: &Board) -> Vec<Part> {
 
 /// The main table's columns, each with the width it drops at and its cap.
 fn main_cols(b: &Board) -> Vec<Col> {
-    b.columns
-        .iter()
-        .enumerate()
-        .map(|(i, k)| {
-            let at = ORDER.iter().position(|o| o == k).unwrap_or(ORDER.len());
-            let c = col(
-                k,
-                header(k),
-                NUM.contains(k),
-                if i == 0 { 0 } else { at as u8 + 1 },
-            );
+    let heads: Vec<&'static str> = b.columns.iter().map(|k| header(k)).collect();
+    cols_of(b.columns, &heads, |i| NUM.contains(&b.columns[i]), &ORDER)
+        .into_iter()
+        .map(|c| {
             CAPS.iter()
-                .find(|(n, _)| n == k)
+                .find(|(n, _)| *n == c.key)
                 .map_or(c, |(_, n)| c.capped(*n))
         })
         .collect()
@@ -863,8 +849,8 @@ fn consumers(b: &Board) -> Option<Built> {
         ),
         t,
     );
-    let mut out = warn_lines(c.stale.as_slice());
-    out.extend(warn_lines(&c.errors));
+    let mut out = Part::lines(c.stale.iter().map(Shown::full), Tone::Warn);
+    out.extend(Part::lines(c.errors.iter().map(Shown::full), Tone::Warn));
     let order = [
         "consumer", "status", "priority", "spent", "budget", "runs_on", "fallback",
     ];
@@ -919,7 +905,7 @@ fn consumers(b: &Board) -> Option<Built> {
         cols,
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Default::default()
     }));
     out.extend(Part::lines(c.pools.iter().map(String::as_str), Tone::Dim));
     out.extend(Part::lines([c.routes.full()], Tone::Dim));
@@ -1075,7 +1061,7 @@ fn tool_table(s: &crate::tokens::Split, open: &[String]) -> Part {
         ],
         rows,
         empty: Some(Shown::note_kept("no tool output in the window")),
-        more: None,
+        ..Default::default()
     })
 }
 
@@ -1215,7 +1201,7 @@ fn langfuse(b: &Board) -> Option<Built> {
             ],
             rows,
             empty: Some(Shown::note_kept("no tool timed")),
-            more: None,
+            ..Default::default()
         }),
         Part::Fold {
             fold: Fold::web("langfuse-counts"),
@@ -1274,7 +1260,7 @@ fn budget(b: &Board) -> Built {
             &format!("Needs a look {}", u.needs.len()),
             Tone::Warn,
         ));
-        out.extend(warn_lines(&u.needs));
+        out.extend(Part::lines(u.needs.iter().map(Shown::full), Tone::Warn));
     }
     let groups: Vec<String> = u
         .groups
@@ -1325,7 +1311,7 @@ fn budget(b: &Board) -> Built {
         ],
         rows,
         empty: Some(Shown::note_kept("no bill read")),
-        more: None,
+        ..Default::default()
     }));
     let shares: Vec<String> = u
         .by_project
@@ -1340,11 +1326,4 @@ fn budget(b: &Board) -> Built {
     let lanes: Vec<&str> = u.by_lane.iter().map(Shown::full).collect();
     out.push(Part::labelled("By lane ", &lanes.join(", "), Tone::Plain));
     (h, out)
-}
-
-/// The sort mark a table's view puts on its column, for a drawer that prints one.
-pub fn sort_mark(v: &Summary) -> Option<(&str, bool)> {
-    v.columns
-        .iter()
-        .find_map(|c| c.sort.map(|d| (c.key.as_ref(), d == Dir::Asc)))
 }

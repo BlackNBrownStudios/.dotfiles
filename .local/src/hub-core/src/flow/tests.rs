@@ -6,6 +6,7 @@ use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
 mod feed_counts;
+mod figures;
 mod held;
 mod pile;
 mod promote;
@@ -206,7 +207,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         labels,
         [
             "inbox",
-            "agent backlog",
+            "agent board",
             "up next",
             "running",
             "on a PR",
@@ -652,6 +653,18 @@ fn a_stopped_state_under_a_deliberate_hold_is_calm() {
         let n = node_at(&r, "queued");
         assert_eq!((n.calm, n.stopped), (calm, !calm), "{by}");
         assert!(n.stop.is_some(), "why is said either way");
+        // The rail is sent with each entry's tone and word, so the web never works them out.
+        let json = serde_json::to_value(&r).unwrap();
+        let sent = (json["nodes"].as_array().unwrap().iter())
+            .find(|n| n["key"] == "queued")
+            .unwrap();
+        let want = if calm {
+            ("plain", "held")
+        } else {
+            ("bad", "stopped")
+        };
+        let got = (sent["tone"].as_str(), sent["word"].as_str());
+        assert_eq!(got, (Some(want.0), Some(want.1)), "{by}");
     }
 }
 
@@ -700,6 +713,13 @@ fn each_link_switch_says_what_a_click_does() {
         (json["switch"].as_str(), json["hold"].as_str()),
         (Some("release"), Some("promote"))
     );
+    // A paused link is sent amber with its own word.
+    let json = serde_json::to_value(&r).unwrap();
+    let sent = (json["links"].as_array().unwrap().iter())
+        .find(|l| l["key"] == "dispatch")
+        .unwrap();
+    let got = (sent["tone"].as_str(), sent["word"].as_str());
+    assert_eq!(got, (Some("warn"), Some("paused")));
 }
 
 #[test]
@@ -1411,7 +1431,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent board");
     assert!(!rail.nodes.is_empty());
     // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
     for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {

@@ -247,18 +247,8 @@ impl Ere {
         self.find(&Subject::new(text), 0).is_some()
     }
 
-    /// [`Ere::replace`] over bytes, NULs dropped ([`Subject`]).
-    pub fn replace_bytes(&self, text: &[u8], with: &[u8], all: bool) -> Vec<u8> {
-        self.sed_bytes(text, all, |out, _, _| out.extend_from_slice(with))
-    }
-
-    /// [`Ere::substitute`] over bytes, NULs dropped ([`Subject`]).
-    pub fn substitute_bytes(&self, text: &[u8], with: &[u8], all: bool) -> Vec<u8> {
-        self.sed_bytes(text, all, |out, t, g| groups_into(out, t, g, with))
-    }
-
-    /// The match loop of [`Ere::replace_bytes`], `emit` writing each match's replacement from the
-    /// text's bytes and the match's groups.
+    /// The match loop of [`Ere::sed`] over bytes, NULs dropped ([`Subject`]), `emit` writing each
+    /// match's replacement from the text's bytes and the match's groups.
     fn sed_bytes(
         &self,
         text: &[u8],
