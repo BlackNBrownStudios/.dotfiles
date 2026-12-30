@@ -141,7 +141,7 @@ fn run_row(r: &DetailRun, now: i64) -> Row {
     Row::of(vec![
         Cell {
             href: Some(r.link.href()),
-            ..Cell::new(&clock(r.started, now))
+            ..Cell::new(&format!("{} #{}", clock(r.started, now), r.id))
         },
         Cell::tone(
             r.result(),
