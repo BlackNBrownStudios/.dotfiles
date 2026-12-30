@@ -221,7 +221,7 @@ impl Pass<'_> {
             self.state.failed.push(p);
             return;
         };
-        let mut detail: Vec<String> = if split.is_empty() {
+        let detail: Vec<String> = if split.is_empty() {
             Vec::new()
         } else {
             vec!["--detail".into(), split]
@@ -242,6 +242,35 @@ impl Pass<'_> {
             .first()
             .map(|t| (t.id.clone(), t.text.clone()))
             .unwrap_or_default();
+        self.drop_twins(&p, &hid, &twins);
+        if !have.is_empty() {
+            self.refresh(&p, &hid, &have, &text, detail, sym);
+            return;
+        }
+        // A key a person has started on the human sheet is theirs: an agent row filed here would make
+        // triage_twins drop the row they are working (ar-6265).
+        if upsert::started_on(&self.human, &c) {
+            self.say(format!("{p}: started on the human sheet, left there"));
+            return;
+        }
+        if !(pri != "#high" && upsert::alarm(&p)) {
+            let id = self
+                .closed
+                .iter()
+                .find(|r| r.cause == c && r.origin == WRITER)
+                .map(|r| r.id.clone());
+            if let Some(id) = id {
+                if self.reopen(&p, &id, &text, &detail, &sym) {
+                    return;
+                }
+            }
+        }
+        self.add(&p, &c, &format!("{text} {pri}"), pri, &detail, &sym, &keys);
+    }
+
+    /// Drops each twin after the first (`hid`, the row kept) as its dup; one being done is left for
+    /// triage.
+    fn drop_twins(&mut self, p: &str, hid: &str, twins: &[upsert::Twin]) {
         for t in twins.iter().skip(1) {
             if t.doing {
                 self.say(format!("{p}: open twin {} of {hid} left for triage", t.id));
@@ -255,43 +284,33 @@ impl Pass<'_> {
                 "drop",
                 t.id.as_str(),
                 "--dup",
-                hid.as_str(),
+                hid,
             ];
             if loud(&args, None).0 == 0 {
                 self.state.dropped += 1;
             } else {
                 self.say(format!("could not drop {}, a twin of {hid} for {p}", t.id));
-                self.state.failed.push(p.clone());
+                self.state.failed.push(p.to_string());
             }
         }
-        // A key a person has started on the human sheet is theirs: an agent row filed here would make
-        // triage_twins drop the row they are working (ar-6265).
-        if have.is_empty() && upsert::started_on(&self.human, &c) {
-            self.say(format!("{p}: started on the human sheet, left there"));
-            return;
-        }
-        if have.is_empty() && !(pri != "#high" && upsert::alarm(&p)) {
-            let id = self
-                .closed
-                .iter()
-                .find(|r| r.cause == c && r.origin == WRITER)
-                .map(|r| r.id.clone());
-            if let Some(id) = id {
-                if self.reopen(&p, &id, &text, &detail, &sym) {
-                    return;
-                }
-            }
-        }
-        if have.is_empty() {
-            self.add(&p, &c, &format!("{text} {pri}"), pri, &detail, &sym, &keys);
-            return;
-        }
-        // A row someone retitled keeps their title: it is still this cause's row, and takes only new
-        // symptoms; a kept row's reason is no change.
-        let tag = upsert::reason(&p, &hid, &self.bare);
+    }
+
+    /// The edit of `p`'s kept row `hid` (its text `have`): a new title and detail when the title moved
+    /// or the row lacks its reason, else only the members' symptoms. A row someone retitled keeps
+    /// their title: it is still this cause's row, and takes only new symptoms; a kept row's reason is
+    /// no change.
+    fn refresh(
+        &mut self,
+        p: &str,
+        hid: &str,
+        have: &str,
+        text: &str,
+        mut detail: Vec<String>,
+        sym: Vec<String>,
+    ) {
+        let tag = upsert::reason(p, hid, &self.bare);
         let moved = || {
-            let re = crate::ere::Ere::new(" #why/[a-z-]+");
-            re.replace(&have, "", false) != text.to_lowercase()
+            crate::ere::Ere::new(" #why/[a-z-]+").replace(have, "", false) != text.to_lowercase()
         };
         if have.starts_with(&p.to_lowercase()) && (!tag.is_empty() || moved()) {
             if !have.contains(", ") {
@@ -300,11 +319,11 @@ impl Pass<'_> {
             let mut args = vec!["--text".to_string(), format!("{text}{tag}")];
             args.extend(detail);
             args.extend(sym);
-            let r = self.edit(&hid, &p, &args);
-            self.edited(&p, r);
+            let r = self.edit(hid, p, &args);
+            self.edited(p, r);
         } else if !sym.is_empty() {
-            let r = self.edit(&hid, &p, &sym);
-            self.edited(&p, r);
+            let r = self.edit(hid, p, &sym);
+            self.edited(p, r);
         }
     }
 
@@ -524,65 +543,18 @@ fn members_env() -> String {
 /// The op's exit code; `c.op` is one of OPS.
 pub fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "board-upsert" => {
-            let ctx = Ctx::from_env(members_env())?;
-            match run(&ctx, &c.stdin_text()?, &native::profile) {
-                Ok((state, _)) => {
-                    crate::call::emit(state.to_json());
-                    Ok(0)
-                }
-                Err(Stop::Lock(why)) => {
-                    crate::call::say(WRITER, &why);
-                    native::outcome("FAILED", &why);
-                    let state = State {
-                        failed: vec![why],
-                        ..State::default()
-                    };
-                    crate::call::emit(state.to_json());
-                    Ok(2)
-                }
-                Err(Stop::Board(why)) => {
-                    native::outcome("FAILED", &why);
-                    Ok(1)
-                }
-            }
-        }
-        "upsert-report" => {
-            let state = State::parse(&c.stdin_text()?)?;
-            let due = c
-                .flag("--rows")
-                .unwrap_or("")
-                .lines()
-                .filter(|l| !l.is_empty())
-                .count();
-            let (said, verdict, words) = upsert::report(
-                &state,
-                due,
-                c.flag("--more").unwrap_or(""),
-                c.flag("--part").unwrap_or(""),
-            );
-            for l in &said {
-                crate::call::say(WRITER, l);
-            }
-            native::outcome(verdict, &words);
-            Ok(i32::from(verdict == "FAILED"))
-        }
+        "board-upsert" => upsert_op(c),
+        "upsert-report" => report_op(c),
         "upsert-why" => {
             crate::call::put(upsert::why(c.word(0, "a key")?, c.word(1, "a priority")?));
             Ok(0)
         }
         "key-rows" => {
-            let input = c.stdin_text()?;
-            let lines: Vec<&str> = input.lines().filter(|l| !l.is_empty()).collect();
-            let board = upsert::key_lines(&input);
-            let members = members_env();
-            // key_lines keeps one row a line, so a row's place in `board` is its line's
-            let text: String = upsert::key_rows(&board, c.word(0, "a key")?, &members)
-                .iter()
-                .filter_map(|r| board.iter().position(|b| std::ptr::eq(b, *r)))
-                .map(|i| format!("{}\n", lines[i]))
-                .collect();
-            crate::call::put(&text);
+            crate::call::put(&key_rows_of(
+                &c.stdin_text()?,
+                c.word(0, "a key")?,
+                &members_env(),
+            ));
             Ok(0)
         }
         "board-members" => {
@@ -602,4 +574,65 @@ pub fn op(c: &Call) -> Result<i32, String> {
             Ok(0)
         }
     }
+}
+
+/// board-upsert: the pass's state on stdout; 2 when the lock is held (that state's one failure),
+/// 1 when the board did not read.
+fn upsert_op(c: &Call) -> Result<i32, String> {
+    let ctx = Ctx::from_env(members_env())?;
+    match run(&ctx, &c.stdin_text()?, &native::profile) {
+        Ok((state, _)) => {
+            crate::call::emit(state.to_json());
+            Ok(0)
+        }
+        Err(Stop::Lock(why)) => {
+            crate::call::say(WRITER, &why);
+            native::outcome("FAILED", &why);
+            crate::call::emit(
+                State {
+                    failed: vec![why],
+                    ..State::default()
+                }
+                .to_json(),
+            );
+            Ok(2)
+        }
+        Err(Stop::Board(why)) => {
+            native::outcome("FAILED", &why);
+            Ok(1)
+        }
+    }
+}
+
+/// upsert-report: says the pass's lines and records its outcome; 1 when a write failed.
+fn report_op(c: &Call) -> Result<i32, String> {
+    let state = State::parse(&c.stdin_text()?)?;
+    let due = c
+        .flag("--rows")
+        .unwrap_or("")
+        .lines()
+        .filter(|l| !l.is_empty())
+        .count();
+    let (more, part) = (
+        c.flag("--more").unwrap_or(""),
+        c.flag("--part").unwrap_or(""),
+    );
+    let (said, verdict, words) = upsert::report(&state, due, more, part);
+    for l in &said {
+        crate::call::say(WRITER, l);
+    }
+    native::outcome(verdict, &words);
+    Ok(i32::from(verdict == "FAILED"))
+}
+
+/// key-rows: the board_key_rows lines of `input` that are `key`'s, as bash wrote them.
+pub(super) fn key_rows_of(input: &str, key: &str, members: &str) -> String {
+    let lines: Vec<&str> = input.lines().filter(|l| !l.is_empty()).collect();
+    let board = upsert::key_lines(input);
+    // key_lines keeps one row a line, so a row's place in `board` is its line's
+    upsert::key_rows(&board, key, members)
+        .iter()
+        .filter_map(|r| board.iter().position(|b| std::ptr::eq(b, *r)))
+        .map(|i| format!("{}\n", lines[i]))
+        .collect()
 }
