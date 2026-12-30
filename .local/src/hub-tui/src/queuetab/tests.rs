@@ -78,7 +78,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (&rail_of(q), false, None),
+        (&rail_of(q), false, None, &[]),
         Palette { no_color: true },
         now(),
         w,
@@ -241,7 +241,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
             q,
             &all(),
             None,
-            (&rail_of(q), false, None),
+            (&rail_of(q), false, None, &[]),
             p,
             now(),
             160,
@@ -249,7 +249,9 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
         )
         .0;
         let l = lines.iter().find(|l| plain(l).starts_with(head))?;
-        Some(l.style.patch(l.spans[0].style).fg)
+        // The label wears the head tone; the verdict words after it wear their level.
+        let words = l.spans.iter().rfind(|s| !s.content.trim().is_empty())?;
+        Some(l.style.patch(words.style).fg)
     };
     let mut q = fixture();
     assert_eq!(
@@ -656,7 +658,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             &q,
             v,
             None,
-            (&rail_of(&q), false, None),
+            (&rail_of(&q), false, None, &[]),
             Palette { no_color: true },
             now(),
             120,
@@ -1072,4 +1074,56 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
     v.follow(hub_core::flow::Pick::Node(&n));
     assert_eq!(v.gates_open, None);
     assert!(v.gates.is_none() && !v.wants_gates());
+}
+
+#[test]
+fn stats_tables_sit_under_the_folds_as_hub_core_describes_them() {
+    use hub_core::flow::{lanes, stats, StageRow};
+    let q = fixture();
+    let none = std::collections::HashMap::new();
+    let row = StageRow {
+        label: hub_core::display::Shown::name("running"),
+        in_24h: Some(4),
+        ..StageRow::default()
+    };
+    let draw = |sections: &[hub_core::view::Section]| {
+        page(
+            &q,
+            &all(),
+            None,
+            (&rail_of(&q), false, None, sections),
+            Palette { no_color: true },
+            now(),
+            100,
+            None,
+        )
+        .0
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n")
+    };
+    let read = [
+        stats::stages(
+            Ok(Some(vec![row])),
+            &hub_core::table::Keys::of(&none, stats::PRE),
+        ),
+        lanes::section(
+            Err("bad json".into()),
+            &hub_core::table::Keys::of(&none, lanes::PRE),
+            now(),
+        ),
+    ];
+    let t = draw(&read);
+    let at = t.find("STATS").expect(&t);
+    assert!(
+        t[at..].contains("in 24h") && t[at..].contains("top reason"),
+        "{t}"
+    );
+    assert!(
+        t[at..].contains("Items by time in stage") && t[at..].contains("Lanes not read: bad json"),
+        "{t}"
+    );
+    // NEGATIVE CONTROL: before the snapshot answers there is no Stats heading and no table.
+    assert!(!draw(&[]).contains("STATS"));
 }

@@ -644,8 +644,14 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
 }
 
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
-/// merges by hour for done's detail (None when the kept day record is not today's).
-pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
+/// merges by hour for done's detail (None when the kept day record is not today's); then Stats'
+/// tables, the stages and the lanes, drawn under the folds (`App::flow_stats`).
+pub type Flow<'a> = (
+    &'a Rail,
+    bool,
+    Option<&'a hub_core::boards::HourGrid>,
+    &'a [hub_core::view::Section],
+);
 
 /// The rail, and under it the picked link's panel (intake or dispatch).
 fn rail(flow: Flow, v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
@@ -742,7 +748,24 @@ pub fn page(
         out.append(&mut t);
     }
     let sel_at = at_line.or(folds(&mut out, rows.len(), (more, cand_at), v, cands, p, w));
+    out.extend(stats(flow.3, p, w));
     (out, menu_at.or(sel_at))
+}
+
+/// Stats' tables under the folds: the stages, then the lanes in their fold (open here, since
+/// it has no key), as hub-core describes them; nothing until the snapshot answers.
+fn stats(sections: &[hub_core::view::Section], p: Palette, w: usize) -> Vec<Line<'static>> {
+    if sections.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        Line::raw(""),
+        clip_line(heading("STATS", String::new(), p), w),
+    ];
+    for s in sections {
+        out.extend(Draw::plain(p, w).parts_lines(&s.parts));
+    }
+    out
 }
 
 /// An open menu stands where the status line does; its first line's index, which the page keeps

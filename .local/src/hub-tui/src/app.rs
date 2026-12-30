@@ -910,6 +910,29 @@ impl App {
         hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
     }
 
+    /// Flow's Stats tables under the queue `q` at `now`: the stages and the lanes, as hub-core
+    /// describes them (flow/stats.rs, flow/lanes.rs), every row in its default order; none until
+    /// the snapshot answers.
+    pub fn flow_stats(&self, q: &hub_core::queue::Queue, now: i64) -> Vec<hub_core::view::Section> {
+        use hub_core::flow::{lanes, stats};
+        let Some(read) = &self.line.pipeline else {
+            return vec![];
+        };
+        let p = read.as_ref().map(Option::as_ref).map_err(String::as_str);
+        let none = std::collections::HashMap::new();
+        let rows = p
+            .map(|p| hub_core::flow::stats(p, &self.line.stages))
+            .map_err(str::to_string);
+        vec![
+            stats::stages(rows, &hub_core::table::Keys::of(&none, stats::PRE)),
+            lanes::section(
+                lanes::read(q, p),
+                &hub_core::table::Keys::of(&none, lanes::PRE),
+                now,
+            ),
+        ]
+    }
+
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
             tab,

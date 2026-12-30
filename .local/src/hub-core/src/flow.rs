@@ -1442,8 +1442,8 @@ pub mod backlog;
 pub mod figures;
 pub mod items;
 pub mod lanes;
-pub mod stats;
 mod mark;
+pub mod stats;
 mod strip;
 pub use strip::{stats, StageRow};
 #[cfg(test)]

@@ -128,9 +128,10 @@ const qcd = tblTab({
 });
 
 // The stages table on Stats (/api/flow/stats): one row per main state, described once in hub-core
-// (flow/stats.rs `stages`, the `f` table of the `page` it sends), its figures blank where the
-// snapshot lacks them, never a 0. flowQ reads it only while Stats shows (dashboards rule 10) and
-// qStats paints it in #flow-stats, under the head and verdict lines.
+// (flow/stats.rs `stages`, the `f` table of the section it sends, or the line saying why the
+// snapshot was not read), its figures blank where the snapshot lacks them, never a 0. flowQ reads it
+// only while Stats shows (dashboards rule 10) and qStats paints it in #flow-stats, under the head
+// and verdict lines.
 const STATS_API = "/api/flow/stats";
 const qStatsTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "f");
 const stg = tblTab({
@@ -140,27 +141,14 @@ const stg = tblTab({
   wrap: (h) => `<div data-tbl="f">${h}</div>`,
   table: (t) => qStatsTbl(t.data)?.view,
   body: (t) => { const x = qStatsTbl(t.data); return x ? viewRows(x) : ""; },
-  render: () => statsPaint(),
+  render: () => qFlowPaint(stg, "flow-stats", "Stages"),
 });
 
-// The table once read, else why it was not (an unread snapshot is never a table of blanks).
-function statsHtml() {
-  const d = stg.data, why = stg.err || d?.error;
-  return why ? errPanel(`Stages ${NOT_READ}: ${why}`) : d ? stg.html() : `<div class="muted">reading</div>`;
-}
-
-// A view change on the stages repaints their table alone, around a search in use.
-function statsPaint() {
-  if (!$("flow-stats")) return;
-  if (!stg.repaint()) paint($("flow-stats"), statsHtml(), qst.open);
-}
-
-// The lanes table on Stats (/api/flow/lanes): each live item's time in each in-flight step over
-// the last 24h, longest in its current step first, a row's title opening the item, under a line
-// on when the record was read; described once in hub-core (flow/lanes.rs `section`, the `l` table
-// of its `page`). In a fold under the picked entry's figures; flowQ reads it only while Stats
-// shows (dashboards rule 10) and qStats paints it in #flow-lanes.
-const LANES_K = "lanes";
+// The lanes on Stats (/api/flow/lanes): a fold, described once in hub-core (flow/lanes.rs
+// `section`), counting the live items and holding the note on when the record was read over the
+// `l` table: each item's time in each in-flight step over the last 24h, longest in its current
+// step first, a row's title opening the item. flowQ reads it only while Stats shows (dashboards
+// rule 10) and qStats paints it in #flow-lanes.
 const LANES_API = "/api/flow/lanes";
 const qLanesTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "l");
 const lnt = tblTab({
@@ -168,23 +156,24 @@ const lnt = tblTab({
   hint: "search, or project:dotfiles step:running",
   wrap: (h) => `<div data-tbl="l">${h}</div>`,
   table: (t) => qLanesTbl(t.data)?.view,
-  // The section's lines over the table (its note), drawn as the description says.
-  head: (t) => viewParts((t.data?.page?.[0]?.parts || []).filter((p) => p.kind !== "table")),
   body: (t) => { const x = qLanesTbl(t.data); return x ? viewRows(x) : ""; },
-  render: () => lanesPaint(),
+  render: () => qFlowPaint(lnt, "flow-lanes", "Lanes"),
 });
+// page.js viewTable draws each table of the two sections through its tblTab: its bar and repaint.
+VIEW_TABS.set(stg.id, stg);
+VIEW_TABS.set(lnt.id, lnt);
 
-// The fold: its table once read, else why it was not (an unread record is never an empty table).
-function lanesFold(open) {
-  const d = lnt.data, why = lnt.err || d?.error, total = qLanesTbl(d)?.view?.total;
-  const body = why ? errPanel(`Lanes ${NOT_READ}: ${why}`) : d ? lnt.html() : `<div class="muted">reading</div>`;
-  return cfold(LANES_K, `Items by time in stage${total != null ? ", " + total : ""}`, body, open);
+// One Stats section as hub-core describes it, else why it was not read (a failed read is never a
+// table of blanks), else that it is being read.
+function qFlowHtml(t, what) {
+  const sec = t.data?.page?.[0];
+  return sec ? viewParts(sec.parts, qst.open) : t.err ? errPanel(`${what} ${NOT_READ}: ${t.err}`) : `<div class="muted">reading</div>`;
 }
 
-// A view change on the lanes repaints their fold alone, around a search in use.
-function lanesPaint() {
-  if (!$("flow-lanes")) return;
-  if (!lnt.repaint()) paint($("flow-lanes"), lanesFold(qst.open), qst.open);
+// A view change on one section repaints it alone, around a search in use.
+function qFlowPaint(t, el, what) {
+  if (!$(el)) return;
+  if (!t.repaint()) paint($(el), qFlowHtml(t, what), qst.open);
 }
 
 // The rail (flow.js) above the table: /api/flow is hub-core's `flow::Rail` over the live
@@ -544,7 +533,7 @@ function qStats(r) {
   if (!r) return "";
   const p = qPick(), e = p?.[0];
   const figs = e && !qIsChip(e.key) ? railFigures(qfl.data, e, qst.open) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
-  return `<div id="sec-stats">${railStats(r, qfl.data?.said)}<div id="flow-stats">${statsHtml()}</div>${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
+  return `<div id="sec-stats">${railStats(r, qfl.data?.said)}<div id="flow-stats">${qFlowHtml(stg, "Stages")}</div>${figs}<div id="flow-lanes">${qFlowHtml(lnt, "Lanes")}</div></div>`;
 }
 
 function qPanelHead() {

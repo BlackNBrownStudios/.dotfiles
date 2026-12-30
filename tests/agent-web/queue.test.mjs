@@ -250,25 +250,29 @@ test("Stats lists each stage's figures as the table hub-core describes, under it
   const t = descTable("f", "flow-st", keys, [
     [{ v: "running" }, { v: "40" }, { v: "31" }, { v: "6h00m" }, { v: "19h00m" }, { v: "25d0h" }, { v: "96%" }, { v: "no <session> 31", tone: "dim" }],
     [{ v: "agent board" }, { v: "" }, { v: "0" }, { v: "" }, { v: "" }, { v: "" }, { v: "" }, { v: "", tone: "dim" }]], { num: ["in", "out", "p50", "p90", "work", "share"] });
-  const stats = { error: null, page: [{ id: "stages", parts: [t] }] };
+  const stats = { page: [{ id: "stages", parts: [t] }] };
   run(`stg.data = ${JSON.stringify(stats)}; stg.err = null`);
   const html = drawStats(rail(), null, "review");
   assert.match(html, /<div id="flow-stats">.*data-tbl="f"/s, "on the shared table under its own view keys");
   assert.match(html, /<td>running<\/td><td class="n">40<\/td><td class="n">31<\/td><td class="n">6h00m<\/td><td class="n">19h00m<\/td><td class="n">25d0h<\/td><td class="n">96%<\/td><td class="muted">no &lt;session&gt; 31<\/td><\/tr>/);
   assert.ok(html.indexOf('id="flow-stats"') < html.indexOf('id="flow-lanes"'), "the table sits over the figures and the lanes");
-  // NEGATIVE CONTROL: the table is Stats' alone, and an unread snapshot says why.
+  // NEGATIVE CONTROL: the table is Stats' alone; an unread snapshot is hub-core's line saying why,
+  // and a read that failed says so too, neither a table.
   assert.doesNotMatch(drawStrip(rail(), null, "review"), /flow-stats|19h00m/);
-  run(`stg.data = ${JSON.stringify({ page: [], error: "snapshot cannot be read" })}`);
+  run(`stg.data = ${JSON.stringify({ page: [{ id: "stages", parts: [ln(rn("Stages not read: snapshot cannot be read", "bad"))] }] })}`);
   const bad = drawStats(rail());
   assert.match(bad, /Stages not read: snapshot cannot be read/);
-  assert.doesNotMatch(bad, /19h00m/);
-  run(`stg.data = null`);
+  assert.doesNotMatch(bad, /19h00m|data-tbl="f"/);
+  run(`stg.data = null; stg.err = "502"`);
+  assert.match(drawStats(rail()), /Stages not read: 502/);
+  run(`stg.data = null; stg.err = null`);
 });
 
 test("the lanes fold lists each live item's time per stage as hub-core describes it, a row opening its item, and says when unread", () => {
   const keys = ["title", "project", "step", "here", "queued", "running", "review"];
   const t = descTable("l", "flow-ln", keys, [[{ v: "Fix <b>", href: "#flow/b" }, { v: "agent-runtime" }, { v: "on a PR" }, { v: "4h00m" }, { v: "" }, { v: "" }, { v: "1h00m" }]], { num: ["here", "queued", "running", "review"] });
-  const lanes = { error: null, page: [{ id: "lanes", parts: [ln(rn("2 live items queued since then, 1 live item missing from the record.", "dim")), t] }] };
+  const fold = (name, parts) => ({ kind: "fold", fold: { key: "lanes" }, name: sh("name", name), parts });
+  const lanes = { page: [{ id: "lanes", parts: [fold("Items by time in stage, 1", [ln(rn("2 live items queued since then, 1 live item missing from the record.", "dim")), t])] }] };
   run(`lnt.data = ${JSON.stringify(lanes)}; lnt.err = null; qst.open = { lanes: true }`);
   assert.doesNotMatch(drawStrip(rail()), /flow-lanes|Items by time in stage/, "the lanes are Stats', not Work's");
   const html = drawStats(rail());
@@ -277,7 +281,7 @@ test("the lanes fold lists each live item's time per stage as hub-core describes
   assert.match(html, /<td><a href="#flow\/b">Fix &lt;b&gt;<\/a><\/td><td>agent-runtime<\/td><td>on a PR<\/td><td class="n">4h00m<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">1h00m<\/td><\/tr>/);
   assert.match(html, /<span class="muted">2 live items queued since then, 1 live item missing from the record\.<\/span>/, "the section's note over the table");
   // NEGATIVE CONTROL: an unread record says why, never an empty table.
-  run(`lnt.data = ${JSON.stringify({ page: [], error: "snapshot cannot be read" })}`);
+  run(`lnt.data = ${JSON.stringify({ page: [{ id: "lanes", parts: [fold("Items by time in stage", [ln(rn("Lanes not read: snapshot cannot be read", "bad"))])] }] })}`);
   const bad = drawStats(rail());
   assert.match(bad, /Lanes not read: snapshot cannot be read/);
   assert.doesNotMatch(bad, /4h00m/);

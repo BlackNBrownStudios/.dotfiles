@@ -10,8 +10,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use hub_core::flow::lanes::{self, Lanes};
-use hub_core::flow::{stats, StageRow};
+use hub_core::flow::lanes;
+use hub_core::flow::stats;
 use hub_core::table::Keys;
 use serde_json::{json, Value};
 
@@ -29,26 +29,11 @@ async fn get_stats(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<V
     tokio::task::spawn_blocking(move || {
         let stages = hub_core::stage_switch::Stages::read();
         let rows = hub_core::pipeline::read().map(|p| hub_core::flow::stats(p.as_ref(), &stages));
-        stats_shown(rows, &q)
+        json!({ "page": [stats::stages(rows, &Keys::of(&q, stats::PRE))] })
     })
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
-}
-
-/// The stages' table over the rows the view keeps; with the snapshot unread or absent, no page
-/// and why, never a table of blanks that reads as a quiet flow.
-fn stats_shown(rows: Result<Option<Vec<StageRow>>, String>, q: &HashMap<String, String>) -> Value {
-    let k = Keys::of(q, stats::PRE);
-    let why = match rows {
-        Ok(Some(rows)) => {
-            let (rows, table) = k.cut(&rows, hub_core::layout::page_rows("stats"));
-            return json!({ "page": [stats::stages(&rows, Some(table))], "error": null });
-        }
-        Ok(None) => "no snapshot yet".to_string(),
-        Err(e) => e,
-    };
-    json!({ "page": [], "error": why })
 }
 
 async fn get_lanes(
@@ -57,52 +42,37 @@ async fn get_lanes(
 ) -> ApiResult<Json<Value>> {
     let queue = s.queue.queue().await;
     tokio::task::spawn_blocking(move || {
-        let (l, err) = joined(&queue, hub_core::pipeline::read());
-        shown(l, err, &q, chrono::Utc::now().timestamp())
+        let p = hub_core::pipeline::read();
+        let read = lanes::read(
+            &queue,
+            p.as_ref().map(Option::as_ref).map_err(String::as_str),
+        );
+        let now = chrono::Utc::now().timestamp();
+        json!({ "page": [lanes::section(read, &Keys::of(&q, lanes::PRE), now)] })
     })
     .await
     .map(Json)
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// The lanes of the live queue and the record, or why there are none: an unread queue lists no
-/// items, which is an error, never a table of nothing live.
-fn joined(
-    queue: &hub_core::queue::Queue,
-    p: Result<Option<hub_core::pipeline::Pipeline>, String>,
-) -> (Option<Lanes>, Option<String>) {
-    if !queue.errors.is_empty() {
-        return (
-            None,
-            Some(hub_core::display::Shown::joined(&queue.errors, "; ")),
-        );
-    }
-    match p {
-        Ok(p) => (lanes::lanes(Some(queue), p.as_ref()), None),
-        Err(e) => (None, Some(e)),
-    }
-}
-
-/// The lanes' section over the page of rows the view keeps; with the record unread, no page and
-/// why, never an empty table that reads as nothing live.
-fn shown(l: Option<Lanes>, err: Option<String>, q: &HashMap<String, String>, now: i64) -> Value {
-    let Some(l) = l else {
-        let why = err.unwrap_or_else(|| "the snapshot has no lanes yet".into());
-        return json!({ "page": [], "error": why });
-    };
-    let k = Keys::of(q, lanes::PRE);
-    let (rows, table) = k.cut(&l.rows, hub_core::layout::page_rows("lanes"));
-    json!({ "page": [lanes::section(&l, &rows, Some(table), now)], "error": null })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hub_core::flow::lanes::LaneRow;
+    use hub_core::flow::lanes::{LaneRow, Lanes};
+    use hub_core::flow::StageRow;
+    use hub_core::pipeline::Pipeline;
 
-    /// Each row's first cell, in the table of the page's one section.
+    /// The page's one section as JSON, as queue.js reads it.
+    fn page(s: hub_core::view::Section) -> Value {
+        json!([s])
+    }
+
+    /// Each row's first cell, in the table of the page's one section (in its fold, if it folds).
     fn firsts(v: &Value) -> Vec<String> {
-        let parts = v["page"][0]["parts"].as_array().unwrap();
+        let mut parts = v[0]["parts"].as_array().unwrap().clone();
+        if parts[0]["kind"] == "fold" {
+            parts = parts[0]["parts"].as_array().unwrap().clone();
+        }
         let t = parts.iter().find(|p| p["kind"] == "table").unwrap();
         (t["rows"].as_array().unwrap().iter())
             .map(|r| r["cells"][0]["v"].as_str().unwrap().to_string())
@@ -114,41 +84,32 @@ mod tests {
             slug: slug.into(),
             project: project.into(),
             here_min,
-            min: vec![0, here_min, 0, 0],
+            min: vec![0, here_min, 0],
             ..LaneRow::default()
         }
     }
 
     #[test]
-    fn the_lanes_view_filters_by_project_and_an_unread_record_says_why() {
+    fn the_lanes_view_filters_by_project_and_an_unread_queue_says_why() {
         let l = Lanes {
             cols: vec![hub_core::display::Shown::chip("up next")],
             rows: vec![row("a", "agent-runtime", 90), row("b", "binks", 30)],
             ..Lanes::default()
         };
         let q = HashMap::from([("lq".to_string(), "project:binks".to_string())]);
-        let v = shown(Some(l), None, &q, 0);
+        let v = page(lanes::section(Ok(Some(l)), &Keys::of(&q, lanes::PRE), 0));
         assert_eq!(firsts(&v), ["b"]);
-        // NEGATIVE CONTROL: an unread record is an error, not zero rows that read as all clear.
-        let v = shown(
-            None,
-            Some("snapshot cannot be read".into()),
-            &HashMap::new(),
-            0,
-        );
-        assert_eq!(v["error"], "snapshot cannot be read");
-        assert_eq!(v["page"], json!([]));
-        // NEGATIVE CONTROL: an unread queue is an error too, though the record was read.
+        // NEGATIVE CONTROL: an unread queue is an error, though the record was read.
         let q = hub_core::queue::Queue {
             errors: vec![hub_core::display::Shown::note("queue unreadable")],
             ..Default::default()
         };
-        let (l, err) = joined(&q, Ok(Some(hub_core::pipeline::Pipeline::default())));
-        assert_eq!((l, err.as_deref()), (None, Some("queue unreadable")));
+        let read = lanes::read(&q, Ok(Some(&Pipeline::default())));
+        assert_eq!(read, Err("queue unreadable".to_string()));
     }
 
     #[test]
-    fn the_stages_view_sorts_on_the_number_and_an_unread_snapshot_says_why() {
+    fn the_stages_view_sorts_on_the_number() {
         let row = |key: &str, in_24h| StageRow {
             key: key.into(),
             label: hub_core::display::Shown::name(key),
@@ -160,16 +121,7 @@ mod tests {
             ("fsort".to_string(), "in".to_string()),
             ("fdir".to_string(), "desc".to_string()),
         ]);
-        let v = stats_shown(Ok(Some(rows)), &q);
+        let v = page(stats::stages(Ok(Some(rows)), &Keys::of(&q, stats::PRE)));
         assert_eq!(firsts(&v), ["running", "review", "queued"]);
-        assert_eq!(v["error"], Value::Null);
-        // NEGATIVE CONTROL: no snapshot, or one that cannot be read, is an error, not zero rows.
-        let v = stats_shown(Ok(None), &HashMap::new());
-        assert_eq!(
-            (&v["page"], &v["error"]),
-            (&json!([]), &json!("no snapshot yet"))
-        );
-        let v = stats_shown(Err("snapshot cannot be read".into()), &HashMap::new());
-        assert_eq!(v["error"], "snapshot cannot be read");
     }
 }

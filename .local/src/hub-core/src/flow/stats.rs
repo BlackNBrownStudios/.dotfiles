@@ -6,7 +6,7 @@
 
 use super::{Pick, Rail, Said, StageRow};
 use crate::display::Shown;
-use crate::table::Summary;
+use crate::table::{Keys, Summary};
 use crate::view::{Cell, Col, Ctl, Part, Row, Run, Section, Table, Tone};
 
 /// The stages table: its URL prefix and its id.
@@ -58,14 +58,31 @@ fn said(who: Option<&str>, s: &Said) -> Vec<Part> {
     out
 }
 
-/// The stages table in its own section, so the web finds it by its prefix. `rows` are the rows
-/// the view keeps; `view` is its search, sort and pager.
-pub fn stages(rows: &[StageRow], view: Option<Summary>) -> Section {
+/// The stages table in its own section, so the web finds it by its prefix: the rows `k` keeps
+/// (its search, sort and pager) of the snapshot's read. With no snapshot, or one that cannot be
+/// read, the section says why and holds no table, since a table of blanks reads as a quiet flow.
+pub fn stages(read: Result<Option<Vec<StageRow>>, String>, k: &Keys) -> Section {
+    let parts = match read {
+        Ok(Some(rows)) => {
+            let (rows, view) = k.cut(&rows, crate::layout::page_rows("stats"));
+            vec![Part::table(stages_table(&rows, Some(view)))]
+        }
+        Ok(None) => vec![not_read("Stages", "no snapshot yet")],
+        Err(e) => vec![not_read("Stages", &e)],
+    };
     Section {
         id: "stages",
         head: None,
-        parts: vec![Part::table(stages_table(rows, view))],
+        parts,
     }
+}
+
+/// Why a Stats table is not drawn, in red: `Stages not read: no snapshot yet`.
+pub(super) fn not_read(what: &str, why: &str) -> Part {
+    Part::line(
+        &format!("{what} {}: {why}", crate::reading::NOT_READ),
+        Tone::Bad,
+    )
 }
 
 fn stages_table(rows: &[StageRow], view: Option<Summary>) -> Table {
@@ -159,7 +176,10 @@ mod tests {
         };
         let texts: Vec<&str> = runs.iter().map(|r| r.text.full()).collect();
         assert_eq!(texts, ["dispatch:", "Dispatch slow 2h00m."]);
-        assert_eq!((runs[1].tone, runs[1].href.as_deref()), (Tone::Warn, Some("#flow")));
+        assert_eq!(
+            (runs[1].tone, runs[1].href.as_deref()),
+            (Tone::Warn, Some("#flow"))
+        );
         assert!(matches!(&parts[1], Part::Ctl(c) if c.ctl == "runner" && c.target == "dispatch"));
         // NEGATIVE CONTROL: a line about the verdict itself has no label, no link and no Run now.
         let bare = Said {
@@ -173,5 +193,96 @@ mod tests {
             panic!("{parts:?}")
         };
         assert_eq!((runs.len(), runs[0].href.is_none()), (1, true));
+    }
+
+    /// Each part of a section, its kind and its first line's words.
+    fn kinds(s: &Section) -> Vec<(&'static str, String)> {
+        s.parts
+            .iter()
+            .map(|p| match p {
+                Part::Table(t) => (
+                    "table",
+                    t.cols.iter().map(|c| c.name).collect::<Vec<_>>().join(","),
+                ),
+                Part::Line { runs } => ("line", runs[0].text.full().to_string()),
+                _ => ("other", String::new()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_stages_section_holds_each_old_column_and_an_unread_snapshot_says_why_with_no_table() {
+        let q = std::collections::HashMap::new();
+        let k = Keys::of(&q, PRE);
+        let s = stages(Ok(Some(vec![StageRow::default()])), &k);
+        assert_eq!(
+            kinds(&s),
+            [(
+                "table",
+                "stage,in 24h,out 24h,wait p50,wait p90,work held,share,top reason".to_string()
+            )]
+        );
+        // An empty snapshot is still a table: it says it holds no stage.
+        let Part::Table(t) = &stages(Ok(Some(vec![])), &k).parts[0] else {
+            panic!()
+        };
+        assert_eq!(
+            t.empty.as_ref().map(|e| e.full()),
+            Some("No stage in the snapshot.")
+        );
+        // NEGATIVE CONTROL: no snapshot, or one unread, draws no table, only why.
+        assert_eq!(
+            kinds(&stages(Ok(None), &k)),
+            [("line", "Stages not read: no snapshot yet".to_string())]
+        );
+        assert_eq!(
+            kinds(&stages(Err("bad json".into()), &k)),
+            [("line", "Stages not read: bad json".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_verdict_lines_come_unplaced_first_then_by_entry_and_a_rail_with_none_has_no_control() {
+        let said = |line: &str, run: &'static str| Said {
+            line: Shown::note(line),
+            tone: Level::Bad,
+            to: String::new(),
+            run,
+        };
+        let mut r = Rail {
+            unplaced: vec![said("Verdict not read.", "")],
+            moves_note: Some(Shown::note("moves: 3 requeued")),
+            ..Rail::default()
+        };
+        r.nodes.push(super::super::Node {
+            key: "queued".into(),
+            label: Shown::name("up next"),
+            said: vec![said("Dispatch held.", "fleet-dispatch")],
+            ..Default::default()
+        });
+        let parts = verdict(&r);
+        let words: Vec<String> = parts
+            .iter()
+            .map(|p| match p {
+                Part::Line { runs } => runs
+                    .iter()
+                    .map(|r| r.text.full())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                Part::Ctl(c) => format!("[{} {}]", c.ctl, c.target),
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "Verdict not read.",
+                "up next: Dispatch held.",
+                "[runner fleet-dispatch]",
+                "moves: 3 requeued"
+            ]
+        );
+        // NEGATIVE CONTROL: a rail with no verdict line draws no line and no control.
+        assert!(verdict(&Rail::default()).is_empty());
     }
 }

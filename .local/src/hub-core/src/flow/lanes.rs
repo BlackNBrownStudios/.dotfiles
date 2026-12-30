@@ -8,7 +8,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::pipeline::Pipeline;
 use crate::queue::{Queue, State};
-use crate::table::{Row, Summary, Val};
+use crate::table::{Keys, Row, Summary, Val};
 use crate::view::{self, Cell, Col, Part, Row as ViewRow, Section, Table, Tone};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -120,6 +120,15 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
     })
 }
 
+/// The lanes of the live queue and the snapshot's read, or why there are none: an unread queue
+/// lists no items, which is an error, never a table of nothing live.
+pub fn read(queue: &Queue, p: Result<Option<&Pipeline>, &str>) -> Result<Option<Lanes>, String> {
+    if !queue.errors.is_empty() {
+        return Err(Shown::joined(&queue.errors, "; "));
+    }
+    p.map(|p| lanes(Some(queue), p)).map_err(str::to_string)
+}
+
 /// Whether an item queued at `queued` (RFC 3339) was in the queue when the record was read at
 /// `as_of`; unknown either way counts as not, so a missing time never reads as a writer fault.
 fn before(queued: Option<&str>, as_of: Option<i64>) -> bool {
@@ -133,16 +142,40 @@ pub const ID: &str = "flow-ln";
 /// The least room the item column gets on a narrow terminal.
 const ITEM: usize = 24; // mechanism: the page's shape on every terminal, not a per-host choice
 
-/// The lanes in their own section: when the record was read and the live items it lacks, then the
-/// table. `rows` are the rows the view keeps (`l.rows` cut), `view` its search, sort and pager,
-/// `now` the clock the read time is said against.
-pub fn section(l: &Lanes, rows: &[LaneRow], view: Option<Summary>, now: i64) -> Section {
-    let mut parts: Vec<Part> = note(l, now).into_iter().collect();
-    parts.push(Part::table(table(l, rows, view)));
+/// The fold's key on the web.
+pub const FOLD: &str = "lanes";
+
+/// The lanes in their own section, in a fold named by how many items it holds: when the record was
+/// read and the live items it lacks, then the table of the rows `k` keeps (its search, sort and
+/// pager). With the queue or the record unread, the fold says why and holds no table, never an
+/// empty one that reads as nothing live. `now` is the clock the read time is said against.
+pub fn section(read: Result<Option<Lanes>, String>, k: &Keys, now: i64) -> Section {
+    let name = "Items by time in stage";
+    let (name, parts) = match read {
+        Ok(Some(l)) => {
+            let (rows, view) = k.cut(&l.rows, crate::layout::page_rows("lanes"));
+            let name = format!("{name}, {}", view.total);
+            let mut parts: Vec<Part> = note(&l, now).into_iter().collect();
+            parts.push(Part::table(table(&l, &rows, Some(view))));
+            (name, parts)
+        }
+        Ok(None) => (
+            name.into(),
+            vec![super::stats::not_read(
+                "Lanes",
+                "the snapshot has no lanes yet",
+            )],
+        ),
+        Err(e) => (name.into(), vec![super::stats::not_read("Lanes", &e)]),
+    };
     Section {
         id: "lanes",
         head: None,
-        parts,
+        parts: vec![Part::Fold {
+            fold: view::Fold::web(FOLD),
+            name: Shown::note_kept(&name),
+            parts,
+        }],
     }
 }
 
@@ -193,14 +226,16 @@ fn table(l: &Lanes, rows: &[LaneRow], view: Option<Summary>) -> Table {
 }
 
 fn cells(r: &LaneRow) -> Vec<Cell> {
+    // The title as the queue cuts it, whole on hover; an item with none reads by its slug.
     let title = if r.title.full().is_empty() {
         r.slug.as_str()
     } else {
-        r.title.full()
+        r.title.text()
     };
     let mut out = vec![
         Cell {
             href: Some(Link::to(Kind::Queue, &r.slug).href()),
+            tip: (!r.title.full().is_empty()).then(|| r.title.clone()),
             ..Cell::new(title)
         },
         Cell::new(&r.project),
@@ -341,5 +376,36 @@ mod tests {
         );
         // NEGATIVE CONTROL: a whole record read at no known time has no note.
         assert!(note(&Lanes::default(), 0).is_none());
+    }
+
+    #[test]
+    fn the_lanes_fold_counts_its_items_and_an_unread_record_says_why_with_no_table() {
+        let q = HashMap::new();
+        let k = Keys::of(&q, PRE);
+        let l = Lanes {
+            rows: vec![LaneRow {
+                slug: "a".into(),
+                ..LaneRow::default()
+            }],
+            ..Lanes::default()
+        };
+        let fold = |s: Section| match s.parts.into_iter().next() {
+            Some(Part::Fold { fold, name, parts }) => (fold.key, name.full().to_string(), parts),
+            p => panic!("{p:?}"),
+        };
+        let (key, name, parts) = fold(section(Ok(Some(l)), &k, 0));
+        assert_eq!((key, name.as_str()), (FOLD, "Items by time in stage, 1"));
+        assert!(matches!(&parts[..], [Part::Table(t)] if t.id == ID && t.rows.len() == 1));
+        // NEGATIVE CONTROL: an unread record, or none, draws no table, only why.
+        for (read, why) in [
+            (Err("bad json".to_string()), "Lanes not read: bad json"),
+            (Ok(None), "Lanes not read: the snapshot has no lanes yet"),
+        ] {
+            let (_, name, parts) = fold(section(read, &k, 0));
+            assert_eq!(name, "Items by time in stage");
+            assert!(
+                matches!(&parts[..], [Part::Line { runs }] if runs[0].text.full() == why && runs[0].tone == Tone::Bad)
+            );
+        }
     }
 }
