@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # agent-pane.sh - the guard in front of a scripted line typed into a Claude pane by target.
 # Typing itself is `agent-panel send`'s alone; this only decides whether there is exactly one
-# pane to type into. Sourced by agent-request (send --session) and agent-voice.
+# pane to type into. Sourced by agent-request (send --session); agent-voice runs fleet's pane_guard.rs.
 
 # pane_one <where> <rows>: ROWS are the `agent-panel list --json` lines that match one target,
 # WHERE names that target for the human. Sets PANE to the one row's pane and returns 0.

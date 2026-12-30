@@ -110,16 +110,18 @@ function qParams() {
 // The backlog is the agent board's open rows with fleet-dispatch's ranking joined on
 // (/api/tasks/backlog, tasks rows), read while the backlog's panel is picked (on its pick, on the
 // snapshot's own event and after a board verb, which can move its row) and dropped when another
-// is. The rows are the shared table under their own view keys (cq, cs, csort, cdir, cpg): the
-// server searches every row and sends one page, with the pager under it.
-const CAND_COLS = { order: ["#", "n"], project: ["project"], id: ["key"], title: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
+// is. The server describes the panel once (hub_core::flow::backlog, the `page` it sends): its
+// table is the shared table under its own view keys (cq, cs, csort, cdir, cpg), searched over
+// every row and sent one page at a time, with the pager under it.
+const qCandTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "c");
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: Q_CANDS,
   hint: "search, or project:dotfiles", state: { msg: "", dropping: null, why: "" },
   // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
   got: (t) => { if (!qCandShown()) t.data = null; },
   wrap: (h) => `<div data-tbl="c">${h}</div>`,
-  head: (t) => qCandHead(t), body: (t) => qCandBody(t), render: () => qCandPaint(),
+  table: (t) => qCandTbl(t.data)?.view, head: (t) => qCandHead(t),
+  body: (t) => { const x = qCandTbl(t.data); return x ? viewRows(x) : ""; }, render: () => qCandPaint(),
 });
 
 // The stages table on Stats (/api/flow/stats, hub-core flow/strip.rs `stats`): one row per main
@@ -717,38 +719,19 @@ function qCandActs(c) {
     : CAND_ACTS[v] ? `<button class="btn sm" data-cact="${v}" data-k="${k}"${pendingAttrs(qCandPend(v, c))}>${CAND_ACTS[v]}</button>` : "").join(" ");
 }
 
-// One cell of a ranked row, by its column's key: rank, project, id, title, how it would start
-// (hub-core's label) with its board verbs, why, and each reason nothing would start it (bad on an
-// urgent row).
-function qCandCell(key, c, L) {
-  switch (key) {
-    case "order": return `<td class="n">${c.order ?? ""}</td>`;
-    case "project": return `<td>${tblLink(L.project, c.project)}</td>`;
-    case "id": return `<td>${esc(c.id || "")}</td>`;
-    case "title": return `<td class="wrap">${esc(shownFull(c.title))}</td>`;
-    case "start": return `<td class="${c.held ? "warn" : ""}">${esc(c.start || "")} ${qCandActs(c)}</td>`;
-    case "why": return `<td class="wrap muted">${esc(shownFull(c.why))}</td>`;
-    case "blocked": return `<td>${(c.blocked || []).map((b) => `<span class="cchip ${c.priority === "urgent" ? "bad" : "warn"}">${esc(shownFull(b))}</span>`).join(" ") || "-"}</td>`;
-    default: return `<td></td>`;
-  }
-}
-// A row's cells in the server's column order, as tblHead draws the headers.
-const qCandRow = (c, L, cols = Object.keys(CAND_COLS)) => `<tr>${cols.map((k) => qCandCell(k, c, L)).join("")}</tr>`;
+// A start cell's board verbs (hub_core::view::Ctl `cand`), on the row's board address.
+Object.assign(VIEW_CTL, { cand: (c) => ` ${qCandActs(c.board)}` });
 
-function qCandBody(t) {
-  const d = t.data, v = d.table, rows = d.rows || [], cols = v.columns.map((c) => c.key).filter((k) => CAND_COLS[k]);
-  if (!rows.length) return tblEmpty(v, "No open board row to start.");
-  return tblPanel(tblHead(v, CAND_COLS), rows.map((c, i) => qCandRow(c, tblLinks(v, i), cols)));
-}
-
-// Over the bar (a failed re-read is tblTab's stalePanel, above it): urgent rows blocked, a board verb's answer, the projects worked on today
-// that no worker covers, and the auto count with the read time.
+// Over the bar (a failed re-read is tblTab's stalePanel, above it): a board verb's answer, then
+// the section's own lines (urgent rows blocked, why rows are blocked, the projects worked on today
+// that no worker covers) and its head's auto count with the read time.
 function qCandHead(t) {
-  const d = t.data, gap = d.uncovered || [];
-  return (d.urgent_blocked ? `<div class="cline warn">${d.urgent_blocked} urgent blocked</div>` : "") +
-    (t.msg ? errPanel(t.msg) : "") +
-    (gap.length ? `<div class="cline warn">Worked on today, and no worker covers a row: ${gap.map(esc).join(", ")}</div>` : "") +
-    `<div class="cline muted"><b>auto</b> ${d.auto}${d.as_of ? `, <b>as of</b> ${esc(d.as_of)}` : ""}</div>`;
+  const s = t.data.page?.[0];
+  if (!s) return t.msg ? errPanel(t.msg) : "";
+  const lead = s.parts.slice(0, s.parts.findIndex((p) => p.kind === "table"));
+  const says = s.head?.says ? `, ${esc(shownFull(s.head.says))}` : "";
+  return (t.msg ? errPanel(t.msg) : "") + viewParts(lead) +
+    (s.head?.count ? `<div class="cline muted">${esc(s.head.count)}${says}</div>` : "");
 }
 
 // The backlog's panel: its rows once read, else the read's error or the wait.
@@ -766,15 +749,27 @@ function qCandPaint() {
   if (!qcd.repaint()) paint($("qc-fold"), qCandFold(), qst.open);
 }
 
+// Each shown row's board address, from its start cell's control.
+const qCandBoards = (d) => (qCandTbl(d)?.rows || []).map((r) => r.cells.find((c) => c.ctl?.board)?.ctl.board).filter(Boolean);
+
+// The task column's text of the row at address `k`, which a done line names.
+function qCandTitle(d, k) {
+  const t = qCandTbl(d);
+  const i = (t?.cols || []).findIndex((c) => c.key === "title");
+  const r = (t?.rows || []).find((x) => x.cells.some((c) => c.ctl?.board && qCandId(c.ctl.board) === k));
+  return r?.cells[i]?.v;
+}
+
 // A row is found by its address (`qCandId`) in the panel's rows, as the board finds it. `body` is
 // the verb and its own fields; the row's address is added here, as board.js sends it. A priority
 // shows at once and holds over the re-read the board's cache answers from before the write; its
 // raw carries the priority, so the row's raw becomes the one the server answers (`row`), the
 // address a second pick sends before that re-read lands.
 async function qBoard(k, body, pending) {
-  const c = (qcd.data?.rows || []).find((r) => qCandId(r) === k);
+  const c = qCandBoards(qcd.data).find((b) => qCandId(b) === k);
   if (!c) return;
-  const at = (d, f) => { const x = d?.rows?.find((r) => qCandId(r) === k); return x ? (f(x), d) : undefined; };
+  const title = qCandTitle(qcd.data, k) || c.id;
+  const at = (d, f) => { const x = qCandBoards(d).find((b) => qCandId(b) === k); return x ? (f(x), d) : undefined; };
   const prio = body.verb === "priority";
   const run = mutate({
     action: "board-write", params: { ...body, profile: c.profile, project: c.project, owner: c.owner, raw: c.raw }, pending,
@@ -785,7 +780,7 @@ async function qBoard(k, body, pending) {
   qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
   const r = await run;
-  if (r) qcd.msg = r.output || `${body.verb} ${c.id || shownFull(c.title)}: done.`;
+  if (r) qcd.msg = r.output || `${body.verb} ${title}: done.`;
   qcd.render();
 }
 

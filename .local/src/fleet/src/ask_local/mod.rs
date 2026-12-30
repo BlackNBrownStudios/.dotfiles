@@ -11,6 +11,7 @@ mod free;
 mod tests;
 
 use crate::json::{self, Value};
+use crate::text::say;
 use crate::{spawn, var};
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
@@ -429,7 +430,7 @@ impl Session<'_> {
             turn.push(("user", line));
             match self.call(&turn, &self.o.route, None, false) {
                 Ok(answer) => {
-                    say(&format!("{answer}\n\n"));
+                    say(format!("{answer}\n\n"));
                     turn.push(("assistant", answer));
                     msgs = turn;
                 }
@@ -439,12 +440,6 @@ impl Session<'_> {
         }
         Ok(())
     }
-}
-
-/// `text` on stdout; a reader that closed early (`| head -1`) ends the write quietly, as SIGPIPE ended the bash.
-fn say(text: &str) {
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
 /// Piped or file stdin, read whole with its trailing newlines dropped: an inherited socket or tty
@@ -509,7 +504,7 @@ fn run_with(args: &[String]) -> Result<(), Stop> {
         other => other?,
     };
     if !o.raw {
-        say(&format!("{answer}\n"));
+        say(format!("{answer}\n"));
     }
     Ok(())
 }
