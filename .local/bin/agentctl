@@ -289,14 +289,6 @@ systemd_show() {
 unit_state() { systemd_show "agentctl@${1}.service" ActiveState; }
 unit_substate() { systemd_show "agentctl@${1}.service" SubState; }
 unit_result() { systemd_show "agentctl@${1}.service" Result; }
-unit_restarts() { systemd_show "agentctl@${1}.service" NRestarts; }
-unit_exitstatus() { systemd_show "agentctl@${1}.service" ExecMainStatus; }
-
-unit_pid() {
-    local pid
-    pid=$(systemd_show "agentctl@${1}.service" MainPID)
-    [ "$pid" = "0" ] && echo "" || echo "$pid"
-}
 
 unit_uptime() {
     local started
@@ -785,11 +777,11 @@ cmd_status() {
     inbox=$(agent_field "$name" INBOX)
     state=$(unit_state "$name")
     substate=$(unit_substate "$name")
-    pid=$(unit_pid "$name")
+    pid=$(systemd_show "agentctl@${name}.service" MainPID); [ "$pid" != 0 ] || pid=""
     uptime=$(unit_uptime "$name")
-    restarts=$(unit_restarts "$name")
+    restarts=$(systemd_show "agentctl@${name}.service" NRestarts)
     result=$(unit_result "$name")
-    lastexit=$(unit_exitstatus "$name")
+    lastexit=$(systemd_show "agentctl@${name}.service" ExecMainStatus)
     nextrun=$(unit_next_run "$name")
 
     printf '%s [%s]\n' "$name" "$kind"
