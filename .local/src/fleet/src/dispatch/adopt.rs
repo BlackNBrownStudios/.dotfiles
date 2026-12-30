@@ -326,7 +326,7 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
 }
 
 /// The head sha of a PR still open at the head the report read, for the report can be hours old and a
-/// push since makes its checks and mergeable another commit's. Read by forge-pr's view where ref-forge says, as the briefs and agent-land
+/// push since makes its checks and mergeable another commit's. Read by agent-core forge view where ref-forge says, as the briefs and agent-land
 /// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
 /// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
 /// so it waits for the remote or the map to name it.

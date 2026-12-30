@@ -58,3 +58,9 @@ fj_pr_json() {
   jq -cn --argjson n "$1" --argjson m "$2" --arg st "$3" --arg r "$4" --arg s "$5" \
     '{number: $n, merged: $m, state: $st, head: {ref: $r, sha: $s}, base: {repo: {full_name: "o/game"}}}'
 }
+# fj_page <PR json>... -> a full Forgejo page of them (agent-core forge api PAGE, 50), so a read pages on past it:
+# the rest are PRs on branch `filler`, each touched when the last given one was.
+fj_page() {
+  printf '%s\n' "$@" | jq -sc '.[-1] as $l | . + [range(50 - length) | {number: (1000 + .), merged: false, state: "open",
+    head: {ref: "filler", sha: "f"}, base: {repo: {full_name: "o/game"}}} + ($l | {updated_at} | with_entries(select(.value)))]'
+}

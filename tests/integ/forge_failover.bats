@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# forge-failover: the drill for home-config docs/gitops.md "Failover", on throwaway repos. "GitHub" and
+# agent-core forge failover: the drill for home-config docs/gitops.md "Failover", on throwaway repos. "GitHub" and
 # "Forgejo" are local bare repos that git's url.insteadOf maps the remotes' real-looking URLs to, so the
 # checkout keeps github.com and a Forgejo host in its config (what forge-guard reads) while no network is
 # touched. gh is a stub that logs its arguments. The live forge-drill (a scratch repo on both forges) is
@@ -10,10 +10,13 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  FF="$REPO_ROOT/.local/bin/forge-failover"
   GUARD="$REPO_ROOT/.claude/hooks/forge-guard.py"
   T="$SANDBOX/drill"
   mkdir -p "$T/bin"
+  # The verb as one command, for run and net.
+  FF="$T/bin/forge-failover"
+  printf '#!/bin/sh\nexec agent-core forge failover "$@"\n' > "$FF"
+  chmod +x "$FF"
   export FORGE_STATE_DIR="$SANDBOX/state/forge"
   export FORGE_GH="$T/bin/gh" GH_LOG="$T/gh.log"
   printf '#!/bin/sh\necho "$*" >> "$GH_LOG"\n[ -z "$GH_FAIL" ] || exit 1\n' > "$T/bin/gh"
@@ -67,7 +70,7 @@ commit() { g -C "$T/hc" commit --allow-empty -m "$1"; }
   assert_output ''
   run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; forge_canonical '$T/hc'"
   assert_failure
-  run bash -c ". '$REPO_ROOT/.local/lib/forge-pr.sh'; so_forge_remote '$T/hc'"
+  run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; so_forge_remote '$T/hc'"
   assert_failure 1
   run net "$FF" status hc
   assert_output --partial 'on since'

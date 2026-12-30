@@ -93,8 +93,8 @@
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
-# shellcheck source=../../lib/forge-pr.sh
-. "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
+# shellcheck source=../../lib/origin-repo.sh
+. "${SELF%/*}/../../lib/origin-repo.sh" || exit 1
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../lib/crate-links.sh

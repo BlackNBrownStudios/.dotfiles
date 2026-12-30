@@ -36,7 +36,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh"   # review reads a PR through forge-pr view
+  export SS_FIXTURE="$GHD"
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -154,7 +154,7 @@ merged_pr() {
 # answers with head.ref as a merged PR's deleted branch reads, and the ledger files its runs under
 # #12: one red, one green, and one before the PR opened, which is out of the count
 stub_forgejo() {
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
   export RBW_FIXTURE="$SANDBOX/rbw"; mkdir -p "$RBW_FIXTURE"
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   cat > "$SANDBOX/bin/curl-fj" <<'STUB'

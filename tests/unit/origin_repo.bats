@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # origin-repo.sh: the one origin URL -> <owner>/<repo> parse. Before it, agent-land, fleet-sessions,
-# forge-pr.sh and tmux/worktree.sh each had their own, and they disagreed
+# the forge library and tmux/worktree.sh each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
 bats_require_minimum_version 1.5.0
@@ -331,14 +331,14 @@ checkout_fixture() {
   git -C "$CLONE" remote add origin https://github.com/o/r.git
   printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
   # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
-  local ref_rc='. "$1/forge-pr.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
+  local ref_rc='. "$1/origin-repo.sh"; rc=0; so_forgejo_repo "$2" >/dev/null || rc=$?; echo "repo rc=$rc"'
   local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
-  # NEGATIVE CONTROL: the built lib reads the ref as gh (rc 1) and lists the host's helper keys
+  # NEGATIVE CONTROL: the built lib reads the clone as GitHub's (rc 1) and lists the host's helper keys
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
-  assert_line 'ref rc=1'; assert_line 'env rc=0 keys=2'
-  # Unbuilt: the ref is unread (past 2, so no caller reads it as gh), the env fails and names the build
+  assert_line 'repo rc=1'; assert_line 'env rc=0 keys=2'
+  # Unbuilt: the repo is unread (127, past 2, so no caller reads it as GitHub's), the env fails and names the build
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
-  assert_line 'ref rc=3'; assert_line 'env rc=127 keys=none'
+  assert_line 'repo rc=127'; assert_line 'env rc=127 keys=none'
   assert_output --partial 'fleet-forge is not built at'
   run -127 bash -c '. "$1/origin-repo.sh"; forge_ready' _ "$lib"
   # host_creds says so and still runs git, so autopull's GitHub fetch pulls the commit that builds it
@@ -442,8 +442,8 @@ STUB
 }
 
 # The fix holds only while no fetch in agent-land or a lib goes around repo_fetch: a raw `git fetch` in code
-# (not in a comment or a message) fails here. agent-land is Rust, so its fetches are `forge-pr fetch` (repo_fetch as a
-# program), and a git argument list there that opens with "fetch" is the raw one.
+# (not in a comment or a message) fails here. agent-land is Rust, so its fetches are `agent-core forge fetch` (forge_pr/fetch.rs, run in
+# process), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
   # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster

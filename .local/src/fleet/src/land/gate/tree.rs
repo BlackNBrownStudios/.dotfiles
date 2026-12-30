@@ -375,7 +375,7 @@ mod tests {
             s.on(&format!("--is-ancestor {rev} origin/main"), 1, "", "");
         }
         s.ok("git merge-base --is-ancestor", "")
-            .ok("forge-pr fetch", "");
+            .ok("agent-core forge fetch", "");
         s.ok(
             "git rev-list --first-parent --merges origin/main..HEAD",
             merges,
@@ -401,7 +401,7 @@ mod tests {
             &["aaaa1111^1", "cafe2222cafe2222^2"],
         );
         assert_eq!(got, Ok("--merge".into()));
-        assert_eq!(s.count("forge-pr fetch . 0 origin"), 1);
+        assert_eq!(s.count("agent-core forge fetch . 0 origin"), 1);
         assert_eq!(s.count("--is-ancestor cafe2222cafe2222^2"), 2);
         // NEGATIVE CONTROL: a merge-up of the base (second parent on it) squashes
         let (_, got) = method_of("cafe2222cafe2222\n", &[]);
@@ -415,7 +415,7 @@ mod tests {
         let off = ["aaaa1111^1", "bbbb2222^1", "bbbb2222^2"];
         let (s, got) = method_of("aaaa1111\nbbbb2222\n", &off);
         assert_eq!(got, Ok("--squash".into()));
-        assert_eq!(s.count("forge-pr"), 0);
+        assert_eq!(s.count("agent-core forge"), 0);
     }
 
     /// A landing that asked for a merge commit reads no merge: only a squash can drop a parent.

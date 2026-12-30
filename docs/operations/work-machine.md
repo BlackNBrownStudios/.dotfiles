@@ -1,6 +1,6 @@
 # Work machine
 
-A work machine carries only a clean core of this repo: shell, editor, terminal, desktop, and a Claude Code config with the core rules and no fleet hooks. The fleet's own tools (`tmx`, `wt`, `pr-land`, `tmux-tags`, the `/one-shot`, `/go` and `/wind-down` skills and the wind-down hooks) are not linked: the human, 2026-12-29, uses almost none of them there. Nothing of the private overlay or the agent fleet is linked, run or scheduled there, and Claude runs only under the work organization's login.
+A work machine carries only a clean core of this repo: shell, editor, terminal, desktop, and a Claude Code config with the core rules and no fleet hooks. The fleet's own tools (`tmx`, `wt`, `tmux-tags`, the `/one-shot`, `/go` and `/wind-down` skills and the wind-down hooks) are not linked: the human, 2026-12-29, uses almost none of them there. Nothing of the private overlay or the agent fleet is linked, run or scheduled there, and Claude runs only under the work organization's login.
 
 ## How a machine becomes one
 
@@ -24,7 +24,7 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
 | Claude hooks | `~/.claude/settings.json` is `.claude/settings.json`, this repo's project file, so the same file applies when Claude works in `~/.dotfiles`: it runs large-read-guard and failed-output-note only, and the manifest links those two hooks and `hooklib.py`. The fleet file (`.claude/fleet/settings.json`), its Stop coordinator and the other hooks stay off |
 | tmux | `~/.tmux.conf` is `work-machine/tmux.conf`: it sources the shared `.tmux.conf` and unbinds every key and hook that calls a fleet tool (`tmx`, `wt`, `tmux-tags`, the fleet panels), so a bare `tmux` starts the default server and no key errors |
-| `/one-shot`, `/go`, `/wind-down`, `tmx`, `wt`, `pr-land` | not linked |
+| `/one-shot`, `/go`, `/wind-down`, `tmx`, `wt` | not linked |
 | `claude`, `cl` | refuse to start when logged in to another organization, naming both; `auth`, `mcp`, `update`, `doctor` and `--version` always run |
 
 The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-role.sh` (scripts) and `.ai-rc` (the shell). No file means a personal machine, and nothing changes.

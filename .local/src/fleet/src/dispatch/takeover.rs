@@ -70,7 +70,7 @@ fn git(dir: &str, args: &[&str]) -> (bool, String) {
 }
 
 /// branch_pr: `<owner>/<repo>#<N>` of the newest open or merged PR whose head is exactly the item's pushed
-/// branch and sha, read from the project's checkout through forge-pr branch-prs (gh on GitHub, the API on a
+/// branch and sha, read from the project's checkout through agent-core forge branch-prs (gh on GitHub, the API on a
 /// Forgejo-canonical checkout). A PR at an older head (the run pushed more after it) or one closed unmerged
 /// is no proof for that work: takeover_branch owns it. None when there is none, the item has no branch, or
 /// the forge cannot be read. The sha's committer date, when the checkout has the commit, bounds a Forgejo
@@ -325,13 +325,13 @@ mod tests {
         mapped(&s, &scratch, "/r/game");
         s.ok("git -C /r/game show", "1767000000\n");
         s.ok(
-            "forge-pr branch-prs",
+            "agent-core forge branch-prs",
             r#"[{"number":7,"state":"OPEN","headRefOid":"abc1234","repo":"o/game"}]"#,
         );
         let i = it(r#"{"project":"game","branch":"fix/x@abc1234"}"#);
         assert_eq!(branch_pr(&i).as_deref(), Some("o/game#7"));
         assert_eq!(
-            s.count("forge-pr branch-prs /r/game fix/x abc1234 1767000000"),
+            s.count("agent-core forge branch-prs /r/game fix/x abc1234 1767000000"),
             1,
             "{:?}",
             s.log()
@@ -341,15 +341,15 @@ mod tests {
             branch_pr(&it(r#"{"project":"nope","branch":"fix/x@abc1234"}"#)),
             None
         );
-        assert_eq!(s.count("forge-pr"), 1);
+        assert_eq!(s.count("agent-core forge"), 1);
         drop(s);
         let s = Script::new();
         mapped(&s, &scratch, "/r/game");
         s.on("git -C /r/game show", 128, "", "bad object");
-        s.on("forge-pr branch-prs", 1, "", "forge down");
+        s.on("agent-core forge branch-prs", 1, "", "forge down");
         assert_eq!(branch_pr(&i), None, "an unread forge is no PR");
         assert_eq!(
-            s.count("forge-pr branch-prs /r/game fix/x abc1234 "),
+            s.count("agent-core forge branch-prs /r/game fix/x abc1234 "),
             1,
             "a commit it lacks bounds no read: {:?}",
             s.log()
@@ -364,7 +364,7 @@ mod tests {
         mapped(&s, &scratch, "/r/game");
         s.ok("git -C /r/game show", "");
         s.ok(
-            "forge-pr branch-prs",
+            "agent-core forge branch-prs",
             r#"[{"number":6,"state":"OPEN","headRefOid":"abc1234","repo":"o/game"}]"#,
         );
         s.ok("agent-queue show w-1 --json", r#"{"pr":"o/game#6"}"#);
@@ -386,7 +386,7 @@ mod tests {
         // --no-branch reads no forge and takes the open_pr:
         item_with_branch_pr("w-1", "s", true, i.clone());
         assert_eq!(
-            s.count("forge-pr branch-prs"),
+            s.count("agent-core forge branch-prs"),
             1,
             "--no-branch read the forge"
         );

@@ -64,7 +64,7 @@ The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budg
 |---|---|---|---|
 | playground gate pollers (`bash`, `ci-gate.sh`) | 27,371 | `pr view` per branch 3,219; `gh_rate_wait`'s two header probes after every failed call, limit or not, 4,326 | playground items for `gh_rate_wait` and the `gate-line.py` start path |
 | `schedules-sync` | 21,107 | one `runs/N` read per run, 8,127 for the playground | its own item: cache finished runs, batch per repo |
-| `agent-queue` | 6,625 | 5,241 failed `pr view` of home-config PRs on the GitHub mirror, uncached | this change (re-measure on the next day's log): `pr_state` reads a Forgejo-canonical PR from Forgejo (`so_pr_view`), off the GitHub budget, and caches a failed read for `AGENT_QUEUE_PR_TTL` (120 s) |
+| `agent-queue` | 6,625 | 5,241 failed `pr view` of home-config PRs on the GitHub mirror, uncached | this change (re-measure on the next day's log): `pr_state` reads a Forgejo-canonical PR from Forgejo (`agent-core forge view`), off the GitHub budget, and caches a failed read for `AGENT_QUEUE_PR_TTL` (120 s) |
 | `fleet-assess` | 3,011 | the `-i actions/workflows` header probe, every pass (it reads `X-Ratelimit-Resource: core` now, the bucket `rate_limit` already shows for free) | its own item: cache the probe for the cadence |
 
 ## Reading the log

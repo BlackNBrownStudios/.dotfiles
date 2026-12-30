@@ -54,7 +54,7 @@ fn one_repo_ref(pr: &str, it: &Value) -> bool {
     is_repo_ref(pr) && !pr.contains(char::is_whitespace) && split.is_empty()
 }
 
-/// A PR a headless agent-land can take: one GitHub ref of an item that is not split. As pr_fj: ref-forge exits 0 for a
+/// A PR a headless agent-land can take: one GitHub ref of an item that is not split. ref-forge exits 0 for a
 /// Forgejo PR, 1 and 2 for GitHub's, past 2 for a forge it cannot read (never read as GitHub).
 pub(super) fn takes(pr: &str, it: &Value) -> bool {
     let project = key_text(it, "project");

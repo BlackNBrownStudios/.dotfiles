@@ -50,8 +50,8 @@ gh_head() {
 }
 
 @test "adopt-prs: a stranded PR that changes .github/workflows is stamped needs:workflow-scope, one too big for GitHub's files list from the checkout, one that does not is not (ar-8572)" {
-  # #23's diff is too big for GitHub to list (422 not_available): so_gh_pr_files reads base...head from the project's
-  # clone, whose remote is named o/game so so_pr_dir trusts it; its head adds a workflow.
+  # #23's diff is too big for GitHub to list (422 not_available): agent-core forge files reads base...head from the
+  # project's clone, whose remote is named o/game so forge_pr::pr_dir trusts it; its head adds a workflow.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add origin "$SANDBOX/o/game.git"
@@ -77,29 +77,29 @@ gh_head() {
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
   # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
-  run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
+  run agent-core forge files --lines o/game 23 "$SANDBOX/repos/game"
   assert_success
   assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
-@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+@test "agent-core forge files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
   git -c init.defaultBranch=main init -q "$SANDBOX/empty"
   stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
     "pr view 31 "*) exit 1 ;; "pr view 32 "*) echo "aaaa bbbb" ;; esac'
-  run so_gh_pr_files o/game 30
+  run agent-core forge files o/game 30
   assert_failure 1
   assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
-  run so_gh_pr_files o/game 31 "$SANDBOX/empty"
+  run agent-core forge files o/game 31 "$SANDBOX/empty"
   assert_failure 1
   assert_output --partial 'gh pr view gave no base and head'
-  run so_gh_pr_files o/game 32 "$SANDBOX/empty"
+  run agent-core forge files o/game 32 "$SANDBOX/empty"
   assert_failure 1
   assert_output --partial 'git fetch in'
-  run so_gh_pr_files o/game 33
+  run agent-core forge files o/game 33
   assert_failure 1
   assert_output '{"message":"Not Found"}'
-  run so_gh_pr_files o/game 34
+  run agent-core forge files o/game 34
   assert_failure 1
   assert_output --partial 'no error body on stdout'
 }
@@ -135,30 +135,33 @@ gh_head() {
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read from its forge's API, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example/o/game.git
   project game beta "$SANDBOX/repos/game"
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   : > "$SANDBOX/prs.jsonl"
   local h=fedcba9876543210fedcba9876543210fedcba98
   PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
   PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
-  # #11's bare ref resolves to no Forgejo repo (no remote or map names it), so it would be read on the GitHub mirror.
-  stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
+  # #11's bare ref resolves to no Forgejo repo (no remote or map names o/other), so it would be read on the GitHub mirror.
+  stranded git.example/o/other#11 SUCCESS UNKNOWN https://git.example/o/other/pulls/11
   gh_head
-  # forge-pr's ref-forge and view answer for the Forgejo host; every other verb is the repo's own.
-  stub forge-pr "case \"\$1\" in
-    ref-forge) r=\$2; [ \"\${r##*#}\" = 11 ] || echo \"git.example/\${r%#*}\" ;;
-    view) echo \"so_pr_view \$2 \$4 \$5\" >> '$NOTES_FIXTURE/calls.log'; echo fedcba9876543210fedcba9876543210fedcba98 ;;
-    *) exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\" ;;
-  esac"
+  # Forgejo's API answers #9 and #10 open at head h.
+  jq -cn --arg h "$h" '{number: 9, state: "open", merged: false, head: {sha: $h}}' > "$NOTES_FIXTURE/fj.pr"
+  stub curl-fj 'cat >/dev/null; url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"
+case "$url" in */pulls/9 | */pulls/10) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 ;; esac'
   run adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
-  [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
+  [ -z "$(agent-queue show pr-o-other-11 --json 2>/dev/null)" ] || fail "pr-o-other-11 was adopted on a ref that reads another forge"
   run cat "$FLEET_DISPATCH_JOURNAL"
-  assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but neither a remote of'
+  assert_output --partial 'adopt-prs: PR git.example/o/other#11 is stranded, but neither a remote of'
   assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
   assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
-  assert_called 'so_pr_view o/game#9 state,headRefOid '
+  run grep -qE '/repos/o/game/pulls/9([?]|$)' "$NOTES_FIXTURE/fj.urls"
+  assert_success
   assert_not_called 'gh pr view'
 }
 
@@ -569,7 +572,7 @@ fj_adopt_closed() {
   jq -c '[.comments[] | {id: 1, body, created_at: .createdAt, user: {login: "kb"}}]' "$NOTES_FIXTURE/pr.close.json" > "$NOTES_FIXTURE/fj.comments"
 }
 
-# ar-10706: so_pr_view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
+# ar-10706: the Forgejo PR view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
 @test "reap: an adopt item whose Forgejo PR closed citing a superseding PR is cancelled as done and its row dropped, read from the API (ar-10706)" {
   fj_adopt_closed "Superseded by #3608, which runs fast shards as job pods."
   run cmd_reap

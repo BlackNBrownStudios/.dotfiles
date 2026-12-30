@@ -25,14 +25,14 @@ const FAILED: &str = "notes ingest record --stage land --action land-failed";
 /// agent-land's own file, which a hot-file case changes on both sides with no readable hunk (so near).
 const OWN_FILE: &str = ".local/bin/agent-land";
 
-/// A Forgejo landing of PR 42 on POLICY whose git and forge-pr calls answer from S: HEAD is clean against the base
+/// A Forgejo landing of PR 42 on POLICY whose git and agent-core forge calls answer from S: HEAD is clean against the base
 /// unless a case scripts otherwise, and each read of how far it is behind answers the next of BEHIND_SEQ, the last
 /// repeating. Rules a case adds after this lose to these, so a case scripts its own answers first.
 fn forgejo(s: &Script, policy: &str, behind_seq: &[u64]) -> Land {
     for n in behind_seq {
         s.ok(BEHIND, &n.to_string());
     }
-    s.ok("forge-pr fetch", "").ok(AHEAD, "").ok(TRIAL, "tree");
+    s.ok("agent-core forge fetch", "").ok(AHEAD, "").ok(TRIAL, "tree");
     s.ok("git merge-base HEAD origin/main", "mb");
     s.on("git rev-parse -q --verify HEAD^2", 1, "", "");
     // no submodules to follow after a merge-up
@@ -74,7 +74,7 @@ fn a_merge_up_fetches_and_pushes_the_remote_the_pr_is_on() {
     l.c.remote = "forgejo".into();
     assert_eq!(land(&mut l), Ok(()));
     assert_eq!(s.count("git push -q forgejo HEAD:refs/heads/pr-42"), 1);
-    assert_eq!(s.count("forge-pr fetch . 0 forgejo"), 3);
+    assert_eq!(s.count("agent-core forge fetch . 0 forgejo"), 3);
     // NEGATIVE CONTROL: nothing names origin
     assert_eq!(s.count("origin"), 0, "{:?}", s.log());
 }

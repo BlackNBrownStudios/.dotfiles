@@ -277,7 +277,7 @@ OUT
   assert_output --partial 'failed queue item fix-crash (PR O/game#12 closed unmerged)'
   [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "Forgejo asked for a GitHub ref"
   grep -q '^gh pr view 12 -R O/game ' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for O/game"
-  # the same checkout under forge-failover lands on GitHub; a ref naming its Forgejo remote still reads Forgejo
+  # the same checkout under agent-core forge failover lands on GitHub; a ref naming its Forgejo remote still reads Forgejo
   rm -rf "$SANDBOX/repos/game/.forgejo"
   git -C "$SANDBOX/repos/game" remote set-url forgejo https://git.example.test/f/game.git
   started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'

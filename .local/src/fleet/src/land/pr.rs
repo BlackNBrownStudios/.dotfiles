@@ -12,7 +12,7 @@
 //!   both (`read_query`); a PR the forge lost exits 3, as fleet-forge's pr does.
 //! - `pr-edit-body`: stdin (after the token line) becomes the PR body.
 //! - `pr-files`: the PR's changed paths on Forgejo, one a line, a rename's old path too (GitHub stays
-//!   so_gh_pr_files, which reads a diff too big for GitHub from the checkout).
+//!   forge_pr gh-files, which reads a diff too big for GitHub from the checkout).
 //! - `pr-statuses -- SHA`: the commit's statuses as one JSON array, every page.
 //! - `pr-post-status -- SHA STATE CONTEXT DESCRIPTION`: one commit status on SHA.
 //! - `pr-head-checks -- SHA`: Forgejo's statuses on SHA in gh's check shape.
@@ -156,11 +156,26 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
 fn from_root(cmd: &mut Command, pr: &Pr, gone: bool) {
     if gone {
         cmd.current_dir("/");
-        let held = !crate::var("GH_REPO").is_empty();
-        if pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held {
-            cmd.env("GH_REPO", pr.owner_repo());
+        if let Some(repo) = gh_repo(pr) {
+            cmd.env("GH_REPO", repo);
         }
     }
+}
+
+/// [`reaped`] of an in-process `agent-core forge` call: its children run from `/`, GH_REPO set.
+pub(crate) fn reaped_sys(sys: &mut crate::forge_pr::Sys, pr: &Pr) {
+    if std::env::current_dir().is_err() {
+        sys.cwd = Some("/".into());
+        if let Some(repo) = gh_repo(pr) {
+            sys.env.push(("GH_REPO".into(), repo));
+        }
+    }
+}
+
+/// The GH_REPO a reaped call sets: the PR's repo, unless one is set or the ref names none.
+fn gh_repo(pr: &Pr) -> Option<String> {
+    let held = !crate::var("GH_REPO").is_empty();
+    (pr.owner_repo().contains('/') && pr.pr_ref.contains('#') && !held).then(|| pr.owner_repo().to_string())
 }
 
 /// gh, its stdout on success (a warning on stderr is dropped), else what

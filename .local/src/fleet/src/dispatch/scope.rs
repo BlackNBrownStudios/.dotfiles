@@ -3,10 +3,10 @@
 //! adopt-prs reads it in process; reap reaches it as `fleet-dispatch store workflow-scope --pr <pr>`
 //! with the item on stdin (stamp_workflow_scope, lib/adopt.sh).
 //!
-//! `<pr>` is `<owner>/<repo>#<n>` or a number of the item's own project repo. The list is forge-pr's
-//! `files` (so_gh_pr_files on GitHub: the files API, a too-big diff read from the project's checkout), one gh
+//! `<pr>` is `<owner>/<repo>#<n>` or a number of the item's own project repo. The list is agent-core forge's
+//! `files` (gh-files on GitHub: the files API, a too-big diff read from the project's checkout), one gh
 //! call a requeue, never a pass; a list it cannot read, or an item it could not read, stamps nothing
-//! and says why in the log (so_gh_pr_files names its reason).
+//! and says why in the log (forge_pr gh-files names its reason).
 
 use super::sys::{forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge, split_ref};
 use crate::ask::scope::{with_tag, TAG};

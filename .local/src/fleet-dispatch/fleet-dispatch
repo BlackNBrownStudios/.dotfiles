@@ -299,17 +299,17 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 '
 
 # The registry's own resolver (project-name.sh): project_repo_path <project> is the checkout its code lives
-# in, so_pr_dir <ref> <project> the one an item's PR merged into.
+# in, `agent-core forge dir <ref> <project>` the one an item's PR merged into.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
-# Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
-# one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
+# Every registry lookup in this run reads dispatch's map, the forge reads' project lookup too:
+# one assignment, not a PROJECT_MAP_FILE= prefix per call, which the old forge-pr callers lacked (au-33).
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/plan-phases.sh
 . "$HERE/../lib/plan-phases.sh"
-# shellcheck source=../lib/forge-pr.sh
-. "$HERE/../lib/forge-pr.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
+# shellcheck source=../lib/origin-repo.sh
+. "$HERE/../lib/origin-repo.sh"   # forge_canonical, so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
 . "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh

@@ -394,7 +394,7 @@ awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <
 # a PR in the merge queue always is, merge_queue_parked) at a head no lander then took (land_tries: that head is the lander's). agent-land's finish files its After deploy: and after-merge steps,
 # then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it, and one
 # that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass keeps:
-# settle_item's unstuck case). 1 for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge pr_fj cannot
+# settle_item's unstuck case). 1 for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge agent-core forge ref-forge cannot
 # read): it closes as before.
 merged_handoff() { local apr fj; apr=$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$3")
   { awaits_checks "$3" || jq -e '(.headless_land // "" | split(" ")[0] // "") as $h | $h != "" and $h != (.land_tries // "" | split(" ")[1] // "")' <<<"$3" >/dev/null; } && [[ "$apr" == */*#* ]] && fj=$(pr_fj "$3" "$apr") && [ -z "$fj" ] || return 1
@@ -454,7 +454,7 @@ settle_closed() {
 # is the caller's read of it (reap_settle, settle_sessionless), so the state and fields come from that one read. Closed by the session: nothing to do.
 # Still open, it goes by its PR's state (merged: when the item has one, else item_pr_state): MERGED records merged: and is done ok, unless agent-land holds its landing (merged_handoff) (and
 # a board row still started closes on merge proof, close_row), OPEN waits in review/ for the merge
-# (where a --pr-only run leaves it), CLOSED is failed; a state its forge cannot read (so_pr_view), or a bare pr: whose PR
+# (where a --pr-only run leaves it), CLOSED is failed; a state its forge cannot read (agent-core forge view), or a bare pr: whose PR
 # lacks the item's stamp, leaves it for the next pass. No PR but a `report` (a doc+ask kind's
 # doc, a stack-review report) is done ok: that was the deliverable. A review item with neither stays
 # parked. Any other item with neither is failed, the reason in note.

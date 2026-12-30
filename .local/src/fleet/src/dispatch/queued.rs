@@ -27,7 +27,7 @@ fn refs(it: &Value) -> Vec<String> {
 /// Whether the GitHub PR is queued: Ok(false) for a PR on no GitHub forge, Err with gh's words for a
 /// read that failed.
 fn queued(pr: &str, project: &str) -> Result<bool, String> {
-    // As pr_fj (lib/core.sh): 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
+    // ref-forge: 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
     if !matches!(
         forge_pr(&["ref-forge", pr, &pr_dir(pr, project)], false).code,
         1 | 2

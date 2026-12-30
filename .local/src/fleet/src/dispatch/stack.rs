@@ -121,9 +121,9 @@ pub(super) fn stack_base(
     Ok(Some(Base { why, sha, cwd }))
 }
 
-/// so_pr_dir's checkout of the PR's repo, or empty when `cwd` is to hold it. None when the ref names
-/// its repo (`<owner>/<repo>#<N>`) and neither holds it: so_pr_dir found none and no remote of `cwd`
-/// has that repo's name. By name alone, as so_pr_dir trusts a checkout (ar-6805): a remote under
+/// forge_pr::pr_dir's checkout of the PR's repo, or empty when `cwd` is to hold it. None when the ref names
+/// its repo (`<owner>/<repo>#<N>`) and neither holds it: forge_pr::pr_dir found none and no remote of `cwd`
+/// has that repo's name. By name alone, as forge_pr::pr_dir trusts a checkout (ar-6805): a remote under
 /// another name (a renamed repo) holds the item until the map names its checkout. A `cwd` with no
 /// remote URL to read counts as holding it, so it moves nothing it cannot tell apart.
 /// Why: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine

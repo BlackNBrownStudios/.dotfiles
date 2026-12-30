@@ -345,7 +345,7 @@ sandbox_detach_env() {
 }
 
 # The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
-SANDBOX_REPO_BINS=(ask-resume settings forge-pr fleet-host-run fleet-host-panel)
+SANDBOX_REPO_BINS=(ask-resume settings fleet-host-run fleet-host-panel)
 
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
@@ -358,8 +358,8 @@ sandbox_stubs() {
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
-  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
-  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
+  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `fleet-host-run` too: the
+  # agent-queue front runs it from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
   # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and

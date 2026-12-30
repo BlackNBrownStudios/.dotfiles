@@ -11,8 +11,8 @@ and merged with `gh pr merge` 22 seconds later, from a dotfiles session that had
 home-config worktree, so the home-config lessons never loaded. The mirror's reject-pull-requests
 workflow closes a PR only after it opens, too late to stop that merge.
 
-`forge-failover on <repo>` writes a state file under ~/.local/state/forge/ (FORGE_STATE_DIR) that turns
-the guard off for that repo while Forgejo is down: GitHub is where it lands until `forge-failover off`.
+`agent-core forge failover on <repo>` writes a state file under ~/.local/state/forge/ (FORGE_STATE_DIR) that turns
+the guard off for that repo while Forgejo is down: GitHub is where it lands until `agent-core forge failover off`.
 
 Denied in such a checkout: `gh pr create`, `gh pr merge`, and `git push` to a github.com remote
 (an ssh Host alias is resolved with `ssh -G`). The checkout is the one each segment runs in: the
@@ -165,7 +165,7 @@ def resolve(base, path):
 
 
 def failover_on(top):
-    """True while `forge-failover on` has the repo landing on GitHub: its state file exists. The key is
+    """True while `agent-core forge failover on` has the repo landing on GitHub: its state file exists. The key is
     the repo's GitHub name, origin-repo.sh's forge_repo_name."""
     state = os.environ.get("FORGE_STATE_DIR") or os.path.expanduser("~/.local/state/forge")
     if not (os.path.isdir(state) and os.listdir(state)):

@@ -637,7 +637,7 @@ pub(super) fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<Stri
     pr_line(&pr, &project, &format!("{fields},body"), &mine)
 }
 
-/// One live read of a PR (forge-pr view) as `agent-core pr-ci line` prints it, nothing when `pick`
+/// One live read of a PR (agent-core forge view) as `agent-core pr-ci line` prints it, nothing when `pick`
 /// passes over the PR; a refusal of either shows on stderr. The rule is a program here and no import:
 /// it is in fleet-sessions, a layer above this one.
 pub(super) fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Result<String, i32> {

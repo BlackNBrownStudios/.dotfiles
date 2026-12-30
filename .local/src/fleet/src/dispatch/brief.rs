@@ -162,7 +162,7 @@ enum Forge {
     /// `host/owner/repo`, on Forgejo: gh reads the GitHub mirror, whose same number is another PR (ar-6518).
     Forgejo(String),
     GitHub,
-    /// The forge could not be read, with forge-pr's exit: said, never read as GitHub.
+    /// The forge could not be read, with agent-core forge's exit: said, never read as GitHub.
     Unread(i32),
 }
 
@@ -184,7 +184,7 @@ impl Forge {
 }
 
 fn unread(rc: i32) -> String {
-    format!("which forge it is on could not be read here (pr_fj rc {rc}), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR")
+    format!("which forge it is on could not be read here (agent-core forge ref-forge rc {rc}), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR")
 }
 
 fn number(pr: &str) -> &str {

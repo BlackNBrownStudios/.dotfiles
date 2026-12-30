@@ -159,8 +159,8 @@ fn an_item_whose_pr_names_the_repos_pre_move_name_lands_its_own_pr_under_the_for
     // NEGATIVE CONTROL: with no answer from the forge, old/r#42 is another open PR.
     let s = quiet();
     s.on("gh repo view old/r", 1, "", "")
-        .ok("forge-pr dir", "/x/r\n")
-        .ok("forge-pr view", "OPEN");
+        .ok("agent-core forge dir", "/x/r\n")
+        .ok("agent-core forge view", "OPEN");
     let mut l = on(&s, "ship", it);
     l.canon_item_refs();
     assert_eq!(l.c.of("pr"), "old/r#42");
@@ -171,7 +171,7 @@ fn an_item_whose_pr_names_the_repos_pre_move_name_lands_its_own_pr_under_the_for
     let s = quiet();
     s.ok("gh repo view old/r", "o/r\n")
         .ok("agent-queue show ship --json", it)
-        .ok("forge-pr gh-files", "a.txt\n")
+        .ok("agent-core forge gh-files", "a.txt\n")
         .ok("agent-queue", "");
     let mut l = on(&s, "ship", it);
     l.canon_item_refs();

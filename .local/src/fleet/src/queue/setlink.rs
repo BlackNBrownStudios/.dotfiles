@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 const SET_USAGE: &str = "usage: agent-queue set <slug> [--file <done item file>] <key=value>...";
 const LINK_USAGE: &str =
     "usage: agent-queue link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]";
-/// The exit of a forge read that found no such PR or repo (so_pr_view's 3, gh's answer).
-const EX_NO_PR: i32 = 3; // mechanism: lib/forge-pr.sh so_pr_view's exit contract
+/// The exit of a forge read that found no such PR or repo (forge_pr view's 3, gh's answer).
+const EX_NO_PR: i32 = 3; // mechanism: forge_pr::view's exit contract
 
 /// The fields a set may write. Identity fields (slug, queued) are not settable: they are what the item is.
 /// `from` is, so a project rename can move a board origin, and `title` is, so an item whose plan changed
@@ -320,12 +320,12 @@ fn pr_known(
 struct Forge<'a>(&'a Path);
 
 impl Forge<'_> {
-    /// so_pr_dir: the checkout a ref's repo has here, empty for none.
+    /// forge_pr::pr_dir: the checkout a ref's repo has here, empty for none.
     fn dir(&self, r: &str, project: &str) -> String {
         add::probe(self.0, &["glue", "pr-dir", r, project]).1
     }
 
-    /// so_pr_view of one field: its exit and its value.
+    /// forge_pr view of one field: its exit and its value.
     fn view(&self, r: &str, dir: &str, field: &str) -> (i32, String) {
         add::probe(self.0, &["glue", "pr-view", r, dir, field])
     }

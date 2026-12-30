@@ -52,7 +52,7 @@ fn an_items_takes_close_before_its_move_to_done_so_the_move_pulls_no_row_after_i
     let it = r#"{"row":"agent-runtime:ar-7","takes":"agent-runtime:ar-8 agent-runtime:ar-9","state":"running"}"#;
     let c = Script::new();
     c.ok(SHOW, it)
-        .ok("forge-pr gh-files", "")
+        .ok("agent-core forge gh-files", "")
         .ok("agent-queue ", "");
     let mut l = landed(&c, "phase", it, "", "");
     assert!(l.record_merge().is_ok());
@@ -66,7 +66,7 @@ fn an_items_takes_close_before_its_move_to_done_so_the_move_pulls_no_row_after_i
     // NEGATIVE CONTROL: a --partial landing moves nothing and closes no row it takes
     let c = Script::new();
     c.ok(SHOW, it)
-        .ok("forge-pr gh-files", "")
+        .ok("agent-core forge gh-files", "")
         .ok("agent-queue ", "");
     let mut l = landed(&c, "phase", it, "", "");
     l.c.partial = true;
@@ -81,7 +81,7 @@ fn an_item_gets_the_pr_and_this_session_and_moves_to_done_and_one_with_no_row_cl
     c.env("CLAUDE_CODE_SESSION_ID", "sid-l")
         .env("AGENT_QUEUE_ITEM", "");
     c.ok(SHOW, it)
-        .ok("forge-pr gh-files", "")
+        .ok("agent-core forge gh-files", "")
         .ok("agent-queue ", "");
     let mut l = item(&c, "tidy-loader", it, "");
     assert!(l.record_item().is_ok());
@@ -206,7 +206,7 @@ fn a_row_linked_to_the_item_while_it_lands_closes_at_the_board_step_9890() {
     )
     .ok(BOARD, r#"{"rows":[]}"#)
     .ok(" done ", "")
-    .ok("forge-pr gh-files", "")
+    .ok("agent-core forge gh-files", "")
     .ok("agent-queue ", "");
     let mut l = item(&c, "shape-grow", "{}", "");
     assert!(l.row.is_none());

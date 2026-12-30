@@ -99,13 +99,13 @@ impl Sub {
         self.at("sub", &["rev-parse", "HEAD"])
     }
 
-    /// A script whose git and forge-pr calls run for real in the superproject's AT with these git variables.
+    /// A script whose git and agent-core forge calls (in process) run for real in the superproject's AT with these git variables.
     pub(crate) fn script(&self, at: &str) -> Script {
         let c = Script::new();
         ENV.iter().for_each(|(k, v)| {
             c.env(k, v);
         });
-        c.dir(&self.top.join(at)).real("git ").real("forge-pr ");
+        c.dir(&self.top.join(at)).real("git ").real("agent-core forge ");
         c
     }
 }

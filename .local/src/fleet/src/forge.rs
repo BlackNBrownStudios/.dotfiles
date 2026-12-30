@@ -1,20 +1,15 @@
-//! fleet-forge's verbs, each one bash function of origin-repo.sh or forge-pr.sh, which now
-//! call it (`fleet_forge`), so the rules live once, in agent-core's `forge`. The exit codes and
+//! fleet-forge's verbs, each once a bash function of origin-repo.sh; origin-repo.sh now
+//! calls them (`fleet_forge`), so the rules live once, in agent-core's `forge`. The exit codes and
 //! output are the functions' own:
 //!
 //! - `hosts`: so_forgejo_hosts, the listed hosts as one line with no newline.
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
-//! - `marked`, `canonical CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
+//! - `marked`, `canonical CHECKOUT`: exit 0 or 1. `repo-name`.
 //! - `checkout-key MAP CHECKOUT`: so_checkout_store_key, the key the PR store lists the checkout's repo
 //!   under, rc 1 when it has none. MAP is the project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
-//! - `pages REPO PATH [MAX]`: every item, one JSON array.
-//! - `pr REPO N`: gh's `pr view` shape, rc 3 when the forge lost the PR. `checks REPO SHA`: gh's
-//!   statusCheckRollup. `comments REPO N`: the PR's comments, oldest first, as gh's `comments`
-//!   field reads body and createdAt. `pr-files REPO N`: each path the PR changes, one a line, a rename's old path too;
-//!   `pr-lines REPO N` the same, each as `<lines added and deleted> TAB <path>` (`-` for no count).
 //!
 //! REPO is `HOST/OWNER/REPO`. Every API verb checks the host and reads the token itself: the one on
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
@@ -28,7 +23,7 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, checkout-key, auth, get)");
     EX_USAGE
 }
 
@@ -91,16 +86,6 @@ fn ok(b: bool) -> i32 {
     i32::from(!b)
 }
 
-fn print_json(line: Result<String, Fail>) -> i32 {
-    match line {
-        Ok(s) => {
-            println!("{s}");
-            0
-        }
-        Err(f) => fail(f),
-    }
-}
-
 /// `n` arguments at least, else the usage error.
 fn need(verb: &str, rest: &[String], n: usize) -> Result<(), i32> {
     if rest.len() < n {
@@ -152,11 +137,6 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
                 None => 1,
             })
         }
-        "failover-file" => {
-            one()?;
-            println!("{}", remote::failover_file(&rest[0], &state()).display());
-            Ok(0)
-        }
         _ => store_verb(verb, rest),
     }
 }
@@ -184,53 +164,22 @@ fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     let n = match verb {
         "auth" => 1,
-        "get" | "pages" | "checks" | "comments" | "pr" | "pr-files" | "pr-lines" => 2,
+        "get" => 2,
         _ => return Err(usage(&format!("unknown verb {verb}"))),
     };
     need(verb, rest, n)?;
-    let max = rest
-        .get(2)
-        .filter(|_| verb == "pages")
-        .map(|m| m.parse::<usize>());
-    let max = max.transpose().map_err(|_| usage("pages MAX is a count"))?;
-    // so_forgejo_pr fails 1 on any token failure, a host not listed too
-    let mut c = client(&rest[0]).map_err(|rc| if verb == "pr" { 1 } else { rc })?;
+    let mut c = client(&rest[0])?;
     let (repo, arg) = (&rest[0], rest.get(1).map_or("", String::as_str));
     Ok(match verb {
         "auth" => {
             println!("{}", c.token);
             0
         }
-        "get" => {
+        _ => {
             let r = c.get(repo, arg, &rest[2..]);
             let _ = std::io::stderr().write_all(&r.err);
             let _ = std::io::stdout().write_all(&r.body);
             r.rc
-        }
-        "pages" => print_json(api::json_line(&c.pages(repo, arg, max).map_err(fail)?)),
-        "pr-files" => {
-            for path in c.pr_files(repo, arg).map_err(fail)? {
-                println!("{path}");
-            }
-            0
-        }
-        "pr-lines" => {
-            for (lines, path) in c.pr_file_lines(repo, arg).map_err(fail)? {
-                let lines = lines.map_or("-".into(), |n| n.to_string());
-                println!("{lines}\t{path}");
-            }
-            0
-        }
-        "comments" => print_json(api::json_line(&c.comments(repo, arg).map_err(fail)?)),
-        "checks" => {
-            let all = c.statuses(repo, arg).map_err(fail)?;
-            let checks = api::checks(&all).map_err(|e| fail(Fail { rc: 1, err: e }))?;
-            print_json(api::json_line(&checks))
-        }
-        _ => {
-            let (pr, err) = c.pr(repo, arg).map_err(fail)?;
-            eprint!("{err}");
-            print_json(api::json_line(&pr))
         }
     })
 }
@@ -258,13 +207,7 @@ mod tests {
         assert_eq!(code(&[]), EX_USAGE);
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["marked"]), EX_USAGE);
-        assert_eq!(code(&["pr", "git.example.test/o/r"]), EX_USAGE);
-        assert_eq!(code(&["pr-files", "git.example.test/o/r"]), EX_USAGE);
-        assert_eq!(code(&["comments", "git.example.test/o/r"]), EX_USAGE);
-        // the MAX parse fails before the host check or a token read
-        assert_eq!(
-            code(&["pages", "git.example.test/o/r", "pulls", "x"]),
-            EX_USAGE
-        );
+        assert_eq!(code(&["get", "git.example.test/o/r"]), EX_USAGE);
+        assert_eq!(code(&["pr", "git.example.test/o/r", "1"]), EX_USAGE);
     }
 }

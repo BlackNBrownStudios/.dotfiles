@@ -35,7 +35,6 @@
 .local/bin/fleet-lease 485
 .local/bin/fleet-lease-page-drill 74
 .local/bin/fleet-node 647
-.local/bin/forge-failover 60
 .local/bin/gh 396
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
@@ -43,7 +42,6 @@
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
 .local/bin/pool-test-failures 111
-.local/bin/pr-land 65
 .local/bin/project-map 220
 .local/bin/project-map-doctor 547
 .local/bin/project-stage-check 801
@@ -65,7 +63,6 @@
 .local/lib/dispatch-wake.sh 107
 .local/lib/fleet-hosts.sh 94
 .local/lib/fleet-worker-panel.sh 328
-.local/lib/forge-pr.sh 171
 .local/lib/frontmatter.sh 51
 .local/lib/git-release.sh 203
 .local/lib/inbox-epics.sh 145

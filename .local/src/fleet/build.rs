@@ -75,11 +75,17 @@ const BOARD_KEYS: [(&str, &str); 5] = [
     ("BOARD_TAGS_ERE", "BOARD_TAGS_ERE"),
     ("SHAPE_TAG_ERE", "SHAPE_TAG_ERE"),
 ];
-/// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
-const PR_CI: [(&str, &str); 3] = [
+/// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs) and its red jobs (pr_ci_jobs.rs): fleet-sessions,
+/// agent-land and fleet-dispatch's Rust have no bash to export them.
+const PR_CI: [(&str, &str); 8] = [
     ("PR_CI_NO_VERDICT", "PR_CI_NO_VERDICT"),
     ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),
     ("PR_CI_HOOK_CUT_S", "PR_CI_HOOK_CUT_S"),
+    ("PR_CI_REGATE", "PR_CI_REGATE"),
+    ("PR_CI_PULL_CUT", "PR_CI_PULL_CUT"),
+    ("PR_CI_EXEC_CUT", "PR_CI_EXEC_CUT"),
+    ("PR_CI_HOOK_CUT", "PR_CI_HOOK_CUT"),
+    ("PR_CI_HOOK_CUT_SLACK", "PR_CI_HOOK_CUT_SLACK"),
 ];
 /// project-name.sh's first day of the release notes (release_state::refresh's facts).
 const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_SINCE")];

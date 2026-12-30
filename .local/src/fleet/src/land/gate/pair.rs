@@ -1,6 +1,6 @@
 //! A dotfiles item is split across the two repos, and the other half may be pushed with no PR yet, which no open-PR
 //! search sees. So before a full landing, a branch named for the item (<item> or <item>-*) on the pair checkout's origin
-//! with no PR in any state (forge-pr branch-prs reads the forge live) refuses it: the landing would close the item and its
+//! with no PR in any state (agent-core forge branch-prs reads the forge live) refuses it: the landing would close the item and its
 //! private queue doc turns red until that half lands. Why: ar-8413 closed on public #5420 while its private half sat on
 //! ar-8413-compact-bound with no PR, so queue doc stayed red on every private PR until #385 merged it (2026-12-10,
 //! ar-8778). A pair checkout that is absent is said and skipped; one whose origin or PRs cannot be read refuses, as every

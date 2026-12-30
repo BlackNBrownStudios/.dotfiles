@@ -1,6 +1,6 @@
 //! Which forge a checkout lands on: the Forgejo hosts a token may go to (so_forgejo_hosts), the
 //! remote on one of them (forgejo_remote, so_forge_remote) and whether Forgejo is the repo's
-//! canonical forge (forge_canonical: the mirror marker, and forge-failover's state). The URL rules
+//! canonical forge (forge_canonical: the mirror marker, and agent-core forge failover's state). The URL rules
 //! (url_host, url_repo, host_is_github, main_checkout) stay in origin-repo.sh too, since bash reads
 //! them in loops and on a worker from text; the cases here are origin_repo.bats's, so the two agree.
 
@@ -310,20 +310,20 @@ pub fn is_linked_checkout(dir: &str) -> bool {
     matches!((lines.next(), lines.next()), (Some(g), Some(c)) if !g.is_empty() && !c.is_empty() && g != c)
 }
 
-/// forge-failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
+/// agent-core forge failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
 pub fn state_dir() -> PathBuf {
     crate::paths::env_path("FORGE_STATE_DIR").unwrap_or_else(|| {
         crate::paths::state_under(&crate::paths::env_path("HOME").unwrap_or_default()).join("forge")
     })
 }
 
-/// The repo's failover state file; its one writer is forge-failover, and it exists exactly while the
+/// The repo's failover state file; its one writer is agent-core forge failover, and it exists exactly while the
 /// repo lands on GitHub. With no repo name, the state directory itself (never a file).
 pub fn failover_file(dir: &str, state: &Path) -> PathBuf {
     state.join(repo_name(dir).unwrap_or_default())
 }
 
-/// forge-failover has the repo landing on GitHub. An empty or missing state directory answers with
+/// agent-core forge failover has the repo landing on GitHub. An empty or missing state directory answers with
 /// no git call: every reader asks per checkout.
 pub fn failover_on(dir: &str, state: &Path) -> bool {
     let any = std::fs::read_dir(state).is_ok_and(|mut it| {

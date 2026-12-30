@@ -8,7 +8,8 @@ use std::path::Path;
 use agent_core::forge::remote::Hosts;
 
 use super::super::args::Args;
-use super::super::main::{config_env, forge_config};
+use super::super::main::forge_config;
+use crate::git_creds::config_env;
 use super::super::place::unmapped;
 use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
@@ -229,19 +230,19 @@ fn repo_outside_a_checkout_clones_the_repo_sparse_enters_the_prs_branch_and_the_
     let (mut l, dir) = cloning(&s, &scratch);
     // the scripted clone makes no dir, so the test does
     std::fs::create_dir_all(&dir).unwrap();
-    s.ok("forge-pr creds git clone", "")
+    s.ok("agent-core forge creds git clone", "")
         .ok("sparse-checkout set", "")
         .ok("gh pr view 42 -R o/r", "pr-42")
-        .ok("forge-pr fetch . 0 origin", "")
+        .ok("agent-core forge fetch . 0 origin", "")
         .ok("git checkout -q -B pr-42", "");
     assert_eq!(l.clone(NOWHERE), Ok(()));
     assert!(l.c.clone);
     let want = [
-        format!("forge-pr creds git clone -q --filter=blob:none --sparse https://github.com/o/r.git {dir}"),
+        format!("agent-core forge creds git clone -q --filter=blob:none --sparse https://github.com/o/r.git {dir}"),
         format!("git -C {dir} sparse-checkout set .github .agent-land config docs scripts tests"),
         format!("cd {dir}"),
         "gh pr view 42 -R o/r --json baseRefName,headRefName,isCrossRepository -q select(.isCrossRepository | not) | .headRefName".into(),
-        "forge-pr fetch . 0 origin +refs/heads/pr-42:refs/remotes/origin/pr-42".into(),
+        "agent-core forge fetch . 0 origin +refs/heads/pr-42:refs/remotes/origin/pr-42".into(),
         "git checkout -q -B pr-42 --track origin/pr-42".into(),
     ];
     assert_eq!(s.log(), want);
@@ -273,7 +274,7 @@ fn a_clone_that_fails_refuses_the_landing_saying_why_and_leaves_no_clone_dir() {
     let (mut l, dir) = cloning(&s, &scratch);
     std::fs::create_dir_all(&dir).unwrap();
     s.on(
-        "forge-pr creds git clone",
+        "agent-core forge creds git clone",
         128,
         "",
         "fatal: repository not found",
@@ -314,7 +315,7 @@ fn a_repo_the_project_map_puts_on_forgejo_with_no_clone_of_it_is_refused_before_
 fn from_dot(s: &Script, clone: &str) -> Land {
     s.ok("git remote get-url origin", "git@github.com:o/dot.git")
         .ok("git remote", "origin")
-        .ok("forge-pr dir o/r#42", clone);
+        .ok("agent-core forge dir o/r#42", clone);
     let mut l = on_item(s, "ship", "{}");
     l.c.repo = "o/r".into();
     (l.c.head, l.c.head_ref) = (HEAD.into(), "pr-42".into());
@@ -340,7 +341,7 @@ fn mapped(s: &Script, scratch: &Scratch) -> (Land, String) {
     let clone = scratch.0.join("r").display().to_string();
     std::fs::create_dir_all(&clone).unwrap();
     s.ok("git rev-parse HEAD", "5eed5eed5eed5eed")
-        .ok("forge-pr fetch . 0 origin +refs/heads/pr-42", "");
+        .ok("agent-core forge fetch . 0 origin +refs/heads/pr-42", "");
     let mut l = from_dot(s, &clone);
     assert_eq!(l.home(None), Ok(true));
     (l, clone)

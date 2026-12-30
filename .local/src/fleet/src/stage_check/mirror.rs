@@ -99,38 +99,17 @@ fn fetch(m: &str, url: &str, refspec: &str, forgejo: &str) -> bool {
 
 /// The git config a fetch of URL needs here, as `GIT_CONFIG_*` pairs after the caller's: on the
 /// Forgejo host, with a bot token on file, the credential helper that asks this checkout's
-/// forgejo-token (origin-repo.sh so_forgejo_git_env, which keeps its own for wt and the hooks). A
+/// forgejo-token (crate::git_creds). A
 /// GitHub URL is https already, so it needs none (host_creds only turns ssh remotes to https).
 fn creds(url: &str, forgejo: &str) -> Vec<(String, String)> {
-    let home = crate::var("HOME");
-    let token = crate::var_or(
-        "FORGEJO_TOKEN_FILE",
-        &format!("{home}/.config/forgejo/token"),
-    );
-    let has_token = std::fs::metadata(&token).is_ok_and(|m| m.len() > 0);
-    let Ok(local) = crate::front::local() else {
-        return Vec::new();
-    };
-    if forgejo.is_empty() || !has_token || !url.starts_with(&format!("https://{forgejo}/")) {
+    use crate::git_creds::{caller_count, config_env, forgejo_helper, helper_pairs};
+    if forgejo.is_empty() || !url.starts_with(&format!("https://{forgejo}/")) {
         return Vec::new();
     }
-    let bin = local
-        .join("bin/forgejo-token")
-        .to_string_lossy()
-        .replace('\'', "'\\''");
-    let helper = format!("!f() {{ [ \"$1\" = get ] || return 0; t=$(FORGEJO_TOKEN_RBW=false '{bin}') || return 1; printf 'username=token\\npassword=%s\\n' \"$t\"; }}; f");
-    let key = format!("credential.https://{forgejo}.helper");
-    let n: usize = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
-    let pairs = [(key.clone(), String::new()), (key, helper)];
-    let mut env: Vec<(String, String)> = (n..)
-        .zip(pairs)
-        .flat_map(|(i, (k, v))| {
-            [
-                (format!("GIT_CONFIG_KEY_{i}"), k),
-                (format!("GIT_CONFIG_VALUE_{i}"), v),
-            ]
-        })
-        .collect();
-    env.push(("GIT_CONFIG_COUNT".into(), (n + 2).to_string()));
-    env
+    let Some(helper) = forgejo_helper() else {
+        return Vec::new();
+    };
+    let pairs = helper_pairs(&[forgejo], &helper);
+    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    config_env(caller_count(), &pairs)
 }

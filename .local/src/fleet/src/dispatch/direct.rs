@@ -433,13 +433,9 @@ impl Run<'_> {
     }
 }
 
-/// so_pr_view's state of the PR, read by the shared forge program (forge-pr), MERGED or not.
+/// The PR's state as `agent-core forge view` reads it, MERGED or not.
 fn merged(pr: &str, here: &str) -> bool {
-    let Ok(local) = crate::front::local() else {
-        return false;
-    };
-    let tool = local.join("bin/forge-pr").display().to_string();
-    sys::read(&[&tool, "view", pr, here, "state", ".state"], None).out == "MERGED"
+    sys::forge_pr(&["view", pr, here, "state", ".state"], false).out.trim() == "MERGED"
 }
 
 #[cfg(test)]

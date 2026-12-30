@@ -1,7 +1,7 @@
 //! The Forgejo client: which hosts a token may go to, which remote a checkout lands on, and the API
 //! reads and writes, through curl with the token on its stdin. The one copy of these rules: the
-//! fleet crate's `fleet-forge` bin is the CLI over it, and `.local/lib/origin-repo.sh` and
-//! `.local/lib/forge-pr.sh` call that bin (`fleet_forge`) for every function this replaced
+//! fleet crate's `fleet-forge` bin is the CLI over it, and `.local/lib/origin-repo.sh` calls that
+//! bin (`fleet_forge`) for every function this replaced
 //! (so_forgejo_hosts, so_forge_remote, forge_canonical, so_forgejo_auth, so_forgejo_get, the PR,
 //! statuses and checks reads). The seams are the env names the bash read: SO_FORGEJO_HOSTS,
 //! AGENTCTL_CONF_DIR, FORGE_STATE_DIR, SO_CURL, SO_RBW, SO_FORGEJO_ENTRY, SO_FORGEJO_GATE_WAIT and SO_FORGEJO_GATE_TRIES.

@@ -91,15 +91,15 @@ stores_fresh() {
   [ "${!var}" = yes ]
 }
 
-# pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
-# on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
-# reads the GitHub mirror, whose same number is another PR (ar-6518). A forge it cannot read (so_ref_forgejo past
-# rc 2: an unbuilt fleet-forge) is that rc, never gh: the brief says so (brief.rs). rc 2, a Forgejo-canonical
-# clone with no listed remote, keeps the ref's GitHub reading, as before.
+# pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (agent-core forge
+# ref-forge on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
+# reads the GitHub mirror, whose same number is another PR (ar-6518). A forge it cannot read (ref-forge past rc 2: an
+# unbuilt fleet-forge) is that rc, never gh. rc 2, a Forgejo-canonical clone with no listed remote, keeps the ref's
+# GitHub reading, as before. settle.sh's merged_handoff is its caller.
 pr_fj() {
   local fj rc=0
   [[ "$2" == */*#* ]] || return 0
-  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) || rc=$?
+  fj=$(agent-core forge ref-forge "$2" "$(agent-core forge dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) || rc=$?
   case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
 }
 
@@ -473,7 +473,7 @@ runnable_read() {
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
 
-# The verbs that start, brief and settle steer by forge answers (so_forge_remote, so_ref_forgejo: a brief's
+# The verbs that start, brief and settle steer by forge answers (so_forge_remote, agent-core forge ref-forge: a brief's
 # checkout line, a merge's proof remote), so past the lease an unbuilt fleet-forge stops them (forge_ready, its
 # message on stderr) rather than reading every Forgejo repo as GitHub.
 main() {

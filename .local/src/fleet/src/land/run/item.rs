@@ -567,7 +567,7 @@ impl Land {
     fn merge_of(&self, r: &str) -> Gate<String> {
         let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
         let (fields, query) = ("state,mergeCommit", ".mergeCommit.oid // .state");
-        let (rc, out, err) = run(&mut self.c.forge_cmd(&["view", r, &dir, fields, query]));
+        let crate::ask::sys::Ran { code: rc, out, err } = self.c.forge(&["view", r, &dir, fields, query]);
         if !err.is_empty() {
             eprintln!("{err}");
         }
@@ -576,7 +576,7 @@ impl Land {
             3 => Ok("CLOSED".into()),
             // gate: none
             _ => die(format!(
-                "reading {r} from its forge failed (so_pr_view rc {rc}): re-run"
+                "reading {r} from its forge failed (agent-core forge view rc {rc}): re-run"
             )),
         }
     }

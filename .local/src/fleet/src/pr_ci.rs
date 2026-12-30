@@ -186,7 +186,7 @@ fn hides_red(check: &Value, group: &[&Value]) -> bool {
         })
 }
 
-/// A FAILURE of a job that ran no step (`stepCount` 0, which pr_ci_steps adds; the rollup itself
+/// A FAILURE of a job that ran no step (`stepCount` 0, which pr_ci_jobs::steps adds; the rollup itself
 /// has no steps): GitHub failed it having run none, most often a runner lost before the job began
 /// (ar-8164). A container or services image that cannot start looks the same and costs its head's
 /// one rerun first. The one home of the rule; [`job_unstarted`] applies it to a job's own facts.
@@ -333,7 +333,7 @@ impl<'a> Checks<'a> {
         Value::Arr(self.reds().map(one).collect())
     }
 
-    /// A FAILURE that carries pullCut (pr_ci_steps adds it): every failure annotation of the job is
+    /// A FAILURE that carries pullCut (pr_ci_jobs::steps adds it): every failure annotation of the job is
     /// PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any
     /// test ran (PR 5268 run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's
     /// or a notes part's test step, or a binary job's build or upload step (ar-11447), cut at its own
@@ -506,7 +506,7 @@ mod tests {
         check("shell tests", name, end, run, 1, from, to)
     }
 
-    /// `check` with one more field, as pr_ci_steps adds stepCount and pullCut.
+    /// `check` with one more field, as pr_ci_jobs::steps adds stepCount and pullCut.
     fn with(check: &str, extra: &str) -> String {
         format!("{},{extra}}}", check.strip_suffix('}').unwrap())
     }

@@ -301,7 +301,6 @@ taken_over() {
 
 @test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
   fj_branch_item
-  export SO_FORGEJO_PAGE=2   # read by forge-pr, a child of the branch-pr op
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
 p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; echo "[]"'
   local now it head
@@ -313,7 +312,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   ago() { TZ=${2:-UTC} date -d "@$((now - $1))" +%FT%T%:z | sed 's/+00:00$/Z/'; }
   fjpr() { fj_pr_json "$1" false open "$2" "${4:-$head}" | jq -c --arg u "$3" '. + {updated_at: $u}'; }
   # Opened seconds ago: page 1, and page 1 already reaches PRs last touched before the commit (less the skew), so it is the only page read.
-  printf '[%s,%s]' "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 172800 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  fj_page "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 172800 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
   printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page2"
   run dispatch_store branch-pr <<<"$it"
   assert_success
@@ -321,8 +320,8 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls" || fail 'the list was not read most recently updated first'
   refute grep -q 'page=2' "$NOTES_FIXTURE/fj.urls"
   # The restarted run's PR, last touched 20 hours ago, long before its start, is found on page 2; page 3 is past the commit.
-  printf '[%s,%s]' "$(fjpr 9 other "$(ago 5)")" "$(fjpr 8 other "$(ago 7200 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
-  printf '[%s,%s]' "$(fjpr 7 work "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
+  fj_page "$(fjpr 9 other "$(ago 5)")" "$(fjpr 8 other "$(ago 7200 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  fj_page "$(fjpr 7 work "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
   printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page3"
   : > "$NOTES_FIXTURE/fj.urls"
   run dispatch_store branch-pr <<<"$it"
@@ -332,7 +331,7 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   refute grep -q 'page=3' "$NOTES_FIXTURE/fj.urls"
   # NEGATIVE CONTROL: a head the checkout does not have reads every page, as before, so a PR past any cutoff is found.
   local gone=0123456789abcdef0123456789abcdef01234567
-  printf '[%s,%s]' "$(fjpr 7 other "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
+  fj_page "$(fjpr 7 other "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
   printf '[%s]' "$(fjpr 5 work "$(ago 200000)" "$gone")" > "$NOTES_FIXTURE/fj.page3"
   : > "$NOTES_FIXTURE/fj.urls"
   run dispatch_store branch-pr <<<"$(jq -c --arg b "work@$gone" '.branch = $b' <<<"$it")"

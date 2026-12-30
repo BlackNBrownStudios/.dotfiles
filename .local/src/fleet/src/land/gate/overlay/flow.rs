@@ -1,4 +1,4 @@
-//! The overlay gate over two sandbox repos, real git and the real forge-pr fetch. These were agent_land_overlay.bats
+//! The overlay gate over two sandbox repos, real git and the in-process agent-core forge fetch. These were agent_land_overlay.bats
 //! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
 //! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
 //! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
@@ -75,12 +75,12 @@ fn g(dir: &str, args: &[&str]) -> String {
     git(&all).unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")))
 }
 
-/// A script for one case: a call through `crate::output` to the sandbox repos' git, the real forge-pr fetch, the
+/// A script for one case: a call through `crate::output` to the sandbox repos' git, the in-process forge fetch, the
 /// agent-core the gate built or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
     let s = Script::new();
     s.real("git")
-        .real("forge-pr")
+        .real("agent-core forge ")
         .real("agent-core")
         .real("timeout");
     s
@@ -148,18 +148,12 @@ fn private_repo(top: &str) -> String {
     private
 }
 
-/// The vendored bats and the tools beside agent-land: the real forge-pr, its fetch lock under TOP, and the
-/// build-scope stub.
+/// The vendored bats and the build-scope stub beside agent-land.
 fn tools(top: &str) {
     exe(&format!("{top}/vendor/bats-core/bin/bats"), BATS);
     for d in ["bats-support", "bats-assert"] {
         std::fs::create_dir_all(format!("{top}/vendor/{d}")).unwrap();
     }
-    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
-    exe(
-        &format!("{top}/bin/forge-pr"),
-        &format!("#!/bin/sh\nWT_LOCK_DIR={top}/locks exec {real} \"$@\"\n"),
-    );
     exe(&format!("{top}/bin/build-scope"), BUILD_SCOPE);
 }
 
@@ -903,27 +897,27 @@ fn a_private_row_that_lands_while_the_gate_builds_counts_private_main_is_read_af
 fn another_fetch_in_the_private_checkout_after_the_gates_own_leaves_the_gate_reading_the_heads_it_fetched(
 ) {
     // ar-11558: a fetch in the shared private checkout by another landing (dotfiles-autopull, wt) rewrites its FETCH_HEAD
-    // between the gate's fetch and its read. The forge-pr wrapper replays that interleave with no timing: right after each
+    // between the gate's fetch and its read. The script replays that interleave with no timing: right after each
     // gate fetch there, it fetches the other ref, main after the PR head and the PR head after main. Read from FETCH_HEAD,
     // private main reads as #7's head and the red head passes, or #7's head reads as main and it is "still red with #7
     // applied".
     let mut f = Fx::new("ov-interleave");
     f.private_pr(7);
-    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
-    let (top, private) = (f.s.0.display().to_string(), f.private.clone());
-    exe(
-        &f.at("bin/forge-pr"),
-        &format!(
-            r#"#!/bin/sh
-WT_LOCK_DIR={top}/locks {real} "$@"; rc=$?
-case "$*" in
-  *refs/pull/7/head*) git -C {private} fetch -q origin main ;;
-  *main:*) git -C {private} fetch -q origin refs/pull/7/head ;;
-esac
-exit $rc
-"#
-        ),
-    );
+    let private = f.private.clone();
+    // Every other call runs for real, as in the cases that hold no script.
+    let s = Script::new();
+    s.real("");
+    let then = |after: &'static str| {
+        let private = private.clone();
+        move |args: &[String]| {
+            // The gate's own fetch, `timeout SECS git -C DIR fetch ...`, then the other landing's.
+            let own = std::process::Command::new("timeout").args(args).status();
+            assert!(own.is_ok_and(|st| st.success()), "the gate's fetch: {args:?}");
+            g(&private, &["fetch", "-q", "origin", after]);
+        }
+    };
+    s.effect("fetch -q origin +refs/pull/7/head:", then("main"))
+        .effect("fetch -q origin +main:", then("refs/pull/7/head"));
     let why = f.refused();
     assert!(!why.contains("still red with"), "{why}");
     assert!(

@@ -139,7 +139,7 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
 }
 
 /// A finished child's exit (128 plus the signal that killed it), stdout and stderr.
-fn ran_of(o: std::process::Output) -> Ran {
+pub(crate) fn ran_of(o: std::process::Output) -> Ran {
     use std::os::unix::process::ExitStatusExt;
     Ran {
         code: o

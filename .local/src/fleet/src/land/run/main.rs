@@ -7,6 +7,7 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Instant;
 
 use agent_core::forge::remote::{url_host, url_repo};
+use crate::git_creds::{config_env, GITHUB_SSH};
 
 use super::args::{self, Args};
 use super::{outage, place, Gate, Knobs, Land};
@@ -27,30 +28,9 @@ const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
 /// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
 /// git asks gh for the token over HTTPS.
-const GITHUB_SSH: [&str; 3] = [
-    "git@github.com:",
-    "ssh://git@github.com/",
-    "ssh://git@github.com:22/",
-];
-
-/// The variables that set git's config PAIRS after the N a caller set.
-pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-    let of = |(i, (key, value)): (usize, &(&str, &str))| {
-        [
-            (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
-            (format!("GIT_CONFIG_VALUE_{i}"), value.to_string()),
-        ]
-    };
-    let count = (
-        "GIT_CONFIG_COUNT".to_string(),
-        (n + pairs.len()).to_string(),
-    );
-    (n..).zip(pairs).flat_map(of).chain([count]).collect()
-}
-
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n = crate::git_creds::caller_count();
     for (key, value) in config_env(n, pairs) {
         std::env::set_var(key, value);
     }
@@ -539,15 +519,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn git_config_is_set_after_what_the_caller_set() {
-        let env = config_env(1, &[("a.b", "x"), ("c.d", "y")]);
-        let of = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(of("GIT_CONFIG_KEY_0"), None);
-        assert_eq!(of("GIT_CONFIG_KEY_1"), Some("a.b"));
-        assert_eq!(of("GIT_CONFIG_VALUE_2"), Some("y"));
-        assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
-    }
 
     /// ar-7581: a Forgejo landing keeps its ssh remote, and only a GitHub one sends
     /// git@github.com over https. Both stop fetches recursing into submodules.

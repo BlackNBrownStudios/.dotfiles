@@ -1,0 +1,145 @@
+//! `files` and `gh-files`: the paths a PR changes.
+
+use super::{failed, fetch, lines, pr_dir, ref_forgejo, said, Sys};
+use crate::ask::sys::Ran;
+
+/// Every path PR N of REPO changes, a rename's old path too, one a line; with --lines
+/// each as `<lines added and deleted> TAB <path>` (`-` when the forge or git gives no count, a binary
+/// file). Read on the PR's own forge (over the checkout given, else [`pr_dir`]'s): Forgejo's API when
+/// its repo there is exactly REPO, else [`gh_files`]. The forge answers a ref no remote names with
+/// the repo the checkout lands on, where the same number is another PR, whose files would lock the
+/// wrong paths; asked of GitHub alone, a home-config PR was a 404 and its item locked by task text
+/// (ar-11166). A failure's reason is on stderr for Forgejo, on stdout for GitHub. One try at a proxy
+/// refusal: fleet-dispatch reads a list per open PR in one pass and keeps the last one it had
+/// (dispatch/locks.rs). ARGS: `[--lines] <owner/repo> <N> [checkout] [remote]`.
+pub(super) fn files(sys: &Sys, args: &[&str]) -> Ran {
+    let with = args.first() == Some(&"--lines");
+    let args = &args[usize::from(with)..];
+    let (repo, n) = (args[0], args[1]);
+    let given = args.get(2).copied().unwrap_or("");
+    let remote = args.get(3).copied().unwrap_or("");
+    let r = format!("{repo}#{n}");
+    let checkout = if given.is_empty() {
+        pr_dir(sys, &r, "")
+    } else {
+        given.to_string()
+    };
+    match ref_forgejo(sys, &r, &checkout) {
+        Ok(fj) if fj.split_once('/').map(|(_, p)| p) == Some(repo) => forgejo(&fj, n, with),
+        Ok(_) | Err(1) => gh_files(sys, with, repo, n, given, remote),
+        Err(rc) => failed(1, &format!("the forge of {r} could not be told (ref-forge rc {rc})")),
+    }
+}
+
+/// The paths of Forgejo PR N of FJ (`HOST/OWNER/REPO`), read once (no retry at a proxy refusal).
+fn forgejo(fj: &str, n: &str, with: bool) -> Ran {
+    let mut c = match crate::forge::client_for(fj, "") {
+        Ok(c) => c,
+        Err(f) => return failed(f.rc, f.err.trim_end()),
+    };
+    c.gate_tries = 1;
+    let got = if with {
+        c.pr_file_lines(fj, n).map(|all| {
+            all.into_iter()
+                .map(|(count, path)| format!("{}\t{path}", count.map_or("-".into(), |c| c.to_string())))
+                .collect::<Vec<_>>()
+        })
+    } else {
+        c.pr_files(fj, n)
+    };
+    match got {
+        Ok(all) => said(0, lines(&all)),
+        Err(f) => failed(f.rc, f.err.trim_end()),
+    }
+}
+
+/// gh-files: the paths of GitHub PR N of REPO, as [`files`] prints them. A diff too big for
+/// GitHub to list (its `not_available` error) is read from CHECKOUT's git between the PR's base and
+/// head, fetched from REMOTE (origin when empty). Every failure says why on stdout.
+pub(super) fn gh_files(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: &str) -> Ran {
+    let pre = if with {
+        "(.additions + .deletions | tostring) + \"\\t\""
+    } else {
+        "\"\""
+    };
+    let jq = format!(".[] | ({pre}) as $p | $p + .filename, (.previous_filename // empty | $p + .)");
+    let path = format!("repos/{repo}/pulls/{n}/files");
+    // stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
+    let r = sys.run(&["gh", "api", &path, "--paginate", "--jq", &jq]);
+    let out = r.out.trim_end_matches('\n');
+    if r.ok() {
+        return said(0, if out.is_empty() { String::new() } else { format!("{out}\n") });
+    }
+    if out.is_empty() {
+        return said(1, format!("gh api failed for {repo}#{n} with no error body on stdout\n"));
+    }
+    if !out.contains("not_available") {
+        return said(1, format!("{out}\n"));
+    }
+    match from_git(sys, with, repo, n, checkout, if remote.is_empty() { "origin" } else { remote }) {
+        Ok(all) => said(0, lines(&all)),
+        Err(why) => said(1, format!("the diff of {repo}#{n} is too big for GitHub to list{why}\n")),
+    }
+}
+
+/// The last line of TEXT.
+fn last_line(text: &str) -> &str {
+    text.trim_end_matches('\n').rsplit('\n').next().unwrap_or("")
+}
+
+/// The paths of PR N from CHECKOUT's git, or the end of the sentence that says why not.
+fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: &str) -> Result<Vec<String>, String> {
+    if checkout.is_empty() {
+        return Err(" and no checkout was given to read it from".into());
+    }
+    let q = ".baseRefOid + \" \" + .headRefOid";
+    let oids = sys.run(&["gh", "pr", "view", n, "-R", repo, "--json", "baseRefOid,headRefOid", "-q", q]);
+    let mut two = oids.out.split_whitespace();
+    let pair = oids.ok().then(|| (two.next(), two.next()));
+    let Some((Some(base), Some(head))) = pair else {
+        let err = last_line(&oids.err);
+        return Err(format!(", and gh pr view gave no base and head to read it from {checkout}: {err}"));
+    };
+    let got = fetch::fetch(sys, checkout, 0, &[remote, base, head]);
+    if !got.ok() {
+        let cause = got.out.trim_end_matches('\n');
+        return Err(format!(", and git fetch in {checkout} failed: {cause}"));
+    }
+    // A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
+    // --numstat --no-renames lists a rename as its two paths, each counted.
+    let stat: &[&str] = if with { &["--numstat", "--no-renames"] } else { &["--name-status", "-M"] };
+    let range = format!("{base}...{head}");
+    let mut args = vec!["diff"];
+    args.extend_from_slice(stat);
+    args.push(&range);
+    let diff = sys.git(checkout, &args);
+    if !diff.ok() {
+        let err = last_line(&diff.err);
+        return Err(format!(", and git diff {range} in {checkout} failed: {err}"));
+    }
+    Ok(diff.out.lines().filter(|l| !l.is_empty()).flat_map(|l| diff_line(l, with)).collect())
+}
+
+/// One line of `git diff --numstat` (WITH) or `--name-status` as the paths it names.
+fn diff_line(l: &str, with: bool) -> Vec<String> {
+    let f: Vec<&str> = l.split('\t').collect();
+    if with {
+        let count = match (f[0], f.get(1)) {
+            ("-", _) => "-".to_string(),
+            (a, d) => (num(a) + num(d.copied().unwrap_or(""))).to_string(),
+        };
+        return vec![format!("{count}\t{}", f.get(2).copied().unwrap_or(""))];
+    }
+    let mut out = vec![f[f.len() - 1].to_string()];
+    if f[0].starts_with('R') && f.len() > 1 {
+        out.push(f[1].to_string());
+    }
+    out
+}
+
+/// awk's number of a field: its leading digits, 0 for none.
+fn num(s: &str) -> u64 {
+    s.bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0, |n, b| n * 10 + u64::from(b - b'0'))
+}

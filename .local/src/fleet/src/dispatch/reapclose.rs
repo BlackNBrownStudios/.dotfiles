@@ -365,7 +365,7 @@ const DECISION_CHARS: usize = 300; // mechanism: the cut of one line on a board 
 /// its base at <sha>). The comment with the close is the newest one made at most `window` seconds before
 /// closedAt (gh pr close -c posts it a second before), so an older note or any reply after the close is no
 /// reason. None for any other item, a close with no such comment or one that cites none. A Forgejo PR reads
-/// the same: so_pr_view adds its closedAt and comments (ar-10706).
+/// the same: forge_pr view adds its closedAt and comments (ar-10706).
 pub(super) fn adopt_close_decision(
     it: &Value,
     pr: &str,
@@ -574,13 +574,13 @@ mod tests {
         s.ok("logger", "")
             .ok("agent-queue", "")
             .ok("agent-ask", "")
-            .ok("forge-pr dir", "/tmp");
+            .ok("agent-core forge dir", "/tmp");
     }
 
     #[test]
     fn an_adopt_close_cites_a_decision_or_an_answered_ask_about_it() {
         let s = Script::new();
-        s.ok("forge-pr view", &closed_with("superseded by #13"));
+        s.ok("agent-core forge view", &closed_with("superseded by #13"));
         quiet(&s);
         assert_eq!(
             adopt_close_decision(&adopt("t-rc-1"), "o/game#12", &RULES)
@@ -590,7 +590,7 @@ mod tests {
         );
         drop(s);
         let s = Script::new();
-        s.ok("forge-pr view", &closed_with("closing per ask Q1"));
+        s.ok("agent-core forge view", &closed_with("closing per ask Q1"));
         s.ok(
             "agent-ask show Q1",
             "status: answered\nquestion: close #12?\nanswer: close.",
@@ -610,7 +610,7 @@ mod tests {
             "status: pending\nquestion: close #12?\nanswer: close",
         ] {
             let s = Script::new();
-            s.ok("forge-pr view", &closed_with("closing per ask Q1"));
+            s.ok("agent-core forge view", &closed_with("closing per ask Q1"));
             s.ok("agent-ask show Q1", shown);
             quiet(&s);
             assert_eq!(
@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn a_work_item_is_no_adopt_close_and_an_unread_pr_is_unread() {
         let s = Script::new();
-        s.ok("forge-pr view", &closed_with("superseded by #13"));
+        s.ok("agent-core forge view", &closed_with("superseded by #13"));
         quiet(&s);
         let work = v(r#"{"slug":"t-rc-1","project":"game","tags":"fix"}"#);
         assert_eq!(
@@ -636,13 +636,13 @@ mod tests {
             None
         );
         assert_eq!(
-            s.count("forge-pr view"),
+            s.count("agent-core forge view"),
             0,
             "a work item's close comment was read"
         );
         drop(s);
         let s = Script::new();
-        s.on("forge-pr view", 1, "", "no such PR");
+        s.on("agent-core forge view", 1, "", "no such PR");
         quiet(&s);
         let tagged = v(r#"{"slug":"t-rc-1","project":"game","tags":"x,adopt"}"#);
         assert!(adopt_close_decision(&tagged, "o/game#12", &RULES).is_err());
@@ -654,7 +654,7 @@ mod tests {
             settle_closed("t-rc-1", "lab:s1", it, "o/game#12", st, end, &RULES)
         };
         let s = Script::new();
-        s.ok("forge-pr view", &closed_with("superseded by #13"));
+        s.ok("agent-core forge view", &closed_with("superseded by #13"));
         quiet(&s);
         let said = settle(&adopt("t-rc-1"), "running", "");
         assert_eq!(

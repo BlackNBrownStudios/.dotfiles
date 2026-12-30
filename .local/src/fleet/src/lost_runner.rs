@@ -30,7 +30,15 @@ const BOOT_SERIES: &str = "node_boot_time_seconds * on (instance) group_left (ho
 
 /// `gh api <path>` and its stdout; None when gh fails.
 fn gh_api(path: &str, extra: &[&str]) -> Option<String> {
+    gh_api_in(None, path, extra)
+}
+
+/// [`gh_api`] run in DIR, where gh's `{owner}/{repo}` names the checkout's repo.
+fn gh_api_in(dir: Option<&std::path::Path>, path: &str, extra: &[&str]) -> Option<String> {
     let mut cmd = Command::new("gh");
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
     cmd.arg("api").arg(path).args(extra);
     let out = crate::output(&mut cmd).ok()?;
     out.status
@@ -76,9 +84,10 @@ fn json_values(text: &str) -> Vec<&str> {
 
 /// The job's failure annotation messages, less the runner's own "Process completed with exit code"
 /// line; None when gh cannot read them. Every page: a job's notices can push its failures past the
-/// first.
-fn failures(repo: &str, id: &str) -> Option<Vec<String>> {
-    let text = gh_api(
+/// first. REPO may be gh's `{owner}/{repo}` with DIR the checkout (pr_ci_jobs reads it there too).
+pub(crate) fn failures(repo: &str, id: &str, dir: Option<&std::path::Path>) -> Option<Vec<String>> {
+    let text = gh_api_in(
+        dir,
         &format!("repos/{repo}/check-runs/{id}/annotations?per_page=100"),
         &["--paginate"],
     )?;
@@ -218,7 +227,7 @@ fn verdict(head: &str, m: &str, boot: i64, [started, ended]: [&str; 2], now: i64
 /// The line for one job id, None when it lost no runner. `last` holds every machine's last boot,
 /// read once.
 fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> Option<String> {
-    if !failures(repo, id)?.iter().any(|m| re.is_match(m)) {
+    if !failures(repo, id, None)?.iter().any(|m| re.is_match(m)) {
         return None;
     }
     let Some([name, runner, started, ended]) = read_job(repo, id) else {

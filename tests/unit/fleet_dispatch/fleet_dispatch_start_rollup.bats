@@ -671,7 +671,9 @@ EOF
   pr_item MERGED
   agent-queue add --project game --slug land-12 --pr o/game#13 --tags "red watch" "check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
   # A Forgejo PR: agent-land takes only GitHub's, so dispatch closes this one itself (ar-12298).
-  stub forge-pr "[ \"\$1\" = ref-forge ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; echo git.example/o/game"
+  fj_checkout
+  fj_pr merged
+  stub curl-fj 'cat >/dev/null; case "${*: -1}" in */pulls/13) cat "$NOTES_FIXTURE/fj.pr" ;; *) exit 22 ;; esac'
   stub watch-companion-loop 'echo "wait=${SENTINEL_LOCK_WAIT:-unset}" >> "$NOTES_FIXTURE/watch.waits"; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
   echo 75 > "$NOTES_FIXTURE/watch.rc"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-12

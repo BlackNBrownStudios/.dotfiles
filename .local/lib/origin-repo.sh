@@ -9,7 +9,7 @@
 # one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
 # (host_creds: wt, dotfiles-autopull), the one fetch of wt and agent-land (repo_fetch), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
-# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of
+# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote, so_forgejo_repo/auth/get) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
@@ -134,7 +134,7 @@ origin_store_name() {
 # an unbuilt client sent home-config's work to its GitHub mirror (agent-core wt trunk-remote, ar-3218).
 # Each process reads its own token: one from the environment never skips so_forgejo_auth's host check. It
 # starts empty here, in the file that reads it, so a lib loaded on first call (agent-queue's lazy_lib)
-# cannot read it before forge-pr.sh loads (ar-10310).
+# cannot read it before so_forgejo_auth sets it (ar-10310).
 SO_FORGEJO_TOKEN=""
 fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
@@ -159,12 +159,8 @@ forge_marked() { fleet_forge marked "$1"; }
 # else the main checkout's directory name. forge-guard.py's repo_name is the same rule.
 forge_repo_name() { fleet_forge repo-name "$1"; }
 
-# forge_failover_file <checkout> -> the path of the repo's failover state file. Its one writer is
-# forge-failover; it exists exactly while the repo lands on GitHub.
-forge_failover_file() { fleet_forge failover-file "$1"; }
-
 # forge_canonical <checkout> -- exit 0 when the repo's canonical forge is Forgejo: it commits the
-# mirror workflow and forge-failover is not on. With failover on, every reader (agent-land,
+# mirror workflow and `agent-core forge failover` is not on. With failover on, every reader (agent-land,
 # forge-guard, fleet-dispatch, project-map) sees a GitHub repo.
 forge_canonical() { fleet_forge canonical "$1"; }
 
@@ -178,6 +174,32 @@ so_forgejo_hosts() { fleet_forge hosts; }
 # marker, forge_canonical, or its name_remote is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
 # other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
 so_forge_remote() { fleet_forge forge-remote "$1"; }
+
+# so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of the Forgejo remote CHECKOUT lands on, by so_forge_remote.
+# rc 1: it lands on GitHub, or no checkout was named. rc 2: Forgejo-canonical, but no remote is on a
+# listed host.
+so_forgejo_repo() {
+  local r
+  [ -n "$1" ] || return 1
+  r="$(so_forge_remote "$1")" || return
+  printf '%s\n' "${r#* }"
+}
+
+# so_forgejo_auth HOST/OWNER/REPO - may the token go to this repo's host, and is it read? Sets
+# SO_FORGEJO_TOKEN (once per process, from forgejo-token; fleet_forge hands it to every later call) and,
+# on a failure, SO_FORGEJO_ERR (rc 1 = no token or the read failed, rc 2 = the host is not listed).
+so_forgejo_auth() {
+  local out rc=0
+  out=$(fleet_forge auth "$1" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then SO_FORGEJO_TOKEN=$out; else SO_FORGEJO_ERR=$out; fi
+  return "$rc"
+}
+
+# so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call; on an HTTP error it fails and
+# still prints the body, which carries Forgejo's reason (.message). A plain-text 403 "Forbidden" is the
+# proxy in front (the CrowdSec bouncer), so the call is sent again with doubling waits, and still
+# refused, stderr names the proxy (agent-core forge/api.rs Client::get).
+so_forgejo_get() { fleet_forge get "$@"; }
 
 # github_over_https -- route this process's git traffic for github.com over HTTPS, so the gh
 # credential helper (its token is in ~/.config/gh/hosts.yml, readable with nobody logged in)

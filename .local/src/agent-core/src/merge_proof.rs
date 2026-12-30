@@ -91,11 +91,7 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
             .stdin(Stdio::null())
             .output();
         let raced = out.is_ok_and(|o| {
-            let err = String::from_utf8_lossy(&o.stderr);
-            !o.status.success()
-                && err
-                    .split_once("cannot lock ref")
-                    .is_some_and(|(_, rest)| rest.contains("but expected"))
+            !o.status.success() && lost_ref_race(&String::from_utf8_lossy(&o.stderr))
         });
         if !raced {
             return;
@@ -103,19 +99,36 @@ fn fetch_branch(repo: &str, remote: &str, branch: &str) {
     }
 }
 
+/// Whether a failed fetch's stderr says it lost a ref update to a concurrent fetch ("cannot lock ref
+/// ... but expected"), the one failure worth a second try.
+pub fn lost_ref_race(err: &str) -> bool {
+    err.split_once("cannot lock ref")
+        .is_some_and(|(_, rest)| rest.contains("but expected"))
+}
+
 /// The repo's fetch lock, held until dropped; None when it cannot be had, and the fetch then runs
 /// without one.
 fn fetch_turn(repo: &str) -> Option<File> {
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let dir = git(repo, &common).unwrap_or_else(|| repo.to_string());
-    let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
-    let _ = std::fs::create_dir_all(&locks);
-    let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(dir.trim())))).ok()?;
-    let wait = std::env::var("REPO_FETCH_LOCK_WAIT")
+    fetch_lock(dir.trim())
+}
+
+/// How long a fetch waits for its turn: `REPO_FETCH_LOCK_WAIT`, else [`FETCH_LOCK_WAIT_S`].
+pub fn fetch_lock_wait() -> u64 {
+    std::env::var("REPO_FETCH_LOCK_WAIT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(FETCH_LOCK_WAIT_S);
-    flock_within(f, Mode::Exclusive, wait).ok().flatten()
+        .unwrap_or(FETCH_LOCK_WAIT_S)
+}
+
+/// The fetch lock of the repo whose git common dir is `common_dir`, held until dropped; None when it
+/// is not had within [`fetch_lock_wait`] seconds. fleet's forge fetch takes its turn here too.
+pub fn fetch_lock(common_dir: &str) -> Option<File> {
+    let locks = crate::paths::state_dir("WT_LOCK_DIR", "wt");
+    let _ = std::fs::create_dir_all(&locks);
+    let f = File::create(locks.join(format!("fetch-{}.lock", lock_name(common_dir)))).ok()?;
+    flock_within(f, Mode::Exclusive, fetch_lock_wait()).ok().flatten()
 }
 
 /// wt's repo name rule (panel_session_name): the repo directory's name, no leading dot, its other dots as `_`.

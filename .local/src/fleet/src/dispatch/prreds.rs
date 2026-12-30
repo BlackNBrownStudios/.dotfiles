@@ -2,7 +2,7 @@
 //! caused, rerun once per head (infra_rerun, unstarted_cut), a red that is only the merge gate's re-gate
 //! (regate_wait), and a red its base shares while the item is stacked on the item fixing that base
 //! (stack_held, base_red_only). The rollup rules are agent-core's pr-ci; the gh reads beside the rollup
-//! are pr-ci.sh's, reached through forge-pr's ci-steps and ci-regate verbs.
+//! are pr_ci_jobs'.
 
 use super::key_text;
 use super::marks::set;
@@ -104,7 +104,7 @@ pub(super) fn infra_rerun(slug: &str, it: &Value, head: &str, runs: &str) -> Opt
 }
 
 /// unstarted_cut: own_parked_pr's second read of a FAIL: true when pr-ci infra reads the PR's checks as
-/// the runners' once each failed job carries its step count and pull verdict (forge-pr ci-steps). A job
+/// the runners' once each failed job carries its step count and pull verdict (pr_ci_jobs::steps). A job
 /// GitHub failed having run no step lost its runner before it began, and the rollup has no steps, so it
 /// read as a code red and spent a fix-ci try (ar-8164); so did a job whose only failure was the test image
 /// the registry did not serve (ar-8724). Read only while some red is a job and this head's one rerun is
@@ -129,33 +129,26 @@ pub(super) fn unstarted_cut(slug: &str, it: &Value, head: &str, jobs: &str) -> b
         &["view", &pr, &dir, "headRefOid,statusCheckRollup", "."],
         false,
     );
-    let same = view.ok()
-        && json::parse(&view.out).is_some_and(|v| v.at("headRefOid").as_str() == Some(head));
-    if !same {
+    let Some(pr_json) = json::parse(&view.out).filter(|v| view.ok() && v.at("headRefOid").as_str() == Some(head)) else {
         return false;
-    }
-    let steps = run_in(&["forge-pr", "ci-steps", &repo], &dir, Some(&view.out));
-    // 0 infra, 1 a code red, anything else no verdict: ci-steps printed nothing.
-    match run(
-        &["agent-core", "pr-ci", "infra"],
-        &Opt {
-            stdin: Some(&steps.out),
-            ..Opt::quiet()
-        },
-    )
-    .code
-    {
-        0 => true,
-        1 => {
+    };
+    let at = (!dir.is_empty()).then(|| Path::new(dir.as_str()));
+    // A job read that failed is no verdict; a reading pr_ci cannot make is none either.
+    let Some(steps) = crate::pr_ci_jobs::steps(&repo, at, &pr_json) else {
+        return false;
+    };
+    match crate::pr_ci::Checks::read(&steps, &crate::pr_ci::Settings::from_env()).and_then(|c| c.infra()) {
+        Ok(true) => true,
+        Ok(false) => {
             set(slug, &[&format!("steps_read={head} {jobs}")]);
             false
         }
-        _ => false,
+        Err(_) => false,
     }
 }
 
 /// regate_wait: whether own_parked_pr leaves a red PR to its merge gate: true while every red job is the
-/// gate's own re-gate (forge-pr ci-regate) and the wait, stamped `regate_wait: <head> <epoch> <jobs>` at
+/// gate's own re-gate (pr_ci_jobs::regate) and the wait, stamped `regate_wait: <head> <epoch> <jobs>` at
 /// its first sight, is younger than DISPATCH_REGATE_HOURS. A re-gate red says main moved under a green
 /// gate, which only the gate's next run clears; a fix-ci try finds nothing to fix (21 of the last 40
 /// playground heads given a try were that red, ar-6427). The stamp holds the verdict, `-` for a code red,
@@ -183,16 +176,9 @@ pub(super) fn regate_wait(slug: &str, it: &Value, head: &str, jobs: &str) -> boo
     if h != head || j != jobs {
         let (pr, project) = (words2(it, "pr").0, key_text(it, "project"));
         let rc = match is_repo_ref(&pr) {
-            true => run_in(&["forge-pr", "ci-regate", split_ref(&pr).0, jobs], "", None).code,
+            true => crate::pr_ci_jobs::regate(split_ref(&pr).0, jobs, None),
             false => match checkout(&project) {
-                Some(dir) => {
-                    run_in(
-                        &["forge-pr", "ci-regate", "{owner}/{repo}", jobs],
-                        &dir,
-                        None,
-                    )
-                    .code
-                }
+                Some(dir) => crate::pr_ci_jobs::regate("{owner}/{repo}", jobs, Some(Path::new(&dir))),
                 None => 2,
             },
         };

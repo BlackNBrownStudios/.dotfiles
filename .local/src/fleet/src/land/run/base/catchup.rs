@@ -11,7 +11,7 @@ use super::CATCHUP_WAITS;
 use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
 
-pub(in crate::land::run) const FETCH: &str = "forge-pr fetch . 0 origin";
+pub(in crate::land::run) const FETCH: &str = "agent-core forge fetch . 0 origin";
 pub(in crate::land::run) const BEHIND: &str = "rev-list --count HEAD..origin/main";
 pub(super) const TRIAL: &str = "merge-tree --write-tree HEAD origin/main";
 pub(super) const MERGE: &str = "git merge -q --no-edit";
