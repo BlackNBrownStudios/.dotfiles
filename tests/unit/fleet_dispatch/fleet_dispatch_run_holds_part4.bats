@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split so CI shards can spread them (ar-5740, ar-8405).
 # The setup and fixtures all of them use are in fleet_dispatch_run_holds.bash beside it.
-# shard-seconds: 374 (the sum of its tests' times in main run 48312435948, split off a file the table weighed higher; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 
@@ -10,13 +9,12 @@ load 'fleet_dispatch_run_holds'
 @test "a held pass leads with the cause that held the most items and tallies each cause" {
   local hc1='{"slug":"hc-1","project":"home-config"}' hc2='{"slug":"hc-2","project":"home-config"}' db='{"slug":"db-1","project":"game"}'
   HOST_PROBE=()
-  place_host() { return 1; }
   fleet-shepherd() { echo "infra: k3s nodes red"; }
-  own_checkout_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  project game beta "$SANDBOX/no-game"
   DRY=0 UNITS_FREE=4
   # No checkout holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
-  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on no checkout here in game; db-1 (this machine has no checkout of x, and no fleet worker with one takes it now), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
+  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on no checkout here in game; db-1 (this machine has no checkout of $SANDBOX/no-game, and no fleet worker with one takes it now), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
   hold_for 90 "$PICK_WHY"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_output --partial "Clears when fleet-shepherd infra reads the k3s cluster green"
@@ -33,44 +31,21 @@ load 'fleet_dispatch_run_holds'
   project game beta "$SANDBOX/repos/game"
   HOST_PROBE=([hp-victus]="0.5 16 1 50" [razer-laptop]="0.5 16 1 50")
   HOST_KIT=([hp-victus]=claude [razer-laptop]=claude) HOST_ROOM=([hp-victus]='9 0 50 1 room' [razer-laptop]='5 0 30 1 room') HOST_TAKEN=()
-  ACCT_RC=0 ACCT_ROWS='{"accounts":[],"sources":[]}'
-  run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}'
+  ACCT_RC=0 ACCT_ROWS='{"accounts":[],"sources":[]}' DRY=0 UNITS_FREE=4
+  placed() { pick_item "$1" && [ -n "$PLACE_HOST" ] && echo "$PLACE_HOST"; }   # a worker's place, rc 1 for here or none
+  run placed '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}'
   assert_success
   assert_output razer-laptop
   # negative control: a run lost to a reboot leaves no oom:, and the roomier hp-victus takes it again
-  run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a"}'
+  run placed '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a"}'
   assert_success
   assert_output hp-victus
   # oom: is a list (one host each OOM kill): a run killed on both workers is placed on neither
-  run place_host '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}'
+  run placed '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}'
   assert_failure
   HOST_KIT[razer-laptop]=''
-  run place_host '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
+  run placed '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
   assert_failure
-}
-
-# ar-9741 review of #5894: the lease holder's own start (pick_item) took an item OOM-killed on this machine,
-# for the worker it was killed on can hold the lease later.
-@test "the lease holder does not start here an item OOM-killed on this machine, and a worker with room takes it" {
-  export FLEET_HOST=hp-victus
-  HOST_PROBE=()
-  place_host() { return 1; }
-  DRY=0 UNITS_FREE=4
-  pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"
-  assert_equal "$PICK_WHY" "oom-killed here: fix-crash (its run was OOM-killed on hp-victus, and no other fleet worker takes it (agent-queue set fix-crash oom= clears it)), no item waits on run units or machine pace"
-  assert_equal "$PICK_FULL" 0
-  # A worker with room takes it.
-  place_host() { [ -z "${2:-}" ] && echo razer-laptop; }
-  pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus"}' || fail "no worker took it: $PICK_WHY"
-  assert_equal "$PLACE_HOST" razer-laptop
-  # Negative control: a run OOM-killed on another worker starts here as any other.
-  place_host() { return 1; }
-  pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop"}' || fail "an item OOM-killed elsewhere waited: $PICK_WHY"
-  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
-  # oom: is a list: this machine anywhere in it holds the start here.
-  pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}' && fail "it started here, second in its oom: list"
-  pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus-2"}' || fail "a host whose name starts with this one's held it: $PICK_WHY"
-  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
 }
 
 # ar-11286: a red only the lease holder can run, OOM-killed there, waited until someone read the pass output.
@@ -78,7 +53,6 @@ load 'fleet_dispatch_run_holds'
   export FLEET_HOST=hp-victus
   HOST_PROBE=()
   holder_takes() { :; }
-  place_host() { return 1; }
   DRY=0 UNITS_FREE=4
   agent-queue add --project game --slug fix-crash "fix the crash" >/dev/null
   agent-queue set fix-crash "oom=hp-victus razer-laptop" >/dev/null
@@ -131,11 +105,8 @@ load 'fleet_dispatch_run_holds'
 @test "a round's later picks skip the items an earlier pick found held" {
   local h1='{"slug":"held-1","project":"game"}' p1='{"slug":"ok-1","project":"app"}' p2='{"slug":"ok-2","project":"app"}'
   HOST_PROBE=()
-  place_host() { return 1; }
-  host_free() { echo 9; }
-  host_agent() { :; }
-  slot_full() { return 1; }
-  own_checkout_why() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  project game beta "$SANDBOX/no-game"
+  item_skip() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; }   # a held item's record: one each pick that read it
   gate() { :; }
   kick_yields() { return 1; }
   acct_rows() { echo '{}'; }
@@ -155,15 +126,14 @@ load 'fleet_dispatch_run_holds'
 # ar-11624 review: the pool keeps the item a pick reserved units for, and a pick that fails over a narrowed pool with
 # nothing pending reads every item before it parks or stops, so its why names them all.
 @test "a round's pool keeps the reserved item, and its last pick reads every item" {
-  local u='{"slug":"urgent-1","project":"app","priority":"urgent","weight":"heavy"}' w='{"slug":"w-1","project":"app"}'
+  local u='{"slug":"urgent-1","project":"app","priority":"urgent","weight":"heavy"}' w='{"slug":"w-1","project":"web"}'
   local h1='{"slug":"held-1","project":"game"}' p1='{"slug":"ok-1","project":"app"}' h2='{"slug":"held-2","project":"game"}'
-  HOST_PROBE=()
-  place_host() { [ "$(jq -r .slug <<<"$1")" = w-1 ] && echo razer-laptop; }
-  host_free() { echo 9; }
-  host_agent() { :; }
-  slot_full() { return 1; }
-  runs_now() { [ "$(jq -r '.priority // ""' <<<"$1")" = urgent ]; }
-  own_checkout_why() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  # w-1's repo has no checkout here and a worker with room holds one, so only w-1 goes to a worker.
+  project game beta "$SANDBOX/no-game"
+  project web beta "$SANDBOX/no-web"
+  export FLEET_HOSTS_JSON='{"name":"razer-laptop","place":true,"local":false,"repos":["'"$SANDBOX"'/no-web"]}'
+  HOST_PROBE=([razer-laptop]="0.5 16 1 50") HOST_KIT=([razer-laptop]=claude) HOST_ROOM=([razer-laptop]='5 0 30 1 room') HOST_TAKEN=()
+  item_skip() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; }   # a held item's record: one each pick that read it
   gate() { :; }
   kick_yields() { return 1; }
   acct_rows() { echo '{}'; }

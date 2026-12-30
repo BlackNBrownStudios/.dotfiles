@@ -45,7 +45,7 @@ fn headroom(dir: &Path) -> Option<Value> {
     json::parse(&status::kept(&dir.join("headroom.json"), hosts::KEPT_MIN)?)
 }
 
-/// `stats --room`. Off the holder it reads the copy the holder's pass pushed (headroom_push), so it
+/// `stats --room`. Off the holder it reads the copy the holder's pass pushed (headroom.rs write_op), so it
 /// makes no hop; `{}` when the record is stale.
 pub fn room() -> String {
     let hr = if hop::reads_here() {

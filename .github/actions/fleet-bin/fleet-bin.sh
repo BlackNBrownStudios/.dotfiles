@@ -40,7 +40,6 @@ inputs() {
 .config/agent-ask
 .config/agent-panel
 .config/agent-stores/stores.json
-.config/fleet-bench/canary-harvest.json
 .config/machine-mode/levels
 .config/machine-mode/modes
 .config/priority/priorities.json
@@ -59,7 +58,6 @@ inputs() {
 .local/lib/plan-phases.sh
 .local/lib/pr-ci.sh
 .local/lib/scratch.sh
-.local/lib/test-pick.sh
 .local/lib/triage-routes.sh
 .local/src/Cargo.lock
 .local/src/Cargo.toml

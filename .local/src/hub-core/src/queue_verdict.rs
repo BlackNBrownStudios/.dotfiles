@@ -200,7 +200,7 @@ fn run(key: &str) -> &'static str {
 /// The held work: the Flow tab's one table on up next's chip.
 pub const UP_NEXT: &str = "#flow/state?s=ready";
 
-/// The agent backlog: the Flow tab's candidates table, the rows promote moves to up next.
+/// The agent board: the Flow tab's candidates table, the rows promote moves to up next.
 pub const BACKLOG: &str = "#flow/candidates";
 
 /// Where each exception's cause shows, for the Queue tab's banner link: the held work, the backlog

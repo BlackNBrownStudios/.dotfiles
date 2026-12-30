@@ -3,7 +3,7 @@
 //! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
 //! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
-//! agent-queue's settle-after read both too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
+//! agent-queue's settle-after read both too.
 
 use agent_core::conf::shell_quote;
 use agent_core::settings::{model_ok, MODEL_WORDS};

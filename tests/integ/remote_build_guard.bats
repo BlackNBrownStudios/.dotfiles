@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# remote-build-guard.py: a cargo or rustc build sent to a fleet worker over ssh is sent to build-run
-# (epic ar-1282). Pure command parsing: the roster is a stub and nothing reaches a host.
+# remote-build-guard.py: a cargo or rustc build sent to a fleet worker over ssh, or run here on a host whose
+# user slice is capped, is sent to build-run (epic ar-1282, ar-11404). Pure command parsing: the roster and
+# the cgroup tree are stubs and nothing reaches a host.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -15,7 +16,14 @@ echo '{"name":"razer-laptop","dest":"u@203.0.113.8","port":22}'
 SH
   chmod +x "$BATS_TEST_TMPDIR/bin/agent-core"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  # this host's slice has no limit unless a test sets one, so the runner's own cgroup never decides a case
+  export BUILD_CGROUP="$BATS_TEST_TMPDIR/cg"
+  mkdir -p "$BUILD_CGROUP/user.slice/user-$(id -u).slice"
+  echo max >"$BUILD_CGROUP/user.slice/user-$(id -u).slice/memory.max"
+  echo max >"$BUILD_CGROUP/memory.max"
 }
+
+capped() { echo 21474836480 >"$BUILD_CGROUP/user.slice/user-$(id -u).slice/memory.max"; }
 
 at() { jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/tmp", tool_input:{command:$c}}' | python3 "$HOOKS/${2:-remote-build-guard}.py"; }
 
@@ -56,13 +64,49 @@ allowed() { assert_success; assert_output ''; }
   assert_output --partial 'start the built binary without build-run'
 }
 
-@test "build-run, reads, local builds and other hosts pass (negative control)" {
+@test "build-run, reads, local builds on a host with no slice limit and other hosts pass (negative control)" {
   local c
   for c in "ssh hp-victus 'cd x && ~/.local/bin/build-run cargo test'" "fleet-host-run hp-victus build-run cargo test" \
     "ssh hp-victus uptime" "ssh hp-victus" "ssh hp-victus -p 22" "ssh hp-victus -- uptime" "ssh hp-victus 'cargo --version; rustc -vV; cargo metadata'" \
     "ssh hp-victus 'ps aux | grep cargo build'" "ssh hp-victus 'nice grep cargo build'" "cargo test" \
     "nice cargo build" "ssh otherhost cargo test" "rg 'ssh hp-victus cargo test' docs" \
     "git commit -m 'ssh hp-victus cargo test'"; do
+    run at "$c"
+    allowed
+  done
+}
+
+@test "the 2026-12-29 local builds on a capped slice are denied and the deny names build-run and the cap" {
+  capped
+  run at "cd ~/.worktrees/dotfiles-agent-1/.local/src; timeout 590 cargo check -p hub-core 2>&1 | tail -40"
+  denied
+  assert_output --partial '`cargo check` here'
+  assert_output --partial 'capped at 20 GiB'
+  assert_output --partial '/.local/bin/build-run cargo check'
+  local c
+  for c in "cargo test" "nice cargo build" "CARGO_BUILD_JOBS=2 cargo clippy" "bash -c 'cd x && cargo t'" "rustc -O a.rs" \
+    "cargo metadata >/dev/null && cargo test"; do
+    run at "$c"
+    denied
+  done
+  run at "cargo run --bin server"
+  denied
+  assert_output --partial '/.local/bin/build-run cargo build'
+  assert_output --partial 'start the built binary without build-run'
+}
+
+@test "a container's own limit counts when the user slice has none" {
+  echo 6442450944 >"$BUILD_CGROUP/memory.max"
+  run at "cargo test"
+  denied
+  assert_output --partial 'capped at 6 GiB'
+}
+
+@test "on a capped slice build-run and reads pass (negative control)" {
+  capped
+  local c
+  for c in "cd x && ~/.local/bin/build-run cargo test" "timeout 590 build-run cargo check -p hub-core" \
+    "cargo --version; rustc -vV; cargo metadata" "cargo fmt --check" "rg 'cargo test' docs" "git commit -m 'cargo test'"; do
     run at "$c"
     allowed
   done

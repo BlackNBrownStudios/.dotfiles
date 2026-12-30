@@ -146,6 +146,11 @@ impl Ends {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
+    /// UNRATED_ENDS: the ends that say nothing about the model.
+    pub(crate) fn unrated(&self) -> &[String] {
+        &self.unrated
+    }
+
     /// END_SAID_<end>: the words for an end in a reject reason.
     pub(crate) fn said(&self, end: &str) -> Option<&str> {
         self.said.get(end).map(String::as_str)
@@ -728,8 +733,8 @@ pub(super) fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32
 /// UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run carries its why: `(end
 /// <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup` files no "end
 /// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A canary
-/// closed failed with no end is the oracle's verdict (fleet-dispatch canary-close): its run is filed
-/// unrated, so a task every model fails never counts against the lane. A redo gets no why here:
+/// closed failed with no end is filed unrated, so a task every model fails never counts against the
+/// lane. A redo gets no why here:
 /// trainee-reject filed the reviewer's, which a why would replace. None: nothing to file. Ok is the outcome,
 /// its cause and its why.
 #[allow(clippy::too_many_arguments)]

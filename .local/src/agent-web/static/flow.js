@@ -20,7 +20,6 @@ function flowHref(to) {
 // A state's sub line, drawn in its figures and never on the rail: `past bound, +752 in 24h`, `23 ready`.
 // One with a place of its own (`to`: a chipless part's own table; `href`: on a PR's oldest PR) is a
 // link in the panel's control row instead.
-const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 
 // A rail entry's tone: a stopped state or a held link is bad (a deliberate hold, `calm`, plain), a hot one or a link a gate paused
 // amber. The rail draws it as its class, the picked panel's head as its level.
@@ -28,17 +27,11 @@ const railTone = (e) => (e.stopped || (e.state === "held" && !e.calm) ? "bad" : 
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
 // A state on the rail: one number and one word, its tone the class. Its sublines are its figures'
-// (`railLines`), and its 24h in and out, wait, work held and top reason a row of Stats' stages table.
+// (hub-core `flow::figures`), and its 24h in and out, wait, work held and top reason a row of Stats' stages table.
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
     `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(shownFull(n.label))}</span></button>`;
-}
-
-// A picked state's sublines with no place of their own, one line each.
-function railLines(n) {
-  const lines = n.subs.filter((s) => !(s.to || s.href)).map(railSub);
-  return lines.length ? `<div class="rlines">${lines.join("")}</div>` : "";
 }
 
 // A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
@@ -123,46 +116,6 @@ const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" da
   ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>${esc(rsw.toast.again || "Undo")}</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
   : "");
 
-// One problem as a row of the panel's Problems: its time, what happened and why, then what it
-// was about, each one line (the whole sentence is the hover title). One with an item opens it.
-function railProblem(t) {
-  const cells = `<span class="rpt">${esc(t.time)}</span><span class="rpw"><b>${esc(t.kind)}${t.n > 1 ? ` ${t.n}x` : ""}</b> ${esc(shownFull(t.why))}</span>` +
-    `<span class="rps">${esc(shownFull(t.subject))}</span>`;
-  const title = esc(shownFull(t.text));
-  return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}" title="${title}">${cells}</a>`
-    : `<div class="rprob" title="${title}">${cells}</div>`;
-}
-
-// An entry's problems are a count and one-line rows, the newest few, in a fold the reader may
-// shut (dashboards rule 4); the hub TUI shows the same cut (`flowline.rs` SHOWN_PROBLEMS).
-const RAIL_PROBLEMS = 5;
-function railProblems(e, open) {
-  if (!e.problems_n) return "";
-  const rows = e.problems.slice(0, RAIL_PROBLEMS), more = e.problems_n - rows.length;
-  const sum = `Problems, 24h <span class="n">${esc(e.problems_n)}</span>`;
-  return cfold(`rprob:${e.key}`, sum, `<div class="rprobs">${rows.map(railProblem).join("")}</div>` +
-    (more > 0 ? `<div class="muted fnote">and ${more} more</div>` : ""), open, true);
-}
-
-// The loops and exits that leave a state, one aligned row each: its words, 24h count (`-`
-// unread), path, and the stage switch that governs it (pipeline `governed_by`).
-function railMoves(moves) {
-  if (!moves.length) return "";
-  const row = (m) => `<span>${esc(m.kind)} ${esc(shownFull(m.label))}</span><span class="rmn">${esc(m.count ?? "-")}</span>` +
-    `<span class="muted">${esc(m.path)}</span><span class="muted">${m.switch ? esc(m.switch) + (m.held ? " (held)" : "") : ""}</span>`;
-  return `<div class="kb-scroll"><div class="rmoves"><span class="rmh">Leaves by</span><span class="rmh rmn">24h</span>` +
-    `<span class="rmh">Path</span><span class="rmh">Switch</span>${moves.map(row).join("")}</div></div>`;
-}
-
-// A held link's stop is hub-core's whole sentence (`held by human since ... until ...: why`).
-const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-function railStop(e, isLink) {
-  const stop = shownFull(e.stop);
-  if (!stop) return "";
-  const text = !isLink ? `${e.calm ? "Held" : "Stopped"}: ${stop}` : e.state === "held" ? railCap(stop) : `Paused: ${stop}`;
-  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
-}
-
 // The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
 // stopped, past bound or held on purpose, else ok; in the rail's tone, a deliberate hold's grey.
 function railPill(e, isLink) {
@@ -190,28 +143,11 @@ function railPanel(e, isLink, acts = "") {
 // The title row both cards open with: the entry's label and count in its tone, then `pill`.
 const railTitle = (e, pill = "") => `<div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${pill}</div>`;
 
-// The picked entry's figures on Stats, a card under its title: the snapshot's age (`snap`), a
-// state's other sublines (`railLines`), why it stopped, its facts as a name/value
-// grid (a link's path, owner and what passes while held first), its moves and its problems.
-function railFigures(e, isLink, open, snap) {
-  const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", shownFull(e.passes)]] : [];
-  const grid = facts([...where, ...e.facts.map((f) => [shownFull(f.label), shownFull(f.value)])]);
-  return `<div class="spanel kb-card"><div class="fhead rhead">${railTitle(e)}</div>` +
-    `${snap}${isLink ? "" : railLines(e)}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
-    (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
-}
-
-// The figures' note on the snapshot's age: its facts, moves, problems and a stop the snapshot called
-// are read from fleet-bench's snapshot (red past `STALE_SECS`, or when it names no time). A link's
-// path, owner and a live hold are current, so the note names the snapshot's figures, not every line.
-// The page head says when the snapshot was written (`railAge`); this says how old that makes the
-// figures under it.
-function railSnap(r) {
-  if (!r || r.reading || r.absent || r.error) return "";
-  if (!r.age) return r.stale ? `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>` : "";
-  const at = r.as_of ? `, as of ${esc(r.as_of)}` : "";
-  return r.stale ? `<div class="rstop rsnap">Snapshot figures below are ${esc(shownFull(r.age))} old (stale${at})</div>`
-    : `<div class="muted fnote rsnap">Snapshot figures below are ${esc(shownFull(r.age))} old${at}</div>`;
+// The picked entry's figures on Stats, a card: hub-core describes them (`flow::figures`, sent per
+// entry key as `figures`) and page.js draws them, the snapshot's age and its title on top.
+function railFigures(r, e, open) {
+  const parts = r.figures?.[e.key];
+  return parts ? `<div class="spanel kb-card">${viewParts(parts, { rprob: true, ...open })}</div>` : "";
 }
 
 // The entry `key` names, with whether it is a link; null when the rail has none.

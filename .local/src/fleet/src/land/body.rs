@@ -715,7 +715,7 @@ mod tests {
             "src/a b.rs",
             "\"src/\\303\\251.py\"",
             "Assets/Latest.cs",
-            "lib/test-pick.sh",
+            "lib/area.sh",
         ] {
             assert!(got("100644", p), "{p}");
         }

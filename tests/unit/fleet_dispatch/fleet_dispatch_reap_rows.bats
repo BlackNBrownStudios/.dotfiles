@@ -344,8 +344,8 @@ rerun_item() {
   run grep '^agent-ask post --kind approval ' "$NOTES_FIXTURE/calls.log"
   assert_equal "${#lines[@]}" 1
   [[ $output == *'--options recs='* && $output != *'drop='* ]] || fail "sheet options: $output"
-  grep -qF -- '--kind gate --project game --profile bnb --options approve=as\ the\ asker\ offered\ it\|hold=as\ the\ asker\ offered\ it' "$NOTES_FIXTURE/calls.log"
-  grep -qF 'agent-ask post --kind question --project game --profile bnb --context Re-posed\ by\ fleet-dispatch:\ ask\ gone1\ was\ cancelled\ \(superseded\ by\ later\)' "$NOTES_FIXTURE/calls.log"
+  grep -qF -- '--project game --kind gate --profile bnb --options approve=as\ the\ asker\ offered\ it\|hold=as\ the\ asker\ offered\ it' "$NOTES_FIXTURE/calls.log"
+  grep -qF 'agent-ask post --project game --kind question --profile bnb --context Re-posed\ by\ fleet-dispatch:\ ask\ gone1\ was\ cancelled\ \(superseded\ by\ later\)' "$NOTES_FIXTURE/calls.log"
   grep -q 'posed cancelled ask gone1 again as rep1: game row gm-4 waits on it' "$FLEET_DISPATCH_JOURNAL"
   # before P15 the judge's skip dropped gm-3 (ar-7844)
   ! grep -q 'dropped game row gm-3' "$FLEET_DISPATCH_JOURNAL" || fail "the judge's skip dropped a row"
@@ -410,7 +410,7 @@ STUB
   assert_equal "$(cat "$REPOSED/act2")" Rt1x
   # NEGATIVE CONTROL: before ar-5747 loose1 was posted under _unscoped, refused, and gm-23 kept its dead gate
   grep -q '^- \[ \] feat(game): adopt the measure .*#ask/rep1/queue <!-- id:gm-23 -->' <<<"$rows" || fail "$rows"
-  grep -qF 'agent-ask post --kind question --project game ' "$NOTES_FIXTURE/calls.log"
+  grep -qF 'agent-ask post --project game --kind question ' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "reap: an ask cancelled in the human's words is not posed again; its row is dropped when they say to close it, else goes on the decision sheet" {

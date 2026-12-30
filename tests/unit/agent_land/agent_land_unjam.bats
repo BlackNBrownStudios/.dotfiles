@@ -3,7 +3,6 @@
 # ends (fleet src/land/unjam.rs; docs/operations/merge-queue.md). gh is a fake throughout: no test reaches a real ruleset.
 # The rest of unjam runs on the scripted-calls harness (src/land/unjam/flow_tests.rs); this case stays here because it needs a
 # real signal sent to the process mid-merge.
-# shard-seconds: 1 (an estimate, never measured)
 
 load 'common'
 

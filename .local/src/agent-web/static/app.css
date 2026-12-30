@@ -216,21 +216,11 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .rlabel { font-size: var(--fs-sm); } .rnode.sel .rlabel { font-weight: 650; } .rsub { font: var(--fs-xs) var(--mono); color: var(--muted); } .rsub.hot { color: var(--b-stalled); }
 /* The picked entry's panel under the rail: a card with the Stack flow head (.fhead), its controls' row, facts grid, moves and problems; the one table follows it. */
 .spanel { margin: var(--sp-3) 0 var(--sp-3); max-width: none; font-size: var(--fs-sm); }
-.rlines { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); }
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); }
 .spanel .rstop { margin: 0 0 var(--sp-2); }
-.rfacts { margin: 0 0 var(--sp-3); }
-.rmoves { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: var(--sp-half) var(--sp-6); font-size: var(--fs-xs); margin: 0 0 var(--sp-3); }
-.rmh { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: var(--sp-half); } .rmn { text-align: right; font-family: var(--mono); }
 .spanel details.cfold > summary { font-weight: 600; } .spanel details.cfold > summary .n { color: var(--muted); font-weight: 400; }
-.rprobs { display: grid; gap: var(--sp-half); margin-top: var(--sp-1); }
 #flow tr.qr.warn .bt { color: var(--b-stalled); }
 .rstop { color: var(--b-needs); font-weight: 600; }
-/* A problem row: time, what and why, then what it was about, each one line; the whole sentence is the title. */
-.rprob { display: grid; grid-template-columns: 5ch minmax(0, 3fr) minmax(0, 2fr); gap: var(--sp-3); font-size: var(--fs-xs); color: inherit; text-decoration: none; padding: var(--sp-half) 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
-.rprob > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rprob .rpt { font-family: var(--mono); color: var(--muted); } .rprob .rps { color: var(--muted); }
-a.rprob:hover .rpw { text-decoration: underline; }
-@media (max-width: 760px) { .rprob { grid-template-columns: 5ch minmax(0, 1fr); } .rprob .rps { grid-column: 2; } .rfacts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .rfacts dd { margin-bottom: var(--sp-2); } }
 /* A link (stage) is a square on the rail where a state is a dot; held reads red (a deliberate hold plain), paused amber. */
 .rnode.arrow .rdot { border-radius: 2px; width: 10px; height: 10px; top: 4px; }
 .rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
@@ -529,7 +519,8 @@ span.warn { color: var(--b-stalled); } span.bad, .cline a.bad { color: var(--b-n
 /* The tree chip: a story under its epic, a subtask under its story (--d is the row's depth, board.rs). */
 .tbl td.btitle[style] { padding-left: calc(var(--sp-3) + 3ch * var(--d)); }
 .tbl td.bepic { min-width: 12ch; max-width: 28ch; }
-.tbl td.bwhen { min-width: 9ch; max-width: 18ch; }
+/* A blocked row says why in words, so this one breaks between them unless a word is wider than the column. */
+.tbl td.bwhen { min-width: 9ch; max-width: 18ch; overflow-wrap: break-word; }
 .tbl .bt { font-weight: 600; font-size: var(--fs-md); }
 .tbl .bsum { font-size: var(--fs-xs); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Projects: the opened row, under its line (board.js). The record stays in view when the table scrolls sideways. */
@@ -542,8 +533,7 @@ span.warn { color: var(--b-stalled); } span.bad, .cline a.bad { color: var(--b-n
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .tbl tr.wdet .tbl { margin-top: var(--sp-2); }
-/* Schedules (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
-.sched { container-type: inline-size; }
+/* An open row's detail reads at the box's width, however far the table is scrolled. */
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 .sdet .why { white-space: pre-line; }
 /* An opened row's head (flow.js, queue.js): its identity and facts. */
@@ -551,8 +541,8 @@ span.warn { color: var(--b-stalled); } span.bad, .cline a.bad { color: var(--b-n
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
 .ftitle h3.sec { margin: 0; }
 .fhead .fq { margin: var(--sp-half) 0 var(--sp-2); }
-.fhead dl, .rfacts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
-.fhead dt, .rfacts dt { color: var(--muted); } .fhead dd, .rfacts dd { margin: 0; overflow-wrap: anywhere; }
+.fhead dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
+.fhead dt { color: var(--muted); } .fhead dd { margin: 0; overflow-wrap: anywhere; }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone
    drops the From column. */

@@ -11,6 +11,14 @@ use crate::fit::{self, cell, clip_line, Cell};
 use crate::fmt::{bar, older, Palette};
 use crate::machinetab::BLOCKS;
 
+/// The width of a field's label column, as the longest label.
+// mechanism: a display width the field labels line up on, not an operator choice.
+const LABEL: usize = 14;
+/// The terminal width a column's cap is set for; a wider one grows a growing cap by half of each
+/// column it adds.
+// mechanism: the narrowest terminal the hub is laid out for.
+const BASE_W: usize = 80;
+
 /// Cells of a meter, brackets apart.
 // mechanism: a display width, the meter column of a page table, not an operator choice.
 const METER_CELLS: usize = 10;
@@ -173,10 +181,18 @@ impl Draw<'_> {
         }
     }
 
+    /// Parts that belong to no section: the lines under a head some other page draws.
+    pub fn parts_lines(&self, parts: &[Part]) -> Vec<Line<'static>> {
+        let mut out = vec![];
+        self.parts(parts, &mut out);
+        out
+    }
+
     fn part(&self, part: &Part, out: &mut Vec<Line<'static>>) {
         match part {
             Part::Line { runs } => out.extend(self.body(runs)),
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
+            Part::Field { label, runs } => out.extend(self.field(label, runs)),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.
                 let mut s: Vec<Span<'static>> = vec![];
@@ -249,6 +265,66 @@ impl Draw<'_> {
             return;
         }
         let shown = t.rows.len().min(FOLD_ROWS);
+        out.extend(self.grid(t, shown));
+        out.extend(older(t.rows.len(), shown, self.p));
+        if let Some(m) = &t.more {
+            out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
+        }
+    }
+
+    /// A label with its runs' words wrapped beside it. A link has no click target here: the tab's
+    /// own key opens it.
+    fn field(&self, label: &str, runs: &[hub_core::view::Run]) -> Vec<Line<'static>> {
+        let text: Vec<&str> = runs
+            .iter()
+            .filter(|r| r.href.is_none())
+            .map(|r| r.text.full())
+            .collect();
+        let width = self.w.saturating_sub(LABEL + 3).max(20);
+        fit::labelled(label, &text.join(" "), LABEL, width, self.p.dim())
+    }
+
+    /// A section drawn as `section` does, less the tab's own table (pre "", with a search), which
+    /// it returns for the tab to window under its cursor and its own chips (`own_grid`).
+    pub fn around<'s>(&self, s: &'s Section, out: &mut Vec<Line<'static>>) -> Option<&'s Table> {
+        let mut own = None;
+        if let Some(h) = &s.head {
+            out.extend(self.head(h));
+        }
+        for part in &s.parts {
+            match part {
+                Part::Table(t) if t.pre.is_empty() && !t.hint.is_empty() => own = Some(&**t),
+                p => self.part(p, out),
+            }
+        }
+        own
+    }
+
+    /// The tab's own table, every row: its header line, then one line per row; with no row, the
+    /// words it shows instead.
+    pub fn own_grid(&self, t: &Table) -> Vec<Line<'static>> {
+        if t.rows.is_empty() {
+            let e = t.empty.as_ref().map_or("", |e| e.full());
+            return vec![self.line(vec![Span::styled(e.to_string(), self.p.dim())])];
+        }
+        self.grid(t, t.rows.len())
+    }
+
+    /// The header and the first `shown` rows, the columns fitted to the width: those that drop
+    /// first go first, a growing cap takes half of what the width adds past 80, a flex column the
+    /// room the others leave.
+    fn grid(&self, t: &Table, shown: usize) -> Vec<Line<'static>> {
+        let flex = t.cols.iter().position(|c| c.flex > 0);
+        let mut keep: Vec<usize> = (0..t.cols.len()).filter(|&i| Some(i) != flex).collect();
+        keep.sort_by_key(|&i| t.cols[i].drop);
+        let spare = self.w.saturating_sub(BASE_W) / 2;
+        let caps: Vec<(usize, usize)> = (0..t.cols.len())
+            .map(|i| match t.cols[i] {
+                c if c.grow > 0 => (i, (c.cap + spare).min(c.grow)),
+                c => (i, c.cap),
+            })
+            .filter(|&(_, n)| n > 0)
+            .collect();
         let cursor = self.cursor.filter(|(id, _)| *id == t.id).map(|(_, i)| i);
         let mut clicks = 0;
         let rows = t.rows[..shown]
@@ -258,11 +334,16 @@ impl Draw<'_> {
                     clicks += 1;
                     cursor == Some(clicks - 1)
                 };
-                self.cells(r, on)
+                let mut cells = self.cells(r, on);
+                // A growing column holds names, which give up their repo before their job.
+                for &(i, n) in caps.iter().filter(|&&(i, _)| t.cols[i].grow > 0) {
+                    if let Some(c) = cells.get_mut(i) {
+                        c.text = short(&c.text, n);
+                    }
+                }
+                cells
             })
             .collect();
-        let mut keep: Vec<usize> = (0..t.cols.len()).collect();
-        keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
         let mark = t
             .view
             .as_ref()
@@ -271,25 +352,18 @@ impl Draw<'_> {
                 let at = t.cols.iter().position(|c| c.key == k)?;
                 Some((at, if asc { " ^" } else { " v" }))
             });
-        out.extend(
-            fit::Table {
-                header: t.cols.iter().map(|c| c.name).collect(),
-                rows,
-                keep,
-                right: (0..t.cols.len()).filter(|&i| t.cols[i].num).collect(),
-                cap: (0..t.cols.len())
-                    .filter(|&i| t.cols[i].cap > 0)
-                    .map(|i| (i, t.cols[i].cap))
-                    .collect(),
-                mark,
-                ..fit::Table::default()
-            }
-            .fit(self.w, self.p.head()),
-        );
-        out.extend(older(t.rows.len(), shown, self.p));
-        if let Some(m) = &t.more {
-            out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
+        fit::Table {
+            header: t.cols.iter().map(|c| c.name).collect(),
+            rows,
+            keep,
+            flex,
+            flexmin: flex.map_or(0, |f| t.cols[f].flex),
+            flexkeep: flex.is_some(),
+            right: (0..t.cols.len()).filter(|&i| t.cols[i].num).collect(),
+            cap: caps,
+            mark,
         }
+        .fit(self.w, self.p.head())
     }
 
     /// One table row's cells: a meter cell's bar before its text, the first cell indented by depth
@@ -411,7 +485,35 @@ impl Draw<'_> {
     }
 }
 
+/// `text` in `w` columns. A name with a `/` part gives up the part before it first: every workflow
+/// of one repo clipped from the end would read the same.
+fn short(text: &str, w: usize) -> String {
+    match text.split_once(" / ") {
+        Some((repo, job)) if fit::len(text) > w && fit::len(job) + 5 < w => {
+            let keep: String = repo.chars().take(w - fit::len(job) - 4).collect();
+            format!("{keep}~ / {job}")
+        }
+        _ => text.to_string(),
+    }
+}
+
 /// A bar's height in dollars, its parts summed.
 fn bar_total(b: &hub_core::view::Bar) -> f64 {
     b.segs.iter().map(|s| s.v).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short;
+
+    #[test]
+    fn a_short_name_gives_up_the_part_before_its_slash() {
+        assert_eq!(short("app / Tests", 24), "app / Tests");
+        assert_eq!(
+            short("unity-core-playground / Multi", 24),
+            "unity-core-play~ / Multi"
+        );
+        assert_eq!(short("repo / a workflow far too long for it", 24).len(), 37);
+        assert_eq!(short("ns/job-with-a-long-enough-name", 24).len(), 30);
+    }
 }

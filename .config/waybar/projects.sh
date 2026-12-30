@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
 # The bar is the icon, then the agent rows not started by what they wait for, R: ready, B: blocked and
-# S: scheduled for a date, and H: the human sheets' rows, every org summed. The hover leads with one
-# line per running sprint, then the projects in flight, each with its running work by category, one
-# line naming the rest, then the Board: the same counts with why rows are blocked and which start
-# next, open agent and human rows per org, the 7-day flow, and each project's open agent rows with
-# its 7-day net.
+# S: scheduled for a date, and H: the human sheets' rows, every org summed. The hover leads with the
+# Board, the same counts with why rows are blocked and which start next, because the dropdown shows
+# about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
+# its running work by category, one line naming the rest, and last the open rows: agent and human per
+# org, the 7-day flow, and each project's with its 7-day net.
 #
 # It computes nothing: `hub projects --json` is hub-core's join (projects::gather), the same cards
 # the hub Projects tab, agent-web and the phone read. The fleet lease holder's agent-mqtt-publish sends
@@ -99,10 +99,7 @@ read -r flying total errors ready blocked scheduled human < <(jq -r '[(.figures.
   (.errors | length), (.board.sorted | .ready // "-", .blocked // "-", .scheduled // "-"), (.board_human // "-")] | @tsv' <<< "$raw")
 
 # The Board block: the open agent rows (what the OPEN columns add up to), how many are not started, and the human rows, then each group with its count: why
-# the blocked rows are, and the scheduled rows that start soonest; each org's open agent and human
-# rows; the board's 7-day flow in points, amber when it grew (left out when no day-log record carries
-# points); then one row per project with open agent rows, the most first, with its 7-day net
-# (`net7d_cell`), amber when it grew.
+# the blocked rows are, and the scheduled rows that start soonest.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
   def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
@@ -117,7 +114,13 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
       (if ($s.unsorted // 0) > 0 then line("not sorted yet"; $s.unsorted) else empty end),
       line("started"; .board.started),
       line("epics"; .board_epics)] | join("\n")) + "</tt>"),
-  (.board | select(. != null and .sorted == null) | "  " + (.why // "dispatch has not sorted the rows" | esc | paint($y))),
+  (.board | select(. != null and .sorted == null) | "  " + (.why // "dispatch has not sorted the rows" | esc | paint($y)))
+' <<< "$raw")"
+
+# The open rows: each org's agent and human rows; the board's 7-day flow in points, amber when it grew
+# (left out when no day-log record carries points); then one row per project with open agent rows, the
+# most first, with its 7-day net (`net7d_cell`), amber when it grew.
+openrows="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   (.board_profiles // []) as $o
   | ([$o[].profile | length] + [3] | max) as $w
   | if ($o | length) > 0 then "<tt>" + ([("  " + ("ORG" | pad($w)) + "  " + ("OPEN" | lpad(5)) + "  HUMAN")]
@@ -152,4 +155,4 @@ if [ -n "$sprints" ]; then
 fi
 class=ok
 ((errors == 0)) || class=warn
-emit "$text" "$head"$'\n\n'"<tt>$body</tt>"$'\n\n'"$boardblock" "$class"
+emit "$text" "$boardblock"$'\n\n'"$head"$'\n\n'"<tt>$body</tt>${openrows:+$'\n\n<b>Open rows</b>\n'"$openrows"}" "$class"
