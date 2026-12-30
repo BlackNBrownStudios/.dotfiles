@@ -4,8 +4,7 @@
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
 # ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
-# build) borrow them (crate_borrow); tests/pick.sh picks the tests that run one when a change rebuilds
-# its crate (fronts).
+# build) borrow them (crate_borrow).
 # crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
 # Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
 
