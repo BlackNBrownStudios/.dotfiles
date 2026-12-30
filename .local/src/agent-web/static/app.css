@@ -57,8 +57,8 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   main.open.side-open:has(> #detail:not([hidden])) > #side-scrim { display: block; position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--ink) 40%, transparent); }
 }
 #side .fseg { margin: 0 0 var(--sp-2); }
-/* The facts line of a session card, dense list and phone alike: the project and host give way (ellipsis); the PR result and idle time keep their width, never cut to "PA..." (phone/render.mjs, data-whole). */
-.srow .sx { display: flex; gap: var(--sp-1); min-width: 0; overflow: hidden; white-space: nowrap; }
+/* The facts line of a session card, dense list and phone alike: the project and host give way (ellipsis); the PR result and idle time keep their width, never cut to "PA..." (phone/render.mjs, data-whole); the selector outranks web-kit's display:block on a role cell. */
+.srow.kb-rowcard > .sx[data-role] { display: flex; gap: var(--sp-1); min-width: 0; overflow: hidden; white-space: nowrap; }
 .srow .sxp { flex: 0 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; }
 .srow .sxr { flex: 0 0 auto; }
 /* The session list beside an open session, dense from 761px; on a phone each is web-kit's .kb-rowcard. */
