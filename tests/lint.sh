@@ -61,6 +61,7 @@ lint_base() {
     git merge-base HEAD origin/main 2>/dev/null || true
   fi
 }
+SCOPED=0 CHANGED=()
 case "${1-}" in
   --base)
     [ "$#" -eq 1 ] || usage
@@ -77,6 +78,8 @@ case "${1-}" in
     listed=$(tests/lint-files.sh) || exit 1
     # A diff against a commit reads the working tree, so it holds committed, staged and unstaged changes.
     # quotePath off: lint-files.sh prints raw paths, and a quoted one would never match.
+    # SCOPED, not CHANGED's being set: bash reads an empty array as unset, which would scan the whole tree.
+    SCOPED=1
     mapfile -t CHANGED < <(git -c core.quotePath=false diff --name-only "$base" | sort -u)
     mapfile -t FILES < <(comm -12 <(printf '%s\n' "${CHANGED[@]}") <(sort -u <<<"$listed"))
     echo "lint: --changed names ${#FILES[@]} shell file(s) against $(git rev-parse --short "$base")"
@@ -96,9 +99,9 @@ case "${1-}" in
   *) usage ;;
 esac
 
-# scope_bats: the bats files a per-file rule reads, NUL-separated: the changed ones under --changed (CHANGED set), else all.
+# scope_bats: the bats files a per-file rule reads, NUL-separated: the changed ones under --changed (SCOPED=1), else all.
 scope_bats() {
-  if [ -n "${CHANGED+set}" ]; then
+  if [ "$SCOPED" = 1 ]; then
     local f
     for f in "${CHANGED[@]}"; do
       case $f in tests/vendor/*) ;; tests/*.bats) [ ! -f "$f" ] || printf '%s\0' "$f" ;; esac
@@ -467,7 +470,7 @@ rule_redirect_order() {
   elif grep -E "$rd_re" <<<$'  read -r a 2>/dev/null <"$f"\n  x </dev/null 2>/dev/null\n  cat <<<"$x" 2>/dev/null\n  jq \'. < $n\' "$f" 2>/dev/null'; then
     echo "house-rules: FAILED - the redirect-order match took a planted good line (tests/lint.sh rule 12 is broken)" >&2
     rc=1
-  elif [ -n "${CHANGED+set}" ] && [ "${#CHANGED[@]}" -eq 0 ]; then
+  elif [ "$SCOPED" = 1 ] && [ "${#CHANGED[@]}" -eq 0 ]; then
     echo "house-rules: redirect-order: --changed names no file"
   elif rd_hits=$(git grep -nE "$rd_re" -- "${CHANGED[@]:-.}" ':!tests/vendor' ':!*.md' ':!tests/lint.sh'); then
     echo "house-rules: FAILED - stderr is silenced after an input file opens, so a missing file still logs:" >&2

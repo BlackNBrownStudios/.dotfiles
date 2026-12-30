@@ -528,6 +528,10 @@ PY
   git -C "$W" add -A && git -C "$W" commit -qm old && git -C "$W" update-ref refs/remotes/origin/main HEAD
   LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
   [[ "$stderr" == *"tests/unit/old.bats:2:sleep 1"* && "$stderr" == *"tests/unit/old.bats:3:"*"head -1"* && "$stderr" == *"old.sh:2:"* ]] || fail "$stderr"
+  # A branch that changes nothing reads no file for them (an empty list is not the whole tree).
+  run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh --changed' _ "$W"
+  [[ "$output" == *"redirect-order: --changed names no file"* ]] || fail "$output"
+  [[ "$stderr" != *old.bats* && "$stderr" != *old.sh* ]] || fail "$stderr"
   # The branch adds the same three in its own files: --changed names those, and not the base's.
   cp "$W/tests/unit/old.bats" "$W/tests/unit/new.bats"
   cp "$W/old.sh" "$W/new.sh"
