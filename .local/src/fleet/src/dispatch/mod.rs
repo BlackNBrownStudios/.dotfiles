@@ -133,6 +133,16 @@ pub mod routing;
 pub mod snap;
 pub mod source_gate;
 
+// The switch-over (P295, branch `port/dispatch-switch`): the six parts of the last bash port, one module each,
+// and the base they share. Signatures only until a part fills its module; P239 lands the one PR.
+pub mod entry;
+pub mod kickcycle;
+pub mod pass;
+pub mod reap;
+pub mod restorepull;
+pub mod settle;
+pub mod switch;
+
 use crate::json::Value;
 
 /// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
