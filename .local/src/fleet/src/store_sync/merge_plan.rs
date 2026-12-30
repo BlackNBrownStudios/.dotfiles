@@ -27,27 +27,17 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use super::drivers::put;
 use super::Ctx;
 
-/// The answer for `merge-plan B O T P` and `merge-board B O T P`: 0 with the merge in O, 1 a conflict.
-pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
-    if verb != "merge-plan" && verb != "merge-board" {
-        return None;
-    }
-    let [b, o, t, p] = args else {
-        eprintln!("store-sync: {verb} needs <base> <ours> <theirs> <path>");
-        return Some(2);
-    };
-    let (b, o, t) = (Path::new(b), Path::new(o), Path::new(t));
-    let out = if verb == "merge-plan" {
-        settle_merge(b, o, t, false)
-    } else {
-        merge_board(ctx, b, o, t, p)
-    };
-    Some(match out {
-        Some(m) if std::fs::write(o, &m).is_ok() => 0,
-        _ => 1,
-    })
+/// `merge-plan`: 0 with the merge in `<ours>`, 1 a conflict.
+pub fn plan(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
+    settle_merge(b, o, t, false).map_or(1, |m| put(o, &m))
+}
+
+/// `merge-board`: 0 with the merge in `<ours>`, 1 a conflict.
+pub fn board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
+    merge_board(ctx, b, o, t, path).map_or(1, |m| put(o, &m))
 }
 
 /// The text merge; each conflicted hunk settles by [`settle_hunks`]. None for an error (a binary side, exit 128 and

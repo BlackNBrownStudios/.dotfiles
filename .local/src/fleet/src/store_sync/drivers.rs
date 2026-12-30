@@ -1,11 +1,11 @@
-//! store-sync's whole-file merge drivers: `derived`, `overrides`, `note`, `lesson`, `ids`, `lease` and `mode`. Each
-//! leaves the merge in `<ours>` and answers 0, or 1 for a conflict.
+//! store-sync's whole-file merge drivers: `derived`, `overrides`, `note`, `lesson`, `ids`, `lease` and `mode`, and the
+//! one table every `merge-<d>` verb dispatches from. Each leaves the merge in `<ours>` and answers 0, or 1 for a conflict.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::{lines_of, merge_file, read, Ctx};
+use super::{lines_of, merge_ask, merge_file, merge_hold, merge_item, merge_plan, read, Ctx};
 use crate::text::records;
 
 /// The verbs this module answers, `None` for any other.
@@ -18,6 +18,11 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
         "merge-ids" => ids,
         "merge-lease" => lease,
         "merge-mode" => mode,
+        "merge-item" => merge_item::merge,
+        "merge-ask" => merge_ask::merge,
+        "merge-hold" => merge_hold::merge,
+        "merge-plan" => merge_plan::plan,
+        "merge-board" => merge_plan::board,
         _ => return None,
     };
     let [b, o, t, p] = args else {
@@ -28,7 +33,7 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
 }
 
 /// Write the driver's result into `<ours>`: 0, or 1 when it cannot be written.
-fn put(ours: &Path, out: &[u8]) -> i32 {
+pub(super) fn put(ours: &Path, out: &[u8]) -> i32 {
     i32::from(std::fs::write(ours, out).is_err())
 }
 
@@ -512,7 +517,7 @@ mod tests {
             name: "agent".into(),
         };
         assert_eq!(run(&ctx, "merge-note", &["a"]), Some(2));
-        assert_eq!(run(&ctx, "merge-item", &["a", "b", "c", "d"]), None);
+        assert_eq!(run(&ctx, "keep-ours", &["a", "b"]), None);
     }
 
     #[test]
