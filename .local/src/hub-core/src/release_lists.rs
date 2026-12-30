@@ -198,17 +198,17 @@ impl Row for Flag<'_> {
     }
 }
 
-/// One cut of a version: its state, each workflow's result and time, and its wall time. A
-/// release's page lists one app's; a version's page every app's, with the app column.
+/// One cut of a version: its state, each workflow's result and time, and its wall time, on a
+/// release's page.
 impl Row for Cut {
     const COLUMNS: &'static [&'static str] = &[
-        "app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs",
+        "tag", "at", "state", "runs", "wall", "wait", "reached", "prs",
     ];
     /// Every word `release_page::worst` gives a cut, so each cut sits under one chip.
     const STATES: &'static [&'static str] = &[
         "all", "red", "running", "queued", "green", "other", "no runs",
     ];
-    const FACETS: &'static [&'static str] = &["app", "state"];
+    const FACETS: &'static [&'static str] = &["state"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["at", "state", "wall"];
@@ -216,7 +216,6 @@ impl Row for Cut {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
             "at" => Val::word(self.at_text.full()),
             "state" => Val::word(&self.state),
@@ -296,7 +295,7 @@ impl Row for AppRelease {
             "state" => Val::word(&self.state),
             "reached" => Val::word(self.reached_text.full()),
             "fixing" => Val::word(&self.fixers),
-            "cuts" => Val::Num(self.page.as_ref().map_or(0, |p| p.cuts.len()) as f64),
+            "cuts" => Val::Num(self.cuts as f64),
             _ => Val::None,
         }
     }
@@ -328,11 +327,6 @@ impl Row for Incident {
             "fails" => Val::Num(self.fails as f64),
             _ => Val::None,
         }
-    }
-
-    /// A bare word searches the check and what the incident says.
-    fn text(&self) -> String {
-        format!("{}\n{}", self.check_name, self.text.full()).to_lowercase()
     }
 
     fn in_state(&self, state: &str) -> bool {
@@ -465,9 +459,8 @@ mod tests {
     }
 
     #[test]
-    fn cuts_chip_on_their_state_and_filter_by_app() {
+    fn cuts_chip_on_their_state_and_filter_by_tag() {
         let cut = |app: &str, state: &str, wall: i64| Cut {
-            app: app.into(),
             tag: format!("{app}-v1"),
             state: state.into(),
             wall: Some(wall),
@@ -475,16 +468,16 @@ mod tests {
         };
         let rows = vec![cut("game", "red", 60), cut("site", "green", 30)];
         assert_eq!(kept(&rows, "", "red"), 1);
-        assert_eq!(kept(&rows, "app:site", ""), 1);
+        assert_eq!(kept(&rows, "site", ""), 1);
         let v = View::new::<Cut>("", "", "wall", "asc");
-        assert_eq!(v.summary(&rows).0[0].app, "site", "shortest wall first");
+        assert_eq!(v.summary(&rows).0[0].tag, "site-v1", "shortest wall first");
         let mut waits = rows.clone();
         waits[0].wait = Some(180);
         waits[1].wait = Some(720);
         let v = View::new::<Cut>("", "", "wait", "asc");
         assert_eq!(
-            v.summary(&waits).0[0].app,
-            "game",
+            v.summary(&waits).0[0].tag,
+            "game-v1",
             "3m before 12m, by seconds"
         );
     }
@@ -514,17 +507,16 @@ mod tests {
     }
 
     #[test]
-    fn incidents_chip_on_ongoing_and_search_what_they_say() {
+    fn incidents_chip_on_ongoing_and_search_their_check() {
         let inc = |check: &str, to: Option<i64>| Incident {
             check_name: check.into(),
             from: 10,
             to,
             fails: 3,
-            text: crate::display::Shown::note("503 from the edge"),
         };
         let rows = vec![inc("home", None), inc("api", Some(20))];
         assert_eq!(kept(&rows, "", "ongoing"), 1);
         assert_eq!(kept(&rows, "check:api", ""), 1);
-        assert_eq!(kept(&rows, "edge", ""), 2);
+        assert_eq!(kept(&rows, "hom", ""), 1);
     }
 }

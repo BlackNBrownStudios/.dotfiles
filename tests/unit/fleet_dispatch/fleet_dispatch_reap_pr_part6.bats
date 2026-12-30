@@ -247,7 +247,7 @@ load 'fleet_dispatch_reap_pr'
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, requeued with ask $id's answer (retry))"
   refute_output --partial 'left in review'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.state, .fix_human, (.tags | split(" ") | index($t) != null)] | join("|")')" "queued|$h1 fix|true"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask/$id/retry/close" '[.state, .fix_human, (.tags | split(" ") | index($t) != null)] | join("|")')" "queued|$h1 fix|true"
   # its retry fails at the same head after the session rewrote its tags: the answer is not delivered again, and the
   # ask goes to the human as an approval the judge leaves alone, its row waiting on it with the item returned (ar-11992)
   old=$id
@@ -348,7 +348,7 @@ load 'fleet_dispatch_reap_pr'
   assert_success
   refute_output --partial 'fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .pr_owner // ""] | join("|")')" "review||"
-  run grep -c "queue item fix-crash: held on hold:rewrites (since 2026-12-28T15:54 by human: paused): its PR stays parked" "$FLEET_DISPATCH_JOURNAL"
+  run grep -c "queue item fix-crash: held on hold/rewrites (since 2026-12-28T15:54 by human: paused): its PR stays parked" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # The check passes the item's grant names, as a queued item's hold reads them.
   grep -q '^check rewrites --no-caller --for ' "$NOTES_FIXTURE/hold.calls" || fail "no grant names: $(cat "$NOTES_FIXTURE/hold.calls")"

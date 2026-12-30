@@ -427,7 +427,7 @@ impl App {
     fn handle_sessions(&mut self, m: Msg) {
         match m {
             Msg::Jobs(j) => {
-                let id = self.selected().map(row_id);
+                let id = self.selected().map(hub_core::jobs::page::key);
                 self.jobs = Some(*j);
                 if let Some(js) = &self.jobs {
                     self.jv.reselect(js, id);
@@ -1066,8 +1066,7 @@ impl App {
                 self.log_go(id);
             }
         }
-        self.log_days = self.tab == Tab::Log && sec == "history";
-        if self.infra_open.is_none() && !self.log_days {
+        if self.infra_open.is_none() {
             self.seek = Some(sec);
         }
     }

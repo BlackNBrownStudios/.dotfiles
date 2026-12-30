@@ -7,6 +7,7 @@
 use crate::cache::EventCache;
 use axum::extract::{Query, State};
 use axum::Json;
+use hub_core::flow::gates;
 use hub_core::intake_trace::{self, Gathered, Line, DAYS_DEFAULT, DAYS_MAX};
 use hub_core::session_actions::System;
 use hub_core::table::{self, Keys};
@@ -82,16 +83,19 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<HashMap<String, String
     Json(shown(&g, &q))
 }
 
-/// Flow's intake panel: the last `intake_trace::HOURS` hours of the same read, counted.
+/// Flow's intake panel: the last `intake_trace::HOURS` hours of the same read, counted and
+/// described once (`hub_core::flow::gates::hours`).
 pub async fn hours(State(s): State<Shared>) -> Json<Value> {
     let g = s.intake.gathered(DAYS_DEFAULT).await;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    Json(json!({
-        "hours": intake_trace::hours(&g.lines, now, intake_trace::HOURS),
-        "errors": g.errors,
-    }))
+    Json(hours_page(&g, now))
+}
+
+fn hours_page(g: &Gathered, now: i64) -> Value {
+    let counted = intake_trace::hours(&g.lines, now, intake_trace::HOURS);
+    json!({ "page": [gates::hours(&counted, &g.errors)] })
 }
 
 #[cfg(test)]
@@ -109,6 +113,21 @@ mod tests {
             lines: intake_trace::build(&log),
             errors: vec![],
         }
+    }
+
+    #[test]
+    fn the_hours_answer_is_the_shared_description_alone() {
+        let v = hours_page(&gathered(), 1_800_000_000);
+        assert_eq!(v["page"][0]["id"], "intake-hours");
+        assert!(
+            v.get("hours").is_none(),
+            "the raw counts are not a second copy"
+        );
+        let n = intake_trace::HOURS;
+        assert_eq!(
+            v["page"][0]["parts"][0]["rows"].as_array().map(Vec::len),
+            Some(n)
+        );
     }
 
     #[test]

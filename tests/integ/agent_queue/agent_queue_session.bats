@@ -463,7 +463,13 @@ load 'common'
 @test "a headless Claude run with no queue item is not the human: its add goes to the board, its urgent never starts, its --want is refused (ar-3887)" {
   story_notes
   unset AGENT_QUEUE_ITEM
+  # ar-12286: a --running add is refused with 2 when no claude session resolves, and written when one does.
   export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}'
+  run "$AQ" add --project game --running --slug hn "a runner with no session"
+  assert_failure 2
+  assert_output --partial "needs the calling agent's session"
+  [ -z "$(item running hn)" ]
+  export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true,"session":"hs1"}'
   run "$AQ" add --project game --want human --slug hw "a runner claims the human's want"
   assert_failure
   assert_output --partial 'a headless Claude run has no human at hand'
@@ -541,7 +547,7 @@ load 'common'
 }
 
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
-  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, store log-lane's
+  # fleet-dispatch start's queue writes in its order (startfresh.rs record: the set and move, the claim, store log-lane's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success

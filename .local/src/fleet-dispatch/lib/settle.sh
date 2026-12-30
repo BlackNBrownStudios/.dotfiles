@@ -462,7 +462,7 @@ settle_closed() {
 # it: an item its session closed or a human requeued meanwhile is left as it is. So is one already queued
 # when read here: item_sessions lists none, so its session (on an ask) or a human requeued it after that
 # list, and it waits for its next start, PR or not (consoles-p3 failed so, 2026-11-13, ar-2267), unless that PR merges
-# first: the reap's queued-merged (landed.rs) closes it then. merged: goes first,
+# first: the reap's queued-merged (landed.rs) closes it then, or hands its one GitHub PR to a headless agent-land (ar-12298). merged: goes first,
 # since agent-queue closes an item with a PR ok only once it has one; it is the PR's fact either way.
 # A Codex or opencode run that ends without closing also records why (item_end, --end), named in the note; a failed close that read none records `stopped`, since the run still ended and a failed close with none is what fleet-bench counts as uncaused (ar-8501, ar-8380). A run that was blocked, not wrong, is not failed: one
 # with a pending ask for its item is held on it where ask_home puts it (its board row behind the ask,
@@ -715,6 +715,9 @@ reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST
 # reap_held_rows -- return each queued item held on what its board row can carry to that row (heldrows.rs).
 reap_held_rows() { dispatch_store reap-held-rows; }
 
+# reap_jobs -- close each running job item whose runner has finished or left no run record past DISPATCH_REAP_GRACE (jobs.rs).
+reap_jobs() { active_items | dispatch_store reap-jobs --grace "$DISPATCH_REAP_GRACE"; }
+
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark). The PR-proof closes are landed.rs's.
 reap_steps() {
   reap_done_rows; pass_mark "reap rows"
@@ -722,10 +725,13 @@ reap_steps() {
   dispatch_store settle-after; pass_mark "reap settle-after"
   reap_held_rows; pass_mark "reap held-rows"
   dispatch_store reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; pass_mark "reap ask-held"
-  local act rc=0
+  local act rc=0 held out
   if act=$(active_items); then dispatch_store settle-landed --fields "$PR_STATE_JSON" <<<"$act" || :; fi
   pass_mark "reap landed"
-  dispatch_store queued-merged --jobs "$REAP_PR_JOBS" --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --fields "$PR_STATE_JSON" || rc=$?
+  # A queued item's merged GitHub PR goes to a headless agent-land, whose finish files its After deploy: steps (ar-12298).
+  held=$(land_held) || :
+  out=$(dispatch_store queued-merged --jobs "$REAP_PR_JOBS" --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --fields "$PR_STATE_JSON" ${held:+--held "$held"}) || rc=$?
+  [ -z "$out" ] || { printf '%s\n' "$out"; land_started "$out"; }
   [ "$rc" != 3 ] || REAP_WATCH_BUSY=0   # a close found a lock busy: the reap's next close waits for none
   pass_mark "reap queued-merged"
 }

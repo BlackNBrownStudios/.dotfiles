@@ -53,16 +53,16 @@ Each `*.sh` runs sequentially with stdout/stderr piped straight to the coordinat
 PROJECT_DIR, PROJECT_NAME and SID come from `.local/lib/stop-hook-context.sh` (`hook_payload || exit 0` reads the payload and is the `stop_hook_active` loop guard, `hook_context "$PAYLOAD"` sets those three plus TRANSCRIPT, then `hook_project_name`), sourced through the hook's own link; no hook computes them inline.
 
 Current post-checks, in order:
-- `80-session-register.sh`: records the session in the session registry.
+- `80-session-register.cmd` (`sessions register`, `.local/src/fleet/src/session_registry/register.rs`): records the session in the session registry.
 - `85-sync-plans.sh`: links the plans this session wrote into `~/.agent/plans/<proj>/`, each a relative link into `~/.agent/plans/_live/`, the one store (`~/.claude/plans` links to it, `claude-acct plans-store`). It also runs as PostToolUse(Write|Edit|MultiEdit) on the one file written, since a turn that ends on an interrupt gets no Stop (ar-3571).
-- `86-empty-wakes.sh`: when an attended session, a `coordinator` included, has woken `EMPTY_WAKE_MAX` (4) times in a row on a Monitor expiry with no events since its last real prompt, labels it `spinning` and blocks each such wake once with the step (stop the watch, let the ask or a background command that exits carry the wait; a coordinator's is `coord-watch --until`); from twice that it pages once per run (`~/.local/state/empty-wakes/<id>.paged`). Removes the label after a real prompt.
+- `86-empty-wakes.cmd` (`fleet-sessions empty-wakes`, `.local/src/fleet/src/sessions/empty_wakes.rs`): when an attended session, a `coordinator` included, has woken 4 times in a row on a Monitor expiry with no events since its last real prompt, labels it `spinning` and blocks each such wake once with the step (stop the watch, let the ask or a background command that exits carry the wait; a coordinator's is `coord-watch --until`); from twice that it pages once per run (`~/.local/state/empty-wakes/<id>.paged`). Removes the label after a real prompt.
 - `87-regen-anchor.sh`: regenerates the project anchor's auto block.
 - `88-ask-filed.sh`: when an attended session outside plan and manual mode ends its turn asking the human something, made no AskUserQuestion or ExitPlanMode call that turn, and owns no pending ask, blocks once with the instruction to file it with `agent-ask post`. When to ask and what a reply does: `~/.config/agent-ask/README.md` "Ask or act" and "What a reply does".
 - `89-coord-watch.sh`: when an attended session carries the `coordinator` label (coordinate skill) and no live `coord-watch` of its own is recorded (`~/.local/state/coord-watch/session-<id>.pid`), blocks once with the step to arm it (`coord-watch --until <plan>` under Bash `run_in_background`, never Monitor); when the recorded plan has no open ledger line, the step is coordinate step 6 instead, never a re-arm.
 - `90-session-spend.sh`: when an attended session that is not a queue session passes `CLAUDE_SESSION_ALERT_USD` ($60) of OTel cost in Prometheus, pages once at 1x, 2x, 4x and so on. Alert only: always exits 0 and prints nothing.
 - `91-item-open.sh`: when a dispatched session (`$AGENT_QUEUE_ITEM`) in an attended session ends a turn with its item running, no PR, open PR or report on it, no open or parked ask of its own or naming the item (`ask_held`), no background run still going (`hook_inflight`) and no coordinator label, blocks once per turn with the closes to choose from (return, drop or move done, or an ask that reap then holds the item on), so reap does not fail the item as stopped once the window goes (ar-8790). A landing-train item (`auto:train`) passes.
 - `94-self-close.sh`: when a dispatched session (`$AGENT_QUEUE_ITEM`, its item naming this session) in an attended session ends a turn with its item done and `fleet-sessions close --self` reading now, blocks once per session (a marker in `~/.local/state/self-close/`) with the step to run `/wind-down auto` in that turn, while its context is still cached. Any other verdict passes, and the shepherd's typed close stays the backstop.
-- `95-wind-down.sh`: fires this session's armed spin-down request (`~/.agent/spin-down/<session_id>.request`, written by `wind-down.sh arm`), deferring while `$CI_RESULT_FILE` says FAIL. A fired request stays as `.fired`, which `fleet-dispatch restore` reads to leave that conversation closed, and the next prompt in that session clears it and tells the model "wind-down is not armed", since a resumed conversation still reads its old "wind-down armed" line. It also deletes any request or `.fired` older than a day.
+- `95-wind-down.sh`: fires this session's armed spin-down request (`~/.agent/spin-down/<session_id>.request`, written by `wind-down arm`), deferring while `$CI_RESULT_FILE` says FAIL. A fired request stays as `.fired`, which `fleet-dispatch restore` reads to leave that conversation closed, and the next prompt in that session clears it and tells the model "wind-down is not armed", since a resumed conversation still reads its old "wind-down armed" line. It also deletes any request or `.fired` older than a day.
 
 ## Session evaluation (not Stop-time)
 
@@ -72,7 +72,7 @@ There is no Stop-time judge. The session eval is `agentctl-session-outcomes` (ni
 
 | File | Job |
 |------|-----|
-| `~/.dotfiles/.config/shared-hooks/session-preflight.sh` | Inject plans/lessons/git context |
+| `~/.local/bin/sessions preflight` | Inject plans/lessons/git context |
 
 ## PreToolUse hooks (user-global)
 
@@ -119,7 +119,7 @@ Every denial is also recorded in one place, `${XDG_STATE_HOME:-~/.local/state}/g
 |---------|------|-----|
 | ExitPlanMode | `~/.claude/hooks/plan-approved.sh` | Record the approved plan (a headless run, which no human approved, writes none) in `~/.agent/plans/approved.jsonl`, so `fleet-dispatch reap` can queue its open phases once its session is gone, and propose its `epic: new` line: filed in a hand session with the line rewritten to the id, or sent to the outbox |
 | ReportFindings | `~/.local/bin/review-findings record --hook` | Record each `/code-review` finding (file, line, category, severity, the hash of its neighbourhood), and one line per review even with none, in `~/.agent/reviews/findings.jsonl`, which judge-eval's `review-fixed` lane scores against what was fixed or reverted (`judges.md`). A re-report after fixes records nothing, and an error never fails the tool call (`tests/unit/review_findings.bats`) |
-| Edit\|Write\|MultiEdit\|NotebookEdit | `~/.claude/hooks/context-budget-guard.sh` | Warn when the global `CLAUDE.md`, a repo root `CLAUDE.md`/`AGENTS.md` or a `memory/MEMORY.md` passes its budget (the numbers are in `.config/context-budget/budget.conf`), and when a memory, lessons or SKILL.md edit restates another home's instruction |
+| Edit\|Write\|MultiEdit\|NotebookEdit | `agent-core context-guard` (the fleet crate's `core_cli/context_guard.rs`) | Warn when the global `CLAUDE.md`, a repo root `CLAUDE.md`/`AGENTS.md` or a `memory/MEMORY.md` passes its budget (the numbers are in `.config/context-budget/budget.conf`), and when a memory, lessons or SKILL.md edit restates another home's instruction |
 
 ## PostToolUseFailure hooks (user-global and work machine)
 

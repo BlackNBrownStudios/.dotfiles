@@ -1,53 +1,10 @@
 use super::*;
 
 #[test]
-fn projects_list_by_merges_then_open_only_ones_and_group_in_that_order() {
-    let rec = serde_json::json!({
-    "merged": [
-        {"repo": "game", "merged_at": "2026-11-05T16:00:00Z"},
-        {"repo": ".dotfiles", "merged_at": "2026-11-05T16:00:00Z"},
-        {"repo": ".dotfiles", "merged_at": "2026-11-05T17:00:00Z"},
-    ],
-    "open": [
-        {"repo": "web", "number": 1}, {"repo": "api", "number": 2},
-        {"repo": "web", "number": 3}, {"repo": "game", "number": 4},
-    ]});
-    let order = project_order(&rec, &merges_by_hour(&rec, &chrono::Utc));
-    assert_eq!(order, vec!["dotfiles", "game", "web", "api"]);
-}
-
-#[test]
-fn the_log_view_stamps_every_pr_with_its_project_and_carries_the_grid() {
-    let rec = serde_json::json!({
-            "merged": [{"repo": ".dotfiles", "merged_at": "2026-11-05T16:00:00Z"},
-                       {"repo": "x", "project": "trader", "merged_at": "2026-11-05T16:00:00Z"}],
-            "open": [{"repo": "web"}]});
-    let v = log_view(rec, &chrono::Utc);
-    assert_eq!(v["bench"], Value::Null, "a record with no bench gains none");
-    assert_eq!(v["merged"][0]["project"], "dotfiles");
-    assert_eq!(v["merged"][1]["project"], "trader");
-    assert_eq!(v["open"][0]["project"], "web");
-    assert_eq!(v["hours"]["hours"], serde_json::json!([16]));
-    assert_eq!(v["hours"]["rows"][0]["project"], "dotfiles");
-    assert_eq!(
-        v["projects"],
-        serde_json::json!(["dotfiles", "trader", "web"])
-    );
-}
-
-#[test]
-fn the_log_view_leaves_the_bench_sessions_to_their_own_table_and_keeps_its_headline() {
-    let rec = serde_json::json!({"bench": {"headline": "h", "sessions": [{"target": "a:1"}]}});
-    let v = log_view(rec, &chrono::Utc);
-    assert_eq!(v["bench"], serde_json::json!({"headline": "h"}));
-}
-
-#[test]
 fn the_waiting_total_adds_the_reds_needs_and_asks_and_a_bare_record_waits_on_nothing() {
     let rec = serde_json::json!({"waiting": {"main": ["a"], "needs": ["b", "c"], "asks": ["d"], "other": ["e"]}});
     assert_eq!(waiting_total(&rec), 4);
     assert_eq!(waiting_total(&serde_json::json!({})), 0);
-    assert_eq!(log_view(rec, &chrono::Utc)["waiting_total"], 4);
 }
 
 #[test]
@@ -64,7 +21,6 @@ fn the_day_counts_are_the_arrays_lengths_and_the_distinct_repos_and_a_bare_recor
         asks: 2,
     };
     assert_eq!(day_counts(&rec), want);
-    assert_eq!(log_view(rec, &chrono::Utc)["counts"]["repos"], 2);
     assert_eq!(day_counts(&serde_json::json!({})), DayCounts::default());
 }
 

@@ -55,7 +55,7 @@ Get the paths from the executor so project resolution matches the hooks exactly 
 `{project}` by hand):
 
 ```bash
-~/.dotfiles/.config/shared-hooks/compact-prep.sh paths
+~/.local/bin/agent-core compact paths
 ```
 
 It prints `KEY=VALUE` lines: `PROJECT`, `ANCHOR`, `PLAN_DIR`, `CLAUDE_PLAN_DIR`, `LESSONS`,
@@ -123,17 +123,17 @@ configurable), which is exactly why we hand it over rather than trying to reshap
 If a `MARKER` file exists (an auto-compact already happened and the preflight surfaced it), this run
 is a *post-hoc reconcile*: the archived transcript at the path in the marker is the ground truth - 
 read from it to recover anything the summary dropped, close the gaps, then clear the marker with
-`~/.dotfiles/.config/shared-hooks/compact-prep.sh marker --clear`.
+`~/.local/bin/agent-core compact marker --clear`.
 
 ## Related machinery (do not invoke directly)
 
-- **PreCompact hook** - `~/.dotfiles/.config/shared-hooks/compact-prep.sh precompact`, wired in
+- **PreCompact hook** - `agent-core compact precompact`, wired in
   `settings.json` (matcher `""` = manual + auto). On every compaction it drops the `MARKER`,
  whose `transcript=` line points at the full session JSONL. Exits 0 always (never blocks - 
   a blocked compaction can trap a full window). It does NOT copy the transcript anywhere:
   compaction grows the JSONL in place rather than rotating it, so the pre-compaction turns
   are still in that file.
-- **SessionStart re-inject** - `session-preflight.sh` handles `source == compact`: re-injects the
+- **SessionStart re-inject** - `sessions preflight` handles `source == compact`: re-injects the
   anchor + plans + lessons and, if `MARKER` exists, prepends a "context was just compacted; run
   /compact-prep check" banner pointing at the session transcript, then leaves the marker for the
   reconcile run to clear.

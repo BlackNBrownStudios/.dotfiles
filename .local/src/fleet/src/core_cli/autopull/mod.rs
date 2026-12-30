@@ -10,7 +10,7 @@
 //!   (skill-deploy), `runners` (a persistent agentctl runner older than its script), `timers`
 //!   (agentctl reload --if-stale). A work machine's work-deploy stays in the bash: it builds no Rust.
 //! - `restart`: the binary paths on stdin, as the build rounds list them: a running unit older than its
-//!   binary is restarted and its crate's deploy-check run, and a tmux pane whose own process runs a
+//!   binary is restarted and its .local/bin/<unit>-deploy-check run, and a tmux pane whose own process runs a
 //!   replaced binary is respawned.
 //! - `relink`: "<name><TAB><built path>" lines on stdin, the installer's tools with no home link, each
 //!   linked once built; then each home link into a workspace member's old target moved to the
@@ -159,7 +159,7 @@ fn last_line(out: &str) -> &str {
     out.lines().last().unwrap_or("")
 }
 
-use crate::acct::park::unpark::base_name as base;
+use agent_core::paths::base_name as base;
 
 /// The entries of `dir`, sorted, as a glob `dir/*` lists them (dot files included only when `dots`).
 fn entries(dir: &Path, dots: bool) -> Vec<PathBuf> {

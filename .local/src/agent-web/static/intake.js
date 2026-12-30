@@ -1,6 +1,15 @@
 "use strict";
-// The intake trace, under the gates and hours of Flow's intake panel (`#flow/intake`,
-// flow-intake.js draws it, queue.js's flowQ reads it while the panel is picked): every line the
+// Flow's intake link: its panel under the rail (`#flow/gates`, queue.js draws it while the link is
+// picked) and the trace under that panel (`#flow/intake`).
+// The panel is described once (hub_core::flow::gates, drawn by hub-tui too): the last hours of the
+// intake record (/api/log/intake/hours), then the gates on new agent rows, the registry rows of
+// /api/settings (the Settings tab's own rows, edited as there, where the description's
+// `settings-group` control stands) and each board's intake and inbox switch (/api/settings/projects,
+// the `gate-intake` and `gate-inbox` controls). Its writes are settings.js's (`settingsSend`,
+// `settingsProjectSet`); its render repaints this panel while Flow shows. Both reads happen only
+// while the panel is picked (dashboards rule 10). Each board's own switch is the only intake switch;
+// none is fleet-wide.
+// The trace: every line the
 // chain event log saw and each step it took, from the inbox through triage, the gate (admitted, or
 // refused and why), its board row, dispatch, queue item, session and PR, the refused ones first
 // (hub_core::intake_trace, served by /api/log/intake). It is read-only: the record is `notes
@@ -52,3 +61,87 @@ function intakeBody(d) {
     ? tblPanel(tblHead(d.table, INTAKE_COLS), d.rows.map(intakeRow))
     : `<div class="empty">${d.table.total ? "No line matches." : "No line came in during the window."}</div>`;
 }
+
+// ---- the panel above the trace ----
+
+// An event that moves a line waits until the record goes quiet, then the hours are read once.
+const INTAKE_EVENT_IDLE_MS = 5000;
+const fin = { hours: null, err: null, timer: null };
+
+const gatesSec = () => sset.projects?.intake?.page?.[0];
+const gatesTable = () => gatesSec()?.parts.find((p) => p.kind === "table");
+
+// The boards' table (prefix GATES_PRE, declared in settings.js beside the read that sends it).
+// settings.js's read sends its view; the description holds its rows.
+const gatesT = tblTab({
+  tab: "flow", id: "flow-gb", el: "flow", pre: GATES_PRE, hint: "search, or intake:paused", refresh: () => settingsRefresh(),
+  table: () => { const t = gatesTable(); return t && viewSummary(t); }, open: () => sset.open, wrap: (h) => `<div data-tbl="${GATES_PRE}">${h}</div>`,
+  body: () => viewRows(gatesTable()), render: () => settingsRender(),
+});
+VIEW_TABS.set(gatesT.id, gatesT);
+
+// A section under the rail: its head as a sub-head, then its parts.
+const intakeSec = (s) => secHead("", shownFull(s.head.name), s.head.count, viewLevel(s.head), "h3") + viewParts(s.parts);
+
+// The registry rows of the `inner` panel, as Settings draws them, each group's rows in one table.
+const REGISTRY_CTL = "settings-group";
+VIEW_CTL[REGISTRY_CTL] = (c) => {
+  const d = sset.data;
+  if (!d) return readPanel(sset.err, "Reading the settings...");
+  if (d.error) return stalePanel(sset.err) + errPanel(errText(d.error), { card: true });
+  const items = d.groups.filter((g) => g.inner === c.target).flatMap((g) => g.items);
+  return stalePanel(sset.err) + setTable(items, settingsRowOpts());
+};
+
+// A board's switch: paused takes no new agent row, only your own words; inbox off leaves its inbox
+// lines waiting for inbox-triage. The click commits `flip.to`, as settings.js's settingsProjectSet writes it.
+const gateSwitch = (field, [on, off], [turnOn, turnOff]) => (c) => {
+  const c2 = setProj({ profile: c.target.split("/")[0], name: c.target.split("/").slice(1).join("/") }, field);
+  const to = c.flip.to ? on : off;
+  return ` <button class="btn sm" ${c2.a(to)} title="${esc(field)}: click for ${esc(to)}"${c2.pend(to)}>${c.flip.to ? turnOn : turnOff}</button>`;
+};
+VIEW_CTL["gate-intake"] = gateSwitch("intake", ["open", "paused"], ["Open", "Pause"]);
+VIEW_CTL["gate-inbox"] = gateSwitch("inbox", ["on", "off"], ["Turn on", "Turn off"]);
+
+function intakeHours() {
+  const s = fin.hours?.page?.[0];
+  return s ? stalePanel(fin.err) + intakeSec(s) : readPanel(fin.err, "Reading the intake record...");
+}
+
+function intakeGates() {
+  const s = gatesSec();
+  // A refused switch click leaves its words here, as settingsProjectSet writes them.
+  if (s) return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + intakeSec(s);
+  // The projects read failed or is not back: the registry rows come from /api/settings, so they stay.
+  return secHead("", "Gates", null, "", "h3") + VIEW_CTL[REGISTRY_CTL]({ target: "intake" }) + readPanel(sset.projectsErr, "Reading the projects...");
+}
+
+const intakeInner = () => intakeHours() + intakeGates();
+
+// settings.js's render calls this while Flow shows: the panel repaints in place.
+// The field in use keeps focus through the repaint, as on Settings.
+function intakePaint() {
+  const el = $("q-gates");
+  if (!el || gatesT.repaint()) return;
+  const f = settingsFocus();
+  paint(el, intakeInner(), sset.open);
+  if (f) el.querySelector(f[0])?.focus();
+}
+
+// The hours and the trace read again; Flow's reads (queue.js flowQ) take the answers and paint them.
+const intakeHoursRead = () => {
+  queryStale(["/api/log/intake/hours", INTAKE_TRACE_API]);
+  return flowQ.read();
+};
+
+// queue.js calls these: html under the rail (Flow's reads read the hours and the settings), onEvent
+// on the kinds that move a line (a read once quiet).
+const INTAKE = {
+  html: () => `<div id="q-gates">${intakeInner()}</div><div id="q-intake">${intakeTrace()}</div>`,
+  onEvent(ev) {
+    if (ev.kind !== "outbox") return;
+    // A panel left meanwhile reads nothing.
+    clearTimeout(fin.timer);
+    fin.timer = setTimeout(() => { if (qIntakeShown()) intakeHoursRead(); }, INTAKE_EVENT_IDLE_MS);
+  },
+};

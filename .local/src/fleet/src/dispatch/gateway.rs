@@ -328,7 +328,7 @@ impl Start<'_> {
     /// (other harnesses' sessions) and auth.json stay masked. No srt refuses the start.
     fn opencode(&self) -> Result<Launch, i32> {
         const PUBLIC: &str = "OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1";
-        let (h, sid) = (self.h, format!("ses_eval{}", nanos()));
+        let (h, sid) = (self.h, format!("ses_eval{}", crate::clock::nanos()));
         let (slug, sbx) = (q(&self.slug), self.text("sandbox"));
         let cdir = expand_home(&self.text("config_dir"));
         let run_of = |cmd: &str| {
@@ -393,7 +393,7 @@ impl Start<'_> {
             let f = &self.router.sources.file;
             return Err(refuse(2, &format!("{h} runs agy, which runs only in a lane sandbox (sandbox: in {f}); nothing started")));
         }
-        let sid = format!("agy_{}", nanos());
+        let sid = format!("agy_{}", crate::clock::nanos());
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
         let log = q(&format!("{run}/{sid}.jsonl"));
@@ -524,13 +524,6 @@ impl Start<'_> {
     }
 }
 
-/// The epoch in nanoseconds, which a run's id carries.
-fn nanos() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
-}
-
 /// The id the map gives the pair's model, or why it names none.
 fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
     let s = &router.sources;
@@ -553,19 +546,28 @@ fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
 }
 
 fn gateway_launch(c: &Call) -> Result<i32, String> {
-    let (it, router) = (item(c)?, Router::load()?);
+    Ok(match launch_of(c, &item(c)?)? {
+        Ok(l) => l.print(),
+        Err(rc) => rc,
+    })
+}
+
+/// The launch of `it` on the harness and model the call's flags name (`LAUNCH_FLAGS`), or the
+/// refusal's exit, said; Err when the harness map cannot be read.
+pub(super) fn launch_of(c: &Call, it: &Value) -> Result<Result<Launch, i32>, String> {
+    let router = Router::load()?;
     let (h, model) = (need(c, "--harness")?, need(c, "--model")?);
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let id = match model_id(&router, h, model) {
         Ok(id) => id,
-        Err(why) => return Ok(refuse(2, &why)),
+        Err(why) => return Ok(Err(refuse(2, &why))),
     };
     let start = Start {
         router: &router,
-        it: &it,
+        it,
         h,
         model,
-        slug: key_text(&it, "slug"),
+        slug: key_text(it, "slug"),
         id,
         cwd: need(c, "--cwd")?,
         host: of("--host"),
@@ -573,10 +575,7 @@ fn gateway_launch(c: &Call) -> Result<i32, String> {
         brief: of("--brief"),
         account: c.flag("--account"),
     };
-    Ok(match start.launch() {
-        Ok(l) => l.print(),
-        Err(rc) => rc,
-    })
+    Ok(start.launch())
 }
 
 const LAUNCH_FLAGS: &[&str] = &[

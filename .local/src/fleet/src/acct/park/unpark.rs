@@ -10,14 +10,9 @@ use crate::acct::{link, token};
 use crate::json::{self, Value};
 use crate::queue;
 use agent_core::parked::{self, Parked};
+use agent_core::paths::base_name;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-pub(crate) fn base_name(file: &Path) -> String {
-    file.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
 
 /// The tmux session a ledger is filed under (a window key is `session:%pane`).
 fn ledger_session(file: &Path, text: &str) -> String {

@@ -4,19 +4,19 @@
 //! under a fold (`F`), then its changelog. The page is the layout's inner tabs (Apps and Release
 //! runs, `hub_core::layout`), switched with Left/Right.
 
-use agent_core::fmt::{counted, dur_secs};
+use std::collections::HashMap;
+
 use hub_core::app_status::AppStatus;
 use hub_core::builds::Builds;
 use hub_core::lanes::Flow;
 use hub_core::layout;
-use hub_core::links::{Kind, Link};
-use hub_core::releases::{page, App, Changelog, Deploy, Level, Release, Releases};
+use hub_core::releases::{page, App, Changelog, Level, Releases};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
 use crate::fit::clip_line;
-use crate::fmt::{clock, Palette};
+use crate::fmt::Palette;
 use crate::innertabs;
 use crate::pagedraw::Draw;
 use crate::projtab::wrapped;
@@ -32,12 +32,6 @@ pub(crate) fn alert(l: Level, p: Palette) -> Style {
 
 /// The width of the pane's labels, as the longest one.
 const LABEL: usize = 9;
-/// How many releases the pane lists before it says how many more there are.
-const HISTORY_LINES: usize = 8;
-
-/// How many of an opened app's build runs the pane lists; the web lists them all.
-const BUILD_LINES: usize = 6;
-
 /// A read for the opened app's pane (its changelog, its status): whose it is, whether a worker
 /// is still on it (one at a time, so holding a key over many apps asks for the last one only),
 /// what came back, None while it is being read, and when it came back.
@@ -335,155 +329,49 @@ impl ReleasesView {
         self.table.reselect(&rows, id, |a, id| a.project == *id);
     }
 }
-/// One side's pane line: the value, where it was read from, then its image or what failed.
-fn side(s: &hub_core::releases::Side, text: &str) -> String {
-    let mut out = format!("{text} from {}", s.source);
-    if let Some(i) = &s.image {
-        out += &format!(", image {i}");
-    }
-    if let Some(e) = &s.error {
-        out += &format!(": {}", e.full());
-    }
-    out
-}
-
-/// One deployment on one pane line: when, what, how it ended, the run that proves it.
-fn deploy_line(d: &Deploy, now: i64) -> String {
-    let mut out = format!("{} {} {}", clock(d.at, now), d.version, d.state);
-    if let Some(u) = &d.url {
-        out += &format!(" {u}");
-    }
-    out
-}
-
-/// One channel in the pane: its label and status, then each part that has anything to say,
-/// indented under it and wrapped to `w`.
-fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut status = r.status_text.full().to_string();
-    if let Some(t) = r.drift_since {
-        status += &format!(" since {}", clock(t, now));
-    }
-    if let Some(t) = r.probed_at {
-        status += &format!(", probed {}", clock(t, now));
-    }
-    let mut out = vec![clip_line(
-        Line::from(vec![
-            Span::styled(format!("  {}  ", r.label.full()), p.head()),
-            Span::styled(status, level(r.level, p)),
-        ]),
-        w,
-    )];
-    let mut part = |label: &str, text: &str, style: Style| {
-        out.extend(wrapped(&format!("    {label:<LABEL$} "), text, style, p, w));
-    };
-    let plain = Style::default();
-    part("Pinned", &side(&r.pinned, r.pinned_text.full()), plain);
-    part("Live", &side(&r.live, r.live_text.full()), plain);
-    if let Some(t) = &r.tag {
-        part("Tag", t, plain);
-    }
-    if let Some(e) = &r.deploys.error {
-        part(
-            "Deploys",
-            &format!("{} ({})", e.full(), r.deploys.source),
-            p.warn(),
-        );
-    }
-    if let Some(v) = &r.deploys.prev {
-        part("Prev", v, plain);
-    }
-    for d in &r.deploys.history {
-        let style = if d.failed() { p.warn() } else { plain };
-        part("Deploy", &deploy_line(d, now), style);
-    }
-    if let Some(t) = &r.location {
-        part("Where", t, plain);
-    }
-    for t in &r.telemetry {
-        let since = t
-            .since
-            .map_or(String::new(), |at| format!(" since {}", clock(at, now)));
-        part(
-            "Watch",
-            &format!("{} {}{since}", t.watch, t.state),
-            alert(t.level, p),
-        );
-    }
-    if !r.deps.is_empty() {
-        part("Deps", r.deps_text.full(), plain);
-    }
-    out
-}
-
-/// A release's page atop the app's pane, as `hub_core::release_page::lines` says it, or why not.
+/// A release's page atop the app's pane, as `page::release` describes it, or why not.
 pub fn release(
     want: &str,
     read: Option<&Result<hub_core::release_page::Page, String>>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    page_lines("release", want, read, hub_core::release_page::lines, p, w)
+    described("release", want, read, page::release, p, w)
 }
 
-/// A version's page atop the pane, as `hub_core::version_page::lines` says it, or why not.
+/// A version's page atop the pane, as `page::version` describes it, or why not.
 pub fn version(
     want: &str,
     read: Option<&Result<hub_core::version_page::Page, String>>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    page_lines("version", want, read, hub_core::version_page::lines, p, w)
+    described("version", want, read, page::version, p, w)
 }
 
-fn page_lines<T>(
+fn described<T>(
     word: &str,
     want: &str,
     read: Option<&Result<T, String>>,
-    lines: fn(&T) -> Vec<String>,
+    sections: fn(&T, &HashMap<String, String>) -> Vec<hub_core::view::Section>,
     p: Palette,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let mut out: Vec<Line<'static>> = match read {
-        None => vec![Line::styled(
-            format!("> {word} {want}: reading..."),
-            p.dim(),
-        )],
-        Some(Err(e)) => vec![Line::styled(format!("> {word} {want}: {e}"), p.warn())],
-        Some(Ok(page)) => lines(page)
-            .into_iter()
-            .enumerate()
-            .map(|(i, l)| {
-                clip_line(
-                    Line::styled(l, if i == 0 { p.head() } else { Style::default() }),
-                    w,
-                )
-            })
-            .collect(),
+    let (said, style) = match read {
+        None => ("reading...".to_string(), p.dim()),
+        Some(Err(e)) => (e.clone(), p.warn()),
+        Some(Ok(page)) => {
+            let (d, mut out) = (Draw::plain(p, w), vec![]);
+            for s in sections(page, &HashMap::new()) {
+                d.section(&s, &mut out);
+            }
+            return out;
+        }
     };
-    out.push(Line::default());
-    out
-}
-
-/// The Builds row: how many runs joined to a tag, and how many are still going.
-fn builds_line(n: usize, live: usize) -> String {
-    match (n, live) {
-        (0, _) => "no build run joined to a tag in the last 30 days".to_string(),
-        (n, 0) => counted(n, "run"),
-        (n, l) => format!("{}, {l} in progress", counted(n, "run")),
-    }
-}
-
-/// One shipment of the app's history: its tag, when, the tag before, where it reached, its PRs and rows.
-fn history_line(h: &hub_core::release_graph::Shipment) -> String {
-    format!(
-        "    {}  {}  prev {}  reached {}  prs {}  rows {}",
-        h.tag,
-        h.at_text.full(),
-        h.prev_text.full(),
-        h.reached_text.full(),
-        h.prs_text.full(),
-        h.rows_text.full()
-    )
+    vec![
+        Line::styled(format!("> {word} {want}: {said}"), style),
+        Line::default(),
+    ]
 }
 
 /// The pane: the app's word and its channels, the headline env's channels, the other envs under
@@ -498,104 +386,35 @@ pub fn detail(
     cl: Option<&Result<Changelog, String>>,
     st: Option<&Result<AppStatus, String>>,
 ) -> Vec<Line<'static>> {
-    let says = if hub_core::releases::blank(a.live_text.full()) {
-        a.status_text.full().to_string()
-    } else {
-        format!("{}, {}", a.live_text.full(), a.status_text.full())
+    let open = |_: &str| others;
+    let d = Draw {
+        open: &open,
+        ..Draw::plain(p, w)
     };
-    let mut out = vec![
-        clip_line(
-            Line::from(vec![
-                Span::styled(format!("> {}  ", a.project), p.head()),
-                Span::styled(says, level(a.level, p)),
-            ]),
-            w,
-        ),
-        clip_line(
-            Line::styled(format!("  channels {}", a.channels_text.full()), p.dim()),
-            w,
-        ),
-        clip_line(
-            Line::styled(
-                format!("  stage {}", a.stage_text.full()),
-                match a.stage_level {
-                    Level::Ok => p.dim(),
-                    l => level(l, p),
-                },
-            ),
-            w,
-        ),
-    ];
-    if !a.coverage_text.is_empty() {
-        out.push(clip_line(
-            Line::styled(format!("  coverage {}", a.coverage_text.full()), p.dim()),
-            w,
-        ));
-    }
-    out.extend(status(st, p, now, w));
-    let (lead, rest) = a.channels.split_at(a.lead.min(a.channels.len()));
-    for r in lead {
-        out.extend(channel(r, p, now, w));
-    }
-    if !rest.is_empty() {
-        let n = rest.len();
-        // The key sits by the count, so a narrow pane clips the envs, not how to open them.
-        let spans = vec![
-            Span::styled(
-                format!(
-                    "{} {} (F)",
-                    if others { "-" } else { "+" },
-                    counted(n, "other channel")
-                ),
-                p.head(),
-            ),
-            Span::styled(format!("  {}", a.others_text.full()), p.dim()),
-        ];
-        out.push(clip_line(Line::from(spans), w));
-        if others {
-            for r in rest {
-                out.extend(channel(r, p, now, w));
+    let mut out = vec![];
+    for s in page::app(a, &HashMap::new(), now) {
+        d.section(&s, &mut out);
+        if s.id != "app" {
+            continue;
+        }
+        match st {
+            Some(Ok(st)) => {
+                for s in page::status(st, &HashMap::new(), now) {
+                    d.section(&s, &mut out);
+                }
             }
+            Some(Err(e)) => out.push(clip_line(
+                Line::styled(
+                    format!("  Status {}: {e}", hub_core::reading::NOT_READ),
+                    p.warn(),
+                ),
+                w,
+            )),
+            None => out.push(Line::styled("  Status reading...", p.dim())),
         }
     }
-    let plain = Style::default();
-    // The releases, newest first: when each was tagged, the one before it, where it reached
-    // (hub_core::release_graph), as the web's history table says them.
-    if a.history.is_empty() {
-        out.extend(wrapped(
-            &format!("  {:<LABEL$} ", "Releases"),
-            "no tags read",
-            p.dim(),
-            p,
-            w,
-        ));
-    } else {
-        let kind = match a.tag_line.as_str() {
-            "build" => "build tags (no release tag yet)",
-            _ => "release tags",
-        };
-        out.extend(wrapped(
-            &format!("  {:<LABEL$} ", "Releases"),
-            &format!("{} {kind}", a.history.len()),
-            p.dim(),
-            p,
-            w,
-        ));
-        for h in a.history.iter().take(HISTORY_LINES) {
-            let style = if h.reached.is_empty() { p.dim() } else { plain };
-            out.push(clip_line(Line::styled(history_line(h), style), w));
-        }
-        if a.history.len() > HISTORY_LINES {
-            let more = a.history.len() - HISTORY_LINES;
-            out.push(Line::styled(
-                format!("    and {more} older; [ ] walks them in the changelog"),
-                p.dim(),
-            ));
-        }
-    }
-    out.extend(build_lines(a, p, w));
     out.extend(changelog_lines(cl, p, w));
-    out.extend(app_flags_line(a, p, w));
+    d.section(&page::flags_elsewhere(Some(&a.project)), &mut out);
     out
 }
 
@@ -647,175 +466,6 @@ pub(crate) fn changelog_lines(
     out
 }
 
-/// The build runs joined to its tags, newest first, as the web's Builds table says them.
-fn build_lines(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let live = a.builds.iter().filter(|b| b.live).count();
-    let head = format!("  {:<LABEL$} ", "Builds");
-    let mut out = wrapped(&head, &builds_line(a.builds.len(), live), p.dim(), p, w);
-    for b in a.builds.iter().take(BUILD_LINES) {
-        let line = format!(
-            "    {}  {}  {}  {} - {}",
-            b.tag,
-            b.workflow,
-            b.state_text.full(),
-            b.started_text.full(),
-            b.ended_text.full()
-        );
-        out.push(clip_line(Line::styled(line, level(b.level, p)), w));
-    }
-    if a.builds.len() > BUILD_LINES {
-        let more = a.builds.len() - BUILD_LINES;
-        out.push(Line::styled(format!("    and {more} older"), p.dim()));
-    }
-    out
-}
-
-/// Where the app's flags are: its agent-web page, since only agent-web reads Forgejo and the
-/// cluster for them (`flags_lines`).
-fn app_flags_line(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let to = Link::to(Kind::App, a.project.clone()).href();
-    let text = format!("in agent-web only: Releases > Apps > {} ({to})", a.project);
-    wrapped(&format!("  {:<LABEL$} ", "Flags"), &text, p.dim(), p, w)
-}
-
-/// How many incidents the pane lists; the web lists `app_status::INCIDENTS_SHOWN`.
-const INCIDENT_LINES: usize = 5;
-
-/// The app's checks, as its web page says them: the banner, each check's uptime and latency over
-/// its last days (one mark a day: `|` all passed, `x` a failed result, `.` no result), then its
-/// recent incidents.
-fn status(
-    st: Option<&Result<AppStatus, String>>,
-    p: Palette,
-    now: i64,
-    w: usize,
-) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    let head = |text: String, style: Style| {
-        clip_line(
-            Line::from(vec![
-                Span::styled(format!("  {:<LABEL$} ", "Checks"), p.dim()),
-                Span::styled(text, style),
-            ]),
-            w,
-        )
-    };
-    let s = match st {
-        None => return vec![head("reading...".into(), p.dim())],
-        Some(Err(e)) => {
-            return vec![head(
-                format!("{}: {e}", hub_core::reading::NOT_READ),
-                p.warn(),
-            )]
-        }
-        Some(Ok(s)) => s,
-    };
-    let checked = s.newest.map_or("no result yet".into(), |t| {
-        format!(
-            "checked {} ({} ago)",
-            clock(t, now),
-            dur_secs((now - t) as f64)
-        )
-    });
-    out.push(head(format!("{}, {checked}", s.banner), level(s.level, p)));
-    for part in &s.context {
-        let style = if part.warn { p.warn() } else { p.dim() };
-        out.push(clip_line(
-            Line::styled(format!("    {}  {}", part.label, part.text.full()), style),
-            w,
-        ));
-    }
-    for e in &s.errors {
-        out.push(clip_line(Line::styled(format!("    {e}"), p.warn()), w));
-    }
-    for c in &s.checks {
-        out.extend(check_lines(c, p, w));
-    }
-    out.extend(incident_lines(s, p, w));
-    out
-}
-
-/// One check: its name, state, uptimes and latency, then a mark a day.
-fn check_lines(c: &hub_core::app_status::Check, p: Palette, w: usize) -> [Line<'static>; 2] {
-    let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    let row = clip_line(
-        Line::from(vec![
-            Span::styled(format!("    {}  ", c.check_name), Style::default()),
-            Span::styled(c.state.clone(), level(c.level, p)),
-            Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
-        ]),
-        w,
-    );
-    let room = w.saturating_sub(6).min(c.days.len());
-    let marks: Vec<Span> = c.days[c.days.len() - room..]
-        .iter()
-        .map(|d| match (d.ok, d.fail) {
-            (_, f) if f > 0 => Span::styled("x", p.warn()),
-            (0, _) => Span::styled(".", p.dim()),
-            _ => Span::styled("|", level(Level::Ok, p)),
-        })
-        .collect();
-    [row, Line::from([vec![Span::raw("    ")], marks].concat())]
-}
-
-/// The apps with no Gatus check yet, then the recent incidents (an open one amber).
-fn incident_lines(s: &AppStatus, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    if !s.unchecked.is_empty() {
-        out.push(clip_line(
-            Line::styled(
-                format!("    no Gatus check yet: {}", s.unchecked.join(", ")),
-                p.dim(),
-            ),
-            w,
-        ));
-    }
-    if s.incidents.is_empty() {
-        out.push(Line::styled("    no incidents in 7 days", p.dim()));
-    }
-    for i in s.incidents.iter().take(INCIDENT_LINES) {
-        let style = if i.to.is_none() { p.warn() } else { p.dim() };
-        out.push(clip_line(
-            Line::styled(format!("    {}  {}", i.check_name, i.text.full()), style),
-            w,
-        ));
-    }
-    out
-}
-
-/// A Flow key (`lanes::KEYS`) as the bar's character and its style.
-fn flow_mark(key: &str, p: Palette) -> (char, Style) {
-    match key {
-        "green" => ('=', p.good()),
-        "red" => ('X', p.bad()),
-        "running" => ('>', p.warn()),
-        "queued" => ('~', p.warn()),
-        "tag" => ('T', p.head()),
-        "reached" => ('^', p.head()),
-        _ => ('-', p.dim()),
-    }
-}
-
-/// The lane labels' width: a third of the line, at least 16 and at most 40 columns.
-const FLOW_LABEL: (usize, usize) = (16, 40);
-
-/// Releases > Flags: a pointer, because the flags are Forgejo's and the cluster's reads, which only
-/// agent-web makes (`hub_core::app_flags`); it was Settings' Apps until 2026-12-02.
-pub fn flags_lines(p: Palette, w: usize) -> Vec<Line<'static>> {
-    vec![clip_line(
-        Line::styled(
-            "Flags (each app's Forgejo repo and cluster deploy) are drawn in agent-web's Releases only.",
-            p.dim(),
-        ),
-        w,
-    )]
-}
-
-/// The Flags page as the TUI draws it: the strip, then the pointer.
-pub fn flags_page(strip: Line<'static>, p: Palette, w: usize) -> Vec<Line<'static>> {
-    std::iter::once(strip).chain(flags_lines(p, w)).collect()
-}
-
 /// The key hint of Flow (`flow`), Flags or the Apps page; `tabs` the digits.
 pub fn hint(on: &str, tabs: &str) -> String {
     match on {
@@ -829,78 +479,25 @@ pub fn hint(on: &str, tabs: &str) -> String {
     }
 }
 
-/// Releases > Timeline as text (`hub_core::lanes`): the project, window and key, then the CI lanes
-/// and the Release lanes, each a label and a bar of `lanes::cells` (one character a cell, the
-/// worst key in it), or the line saying why a part is empty, over a time axis.
-pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let lw = (w / 3).clamp(FLOW_LABEL.0, FLOW_LABEL.1);
-    let bar = w.saturating_sub(lw + 1).max(10);
-    let mut out = vec![clip_line(
-        Line::from(vec![
-            Span::styled(f.project.clone(), p.head()),
-            Span::styled(
-                format!(
-                    "  window {}  ({} projects, [ ] project, w window)",
-                    f.window,
-                    f.projects.len()
-                ),
-                p.dim(),
-            ),
-        ]),
-        w,
-    )];
-    let mut key: Vec<Span> = vec![];
-    for (k, says) in &f.keys {
-        let (c, st) = flow_mark(k, p);
-        key.push(Span::styled(c.to_string(), st));
-        key.push(Span::styled(format!(" {says}  "), p.dim()));
-    }
-    out.push(clip_line(Line::from(key), w));
-    let warn =
-        |s: &hub_core::display::Shown| clip_line(Line::styled(s.full().to_string(), p.warn()), w);
-    let clipped = (!f.clipped.is_empty()).then_some(&f.clipped);
-    out.extend(clipped.into_iter().chain(&f.errors).map(warn));
-    let axis = {
-        // A day pair that ended before now ends the axis on its own clock.
-        let b = if f.t1 + 60 >= now {
-            "now".to_string()
-        } else {
-            // t1 is the next midnight: the axis ends on the last day's last minute.
-            clock(f.t1 - 60, now)
-        };
-        let a = clock(f.t0, now);
-        let gap = bar.saturating_sub(a.len() + b.len());
-        Line::styled(
-            format!("{:lw$} {a}{:gap$}{b}", "", "", lw = lw, gap = gap),
-            p.dim(),
-        )
-    };
-    for (title, lanes, empty) in [
-        ("CI", &f.ci, &f.ci_empty),
-        ("Release", &f.release, &f.release_empty),
-    ] {
-        out.push(Line::default());
-        out.push(Line::styled(format!("{title} ({})", lanes.len()), p.head()));
-        if lanes.is_empty() {
-            out.push(Line::styled(format!("  {empty}"), p.dim()));
-            continue;
-        }
-        for l in lanes {
-            let label = format!("{} {}", l.label, l.sub);
-            let mut spans = vec![Span::raw(format!(
-                "{:lw$} ",
-                crate::fit::clip(&label, lw),
-                lw = lw
-            ))];
-            // One span a run of cells of one key.
-            let cells = hub_core::lanes::cells(l, f.t0, f.t1, bar);
-            for g in cells.chunk_by(|a, b| a == b) {
-                let (ch, st) = g[0].map_or((' ', p.dim()), |k| flow_mark(k, p));
-                spans.push(Span::styled(ch.to_string().repeat(g.len()), st));
-            }
-            out.push(clip_line(Line::from(spans), w));
-        }
-        out.push(axis.clone());
+/// Releases > Timeline as `page::flow` describes it.
+pub fn flow_page(f: Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    drawn(page::flow(f, now), p, w)
+}
+
+/// Releases > Flags: where they are (`page::flags_elsewhere`), since the flags are Forgejo's and
+/// the cluster's reads, which only agent-web makes.
+pub fn flags_page(p: Palette, w: usize) -> Vec<Line<'static>> {
+    drawn([page::flags_elsewhere(None)], p, w)
+}
+
+fn drawn(
+    sections: impl IntoIterator<Item = hub_core::view::Section>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let (d, mut out) = (Draw::plain(p, w), vec![]);
+    for s in sections {
+        d.section(&s, &mut out);
     }
     out
 }

@@ -7,14 +7,14 @@
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
-use axum::http::{header, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags;
+use hub_core::flow::gates;
 use hub_core::layout;
 use hub_core::projects;
-use hub_core::release_lists;
 use hub_core::session_actions::System;
 use hub_core::settings_live::{self, Live};
 use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
@@ -79,7 +79,7 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
 }
 
 /// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
-/// and here: Settings' Fleet (settings.js), Flow's intake link (flow-intake.js) and dispatch
+/// and here: Settings' Fleet (settings.js), Flow's intake link (intake.js) and dispatch
 /// link (flow-dispatch.js), Settings' Holds (settings-live.js) and Recent changes
 /// (settings.js).
 const FLEET_PRE: &str = "f";
@@ -99,6 +99,22 @@ fn cut<R: Row + Serialize>(
     Keys::of(q, pre).page_json(rows, layout::page_rows(section))
 }
 
+/// Flow's gates, described once (`hub_core::flow::gates`): the boards cut to the view the `gb`
+/// keys ask for, in `page` (the table's view rides on it).
+fn gates_shown(g: &ProjectsGroup, rows: &[IntakeSwitches], q: &HashMap<String, String>) -> Value {
+    let keys = Keys::of(q, INTAKE_PRE);
+    let (mut kept, mut table) = keys.view::<IntakeSwitches>().summary(rows);
+    hub_core::table::page(
+        &mut kept,
+        &mut table,
+        keys.page(),
+        layout::page_rows("flow/gates"),
+    );
+    let kept: Vec<_> = kept.iter().map(|r| &r.0).collect();
+    let section = gates::gates(&kept, rows.len(), g.error.as_ref(), Some(table));
+    json!({ "page": [section] })
+}
+
 /// The projects group as Flow draws it: its rows twice, once per link panel's table, each with its
 /// own view (`intake` under `gb`, `dispatch` under `dp`), in place of the one list.
 fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
@@ -108,7 +124,7 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
         "error": g.error,
         "focus_hours": g.focus_hours,
         "dispatch_words": projects::dispatch_words(),
-        "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
+        "intake": gates_shown(g, &intake, q),
         "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
     })
 }
@@ -236,16 +252,16 @@ async fn releases() -> ApiResult<hub_core::releases::Releases> {
 
 /// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
 /// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
-/// did not read. The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
-/// page's `rf` keys ask for, so each app keeps its rollout and commit and no `items`.
+/// did not read. Served as the page `releases::page::flags` describes, its table under the view
+/// the page's `rf` keys ask for.
 pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Response> {
     let app = q.get("app").map_or("", String::as_str);
     if app.is_empty() {
-        return Ok(with_flags(&*flags().await?, &q));
+        return Ok(described(&*flags().await?, &q, None));
     }
     let (p, rel) = tokio::try_join!(flags(), releases())?;
     match app_flags::of_app(&p, &rel, app) {
-        Ok(Some(page)) => Ok(with_flags(&page, &q)),
+        Ok(Some(page)) => Ok(described(&page, &q, Some(app))),
         Ok(None) => Err(bad(
             StatusCode::NOT_FOUND,
             format!("Releases has no app {app}"),
@@ -254,22 +270,10 @@ pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Response> {
     }
 }
 
-/// A flags read with its flags as the `flags` table in place of each app's `items`.
-fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Response {
-    let table = crate::releases::table_of(&release_lists::flags(p), q, "flags");
-    let json = crate::infra::with_tables(p, [("flags", table)], |o| {
-        for a in o
-            .get_mut("apps")
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(a) = a.as_object_mut() {
-                a.remove("items");
-            }
-        }
-    });
-    ([(header::CONTENT_TYPE, "application/json")], json).into_response()
+/// A flags read as its page: every app's, or `app`'s own.
+fn described(p: &app_flags::Page, q: &ViewQuery, app: Option<&str>) -> Response {
+    let page = hub_core::releases::page::flags(p, q, app);
+    Json(json!({ "page": page })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -357,9 +361,16 @@ mod tests {
             "the one list is gone, each panel draws its own table"
         );
         assert_eq!(g["dispatch_words"], serde_json::json!(["on", "off"]));
-        assert_eq!(names(&g["intake"], "name"), ["home-config"]);
+        let boards_part = &g["intake"]["page"][0]["parts"][1];
+        let boards = &boards_part["rows"];
+        assert_eq!(boards.as_array().map(Vec::len), Some(1));
+        assert_eq!(boards[0]["cells"][0]["v"], "personal/home-config");
+        assert!(
+            g["intake"].get("rows").is_none(),
+            "the description owns the rows"
+        );
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
-        assert_eq!(g["intake"]["table"]["total"], 2);
+        assert_eq!(boards_part["view"]["total"], 2);
     }
 
     #[test]
