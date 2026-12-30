@@ -335,9 +335,9 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
 // Since last night: the briefing's areas that are not ok, each linking to the tab that owns
 // its fact, a bad one with Queue a fix; the ok ones are one line (dashboards rule 4). The areas are a
 // table, so a phone draws each as a row card (tblStamp): the area its title, the level its pill, the
-// line its one fact, the details on a tap. An area's line and details are display::Shown notes, each
-// cut at the cap, whole on hover.
-const NIGHT_HEAD = `<tr><th data-role="lead">area</th><th data-role="status">state</th><th data-role="glance">what</th><th>fix</th><th>details</th></tr>`;
+// line and a fix's outcome its facts line (the button its foot), the details on a tap. An area's line
+// and details are display::Shown notes, each cut at the cap, whole on hover.
+const NIGHT_HEAD = `<tr><th data-role="lead">area</th><th data-role="status">state</th><th data-role="glance">what</th><th data-role="glance">fix</th><th>details</th></tr>`;
 function nightRow(r) {
   const f = hst.fix[r.name], said = (s, tag = "span") => `<${tag} title="${esc(shownFull(s))}">${esc(s.text)}</${tag}>`;
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
