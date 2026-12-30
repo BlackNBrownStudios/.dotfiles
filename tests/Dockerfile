@@ -84,7 +84,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # ncurses-term supplies the xterm-256color terminfo entry the harness pins TERM to; without
 # it tmux falls back and the rendered grid differs. `column` comes from bsdextrautils on
-# trixie (it moved out of bsdmainutils), and the fleet view shelled out to it.
+# trixie (it moved out of bsdmainutils), and fleet.sh shells out to it.
 # nodejs runs tab_keeper.bats (`node --test`); openssl and xxd sign release-state's store JWTs.
 # lua5.4 loads the Hyprland Lua config for helpers/hypr-lua-dump.lua.
 # gcc, libevent, libncurses, bison and pkg-config are not here: only the rust stage (a linker for
