@@ -289,7 +289,10 @@ fn window_args(me_q: &str, q: &str, all: bool) -> Vec<String> {
         ),
         format!("--bind=ctrl-t:execute({me_q} prompts {{1}})"),
     ];
-    fzf_args.extend(super::layout::args(me_q));
+    match crate::panel::layout_args("sessions", "stacked", &format!("{me_q} _layout-next")) {
+        Ok(a) => fzf_args.extend(a),
+        Err(e) => eprintln!("sessions: {e}"),
+    }
     fzf_args.push(format!("--preview={me_q} show {{1}}"));
     fzf_args.push("--prompt=session> ".into());
     fzf_args.push(format!(

@@ -8,7 +8,6 @@
 //! Agent axis only: nothing here touches ~/.notes/captures.
 
 mod index;
-mod layout;
 mod list;
 mod plans;
 mod prompts;
@@ -116,7 +115,10 @@ pub fn main(args: &[String]) -> i32 {
         "_window" => window(&env, arg1),
         "show" => list::show(&env, arg1),
         "prompts" => prompts::prompts(&env, arg1),
-        "_layout-next" => layout::next_cmd(),
+        "_layout-next" => {
+            println!("{}", crate::panel::layout_next("sessions"));
+            0
+        }
         "_jump" => prompts::jump(&env, rest),
         "_read" => prompts::read(arg1, rest.get(1).map_or("", String::as_str)),
         "resume" => resume::resume(&env, rest),
