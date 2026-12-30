@@ -153,7 +153,7 @@ fn recent_session(srv: &str) -> String {
     })
     .filter(|(_, n)| *n != landing)
     .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     v.into_iter().next().map(|(_, n)| n).unwrap_or_default()
 }
 

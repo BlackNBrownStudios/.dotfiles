@@ -160,7 +160,7 @@ fn closed() -> Vec<Closed> {
             v.push((t, srv.to_string(), sess.to_string(), dir.to_string()));
         }
     }
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     v
 }
 
