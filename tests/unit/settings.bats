@@ -10,7 +10,6 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
-  load '../helpers/settings_seed'
   sandbox_init basic
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_NOW=1800000000 TZ=UTC
   ST="$REPO_ROOT/.local/bin/settings"
@@ -19,7 +18,6 @@ setup() {
   # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
-  seed_runner_confs
 }
 
 H=3600
