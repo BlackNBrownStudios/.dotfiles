@@ -179,6 +179,11 @@ pub fn cells(args: &[String]) -> i32 {
     if cells.is_empty() {
         return print("no verdicts in scope");
     }
+    print(&table(&cells))
+}
+
+/// `cells`' table, a header line and a row per cell.
+fn table(cells: &[Value]) -> String {
     let head = [
         pad("type", 24),
         pad("level", 9),
@@ -214,12 +219,10 @@ pub fn cells(args: &[String]) -> i32 {
         ]
         .concat()
     });
-    print(
-        &std::iter::once(head)
-            .chain(rows)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    std::iter::once(head)
+        .chain(rows)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Each level's bar but fleet's: the PROMOTE_BAR_<LEVEL> line of ask-judge.conf, a whole percent.
@@ -258,6 +261,17 @@ fn demoted() -> Result<(Vec<String>, String), String> {
         .collect();
     Ok((cells, env.ctx.s("AGENT_ASK_DEMOTED").to_string()))
 }
+
+/// What `promote` keeps of a cell, before its bar, status and why.
+const CELL_FIELDS: [&str; 7] = [
+    "type",
+    "level",
+    "tp",
+    "fp",
+    "precision",
+    "precision_lo",
+    "precision_hi",
+];
 
 /// A cell's scored answers, right plus wrong.
 fn scored(c: &Value) -> f64 {
@@ -299,15 +313,7 @@ fn statuses(
             .filter_map(|l| by(&ty, l))
             .filter(|n| !n.at("live").truthy() && scored(n) > 0.0 && under(n))
             .collect();
-        let mut o = c.fields(&[
-            "type",
-            "level",
-            "tp",
-            "fp",
-            "precision",
-            "precision_lo",
-            "precision_hi",
-        ]);
+        let mut o = c.fields(&CELL_FIELDS);
         let b = bar(c);
         o.put("bar", b.map_or(Value::Null, Value::Num));
         o.put(
