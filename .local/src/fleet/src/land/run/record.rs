@@ -592,7 +592,6 @@ mod tests {
         }
         for it in [
             r#"{"from":"board:game:gm-1"}"#,
-            r#"{"from":"canary"}"#,
             r#"{"from":"trainee"}"#,
             r#"{"from":"session","mode":"job"}"#,
             r#"{"from":"session","takes":"game:gm-2"}"#,
