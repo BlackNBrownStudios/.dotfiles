@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "ask-local"
+path = "src/bin/ask-local.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-ask"
 path = "src/bin/agent-ask.rs"
 required-features = ["front"]
@@ -80,6 +85,21 @@ required-features = ["front"]
 [[bin]]
 name = "agent-land"
 path = "src/bin/agent-land.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agentctl-docs-cleanup"
+path = "src/bin/agentctl-docs-cleanup.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "notes-roll"
+path = "src/bin/notes-roll.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "notes-version-summary"
+path = "src/bin/notes-version-summary.rs"
 required-features = ["front"]
 
 [[bin]]

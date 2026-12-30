@@ -46,7 +46,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// On the agent backlog: every row but the human's own. The one rule the fold and
+    /// On the agent board: every row but the human's own. The one rule the fold and
     /// the table's first chip list by.
     pub fn in_backlog(&self) -> bool {
         self.owner != "human"

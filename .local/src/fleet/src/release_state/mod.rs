@@ -5,7 +5,7 @@
 //! project shipped and what owns its version number, which fleet-bench's release link reads. hub answers hub-core's JSON reads in its process.
 
 mod board;
-mod facts;
+pub(crate) mod facts;
 pub mod hub;
 mod links;
 pub mod prov;

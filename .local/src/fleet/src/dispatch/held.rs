@@ -95,7 +95,7 @@ fn config_key() -> String {
 }
 
 /// The verdict lines `cache` holds under `key`: none when its `#key` line names another config, all
-/// when it has no key line (written before there was one; lane-cache-sync stamps it).
+/// when it has no key line (written before there was one; lane-cache stamps it).
 fn lane_body<'a>(cache: &'a str, key: &str) -> &'a str {
     match cache.strip_prefix(KEY_LINE) {
         Some(rest) => match rest.split_once('\n') {
@@ -141,10 +141,7 @@ fn lane_cached_put(
 }
 
 fn lane_cache_op(c: &Call) -> Result<i32, String> {
-    let path = crate::var("LANE_CACHE");
-    if path.is_empty() {
-        return Err("lane-cache: LANE_CACHE is not set".into());
-    }
+    let path = super::sys::lane_cache();
     let verdict = json::parse(&c.stdin_text()?).ok_or("lane-cache: the verdict is not JSON")?;
     let claude_only = match c.words[1].as_str() {
         "0" => false,
@@ -172,11 +169,11 @@ fn lane_cache_op(c: &Call) -> Result<i32, String> {
 
 /// lane_cached over this machine's LANE_CACHE, for today.
 pub(crate) fn lanes() -> impl Fn(&str) -> Value {
-    let cache = std::fs::read(crate::var("LANE_CACHE")).unwrap_or_default();
+    let cache = std::fs::read(super::sys::lane_cache()).unwrap_or_default();
     let cache = lane_body(&String::from_utf8_lossy(&cache), &config_key()).to_string();
     let (now, ttl) = (
         crate::clock::now(),
-        super::pace::num(&crate::var("LANE_FALLBACK_TTL")),
+        super::pace::num(&crate::dispatch_constants::setting("LANE_FALLBACK_TTL")),
     );
     let day = crate::clock::local_day(now);
     move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))

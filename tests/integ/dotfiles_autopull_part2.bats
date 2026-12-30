@@ -679,6 +679,55 @@ BODY
   assert_output --partial 'built from f=v1'
 }
 
+# spared_round <flock rc> -> an agent-web after round stopped twice before is compiling when a landing's staged build
+# comes; that build's wait for it ends as <flock rc> says: 0 the after build ended by itself, 1 half the budget passed.
+# Leaves the round's exit in $round_rc and its output in $SANDBOX/after.out. The flock stub is the event: the after build
+# goes on only once the staged build waits for it.
+spared_round() {
+  rust_tool fleet agent-queue 500 front
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.builds"
+  mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
+  sed -i "2i case \" \$* \" in *' --bin agent-web '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; [ $1 = 0 ] || exec sleep 120; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
+  printf '#!/usr/bin/env bash\ncase "$*" in "-w 450 "*/build.lock" true") echo spared >>"%s"; [ %s = 0 ] || exit 1; echo >"%s" ;; esac\nexec %s "$@"\n' \
+    "$SANDBOX/spared" "$1" "$SANDBOX/after.go" "$(command -v flock)" >"$SANDBOX/bin/flock"
+  chmod +x "$SANDBOX/bin/flock"
+  mkdir -p "$(build_dir)/after/target/.local/src"
+  printf 'stopped\nstopped\n' >"$(build_dir)/after/target/.local/src/built-key.agent-web.stops"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
+  local round=$!
+  read -r _ <"$SANDBOX/after.started"
+  rm "$SANDBOX/after.started"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  round_rc=0
+  wait "$round" || round_rc=$?
+}
+
+@test "an after build stopped twice in a row ends before the next staged build, and its stops count anew (ar-12119)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  spared_round 0
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$round_rc" 0
+  assert_equal "$(cat "$SANDBOX/spared")" spared
+  run cat "$SANDBOX/after.out"
+  assert_line '~: rebuilt agent-web (cargo build --release)'
+  refute_output --partial 'gave way'
+  assert [ ! -e "$(build_dir)/after/target/.local/src/built-key.agent-web.stops" ]
+}
+
+@test "an after build stopped twice in a row that outlasts half the staged budget is stopped again, so a slow host still deploys (ar-12119)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  spared_round 1
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$round_rc" 77
+  assert_equal "$(cat "$SANDBOX/spared")" spared
+}
+
 # moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
 # prints "old q", and origin's main moves fleet into the workspace and q's link to the workspace's target. cargo
 # is a stub that fails while $SANDBOX/cargo.fail exists and else builds the layout's own q ("new q" in the workspace); a post-merge

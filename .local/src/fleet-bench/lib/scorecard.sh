@@ -114,8 +114,6 @@ cmd_scorecard() {
     echo
     queue_section "$t"
     echo
-    epics_section "$t"
-    echo
     windows_section
     echo
     bench_store models-section --now "$t" --read-cache "$BENCH_READ_CACHE"
@@ -172,21 +170,6 @@ windows_section() {
   fi
   # $() took the final newline; the op always prints at least one line
   printf '%s\n' "$out"
-}
-
-# epics_section <now>: per project how its epic ETAs ran (each scored against its newest frozen
-# baseline), the epics scored in the window, and the open ones behind their baseline.
-epics_section() {
-  local t="$1" ej
-  echo "## Epic ETAs"
-  echo
-  echo "An open epic's ETA is when its last leaf row should land, frozen when the epic is first seen and again on each scope change, then scored once every leaf has landed. Ratio is actual over predicted duration. Formulas: the fleet-bench skill."
-  echo
-  if ! ej=$(epics_read "$t" 2>/dev/null); then
-    echo "- ? the epics could not be read (fleet-bench epics)"
-    return 0
-  fi
-  bench_store epics --data <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
 }
 
 # time_section <now>: where the window went per project and per plan, for reading against what the
