@@ -465,6 +465,12 @@ fn a_caused_line_moved_to_the_board_inbox_again_replaces_the_older_one_in_place(
     let other = bench("check.watch:r+tripped+since", Triage::On);
     assert_eq!(add(&v, &other, &trip("2026-12-23", normal)), EXIT_INBOXED);
     move_out(&v);
+    // A person's own words on the held line outlive its next trip.
+    let held = sheet::inbox_lines(&board(&v)).remove(0).raw;
+    let noted = held.replace("#normal", "#requested #normal")
+        + "\n  goal: an older goal\n  the disk is on order";
+    let sheet = v.root.join("projects/scratch/README.md");
+    fs::write(&sheet, board(&v).replacen(&held, &noted, 1)).unwrap();
     assert_eq!(add(&v, &watch(), &trip("2026-12-24", high)), EXIT_INBOXED);
     move_out(&v);
     let held = sheet::inbox_lines(&board(&v));
@@ -472,6 +478,11 @@ fn a_caused_line_moved_to_the_board_inbox_again_replaces_the_older_one_in_place(
     let (first, second) = (&held[0].raw, &held[1].raw);
     assert!(first.contains("since 2026-12-24"), "{first}");
     assert!(first.contains(high), "{first}");
+    assert!(first.contains("#requested"), "{first}");
+    assert!(!first.contains("#normal"), "{first}");
+    let details: Vec<&str> = held[0].details.iter().map(String::as_str).collect();
+    let brief = ["goal: the row is filed", "check: the test reads it"];
+    assert_eq!(details, [&brief[..], &["the disk is on order"]].concat());
     assert!(second.contains("check.watch:r+tripped"), "{second}");
     assert!(
         crate::outbox::lines(&v.p).unwrap().is_empty(),
