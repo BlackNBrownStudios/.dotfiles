@@ -62,7 +62,7 @@ const propSection = {
   id: "proposals", head: { name: shown("title", "Proposals"), count: `${PROPOSALS} from 3 streams`, tone: "plain" },
   parts: [{ kind: "table", pre: "t", id: "home-str", hint: "search, or project:dotfiles",
     view: table(streams.length, ["stream", "project", "newest", "oldest", "count"], ["all"], { project: PROJECTS.slice(0, 3) }),
-    cols: [vcol("stream", { lead: true, flex: 12 }), vcol("project"), vcol("newest", { num: true }), vcol("oldest", { num: true }), vcol("count", { num: true })],
+    cols: [vcol("stream", { lead: true, flex: 12 }), vcol("project"), vcol("newest", { num: true }), vcol("oldest", { num: true }), vcol("count", { num: true, named: true })],
     rows: streams.map((r, i) => ({ key: r.stream, cells: [{ v: r.stream }, { v: r.project }, { v: `${10 * (i + 1)}m` }, { v: `${i + 1}d0h` }, { v: String(r.count) }] })) }],
 };
 // What the server sends (agent-web main.rs home_shown): Needs you page 1 at SHOWN.

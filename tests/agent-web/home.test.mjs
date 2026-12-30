@@ -78,7 +78,7 @@ const needRow = (n) => ({ key: `${n.kind}:${n.id}`, cells: [{ v: String(n.rank) 
   { v: n.project || "-" }, { v: ago(n.since) }, { v: n.holds || "-" }, { v: n.text.text }] });
 const count = (v) => (v.shown === v.total ? String(v.total) : `${v.shown} of ${v.total}`);
 const head = (name, o) => ({ name: { role: "title", text: name }, tone: "plain", ...o });
-const STREAM_COLS = [col("stream", { lead: true, flex: 12 }), col("project"), col("newest", { num: true }), col("oldest", { num: true }), col("count", { num: true })];
+const STREAM_COLS = [col("stream", { lead: true, flex: 12 }), col("project"), col("newest", { num: true }), col("oldest", { num: true }), col("count", { num: true, named: true })];
 const PROP_COLS = [col("stream"), col("project"), col("proposal", { flex: 20 }), col("created", { name: "age", num: true }), col("verb", { name: "action" })];
 // The one row per stream the server sends (hub_core::proposals::by_stream), from the fixture's rows.
 const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream) => ({ stream, project: rows.find((p) => p.stream === stream).project, count: rows.filter((p) => p.stream === stream).length }));
