@@ -5,8 +5,6 @@
 use crate::agentctl::{self as ac, conf, control, list, liveness, reload, report, unit, Env};
 use std::path::Path;
 
-const HELP: &str = include_str!("help.txt");
-
 /// `agentctl ARGS`: the verb the first word names; help for none.
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -15,14 +13,14 @@ pub fn main(args: &[String]) -> i32 {
     let _ = std::fs::create_dir_all(&env.state_dir);
     match a.as_slice() {
         [] | ["help" | "--help" | "-h", ..] => {
-            print!("{HELP}");
+            print!("{}", include_str!("help.txt"));
             0
         }
         ["list" | "status" | "skill" | "enabled" | "stage-free" | "liveness" | "catch-up", ..] => {
             read(&env, &a)
         }
-        ["report", rest @ ..] => report::report(&env, &own(rest)),
-        ["start", rest @ ..] => control::start(&env, &own(rest)),
+        ["report", ..] => report::report(&env, &args[1..]),
+        ["start", ..] => control::start(&env, &args[1..]),
         ["busy", name, ..] => i32::from(!control::busy(&env, name)),
         ["busy"] => ac::die("usage: agentctl busy <name>"),
         ["stop", name, ..] => control::stop(name),
@@ -33,15 +31,11 @@ pub fn main(args: &[String]) -> i32 {
         ["enable"] => ac::die("usage: agentctl enable <name>"),
         ["disable", name, ..] => control::switch(name, "no"),
         ["disable"] => ac::die("usage: agentctl disable <name>"),
-        ["logs", rest @ ..] => control::logs(&env, &own(rest)),
-        ["budget", rest @ ..] => control::budget(&env, &own(rest)),
+        ["logs", ..] => control::logs(&env, &args[1..]),
+        ["budget", ..] => control::budget(&env, &args[1..]),
         ["reload", rest @ ..] => reload::reload(&env, rest.first() == Some(&"--if-stale")),
         [verb, ..] => ac::die(&format!("unknown subcommand: {verb} (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)")),
     }
-}
-
-fn own(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| w.to_string()).collect()
 }
 
 /// Print each line to stdout, stopping quietly on a closed pipe; exit 0.
@@ -280,8 +274,8 @@ mod tests {
 
     #[test]
     fn the_help_is_plain_ascii() {
-        assert!(super::HELP.is_ascii());
-        assert!(super::HELP.starts_with("agentctl - manage"));
+        assert!(include_str!("help.txt").is_ascii());
+        assert!(include_str!("help.txt").starts_with("agentctl - manage"));
     }
     #[test]
     fn tail_keeps_the_last_ten_lines_under_a_header() {
