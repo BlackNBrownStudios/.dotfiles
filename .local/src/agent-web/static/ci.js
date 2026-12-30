@@ -252,105 +252,44 @@ const bld = runsTable({ tab: "infra", id: "bld", el: "ci-runs", title: "Runs", a
 // the state cell's tooltip and the opened row's first line; the opened row reads the pipeline's
 // purpose, crons, jobs and last runs (/api/pipelines/detail) when it opens, never before.
 const PIP_PRE = "l";
-const PIP_HINT = "search, or repo:unity-core-playground trigger:cron nightly:on";
-const PIP_COLS = { state: ["state"], repo: ["repo"], pipeline: ["pipeline"], trigger: ["trigger"], nightly: ["nightly"], schedule: ["schedule"], next: ["next", "n", true],
-  last: ["last run"], pass: ["pass", "n", true], runs: ["runs", "n"], usual: ["usual", "n"], p90: ["p90", "n"] };
-const pipKey = (r) => `${r.repo}|${r.file}`;
-// A pipeline's state (hub_core::pipelines: red, amber, ok, off) as its pill's level.
-const pipLevel = (state) => (state === "red" ? "bad" : state === "amber" ? "warn" : state === "off" ? "neutral" : "ok");
-// A next start within six days is its weekday and 24h time, as the schedule cell words it ("00:00
-// daily"); the full stamp was wide enough to push USUAL and P90 off a 1400px page.
-function nextAt(t) {
-  const m = tms(t), today = new Date(m).toDateString() === new Date().toDateString();
-  return today ? clock(m) : m - Date.now() < 6 * 864e5 ? `${new Date(m).toLocaleDateString([], { weekday: "short" })} ${clock(m)}` : stamp(t);
-}
-// The cells by column (Row::COLUMNS order); `L` is the row's links. A night member's next start
-// and schedule open its runner's Schedules row (Kind::Schedule), a cron's its own.
-const PIP_CELLS = {
-  state: (r) => `<td title="${esc(shownFull(r.why))}">${statePill(r.state, pipLevel(r.state))}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
-  repo: (r, L) => td("", tblLink(L.repo, r.project)),
-  pipeline: (r) => `<td class="wrap" title="${esc(r.file)}">${esc(shownFull(r.pipeline))}</td>`,
-  trigger: (r) => td("muted", esc(r.trigger) || "-"),
-  nightly: (r) => td(r.nightly === "held" ? "warn" : "", esc(r.nightly) || "-"),
-  schedule: (r, L) => td("wrap muted", r.schedule ? tblLink(L.next, r.schedule) : "-"),
-  next: (r, L) => `<td class="n"${r.next ? ` title="${stamp(r.next)}"` : ""}>${r.next ? tblLink(L.next, nextAt(r.next)) : "-"}</td>`,
-  // Its age, as the mockup's "fail 3d": a full stamp was the widest cell and pushed USUAL and P90
-  // off a 1400px page; the stamp is the tooltip.
-  last: (r, L) => `<td title="${r.last ? stamp(r.last) : ""}">${r.last ? `${statePill(r.last_result || "?", conclusionLevel(r.last_result))} ${tblLink(L.last, ageMin((Date.now() - tms(r.last)) / 6e4) || "now")}` : "-"}</td>`,
-  pass: (r) => td(`n ${r.pass == null ? "muted" : r.pass < 70 ? "bad" : r.pass < 90 ? "warn" : ""}`, r.pass == null ? "-" : r.pass + "%"),
-  runs: (r) => td("n", r.runs),
-  usual: (r) => td("n muted", secs(r.usual)),
-  p90: (r) => td("n muted", secs(r.p90)),
-};
+const pipTable = () => viewTables(pip.data?.page || []).find((t) => t.id === "pip");
 const pip = tblTab({
-  tab: "infra", id: "pip", pre: PIP_PRE, el: "ci-pipelines", api: "/api/pipelines", hint: PIP_HINT, state: { detail: null },
+  tab: "infra", id: "pip", pre: PIP_PRE, el: "ci-pipelines", api: "/api/pipelines", get hint() { return pipTable()?.hint || ""; }, state: { detail: null },
+  table: () => { const t = pipTable(); return t && viewSummary(t); },
   wrap: (h) => `<div data-tbl="${PIP_PRE}">${h}</div>`,
-  head: (t) => pipHead(t), body: (t) => pipBody(t),
+  head: () => { const t = pipTable(); return t ? viewSection({ ...pip.data.page[0], head: t.head, parts: pip.data.page[0].parts.filter((p) => p.kind !== "table") }, new Set()) : ""; },
+  body: () => pipBody(),
   render: () => ciPaint("ci-pipelines", pip, prun),
   after: () => renderInfra(),
-  // An opened row whose pipeline the new read lacks closes.
-  got: (t) => { if (t.sel && !(t.data.rows || []).some((r) => pipKey(r) === t.sel)) { t.sel = null; t.detail = null; } },
+  got: (t) => { if (t.sel && !(pipTable()?.rows || []).some((r) => r.key === t.sel)) { t.sel = null; t.detail = null; } },
 });
-pip.block = () => (pip.data ? pip.html() : pip.err ? errPanel(pip.err, { card: true }) : secHead("pipelines", "Pipelines") + `<div class="empty">Reading...</div>`);
+// A failed first read has no table to draw, so the block says why instead.
+pip.block = () => {
+  if (pipTable()) return pip.html();
+  const why = pip.err || errText((pip.data?.errors || [])[0]);
+  return secHead("pipelines", "Pipelines") + (why ? errPanel(why, { card: true }) : `<div class="empty">Reading...</div>`);
+};
 
-// The opened pipeline's Last runs (hub_core::pipelines::DetailRun), served by
-// /api/pipelines/detail as `runs` and `runs_table` under the `lr` keys (Infra's runners hold `r`).
 const PRUN_PRE = "lr";
-const PRUN_COLS = { started: ["started", "n"], result: ["result"], branch: ["branch"], event: ["event"], title: ["title"], took: ["took", "n"] };
+const prunTable = () => viewTables(pip.detail?.d?.page || []).find((t) => t.id === "prun");
 const prun = tblTab({
-  tab: "infra", id: "prun", pre: PRUN_PRE, el: "ci-pipelines", hint: "search a run's title, or result:failure branch:main",
-  table: () => pip.detail?.d?.runs_table,
+  tab: "infra", id: "prun", pre: PRUN_PRE, el: "ci-pipelines", get hint() { return prunTable()?.hint || ""; },
+  table: () => { const t = prunTable(); return t && viewSummary(t); },
   refresh: async () => { const o = pip.detail; if (o && o.r) { await readPipeline(o); pip.render(); } },
   render: () => pip.render(),
   wrap: (h) => `<div data-tbl="${PRUN_PRE}">${h}</div>`,
-  body: () => prunBody(pip.detail.d),
+  body: () => { const t = prunTable(); return t ? viewRows(t) : ""; },
 });
-const PRUN_CELLS = {
-  started: (x, L) => td("n", tblLink(L.started, stamp(x.started))),
-  result: (x) => td("", statePill(x.conclusion || x.state, conclusionLevel(x.conclusion))),
-  branch: (x) => td("wrap muted", esc(x.branch)),
-  event: (x) => td("muted", esc(x.event)),
-  title: (x) => td("wrap", esc(shownFull(x.title))),
-  took: (x) => td("n", secs(x.took)),
-};
-function prunBody(d) {
-  const v = d.runs_table, rows = d.runs || [];
-  if (!rows.length) return `<div class="panel">No run matches.</div>`;
-  const keys = v.columns.map((c) => c.key).filter((k) => PRUN_CELLS[k]);
-  return tblPanel(tblHead(v, PRUN_COLS), rows.map((x, i) => `<tr>${keys.map((k) => PRUN_CELLS[k](x, tblLinks(v, i))).join("")}</tr>`));
-}
-
-function pipHead(t) {
-  const d = t.data;
-  let html = secHead("pipelines", "Pipelines", d.table && tblCount(d.table), d.red ? "bad" : "");
-  return html + errPanels(d.errors);
-}
-
-function pipBody(t) {
-  const d = t.data, v = d.table, rows = d.rows || [];
-  if (!rows.length) return `<div class="panel">${v && v.total ? "No pipeline matches." : "No pipelines: no repo in the ledger or state.json."}</div>`;
-  const keys = v.columns.map((c) => c.key).filter((k) => PIP_COLS[k]);
-  const row = (r, i) => {
-    const open = pipKey(r) === t.sel, L = tblLinks(v, i);
-    const tr = `<tr class="pipr${open ? " sel" : ""}" data-pkey="${esc(pipKey(r))}">${keys.map((k) => PIP_CELLS[k](r, L)).join("")}</tr>`;
-    return open ? tr + `<tr class="wdet"><td colspan="${keys.length}">${pipDetail(r, t.detail)}</td></tr>` : tr;
-  };
-  return tblPanel(tblHead(v, PIP_COLS), rows.map(row));
-}
-
-// The opened pipeline: why it is in its state, then what /api/pipelines/detail says once read.
-function pipDetail(r, o) {
-  // The why is a sentence, hued as levelClass text; the state word itself is the row's pill.
-  const tone = pipLevel(r.state);
-  let html = `<div class="sdet"><div class="cline ${levelClass(tone)}">${esc(shownFull(r.why))}</div>` + kvLine("File", esc(r.file));
-  if (!o || o.key !== pipKey(r)) return html + `<div class="cline muted">reading...</div></div>`;
-  if (o.err) return html + `<div class="cline down">${esc(o.err)}</div></div>`;
-  if (!o.d) return html + `<div class="cline muted">reading...</div></div>`;
-  const d = o.d;
-  html += kvLine("Purpose", esc(shownFull(d.purpose))) + kvLine("Crons", esc((d.crons || []).map(shownFull).join("; "))) +
-    kvLine("Jobs", esc(shownFull(d.jobs))) + kvLine("Night title", esc(shownFull(d.night_title)));
-  const runs = d.runs_table && d.runs_table.total ? prun.html() : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;
-  return html + `<div class="cline"><b>Last runs</b></div>${runs}</div>`;
+function pipBody() {
+  VIEW_TABS.set("prun", prun);
+  const t = pipTable();
+  if (!t) return "";
+  return viewRows({ ...t, rows: t.rows.map((r) => ({ ...r, kind: r.key === pip.sel ? "sel" : r.kind })) }, (r, n) => {
+    if (r.key !== pip.sel) return "";
+    const o = pip.detail;
+    const body = o?.err ? errPanel(o.err) : o?.d ? o.d.page.map((s) => viewSection(s, new Set())).join("") : readPanel(null, "Reading...");
+    return `<tr class="wdet"><td colspan="${n}"><div class="sdet">${body}</div></td></tr>`;
+  });
 }
 
 async function openPipeline(key, r) {
@@ -372,12 +311,12 @@ async function readPipeline(o) {
 $("ci-pipelines").addEventListener("click", (e) => {
   const x = e.target;
   if (x.closest("a") || x.closest(".wdet") || x.closest("button")) return;
-  const tr = x.closest("tr.pipr");
+  const tr = x.closest("tr[data-key]");
   if (!tr) return;
-  const key = tr.dataset.pkey;
+  const key = tr.dataset.key;
   if (pip.sel === key) { pip.sel = null; pip.detail = null; ciClear(PRUN_PRE); pip.render(); return; }
-  const r = (pip.data.rows || []).find((y) => pipKey(y) === key);
-  if (r) openPipeline(key, r);
+  const at = key.indexOf("|");
+  openPipeline(key, { repo: key.slice(0, at), file: key.slice(at + 1) });
 });
 
 // Infra's CI Tests: one block per declared test workflow (lane) of the picked repo, each with the

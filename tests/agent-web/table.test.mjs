@@ -159,6 +159,15 @@ test("a table is stamped from its own headers, and a row of another shape is lef
   assert.equal(detail.cells[0].dataset.role, undefined);
 });
 
+test("a card whose detail is open under it shows its own hidden fields too", () => {
+  const [open, shut] = [trOf(cells(3)), trOf(cells(3))], detail = trOf(cells(1));
+  detail.classList.contains = (k) => k === "wdet";
+  open.nextElementSibling = detail;
+  ctx.subject = tableOf(["lead", "glance", ""], [open, detail, shut]);
+  run("tblStamp(subject)");
+  assert.deepEqual([open.classList.tx, shut.classList.tx], [true, undefined]);
+});
+
 test("a cell holding a control is never hidden, whatever its column", () => {
   const row = trOf(cells(3)), t = tableOf(["lead", "", ""], [row]);
   row.cells[2].querySelector = () => ({});

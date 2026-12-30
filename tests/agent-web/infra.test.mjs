@@ -26,7 +26,7 @@ const ctx = vm.createContext({
   clearInterval() {},
   // Infra's show reads /api/pipelines too (ci.js), whose table the page draws: an empty one.
   fetch: async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" },
-    json: async () => (url.startsWith("/api/pipelines") ? { rows: [], red: 0, errors: [], table: { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [], columns: [], facets: [] } } : {}) }),
+    json: async () => (url.startsWith("/api/pipelines") ? { red: 0, page: [{ id: "pipelines", parts: [{ kind: "table", pre: "l", id: "pip", cols: [], rows: [], view: { q: "", state: "", total: 0, shown: 0, states: [], columns: [], facets: [] } }] }] } : {}) }),
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "infra.js", "jobs.js", "ci.js", "page.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);

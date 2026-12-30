@@ -102,7 +102,7 @@ const prow = (o = {}) => ({
   trigger: "night", nightly: "on", schedule: "nightly 02:00 on playground-night", next: NOW() + 3600, runner: "playground-night", last: NOW() - 7200, last_id: 41, last_result: "failure",
   pass: 60, runs: 5, usual: 1500, p90: 2400, running: 0, ...o,
 });
-const pdata = (o = {}) => ({
+const pdataRaw = (o = {}) => ({
   at: NOW() - 60, summary: { role: "sub", text: "2 pipelines in 1 repo: 1 red" }, red: 1, errors: [],
   rows: [prow(), prow({ state: "green", why: { role: "note", text: "passing" }, pipeline: { role: "title", text: "Lint" }, file: ".github/workflows/lint.yml", trigger: "push", nightly: "", schedule: "", next: null, last_result: "success", pass: 100, running: 1 })],
   table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], facets: [],
@@ -110,11 +110,17 @@ const pdata = (o = {}) => ({
     links: [{ repo: "#projects/unity-core-playground", next: "#schedules/playground-night", last: "#infra/runs/o%2Fplay%2F41" }, { repo: "#projects/unity-core-playground" }] },
   ...o,
 });
+const pdata = (o = {}) => {
+  const d = pdataRaw(o);
+  const cols = ["state", "repo", "pipeline", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90"].map((key) => ({ key, name: key.toUpperCase(), ...(key === "pipeline" ? { flex: 10 } : {}) }));
+  d.page = [{ id: "pipelines", parts: [{ kind: "table", id: "pip", pre: "l", hint: "search pipelines", head: { name: { text: "Pipelines" }, count: "2", tone: "bad" }, cols, view: d.table, rows: d.rows.map((r) => ({ key: `${r.repo}|${r.file}`, cells: [{ v: r.state, tone: "bad", tip: r.why }, { v: r.project, href: "#projects/unity-core-playground" }, { v: r.pipeline.text, tip: { text: r.file } }, ...Array.from({ length: 9 }, () => ({ v: "fixture" }))] })) }] }];
+  return d;
+};
 pipes = pdata(); // every Infra show reads the pipelines too
 // A table's read answered with d, as query.js hands it to the tab (the tab takes it from there).
 const answered = (t, d) => run("querySet")(run(`${t}.path()`), d);
 const showPipes = (d = pdata()) => { run("st.tab = 'infra'; st.arg = 'pipelines'"); Object.assign(run("pip"), { err: null, sel: null, detail: null }); answered("pip", d); run("pip.render()"); };
-const prowEl = (key) => ({ dataset: { pkey: key }, closest: (sel) => (sel === "tr.pipr" ? { dataset: { pkey: key } } : null) });
+const prowEl = (key) => ({ dataset: { key }, closest: (sel) => (sel === "tr[data-key]" ? { dataset: { key } } : null) });
 const showBuilds = (d = bdata()) => { run("st.tab = 'infra'; st.arg = 'runs'"); Object.assign(run("bld"), { err: null, sel: null, log: null, detail: null }); answered("bld", d); run("bld.render()"); };
 // A click on the Runs row with this key (viewRow's data-key).
 const brow = (key) => ({ dataset: { key }, closest: (sel) => (sel === "tr[data-key]" ? { dataset: { key } } : null) });
@@ -795,19 +801,24 @@ test("the Tests table sorts under its own keys and the run picker names the run 
   run("st.views.infra = ''");
 });
 
-test("the Pipelines table states each pipeline with its why, its night's schedule link and its times", () => {
+test("the Pipelines table draws the described cells and uses the l table controls", () => {
   showPipes();
   const b = pipes_.innerHTML;
-  assert.match(b, /<div id="pip-head"><h2 class="sec bad" id="sec-pipelines">Pipelines <span class="n">2<\/span><\/h2><\/div><div id="pip-stale"><\/div><div data-tbl="l">/, "the bar and rows sit in the l table");
-  // tblPatch reads data-tsort; the block's data-tbl is what keeps the sort on the l keys
-  assert.match(b, /<button class="thsort" data-tsort="/, "a header click is one the shared listener reads");
-  assert.doesNotMatch(b, /data-lsort/);
-  assert.match(b, /<td title="the last 2 runs failed"><span class="cchip state bad">Red<\/span><\/td><td><a class="tl" href="#projects\/unity-core-playground">unity-core-playground<\/a><\/td><td class="wrap" title=".github\/workflows\/test.yml">Tests \(all\)<\/td>/);
-  assert.match(b, /<td class="wrap muted"><a class="tl" href="#schedules\/playground-night">nightly 02:00 on playground-night<\/a><\/td><td class="n" title="[^"]+"><a class="tl" href="#schedules\/playground-night">/, "a night member's schedule and next start open its runner's row");
-  assert.match(b, /<td title="[^"]+"><span class="cchip state bad">Failure<\/span> <a class="tl" href="#infra\/runs\/o%2Fplay%2F41">\d+[mhd]\d*[mh]?<\/a>/, "the last run is its result pill and linked age, the stamp its tooltip");
-  assert.match(b, /<td class="n bad">60%<\/td><td class="n">5<\/td><td class="n muted">25m<\/td><td class="n muted">40m<\/td>/);
-  assert.match(b, /<td title="passing"><span class="cchip state ok">Green<\/span> <span class="muted">1 running<\/span><\/td>/);
-  assert.match(b, /<td class="wrap muted">-<\/td><td class="n">-<\/td>/, "no schedule and no next start draw a dash");
+  assert.match(b, /Pipelines <span class="n">2/);
+  assert.match(b, /data-tbl="l"/);
+  assert.match(b, /<button class="thsort" data-tsort="/);
+  assert.match(b, /data-key="o\/play\|.github\/workflows\/test.yml"/);
+  assert.match(b, /<td class="bad" title="the last 2 runs failed">red<\/td>/);
+  assert.match(b, /href="#projects\/unity-core-playground"/);
+  assert.match(b, /Tests \(all\)/);
+  assert.match(b, /fixture/, "cells come from the description, not the raw pipeline");
+});
+
+test("a Pipelines read that failed says why, with no table to draw", () => {
+  showPipes({ rows: [], errors: ["the runs ledger could not be read"] });
+  assert.match(pipes_.innerHTML, /Pipelines/);
+  assert.match(pipes_.innerHTML, /the runs ledger could not be read/);
+  showPipes();
 });
 
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
@@ -816,19 +827,23 @@ test("opening a pipeline reads its detail then, and only then, and shows why, pu
     night_title: { role: "title", text: "Tests (all) night" },
     runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }],
     runs_table: tsum(["started", "result", "branch", "event", "title", "took"], 1, { links: [{ started: "#infra/runs/o%2Fplay%2F41" }] }) };
+  pdetail.page = [{ id: "pipeline-detail", parts: [
+    ...[["Purpose", "Every test, nightly"], ["Cron", "0 2 * * *"], ["Jobs", "EditMode, PlayMode"], ["Night title", "Tests (all) night"]].map(([label, text]) => ({ kind: "field", label, runs: [{ text: { text }, tone: "plain" }] })),
+    { kind: "table", id: "prun", pre: "lr", hint: "search runs", cols: [{ key: "started", name: "Started" }], view: pdetail.runs_table, rows: [{ cells: [{ v: "2h ago", href: "#infra/runs/o%2Fplay%2F41" }] }] },
+  ] }];
   const KEY = "o/play|.github/workflows/test.yml";
   asked.length = 0;
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });
-  assert.match(pipes_.innerHTML, /<tr class="wdet"><td colspan="12"><div class="sdet"><div class="cline bad">the last 2 runs failed<\/div><div class="cline"><b>File<\/b> .github\/workflows\/test.yml<\/div><div class="cline muted">reading/);
+  assert.match(pipes_.innerHTML, /<tr class="wdet"><td colspan="12"><div class="sdet">.*Reading/s);
   await settled();
   assert.deepEqual(asked, ["/api/pipelines/detail?repo=o%2Fplay&file=.github%2Fworkflows%2Ftest.yml"]);
   const b = pipes_.innerHTML;
   assert.match(b, /<b>Purpose<\/b> Every test, nightly/);
-  assert.match(b, /<b>Crons<\/b> 0 2 \* \* \*/);
+  assert.match(b, /<b>Cron<\/b> 0 2 \* \* \*/);
   assert.match(b, /<b>Jobs<\/b> EditMode, PlayMode/);
   assert.match(b, /<b>Night title<\/b> Tests \(all\) night/);
   assert.match(b, /<div data-tbl="lr"><div id="prun-tiles"><\/div><div class="tqbar"><input id="prun-q" data-tsearch/, "the Last runs bar sits in its own lr block");
-  assert.match(b, /<td class="n"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">[^<]+<\/a><\/td><td><span class="cchip state bad">Failure<\/span><\/td><td class="wrap muted">main<\/td>/, "started links the run the server named");
+  assert.match(b, /href="#infra\/runs\/o%2Fplay%2F41">2h ago<\/a>/, "the described last run links its record");
   asked.length = 0;
   fire(pipes_, "input", typed("prun-q", "lr", "branch:main"));
   await settled();
