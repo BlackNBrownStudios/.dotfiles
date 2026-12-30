@@ -6,7 +6,7 @@
 
 use super::sys::{self, Opt};
 use crate::json::{self, Value};
-use std::collections::BTreeMap;
+use crate::session_registry::file;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
@@ -162,38 +162,19 @@ pub(crate) fn titles(ids: &[&str]) -> Result<Vec<(String, String)>, String> {
 
 /// `titles` read from the registry at `reg`.
 fn titles_in(reg: &std::path::Path, ids: &[&str]) -> Vec<(String, String)> {
-    let mut seen: BTreeMap<String, String> = BTreeMap::new();
-    let Ok(dirs) = std::fs::read_dir(reg) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = dirs
-        .flatten()
-        .map(|d| d.path().join("sessions.jsonl"))
-        .filter(|p| p.is_file())
-        .collect();
-    files.sort();
     let wanted: Vec<String> = ids
         .iter()
         .map(|i| format!("\"session_id\":\"{i}\""))
         .collect();
-    for f in files {
-        let Ok(text) = std::fs::read_to_string(&f) else {
-            continue;
-        };
-        for l in text
-            .lines()
-            .filter(|l| wanted.iter().any(|w| l.contains(w)))
-        {
-            let Some(v) = json::parse(l) else { continue };
-            let (Some(id), Some(t)) = (v.at("session_id").as_str(), v.at("title").as_str()) else {
-                continue;
-            };
-            if !t.is_empty() && ids.contains(&id) {
-                seen.insert(id.to_string(), t.to_string());
-            }
-        }
-    }
-    seen.into_iter().collect()
+    let title = |r: Value| r.at("title").as_str().map(str::to_string);
+    let mut rows = file::newest(
+        reg,
+        |l| wanted.iter().any(|w| l.contains(w)),
+        |r| title(r).filter(|t| !t.is_empty()),
+    )
+    .rows;
+    rows.retain(|id, _| ids.contains(&id.as_str()));
+    rows.into_iter().collect()
 }
 
 #[cfg(test)]

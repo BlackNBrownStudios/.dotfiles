@@ -7,7 +7,7 @@
 //! unparseable one too), and renames a rewrite made beside the registry over it under its lock, so
 //! a failed write leaves the registry as it was (ar-2779). It always exits 0: a Stop is never held.
 
-use super::Env;
+use super::{file, Env};
 use crate::json::{self, Value};
 use crate::store::text::cut;
 use agent_core::files::{self, Mode};
@@ -145,25 +145,24 @@ impl Hook {
                 row.put(k, u.at(k).clone());
             }
         }
-        self.upsert(&root.join(&project), &row)
+        self.upsert(&file::of(root, &project), &row)
     }
 
     /// Under the registry's lock: the lines that stay, then `row`, written whole.
-    fn upsert(&self, reg_dir: &Path, row: &Value) -> Option<()> {
-        fs::create_dir_all(reg_dir).ok()?;
-        let reg = reg_dir.join("sessions.jsonl");
+    fn upsert(&self, reg: &Path, row: &Value) -> Option<()> {
+        fs::create_dir_all(reg.parent()?).ok()?;
         let lock = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(files::with_suffix(&reg, ".lock"))
+            .open(files::with_suffix(reg, ".lock"))
             .ok()?;
         let _held = files::flock_within(lock, Mode::Exclusive, LOCK_SECS);
         let mut body = match reg.is_file() {
-            true => kept(&fs::read(&reg).ok()?, &self.sid, &self.host),
+            true => kept(&fs::read(reg).ok()?, &self.sid, &self.host),
             false => Vec::new(),
         };
         body.extend_from_slice(format!("{}\n", row.to_json()).as_bytes());
-        files::replace(&reg, body).ok()
+        files::replace(reg, body).ok()
     }
 }
 
@@ -190,8 +189,7 @@ fn prior_project(root: &Path, sid: &str, project: &str) -> Option<String> {
         .collect();
     names.sort();
     names.into_iter().find(|n| {
-        fs::read(root.join(n).join("sessions.jsonl"))
-            .is_ok_and(|b| String::from_utf8_lossy(&b).contains(&needle))
+        fs::read(file::of(root, n)).is_ok_and(|b| String::from_utf8_lossy(&b).contains(&needle))
     })
 }
 

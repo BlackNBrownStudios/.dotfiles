@@ -291,13 +291,13 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 @test "an idle slot is not recycled over a daemon that will not exit" {
   orphan_tree
   touch "$SANDBOX/kill.ignored"
-  run wt_recycle "$T" 1 origin/main
+  run agent-core wt recycle "$T" 1 origin/main
   assert_failure
 }
 
 @test "recycling a slot ends its orphan daemon" {
   orphan_tree
-  wt_recycle "$T" 1 origin/main
+  agent-core wt recycle "$T" 1 origin/main
   assert_equal "$(cat "$SANDBOX/kill.log")" '-TERM 500'
 }
 

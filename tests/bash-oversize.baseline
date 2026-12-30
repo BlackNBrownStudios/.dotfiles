@@ -75,11 +75,8 @@
 .local/lib/prom-textfile.sh 45
 .local/lib/run-types.sh 85
 .local/lib/scratch.sh 48
-.local/src/agentctl/list.sh 100
-.local/src/agentctl/skips.sh 132
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
-.local/src/fleet-bench/lib/scorecard.sh 219
 .local/src/fleet-dispatch/epics.sh 63
 .local/src/fleet-dispatch/fleet-dispatch 220
 .local/src/fleet-dispatch/lib/adopt.sh 128
@@ -116,6 +113,5 @@
 .local/src/tmux/lib/worktree-new.sh 160
 .local/src/tmux/lib/worktree-orphans.sh 118
 .local/src/tmux/lib/worktree-reap.sh 139
-.local/src/tmux/lib/worktree-rows.sh 266
 .local/src/tmux/panel-lib.sh 139
-.local/src/tmux/worktree.sh 107
+.local/src/tmux/worktree.sh 106

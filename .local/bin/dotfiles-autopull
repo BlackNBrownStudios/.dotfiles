@@ -734,9 +734,13 @@ pass_start() {
 # next pass compiles again from the same budget, and a hub cargo build ran out the 900s budget on
 # ctl-hel1 while landings queued behind it (2026-12-18, hc-2234). A pass gives way only when the pass
 # before it did not ($GAVE_WAY, holding the pid of the pass that gave way), so a stream of landings
-# delays a move by one pass at most and never starves it.
+# delays a move by one pass at most and never starves it. A foreground --now pass never gives way: its caller
+# waits on it to see the checkout move (deploy-step checks the merge is live right after it), and a pass that gave
+# way returned with the head it fetched not checked out (#7619's step failed so, 2026-12-30).
 GAVE_WAY="$CACHE_DIR/gave-way"
 PREV_GAVE_WAY=''
+# Set in a foreground --now pass, the one whose caller waits on its result (give_way).
+WAITED_ON=''
 
 # waiter_queued -> succeeds when another pass holds a waiting place for any checkout.
 waiter_queued() {
@@ -753,7 +757,7 @@ waiter_queued() {
 
 # give_way -> succeeds, recording it, when this pass may give way to a waiting one and one waits.
 give_way() {
-  [ -z "$PREV_GAVE_WAY" ] && waiter_queued || return 1
+  [ -z "$PREV_GAVE_WAY" ] && [ -z "$WAITED_ON" ] && waiter_queued || return 1
   echo "$$" >"$GAVE_WAY" 2>/dev/null
 }
 
@@ -1080,6 +1084,7 @@ if [ "${1:-}" = --now ]; then
       exit 0
     fi
     set -- --now "$2"
+    [ -n "${DOTFILES_AUTOPULL_BG:-}" ] || WAITED_ON=1
     # A detached pass waiting for the lock is the only one that waits for its repo: the pass after it pulls the
     # head that is current when it takes the lock, so a further landing needs no pass of its own (7 stacked
     # at 2026-12-17 21:15 on ctl-hel1, hc-2246). It gives the waiting place up (fd 8) the moment it holds the lock.

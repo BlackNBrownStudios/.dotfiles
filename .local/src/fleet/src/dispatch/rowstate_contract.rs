@@ -559,8 +559,7 @@ impl<'a> Row<'a> {
         if self.shape.is_empty() {
             return None;
         }
-        // inbox-plan is off once its line says why ("..., but <why>")
-        Some(if self.only_plan() && !plan.contains(", but") {
+        Some(if self.planner_has_it() {
             st("shaping", "the planner", true, plan)
         } else if !self.open.is_empty() {
             self.gated()
@@ -784,6 +783,23 @@ impl<'a> Row<'a> {
             .is_some_and(|(r, rule)| unsigned_rule(r, rule))
     }
 
+    /// Why a row that needs a plan or a smaller size has not got it: the planner has yet to write it,
+    /// only the human moves the row, or no route shapes it.
+    fn unshaped(&self, s: &State) -> &'static str {
+        if s.state == "human" {
+            "yours"
+        } else if self.movable || self.planner_has_it() {
+            "plan"
+        } else {
+            "unplanned"
+        }
+    }
+
+    /// The planner writes the row's plan by itself; its line says why ("..., but <why>") once it is off.
+    fn planner_has_it(&self) -> bool {
+        self.only_plan() && !self.on.facts.plan_wait.contains(", but")
+    }
+
     /// What would still keep the row from starting with its gates clear, for its group's reason.
     fn besides(&self, s: &State) -> Option<(&'static str, &'a str)> {
         let f = self.on.facts;
@@ -794,15 +810,17 @@ impl<'a> Row<'a> {
             Some(("project", ""))
         } else if self.listed.is_none() {
             Some(("unlisted", ""))
-        } else if !self.shape.is_empty() || s.state == "shaping" {
-            Some(("plan", ""))
         } else if s.moves() == Some("sheet") {
             Some(("ask", ""))
+        } else if !self.shape.is_empty() || s.state == "shaping" {
+            Some((self.unshaped(s), ""))
         } else if self.failed {
             Some(("failed", ""))
         } else if let Some(hold) = self.off.strip_prefix("held by the ") {
             Some(("hold", hold.split(' ').next().unwrap_or("")))
-        } else if s.state == "skipped" || self.unsigned() {
+        } else if self.unsigned() {
+            Some(("signoff", ""))
+        } else if s.state == "skipped" {
             Some(("judge", ""))
         } else if s.state == "human"
             || self.off.starts_with("kind ")
@@ -1091,16 +1109,30 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-1 ready  ",
+                "gm-1 next  ",
                 "gm-2 started  ",
                 "gm-3 scheduled date 2026-12-31/0900",
-                "gm-4 blocked plan ",
-                "gm-5 blocked area gm-1",
-                "gm-6 blocked unlisted ",
-                "gm-7 blocked judge ",
-                "of-1 blocked project ",
+                "gm-4 planned plan ",
+                "gm-5 planned area gm-1",
+                "gm-6 stuck unlisted ",
+                "gm-7 human signoff ",
+                "of-1 human project ",
             ]
         );
+    }
+
+    /// No route moves a check(epics) row, so one too big to start is a fault, not planned work.
+    #[test]
+    fn a_row_no_route_will_split_is_stuck_and_one_the_planner_takes_is_planned() {
+        let f = facts(&["gm-1", "gm-2"], &[]);
+        let big = r#","size":"L""#;
+        let epics = row("gm-1", big).replace(r#""type":"fix""#, r#""type":"check","area":"epics""#);
+        let rows = format!(r#"{{"rows":[{epics},{}]}}"#, row("gm-2", big));
+        let report = Contract::new(&f, &json::parse(&rows).unwrap()).report();
+        let said = |r: &Value| ["key", "group", "reason"].map(|k| field(r, k)).join(" ");
+        let mut read: Vec<String> = report.at("rows").items().iter().map(said).collect();
+        read.sort();
+        assert_eq!(read, ["gm-1 stuck unplanned", "gm-2 planned plan"]);
     }
 
     /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
@@ -1119,7 +1151,7 @@ mod tests {
             .map(|r| said(r).join(" "))
             .collect();
         read.sort();
-        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
+        assert_eq!(read, ["gm-1 waits planned file gm-9", "gm-2 ready next  "]);
     }
 
     /// Uncounted, 127 rows sat in Waiting that no surface showed, 23 of them never to start.
@@ -1154,10 +1186,10 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-2 blocked ask/k1",
-                "gm-3 blocked k2",
-                "gm-4 ready ",
-                "gm-5 blocked after/gm-8",
+                "gm-2 stuck ask/k1",
+                "gm-3 human k2",
+                "gm-4 next ",
+                "gm-5 stuck after/gm-8",
             ]
         );
         assert_eq!(report.at("rows").items().len(), 1);

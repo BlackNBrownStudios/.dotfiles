@@ -791,7 +791,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
 /// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
-/// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
+/// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
     checked(c, &Conf::from_env(c))
@@ -940,7 +940,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
-    let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
+    let own = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
         hold::pair_held(c, &format!("fetching {ppr}'s head"), "")?;
         // gate: al-overlay-gate
         die(format!(
@@ -953,7 +953,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         conf,
         &t.path("priv"),
         (ppr.as_str(), "private main", &fix),
-        &theirs,
+        &own,
         main,
     )?;
     let still = t.new_in((base, main), (head, &theirs))?;
@@ -962,6 +962,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at} and still red with {ppr} applied: {}; fix {ppr} or this head so the two pass together, then re-run", still.join("; ")));
     }
     if !t.new_in((base, main), (base, &theirs))?.is_empty() {
+        ready::ready(t, pr, &ppr, (&own, main))?;
         conf.say(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"));
         return Ok(());
     }
@@ -970,6 +971,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 }
 
 mod calls;
+mod ready;
 
 #[cfg(test)]
 mod flow;
