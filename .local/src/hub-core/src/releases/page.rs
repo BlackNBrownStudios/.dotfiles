@@ -3,7 +3,8 @@
 //! is and the Release runs count, in the `table` section. A release's page (`release`) and a
 //! version's page (`version`): the pipeline of a cut, the cuts, the rows and the apps of a version.
 //! An opened app's page (`app`): its stage, channels, history and builds. hub-tui draws them with
-//! `pagedraw.rs`, agent-web with `page.js`; an app's status, Flow and Flags are still drawn by each hub.
+//! `pagedraw.rs`, agent-web with `page.js`. Timeline (`flow`) and Flags (`flags`) are described in
+//! their own files; an app's status is still drawn by each hub.
 
 use std::collections::HashMap;
 
@@ -846,6 +847,12 @@ fn apps_table(apps: &[AppRelease], q: &HashMap<String, String>) -> Section {
     );
     list(apps, q, it, cols, row)
 }
+
+mod flags;
+mod flow;
+
+pub use flags::{flags, flags_elsewhere};
+pub use flow::{flow, flow_read, FlowRead};
 
 #[cfg(test)]
 mod tests;

@@ -462,14 +462,10 @@ mod tests {
     }
 
     #[test]
-    fn the_release_lists_headers_are_hub_cores_columns() {
-        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
+    fn the_incidents_headers_are_hub_cores_columns() {
+        // relBody writes the list's cells in its map's order, so the map is COLUMNS, in order.
         use hub_core::table::Row;
         let js = include_str!("../static/releases.js");
-        assert_eq!(
-            col_keys(js, "const REL_FLAG_COLS = {"),
-            hub_core::release_lists::Flag::COLUMNS
-        );
         assert_eq!(
             col_keys(js, "const REL_INC_COLS = {"),
             hub_core::app_status::Incident::COLUMNS
