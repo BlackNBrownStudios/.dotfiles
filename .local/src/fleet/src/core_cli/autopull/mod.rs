@@ -159,7 +159,7 @@ fn last_line(out: &str) -> &str {
     out.lines().last().unwrap_or("")
 }
 
-use crate::acct::park::unpark::base_name as base;
+use agent_core::paths::base_name as base;
 
 /// The entries of `dir`, sorted, as a glob `dir/*` lists them (dot files included only when `dots`).
 fn entries(dir: &Path, dots: bool) -> Vec<PathBuf> {

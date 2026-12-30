@@ -117,7 +117,9 @@ load 'run'
 }
 
 
-@test "a pass whose only item another start took publishes NOOP" {
+# ar-12284: a pick a hold kept from starting is no start the room read owed, so its line caps to 0 and names the hold.
+@test "a pass whose only item another start took publishes NOOP, and its room line caps to 0 held taken (ar-12284)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   two_items
   agent-queue drop fix-app >/dev/null
   stub model-lane '[ "$1" = trainee ] || agent-queue move fix-game running >/dev/null; echo "{}"'
@@ -125,6 +127,31 @@ load 'run'
   assert_success
   assert_output --partial 'another start took the 1 queue item(s) this pass picked'
   assert_equal "$(outcome)" NOOP
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"taken"]'
+}
+
+# ar-12284: razer picked ar-11699 on every read of 2026-12-29 23:07-23:31 while it was live on the host it last ran on;
+# cmd_start refused it (rc 6), the pass said another start took it, and each line owed room 1 with held null.
+@test "an item that goes live after the pick is named as live, and its room line caps to 0 held live (ar-12284)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  two_items
+  agent-queue drop fix-app >/dev/null
+  agent-queue claim fix-game --sid conv-idle >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  stub model-lane '[ "$1" = trainee ] || { printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/tmp.$$" && mv "$HOME/.claude/sessions/tmp.$$" "$HOME/.claude/sessions/'"$$"'.json"; }; echo "{}"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'
+  assert_output --partial '1 queue item(s) this pass picked are still live in a run of their own'
+  refute_output --partial 'another start took'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"live"]'
+  # NEGATIVE CONTROL: with the conversation gone the same item starts, and its line keeps the room it used
+  local k; k=$(wc -l < "$f")
+  rm -f "$HOME/.claude/sessions/$$.json"
+  stub model-lane 'echo "{}"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item fix-game'
+  assert_equal "$(sed -n "$(( k + 1 ))p" "$f" | jq -c '[.runnable, .room, .held]')" '[1,1,null]'
 }
 
 

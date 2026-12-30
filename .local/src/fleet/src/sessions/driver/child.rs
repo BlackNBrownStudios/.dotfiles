@@ -16,9 +16,7 @@ pub(in crate::sessions) struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub(in crate::sessions) fn new() -> Result<Scratch, String> {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
+        let ns = crate::clock::nanos();
         let dir = std::env::temp_dir().join(format!("fleet-pass.{}.{ns}", std::process::id()));
         DirBuilder::new()
             .mode(0o700)

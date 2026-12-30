@@ -241,6 +241,13 @@ sandbox_split_tool() {
   fi
 }
 
+# sandbox_agentctl_run -> the built Rust agentctl-run at $SANDBOX/bin, with the data files it reads (routes/, lib/scrub.list)
+# linked at $SANDBOX/src/agent-run, where its front resolves them (<local>/src/agent-run, <local> being $SANDBOX).
+sandbox_agentctl_run() {
+  sandbox_split_tool agentctl-run
+  ln -sfn "$REPO_ROOT/.local/src/agent-run" "$SANDBOX/src/agent-run"
+}
+
 # sandbox_detach_env -> every inherited name a suite must not read as its own: tmux, agentctl, session, notify and transport state
 sandbox_detach_env() {
   # Detach from any inherited tmux session. A test must never be able to address the server
@@ -292,7 +299,7 @@ sandbox_detach_env() {
   unset LANE MODEL HARNESS ROUTE DATA_CLASS AGENTCTL_ACCOUNT AGENTCTL_INBOX AGENTCTL_EXPLAIN CLAUDE_TELEMETRY_SERVICE \
     FLEET_SHEPHERD_DIR FLEET_STATE_FILE FLEET_SHEPHERD_HOLDER FLEET_SHEPHERD_LEASE_MIN CLAUDE_CONFIG_DIR BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR \
     AGENTCTL_AGENT AGENT_PROMPT AGENT_PROMPT_SHA AGENT_PROMPT_RENDERED AGENT_SCHEMA AGENT_MAX_TOKENS AGENT_TEMPERATURE AGENT_CALL_CONTEXT ROUTE_FROM \
-    SSH_AUTH_SOCK
+    AGENTCTL_ROUTE AGENTCTL_DATA_CLASS AGENTCTL_ROUTES AGENTCTL_SCRUB_LIST ROUTE_ACCOUNT SSH_AUTH_SOCK
 
   # A suite run by a systemd unit (CI, a timer) inherits its INVOCATION_ID, and ask-resume reads
   # that as "detach through systemd-run", which would start a real transient scope.

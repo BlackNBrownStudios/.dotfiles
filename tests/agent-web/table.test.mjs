@@ -632,7 +632,6 @@ const KINDS = new Set(["detail", "legend", "breakdown"]);
 const entryKinds = (a) => a.kind.split("+").filter((k) => k !== "list");
 const LISTS_PENDING = 0;
 const OFF_TABLE_ALLOW = {
-  "ci.js": { n: 1, kind: "breakdown", why: "Cost by class is a fixed breakdown of run classes hub-core words, not a list of records" },
   "flow-intake.js": { n: 1, kind: "breakdown", why: "the hourly table is a fixed per-hour breakdown of counts, not a list of records" },
   "fleet.js": { n: 4, kind: "breakdown+detail", why: "a runner page's per-day runs grid and its 24h/7d call totals are fixed breakdowns, its status file and conf are key/value detail of the one opened runner" },
   "flow-dispatch.js": { n: 1, kind: "breakdown", why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },

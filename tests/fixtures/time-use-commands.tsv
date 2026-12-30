@@ -43,7 +43,10 @@ test	tests/docker.sh test-ui-inner
 build	scripts/unity-method.sh Foo.Bar
 build	ansible-playbook -i inventory/hosts.yml playbooks/arc-pool.yml --limit arc-1,arc-2 --diff
 build	cd ~/.worktrees/x && ANSIBLE_FORCE_COLOR=1 ansible-playbook playbooks/arc-pool.yml
+build	cd x && ~/.local/bin/build-run cargo test -p fleet --lib
+build	timeout 590 build-run cargo check -p hub-core
 jobs	grep -n ansible-playbook docs/ansible.md
+jobs	sed -n 1,20p .local/bin/build-run
 jobs	/tmp/run-wait-1106.sh
 jobs	sed -n 1p scripts/test/gate-and-land.sh
 jobs	grep -n preview_gate_run scripts/deploy.sh
