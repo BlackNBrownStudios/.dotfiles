@@ -148,9 +148,33 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) else {
         return;
     };
-    let Some(c) = cands.get(&row_key(p, id)) else {
-        return;
+    if let Some(c) = cands.get(&row_key(p, id)) {
+        ranked(r, c);
+    }
+}
+
+/// A candidate as the board row it ranks, for a reader that has the snapshot and no feed (the hub
+/// TUI's backlog fold).
+pub fn candidate_row(c: &Candidate) -> Row {
+    let mut r = Row {
+        profile: c.profile.clone(),
+        project: Some(c.project.clone()).filter(|p| !p.is_empty()),
+        owner: Some(c.owner.clone()).filter(|o| !o.is_empty()),
+        id: Some(c.key.clone()).filter(|k| !k.is_empty()),
+        title: Shown::title(&c.title()),
+        priority: c.priority.clone(),
+        raw_line: c.raw_line.clone(),
+        stage: "backlog".into(),
+        state: "open".into(),
+        ..Row::default()
     };
+    ranked(&mut r, c);
+    r
+}
+
+/// What a candidate adds to its row: why it ranks there, the verdict, its blocks, its rank and how
+/// it would start.
+fn ranked(r: &mut Row, c: &Candidate) {
     r.why = (!c.why.is_empty()).then(|| c.why.clone());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.clone();

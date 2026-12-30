@@ -322,11 +322,13 @@ impl Draw<'_> {
             .collect();
         let cursor = self.cursor.filter(|(id, _)| *id == t.id).map(|(_, i)| i);
         let (mut clicks, mut hit) = (0, None);
+        // In a table whose rows open nothing (Flow's backlog), the cursor walks every row.
+        let walks = t.rows.iter().all(|r| r.go.is_none());
         let rows = t.rows[..shown]
             .iter()
             .enumerate()
             .map(|(at, r)| {
-                let on = r.go.is_some() && {
+                let on = (walks || r.go.is_some()) && {
                     clicks += 1;
                     cursor == Some(clicks - 1)
                 };

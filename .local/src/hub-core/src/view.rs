@@ -154,6 +154,22 @@ pub struct Ctl {
     /// A watch's pause and quarantine, which pick its buttons.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<WatchHold>,
+    /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardAt>,
+}
+
+/// A board row as a board write finds it (profile, project, owner and its line), with the id a
+/// pending button is keyed by, its priority, and whether its `#at/` gate holds it from Start.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct BoardAt {
+    pub profile: String,
+    pub project: String,
+    pub owner: String,
+    pub raw: String,
+    pub id: String,
+    pub priority: String,
+    pub held: bool,
 }
 
 /// What a watch holds now: paused, quarantined, and whether it may be quarantined.
@@ -172,6 +188,7 @@ impl Ctl {
             pr: None,
             count: None,
             hold: None,
+            board: None,
         }
     }
 }

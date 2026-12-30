@@ -834,13 +834,13 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         ..QueueView::default()
     };
     let s = text_with(&q, &shut, Some(&c), 200);
-    assert!(s.contains("+ CANDIDATES (2 auto)  C opens"), "{s}");
+    assert!(s.contains("+ CANDIDATES (2 auto)  C opens it"), "{s}");
     assert!(
         s.find("Sweep").unwrap() < s.find("CANDIDATES").unwrap(),
         "below the queue\n{s}"
     );
     assert!(!s.contains("bar-17"), "no row shows while folded\n{s}");
-    assert!(text(&q, &shut, 200).contains("+ CANDIDATES  reading"));
+    assert!(text(&q, &QueueView::default(), 200).contains("No candidates: not read yet"));
     let err = Err("no snapshot yet, the next dispatch pass writes one".to_string());
     assert!(text_with(&q, &QueueView::default(), Some(&err), 200)
         .contains("No candidates: no snapshot yet, the next dispatch pass writes one"));
@@ -852,7 +852,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
     stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
     let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
     assert!(
-        s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens"),
+        s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens it"),
         "{s}"
     );
 }
@@ -864,7 +864,8 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let v = QueueView::default();
     let s = text_with(&q, &v, Some(&c), 200);
     assert!(
-        s.contains("- CANDIDATES (2 auto)  C folds, p promotes"),
+        s.contains("- CANDIDATES (2 auto)  C folds it")
+            && s.contains("p promotes the selected row"),
         "{s}"
     );
     let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
@@ -896,6 +897,21 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
         "{s}"
     );
     assert!(s.contains("k-29") && !s.contains("k-30"), "{s}");
+}
+
+/// One task wider than the screen is clipped and hides no other: at 80 columns every row still
+/// shows the start of its task.
+#[test]
+fn a_long_task_never_hides_the_tasks_at_80_columns() {
+    let long = "a-task-with-a-long-title-".repeat(8);
+    let rows = [("k-1", long.as_str()), ("k-2", "a short task")]
+        .map(|(k, t)| format!(r#"{{"key":"{k}","owner":"agent","text":"- [ ] {t}"}}"#));
+    let c = Ok(hub_core::queue::parse_candidates(&rows.join("\n")));
+    let s = text_with(&fixture(), &QueueView::default(), Some(&c), 80);
+    assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
+    for t in ["a-task-with-a-long", "a short task"] {
+        assert!(s.contains(t), "80 columns hide {t}: {s}");
+    }
 }
 
 #[test]

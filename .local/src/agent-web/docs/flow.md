@@ -111,7 +111,7 @@ Picking a node or link opens its panel head on Work (`agent-web/static/flow.js r
 |---|---|---|---|---|
 | Stage table | Which items sit in this stage? | `/api/tasks/<stage>`, the same list the count comes from | 60 s | Each item, sortable by age |
 | Lanes fold | How long has each item sat? | On Stats, under the figures: `hub-core/src/flow/lanes.rs lanes` via `agent-web/src/flow_lanes.rs get_lanes`, read only while Stats shows | 60 s | The oldest items per stage |
-| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write` | 1 h cache | none for stalls; a planning view |
+| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write`, described once by `hub-core/src/flow/backlog.rs section` and drawn by both hubs: agent-web over the board-joined rows (`agent-web/src/tasks.rs staged`), the hub TUI over the snapshot's own (`hub-core/src/tasks/join.rs candidate_row`) | 1 h cache | none for stalls; a planning view |
 
 ## Reading a stall: 2026-12-17
 
