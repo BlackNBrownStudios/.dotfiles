@@ -11,7 +11,7 @@ mod verbs;
 mod tests;
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use take::Took;
 
 const FLEET_LEASE_USAGE: &str = include_str!("usage.txt");

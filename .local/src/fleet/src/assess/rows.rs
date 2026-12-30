@@ -280,10 +280,10 @@ fn open_path(pid: &str) -> String {
     let targets = fds
         .iter()
         .filter_map(|fd| std::fs::read_link(format!("{dir}/{fd}")).ok());
-    let paths = targets
+    let mut paths = targets
         .map(|t| t.display().to_string())
         .filter(|t| t.starts_with('/') && !t.starts_with("/dev/"));
-    paths.last().unwrap_or_else(|| "-".into())
+    paths.next_back().unwrap_or_else(|| "-".into())
 }
 
 /// One tab-separated row per stuck process: pid, D threads, minutes, comm, class, session,
