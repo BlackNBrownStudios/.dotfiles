@@ -39,7 +39,7 @@ land_method() { gate_alone '{"base":"main","pr":"42"}' merge-method; }
 
 
 
-@test "--merge-commit lands a train with a merge commit, never a squash, so its member heads stay reachable" {
+@test "--merge-commit lands a head that merges foreign history with a merge commit, never a squash, so its parents stay reachable" {
   run "$LAND" 42 --item ship --merge-commit
   assert_success
   assert_line 'landed #42'

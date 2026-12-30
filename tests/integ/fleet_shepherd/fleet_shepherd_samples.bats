@@ -304,17 +304,17 @@ esac'
 }
 
 @test "an owner item that landed, or no longer names the test, is dropped and the episode gets a live owner (ar-2448)" {
-  # 2026-11-14: NoFlakePatternCountIsAboveItsBaseline stayed owned by fix-red-trains-2627 after it landed
+  # 2026-11-14: NoFlakePatternCountIsAboveItsBaseline stayed owned by fix-red-shared-2627 after it landed
   stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) [ -z "${STUB_ACTIVE:-}" ] || printf "%s\n" "$STUB_ACTIVE" ;;
   add) echo "queued shared-red-footests -> /q/x.md" ;;
 esac'
-  printf '%s\t%s\n' 'SHARED P.Tests.FooTests.Bar("x") @100' fix-red-trains 'SHARED Gone.Test @50' old-item > "$FLEET_SHEPHERD_DIR/.shared"
+  printf '%s\t%s\n' 'SHARED P.Tests.FooTests.Bar("x") @100' fix-red-shared 'SHARED Gone.Test @50' old-item > "$FLEET_SHEPHERD_DIR/.shared"
   shared_doc '["sid-1"]'
   # while it is live and names the test, it keeps the episode and nothing is filed
-  STUB_ACTIVE='{"project":"unity-core-playground","slug":"fix-red-trains","priority":"urgent","task":"red on FooTests.Bar"}' run checked
-  assert_line --partial 'is owned by queue item fix-red-trains; tell sid-1'
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"fix-red-shared","priority":"urgent","task":"red on FooTests.Bar"}' run checked
+  assert_line --partial 'is owned by queue item fix-red-shared; tell sid-1'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
   # an episode no longer on the document is pruned with it
@@ -323,10 +323,10 @@ esac'
   # it landed: no longer active, so the line names the item check files instead
   STUB_ACTIVE='{"project":"unity-core-playground","slug":"unrelated","task":"x"}' run checked
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-  refute_output --partial fix-red-trains
+  refute_output --partial fix-red-shared
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
-  grep -q 'no longer owned by queue item fix-red-trains' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'no longer owned by queue item fix-red-shared' "$FLEET_SHEPHERD_DIR/log.md"
   run cat "$FLEET_SHEPHERD_DIR/.shared"
   assert_output "$(printf '%s\t%s' 'SHARED P.Tests.FooTests.Bar("x") @100' shared-red-footests)"
   # negative controls: a queue that cannot be read, or reads empty, keeps every owner as it is and files nothing
@@ -868,7 +868,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   assert_equal "$(claims)" ''
 }
 
-@test "pr park: a PR waiting in the landing lane (checks green, wait_min set) is parked on the PR the gate names, not nudged" {
+@test "pr park: a PR in a landing wait (checks green, wait_min set) is parked on the PR the gate names, not nudged" {
   pr_setup
   doc "[$(prrow '{"ci":"PASS","wait_min":25,"wait_repo":"kblack0610/home-config","wait_pr":"1777"}')]"
   run "$SH" check
