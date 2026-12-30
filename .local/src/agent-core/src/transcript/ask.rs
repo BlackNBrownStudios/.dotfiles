@@ -364,19 +364,24 @@ pub fn dialog_this_turn_at(path: &Path) -> bool {
         if !dialog && !l.contains("\"user\"") {
             return;
         }
-        let Some(v) = super::read::turn(l) else { return };
+        let Some(v) = super::read::turn(l) else {
+            return;
+        };
         if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             return;
         }
         let blocks = super::read::content_blocks(&v);
         if v.get("type").and_then(Value::as_str) == Some("user") {
             let tool_results = v.pointer("/message/content").is_some_and(Value::is_array)
-                && blocks.iter().any(|b| str_of(b.get("type")) == "tool_result");
+                && blocks
+                    .iter()
+                    .any(|b| str_of(b.get("type")) == "tool_result");
             if v.get("isMeta").and_then(Value::as_bool) != Some(true) && !tool_results {
                 asked = false;
             }
         } else if blocks.iter().any(|b| {
-            str_of(b.get("type")) == "tool_use" && HUMAN_TOOLS.contains(&str_of(b.get("name")).as_str())
+            str_of(b.get("type")) == "tool_use"
+                && HUMAN_TOOLS.contains(&str_of(b.get("name")).as_str())
         }) {
             asked = true;
         }
