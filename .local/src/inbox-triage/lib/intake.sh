@@ -249,3 +249,4 @@ intake_report() {
     (group_by(.from)[] | "", "## \(.[0].from)", "", "| hash | answer | line |", "|---|---|---|",
       (.[] | "| \(.hash) | \(says | cell) | \(.text | cell) |"))' <<<"$kept"
 }
+# Rust or bash: Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | carried by: outbox: inbox-triage asks and backlog passes in Rust | system: notes

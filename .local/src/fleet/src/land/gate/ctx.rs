@@ -390,15 +390,6 @@ pub fn opt(lead: &str, value: &str) -> String {
     }
 }
 
-/// ` (<why>)`, or nothing.
-pub fn aside(why: &str) -> String {
-    if why.is_empty() {
-        String::new()
-    } else {
-        format!(" ({why})")
-    }
-}
-
 /// The last line a call left, stdout then stderr: `lastline "$(cmd 2>&1)"`.
 pub fn last(r: &Ran) -> String {
     lastline(format!("{}{}", r.out, r.err).trim_end_matches('\n')).to_string()
@@ -434,6 +425,10 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
 /// CMD fed TEXT on stdin: as [`run`]. A program that answers before it reads all of TEXT closes the pipe, and its
 /// exit is the answer.
 pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
+    #[cfg(test)]
+    if let Some(o) = crate::test_util::calls::ran(cmd) {
+        return answer(cmd, Ok(o));
+    }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -456,7 +451,8 @@ pub fn out_or_why(cmd: &mut Command) -> Result<String, String> {
 
 /// `git <args>`: its stdout, or the last line of its error.
 pub fn git(args: &[&str]) -> Result<String, String> {
-    out_or_why(Command::new("git").args(args))
+    agent_core::forge::remote::git_via(crate::output, "", args)
+        .map_err(|e| lastline(&e).to_string())
 }
 
 /// The Nth word of LINE, from 0, "" past its end.

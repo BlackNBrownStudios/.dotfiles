@@ -3,7 +3,7 @@
 # failed probe says unknown. kubectl is a stub that prints $KUBE_IMAGE, a tab and $KUBE_READY
 # ready replicas (empty for 0, as the API omits it), or fails on KUBE_FAIL=1; gh is a stub that
 # prints $GH_REPLY (or fails on GH_FAIL=1); the "remote" is a bare repo in the sandbox, so fetch is real git. The store probes sign and fetch through
-# .local/lib/store-auth.sh, which store_sales.bats shares, so a change to it picks both files.
+# the crate's refresh/stores.rs, on the same curl, rbw and openssl stubs store_sales.bats uses.
 # Split for the shard cap: release_state_part2.bats and release_state_part3.bats hold the rest; the setup, stubs
 # and helpers all three use are in release_state/common.bash.
 
@@ -93,21 +93,16 @@ load 'release_state/common'
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/bump.yml",true],[".github/workflows/checks.yml",false],[".github/workflows/roll.yml",true]]'
 }
 
-@test "refresh: a front that cannot answer (stale or missing) stops it before any write, never a snapshot read all legacy" {
-  local fix="$SANDBOX/rs" b before
-  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state"
-  cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
-  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
-  for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
-  # NEGATIVE CONTROL: the copy with the real front refreshes
-  run "$fix/.local/src/release-state/release-state" refresh
+@test "refresh: a step that fails stops it before any write, so the last snapshot stays" {
+  run "$RS" refresh
   assert_success
-  before="$(cat "$RELEASE_STATE_DIR/state.json")"
-  ln -sfn /bin/false "$fix/.local/bin/release-state"
-  run "$fix/.local/src/release-state/release-state" refresh
+  local before; before="$(cat "$RELEASE_STATE_DIR/state.json")"
+  run env RELEASE_NOTES_SINCE=not-a-day "$RS" refresh
   assert_failure
-  assert_output --partial "the front cannot answer provenance"
+  assert_output --partial "cannot write the facts"
   assert_equal "$(cat "$RELEASE_STATE_DIR/state.json")" "$before"
+  run ls -A "$RELEASE_STATE_DIR"
+  refute_output --partial ".state."
 }
 
 @test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as some launchers leave it" {
@@ -164,13 +159,13 @@ EOF2
   # web's line starts at v1.0.0: below it legacy, its own core flow, a later one with no tagger outside.
   assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
     '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
-  # The front reads the map this run read: another map in AGENT_QUEUE_PROJECT_MAP, which the front
-  # alone would take first, changes no word.
+  # One map per run, by project_map::map_path: AGENT_QUEUE_PROJECT_MAP wins over PROJECT_MAP_FILE.
   jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/aq-map"
   run env AGENT_QUEUE_PROJECT_MAP="$SANDBOX/aq-map" "$RS" refresh
   assert_success
-  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
-    '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
+  assert_equal "$(jq -c '[.links.versions.web.list[].provenance] | unique' "$RELEASE_STATE_DIR/state.json")" '["legacy"]'
+  run "$RS" refresh
+  assert_success
   # Negative control: with no releaseFrom every lab version is legacy.
   jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   run "$RS" refresh
@@ -498,6 +493,42 @@ MD
   run "$RS" changelog lonely
   assert_failure 2
   assert_output --partial 'no checkout'
+}
+
+@test "changelog: a project with no release tag reads its shipped board versions, and a failed read is an error" {
+  notes_stub '{}'
+  cat > "$SANDBOX/roadmap.json" <<'EOF'
+[{"version": "v0.3.0", "state": "current", "rows": []},
+ {"version": "v0.2.0", "state": "shipped", "rows": [
+   {"kind": "feat", "title": "a tab", "state": "done", "prs": ["me/app#7"]},
+   {"kind": "check", "title": "a watch", "state": "done", "prs": ["me/app#8"]}]},
+ {"version": "v0.1.0", "state": "shipped", "rows": []}]
+EOF
+  run cl web
+  assert_success
+  assert_equal "$(jq -c '[.tag, .prev, .at, .source, .range, .tags]' <<<"$output")" \
+    '["v0.2.0","v0.1.0",null,"board rows","v0.1.0..v0.2.0",["v0.2.0","v0.1.0"]]'
+  assert_equal "$(jq -r .text <<<"$output")" $'### Features (1)\n\n- a tab (app#7)\n\nNot listed: 1 check.'
+  run "$RS" changelog --list web
+  assert_output $'v0.2.0\nv0.1.0'
+  # The open version has shipped nothing yet.
+  run "$RS" changelog web v0.3.0
+  assert_failure 2
+  assert_output --partial 'v0.3.0 is not a shipped version of web'
+  NOTES_FAIL=1 run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'its board was not read'
+  # Negative control: a declared tagGlob that matches nothing is a checkout behind, never the board.
+  jq '.trackers.web.tagGlob = "web-v*"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'web has no release tags though it declares them'
+  jq 'del(.trackers.web.tagGlob)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  # Negative control: one release tag, and the board is not read at all.
+  ship "first (#1)" web-v1.0.0
+  NOTES_FAIL=1 run cl web
+  assert_success
+  assert_equal "$(jq -c '[.tag, .source]' <<<"$output")" '["web-v1.0.0","merged PRs"]'
 }
 
 @test "changelog: text mode names the range and where it came from; --list names the tags" {

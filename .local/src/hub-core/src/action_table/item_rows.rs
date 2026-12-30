@@ -1,4 +1,4 @@
-//! The queue item verbs the Flow tab offers on a row, by its state (flow.json `actions`): an
+//! The queue item verbs the Flow tab offers on a row, by its state (pipeline `actions`): an
 //! item back to its board row, cancelled, back to queued from review, reopened after a failed
 //! close, wired to the board row it works, and a hold on the repo its PR is in. `item-place` is
 //! no button: a queued row's drag in the shared table posts it (ar-8246).
@@ -193,7 +193,7 @@ const ROW: Param = req("row", Kind::Target);
 /// id (`notes-cockpit:nc-160`). Checked here so a refusal names the form, not agent-queue's usage.
 fn is_board_row(v: &str) -> bool {
     v.split_once(':')
-        .is_some_and(|(board, id)| sa::is_word(board) && crate::tasks::is_row_id(id))
+        .is_some_and(|(board, id)| crate::projects::safe_name(board) && crate::tasks::is_row_id(id))
 }
 
 /// An item with no board row wired to the row that is its task (nc-160): agent-queue's `link`

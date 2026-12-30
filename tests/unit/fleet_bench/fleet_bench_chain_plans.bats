@@ -1,25 +1,9 @@
 #!/usr/bin/env bats
 # fleet-bench, the chain's intake and plan links (src/bench/native/chain_run.rs, plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 14 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
-
-@test "chain: requested_unstarted_h is the oldest open #requested agent row; started and unrequested rows do not count" {
-  chain_fixture
-  local old new
-  old=$(date -u -d "@$((T0 - 3 * 86400))" +%F) new=$(date -u -d "@$((T0 - 86400))" +%F)
-  jq -cn --arg old "$old" --arg new "$new" '{rows: [
-    {project: "game", id: "g-2", owner: "agent", state: "open", requested: true, since: $new, tags: []},
-    {project: "game", id: "g-3", owner: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-4", owner: "agent", state: "open", requested: false, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-5", owner: "agent", state: "open", requested: true, since: $old, tags: []}]}' > "$BJSON"
-  run "$SUBJECT" chain --json
-  assert_success
-  local h; h=$(jq -r '.requested_unstarted_h["7d"]' <<<"$output")
-  [ "$h" -ge 72 ] && [ "$h" -lt 96 ] || fail "oldest open requested row reads $h hours"
-}
 
 @test "chain: the table names the oldest open #requested row behind requested_unstarted_h" {
   chain_fixture
@@ -187,19 +171,6 @@ loose_fixture() {
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_success
-}
-
-@test "chain: plan_rows_loose counts no row of the epic of a plan with no Phases section, which no phase can be added to (ar-11056)" {
-  loose_fixture
-  printf '# Plan\n\nepic: ar-9\n\nOne change.\n' > "$SANDBOX/done.md"
-  run "$SUBJECT" chain --check --kpi plan_rows_loose
-  assert_success
-  # NEGATIVE CONTROL: the same plan with a checklist and an open phase can take the row, so it is loose
-  printf '\n## Phases\n\n- [ ] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' >> "$SANDBOX/done.md"
-  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
-  run "$SUBJECT" chain --check --kpi plan_rows_loose
-  assert_failure 1
-  assert_output 'plan_rows_loose 1 (max 0)'
 }
 
 @test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {

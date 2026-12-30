@@ -13,28 +13,17 @@
 //! them, and a key for a section on another one switches to it. Budget is the one cash view
 //! (`hub_core::budget`); every other figure here is list price.
 
-use agent_core::fmt::usd_est;
-use hub_core::burn::{self, Account, Burn};
 use hub_core::costs::{self, Board, Costs};
-use hub_core::display::Shown;
-use hub_core::fleet_cost::FleetCost;
-use hub_core::gateway::Consumers;
 use hub_core::layout;
-use hub_core::sections::{self, Block};
-use hub_core::settings;
-use hub_core::spend_history::{self, Bar, DayView, History};
-use hub_core::table::Val;
+use hub_core::sections;
+use hub_core::spend_history;
 use ratatui::crossterm::event::KeyCode;
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
-use crate::fit::{cell, clip_line, wrap, Cell, Table};
-use crate::fmt::{clock, Palette};
+use crate::fmt::Palette;
 use crate::innertabs;
-use crate::tokens::{self, TokensView};
-
-mod blocks;
-use blocks::*;
+use crate::pagedraw;
+use crate::tokens::TokensView;
 
 pub struct CostsView {
     pub by: &'static str,
@@ -120,32 +109,6 @@ fn step<T: Copy + PartialEq>(list: &[T], at: T, back: bool) -> T {
     let i = list.iter().position(|x| *x == at).unwrap_or(0);
     let n = list.len();
     list[if back { (i + n - 1) % n } else { (i + 1) % n }]
-}
-
-/// A column's header, the same words agent-web's costs.js prints.
-pub fn header(col: &str) -> &'static str {
-    match col {
-        "session" => "SESSION",
-        "tool" => "TOOL",
-        "skill" => "SKILL",
-        "kind" => "KIND",
-        "work" => "WORK",
-        "project" => "PROJECT",
-        "harness" => "HARNESS",
-        "model" => "MODEL",
-        "runner" => "RUNNER",
-        "sessions" => "SESS",
-        "calls" => "CALLS",
-        "tokens" => "TOKENS",
-        "cost" => "COST",
-        "share" => "OF TABLE",
-        "landed" => "LANDED",
-        "redo" => "REDO",
-        "reverts" => "REV",
-        "per_pr" => "$/PR",
-        "src" => "SRC",
-        _ => "",
-    }
 }
 
 /// The section a key acts on, which `key` brings up and the page seeks to: the table's keys the
@@ -373,7 +336,7 @@ impl CostsView {
         if code == KeyCode::Char('K') {
             consumers?;
             let moved = self.reveal("consumers");
-            let open = moved || !consumers_open(self.consumers);
+            let open = moved || !self.consumers.unwrap_or(true);
             self.consumers = Some(open);
             return Some(open.then_some("consumers"));
         }
@@ -398,7 +361,7 @@ impl CostsView {
             }
             KeyCode::Char('l') => {
                 let moved = self.reveal("langfuse");
-                let open = moved || !tokens::langfuse_open(self.langfuse);
+                let open = moved || !self.langfuse.unwrap_or(true);
                 self.langfuse = Some(open);
                 Some(open.then_some("langfuse"))
             }
@@ -452,7 +415,7 @@ impl CostsView {
             in_group: &self.open_grp,
             ..Default::default()
         };
-        costs::board(
+        let mut b = costs::board(
             c,
             self.by,
             self.window,
@@ -465,798 +428,75 @@ impl CostsView {
                 ..Default::default()
             },
             &pick,
-        )
+        );
+        // The section tables under their default views, as agent-web sends them with no keys,
+        // so the page reads the same rows in both hubs.
+        let (k, per) = (hub_core::table::Keys::default(), layout::FOLD_ROWS);
+        b.budget.view(k, per);
+        b.day.view_groups(k, per);
+        b.history.view(k, per);
+        b.burn.view(k, per);
+        b.cpu.view(k, per);
+        if let Some(t) = b.tokens.as_mut() {
+            t.view(k, k, per);
+        }
+        b
     }
 
     /// The page, and where each of its sections starts (layout.rs's Costs sections, for `seek`):
-    /// the strip first, then the sections of the inner tab shown.
+    /// the strip first, then the sections of the inner tab shown, drawn from
+    /// `hub_core::costs::page`, the description agent-web draws too.
     pub fn lines(
         &self,
         c: &Costs,
         p: Palette,
-        now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let b = self.board(c);
+        // `v` steps the groups while they show, else the sessions.
+        let rows = if b.day.table.is_some() {
+            b.day.rows.len().min(layout::FOLD_ROWS)
+        } else {
+            b.day.groups.len()
+        };
+        self.sess_n.set(rows);
+        *self.grp_names.borrow_mut() = b.day.groups.iter().map(|g| g.cut_value.clone()).collect();
+        let opts = costs::Opts {
+            tok_day: self.tokens.day,
+            tok_open: (1..=self.tokens.part.len())
+                .map(|n| self.tokens.part[..n].join("/"))
+                .collect(),
+        };
         let tab = innertabs::of(TAB);
+        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
+        let page = costs::page_of(&b, &opts, shown);
+        let open = |key: &str| match key {
+            "sections" => self.sections_open,
+            "spend-periods" => self.history_open,
+            "consumers" => self.consumers.unwrap_or(true),
+            "tokens" => self.tokens.is_open(b.tokens.as_ref()),
+            "langfuse" => self.langfuse.unwrap_or(true),
+            _ => true,
+        };
+        let draw = pagedraw::Draw {
+            p,
+            w,
+            open: &open,
+            typing: self.typing.as_deref(),
+            cursor: (b.day.table.is_none() && self.sess_at > 0)
+                .then(|| ("costs-grp", self.sess_at - 1)),
+        };
         let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
-        for sec in shown {
-            at.push((*sec, out.len()));
-            match *sec {
-                "burn" => out.extend(burn(&b.burn, p, w)),
-                "allowance" => out.extend(allowance(&b.pace, &b.burn, p, w)),
-                "consumers" => {
-                    let open = consumers_open(self.consumers);
-                    out.extend(consumers(&b.consumers, open, p, w))
-                }
-                "sessions" => {
-                    out.extend(day_table(&b.day, &b.fleet_cost, self.sess_at, p, w));
-                    // `v` steps the groups while they show, else the sessions.
-                    let rows = if b.day.table.is_some() {
-                        b.day.rows.len().min(SESS_ROWS)
-                    } else {
-                        b.day.groups.len()
-                    };
-                    self.sess_n.set(rows);
-                    *self.grp_names.borrow_mut() =
-                        b.day.groups.iter().map(|g| g.cut_value.clone()).collect();
-                }
-                "spend" => {
-                    out.extend(history(&b.history, self.history_open, p, w));
-                    if b.history.why.is_none() {
-                        out.extend(spend_chart(&b.history.chart, self.picked(c), p, w));
-                        out.extend(history_rows(&b.history, self.history_open, p, w));
-                    }
-                }
-                "totals" => self.totals(&b, p, now, w, &mut out),
-                "table" => self.table_section(&b, p, w, &mut out),
-                "tokens" => out.extend(tokens::tokens(b.tokens.as_ref(), &self.tokens, p, now, w)),
-                "langfuse" => {
-                    out.extend(tokens::langfuse(b.tokens.as_ref(), self.langfuse, p, w));
-                    if b.tokens.is_some() {
-                        out.push(Line::raw(""));
-                    }
-                }
-                "sections" => out.extend(sections(&b.sections, self.sections_open, p, w)),
-                "cpu" => out.extend(cpu(&b.cpu, p, w)),
-                "budget" => out.extend(budget(&b.budget, p, now, w)),
-                _ => {}
+        // A section with nothing to show still has its anchor, so a link to it lands there.
+        for id in shown {
+            at.push((*id, out.len()));
+            if let Some(sec) = page.iter().find(|s| s.id == *id) {
+                draw.section(sec, &mut out);
             }
         }
         (out, at)
     }
-
-    /// The 24h fleet figure, the window tiles and what each source says: Spend's head.
-    fn totals(&self, b: &Board, p: Palette, now: i64, w: usize, out: &mut Vec<Line<'static>>) {
-        out.push(clip_line(fleet_head(&b.fleet_cost, p, now), w));
-        out.push(clip_line(Line::from(tiles(b, p)), w));
-        out.push(clip_line(Line::from(direct(b, p)), w));
-        out.push(clip_line(Line::from(sources(b, p)), w));
-        for e in &b.errors {
-            out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
-        }
-        if let Some(note) = b.unpriced {
-            out.push(clip_line(Line::styled(note, p.warn()), w));
-        }
-        out.push(Line::raw(""));
-    }
-
-    /// The window and cut bars over the table.
-    fn switches(&self, b: &Board, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-        let bar = |name: &str, all: &[&'static str], on: &str, key: &str| {
-            let mut s = vec![Span::styled(format!("{name}: "), p.dim())];
-            for x in all {
-                s.push(if *x == on {
-                    Span::styled(format!("[{x}]"), p.head())
-                } else {
-                    Span::raw(format!(" {x} "))
-                });
-            }
-            s.push(Span::styled(format!("  {key}"), p.dim()));
-            clip_line(Line::from(s), w)
-        };
-        out.push(bar("window", &b.windows, &b.window, "w"));
-        out.push(bar("by", b.cuts, &b.by, "b/B"));
-    }
-
-    /// The query line, the rows and the notes under them.
-    fn table_section(&self, b: &Board, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-        self.switches(b, p, w, out);
-        let mut st = vec![];
-        if let Some(t) = &self.typing {
-            st.push(Span::styled(format!("/{t}_"), p.head()));
-        } else if !self.q.is_empty() {
-            st.push(Span::raw(format!("/{}", self.q)));
-        }
-        st.push(Span::styled(
-            format!(
-                "{}{} of {}, {}",
-                if st.is_empty() { "" } else { "    " },
-                b.table.shown,
-                b.table.total,
-                agent_core::fmt::usd_opt(b.unpriced.is_none().then_some(b.shown_usd))
-            ),
-            p.dim(),
-        ));
-        out.push(clip_line(Line::from(st), w));
-        if b.rows.is_empty() {
-            let why = if b.table.total > 0 {
-                "nothing matches the query (x clears)"
-            } else {
-                "nothing spent in this window"
-            };
-            out.push(Line::styled(why, p.dim()));
-        } else {
-            out.extend(table(b, p, w));
-        }
-        out.push(clip_line(
-            Line::styled(format!("rows: {}", b.source), p.dim()),
-            w,
-        ));
-        if matches!(b.by.as_str(), "model" | "harness") {
-            let d = b.eval_days.map_or(String::new(), |d| format!(" over {d}d"));
-            out.push(clip_line(
-                Line::styled(
-                    format!(
-                        "LANDED, REDO, REV and $/PR are fleet-bench models{d}, per family (opus), queue items only"
-                    ),
-                    p.dim(),
-                ),
-                w,
-            ));
-        }
-        out.push(Line::styled("trends: o opens Grafana", p.dim()));
-    }
-}
-
-/// Consumers starts open like every section (dashboards rule 4); the reader's `K` wins after that.
-fn consumers_open(set: Option<bool>) -> bool {
-    set.unwrap_or(true)
-}
-
-/// Cells of the usage bar, brackets apart.
-const BAR_CELLS: usize = 10;
-
-/// Why the Allowance section has no allowance to show.
-fn pace_error(v: &settings::View) -> String {
-    v.error
-        .as_ref()
-        .map_or("no pace config", Shown::full)
-        .to_string()
-}
-
-/// The Allowance section: the burn allowance in force, and what it lets through.
-/// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
-fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let dim = |s: &str| Span::styled(s.to_string(), p.dim());
-    let Some(a) = &v.allowance else {
-        let why = pace_error(v);
-        return vec![
-            clip_line(
-                Line::from(vec![dim("ALLOWANCE  "), Span::styled(why, p.bad())]),
-                w,
-            ),
-            Line::raw(""),
-        ];
-    };
-    let rate = |n: Option<f64>| n.map_or("-".to_string(), |n| format!("{n:.2}"));
-    let style = match &*a.level {
-        "bad" => p.bad(),
-        "warn" => p.warn(),
-        _ => p.good(),
-    };
-    let mut out = vec![clip_line(
-        Line::from(vec![
-            dim("ALLOWANCE  "),
-            Span::raw(match &a.default {
-                Some(d) => format!("{} ({}), default {d}", a.in_force, a.source),
-                None => format!("{} ({})", a.in_force, a.source),
-            }),
-        ]),
-        w,
-    )];
-    let spare = a
-        .spare
-        .map_or(String::new(), |n| format!(", {n} spare sessions"));
-    out.push(clip_line(
-        Line::from(vec![
-            dim("LETS THROUGH  "),
-            Span::styled(format!("{}/h now", rate(a.burn)), style),
-            Span::raw(format!(
-                " against {}/h sustainable and {}/h allowed{spare}",
-                rate(a.sustain),
-                rate(a.allowed)
-            )),
-        ]),
-        w,
-    ));
-    let wrote = a.as_of.map_or(b.no_data.to_string(), |t| clock(t, b.at));
-    let lag = if a.lagging {
-        format!("claude-acct's figures are for the allowance before this one (wrote them {wrote}); they catch up on its next run")
-    } else if a.as_of.is_some() {
-        format!("claude-acct wrote the figures {wrote}; a change shows there on its next run")
-    } else {
-        wrote
-    };
-    for l in wrap(&[format!("{lag}."), a.note.full().to_string()], " ", w) {
-        out.push(clip_line(Line::styled(l, p.dim()), w));
-    }
-    out.push(clip_line(
-        Line::styled(
-            "Set or end a window in Settings (agent-web or `settings`); its history is there too.",
-            p.dim(),
-        ),
-        w,
-    ));
-    out.push(Line::raw(""));
-    out
-}
-
-/// Session rows the day's table draws in 80 columns; the web table has the rest under its query.
-const SESS_ROWS: usize = 12;
-/// Rows of the day chart, each worth an eighth of a row per block step.
-const CHART_ROWS: usize = 6;
-
-/// The `CHART_DAYS` bars, one column each with a space between, tallest at full height; the
-/// billed part of a bar in the normal colour, the estimated part dim, a day with no figure as a
-/// gap mark, and the picked day `sel` highlighted with its figure under the axis.
-fn spend_chart(bars: &[Bar], sel: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if bars.iter().all(|b| b.usd.is_none()) {
-        return vec![];
-    }
-    let max = bars
-        .iter()
-        .filter_map(|b| b.usd)
-        .fold(0.0, f64::max)
-        .max(0.01);
-    let step = if w >= 2 * bars.len() + 9 { 2 } else { 1 };
-    let mut out = vec![clip_line(
-        Line::from(vec![
-            Span::styled("  $/DAY, LAST 30 DAYS  ", p.head()),
-            Span::styled(", and . pick a day   v opens a session", p.dim()),
-        ]),
-        w,
-    )];
-    const BLOCKS: [char; 9] = [
-        ' ', '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}',
-        '\u{2588}',
-    ];
-    for row in (0..CHART_ROWS).rev() {
-        let axis = if row == CHART_ROWS - 1 {
-            format!("{:>7} ", usd_est(max))
-        } else {
-            " ".repeat(8)
-        };
-        let mut spans = vec![Span::styled(axis, p.dim())];
-        for b in bars {
-            let units = |v: f64| v / max * CHART_ROWS as f64;
-            let total = units(b.usd.unwrap_or(0.0));
-            let mut fill = ((total - row as f64).clamp(0.0, 1.0) * 8.0).round() as usize;
-            // A priced day too small to round to a block still shows, never as a gap or $0.
-            if row == 0 && fill == 0 && b.usd.is_some_and(|u| u > 0.0) {
-                fill = 1;
-            }
-            let ch = if b.usd.is_none() && row == 0 {
-                '.'
-            } else {
-                BLOCKS[fill]
-            };
-            let style = if b.key == sel {
-                p.sel()
-            } else if units(b.measured) >= row as f64 + 0.5 {
-                Style::new()
-            } else {
-                p.dim()
-            };
-            spans.push(Span::styled(ch.to_string(), style));
-            if step == 2 {
-                spans.push(Span::raw(" "));
-            }
-        }
-        out.push(clip_line(Line::from(spans), w));
-    }
-    let first = bars.first().map_or("", |b| b.bar_label.as_str());
-    let last = bars.last().map_or("", |b| b.bar_label.as_str());
-    let span = step * bars.len();
-    out.push(clip_line(
-        Line::styled(
-            format!(
-                "{}{first}{}{last}",
-                " ".repeat(8),
-                " ".repeat(span.saturating_sub(first.len() + last.len() + 1))
-            ),
-            p.dim(),
-        ),
-        w,
-    ));
-    if let Some(b) = bars.iter().find(|b| b.key == sel) {
-        out.push(clip_line(Line::raw(format!("  {}", b.tip.full())), w));
-    }
-    out
-}
-
-/// A share as a whole percent; one that rounds to 0 but is not 0 reads "<1%", so a priced row never looks free.
-fn pct_text(v: f64) -> String {
-    if v > 0.0 && v <= 0.5 {
-        "<1%".into()
-    } else {
-        format!("{v:.0}%")
-    }
-}
-
-/// A row of the group table: the day's total, a group, or the opened group.
-fn tot_cells(t: &spend_history::Tot, style: Style) -> Vec<Cell> {
-    vec![
-        cell(t.cut_value.clone(), style),
-        cell(t.sessions.to_string(), style),
-        cell(usd_est(t.cost), style),
-        cell(pct_text(t.share), style),
-        cell(usd_est(t.per_session), style),
-        cell(pct_text(t.est), style),
-    ]
-}
-
-/// Under a day's table when the fleet figure is good: today's coverage and each unpriced model
-/// (live day only), then the foot that says what the figure counts.
-fn fleet_foot(f: &FleetCost, live: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    if live {
-        out.push(clip_line(
-            Line::styled(f.coverage.full().to_owned(), p.dim()),
-            w,
-        ));
-        for u in &f.unpriced {
-            let words: Vec<&str> = u.full().split(' ').collect();
-            for l in wrap(&words, " ", w.saturating_sub(2)) {
-                out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
-            }
-        }
-    }
-    let foot: Vec<&str> = f.foot.full().split(' ').collect();
-    for l in wrap(&foot, " ", w) {
-        out.push(clip_line(Line::styled(l, p.dim()), w));
-    }
-    out
-}
-
-/// The spend table of the day shown (the live last 24h until a chart day is picked): the day's
-/// total row on top, then its groups, or its sessions under the opened group's row. `at`
-/// highlights a row. The coverage words and the foot are the fleet figure's (`f`).
-fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    if let Some(why) = &d.why {
-        out.push(clip_line(
-            Line::styled(format!("  SPEND TABLE  {}", why.full()), p.dim()),
-            w,
-        ));
-        out.push(Line::raw(""));
-        return out;
-    }
-    out.push(clip_line(
-        Line::from(vec![
-            Span::styled("  SPEND TABLE  ", p.head()),
-            Span::raw(d.head.full().to_string()),
-        ]),
-        w,
-    ));
-    let cuts: Vec<Span> = d
-        .cuts
-        .iter()
-        .flat_map(|c| {
-            let style = if *c == d.cut_id { p.sel() } else { p.dim() };
-            [Span::styled(c.to_string(), style), Span::raw(" ")]
-        })
-        .collect();
-    let mut keys = vec![Span::styled("  group ", p.dim())];
-    keys.extend(cuts);
-    keys.push(Span::styled(
-        " g cuts, , . day, v row, V opens a group",
-        p.dim(),
-    ));
-    out.push(clip_line(Line::from(keys), w));
-    let tot_head = vec!["name", "sess", "cost", "of day", "$/sess", "est."];
-    let tot_table = |rows: Vec<Vec<Cell>>| {
-        Table {
-            header: tot_head.clone(),
-            rows,
-            keep: vec![0, 2, 3, 1, 4, 5],
-            right: vec![1, 2, 3, 4, 5],
-            ..Default::default()
-        }
-        .fit(w, p.head())
-    };
-    let total = d.total.as_ref().map(|t| tot_cells(t, Style::new()));
-    if d.table.is_none() {
-        let mut rows: Vec<Vec<Cell>> = total.into_iter().collect();
-        rows.extend(
-            d.groups
-                .iter()
-                .enumerate()
-                .map(|(i, g)| tot_cells(g, if i + 1 == at { p.sel() } else { Style::new() })),
-        );
-        out.extend(tot_table(rows));
-    } else {
-        // the total row stays on top of the sessions, with the opened group's row under it
-        let mut rows: Vec<Vec<Cell>> = total.into_iter().collect();
-        rows.extend(d.open.iter().map(|o| tot_cells(o, p.sel())));
-        out.extend(tot_table(rows));
-        let rows = d
-            .rows
-            .iter()
-            .take(SESS_ROWS)
-            .enumerate()
-            .map(|(i, r)| {
-                let style = if i + 1 == at { p.sel() } else { Style::new() };
-                let opt = |s: &Option<String>| s.clone().unwrap_or_default();
-                vec![
-                    cell(r.session.clone(), style),
-                    cell(r.who.clone(), style),
-                    cell(opt(&r.project), style),
-                    cell(opt(&r.harness), style),
-                    cell(usd_est(r.cost), style),
-                    cell(pct_text(r.share), style),
-                    cell(pct_text(r.est), style),
-                    cell(r.days.to_string(), style),
-                ]
-            })
-            .collect();
-        out.extend(
-            Table {
-                header: vec![
-                    "session", "who", "project", "harness", "cost", "of day", "est.", "days",
-                ],
-                rows,
-                keep: vec![0, 4, 5, 1, 2, 3, 6, 7],
-                right: vec![4, 5, 6, 7],
-                ..Default::default()
-            }
-            .fit(w, p.head()),
-        );
-        let past = d.rows.len().saturating_sub(SESS_ROWS) + d.more;
-        if past > 0 {
-            out.push(Line::styled(
-                format!("+{past} more sessions; the web table (#costs/spend) shows up to 50"),
-                p.dim(),
-            ));
-        }
-    }
-    if !d.outside.is_empty() {
-        out.push(clip_line(
-            Line::styled(format!("  {}", d.outside.full()), p.dim()),
-            w,
-        ));
-    }
-    if f.why.is_none() {
-        out.extend(fleet_foot(f, d.live, p, w));
-    }
-    if let Some(s) = &d.series {
-        let max = s
-            .bars
-            .iter()
-            .filter_map(|b| b.usd)
-            .fold(0.0, f64::max)
-            .max(0.01);
-        let line: String = s
-            .bars
-            .iter()
-            .map(|b| match b.usd {
-                None => '.',
-                Some(v) => [
-                    '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}',
-                    '\u{2587}', '\u{2588}',
-                ][((v / max) * 7.0).round() as usize],
-            })
-            .collect();
-        out.push(clip_line(
-            Line::from(vec![
-                Span::styled(format!("  {}  ", s.session), p.head()),
-                Span::raw(line),
-                Span::styled(format!("  {} in 30 days", s.total), p.dim()),
-            ]),
-            w,
-        ));
-    }
-    out.push(Line::raw(""));
-    out
-}
-
-/// The whole fleet's 24h figure, the first line of Spend's totals: `hub_core::fleet_cost`'s
-/// total, its measured and estimated parts and its age, or why there is none.
-fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
-    let title = Span::styled(format!("{} ", hub_core::vocab::tile("fleet_24h")), p.head());
-    if let Some(why) = &f.why {
-        return Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]);
-    }
-    let as_of = f.as_of.map_or("-".into(), |t| clock(t, now));
-    let (age, style) = if f.stale {
-        (format!("STALE, as of {as_of}"), p.warn())
-    } else {
-        (format!("as of {as_of}"), p.dim())
-    };
-    Line::from(vec![
-        title,
-        Span::raw(format!("about {}  ", f.usd.full())),
-        Span::styled(
-            format!("API cash {}  sub burn {}  ", f.cash.full(), f.burn.full()),
-            p.dim(),
-        ),
-        Span::styled(age, style),
-    ])
-}
-
-/// This month's cash by bill: `hub_core::budget` builds every row and word, this draws them.
-fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let title = Span::styled("BUDGET  ", p.head());
-    if let Some(why) = &b.why {
-        return vec![
-            clip_line(
-                Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]),
-                w,
-            ),
-            Line::raw(""),
-        ];
-    }
-    let as_of = b.as_of.map_or("-".into(), |t| clock(t, now));
-    // STALE leads, so a narrow screen clips the month, never the warning.
-    let mut head = vec![title];
-    if b.stale {
-        head.push(Span::styled(format!("STALE, as of {as_of}  "), p.warn()));
-    }
-    head.push(Span::styled(format!("{}  ", b.month), p.dim()));
-    head.push(Span::raw(format!(
-        "{} so far  {} by month end  ",
-        b.spent, b.projected
-    )));
-    head.push(Span::styled(format!("caps {}", b.caps), p.dim()));
-    if !b.stale {
-        head.push(Span::styled(format!("  as of {as_of}"), p.dim()));
-    }
-    let mut out = vec![clip_line(Line::from(head), w)];
-    if !b.partial.is_empty() {
-        let partial = Shown::joined(&b.partial, ", ");
-        let line = Line::styled(format!("partial, not counted: {partial}"), p.warn());
-        out.push(clip_line(line, w));
-    }
-    if !b.needs.is_empty() {
-        out.push(clip_line(
-            Line::styled(format!("NEEDS LOOK {}", b.needs.len()), p.warn()),
-            w,
-        ));
-        for n in &b.needs {
-            let words: Vec<&str> = n.full().split(' ').collect();
-            for l in wrap(&words, " ", w.saturating_sub(2)) {
-                out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
-            }
-        }
-    }
-    // Each group's heading row (its name and our cash in it), then its bills.
-    let mut rows = vec![];
-    for g in &b.groups {
-        rows.push(vec![
-            cell(g.name.text().to_uppercase(), p.head()),
-            Cell::from(""),
-            Cell::from(""),
-            cell(g.spent.text().to_string(), p.head()),
-            cell(g.month.clone(), p.head()),
-            Cell::from(""),
-        ]);
-        for x in &g.bills {
-            let s = if x.status == "ok" {
-                Style::new()
-            } else {
-                p.warn()
-            };
-            rows.push(vec![
-                cell(format!("  {}", x.account), s),
-                cell(x.kind.clone(), p.dim()),
-                x.cap.text().to_string().into(),
-                cell(x.spent.text().to_string(), s),
-                x.month.clone().into(),
-                cell(x.note.text().to_string(), p.dim()),
-            ]);
-        }
-    }
-    out.extend(
-        Table {
-            header: vec!["BILL", "KIND", "CAP", "SO FAR", "MONTH EST", "NOTE"],
-            rows,
-            keep: vec![0, 3, 4, 2, 5, 1],
-            flex: Some(5),
-            flexmin: 12,
-            right: vec![2, 3, 4],
-            ..Table::default()
-        }
-        .fit(w, p.head()),
-    );
-    let project: Vec<String> = b
-        .by_project
-        .iter()
-        .map(|c| format!("{} {}", c.project, c.usd))
-        .collect();
-    let lanes = b.by_lane.iter().map(|l| l.full().to_string()).collect();
-    for (head, items) in [("BY PROJECT  ", project), ("BY LANE     ", lanes)] {
-        for (i, l) in wrap(&items, "  ", w.saturating_sub(head.len()))
-            .into_iter()
-            .enumerate()
-        {
-            let lead = if i == 0 {
-                head.to_string()
-            } else {
-                " ".repeat(head.len())
-            };
-            out.push(clip_line(
-                Line::from(vec![Span::styled(lead, p.head()), Span::raw(l)]),
-                w,
-            ));
-        }
-    }
-    let foot: Vec<&str> = b.foot.full().split(' ').collect();
-    for l in wrap(&foot, " ", w) {
-        out.push(clip_line(Line::styled(l, p.dim()), w));
-    }
-    out.push(Line::raw(""));
-    out
-}
-
-/// The 7d and 30d spend from their nightly days.
-fn tiles(b: &Board, p: Palette) -> Vec<Span<'static>> {
-    let mut s = vec![];
-    for t in &b.totals {
-        let label = format!("{} ", t.window.to_uppercase());
-        let style = if t.window == b.window {
-            p.head()
-        } else {
-            p.dim()
-        };
-        s.push(Span::styled(label, style));
-        if t.days == 0 {
-            s.push(Span::styled(
-                format!("- no nightly day in {}  ", t.window),
-                p.warn(),
-            ));
-            continue;
-        }
-        s.push(Span::raw(format!(
-            "{} ",
-            agent_core::fmt::usd_opt(Some(t.usd))
-        )));
-        let through = t.through.get(5..).unwrap_or(&t.through);
-        s.push(Span::styled(
-            format!("({}d to {through})  ", t.days),
-            p.dim(),
-        ));
-    }
-    s.push(Span::styled(b.totals_note, p.dim()));
-    s
-}
-
-/// Direct Lazer use with what it cannot see beside it, so a low figure never reads as all of it.
-fn direct(b: &Board, p: Palette) -> Vec<Span<'static>> {
-    let d = &b.direct;
-    let mut s = vec![
-        Span::styled("DIRECT ", p.dim()),
-        Span::raw(agent_core::fmt::usd_opt(Some(d.usd))),
-    ];
-    if d.unpriced > 0 {
-        s.push(Span::styled(format!(" +{} unpriced", d.unpriced), p.warn()));
-    }
-    s.push(Span::styled(format!("  {}", d.note), p.dim()));
-    s
-}
-
-fn sources(b: &Board, p: Palette) -> Vec<Span<'static>> {
-    let mut s = vec![Span::styled("as of: ", p.dim())];
-    for (i, src) in b.sources.iter().enumerate() {
-        let when = src.as_of.map_or(hub_core::reading::NO_DATA.into(), |t| {
-            crate::fmt::clock(t, b.at)
-        });
-        let text = format!("{}{} {when}", if i == 0 { "" } else { "  " }, src.name);
-        s.push(if src.stale {
-            Span::styled(text, p.warn())
-        } else {
-            Span::styled(text, p.dim())
-        });
-    }
-    s
-}
-
-fn text(v: Val) -> String {
-    match v {
-        Val::Text(t) => t,
-        Val::Num(n) => format!("{n}"),
-        Val::None => "-".into(),
-    }
-}
-
-/// One cell as both surfaces print it.
-pub fn show(l: &costs::Line, col: &str) -> String {
-    use hub_core::table::Row;
-    match col {
-        "cost" => agent_core::fmt::usd_opt(Some(l.cost)),
-        "per_pr" => agent_core::fmt::usd_opt(l.per_pr),
-        "tokens" => agent_core::fmt::tokens(l.tokens),
-        "share" => format!("{:.0}%", l.share * 100.0),
-        "landed" => l.landed.map_or("-".into(), |x| format!("{x:.2}")),
-        "session" => l
-            .session
-            .as_deref()
-            .map_or("-".into(), |s| s.chars().take(8).collect()),
-        c => text(l.val(c)),
-    }
-}
-
-/// The order `table` keeps columns in as the width drops: the key column and its cost never drop;
-/// the evaluation goes before the share.
-const ORDER: [&str; 19] = [
-    "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner", "cost",
-    "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts", "src",
-];
-
-fn table(b: &Board, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let cols = b.columns;
-    let shown = b.rows.len().min(hub_core::layout::FOLD_ROWS);
-    let rows: Vec<Vec<Cell>> = b.rows[..shown]
-        .iter()
-        .map(|l| {
-            cols.iter()
-                .map(|c| {
-                    let t = if b.unpriced.is_some() && matches!(*c, "cost" | "share") {
-                        "-".to_string()
-                    } else {
-                        show(l, c)
-                    };
-                    if *c == "src" && t == "mixed" {
-                        cell(t, p.warn())
-                    } else {
-                        t.into()
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    let at = |k: &str| cols.iter().position(|c| *c == k);
-    let num = [
-        "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr",
-    ];
-    let mut keep: Vec<usize> = vec![0];
-    keep.extend(ORDER.iter().filter_map(|k| at(k)).filter(|i| *i != 0));
-    let mark = cols.iter().position(|c| *c == b.table.sort).map(|i| {
-        (
-            i,
-            if b.table.dir == hub_core::table::Dir::Asc {
-                " ^"
-            } else {
-                " v"
-            },
-        )
-    });
-    let mut out = Table {
-        header: cols.iter().map(|c| header(c)).collect(),
-        rows,
-        keep,
-        flex: None,
-        flexmin: 0,
-        flexkeep: false,
-        right: num.iter().filter_map(|k| at(k)).collect(),
-        cap: [
-            ("model", 22),
-            ("project", 20),
-            ("runner", 22),
-            ("tool", 28),
-            ("skill", 28),
-        ]
-        .iter()
-        .filter_map(|(k, n)| at(k).map(|i| (i, *n)))
-        .collect(),
-        mark,
-    }
-    .fit(w, p.head());
-    if let Some(more) = crate::fmt::older(b.rows.len(), shown, p) {
-        out.push(more);
-    }
-    out
 }
 
 #[cfg(test)]

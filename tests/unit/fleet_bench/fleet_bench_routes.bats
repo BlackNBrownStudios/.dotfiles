@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, fleet-triage routes (the routes ops, src/fleet/src/bench/routes.rs, through lib/core.sh routes_store): the lane a route names, unrouted watches, and the --coverage and --route readers.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 20 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -317,6 +316,22 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_output 'watch standing'
   sed -i '1s/(outstanding|standing-by)/(outstanding|standing)/' "$TRIAGE_ROUTES"
+  run "$SUBJECT_TRIAGE" triage --coverage
+  assert_success
+  assert_output ''
+}
+
+# Below high the intake gate refuses a watch's row, so an agent route's fix would never get an item (ar-11757).
+@test "triage --coverage: a watch on an agent route below high fails and names it; at high, or on an alert route, it resolves" {
+  coverage_setup
+  sed -i '/standing/s/\talert\t/\tagent\t/' "$TRIAGE_ROUTES"
+  run "$SUBJECT_TRIAGE" triage --coverage
+  assert_success
+  sed -i 's/^severity: high$/severity: normal/' "$TRIAGE_WATCHES/standing.yaml"
+  run "$SUBJECT_TRIAGE" triage --coverage
+  assert_failure
+  assert_output 'watch standing below high'
+  sed -i '/standing/s/\tagent\t/\talert\t/' "$TRIAGE_ROUTES"
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
   assert_output ''

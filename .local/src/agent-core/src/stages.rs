@@ -1,13 +1,18 @@
-//! The flow registry, `flow.json`: the one list of the work flow's states (where work sits) and arrows
-//! (the fleet-owned moves between them, each switched by one agent-hold resource), plans
+//! The pipeline, the factory definition's `pipeline` part: the one list of the work flow's states (where
+//! work sits) and arrows (the fleet-owned moves between them, each switched by one agent-hold resource), plans
 //! lib-caller-sh-69-caller-hand-breezy-prism (ar-7244) and expressive-conjuring-twilight (ar-7261). This is
 //! its typed read for the views: hub-core's Flow rail and flow strip draw one connector and one arrow per
-//! arrow from it, each connector carrying the arrow's switch (ar-7723). The file is `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
-//! overlay), the path notes-cli's ledger and `.local/lib/stage-hold.sh` read too. A field a view does not
-//! draw (a state's store and bound, a loop's or exit's ledger spec) is not read. The loops and exits are
-//! read for the Flow tab's lines under the rail (plan expressive-conjuring-twilight P4).
+//! arrow from it, each connector carrying the arrow's switch (ar-7723). It is read through the factory
+//! loader ([`crate::factory::load`], the base alone: only the base sets it), so a definition that does not
+//! validate is an error here too. A field a view does not draw (a state's store and bound, a loop's or exit's
+//! ledger spec) is not typed: [`value_at`] gives the part whole, for notes-cli's ledger and fleet-bench. The
+//! loops and exits are read for the Flow tab's lines under the rail (plan expressive-conjuring-twilight P4).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::factory;
 
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +35,7 @@ pub struct StateDef {
 }
 
 /// One fleet-owned arrow: from a state (or a point, `want`) to a state, switched by its `hold`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct ArrowDef {
     pub id: String,
     pub from: String,
@@ -81,7 +86,7 @@ impl MoveDef {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Registry {
     pub states: Vec<StateDef>,
     pub arrows: Vec<ArrowDef>,
@@ -101,19 +106,16 @@ impl Registry {
     }
 }
 
-/// The registry file: `$AGENT_FLOW_FILE`, else the overlay's.
-pub fn file() -> PathBuf {
-    match std::env::var_os("AGENT_FLOW_FILE").filter(|v| !v.is_empty()) {
-        Some(f) => PathBuf::from(f),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".config/agentctl/flow.json"),
-    }
-}
-
 /// The registry `text` holds. No states, or a state or arrow without an id, is refused: a view drawn
 /// from such a list would leave an arrow out. An arrow with no hold is drawn with no switch.
 pub fn parse(text: &str) -> Result<Registry, String> {
     let r: Registry = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    check(&r).map(|()| r)
+}
+
+/// Why a view could not draw `r`, None when it can: the rules [`parse`] holds a registry to, and the
+/// factory definition's `pipeline` part too.
+pub fn check(r: &Registry) -> Result<(), String> {
     if r.states.is_empty() {
         return Err("it lists no states".into());
     }
@@ -141,26 +143,45 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     if let Some(m) = r.loops.iter().chain(&r.exits).find(|m| !seen.insert(&m.id)) {
         return Err(format!("loop or exit id {:?} appears twice", m.id));
     }
-    Ok(r)
+    Ok(())
 }
 
-/// The registry at `path`, or why it could not be read, naming the file.
-pub fn read_at(path: &Path) -> Result<Registry, String> {
-    std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())
-        .and_then(|t| parse(&t))
-        .map_err(|e| format!("the stage registry {} is unreadable: {e}", path.display()))
+/// The pipeline of the factory definition in `dir`, every field kept, or why the definition does not load.
+pub fn value_at(dir: &Path) -> Result<Value, String> {
+    factory::load(dir, None).map(|e| e.value[factory::PIPELINE].clone())
 }
 
-/// The registry at [`file`]. Read on each call, not kept: a new registry shows on the next read.
+/// The pipeline of the factory definition in `dir`, typed, or why the definition does not load.
+pub fn read_at(dir: &Path) -> Result<Registry, String> {
+    factory::load(dir, None).map(|e| e.factory.pipeline)
+}
+
+/// The pipeline of the live definition ([`factory::dir`]). Read on each call, not kept: an edit shows on
+/// the next read.
 pub fn read() -> Result<Registry, String> {
-    read_at(&file())
+    read_at(&factory::dir())
 }
 
-/// The public fixture `tests/fixtures/flow/flow.json`, for a dependent crate's tests.
+/// The public fixture's pipeline, `tests/fixtures/factory/factory/factory.json`, for a dependent crate's tests.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn fixture() -> Registry {
-    parse(include_str!("../../../../tests/fixtures/flow/flow.json")).expect("the fixture parses")
+    serde_json::from_value(fixture_value()).expect("the fixture parses")
+}
+
+/// The public fixture's pipeline as JSON, every field kept.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn fixture_value() -> Value {
+    let base: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/factory/factory/factory.json"
+    ))
+    .expect("the fixture is JSON");
+    base[factory::PIPELINE].clone()
+}
+
+/// The public fixture's directory, for a test that loads it as the live definition.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn fixture_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/factory/factory")
 }
 
 #[cfg(test)]
@@ -221,7 +242,9 @@ mod tests {
         let to_typo = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "land", "from": "review", "to": "dnoe", "hold": "land"}]}"#;
         assert!(parse(to_typo).unwrap_err().contains("dnoe"));
         assert!(parse("not json").is_err());
-        let e = read_at(Path::new("/nonexistent/flow.json")).unwrap_err();
-        assert!(e.contains("/nonexistent/flow.json"), "{e}");
+        let e = read_at(Path::new("/nonexistent/factory")).unwrap_err();
+        assert!(e.contains("/nonexistent"), "{e}");
+        assert_eq!(read_at(&fixture_dir()), Ok(fixture()));
+        assert_eq!(value_at(&fixture_dir()).unwrap(), fixture_value());
     }
 }

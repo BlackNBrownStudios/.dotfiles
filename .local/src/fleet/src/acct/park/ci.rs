@@ -34,7 +34,7 @@ impl Sh for Real<'_> {
         eprintln!("{line}");
     }
     fn git(&self, cwd: &str, args: &[&str]) -> Option<String> {
-        stdout_of(Command::new("git").arg("-C").arg(cwd).args(args))
+        agent_core::forge::remote::git(cwd, args)
     }
     fn gh(&self, args: &[&str]) -> Option<String> {
         stdout_of(Command::new("gh").args(args))
@@ -348,7 +348,7 @@ fn cancel_unstarted(sh: &dyn Sh, slug: &str, id: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// `cancel-ci <key>|--all`: cancel for one ledger, or for every human park (--all): a preempt,
+/// `cancel-ci <key>|--all`: cancel for one ledger, or for every human park (--all): a
 /// budget or load park resumes onto its runs, and a pr park waits on them.
 pub fn cmd_cancel_ci(sh: &dyn Sh, root: &str, parked_dir: &Path, args: &[String]) -> i32 {
     match args.first().map(String::as_str) {

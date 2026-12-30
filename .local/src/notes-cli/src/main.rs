@@ -15,7 +15,6 @@ mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
-mod clickup;
 mod comms;
 mod config;
 mod daily;
@@ -71,6 +70,7 @@ mod steps;
 mod summarize;
 mod sweep;
 mod tags;
+mod triage;
 mod waiting;
 mod window;
 mod zettel;
@@ -110,6 +110,8 @@ struct Cli {
     reason = "parsed once per process; boxing the Projects flags buys nothing"
 )]
 enum Cmd {
+    /// The inbox-triage sweep's `--priority` and `--link` passes (run by agentctl-inbox-triage)
+    InboxTriage(triage::Args),
     /// Create today's daily note (idempotent), then link refs + backlogs
     Today {
         /// Create today's note for EVERY configured profile, not just the active one
@@ -168,11 +170,8 @@ enum Cmd {
         #[arg(long)]
         backfill: bool,
     },
-    /// Open + tidy a standing list (`backlog`, `scheduled`, or `recurring`); prints its path
+    /// Open + tidy the backlog; prints its path
     Backlog {
-        /// List name: backlog (default) | scheduled | recurring
-        #[arg(default_value = "backlog")]
-        name: String,
         /// File the task lines on stdin into the backlog, stamped with today (nvim `<leader>tb`)
         #[arg(long)]
         add: bool,
@@ -362,12 +361,6 @@ enum Cmd {
     Row {
         #[command(subcommand)]
         sub: RowCmd,
-    },
-    /// Mirror in-progress ClickUp tickets assigned to me into today's `## Focus`.
-    /// Opt-in per profile via `clickup_list`; a no-op where it is unset.
-    Clickup {
-        #[command(subcommand)]
-        sub: ClickupCmd,
     },
     /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
     SheetSweep {
@@ -661,15 +654,6 @@ struct ProjectsArgs {
     /// this sprint's page; without it, list every scored window
     #[arg(long, value_name = "VERSION")]
     version: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum ClickupCmd {
-    /// Fetch + reconcile: push status edits up, then pull in-progress tickets into `## Focus`.
-    Sync,
-    /// Push status edits (`[/]`/`[x]`) on cu-linked `## Focus` items up to ClickUp (no fetch;
-    /// the fast on-save path).
-    Push,
 }
 
 #[derive(Subcommand)]
@@ -1284,7 +1268,7 @@ enum KnowledgeCmd {
         #[arg(long)]
         force: bool,
     },
-    /// List the N articles most due for a whole-article review (oldest `reviewed` first)
+    /// List the N articles most due for a whole-article review: pages over the size limit first (to split), then oldest `reviewed`
     Due {
         #[arg(short, default_value_t = 3)]
         n: usize,
@@ -1432,6 +1416,9 @@ fn summarize_nightly(
 fn main() -> Result<()> {
     agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
+    if let Cmd::InboxTriage(a) = &cli.cmd {
+        std::process::exit(triage::run(a));
+    }
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }

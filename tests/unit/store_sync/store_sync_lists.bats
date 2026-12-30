@@ -2,19 +2,8 @@
 # store-sync, a queue item set two ways where neither side requeued or closed it: the list keys landed_by: and sessions: merge
 # as a union, a run's move wins the keys an edit of the other copy also set, and a clash left over costs that key or the body alone.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 9 (estimated: five tests of eighteen peers; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-
-# run_item <machine> <slug>: a running item as a worker's start writes it, on origin.
-run_item() {
-  mkdir -p "$SANDBOX/$1/queue/running"
-  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
-    printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
-    printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
-    printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
-  on "$1" --now >/dev/null
-}
 
 @test "a running item two hosts each record a landing on keeps both landed_by: pairs and both sessions:, with no lost file, whichever syncs first (ar-10030)" {
   local s

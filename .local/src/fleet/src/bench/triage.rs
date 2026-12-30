@@ -9,7 +9,6 @@
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::board_keys::BOARD_KEY_ERE;
-use crate::clock::c_space;
 use crate::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -107,7 +106,7 @@ fn sample(line: &[u8]) -> Vec<u8> {
     if s.first() == Some(&b'[') {
         if let Some(end) = s.iter().position(|&b| b == b']') {
             s = &s[end + 1..];
-            let skip = s.iter().take_while(|&&b| c_space(b)).count();
+            let skip = s.iter().take_while(|&&b| crate::text::blank(b)).count();
             s = &s[skip..];
         }
     }
@@ -236,7 +235,7 @@ impl Logs {
 /// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
 /// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
 /// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
-/// nothing can be read. cause_tries holds a merged fix that closed after it until a later reading
+/// nothing can be read. causes.rs holds a merged fix that closed after it until a later reading
 /// says it failed, at most TRIAGE_PROVES_MAX. 2026-12-20 (ar-10743): a fix(logs) row clears only once
 /// its runner's newest BENCH_GUARD_RECUR runs are clean, so #6444's tmp-gc fix, merged at 05:53Z, had
 /// one clean hourly run of two at 06:33Z and was escalated as a fix that did not hold.
@@ -647,8 +646,18 @@ impl WatchReds {
     /// stopped polling it: razer-laptop's frozen 11-19 home-k3s-kubeconfig-cert trip filed #high
     /// hc-1376 on 11-30 while the lease holder read OK).
     pub fn tripped_since(&self, n: &str, now: i64) -> Option<String> {
+        self.held_since(n, "TRIP", now)
+    }
+
+    /// When the watch's probe went ERROR (it could not run), once past the same patience as a trip
+    /// and on the same terms: Sentinel's `.since` starts the ERROR, as it does a trip (ar-11580).
+    pub fn errored_since(&self, n: &str, now: i64) -> Option<String> {
+        self.held_since(n, "ERROR", now)
+    }
+
+    fn held_since(&self, n: &str, state: &str, now: i64) -> Option<String> {
         if watch::paused(&self.ctx.watches, n)
-            || self.state_file(n, "state").as_deref() != Some("TRIP")
+            || self.state_file(n, "state").as_deref() != Some(state)
         {
             return None;
         }
@@ -672,21 +681,29 @@ impl WatchReds {
     }
 
     /// The watch half of triage_rows: key, text and priority (tab-separated) for each watch held at
-    /// TRIP past its patience. A quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner
-    /// and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
+    /// TRIP past its patience, and for each held at ERROR past it one row of its own (error_row). A
+    /// quarantine (`UNTIL OWNER AT WHY` in the store) names the red's owner and files no row until UNTIL, unless the probe names a red it was not taken on: that one is
     /// filed now, as the why (ar-3916). The aggregate Alertmanager watch files a row for each
     /// firing alert it lists instead of its own, so each alert has a cause and an item of its own.
     pub fn rows(&self, now: i64) -> String {
         let mut out = String::new();
         let norm = Sed::log_norm();
         for (_, n) in listed(&self.ctx.state, ".state") {
-            let Some(since) = self.tripped_since(&n, now) else {
-                continue;
+            let (since, errored) = match self.tripped_since(&n, now) {
+                Some(s) => (s, false),
+                None => match self.errored_since(&n, now) {
+                    Some(s) => (s, true),
+                    None => continue,
+                },
             };
             let Some(unc) = self.uncovered(&n, now) else {
                 continue;
             };
             let pri = self.pri(&watch::trip_level(&self.manifest(&n), &self.ctx.state));
+            if errored {
+                out.push_str(&self.error_row(&n, &since, &pri, &norm));
+                continue;
+            }
             let alerts = if n == self.ctx.alert_watch {
                 self.alert_lines()
             } else {
@@ -702,8 +719,12 @@ impl WatchReds {
     }
 
     /// The first red an open quarantine on `n` does not cover, with the quarantine's owner; `Some(None)`
-    /// when no quarantine is open, `None` when one covers every red (no row).
+    /// when no quarantine is open, `None` when one covers every red or a hold blinds the watch's
+    /// source (no row: the hold's end moves it, ar-11648).
     fn uncovered(&self, n: &str, now: i64) -> Option<Option<(String, String)>> {
+        if watch::held(&self.ctx.state, n) {
+            return None;
+        }
         if !watch::quarantine_open(&self.quarantine, n, now) {
             return Some(None);
         }
@@ -770,9 +791,31 @@ impl WatchReds {
         )
     }
 
+    /// A watch's ERROR row: its probe could not run, so the watched system goes unchecked. The why is
+    /// the evidence's first line (Sentinel's `ERROR <detail>`), normalized as a trip's is.
+    fn error_row(&self, n: &str, since: &str, pri: &str, norm: &Sed) -> String {
+        let first = lines_of(&format!("{}/{n}.out", self.ctx.state))
+            .into_iter()
+            .find(|l| !l.chars().all(is_space))
+            .unwrap_or_default();
+        let why = cut(&norm.run(&first).replace('#', ""), 100).to_string();
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(", why: {why}")
+        };
+        let title = self.ctx.watch_error_title(n, since);
+        format!(
+            "{}\t{title}, expected: its probe runs and reads OK or TRIP{why}, evidence: watch-companion-loop list --long {n}\t{pri}\n",
+            watch_key(&title)
+        )
+    }
+
     /// watch_keys: the row key of every watch in `state` (watch_title, its trip day from `.since`, else
     /// 1970-01-01), less a paused or off one, and at TRIP less the aggregate alert watch while it lists
-    /// alerts (its alerts are its rows).
+    /// alerts (its alerts are its rows). At ERROR each watch gives its ERROR row's key and its trip
+    /// row's, so an ERROR inside a trip keeps the trip's row open (the probe read nothing) and the
+    /// ERROR row closes once the probe reads TRIP or OK.
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
@@ -791,6 +834,10 @@ impl WatchReds {
                 .unwrap_or_else(|| "0".into());
             out.push_str(&watch_key(&self.ctx.watch_title(&n, &since)));
             out.push('\n');
+            if state == "ERROR" {
+                out.push_str(&watch_key(&self.ctx.watch_error_title(&n, &since)));
+                out.push('\n');
+            }
         }
         out
     }
@@ -1415,4 +1462,6 @@ mod tests {
         assert!(r.rows(now).contains("expected: quiet, why: RED x"));
         assert_eq!(r.keys("TRIP").lines().count(), 1);
     }
+
+    mod watch_rows;
 }

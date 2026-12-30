@@ -120,3 +120,4 @@ case "${1:-}" in
   status) status ;;
   *) echo "usage: gh-app token <owner> | gh-app status" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

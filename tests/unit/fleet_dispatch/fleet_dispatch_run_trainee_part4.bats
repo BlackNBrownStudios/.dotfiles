@@ -3,14 +3,13 @@
 # One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
-# shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: with no fleet worker a trainee start reads this machine's pace itself, and the batch review waits on it; under the pace both start" {
   trainee_ready
   acct main:ok
-  export ACCT_FLEET_CAP=6
+  run_room 6
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
@@ -54,8 +53,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a batch review of the waiting diffs starts at review_batch, or when a trainee holds max_waiting diffs, and not before; one at a time" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"'
   for s in w-1 w-2; do
@@ -119,8 +117,7 @@ load 'fleet_dispatch_run_trainee'
 # synced store once a cause or a day, so a day's cause outlives a lease move and a journal roll (ar-10582).
 @test "trainee floor: a pass with no trainee run writes its why to the journal and the store's trainee-floor.jsonl, a dry pool and a shut floor, a steady cause once a day; a pass that starts one writes none (ar-8512, ar-10582)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"

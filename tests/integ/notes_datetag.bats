@@ -11,16 +11,9 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/notes_nvim'
   command -v nvim >/dev/null || skip "nvim not installed"
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-  PLUGIN="$REPO_ROOT/.config/nvim/local-plugins/notes.nvim"
-}
-
-# Run a Lua chunk with notes.nvim on the runtimepath; it prints with io.stdout:write.
-lua_run() {
-  printf '%s\n' "$1" > "$BATS_TEST_TMPDIR/t.lua"
-  nvim --headless -u NONE -i NONE --cmd "set rtp^=$PLUGIN" \
-    -c "luafile $BATS_TEST_TMPDIR/t.lua" -c 'qa!' 2>&1
 }
 
 @test "stamp_focus dates bare open Focus tasks and nothing else" {
@@ -35,7 +28,7 @@ local lines = {
   "- [ ] legacy (3d) <!-- since:2026-10-23 -->",
   "- [ ] ",
   "- [x] finished thing",
-  "  - [ ] nested step <!-- cu:abc -->",
+  "  - [ ] nested step <!-- id:abc -->",
   "---",
   "Backlogs: [[x]]",
   "## Notes",
@@ -51,7 +44,7 @@ io.stdout:write("changed=" .. table.concat(changed, ",") .. "\n")'
   assert_line --index 5 "- [ ] legacy (3d) <!-- since:2026-10-23 -->"
   assert_line --index 6 "- [ ] "
   assert_line --index 7 "- [x] finished thing"
-  assert_line --index 8 "  - [ ] nested step #c1026 <!-- cu:abc -->"
+  assert_line --index 8 "  - [ ] nested step #c1026 <!-- id:abc -->"
   assert_line --index 12 "- [ ] not in focus"
   assert_line "changed=3,4,9"
 }

@@ -84,6 +84,21 @@ pub fn subtract(c: &Ctx) -> Gate {
     Ok(())
 }
 
+/// Each "After deploy:" line of the body is one shell command (body::deploy_cmds holds the rule and its why), so
+/// deploy_steps files it as a deploy-step job: a prose line went in as a session item that took a slot (ar-12004).
+// gate: al-deploy-cmd-gate
+pub fn deploy_cmd(c: &Ctx) -> Gate {
+    match body::deploy_cmds(&c.body) {
+        Ok(0) => Ok(()),
+        Ok(n) => {
+            println!("deploy-cmd: {n} After deploy: step(s), each a command");
+            Ok(())
+        }
+        // gate: al-deploy-cmd-gate
+        Err(e) => fail("deploy-cmd", e),
+    }
+}
+
 /// The dotfiles repos whose docs skill-drift can score.
 pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 
@@ -288,6 +303,97 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::gate::Stop;
+    use crate::test_util::calls::Script;
+
+    /// ar-12004: a prose After deploy: line went in as a session item that took a slot; the gate refuses it before the
+    /// checks, naming the word, and lets command lines, a fenced line and a placeholder through.
+    #[test]
+    fn deploy_cmd_refuses_a_prose_step_and_takes_command_lines() {
+        let gate = |body: &str| {
+            deploy_cmd(&Ctx {
+                body: body.into(),
+                ..Ctx::default()
+            })
+        };
+        let body = "x\nAfter deploy: true\nAfter deploy: confirm the alert resolves\n";
+        match gate(body) {
+            Err(Stop::Fail("deploy-cmd", why)) => assert!(
+                why.starts_with(
+                    "\"After deploy: confirm the alert resolves\": 'confirm' reads as prose"
+                ) && !why.contains("\"After deploy: true\""),
+                "{why}"
+            ),
+            other => panic!("not a deploy-cmd failure: {other:?}"),
+        }
+        // NEGATIVE CONTROL: commands, a fenced example and a placeholder land
+        let ok = "After deploy: true\nAfter deploy: at:09:30 true\n```\nAfter deploy: confirm it\n```\nAfter deploy: <command>\n";
+        assert_eq!(gate(ok), Ok(()));
+        assert_eq!(gate("no steps\n"), Ok(()));
+    }
+
+    /// A squash landing of PR 42 onto origin/main whose head's first-parent merges are MERGES, each rev of OFF off
+    /// the base and every other on it. These were agent_land_forgejo.bats cases.
+    fn method_of(merges: &str, off: &[&str]) -> (Script, Gate<String>) {
+        let s = Script::new();
+        for rev in off {
+            s.on(&format!("--is-ancestor {rev} origin/main"), 1, "", "");
+        }
+        s.ok("git merge-base --is-ancestor", "")
+            .ok("forge-pr fetch", "");
+        s.ok(
+            "git rev-list --first-parent --merges origin/main..HEAD",
+            merges,
+        );
+        let c = Ctx {
+            pr: "42".into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            method: "--squash".into(),
+            ..Ctx::default()
+        };
+        let got = merge_method(&c);
+        (s, got)
+    }
+
+    /// ar-7535: a merge whose first parent is on the base and whose second is not (a Forgejo catch-up of the GitHub
+    /// mirror's main) lands as a merge commit, so the mirror's push stays a fast-forward; a `git pull` of the PR's own
+    /// branch before it (first parent off the base) does not count, and the second parent is read again after a fetch.
+    #[test]
+    fn a_foreign_history_merged_onto_the_base_lands_as_a_merge_commit() {
+        let (s, got) = method_of(
+            "aaaa1111\ncafe2222cafe2222\n",
+            &["aaaa1111^1", "cafe2222cafe2222^2"],
+        );
+        assert_eq!(got, Ok("--merge".into()));
+        assert_eq!(s.count("forge-pr fetch . 0 origin"), 1);
+        assert_eq!(s.count("--is-ancestor cafe2222cafe2222^2"), 2);
+        // NEGATIVE CONTROL: a merge-up of the base (second parent on it) squashes
+        let (_, got) = method_of("cafe2222cafe2222\n", &[]);
+        assert_eq!(got, Ok("--squash".into()));
+    }
+
+    /// ar-7535: merges whose first parents are all off the base are the PR branch's own pulls, so it squashes, with no
+    /// fetch.
+    #[test]
+    fn merges_whose_first_parents_are_off_the_base_squash() {
+        let off = ["aaaa1111^1", "bbbb2222^1", "bbbb2222^2"];
+        let (s, got) = method_of("aaaa1111\nbbbb2222\n", &off);
+        assert_eq!(got, Ok("--squash".into()));
+        assert_eq!(s.count("forge-pr"), 0);
+    }
+
+    /// A landing that asked for a merge commit reads no merge: only a squash can drop a parent.
+    #[test]
+    fn a_merge_commit_asked_for_is_the_method_with_no_git_read() {
+        let s = Script::new();
+        let c = Ctx {
+            method: "--merge".into(),
+            ..Ctx::default()
+        };
+        assert_eq!(merge_method(&c), Ok("--merge".into()));
+        assert!(s.log().is_empty());
+    }
 
     #[test]
     fn a_diff_names_each_line_it_adds_and_none_it_deletes() {
@@ -301,6 +407,10 @@ mod tests {
         let v = json::parse(r#"{"items":[{"a":{"file":"/t/a.md","line":1},"b":{"file":"/t/b.md","line":2}},{"a":{"file":"/t/a.md","line":9},"b":{"file":"/t/c.md","line":9}}]}"#).unwrap();
         let hits = restated(&v, &[("/t/b.md".into(), 2)]);
         assert_eq!(hits, ["/t/b.md:2 restates /t/a.md:1"]);
+        // Both sides added: the scorer's a side is named first, once.
+        let both = restated(&v, &[("/t/a.md".into(), 1), ("/t/b.md".into(), 2)]);
+        assert_eq!(both, ["/t/a.md:1 restates /t/b.md:2"]);
+        assert!(restated(&v, &[("/t/a.md".into(), 2)]).is_empty());
     }
 
     #[test]

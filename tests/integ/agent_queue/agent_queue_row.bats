@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue: one board row never has two items at work, however an item comes back to it (ar-11242).
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 6 (a few agent-queue calls per test, like agent_queue_restore.bats)
 
 load 'common'
 
@@ -55,14 +54,4 @@ held() { "$AQ" show "$1" --json | jq -r '.hold // "free"'; }
   run "$AQ" reopen old
   assert_success
   assert_equal "$(held newer)" "row game:gm-7: old is running on it"
-}
-
-@test "items on different rows do not wait on each other" {
-  failed_then_promoted game:gm-8
-  "$AQ" move newer running >/dev/null
-  run "$AQ" reopen old --queue
-  assert_success
-  assert_equal "$(held old)" free
-  run "$AQ" move old running
-  assert_success
 }

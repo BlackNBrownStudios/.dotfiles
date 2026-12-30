@@ -3,17 +3,16 @@
 # only once a start or a promote changed it, and a read that fails is said by every reader, never taken for an empty queue.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 18 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 bats_require_minimum_version 1.5.0
 
-# queue_wrap <fail: 0|1> -- agent-queue as the sandbox has it, with each `list ... --state queued` logged to
+# queue_wrap <fail: 0|1> -- agent-queue as the sandbox has it, with each `list ... --state queued,held` logged to
 # list.calls and, with 1, failing as a locked queue does; every other call goes through.
 queue_wrap() {
   local real="$SANDBOX/bin/agent-queue.real"
   [ -e "$real" ] || cp -P "$SANDBOX/bin/agent-queue" "$real"
-  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' queued '* ]]; then echo list >> '$NOTES_FIXTURE/list.calls'; [ $1 = 0 ] || { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; fi; exec '$real' \"\$@\""
+  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' queued,held '* ]]; then echo list >> '$NOTES_FIXTURE/list.calls'; [ $1 = 0 ] || { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; fi; exec '$real' \"\$@\""
 }
 list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 
@@ -40,21 +39,14 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   assert_output --partial 'runnable: agent-queue list failed'
 }
 
-@test "head_skip, preempt_items, headroom and trainee-pool say a failed queue read, never an empty queue" {
+@test "head_skip, headroom and trainee-pool say a failed queue read, never an empty queue" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  # Control: while the read works, the readers see the item.
-  TARGET=2 run preempt_items
-  assert_success
-  assert_output --partial now-one
   queue_wrap 1
   unset NEXT_QUEUED
   run head_skip state
   assert_failure
   assert_output --partial "head_skip: the queue's runnable items could not be read, so no item is marked held on state"
-  TARGET=2 run preempt_items
-  assert_failure
-  assert_output --partial "preempt_items: the queue's runnable items could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
   assert_failure
   assert_output --partial "headroom: the queue's runnable items could not be read"
@@ -88,8 +80,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 
 @test "trainee floor: a queue read that fails ends the pass FAILED, never a floor with no queued row to take" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 0
+  run_room 6
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   queue_wrap 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

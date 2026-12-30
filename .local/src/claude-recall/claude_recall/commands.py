@@ -36,17 +36,21 @@ HEREDOC_RE = re.compile(r"(?<!<)<<-?\s*['\"]?\w")
 DQUOTE_RE = re.compile(r'(?<!\\)"')
 
 
-def bash_heads(cmd):
-    """The basename of every command a Bash call runs, one per segment and line. A heredoc body
+def bash_commands(cmd):
+    """The words of every command a Bash call runs, one list per segment and line. A heredoc body
     and the inner lines of a multi-line double-quoted string are text, not commands."""
-    heads, quoted = set(), False
+    quoted = False
     for line in cmd.splitlines():
         if not quoted:
-            heads.update(os.path.basename(w[0]) for w in map(seg_words, SEGMENTS.split(line.strip())) if w)
+            yield from (w for w in map(seg_words, SEGMENTS.split(line.strip())) if w)
         if HEREDOC_RE.search(line):
             break
         quoted ^= len(DQUOTE_RE.findall(line)) % 2 == 1
-    return heads
+
+
+def bash_heads(cmd):
+    """The basename of every command a Bash call runs (bash_commands)."""
+    return {os.path.basename(w[0]) for w in bash_commands(cmd)}
 
 
 LINES = re.compile(r"\s*(?:&&|;|\|\||\||\n)\s*")  # SEGMENTS, and a new line ends a command too

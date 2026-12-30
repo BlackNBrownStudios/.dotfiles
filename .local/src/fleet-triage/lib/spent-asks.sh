@@ -38,7 +38,7 @@ triage_watch_now() {
   printf '%s' "$out"
 }
 
-# triage_spent_ask <cause> <key> <slugs> <items> <capability key> <final slug> <what it found> [<closes>] -> the
+# triage_spent_ask <cause> <key> <slugs> <items> <capability key> <final slug> <what it found> [<closes>] [<route>] -> the
 # id of the one ask a spent cause gets: the one the last pass recorded in TRIAGE_SPENT_FILE, else the one it had
 # when it left the spent set (TRIAGE_HELD_FILE) while that still holds it (triage_ask_held), else one posted now
 # when its final item named a human-only action (<capability key> set) or it is a loop (<closes> set: its red came
@@ -86,7 +86,7 @@ What the watch says now: $(triage_watch_now "$2")" \
 capability: $5
 What $6 found: $7
 What the watch says now: $(triage_watch_now "$2")" \
-        --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again once their $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
+        --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again $([[ "${9:-}" == alert || "${9:-}" == owned:?* ]] && printf 'only once it clears and trips again' || printf 'once their %s-day window ages out' "$TRIAGE_FIX_DAYS")|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
         --recommend 'do' --why "$6 found the cause, and only you can take its step ($5)" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi
@@ -119,7 +119,7 @@ triage_spent_write() {
   done <<<"$left"
   triage_held_write "$1" "$left"
   # TRIAGE_REDS_FILE is the key and priority of each routed row, what this pass read red (ar-11103).
-  # A failed write says so and leaves no temp file; the old file then ages past TRIAGE_SPENT_STALE_MIN.
+  # A failed write says so and leaves no temp file; the old file then ages past SPENT_STALE_MIN (triage_files.rs).
   awk -F'\t' -v OFS='\t' 'NR == FNR { if ($5 != "" && $5 != "-" && !s[$5 SUBSEP $1]++) m[$5] = ($5 in m ? m[$5] "\037" : "") $1; next } NF && !seen[$1]++ { print $1, $2, $3, ($1 in m ? m[$1] : $2) }' <(printf '%s\n' "${2:-}") <(printf '%s' "$1") > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" && cut -f1,3 <<<"${2:-}" > "$TRIAGE_REDS_FILE.$$" && mv "$TRIAGE_REDS_FILE.$$" "$TRIAGE_REDS_FILE" \
     || { rm -f "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_REDS_FILE.$$"; say "triage: could not write $TRIAGE_SPENT_FILE or $TRIAGE_REDS_FILE"; }
 }
@@ -135,3 +135,4 @@ triage_held_write() {
       'NR == FNR { if (NF) drop[$1] = 1; next } !($1 in drop) && $3 >= cut' <(printf '%s\n%s\n' "$1" "$2") "$f"
   } > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; say "triage: could not write $f"; }
 }
+# Rust or bash: Rust, `src/bench/` beside the routes and reds it acts on | carried by: outbox P23 remainder | system: telemetry

@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_gates.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 174 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_gates.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
@@ -58,10 +57,10 @@ load 'common'
 
 @test "the load recent starts will add ends the pass, and a dry run stops at the same start" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)"
+  echo '27.90 27.90 27.90 1/1 1' > "$DISPATCH_LOADAVG"   # a tenth of a core under the pace: one start fills it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_equal "$(grep -c 'would start queue item' <<<"$output")" 1
-  assert_output --partial 'for 1 started in the last 5 min on'
+  assert_output --partial 'it does not show yet of the 1 started in the last 5 min on'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1

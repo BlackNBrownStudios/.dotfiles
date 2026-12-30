@@ -328,7 +328,6 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
         };
     let groups = [
         group("capacity", "Capacity", "fleet", &["pace.A", "pace.B"]),
-        group("kpi", "KPI bars", "bars", &["kpi.x"]),
         group("hooks", "Hooks", "fleet", &["hook.y"]),
         group("queue", "Queue", "intake", &["queue.z"]),
     ];
@@ -345,5 +344,4 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
             ("hook.y", "Hooks")
         ]
     );
-    assert_eq!(setting_rows(&groups, "bars").len(), 1);
 }

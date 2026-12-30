@@ -4,6 +4,7 @@
 
 use super::{chains, find, first_date, is_sp, key_of, nonblank, parse, Doc, SHOWN};
 use crate::clock;
+use agent_core::files;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
@@ -14,10 +15,6 @@ use std::path::{Path, PathBuf};
 pub(crate) fn say(b: &[u8]) {
     let mut o = std::io::stdout().lock();
     let _ = o.write_all(b).and_then(|()| o.flush());
-}
-
-pub(crate) fn today() -> String {
-    clock::local_day(clock::now())
 }
 
 /// The `*.md` files of a directory, sorted, no dotfile, each a regular file.
@@ -98,17 +95,6 @@ fn swap_in(snap: &[u8], keep: &[u8], f: &Path) -> bool {
         std::process::exit(1);
     }
     true
-}
-
-fn append(f: &Path, b: &[u8]) -> std::io::Result<()> {
-    if let Some(d) = f.parent() {
-        fs::create_dir_all(d)?;
-    }
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(f)?
-        .write_all(b)
 }
 
 /// The kept lines and the moved ones when the lessons `gone` marks leave. A day-group heading goes
@@ -296,13 +282,15 @@ fn archive_file(
     }
     let mut text = format!(
         "\n## Archived {}: no preflight pick and no sig hit in {} days\n\n",
-        today(),
+        clock::today(),
         a.days
     )
     .into_bytes();
     text.extend(arch);
     let to = a.dir.join("_archive").join(format!("{proj}-stale.md"));
-    if let Err(e) = append(&to, &text) {
+    if let Err(e) =
+        fs::create_dir_all(a.dir.join("_archive")).and_then(|()| files::append(&to, &text))
+    {
         eprintln!(
             "lessons archive: {proj}: cannot write {}: {e}",
             to.display()
@@ -478,7 +466,7 @@ fn stage_superseded(
 /// `_archive/<project>-superseded.md` under "replaced by: <corrector's first line>" and drop the
 /// corrector's marker, so no dangling chain is left behind. A dangling marker is left for a session.
 pub(crate) fn supersede(dir: &Path, dry: bool) -> i32 {
-    let today = today();
+    let today = clock::today();
     let mut total = 0;
     for f in md_files(dir) {
         let proj = stem(&f);
@@ -729,7 +717,7 @@ fn texts(
 
 /// The lesson file with each compacted text in place, and the old text for the evidence archive.
 fn rebuild(doc: &Doc, new: &BTreeMap<usize, Vec<u8>>) -> (Vec<u8>, Vec<u8>) {
-    let today = today();
+    let today = clock::today();
     let (mut keep, mut arch) = (Vec::new(), Vec::new());
     for l in 1..=doc.raw.len() {
         let r = doc.own(l);
@@ -790,10 +778,10 @@ pub(crate) fn compact(c: &Compact) -> i32 {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        if let Err(e) = append(
-            &parent.join("_archive").join(format!("{proj}-evidence.md")),
-            &arch,
-        ) {
+        let to = parent.join("_archive");
+        if let Err(e) = fs::create_dir_all(&to)
+            .and_then(|()| files::append(&to.join(format!("{proj}-evidence.md")), &arch))
+        {
             eprintln!("lessons compact: {proj}: cannot write the evidence archive: {e}");
             return 1;
         }

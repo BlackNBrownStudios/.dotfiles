@@ -48,7 +48,7 @@ build_side() {
     mkdir -p "$tree" && git -C "$repo" archive "$1" | tar -x -C "$tree" || return 2
   fi
   # in the host's one build slot and a memory-capped scope, as every build on a shared host runs
-  CARGO_PROFILE_DEV_DEBUG=0 build_run '' '' "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
+  CARGO_PROFILE_DEV_DEBUG=0 build_run '' '' '' "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
     --bin fleet-sessions --target-dir "$tree/.local/src/target" >&2 ||
     { echo "fleet-close-diff: cannot build $1" >&2; return 2; }
   echo "$tree/.local/src/target/debug/fleet-sessions"
@@ -84,3 +84,4 @@ if [ -z "$diff" ]; then echo "fleet-close-diff: no verdict changes across $n ses
 printf '%s\n' "$diff"
 echo "fleet-close-diff: $(wc -l <<<"$diff") of $n sessions change" >&2
 exit 1
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

@@ -91,7 +91,7 @@ test("the header draws only the parts with something to act on: a stopped timer 
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /kb-tiles roomy stats|LIVE|DISPATCH|dispatch on/, "the live count is the table's own chip and an on timer says nothing, so no tile restates them");
-  assert.match(html, /<div class="capline"><span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.match(html, /<div class="capline"><span class="captext capwarn" title="shepherd timer stopped">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, />21 sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.doesNotMatch(html, /live sessions have no queue item/, "the live chip is the one live total");

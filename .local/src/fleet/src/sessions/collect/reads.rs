@@ -4,12 +4,12 @@
 
 use super::super::bucket::Rule;
 use super::super::health::Rules;
-use super::super::ledger::Ledger;
 use super::super::pass::Pass;
 use super::super::stops::{self, Edits};
 use super::super::tail::{Cells, Reads};
 use super::super::{facts, fills, landing, probes, prs, runs, wakes};
 use crate::queue::redclose;
+use crate::shepherd::marks::Ledger;
 use project_map::Registry;
 use std::path::PathBuf;
 use std::sync::Arc;

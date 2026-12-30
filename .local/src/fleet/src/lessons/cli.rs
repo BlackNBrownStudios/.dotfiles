@@ -2,8 +2,9 @@
 //! (`.config/agent-stores/stores.json`).
 
 use super::rank::{dup, pick, Pick};
-use super::rewrite::{archive, compact, dump, md_files, say, supersede, today, Archive, Compact};
+use super::rewrite::{archive, compact, dump, md_files, say, supersede, Archive, Compact};
 use super::{chains, cut, parse, Doc, SHOWN};
+use crate::clock::today;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -373,12 +374,11 @@ fn count_flag(
 /// "<file>:<line>\t<N>\t<enforced_by or ->\t<first line>" per lesson the dream sweep found at least
 /// --min times.
 fn cmd_seen(args: &[String]) -> i32 {
-    let min = env("LESSON_SEEN_MIN").unwrap_or_else(|| "1".into());
     let (min, _, i) = match count_flag(
         args,
         "--min",
         false,
-        min,
+        "1".into(),
         "lessons seen: --min takes a count",
     ) {
         Ok(v) => v,

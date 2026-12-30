@@ -318,3 +318,4 @@ panel_new_window() {
   panel_in_tmux || panel_die "not inside tmux, cannot open a window"
   tmux new-window "$@"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views

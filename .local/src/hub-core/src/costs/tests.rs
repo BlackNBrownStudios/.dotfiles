@@ -70,9 +70,7 @@ fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
         cpu: d.join("cpu.jsonl"),
     };
     let spy = Spy(RefCell::default());
-    let c = read_card(&spy, &paths, NOW);
-    let ran = spy.0.borrow().clone();
-    assert!(ran.iter().all(|a| !a.starts_with("fleet-bench")), "{ran:?}");
+    let c = read_card(&paths, NOW);
     assert!(
         c.errors
             .iter()
@@ -1008,6 +1006,54 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
     let j = serde_json::to_value(&b).unwrap();
     assert_eq!(j["direct"]["note"], DIRECT_NOTE);
     assert!(j["fleet_cost"]["usd"]["text"].is_string(), "a Shown: {j}");
+}
+
+#[test]
+fn the_tiles_say_what_each_window_covers_and_what_direct_cannot_see() {
+    let c = costs();
+    let b = board(
+        &c,
+        "harness",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    let page = page_of(&b, &Opts::default(), &["totals"]);
+    let j = serde_json::to_value(&page).unwrap().to_string();
+    let t7 = b.totals.iter().find(|t| t.window == "7d").unwrap();
+    assert!(t7.days > 0, "the fixture has nightly days");
+    let cover = format!("{}d to {}", t7.days, &t7.through[5..]);
+    for want in [cover.as_str(), DIRECT_NOTE, TOTALS_NOTE] {
+        assert!(j.contains(want), "{want} missing: {j}");
+    }
+}
+
+#[test]
+fn every_costs_section_the_layout_names_has_a_builder() {
+    // agent-web and the TUI wrap each section in its inner tab by the id the page gives it, so a
+    // layout id with no builder would vanish from both hubs without an error.
+    let c = costs();
+    let b = board(
+        &c,
+        "harness",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    let ids = crate::layout::resolve("costs").expect("costs").sections;
+    for id in ids {
+        assert!(
+            super::page::build(&b, &Opts::default(), id).is_some(),
+            "{id} has no builder"
+        );
+    }
+    assert!(super::page::build(&b, &Opts::default(), "nosuch").is_none());
 }
 
 #[test]

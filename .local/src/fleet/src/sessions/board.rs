@@ -4,9 +4,9 @@
 //! tab-separated records (tail/mod.rs, 78 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
-use super::gitfacts::dash;
 use super::tick::cell;
 use crate::json::{self, Value};
+use crate::text::dash;
 use agent_core::{fmt, whole};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -898,6 +898,47 @@ mod tests {
         assert_eq!(v.at("by"), &Value::Str("hand".into()));
         assert_eq!(v.at("labels"), &Value::Arr(vec![]));
         assert_eq!(v.at("conflicts"), &Value::Null);
+    }
+
+    /// agent-panel's fields on the row: an unknown context window, model, harness or open job is
+    /// null, never 0 or the dash, so no reader draws an empty meter or guesses a model; attached and
+    /// the manual permission mode are flags; a restored pane's quiet is a number or null (ar-4046,
+    /// ar-4141, pipeline-eval-p2).
+    #[test]
+    fn agent_panels_fields_read_null_when_unknown_and_flags_as_booleans() {
+        let v = one(
+            &row(&[
+                (56, "200000"),
+                (57, "queue"),
+                (65, "1"),
+                (66, "1"),
+                (67, "90"),
+                (70, "claude-sonnet-5-5"),
+                (71, "claude"),
+            ]),
+            &joins(),
+        );
+        let got = |k: &str| v.at(k).to_json();
+        assert_eq!(got("context_window"), "200000");
+        assert_eq!(got("open_job"), r#""queue""#);
+        assert_eq!(got("attached"), "true");
+        assert_eq!(got("in_manual_mode"), "true");
+        assert_eq!(got("quiet_before_min"), "90");
+        assert_eq!(got("model"), r#""claude-sonnet-5-5""#);
+        assert_eq!(got("harness"), r#""claude""#);
+        // NEGATIVE CONTROL: the quiet defaults (window 0, the rest dashes or 0)
+        let v = one(&row(&[]), &joins());
+        for k in [
+            "context_window",
+            "open_job",
+            "quiet_before_min",
+            "model",
+            "harness",
+        ] {
+            assert_eq!(v.at(k), &Value::Null, "{k}");
+        }
+        assert_eq!(v.at("attached"), &Value::Bool(false));
+        assert_eq!(v.at("in_manual_mode"), &Value::Bool(false));
     }
 
     #[test]

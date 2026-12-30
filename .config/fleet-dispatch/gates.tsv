@@ -17,6 +17,7 @@ usage	item	cost	account usage is unreadable
 machine	item	load	this machine's load or pace holds starts here, and no fleet worker takes the item
 units	item	cost	the item needs more run units than are free
 login	item	fact	the item needs a cluster login where it would be placed
+merge-queue	item	fact	the item is a green PR's lander and the PR is in its merge queue, which merges it with no session
 scope	item	fact	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
 cluster	item	fact	cluster work waits while the cluster is red or unreadable
 files	item	order	another queue item holds a repo file the item's task names, or an earlier queued item naming it goes first (an item that names no path starts)
@@ -25,7 +26,6 @@ checkout	item	fact	no checkout of the item's repo here, and no fleet worker with
 harness	item	fact	the item's harness is not logged in here, and no fleet worker that runs it takes it
 slot	item	fact	every worktree slot of the item's repo is taken here (wt new exited 75 this pass), and no fleet worker with a free one takes it
 oom	item	fact	an earlier run of the item was OOM-killed on this machine (its oom:), and no other fleet worker takes it (with none that ever will, dispatch asks you once)
-pace	item	cost	the fleet is at its pace target
 no-route	item	cost	no source with room may run the item
 hidden	item	fact	the item's project is a client's work project hidden on this machine
-state	item	cost	the live session count is unreadable (the fleet state document or the run types check), so the pace target cannot be read
+state	item	cost	the live session count is unreadable (the fleet state document or the run types check), so nothing starts

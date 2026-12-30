@@ -5,18 +5,16 @@
 //! the baseline in the same PR with a why). A direct launch is held per file instead (launches.rs):
 //! launches_direct is a reading, never a gate.
 //!
-//! - `store ledger-counts --now T [--read-cache DIR] [--chain FILE] [--lessons FILE] [--json]`: every `key=value` line.
-//!   FILE holds the chain section's lines, which the caller counts (`kpi --check` hands over the pass's
-//!   own chain count, or none, ar-7464).
+//! The plain and `--json` reads are kept answers (kept_run.rs); [`counts`] is what they and the KPI
+//! table read.
+//!
 //! - `store ledger-grown FILE`: the check of the counts in FILE, as `ledger --check` prints it.
-//! - `store kpi-unreadable --now T`: an `unreadable:` line for each KPI of the JSON on stdin this machine
-//!   cannot count now, exit 2 when there is one, so `kpi --check` never reads it as clear.
 
 use super::io::{self, Cache};
 use super::reds::live;
 use super::{conf, launches, reads, room};
 use crate::ask::sys::Opt;
-use crate::bench::{ledger, rules, vals, verbs, worktrees};
+use crate::bench::{ledger, own_reads, rules, vals, verbs, worktrees};
 use crate::call::Call;
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -135,8 +133,9 @@ fn board(cache: &Cache) -> String {
 }
 
 /// points_per_pr: Claude weekly points per landed PR, the plans' real price; other sources bill in
-/// other units. points_per_pr_short_days follows when a source's points cover less than the window:
-/// the fewest days any of them covers.
+/// other units: `-` when the points and the done items were read and no PR landed, `?` when either was
+/// not. points_per_pr_short_days follows when a source's points cover less than the window: the fewest
+/// days any of them covers.
 fn points(t: i64, cache: &Cache) -> String {
     let brief = reads::source_attr(t, cache)
         .ok()
@@ -152,8 +151,11 @@ fn points_lines(brief: Option<&Value>) -> String {
         .collect();
     let sum = |k: &str| claude.iter().map(|s| s.at(k).f()).sum::<f64>();
     let landed = sum("landed");
+    let items = brief.is_some_and(|b| b.at("read").at("items").truthy());
     let per = if landed > 0.0 {
         json::num(vals::round2(sum("points") / landed))
+    } else if items && !claude.is_empty() {
+        "-".into()
     } else {
         "?".into()
     };
@@ -169,11 +171,18 @@ fn points_lines(brief: Option<&Value>) -> String {
 /// loop_dark: the dark episodes still firing: a finding of class human that only pages answered, so the
 /// loop saw it and nothing acted (`fleet-bench loop` lists every episode, cleared ones too).
 /// lesson_held_share: of the lessons with a sig whose before and after windows are both read, the share
-/// that held; `?` when none has a verdict yet. worktrees_*: the worst roster host against the bar, `?`
+/// that held; `-` when none has a verdict yet, `?` when the verdicts did not read. worktrees_*: the worst roster host against the bar, `?`
 /// when a host is dark or lacks the count (worktrees_gc_dark names it).
 fn local(t: i64, lessons: Option<&Value>) -> String {
     let dark = conf::bench_dir()
-        .and_then(|d| verbs::episodes(&d, t, t - verbs::LOOP_WINDOW_S, &verbs::limits()?))
+        .and_then(|d| {
+            verbs::episodes(
+                &d,
+                t,
+                t - verbs::LOOP_WINDOW_S,
+                &crate::bench_store::findings::limits()?,
+            )
+        })
         .map(|eps| {
             eps.iter()
                 .filter(|e| e.at("dark").truthy() && e.at("open").truthy())
@@ -186,12 +195,15 @@ fn local(t: i64, lessons: Option<&Value>) -> String {
             "?".into()
         }
     };
-    let held = lessons.map_or(0.0, |v| v.at("held").f());
-    let judged = held + lessons.map_or(0.0, |v| v.at("recurring").f());
-    let share = if judged > 0.0 {
-        json::num(vals::round2(held / judged))
-    } else {
-        "?".into()
+    let share = match lessons {
+        None => "?".into(),
+        Some(v) => {
+            let (held, recurring) = (v.at("held").f(), v.at("recurring").f());
+            match held + recurring > 0.0 {
+                true => json::num(vals::round2(held / (held + recurring))),
+                false => "-".into(),
+            }
+        }
     };
     let trees = match worktree_rows() {
         Ok((rows, hosts, stale_h)) => worktrees::ledger(&rows, &hosts, t, stale_h),
@@ -229,9 +241,10 @@ fn worktrees_unreadable(t: i64) -> Result<Option<String>, String> {
     Ok(worktrees::unreadable(&rows, &hosts, t, stale_h))
 }
 
-/// `kpi-unreadable`'s lines: close_to_start_p90_s off the lease holder, whose log it is, and
+/// The `unreadable:` lines of `kpi --check`, one for each KPI of `kpis` this machine cannot count now,
+/// so the check never reads it as clear: close_to_start_p90_s off the lease holder, whose log it is, and
 /// worktrees_held with a roster host's worktree-gc dark or the roster unread.
-fn unreadable(kpis: &Value, t: i64) -> Result<String, String> {
+pub(super) fn unreadable(kpis: &Value, t: i64) -> Result<String, String> {
     let has = |k: &str| matches!(kpis, Value::Obj(kv) if kv.iter().any(|(x, _)| x == k));
     let mut lines = String::new();
     if has("close_to_start_p90_s") {
@@ -243,9 +256,13 @@ fn unreadable(kpis: &Value, t: i64) -> Result<String, String> {
     Ok(lines)
 }
 
-/// The JSON a setting's command printed, none when it printed none.
+/// The JSON a setting's command printed, none when it printed none; a default naming a read of this
+/// crate's own tools (own_reads.rs) is that read, made here.
 fn command_json(key: &str) -> Option<Value> {
     let words = io::words(&conf::get(key));
+    if let Some((_, out)) = own_reads::run(&words) {
+        return json::parse(&out);
+    }
     let argv: Vec<&str> = words.iter().map(String::as_str).collect();
     json::parse(&io::command_any(&argv))
 }
@@ -263,37 +280,20 @@ fn systems() -> String {
     format!("systems_no_skill={n}\n")
 }
 
-/// What the bash caller reads for the op until each reader is native: the chain counts (`--chain`) and
-/// session-outcomes' lesson verdicts (`--lessons`), each a file it may still be writing.
-struct Given<'a>(&'a Call);
-
-impl Given<'_> {
-    fn read(&self, flag: &str) -> Option<String> {
-        self.0.flag(flag).map(|f| io::text(Path::new(f)))
-    }
-}
-
 /// Every count: the roster, then the fleet's live counts. The sections read on their own, so they run
 /// at once in one read cache and print in this order (ar-4590: serial, the kpi call took 345 s at load 13).
-fn counts(t: i64, cache: &Cache, given: &Given) -> String {
+/// `chain` is the chain section's lines, counted here when none: `kpi --check` hands over the pass's own
+/// chain count, or nothing when it could not count, and that is its answer (ar-7464).
+pub(super) fn counts(t: i64, cache: &Cache, chain: Option<String>) -> String {
     std::thread::scope(|s| {
         let sections = [
             s.spawn(move || proof(t)),
             s.spawn(asks),
             s.spawn(move || board(cache)),
             s.spawn(move || points(t, cache)),
-            s.spawn(move || {
-                local(
-                    t,
-                    given
-                        .read("--lessons")
-                        .as_deref()
-                        .and_then(json::parse)
-                        .as_ref(),
-                )
-            }),
+            s.spawn(move || local(t, command_json("BENCH_LESSONS_CMD").as_ref())),
             s.spawn(systems),
-            s.spawn(move || given.read("--chain").unwrap_or_default()),
+            s.spawn(move || chain.unwrap_or_else(|| super::chain_run::counts_now(t, cache))),
         ];
         sections
             .into_iter()
@@ -326,7 +326,29 @@ fn check(counts: &str, files: &BTreeSet<String>) -> i32 {
     launches::unlisted(files).max(i32::from(!grown.is_empty()))
 }
 
-/// `fleet-bench ledger`. The plain and `--json` reads are kept answers, which the bash entry holds.
+/// The ledger's counts as of now, the `key=value` lines or with `json` the object: the kept read.
+pub(super) fn print_counts(json: bool) -> i32 {
+    let Ok(cache) = super::verbs::cache() else {
+        return 1;
+    };
+    let all = counts(io::now(), &cache, None);
+    if !json {
+        io::out(&all);
+        return 0;
+    }
+    match rules::ledger_json(&all) {
+        Ok(v) => {
+            io::out(&(v.to_pretty() + "\n"));
+            0
+        }
+        Err(e) => {
+            io::say(&e);
+            1
+        }
+    }
+}
+
+/// `fleet-bench ledger`. The plain and `--json` reads are kept answers.
 pub(super) fn verb(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("--launches") => {
@@ -340,7 +362,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
             check(&roster(files.len()), &files)
         }
         Some("--unlisted") => launches::unlisted(&launches::files()),
-        None | Some("--json" | "--live") => crate::front::ENTRY,
+        None | Some("--json" | "--live") => super::kept_run::kept("ledger", args),
         Some(o) => {
             io::say(&format!("ledger: unknown option {o}"));
             2
@@ -348,37 +370,15 @@ pub(super) fn verb(args: &[String]) -> i32 {
     }
 }
 
-const OPS: [&str; 3] = ["ledger-counts", "ledger-grown", "kpi-unreadable"];
-
 pub(super) fn op(c: &Call) -> Option<i32> {
-    if !OPS.contains(&c.op.as_str()) {
+    if c.op != "ledger-grown" {
         return None;
     }
-    let result = (|| -> Result<i32, String> {
-        if c.op == "ledger-grown" {
-            let f = c.words.first().ok_or("ledger-grown needs FILE")?;
-            return Ok(check(&io::text(Path::new(f)), &launches::files()));
-        }
-        let t = crate::call::whole(c, "--now")?;
-        if c.op == "kpi-unreadable" {
-            let kpis = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-            let kpis = json::parse(&kpis).ok_or("stdin holds no JSON")?;
-            let lines = unreadable(&kpis, t)?;
-            io::out(&lines);
-            return Ok(if lines.is_empty() { 0 } else { 2 });
-        }
-        let all = counts(t, &super::ops::cache(c)?, &Given(c));
-        if c.flag("--json").is_none() {
-            io::out(&all);
-        } else {
-            io::out(&(rules::ledger_json(&all)?.to_pretty() + "\n"));
-        }
-        Ok(0)
-    })();
-    Some(result.unwrap_or_else(|e| {
-        eprintln!("fleet-bench: store: {e}");
-        1
-    }))
+    let Some(f) = c.words.first() else {
+        eprintln!("fleet-bench: store: ledger-grown needs FILE");
+        return Some(1);
+    };
+    Some(check(&io::text(Path::new(f)), &launches::files()))
 }
 
 #[cfg(test)]
@@ -407,5 +407,18 @@ mod tests {
             "points_per_pr=3.33\npoints_per_pr_short_days=4\n"
         );
         assert_eq!(points_lines(None), "points_per_pr=?\n");
+        let none_landed = |items: bool| {
+            json::parse(&format!(
+                r#"{{"read":{{"items":{items}}},"sources":[{{"kind":"claude","points":10,"landed":0}}]}}"#
+            ))
+        };
+        assert_eq!(
+            points_lines(none_landed(true).as_ref()),
+            "points_per_pr=-\n"
+        );
+        assert_eq!(
+            points_lines(none_landed(false).as_ref()),
+            "points_per_pr=?\n"
+        );
     }
 }

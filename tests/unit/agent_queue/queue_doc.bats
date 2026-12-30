@@ -28,9 +28,9 @@ section() {
   awk -v h="## $1" '$0 == h {f=1; next} f && /^## / {exit} f' "$DOC"
 }
 
-# default_of <file> <var>: N from `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
+# default_of <file> <var>: N from `VAR=N`, `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
 default_of() {
-  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
+  sed -nE "s/^$2=([0-9]+)([[:space:]].*)?$/\1/p; s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).
@@ -66,8 +66,9 @@ native_lease_verbs() {
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
   local code doc
+  # One line may carry several case arms (core.sh main's reap and start arms), so each arm is read on its own.
   code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
-    sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
+    sed 's/;;/\n/g' | grep -F 'lease_guard "$1"' | sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
   # A native verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
   code=$(printf '%s\n' "$code" $(native_lease_verbs) | sort)
   [ -n "$code" ]

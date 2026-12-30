@@ -1,10 +1,9 @@
 #!/usr/bin/env bats
-# fleet-dispatch, the stage switches: each stage of the registry (flow.json, the fixture under
-# tests/fixtures/flow) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
+# fleet-dispatch, the stage switches: each stage of the pipeline (the factory definition's, the fixture under
+# tests/fixtures/factory) has one agent-hold resource, read through stage_held (.local/lib/stage-hold.sh).
 # Promote stops every automatic board -> queue move but the human's own Start; dispatch stops starts only;
 # land stops settle; `stopped` lists each held stage (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 12 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -18,7 +17,7 @@ a_ready_row() {
   row game agent "$1" "- [ ] fix(game): wire the keys $1 $T #rbw/infra/x <!-- id:$1 -->"
 }
 
-queued_slugs() { agent-queue list --state queued --json | jq -r .slug | sort | paste -sd' '; }
+queued_slugs() { agent-queue list --state queued,held --json | jq -r .slug | sort | paste -sd' '; }
 
 setup_rows() {
   project game beta "$SANDBOX/repos/game"
@@ -57,7 +56,7 @@ setup_rows() {
   assert_output 1
 }
 
-# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full pace target left rows on the board (the human: block none).
+# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full fleet left rows on the board (the human: block none).
 @test "promote_ready promotes every row the board offers with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
   setup_rows
   DRY=0 JUDGE_RC='' run promote_ready
@@ -159,15 +158,15 @@ setup_rows() {
   hold_stages promote land
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
-  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
+  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release promote.'
+  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release land.'
   refute_line --partial 'Intake held'
   # --json is the pass's line alone: Home shows each hold already.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json
   assert_success
   refute_output --partial 'Promote held'
-  # A registry that cannot be read holds every stage, and says why.
-  AGENT_FLOW_FILE="$SANDBOX/missing.json" run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
+  # A pipeline that cannot be read holds every stage, and says why.
+  AGENT_FACTORY_DIR="$SANDBOX/missing" run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_output --partial 'names no hold for it, so its switch cannot be read. Clears once its switch can be read.'
   # NEGATIVE CONTROL: nothing held, nothing printed.
   stub agent-hold 'exit 0'

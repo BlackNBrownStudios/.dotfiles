@@ -36,7 +36,7 @@ setup() {
 stub() {
   local pre=''
   [ "$1" = notes ] && [ -z "${NO_ROW_TYPES:-}" ] && pre='[ "$1 $2" = "row types" ] && { echo "feat fix chore"; exit 0; }'
-  printf '#!/usr/bin/env bash\n%s\n%s\n' "$pre" "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
+  stub_bin "$1" "$pre"$'\n'"$2"
 }
 
 # message <text> [repo] [age]: a human message in a session run in that repo (default board), sent

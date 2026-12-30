@@ -16,8 +16,27 @@ TILECAST_REV=30b556339e5a1ad0062421218ac15ad528c2e0bd
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
+# A transient answer (any 5xx, Cloudflare's 520 included, which curl --retry skips; a timeout or a
+# cut connection) is retried with a warning, up to FETCH_ATTEMPTS; any other fails at once (ci.md
+# rule 4). Run 52366508764 died on a 520 before any test ran (ar-11818). The delay is a retry
+# backoff: no event says the forge is back.
+FETCH_ATTEMPTS=3 FETCH_RETRY_DELAY=10
 token=${TILECAST_READ_TOKEN:-$(forgejo-token)}
-curl -fsSL --retry 3 -H "Authorization: token $token" "$TILECAST_API/archive/$TILECAST_REV.tar.gz" | tar -xz -C "$scratch"
+archive="$scratch/tilecast.tar.gz"
+for ((attempt = 1; ; attempt++)); do
+  rc=0
+  code=$(curl -sSL -o "$archive" -w '%{http_code}' -H "Authorization: token $token" \
+    "$TILECAST_API/archive/$TILECAST_REV.tar.gz") || rc=$?
+  [ "$rc" -eq 0 ] && [ "$code" = 200 ] && break
+  # curl exits: 7 no connect, 28 timeout, 52 empty reply, 55 send failed, 56 receive failed (a reset).
+  if [ "$attempt" -ge "$FETCH_ATTEMPTS" ] || ! { [[ $code == 5?? ]] || [[ " 7 28 52 55 56 " == *" $rc "* ]]; }; then
+    echo "${GITHUB_ACTIONS:+::error::}tilecast archive fetch failed (HTTP $code, curl $rc) on attempt $attempt of $FETCH_ATTEMPTS" >&2
+    exit 1
+  fi
+  echo "${GITHUB_ACTIONS:+::warning::}tilecast archive fetch got a transient answer (HTTP $code, curl $rc) on attempt $attempt of $FETCH_ATTEMPTS; retrying" >&2
+  sleep $((attempt * FETCH_RETRY_DELAY))
+done
+tar -xz -C "$scratch" -f "$archive"
 npm ci --silent --no-audit --no-fund --prefix "$scratch/tilecast"
 
 # CI names the packages its Rust gate built hub-core with (tests/rust.sh --packages), so nothing builds again.

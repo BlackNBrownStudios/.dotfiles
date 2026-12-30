@@ -2,7 +2,6 @@
 # fleet-dispatch, how picks rank, size, and the briefs an item starts with.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 58 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -248,7 +247,7 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
   assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
   # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
-  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt-1793491200'
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'prl-o_x_4 wt-live-wt-1793491200'
 }
 
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
@@ -506,10 +505,10 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_success
   b() { jq -r --arg k "$1" 'select(.key == $k) | .blocked | join("; ")' <<<"$output"; }
   # Stage decides: every row of a project at dev or later has a worker, but an off project's; a
-  # tier-3 row of any of them is the gate's, unless a skip word keeps it with the human.
+  # tier-3 row of any of them is the gate's, unless a #needs/human-merge tag keeps it with the human; a title word never does.
   assert_equal "$(b 'app row')" 'no worker covers app: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
   assert_equal "$(b 'app low')" 'no worker covers app: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
-  assert_equal "$(b 'night sudo')" 'tier3 skip: sudo'
+  assert_equal "$(b 'night sudo')" 'tier3 only: the tier-3 gate takes it'
   assert_equal "$(b 'night plain')" ''
   assert_equal "$(jq -r 'select(.key == "night plain") | .worker' <<<"$output")" board
   assert_equal "$(b 'game ci')" 'tier3 only: the tier-3 gate takes it'
@@ -519,30 +518,30 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(jq -r 'select(.key == "app row") | .active' <<<"$output")" false
   # With no untagged worker on the agent lane, an untiered row is the tier-3 gate's, and a tier-1 one has no path.
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
-  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs')" '|tier3 only: no day worker reads the agent lane|'
-  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs #tier/1')" '|no untagged worker reads the agent lane|'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs')" '|tier3 only: no day worker reads the agent lane'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs #tier/1')" '|no untagged worker reads the agent lane'
 }
 
 # The human-merge list reads a row's kind and tags, never its words: title words held about 60 rows of agent work
-# that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077).
-@test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word holds only through skip_words, and not with it off; a kind the list names holds" {
+# that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077), and went on ask RZ6TvB (ar-12034).
+@test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word never holds one; a kind the list names holds" {
   echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
-  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #needs/human-merge')" '|tier3 skip: #needs/human-merge'
   # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
-  assert_equal "$(walk_of '- [ ] fix(box): rotate the token')" 'board||'
-  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->')" '|tier3 skip: #NEEDS/Human-Merge|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token')" 'board|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->')" '|tier3 skip: #NEEDS/Human-Merge'
   # read as tag_of reads a tag: one closing a sentence or in parentheses is still the tag
-  assert_equal "$(walk_of '- [ ] fix(box): rotate the token, see #needs/human-merge.')" '|tier3 skip: #needs/human-merge|'
-  assert_equal "$(walk_of '- [ ] fix(box): rotate the token (#needs/human-merge)')" '|tier3 skip: #needs/human-merge|'
-  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
-  # a title word, held on the tier-3 path while skip_words is on (auth-pr may let it through) and not with it off; a word in the id comment never
-  assert_equal "$(walk_of '- [ ] chore(box): run it with sudo #tier/3')" '|tier3 skip: sudo|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  assert_equal "$(DISPATCH_T3_SKIP_WORDS='' walk_of '- [ ] chore(box): run it with sudo #tier/3')" '|tier3 only: the tier-3 gate takes it|'
-  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->')" '|tier3 only: the tier-3 gate takes it|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token, see #needs/human-merge.')" '|tier3 skip: #needs/human-merge'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token (#needs/human-merge)')" '|tier3 skip: #needs/human-merge'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge'
+  # NEGATIVE CONTROL: a title word the list once matched holds nothing, nor a tag in the id comment
+  assert_equal "$(walk_of '- [ ] fix(ci): checkout retry step logs disk, DNS and node #tier/3')" '|tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] chore(box): run it with sudo, rotate the secret #tier/3')" '|tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->')" '|tier3 only: the tier-3 gate takes it'
   # a tag-shaped word that is not the tag does not match: the list anchors each tag whole
-  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish')" '|tier3 only: the tier-3 gate takes it|'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish')" '|tier3 only: the tier-3 gate takes it'
   # a kind the list names, as kind/<kind>
-  assert_equal "$(DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' walk_of '- [ ] release(box): ship v1 #tier/3')" '|tier3 skip: kind/release|'
+  assert_equal "$(DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' walk_of '- [ ] release(box): ship v1 #tier/3')" '|tier3 skip: kind/release'
 }
 
 @test "rank: a cleanup kind (kinds.json) of an AI system outranks the rest of its bucket; a feature, docs or an adding refactor there, or a fix elsewhere, does not" {
@@ -877,6 +876,38 @@ not json'
 resumable() {
   echo '{"harnesses": {"codex": {"headless": true, "resume": true}}}' > "$SANDBOX/resume.json"; HARNESSES=$SANDBOX/resume.json
   CODEX_SESSIONS=$SANDBOX/threads; mkdir -p "$CODEX_SESSIONS"; : > "$CODEX_SESSIONS/rollout-1-th-1.jsonl"
+}
+
+@test "item_brief: an item the judge's answer released is told that answer as the judge's, or the human's override (ar-10766)" {
+  resumable
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  local f="$AGENT_ASK_ROOT/game/j1.md"
+  printf 'id: j1\nquestion: which room?\nstatus: answered\nanswer: a\nanswered_by: judge\noptions: a|b|c\noption_notes: two hosts|one host|none\n' > "$f"
+  it() { jq -cn --arg x "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"} + ($x | fromjson)'; }
+  local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
+  # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
+  held() { agent-queue list --json --state queued,held | jq -r 'select(.slug == "held") | .hold // ""'; }
+  agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
+  assert_equal "$(held)" ''
+  sed -i 's/^status: answered/status: pending/' "$f"
+  [ -n "$(held)" ] || fail "a pending ask did not hold the item"
+  sed -i 's/^status: pending/status: answered/' "$f"
+  run item_brief "$(it '{}')"
+  assert_line "$line"
+  run item_brief "$(it '{}')" claude-cloud
+  assert_line "$line"
+  run item_brief "$(it '{"started":"2026-12-10T02:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
+  assert_line "$line"
+  # A judge's answer approves no plan: a headless plan item still plans first.
+  run item_brief "$(it '{"mode":"plan"}')" codex
+  assert_output --partial 'plan first'
+  refute_output --partial 'the human has decided on below'
+  # The human overrode the judge: the brief says theirs, never the answer they replaced.
+  echo 'judge_override: b' >> "$f"
+  run item_brief "$(it '{}')"
+  assert_line 'The human already decided this in ask j1, so follow it: which room? Answer: b (one host)'
+  refute_output --partial 'The judge'
 }
 
 @test "item_brief, fresh and resumed: the item's comments since its last run start reach turn 1, five at most" {

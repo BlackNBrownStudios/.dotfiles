@@ -14,24 +14,26 @@ use std::path::{Path, PathBuf};
 /// One settled session, kB, before any was measured on the fleet: 1 GiB.
 const SESSION_KB: i64 = 1_048_576; // mechanism: the guess a machine with no settled session is divided by
 
-/// What a machine keeps free and what a start is charged, from the conf the bash entry read.
+/// What a machine keeps free, from the conf the bash entry read.
 #[derive(Clone, Debug)]
 pub(crate) struct Knobs {
     /// Percent of memory kept free, as the conf writes it (the why names it).
     pub floor_pct: String,
     /// What live sessions may grow by together, MiB: the least floor of a slice.
     pub burst_mib: f64,
+    /// What a session holds by the end of the settle window, MiB: the charge of a young session and
+    /// of a start, when it is more than the settled mean; 0 charges the mean alone.
+    pub young_mib: f64,
     pub settle_s: f64,
-    /// Load per core the pace holds, and what one start adds to the load.
+    /// Load per core the pace holds.
     pub max_load: String,
-    pub start_load: String,
 }
 
 impl Knobs {
     /// From the environment place_store exports; a figure that is missing or no number refuses.
     pub fn load() -> Result<Knobs, String> {
         let figure = |k: &str| {
-            let v = super::sys::var(k).unwrap_or_default();
+            let v = crate::env_set(k).unwrap_or_default();
             v.parse::<f64>()
                 .map(|_| v.clone())
                 .map_err(|_| format!("{k} is no number ({v:?})"))
@@ -40,9 +42,9 @@ impl Knobs {
         Ok(Knobs {
             floor_pct: figure("DISPATCH_HOST_MEM_MIN_PCT")?,
             burst_mib: of("DISPATCH_SLICE_BURST_MIB")?,
+            young_mib: of("DISPATCH_YOUNG_SESSION_MIB")?,
             settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
             max_load: figure("MAX_LOAD")?,
-            start_load: figure("DISPATCH_START_LOAD")?,
         })
     }
 }
@@ -149,7 +151,7 @@ fn section(cg: &Path, meminfo: &str, uid: &str, now: i64, reserve: i64) -> Strin
 /// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
 pub(crate) fn this_machine() -> String {
     let at =
-        |k: &str, dflt: &str| PathBuf::from(super::sys::var(k).unwrap_or_else(|| dflt.to_string()));
+        |k: &str, dflt: &str| PathBuf::from(crate::env_set(k).unwrap_or_else(|| dflt.to_string()));
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
     let uid = agent_core::procmap::euid().to_string();
@@ -195,6 +197,8 @@ pub(crate) struct Room {
     pub slots: i64,
     /// How many of its sessions are young (started within the settle window).
     pub young: i64,
+    /// The cores its newest sessions hold until its 1-min load shows them (load.rs `unseen`).
+    pub unseen: f64,
     /// The room left, percent of its bound's capacity above the floor.
     pub share: i64,
     pub why: String,
@@ -316,7 +320,11 @@ fn young_sessions(mem: &str, figure: f64, settle_s: f64) -> (i64, f64) {
 /// `fleet` the fleet's figure for one settled session when it has none of its own.
 ///
 /// It is the lesser of the machine's bound and its slice's. From either, each young session is
-/// charged the figure less what it holds yet, and the lease singletons' reserve comes off.
+/// charged the charge less what it holds yet, and the lease singletons' reserve comes off; the rest
+/// is divided by the charge. The charge is the larger of the settled figure and what a session holds
+/// by the end of the settle window (DISPATCH_YOUNG_SESSION_MIB): a start grows past 2 GiB within
+/// minutes, and charging the settled mean, about 190 MiB, let razer-laptop take 11 starts from 24
+/// sessions at 4.4 GiB, which reached 15.6 GiB while systemd-oomd killed 5 (2026-12-28, hc-2393).
 pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) -> Room {
     let mut lines = mem
         .lines()
@@ -330,11 +338,13 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
         return Room {
             slots: 0,
             young: 0,
+            unseen: 0.0,
             share: 0,
             why: "reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)".into(),
         };
     }
-    let figure = mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64;
+    let figure = (mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64)
+        .max(k.young_mib * 1024.0);
     let (young, owed) = young_sessions(mem, figure, k.settle_s);
     let machine = machine_bound(&h, booked, k);
     let Bound { room, cap, mut why } = match slice_bound(&h, k) {
@@ -364,18 +374,31 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
     Room {
         slots,
         young,
+        unseen: unseen_cores(mem),
         share,
         why,
     }
 }
 
-/// The sessions the pace holds on a machine now, each start charged the start load and each young
-/// session counted as one not yet in its load. None when a start is charged nothing, so memory alone
-/// bounds it: nothing else bounds a burst onto one worker.
-pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, young: f64, k: &Knobs) -> Option<i64> {
-    let start = super::pace::num(&k.start_load);
-    let room = super::pace::num(&k.max_load) * cores - load - booked - young * start;
-    (start > 0.0).then(|| ((room / start) as i64).max(0))
+/// The cores a section's sessions hold until the machine's 1-min load shows them.
+fn unseen_cores(mem: &str) -> f64 {
+    mem.lines()
+        .filter_map(|l| {
+            l.strip_prefix("s ")?
+                .split_whitespace()
+                .nth(1)?
+                .parse()
+                .ok()
+        })
+        // from 0.0: the empty f64 sum is -0.0, which the room's text would print
+        .fold(0.0, |held, age: f64| held + super::load::unseen(age, None))
+}
+
+/// The sessions the pace holds on a machine now: a start for each core left under it, less the load,
+/// the cores its pods book and those its newest sessions hold unseen.
+pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, unseen: f64, k: &Knobs) -> i64 {
+    let room = super::pace::num(&k.max_load) * cores - load - booked - unseen;
+    (room as i64).max(0)
 }
 
 #[cfg(test)]
@@ -387,9 +410,9 @@ mod tests {
         Knobs {
             floor_pct: "20".into(),
             burst_mib: 1024.0, // under every slice's 20% here; the burst case sets its own
+            young_mib: 0.0,    // the settled mean alone; the young case sets its own
             settle_s: 300.0,
             max_load: "0.7".into(),
-            start_load: "2".into(),
         }
     }
 
@@ -469,6 +492,43 @@ mod tests {
     }
 
     #[test]
+    fn a_start_is_charged_what_a_session_holds_by_the_end_of_the_settle_window_razer_2026_12_28() {
+        let at = |mem: &str, young: f64| {
+            let k = Knobs {
+                burst_mib: 4096.0,
+                young_mib: young,
+                ..knobs()
+            };
+            mem_room(mem, 0.0, None, &k)
+        };
+        // razer-laptop 18:00Z: a 20 GiB slice holding 4.4 GiB in 24 settled sessions (190 MiB each).
+        let settled = "s 194560 3600\n".repeat(24);
+        let razer = format!("mem 32113908 25381116 - 20971520 4613734 0 0\n{settled}");
+        let r = at(&razer, 2730.0);
+        assert_eq!((r.slots, r.young), (4, 0));
+        assert!(
+            r.why.ends_with(
+                "less the 4.0 floor and the 4.4 it holds: 11.6 GiB, 4 sessions of 2730 MiB"
+            ),
+            "{}",
+            r.why
+        );
+        // NEGATIVE CONTROL: charged the settled mean, the same slice read room for 62.
+        assert_eq!(at(&razer, 0.0).slots, 62);
+        // Two started a minute ago at 200 MiB are each charged the rest of the 2730.
+        let r = at(&format!("{razer}s 204800 60\ns 204800 60\n"), 2730.0);
+        assert_eq!((r.slots, r.young), (2, 2));
+        assert!(
+            r.why.contains(", 4.9 charged to 2 young sessions: "),
+            "{}",
+            r.why
+        );
+        // A host whose settled sessions are larger than the charge keeps its own figure.
+        let big = "mem 32113908 25381116 - 20971520 6291456 0 0\ns 3145728 3600\ns 3145728 3600";
+        assert_eq!(at(big, 2730.0), at(big, 0.0));
+    }
+
+    #[test]
     fn the_reserve_comes_off_and_a_machine_with_no_memory_line_has_no_room() {
         let want = "8.0 GiB available less the 20% floor (2.0), 2.0 kept for the lease singletons: 4.0 GiB, 4 sessions of 1024 MiB";
         // Settled sessions reading 0 kB are no figure: the 1 GiB guess, never a division by 0.
@@ -500,16 +560,16 @@ mod tests {
     }
 
     #[test]
-    fn the_pace_holds_the_starts_its_load_leaves_each_young_one_counted() {
+    fn the_pace_holds_a_start_for_each_core_its_load_and_unseen_sessions_leave() {
         let k = knobs();
-        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &k), Some(6));
-        assert_eq!(cpu_slots(2.0, 20.0, 4.0, 2.0, &k), Some(2));
-        assert_eq!(cpu_slots(30.0, 20.0, 0.0, 0.0, &k), Some(0));
-        let free = Knobs {
-            start_load: "0".into(),
-            ..k
-        };
-        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &free), None);
+        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &k), 12);
+        assert_eq!(cpu_slots(2.0, 20.0, 4.0, 2.0, &k), 6);
+        assert_eq!(cpu_slots(30.0, 20.0, 0.0, 0.0, &k), 0);
+        // A session is unseen by its age: a new one holds a core, one 5 min old is in the load.
+        let at = |ages: &str| room(&format!("mem 10485760 8388608 - - - 0{ages}"), 0.0).unseen;
+        assert_eq!(at("\ns 1024 0\ns 1024 0"), 2.0);
+        assert!(at("\ns 1024 300\ns 1024 3600") < 0.01);
+        assert_eq!(format!("{:.1}", at("")), "0.0");
     }
 
     const MEMINFO: &str =
@@ -552,6 +612,20 @@ mod tests {
         assert_eq!(
             section(&t.0, MEMINFO, "7", 0, 0),
             "mem 32536540 17162760 - 4194304 2048 0 0\n"
+        );
+        // A user slice that reads wins over the root's memory.max.
+        let slice = t.0.join("user.slice/user-7.slice");
+        group(&slice, 3_145_728, "", "9663676416");
+        assert_eq!(
+            section(&t.0, MEMINFO, "7", 0, 0),
+            "mem 32536540 17162760 - 9437184 3072 0 0\n"
+        );
+        fs::remove_dir_all(t.0.join("user.slice")).unwrap();
+        // An unlimited container (memory.max is "max") reads its use and no limit.
+        group(&t.0, 2_097_152, "", "max");
+        assert_eq!(
+            section(&t.0, MEMINFO, "7", 0, 0),
+            "mem 32536540 17162760 - - 2048 0 0\n"
         );
         // NEGATIVE CONTROL: a root with no memory controller (the host's) reads no slice at all.
         let host = Scratch::new("dispatch-mem-host");

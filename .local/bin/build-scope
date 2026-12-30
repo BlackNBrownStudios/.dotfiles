@@ -6,7 +6,8 @@ set -uo pipefail
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"
 [ "$#" -ge 3 ] || { echo "usage: build-scope <wait secs|''> <secs|''> <cmd...>" >&2; exit 2; }
-build_run "$@"
+build_run "$1" "$2" '' "${@:3}"
 rc=$?
 case $rc in 75 | 76) echo "$(build_slot_why "$rc") past ${1:-$BUILD_ROOM_SECS}s" ;; esac
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

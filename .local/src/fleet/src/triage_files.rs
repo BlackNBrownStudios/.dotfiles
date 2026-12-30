@@ -101,7 +101,7 @@ pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
 /// The triage settings and their defaults, the one home of both: fleet-bench evals them from
 /// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
 /// character but a leading `$HOME/`.
-pub const SETTINGS: [(&str, &str); 10] = [
+pub const SETTINGS: [(&str, &str); 11] = [
     ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
     ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
     ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
@@ -115,6 +115,9 @@ pub const SETTINGS: [(&str, &str); 10] = [
     // seconds after a reading that could not tell before an alert row may close: an alert whose series came back
     // needs its rule's `for:` to fire again. measured: 330 of home-config's 338 rules wait 70m or less (2026-12-22)
     ("TRIAGE_ALERT_BLIND_HOLD", "5400"),
+    // seconds a cleared cause stays clear before triage closes its check(alert) or check(watch) row (settle.rs,
+    // triage_retire). measured: 69 of 169 machine-row reopens 12-16..12-23 came under 60m after the close (ar-11671)
+    ("TRIAGE_CLEAR_HOLD", "3600"),
     // the last readings of the alert watch (settle.rs)
     (
         "TRIAGE_ALERT_SEEN_FILE",
@@ -160,6 +163,10 @@ pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<Strin
         },
     }
 }
+
+/// Minutes a triage file stays evidence.
+// mechanism: four fleet-dispatch passes (*:12/15) with no triage rewrite mean triage stopped
+pub const SPENT_STALE_MIN: u64 = 60;
 
 /// A file a triage pass rewrites, when one wrote it in the last `stale_min` minutes and it reads.
 pub fn fresh(file: &Path, stale_min: u64, now: SystemTime) -> Option<Vec<u8>> {

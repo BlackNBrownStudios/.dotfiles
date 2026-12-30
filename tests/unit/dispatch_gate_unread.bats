@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # fleet-dispatch's gate reads are store ops: one that fails holds the start instead of reading as open (ar-11231).
-# shard-seconds: 2 (estimated: one bash shell, no sandbox)
 
 setup() {
   load '../vendor/bats-support/load'
@@ -14,7 +13,7 @@ setup() {
   run bash -c '. "$1/.local/src/fleet-dispatch/lib/pace.sh"
     dispatch_store() { return 64; }
     record_read() { :; }; cluster_words() { echo "the cluster is red"; }
-    DISPATCH_START_LOAD=0 DISPATCH_CPUS_ALLOWED="" DISPATCH_CPU_SAMPLES=""
+    DISPATCH_CPUS_ALLOWED="" DISPATCH_CPU_SAMPLES=""
     echo "gate: $(gate)"
     echo "load: $(load_why)"
     echo "machine: $(machine_why)"

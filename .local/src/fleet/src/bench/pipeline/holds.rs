@@ -5,7 +5,7 @@
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
-use crate::dispatch::{heldrows, key_text};
+use crate::dispatch::{heldrows, key_text, locks::hold_files};
 use crate::json::Value;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
@@ -24,13 +24,14 @@ fn text<'a>(it: &'a Value, key: &str) -> R<&'a str> {
     }
 }
 
-/// `held`: each queued item a reap step returns, with its hold.
-pub fn held(items: &[Value], now: i64) -> Option<String> {
-    let held = heldrows::Queue::of(items, now).held();
+/// `held`: each item of `heldrows::Queue::held`, with its hold, a file another item changes included.
+pub fn held(items: Vec<Value>) -> Option<String> {
+    let items = hold_files(items);
+    let held = heldrows::Queue::of(&items).held();
     let hits = held
         .iter()
         .map(|it| format!("{} ({})", key_text(it, "slug"), heldrows::why(it)));
-    line(hits.collect(), "queued on a gate its board row can carry")
+    line(hits.collect(), "queued on the gate of its board row")
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by

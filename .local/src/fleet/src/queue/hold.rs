@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 
 mod prcache;
 pub(super) mod redgreen;
+mod review;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
 pub(super) const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
@@ -69,6 +70,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The gates of the rows queued items take, read on the first item that names one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
+    /// The PRs of an add under way, which has no file to read them from (owning).
+    own_prs: String,
     /// The board rows queued items wait on, read on the first one asked (row_status).
     rows: HashMap<String, (gate::State, String)>,
     /// The `after:` slugs that read ok while still open, and why (Hold::cleared).
@@ -174,7 +177,7 @@ fn starts_word(s: &str, i: usize) -> bool {
 }
 
 /// `s` split after its leading digits, at least one: the number and the rest.
-fn split_digits(s: &str) -> Option<(&str, &str)> {
+pub(super) fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     (e > 0).then(|| s.split_at(e))
 }
@@ -300,6 +303,24 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
+/// The machine filers whose item a return may file a row for while an ask holds it: each files one
+/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
+/// the item's only home while the human decides (ar-12008).
+const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+
+/// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
+/// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
+/// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
+/// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
+pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
+    !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
+}
+
+/// Whether a return's gates, in board form and each pending (returnverbs named_gates), hold an ask.
+pub(crate) fn ask_gated(gates: &str) -> bool {
+    gates.split_whitespace().any(|g| g.starts_with("ask/"))
+}
+
 /// human_work: the human asked for this work: added --from human, or a #requested row.
 pub(crate) fn human_work(from: &str, tags: &str) -> bool {
     from == "human" || tags::requested(tags)
@@ -398,6 +419,7 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             taken: None,
+            own_prs: String::new(),
             rows: HashMap::new(),
             cleared: HashMap::new(),
             on_rows: None,
@@ -504,14 +526,8 @@ impl<'a> Eval<'a> {
             self.cleared.insert(slug.into(), why);
             return "ok".into();
         }
-        let dir = &self.w.dir;
-        let done = self.done.get_or_insert_with(|| {
-            store::done_days(dir)
-                .iter()
-                .flat_map(|d| store::items_in(d))
-                .collect()
-        });
-        let st = store::newest_done(Self::of_slug(done, slug))
+        let st = self
+            .done_of(slug)
             .and_then(|f| store::header(&f, "status"))
             .unwrap_or_default();
         if !st.is_empty() || !writers::row_shaped(slug) {
@@ -529,6 +545,18 @@ impl<'a> Eval<'a> {
             gate::State::Pending | gate::State::None => "",
         }
         .into()
+    }
+
+    /// The latest done file of `slug`; the done dirs are listed once per evaluation.
+    fn done_of(&mut self, slug: &str) -> Option<PathBuf> {
+        let dir = &self.w.dir;
+        let done = self.done.get_or_insert_with(|| {
+            store::done_days(dir)
+                .iter()
+                .flat_map(|d| store::items_in(d))
+                .collect()
+        });
+        store::newest_done(Self::of_slug(done, slug))
     }
 
     /// The first word of an `after:` value that is not finished: a live item, or a board row still open.
@@ -562,28 +590,6 @@ impl<'a> Eval<'a> {
             .get(id)
             .cloned()
             .unwrap_or((gate::State::Pending, String::new()))
-    }
-
-    fn pr_open(&mut self, r: &str) -> bool {
-        self.memo(&format!("pr:{r}"), |e| e.pr_state(r)) == "OPEN"
-    }
-
-    /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
-    /// slug, its author, is live or closed ok (ar-7583).
-    fn review_stack(&mut self, dep: &str, tags: &str, after: &str) -> String {
-        let a: Vec<&str> = after.split_whitespace().collect();
-        if dep.is_empty() || !has_word(tags, "validate") || a.len() != 1 {
-            return String::new();
-        }
-        let r = head(dep, "review_pr");
-        if r.is_empty() || !matches!(self.after_status(a[0]).as_str(), "ok" | "") {
-            return String::new();
-        }
-        if self.pr_open(&r) {
-            format!("{}={r}", a[0])
-        } else {
-            String::new()
-        }
     }
 
     /// hold_pending: who holds that agent-hold resource and why, or nothing once it is free or
@@ -711,14 +717,29 @@ impl<'a> Eval<'a> {
             .unwrap_or_default()
     }
 
-    /// desk_wait: the hold while that free resource goes to another waiter first, one start per
-    /// release; a desk:auth item waits while the human is away.
+    /// is_desk: whether that resource is a desk (`agent-hold desks`), one a session claims for its own use.
+    /// Any other hold is a pause, so its waiters take no desk turn: 38 items requeued behind the dispatch
+    /// pause started one per turn behind a head dispatch never started (ar-11679). An unreadable list keeps
+    /// the turn, as before it was read.
+    fn is_desk(&mut self, res: &str) -> bool {
+        let desks = self.memo("desks", |e| match run(&e.w.hold_bin, &["desks"], &[]) {
+            (0, out) => out,
+            _ => "?".into(),
+        });
+        desks == "?" || desks.lines().any(|l| l.trim() == res)
+    }
+
+    /// desk_wait: the hold while that free desk goes to another waiter first, one start per release; a
+    /// desk:auth item waits while the human is away, on any resource.
     fn desk_wait(&mut self, res: &str, tags: &str, file: &str) -> String {
         if file.is_empty() {
             return String::new();
         }
         if desk_class(tags) == "auth" && self.human_away() {
             return format!("hold:{res} (desk:auth waits for the human, away)");
+        }
+        if !self.is_desk(res) {
+            return String::new();
         }
         let st = self.memo(&format!("desk-start:{res}"), |e| e.desk_starting(res));
         if !st.is_empty() {
@@ -777,7 +798,7 @@ impl<'a> Eval<'a> {
         }
         if let Some((why, dead)) = self
             .tags_hold(tags, file, dep, desk_scan)
-            .or_else(|| self.taken_wait(dep))
+            .or_else(|| self.taken_wait(dep, &h.stack))
             .or_else(|| self.row_wait(dep))
         {
             (h.why, h.dead) = (why, dead);
@@ -804,16 +825,17 @@ impl<'a> Eval<'a> {
     /// The item at `file` waits on the gates of its own row and of each row it `takes:` (gate::Taken,
     /// ar-10219, ar-11125): a plan phase item would otherwise start a row past a gate promote holds it
     /// on. `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
-    /// file (hold::head reads none), or one that names no row.
-    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+    /// file (hold::head reads none), or one that names no row. `stack` is the review stack it starts on, if any.
+    fn taken_wait(&mut self, file: &str, stack: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
             return None;
         }
+        let reviewed = self.reviewed_rows(stack);
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys)
+            .wait(&keys, &reviewed)
     }
 
     /// The queued item at `file` waits while another item is ahead of it on a board row it works
@@ -847,38 +869,45 @@ impl<'a> Eval<'a> {
         }
         let mut h = Hold::default();
         let mut live: Vec<&str> = Vec::new();
+        let mut unmerged = String::new();
         let mut cleared: Vec<String> = Vec::new();
+        let own = owners::own_refs(Path::new(dep));
         for s in after.split_whitespace() {
-            match self.after_status(s).as_str() {
-                "ok" => cleared.extend(self.cleared.get(s).cloned()),
-                "" => live.push(s),
-                st => {
-                    h.dead = true;
-                    let (fix, see) = if st == ROW_DROPPED {
-                        (
-                            String::new(),
-                            format!(
-                                "its board row was dropped or is gone: agent-queue gate after/{s}"
-                            ),
-                        )
-                    } else {
-                        (
-                            format!("queue {s} again, or "),
-                            format!("who closed it and why: agent-queue show {s}"),
-                        )
-                    };
-                    h.why = format!("after {s} closed {st}, dead: it never releases ({fix}set after= without it); {see}");
-                    // The human's own work is theirs to drop: say so before a cleanup loop tries.
-                    if !file.is_empty() && human_work(&head(file, "from"), tags) {
-                        h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
-                    }
-                    return h;
+            let dead = match self.after_status(s).as_str() {
+                "" => {
+                    live.push(s);
+                    continue;
                 }
+                "ok" => match self.unmerged_review(s, &own) {
+                    None => {
+                        cleared.extend(self.cleared.get(s).cloned());
+                        continue;
+                    }
+                    Some((r, st)) if st == "CLOSED" => {
+                        format!("after {s} closed ok, but {r}, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row")
+                    }
+                    Some((r, _)) => {
+                        // The words of a pr: tag's hold: a reader takes what follows "after " as live slugs.
+                        unmerged = format!("pr:{r} not merged, which {s} reviewed");
+                        continue;
+                    }
+                },
+                st if st == ROW_DROPPED => format!("after {s} closed {st}, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/{s}"),
+                st => format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}"),
+            };
+            h.dead = true;
+            h.why = dead;
+            // The human's own work is theirs to drop: say so before a cleanup loop tries.
+            if !file.is_empty() && human_work(&head(file, "from"), tags) {
+                h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
             }
+            return h;
         }
-        if !live.is_empty() {
-            h.why = format!("after {}", live.join(" "));
-        }
+        h.why = if live.is_empty() {
+            unmerged
+        } else {
+            format!("after {}", live.join(" "))
+        };
         h.cleared = cleared.join("; ");
         h
     }
@@ -1035,7 +1064,7 @@ pub(super) mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// A program at `p` that runs `body` under sh.
-    pub(super) fn script(p: &Path, body: &str) -> String {
+    pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
         write(p, &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
         p.display().to_string()
@@ -1366,55 +1395,17 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_desk_reads_presence_for_an_auth_waiter_and_the_classes_for_two_classes_alone() {
-        let s = Scratch::new("hold-desk-lazy");
-        let mut w = world(&s);
-        let log = s.0.join("probes");
-        w.presence = script(
-            &s.0.join("bin/presence2"),
-            &format!("echo presence >> {}; echo here", log.display()),
-        );
-        w.hold_bin = script(
-            &s.0.join("bin/agent-hold2"),
-            &format!(
-                "case $1 in check) exit 0;; classes) echo classes >> {}; printf 'other\\t5\\tx\\nauth\\t1\\ty\\n';; esac",
-                log.display()
-            ),
-        );
-        let probes = || fs::read_to_string(&log).unwrap_or_default();
-        item(&w, "queued", "a", "tags: hold:desk\n");
-        let b = item(&w, "queued", "b", "tags: hold:desk\n");
-        let mut e = Eval::new(&w);
-        assert_eq!(
-            e.hold("", "hold:desk", &b, "", false).why,
-            "hold:desk (behind a, other)"
-        );
-        assert_eq!(
-            probes(),
-            "",
-            "one class and no auth waiter: neither is read"
-        );
-        let u = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
-        let mut e = Eval::new(&w);
-        assert_eq!(
-            e.hold("", "hold:desk", &b, "", false).why,
-            "hold:desk (behind u, auth)"
-        );
-        assert_eq!(e.hold("", "hold:desk desk:auth", &u, "", false).why, "");
-        assert_eq!(probes(), "presence\nclasses\n", "each once an evaluation");
-    }
-
-    #[test]
     fn a_held_resource_holds_unless_it_grants_the_items_names_and_the_desk_goes_by_class() {
         let s = Scratch::new("hold-desk");
         let mut w = world(&s);
         w.hold_bin = script(
             &s.0.join("bin/agent-hold2"),
             r#"case $1 in
-  check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
-  grants) echo ar-9;;
-  classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
-esac"#,
+      check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
+      grants) echo ar-9;;
+      desks) echo desk;;
+      classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
+    esac"#,
         );
         let granted = item(&w, "queued", "g", "row: ar:ar-9\n");
         let held = item(&w, "queued", "h", "");

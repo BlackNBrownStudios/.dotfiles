@@ -1,12 +1,11 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_gates.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 198 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_gates.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
 
 @test "committed rows: a pass promotes an agent row whose gates cleared, with no verdict; a pending gate does not" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   # 2026-11-19: ar-2894 (#at/2026-11-18/1800) sat 10h past its time and #after/ rows past their closed
   # row, as no pass read the board for committed rows while the queue was deep.
   project game beta "$SANDBOX/repos/game"

@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A start whose `wt new` finds no free worktree slot (exit 75, EX_TEMPFAIL) holds, never fails (ar-9531).
-# shard-seconds: 40 (an estimate for two pass tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 

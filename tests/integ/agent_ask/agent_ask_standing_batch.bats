@@ -2,7 +2,6 @@
 # agent-ask standing orders from precedent and the daily Decisions batch.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 7 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
@@ -24,7 +23,7 @@ seed_answered() {
   for n in 1 2; do seed_answered two approval "Open the door $n?" yes; done
   for n in yes no yes; do seed_answered mixed approval "Pick a door $n?" "$n"; done
   for n in 1 2 3; do seed_answered judged question "Merge PR $n?" yes judge; done
-  for n in 1 2 3; do seed_answered resumed approval "Send the post \"title $n\"?" yes human 'run: mkt answer x'; done
+  for n in 1 2 3; do seed_answered resumed approval "Send the post \"title $n\"?" yes human 'run: resume x'; done
   for n in 1 2 3; do seed_answered ordered approval "Rebase branch $n?" yes; done
   # ... another kind; answers older than STANDING_DAYS; a cancelled ask; long questions that differ only past 140 characters
   for n in 1 2 3; do seed_answered notice info "Read the notice $n?" yes; done

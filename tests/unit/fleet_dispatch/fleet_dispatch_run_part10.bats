@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run.bats (see its header), split off fleet_dispatch_run_part7.bats to keep each file under 220 s (ar-10489).
-# shard-seconds: 114 (main run 50370465881's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 
@@ -30,7 +29,7 @@ load 'run'
   line=$(grep 'pass steps: ' <<<"$output")
   for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap ask-held' 'reap landed' 'reap queued-merged' 'reap sessions' 'reap replays' 'reap orphans' \
       'reap held rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
-      exits beside pace room promote preempt top-ups floors fill 'rest (1 started)' judge; do
+      exits beside room promote floors fill 'rest (1 started)' judge; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
   done
   # The line is on stderr, which fleet-triage triage greps with TRIAGE_ERR_RE: a step name that matches it

@@ -16,6 +16,7 @@ pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod audit;
+pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;
@@ -24,6 +25,7 @@ pub mod cli;
 pub mod cmd;
 pub mod conf;
 pub mod dialog;
+pub mod factory;
 pub mod files;
 pub mod fleet_state;
 pub mod fmt;
@@ -37,7 +39,6 @@ pub mod merge_proof;
 pub mod names;
 pub mod parked;
 pub mod paths;
-pub mod pick;
 pub mod prefixes;
 pub mod priority;
 pub mod procmap;
@@ -65,6 +66,12 @@ pub fn whole(s: &str) -> Option<u64> {
     digits(s).then(|| s.parse().ok()).flatten()
 }
 
+/// `b` without its trailing newlines, as a shell `$(...)` drops them.
+pub fn trim_newlines(b: &[u8]) -> &[u8] {
+    let end = b.iter().rposition(|&c| c != b'\n').map_or(0, |i| i + 1);
+    &b[..end]
+}
+
 /// jq's truthiness: anything but null, false or missing.
 pub(crate) fn truthy(v: Option<&serde_json::Value>) -> bool {
     !matches!(
@@ -84,4 +91,63 @@ pub fn now_secs() -> u64 {
 /// clock `fleet::clock::now` and `hub_core::jobs::now` re-export.
 pub fn now() -> i64 {
     now_secs() as i64
+}
+
+/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
+/// end carries into the next, as timegm does.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
+pub fn median(v: &[f64]) -> Option<f64> {
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    let n = s.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(s[n / 2]),
+        _ => Some((s[n / 2 - 1] + s[n / 2]) / 2.0),
+    }
+}
+
+/// The nearest-rank `pct`th percentile of `sorted`: its item at rank ceil(n * pct / 100); none of none.
+pub fn percentile<T>(sorted: &[T], pct: usize) -> Option<&T> {
+    let rank = (sorted.len() * pct).div_ceil(100);
+    sorted.get(rank.saturating_sub(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn median_follows_jq() {
+        assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(&[4.0, 1.0]), Some(2.5));
+        assert_eq!(median(&[]), None);
+    }
+
+    #[test]
+    fn percentile_is_the_nearest_rank() {
+        let ten: Vec<i64> = (1..=10).collect();
+        assert_eq!(percentile(&ten, 50), Some(&5));
+        assert_eq!(percentile(&ten, 90), Some(&9));
+        assert_eq!(percentile(&ten, 95), Some(&10));
+        assert_eq!(percentile(&[10, 15], 90), Some(&15));
+        assert_eq!(percentile(&[7], 90), Some(&7));
+        assert_eq!(percentile::<i64>(&[], 90), None);
+    }
+
+    #[test]
+    fn days_from_civil_counts_leap_days_and_carries_past_month_end() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
+        assert_eq!(days_from_civil(2026, 2, 29), days_from_civil(2026, 3, 1));
+    }
 }

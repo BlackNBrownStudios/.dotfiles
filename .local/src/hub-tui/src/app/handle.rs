@@ -137,21 +137,15 @@ impl App {
         }
     }
 
-    /// The board, forecast, costs, settings and schedules reads; the rest go on to
+    /// The board, costs, settings and schedules reads; the rest go on to
     /// `handle_alerts`.
     fn handle_boards(&mut self, m: Msg) {
         match m {
             Msg::Boards(b) => {
-                self.controls.read(Some(&b.watch.state), None);
+                self.controls.read(&b.watch.state);
                 self.boards = Some(*b);
                 if self.boards_read.done() {
                     self.read_boards();
-                }
-            }
-            Msg::Forecast(f) => {
-                self.controls.read(None, Some(forecast::schedule(&f)));
-                if self.forecast_read.done() {
-                    self.read_forecast();
                 }
             }
             Msg::Costs(c) => {
@@ -309,6 +303,7 @@ impl App {
                 self.rv.cl.read = Some(r);
                 self.sync_changelog();
             }
+            Msg::ProjChangelog(want, r) => self.pv.cl.answer(&want, r),
             Msg::AppStatus(project, r) => {
                 self.rv.st.answer(&project, *r);
                 self.sync_changelog();
@@ -744,6 +739,8 @@ impl App {
         }
         if self.tab == Tab::Projects {
             self.read_proj_page();
+            self.pv.cl = Default::default();
+            self.read_proj_changelog();
         }
     }
 

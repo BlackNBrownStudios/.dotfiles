@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_floors.bats (see its header), split so CI shards can spread them (ar-8405).
 # The setup and fixtures all of them use are in fleet_dispatch_run_floors.bash beside it.
-# shard-seconds: 168 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_floors'
 
@@ -113,7 +112,7 @@ load 'fleet_dispatch_run_floors'
 
 
 
-@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and a full pace target holds its start" {
+@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and with every run unit held it does not start" {
   full_fleet
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss
