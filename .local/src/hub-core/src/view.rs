@@ -258,13 +258,16 @@ pub struct Opt {
 }
 
 /// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
-/// the search box's hint, the view (sort, search, pager; None is a plain list), its columns and
-/// rows, and what shows with no row and under the rows.
+/// the search box's hint, its own head when a section holds more than one table (its state chips
+/// beside it), the view (sort, search, pager; None is a plain list), its columns and rows, and
+/// what shows with no row and under the rows.
 #[derive(Serialize, Debug, Default)]
 pub struct Table {
     pub pre: &'static str,
     pub id: &'static str,
     pub hint: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<Head>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Summary>,
     pub cols: Vec<Col>,

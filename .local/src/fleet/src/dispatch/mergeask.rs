@@ -4,7 +4,7 @@
 //! approve a green one at its head (merge_ask); reap cancels a merge ask its PR no longer needs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! merge-ask-drop --why W < item   cancel the item's merge ask (`merge_ask: <id> <head>`) while it is pending (settle.sh reap_close_ok, settle_closed)
+//! merge-ask-drop --why W < item   cancel the item's merge ask (`merge_ask: <id> <head>`) while it is pending (reapclose.rs reap_close_ok, settle_closed)
 //! ask-drop --why W ID             cancel that ask while it is pending (hosts.sh)
 
 use super::brief::merge_approved;

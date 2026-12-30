@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage: a project switched #inbox/off (Flow's intake panel) keeps its inbox lines
+# notes inbox-triage: a project switched #inbox/off (Flow's intake panel) keeps its inbox lines
 # waiting (ar-6946). The real notes against a sandbox vault, as the other tests/integ/inbox_triage/*.bats files; without NOTES_BIN
 # every case skips.
 

@@ -67,7 +67,7 @@ pub(super) struct Reads {
     pub(super) items: Vec<Value>,
     /// The rows a live queue item names in `row:` or `takes:`.
     pub(super) linked: HashSet<Id>,
-    /// `notes board --json`, as text and parsed.
+    /// `notes board --json --waiting`, as text and parsed.
     pub(super) board_text: String,
     pub(super) board: Value,
     pub(super) gates: candidates::Gates,
@@ -82,7 +82,7 @@ pub(super) fn reads(input: &str) -> Result<Reads, String> {
     if !list.ok() {
         return Err("agent-queue list --json failed".into());
     }
-    let r = sys::read(&["notes", "board", "--json"], None);
+    let r = sys::read(&["notes", "board", "--json", "--waiting"], None);
     let board = r
         .ok()
         .then(|| json::parse(&r.out))
@@ -111,9 +111,11 @@ pub(super) fn reads(input: &str) -> Result<Reads, String> {
     })
 }
 
-fn linked(items: &[Value]) -> HashSet<Id> {
+/// The rows the items that are not done name.
+pub(super) fn linked<'a>(items: impl IntoIterator<Item = &'a Value>) -> HashSet<Id> {
     let mut out = HashSet::new();
-    for it in items.iter().filter(|it| field(it, "state") != "done") {
+    let live = items.into_iter().filter(|it| field(it, "state") != "done");
+    for it in live {
         let rows = std::iter::once(field(it, "row")).chain(field(it, "takes").split(' '));
         out.extend(
             rows.filter_map(|r| r.split_once(':'))
