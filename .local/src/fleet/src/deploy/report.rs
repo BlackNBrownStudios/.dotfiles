@@ -23,7 +23,7 @@ const LEGEND: &str = "
              lives there first, or use --only.
   STALE   -> --apply (and --missing) removes the dangling link, once its checkout is settled.
   MISLINKED -> a link row's path (.stow-local-links) links elsewhere; --apply (and --missing)
-             points it at the row's source.
+             points it at the row's source; a shared ~/.claude entry re-shares the account homes.
   RUNTIME -> --apply moves the directory out of the checkout to where its link stood.
   UNBUILT -> `dotfiles-autopull --now ~/.dotfiles` builds it; a build that fails is reported in
              ~/.cache/dotfiles-autopull/autopull.log. --apply builds nothing. One no crate
@@ -133,7 +133,9 @@ fn apply(s: &mut State) -> i32 {
     println!("dotfiles-deploy: repairing {} path(s)", s.findings.len());
     print!("{}", diffs(s));
     println!();
-    s.apply_all();
+    if s.apply_all() {
+        s.failed += reshare(&s.pub_dir);
+    }
     s.classify();
     if s.findings.is_empty() && s.failed == 0 {
         if s.only_missing {
@@ -154,6 +156,23 @@ fn apply(s: &mut State) -> i32 {
     );
     eprint!("{}", text(s));
     1
+}
+
+/// Every account home links one hop to the file `~/.claude/<entry>` resolved to when it was
+/// shared, so a repair that moved one re-shares them in the same pass (`claude-acct link`'s
+/// share step), or their sessions run on the old file: the fleet settings without its guards.
+fn reshare(pub_dir: &str) -> usize {
+    let c = crate::acct::accounts::Ctx::new(&Path::new(pub_dir).join(".local"));
+    match crate::acct::link::share_all(&c) {
+        0 => {
+            println!("  shared    ~/.claude again with every account home (claude-acct link)");
+            0
+        }
+        n => {
+            eprintln!("  FAIL  {n} account home entr(ies) not re-shared with ~/.claude (claude-acct link)");
+            n
+        }
+    }
 }
 
 /// The diff of each MIRROR copy whose content differs, DIFF_CAP lines each.
