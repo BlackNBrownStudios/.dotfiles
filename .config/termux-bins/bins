@@ -1,0 +1,2 @@
+# The Rust binaries termux-bins puts on the phone: "<crate dir under .local/src> <bin>" a line.
+notes-cli notes

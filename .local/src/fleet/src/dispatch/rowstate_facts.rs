@@ -3,7 +3,7 @@
 //! a row with the wrong owner.
 
 use super::candidates::{self, Input};
-use super::rowstate_contract::{bare_asks, Contract, Facts, Judged, Skip};
+use super::rowstate_contract::{Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, linked, plan_wait, reads, walk, Id};
 use super::{covered, picks, sys, verbs};
 use crate::ask::list;
@@ -67,8 +67,7 @@ fn story(items: &[Value]) -> HashSet<String> {
         .collect()
 }
 
-/// Why dispatch takes nothing of each project with an agent row, and the decision sheets the human
-/// answered among the bare #ask/<id> gates of those projects' open rows.
+/// Why dispatch takes nothing of each project with an agent row.
 fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
     let rows = board.at("rows").items().iter();
     let agent: Vec<&Value> = rows.filter(|r| field(r, "owner") == "agent").collect();
@@ -84,20 +83,6 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
         "notes projects failed, so which projects dispatch lists is unknown"
     })?;
     facts.unlisted = unlisted.into_iter().collect();
-    let asks: BTreeSet<&str> = agent
-        .into_iter()
-        .filter(|r| field(r, "state") == "open")
-        .filter(|r| {
-            let p = field(r, "project");
-            facts.off.contains_key(p) || facts.unlisted.contains_key(p)
-        })
-        .flat_map(bare_asks)
-        .collect();
-    let root = agent_core::asks::root();
-    let sheets = asks
-        .into_iter()
-        .filter(|id| candidates::sheet_answered(&root, id));
-    facts.sheets = sheets.map(str::to_string).collect();
     Ok(())
 }
 

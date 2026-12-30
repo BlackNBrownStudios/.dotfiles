@@ -27,8 +27,7 @@ pub(super) const CHANGELOG_LINES: usize = 100; // mechanism: a display length, t
 const ALL_SUBJECTS: usize = 100_000; // mechanism: git log -n's stand-in for no cap, every subject in range
 
 pub(super) fn die(msg: &str) -> i32 {
-    eprintln!("release-state: {msg}");
-    2
+    crate::die("release-state", msg)
 }
 
 /// The usage text, then `code`.
@@ -40,7 +39,7 @@ pub(super) fn usage(code: i32) -> i32 {
 
 /// The project's registry `branch`, else the checkout's default branch (merge_proof_branch).
 fn branch_of(reg: &project_map::Registry, proj: &str, repo: &str) -> String {
-    let b = scope::field(reg, proj, "branch");
+    let b = reg.field(proj, "branch");
     if !b.is_empty() {
         return b;
     }
@@ -361,7 +360,7 @@ fn shipped(
     prev: &str,
 ) -> (&'static str, String) {
     let repo = s.repo.as_str();
-    let path = scope::field(reg, proj, "path");
+    let path = reg.field(proj, "path");
     let branch = branch_of(reg, proj, repo);
     let ver = tags::tag_version(tag);
     let mut refs = vec![tag.to_string()];
@@ -440,7 +439,7 @@ fn merged(args: &[String]) -> i32 {
     let Some(s) = scope::tag_scope(&reg, &proj) else {
         return die(&format!("{proj} has no checkout, so no merges to read"));
     };
-    let path = scope::field(&reg, &proj, "path");
+    let path = reg.field(&proj, "path");
     let branch = branch_of(&reg, &proj, &s.repo);
     if branch.is_empty() {
         return die(&format!(

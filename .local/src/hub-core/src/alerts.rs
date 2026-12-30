@@ -14,6 +14,8 @@
 //!
 //! A source that cannot be read is an error line on the tab, never an empty (green) section.
 
+pub mod page;
+
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -92,7 +94,7 @@ pub struct Alert {
     pub about: Shown,
     pub action: Shown,
     /// The watch's `where:` (a host, path or label set): with `source` and `what` it names the
-    /// row, so `/api/alerts/row` finds it by these words exactly.
+    /// row, so the page's `sel` key (`page::key`) names it by these words exactly.
     #[serde(rename = "place")]
     pub location: String,
     /// The watch's last probe output, its lines as the probe printed them.
@@ -335,9 +337,8 @@ pub struct Counts {
     pub watches: usize,
     pub watches_tripped: usize,
     pub watches_error: usize,
-    pub watches_ok: usize,
     pub watches_new: usize,
-    /// Paused watches (their state counts in none of the four above) and quarantined ones.
+    /// Paused watches (their state counts in none of the three above) and quarantined ones.
     pub watches_paused: usize,
     pub watches_quarantined: usize,
     /// Alertmanager's rows, one a rule, and the alerts under them, one a place a rule fires in.
@@ -978,7 +979,6 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
         watches: watches.len(),
         watches_tripped: n("TRIP"),
         watches_error: n("ERROR"),
-        watches_ok: n("OK"),
         watches_new: n("new"),
         watches_paused: watches.iter().filter(|w| w.paused).count(),
         watches_quarantined: watches.iter().filter(|w| w.quarantine.is_some()).count(),

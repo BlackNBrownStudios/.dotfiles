@@ -65,7 +65,6 @@ impl RowGroup {
 pub fn says(reason: &str) -> &str {
     match reason {
         "ask" => "waiting on your answer",
-        "left" => "you answered leave",
         "secret" => "waiting on a secret from you",
         "hold" => "under a hold",
         "row" => "waiting on another row",
@@ -407,7 +406,7 @@ mod tests {
                 sorted("dm-3", NEXT, QUEUED, ""),
                 sorted("dm-4", ON_YOU, "ask", "kX1"),
                 sorted("dm-5", ON_YOU, "ask", "kX1"),
-                sorted("dm-6", ON_YOU, "left", "kX2"),
+                sorted("dm-6", ON_YOU, "secret", "kX2"),
                 sorted("dm-7", ON_DATE, "date", "2027-01-02/0900"),
                 sorted("dm-8", ON_DATE, "date", "2026-12-31/0900"),
                 // behind dm-11, which is behind the question on DM-4
@@ -436,7 +435,7 @@ mod tests {
         );
         assert_eq!(
             c.reasons().unwrap(),
-            "3 waiting on another row, 2 waiting on your answer, 1 behind another row in the same area, 1 you answered leave, 1 waiting on a PR",
+            "3 waiting on another row, 2 waiting on your answer, 1 behind another row in the same area, 1 waiting on a PR, 1 waiting on a secret from you",
             "an ask already answered is no new question"
         );
         let s = c.sorted.unwrap();

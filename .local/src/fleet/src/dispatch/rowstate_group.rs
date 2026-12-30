@@ -47,7 +47,7 @@ const KINDS: [(&str, &str); 7] = [
 
 fn waits(reason: &'static str, on: impl Into<String>) -> Group {
     let group = match reason {
-        "ask" | "left" | "secret" | "yours" => ON_YOU,
+        "ask" | "secret" | "yours" => ON_YOU,
         "gate" => STUCK,
         "date" => ON_DATE,
         _ => ON_WORK,
@@ -56,8 +56,7 @@ fn waits(reason: &'static str, on: impl Into<String>) -> Group {
     Group { group, reason, on }
 }
 
-/// What a gate names once its kind is off: an ask by its id alone, without its `/line`, `/project` or
-/// `/left`.
+/// What a gate names once its kind is off: an ask by its id alone, without its `/line`.
 fn named<'a>(prefix: &str, tag: &'a str) -> Option<&'a str> {
     let rest = tag.strip_prefix(prefix)?;
     match prefix {
@@ -74,11 +73,6 @@ fn gate<'a>(tags: impl Iterator<Item = &'a str> + Clone) -> Option<Group> {
     })
 }
 
-/// The row was left on the board by the human's own answer, so its ask is not a question any more.
-fn left(tag: &str) -> bool {
-    tag.starts_with("ask/") && tag.ends_with("/left")
-}
-
 pub(super) fn of(f: &Facts) -> Group {
     let plain = |group, reason| Group {
         group,
@@ -93,22 +87,10 @@ pub(super) fn of(f: &Facts) -> Group {
         "parent" => return waits("child", ""),
         _ => {}
     }
-    let never = |(tag, dead): &&(&str, bool)| *dead && !left(tag);
-    if let Some((tag, _)) = f.open.iter().find(never) {
+    if let Some((tag, _)) = f.open.iter().find(|(_, dead)| *dead) {
         return waits("gate", *tag);
     }
     let tags = f.open.iter().map(|(t, _)| *t);
-    let asked = gate(tags.clone().filter(|t| !left(t)));
-    let answered = || {
-        let tags = tags.clone().filter(|t| left(t));
-        let on: Vec<&str> = tags.filter_map(|t| named("ask/", t)).collect();
-        (!on.is_empty()).then(|| waits("left", on.join(", ")))
-    };
-    // a question still open comes before the answer, and the answer before what clears by itself
-    let open = match asked {
-        Some(g) if matches!(g.reason, "ask" | "secret") => Some(g),
-        other => answered().or(other),
-    };
     // the last of its dates is when it starts
     let date = || {
         f.open
@@ -116,7 +98,8 @@ pub(super) fn of(f: &Facts) -> Group {
             .filter_map(|(t, _)| t.strip_prefix("at/"))
             .max()
     };
-    open.or_else(|| gate(f.coming.into_iter()))
+    gate(tags)
+        .or_else(|| gate(f.coming.into_iter()))
         .or_else(|| f.ahead.map(|id| waits("area", id)))
         .or_else(|| f.file.map(|by| waits("file", by)))
         .or_else(|| f.besides.map(|(reason, on)| waits(reason, on)))
@@ -197,16 +180,6 @@ mod tests {
             dead("ask/a1/yes", &["ask/a2", "after/gm-1"]),
             is(STUCK, "gate", "ask/a1/yes")
         );
-        // NEGATIVE CONTROL: the human's own leave holds the row by their word
-        assert_eq!(dead("ask/a1/left", &[]), is(ON_YOU, "left", "a1"));
-    }
-
-    #[test]
-    fn an_answered_leave_is_told_from_a_question_still_open() {
-        let reason = |open: &[&str]| read("human", open).1;
-        assert_eq!(read("human", &["ask/a1/left"]), is(ON_YOU, "left", "a1"));
-        assert_eq!(reason(&["ask/a1/left", "after/gm-1"]), "left");
-        assert_eq!(reason(&["ask/a1/left", "ask/a2"]), "ask");
     }
 
     #[test]

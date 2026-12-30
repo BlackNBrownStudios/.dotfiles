@@ -524,7 +524,7 @@ impl Land {
                 return Vec::new();
             }
         };
-        let project = super::place::registry().map_or(repo.clone(), |r| r.canonical(&repo));
+        let project = crate::registry().map_or(repo.clone(), |r| r.canonical(&repo));
         let (queued, checks) = self.queued_roles(&project);
         let mut after = AfterMerge {
             land: self,

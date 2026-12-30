@@ -76,6 +76,17 @@ const kbUi = (() => {
     `<button type="submit" class="btn primary" id="${esc(id)}-go" data-pending="${esc(id)}">${esc(o.submit || "Save")}</button></div>` +
     `</form></dialog>`;
 
+  // A sheet: a dialog of controls that act as they change (a table's filters), so no form and no
+  // submit, only Done; its close button takes focus. Its body is .kb-dlg-sb, not .kb-dlg-b, whose field
+  // rules would follow the controls if the page lays them out in place while it is shut (agent-web's
+  // filter bar on a desk). o.cls adds the page's own class to the <dialog>.
+  const sheet = (id, title, body, o = {}) =>
+    `<dialog class="kb-dlg${o.cls ? ` ${esc(o.cls)}` : ""}" id="${esc(id)}" aria-labelledby="${esc(id)}-t">` +
+    `<div class="kb-dlg-h"><h2 id="${esc(id)}-t">${esc(title)}</h2>` +
+    `<button type="button" class="kb-dlg-x" data-dlgclose aria-label="Close" autofocus>&times;</button></div>` +
+    `<div class="kb-dlg-sb">${body}</div>` +
+    `<div class="kb-dlg-foot"><button type="button" class="btn primary" data-dlgclose>Done</button></div></dialog>`;
+
   // Mount a dialog once, at the end of <body>, outside every tab's repainted element, so a re-read
   // under it never wipes what is being typed. Returns the element.
   const dialogMount = (id, title, body, o) => {
@@ -117,5 +128,5 @@ const kbUi = (() => {
     });
   }
 
-  return { esc, secHead, pageHead, fold, errPanel, clamp2, clamp1, rec2, tblRec, dialog, dialogButton, dialogMount, dialogOpen, dialogClose, dialogSay };
+  return { esc, secHead, pageHead, fold, errPanel, clamp2, clamp1, rec2, tblRec, dialog, sheet, dialogButton, dialogMount, dialogOpen, dialogClose, dialogSay };
 })();
