@@ -518,6 +518,19 @@ fn put_lands(items: &mut [Value], bench: &Path) {
     }
 }
 
+/// The listing as `--json` prints it, one item a line, `lands` put on the open ones unless `--keys`
+/// picked the fields.
+fn print_json(mut items: Vec<Value>, lands: bool) -> i32 {
+    if lands {
+        put_lands(
+            &mut items,
+            &agent_core::store::env_dir("FLEET_BENCH_DIR", "bench"),
+        );
+    }
+    super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
+    0
+}
+
 /// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
 pub fn list(args: &[String]) -> i32 {
     let env = match env() {
@@ -556,14 +569,7 @@ pub fn list(args: &[String]) -> i32 {
     };
     items.retain(|i| a.queued.keeps(i));
     if a.json_out {
-        if a.keys.is_empty() {
-            put_lands(
-                &mut items,
-                &agent_core::store::env_dir("FLEET_BENCH_DIR", "bench"),
-            );
-        }
-        super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
-        return 0;
+        return print_json(items, a.keys.is_empty());
     }
     if items.is_empty() {
         super::reads::print(&[format!(
