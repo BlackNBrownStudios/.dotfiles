@@ -330,7 +330,10 @@ impl Run<'_> {
         let slug = self.slug;
         let lrc = crate::land::landing::land(pr, slug);
         if lrc == 0 {
-            let (drc, how) = (&self.drc, if self.unproven { "" } else { " with no review" });
+            let (drc, how) = (
+                &self.drc,
+                if self.unproven { "" } else { " with no review" },
+            );
             say(
                 TOOL,
                 &format!("direct-land: {slug} landed as #{pr}, by {drc}{how}"),

@@ -318,8 +318,8 @@ trainee_killed() {
   kernel_oom opencode 't\x2dother'
   trainee_killed
   refute_output --partial 'run-oomed: an OOM kill'
-  # An unproven run that did not end clean is the trainee reject, which files it by what ended its session.
-  assert_output --partial 'trainee-reject: t-one is back in the queue, on claude'
+  # An unproven run's diff is read however it ended: its half diff goes the PR way, and the worktree is put back after.
+  assert_output --partial 'direct-land: t-one'
   [ ! -e "$w/menu.md" ] || fail "the half diff was not put back: $output"
 }
 
@@ -725,9 +725,9 @@ trainee_killed() {
   assert_success; assert_output --partial 'direct-land: #77 waits on a second agent'"'"'s review; d-crit is in review'
   assert_not_called 'gh pr close'
   assert_equal "$(jq -r .state <<<"$(agent-queue show d-crit --json)")" review
-  # A row no direct run took, and one not running, are no run's tail.
+  # A row no sandboxed run took, and one not running, are no run's tail.
   land t-one
-  assert_failure 2; assert_output --partial 'direct-land: no direct run took t-one'
+  assert_failure 2; assert_output --partial 'direct-land: no sandboxed run took t-one'
   land d-fail
   assert_failure 2; assert_output --partial 'direct-land: d-fail is queued, not running'
 }
