@@ -80,7 +80,7 @@ A switch is a read of an environment name that holds a limit, time or count word
 
 ## Hooks
 
-Hooks, guards and stop scripts have no settings rows: each always runs, and changing or stopping one is a PR to its file. ar-11682 deleted the 33 `hook.*.MODE` rows, `hooklib.hook_mode` and `agent-core settings hook-mode`. An old `hook.*.MODE` override row is read by nothing; `settings stale` lists it with any other override that has no row.
+Hooks, guards and stop scripts have no settings rows: each always runs, and changing or stopping one is a PR to its file. An old `hook.*.MODE` override row is read by nothing; `settings stale` lists it with any other override that has no row.
 
 ## Readers
 
@@ -132,7 +132,7 @@ A conf line's default carries its reason in the comment block directly above it,
 
 ## Where the overrides live
 
-`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` when the hub's audited route ran the command (`AGENT_AUDITED` is its pid, the test `lib/audit.sh` makes, and none of `SETTINGS_AGENT_ENV` is set) and `hand` otherwise. Only `agent_core::settings::write` writes the file (the `settings` CLI, `.local/src/fleet/src/settings_cli/`, calls it), under a lock, replacing it whole, and dropping ended windows as it writes. Each set and end also appends a line to `history.jsonl` beside it.
+`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` when the hub's audited route ran the command (`AGENT_AUDITED` is its pid, the test `lib/audit.sh` makes, and none of `SETTINGS_AGENT_ENV` is set) and `hand` otherwise. Only `agent_core::settings::write` writes the file, under a lock, replacing it whole, and dropping ended windows as it writes. Each set and end also appends a line to `history.jsonl` beside it.
 
 The file syncs across hosts with the rest of the store (`store-sync`), so a set on one host reaches every host's readers. Its merge goes row by row: a set on each host keeps both, a row one host ended stays ended, and a row both hosts changed differently keeps the one that moved from the last common copy. The lock and temp files stay on each host.
 
