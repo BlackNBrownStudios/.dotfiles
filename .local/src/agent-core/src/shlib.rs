@@ -87,7 +87,9 @@ pub fn agent_pane_scopes() -> Vec<String> {
     let lead = "AGENT_PANE_SCOPES=(";
     let line = AGENT_UNITS.lines().find_map(|l| l.strip_prefix(lead));
     let body = line.and_then(|l| l.split(')').next()).unwrap_or_default();
-    body.split_whitespace().map(|w| w.trim_matches('\'').to_string()).collect()
+    body.split_whitespace()
+        .map(|w| w.trim_matches('\'').to_string())
+        .collect()
 }
 
 /// panel-palette.sh's colour `name` (C_BOLD, C_DIM...) as its escape sequence, empty when

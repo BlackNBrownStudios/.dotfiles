@@ -17,9 +17,13 @@ pub(super) enum Took {
 
 /// `cmd`'s stdout with the trailing newline gone, None unless it exits 0; `input` goes to its stdin.
 fn out(cmd: &mut Command, input: Option<&str>) -> Option<String> {
-    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
     let mut child = crate::spawn(cmd).ok()?;
     if let (Some(text), Some(mut w)) = (input, child.stdin.take()) {
         let _ = w.write_all(text.as_bytes());
@@ -57,12 +61,18 @@ impl Lease {
 
     /// The remote's URL: store.env's, else the store clone's own.
     pub(super) fn url_of(&self, remote: &str) -> Option<String> {
-        let u = if remote == "origin" { &self.urls.0 } else { &self.urls.1 };
+        let u = if remote == "origin" {
+            &self.urls.0
+        } else {
+            &self.urls.1
+        };
         if !u.is_empty() {
             return Some(u.clone());
         }
         let mut g = Command::new("git");
-        g.arg("-C").arg(&self.store).args(["remote", "get-url", remote]);
+        g.arg("-C")
+            .arg(&self.store)
+            .args(["remote", "get-url", remote]);
         out(&mut g, None).filter(|u| !u.is_empty())
     }
 
@@ -73,14 +83,19 @@ impl Lease {
     /// Its lease tip into refs/lease/<remote>/<lease>, removed when it has none. A tip this machine
     /// already has (its own last write) costs one ls-remote; any other comes in shallow.
     pub(super) fn fetch(&self, remote: &str) -> bool {
-        let Some(u) = self.url_of(remote) else { return false };
+        let Some(u) = self.url_of(remote) else {
+            return false;
+        };
         if !self.ldir.is_dir() {
             let mut init = Command::new("git");
             if !ok(init.args(["init", "-q", "--bare"]).arg(&self.ldir)) {
                 return false;
             }
         }
-        let Some(tip) = out(self.net(remote).args(["ls-remote", &u, &self.refname()]), None) else {
+        let Some(tip) = out(
+            self.net(remote).args(["ls-remote", &u, &self.refname()]),
+            None,
+        ) else {
             return false;
         };
         let tip = tip.split_whitespace().next().unwrap_or_default();
@@ -88,11 +103,20 @@ impl Lease {
         if tip.is_empty() {
             ok(self.lgit().args(["update-ref", "-d", &local]));
             true
-        } else if ok(self.lgit().args(["cat-file", "-e", &format!("{tip}^{{commit}}")])) {
+        } else if ok(self
+            .lgit()
+            .args(["cat-file", "-e", &format!("{tip}^{{commit}}")]))
+        {
             ok(self.lgit().args(["update-ref", &local, tip]))
         } else {
             let mut f = self.net(remote);
-            f.arg("-C").arg(&self.ldir).args(["fetch", "-q", "--depth=1", "--no-write-fetch-head", &u]);
+            f.arg("-C").arg(&self.ldir).args([
+                "fetch",
+                "-q",
+                "--depth=1",
+                "--no-write-fetch-head",
+                &u,
+            ]);
             ok(f.arg(format!("+{}:{local}", self.refname())))
         }
     }
@@ -100,11 +124,20 @@ impl Lease {
     /// The lease as last fetched from `remote`: its tip, holder ("-" for none) and expiry (0 for none).
     pub(super) fn read_lease(&self, remote: &str) -> (Option<String>, String, i64) {
         let mut rev = self.lgit();
-        let Some(tip) = out(rev.args(["rev-parse", "-q", "--verify", &self.rref(remote)]), None) else {
+        let Some(tip) = out(
+            rev.args(["rev-parse", "-q", "--verify", &self.rref(remote)]),
+            None,
+        ) else {
             return (None, "-".into(), 0);
         };
-        let body = out(self.lgit().args(["show", &format!("{tip}:lease")]), None).unwrap_or_default();
-        let get = |k: &str| body.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_default().to_string();
+        let body =
+            out(self.lgit().args(["show", &format!("{tip}:lease")]), None).unwrap_or_default();
+        let get = |k: &str| {
+            body.lines()
+                .find_map(|l| l.strip_prefix(k))
+                .unwrap_or_default()
+                .to_string()
+        };
         let h = get("holder=");
         let e = get("expires=").parse().unwrap_or(0);
         (Some(tip), if h.is_empty() { "-".into() } else { h }, e)
@@ -118,10 +151,16 @@ impl Lease {
             msg.push_str(&format!(", pinned by {by}"));
         }
         let lease = format!("holder={who}\nexpires={exp}\n");
-        let Some(blob) = out(self.lgit().args(["hash-object", "-w", "--stdin"]), Some(&lease)) else {
+        let Some(blob) = out(
+            self.lgit().args(["hash-object", "-w", "--stdin"]),
+            Some(&lease),
+        ) else {
             return false;
         };
-        let Some(tree) = out(self.lgit().arg("mktree"), Some(&format!("100644 blob {blob}\tlease\n"))) else {
+        let Some(tree) = out(
+            self.lgit().arg("mktree"),
+            Some(&format!("100644 blob {blob}\tlease\n")),
+        ) else {
             return false;
         };
         let mut commit = self.lgit();
@@ -133,7 +172,9 @@ impl Lease {
             return false;
         };
         let mut p = self.net(remote);
-        ok(p.arg("-C").arg(&self.ldir).args(["push", "-q", &u, &format!("{c}:{}", self.refname())]))
+        ok(p.arg("-C")
+            .arg(&self.ldir)
+            .args(["push", "-q", &u, &format!("{c}:{}", self.refname())]))
     }
 
     /// This machine (or `who`, a pin) holds the lease on `remote` until `exp`, or another holds it
@@ -147,7 +188,12 @@ impl Lease {
             }
             let (tip, h, e) = self.read_lease(remote);
             self.prev = h.clone();
-            if !over && tip.is_some() && h != "-" && h != self.me && (self.pinned() || e > self.now()) {
+            if !over
+                && tip.is_some()
+                && h != "-"
+                && h != self.me
+                && (self.pinned() || e > self.now())
+            {
                 (self.holder, self.held_to) = (h, e);
                 return Took::Other;
             }
@@ -166,7 +212,8 @@ impl Lease {
     pub(super) fn take(&mut self, who: &str) -> Took {
         let exp = self.now() + TTL_S;
         let mine = self.own_record();
-        (self.holder, self.held_to, self.source, self.take_why) = (String::new(), 0, String::new(), String::new());
+        (self.holder, self.held_to, self.source, self.take_why) =
+            (String::new(), 0, String::new(), String::new());
         let mut o = "the store names no origin";
         if self.url_of("origin").is_some() {
             match self.take_on("origin", exp, false, who) {
@@ -190,7 +237,8 @@ impl Lease {
                     return Took::Other;
                 }
                 Took::Refused => {
-                    self.take_why = "origin answered but refused both writes of the lease branch".into();
+                    self.take_why =
+                        "origin answered but refused both writes of the lease branch".into();
                     return Took::NoAnswer;
                 }
                 Took::NoAnswer => o = "origin did not answer",
@@ -217,7 +265,8 @@ impl Lease {
                 if self.holder != self.me && (self.held_to > self.now() || self.pinned()) {
                     return Took::Other;
                 }
-                self.take_why = format!("{o}, and backup's lease is older than this machine's record");
+                self.take_why =
+                    format!("{o}, and backup's lease is older than this machine's record");
                 Took::NoAnswer
             }
             Took::Other => {
@@ -263,7 +312,11 @@ impl Lease {
     /// writes first decides: backup alone when the store has no origin, never a backup read because
     /// origin did not answer, since a backup write a pin missed still names the old holder.
     pub(super) fn verify(&mut self) -> bool {
-        let r = if self.url_of("origin").is_some() { "origin" } else { "backup" };
+        let r = if self.url_of("origin").is_some() {
+            "origin"
+        } else {
+            "backup"
+        };
         if !self.fetch(r) {
             return true;
         }
@@ -276,7 +329,10 @@ impl Lease {
             return true;
         }
         self.save(&h, e, r);
-        println!("fleet-lease: {r} names {h} as the holder of the {} lease, so {} stops its singletons", self.name, self.me);
+        println!(
+            "fleet-lease: {r} names {h} as the holder of the {} lease, so {} stops its singletons",
+            self.name, self.me
+        );
         (self.holder, self.held_to, self.read_on) = (h, e, r.into());
         false
     }

@@ -2,7 +2,10 @@
 //! tenure, holder, units, singletons, homes), and status, check, pin and log.
 
 use super::take::{ok, Took};
-use super::{die, executable, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES, TOOLS_TEXTFILES, TTL_S, UNITS, VERBS};
+use super::{
+    die, executable, hm, lane_word, sibling, words, Lease, LAPSE_PAGE_S, MARGIN_S, TEXTFILES,
+    TOOLS_TEXTFILES, TTL_S, UNITS, VERBS,
+};
 use crate::json::Value;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -17,7 +20,10 @@ pub(super) fn print_lines(lines: &[String]) -> i32 {
 /// `${XDG_CONFIG_HOME:-$HOME/.config}/<rel>`.
 fn config(rel: &str) -> String {
     let home = agent_core::session::home().display().to_string();
-    format!("{}/{rel}", crate::var_or("XDG_CONFIG_HOME", &format!("{home}/.config")))
+    format!(
+        "{}/{rel}",
+        crate::var_or("XDG_CONFIG_HOME", &format!("{home}/.config"))
+    )
 }
 
 /// The hosts the human pins `fleet` to, the usual pin first, one a line, comments and blanks left out
@@ -27,7 +33,11 @@ pub(super) fn homes() -> i32 {
     let file = crate::var_or("FLEET_LEASE_HOMES_FILE", &config("agentctl/lease-homes"));
     let text = std::fs::read_to_string(file).unwrap_or_default();
     for l in text.lines() {
-        let w: String = l.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c)).collect();
+        let w: String = l
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c))
+            .collect();
         if w.starts_with(|c: char| c.is_ascii_alphanumeric()) {
             println!("{w}");
         }
@@ -38,7 +48,11 @@ pub(super) fn homes() -> i32 {
 /// `systemctl --user <args>` exits 0, quiet.
 fn systemctl(args: &[&str]) -> bool {
     let mut s = Command::new("systemctl");
-    s.arg("--user").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    s.arg("--user")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     crate::status(&mut s).is_ok_and(|s| s.success())
 }
 
@@ -61,8 +75,16 @@ impl Lease {
     /// The current lease's persistent singleton units: FLEET_LEASE_UNITS (fleet's, default agent-web,
     /// only an enabled one started), and each KIND=persistent singleton lane whose conf names this lease.
     pub(super) fn units(&self) -> Vec<String> {
-        let mut v = if self.name == "fleet" { words("FLEET_LEASE_UNITS", UNITS) } else { vec![] };
-        v.extend(self.lanes(true).iter().map(|n| format!("agentctl@{n}.service")));
+        let mut v = if self.name == "fleet" {
+            words("FLEET_LEASE_UNITS", UNITS)
+        } else {
+            vec![]
+        };
+        v.extend(
+            self.lanes(true)
+                .iter()
+                .map(|n| format!("agentctl@{n}.service")),
+        );
         v
     }
 
@@ -72,23 +94,48 @@ impl Lease {
     /// ExecStart) for a singleton lane of this lease.
     pub(super) fn singletons(&self) -> Vec<String> {
         let mut v = self.units();
-        v.extend(self.lanes(false).iter().map(|n| format!("agentctl@{n}.service")));
-        let dir = PathBuf::from(crate::var_or("FLEET_LEASE_UNIT_DIR", &config("systemd/user")));
+        v.extend(
+            self.lanes(false)
+                .iter()
+                .map(|n| format!("agentctl@{n}.service")),
+        );
+        let dir = PathBuf::from(crate::var_or(
+            "FLEET_LEASE_UNIT_DIR",
+            &config("systemd/user"),
+        ));
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "service")).collect())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "service"))
+                    .collect()
+            })
             .unwrap_or_default();
-        files.sort_by(|a, b| crate::ere::collate(&a.display().to_string(), &b.display().to_string()));
+        files.sort_by(|a, b| {
+            crate::ere::collate(&a.display().to_string(), &b.display().to_string())
+        });
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap_or_default();
-            let gate = text.lines().find(|l| (l.starts_with("ExecCondition=") || l.starts_with("ExecStart=")) && l.contains("fleet-lease "));
+            let gate = text.lines().find(|l| {
+                (l.starts_with("ExecCondition=") || l.starts_with("ExecStart="))
+                    && l.contains("fleet-lease ")
+            });
             let Some(line) = gate else { continue };
             let after = &line[line.rfind("fleet-lease ").unwrap_or(0) + "fleet-lease ".len()..];
-            let lane: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || "@._-".contains(*c)).collect();
+            let lane: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || "@._-".contains(*c))
+                .collect();
             if lane.is_empty() || VERBS.contains(&lane.as_str()) {
                 continue;
             }
             if self.singleton(&lane) && self.lease_of(&lane) == self.name {
-                v.push(f.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                v.push(
+                    f.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
         }
         let mut seen = std::collections::HashSet::new();
@@ -101,7 +148,10 @@ impl Lease {
     fn follow(&self, holds: bool) {
         for u in self.units() {
             if holds {
-                if systemctl(&["is-enabled", "-q", &u]) && !systemctl(&["is-active", "-q", &u]) && systemctl(&["start", "--no-block", &u]) {
+                if systemctl(&["is-enabled", "-q", &u])
+                    && !systemctl(&["is-active", "-q", &u])
+                    && systemctl(&["start", "--no-block", &u])
+                {
                     println!("fleet-lease: started {u}");
                 }
             } else if systemctl(&["is-active", "-q", &u]) {
@@ -121,27 +171,44 @@ impl Lease {
     /// units: another machine holds the lease, or this one never takes it. A peer that cannot tell (no
     /// remote answered) keeps its copy until one answers.
     fn unpublish(&self) {
-        let gone = |what: &str| println!("fleet-lease: removed {what}: {} does not hold the {} lease", self.me, self.name);
+        let gone = |what: &str| {
+            println!(
+                "fleet-lease: removed {what}: {} does not hold the {} lease",
+                self.me, self.name
+            )
+        };
         let files = if self.name == "fleet" {
             // Sentinel's state (watch-companion-loop): the holder pushes its own to every peer with a
             // `.holder` file naming who pushed it. A set with none is this machine's own, from a tenure it
             // no longer holds, and every reader here would show its frozen verdicts as current (ar-7981).
             let home = agent_core::session::home().display().to_string();
-            let state = PathBuf::from(crate::var_or("SENTINEL_STATE", &format!("{home}/.local/state/watch-companion")));
-            if state.is_dir() && !state.join(".holder").exists() && std::fs::remove_dir_all(&state).is_ok() {
+            let state = PathBuf::from(crate::var_or(
+                "SENTINEL_STATE",
+                &format!("{home}/.local/state/watch-companion"),
+            ));
+            if state.is_dir()
+                && !state.join(".holder").exists()
+                && std::fs::remove_dir_all(&state).is_ok()
+            {
                 gone("Sentinel's state");
             }
             // The pool ledger (pool-test-failures sync, run by fleet-state): a copy from a past tenure is
             // days old, and the next holder rebuilds it. The local gate's test-failures.tsv stays.
             let mut drop = Command::new(sibling("pool-test-failures"));
-            if let Ok(o) = crate::output(drop.arg("drop").stdin(Stdio::null()).stderr(Stdio::inherit())) {
+            if let Ok(o) = crate::output(
+                drop.arg("drop")
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::inherit()),
+            ) {
                 String::from_utf8_lossy(&o.stdout).lines().for_each(gone);
             }
             words("FLEET_LEASE_TEXTFILES", TEXTFILES)
         } else {
             words("FLEET_LEASE_TOOLS_TEXTFILES", TOOLS_TEXTFILES)
         };
-        let Some(d) = crate::promtext::textfile_dir() else { return };
+        let Some(d) = crate::promtext::textfile_dir() else {
+            return;
+        };
         for f in files {
             let p = PathBuf::from(&d).join(&f);
             if p.exists() && std::fs::remove_file(&p).is_ok() {
@@ -163,21 +230,43 @@ impl Lease {
         let (me, name) = (&self.me, &self.name);
         let mark = self.sync.join(format!("paged-{name}"));
         let key = format!("fleet-lease-lapsed:{name}");
-        let decides = if self.url_of("origin").is_some() { "origin" } else { "backup" };
+        let decides = if self.url_of("origin").is_some() {
+            "origin"
+        } else {
+            "backup"
+        };
         let notify = crate::env_set("FLEET_LEASE_NOTIFY").unwrap_or_else(|| {
-            crate::which("agent-notify").map_or_else(|| format!("{}/.local/bin/agent-notify", agent_core::session::home().display()), |p| p.display().to_string())
+            crate::which("agent-notify").map_or_else(
+                || {
+                    format!(
+                        "{}/.local/bin/agent-notify",
+                        agent_core::session::home().display()
+                    )
+                },
+                |p| p.display().to_string(),
+            )
         });
         let quiet = |c: &mut Command| {
-            let _ = crate::status(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
+            let _ = crate::status(
+                c.stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null()),
+            );
         };
-        if self.pinned() && holder != me && self.read_on == decides && exp + LAPSE_PAGE_S <= self.now() {
+        if self.pinned()
+            && holder != me
+            && self.read_on == decides
+            && exp + LAPSE_PAGE_S <= self.now()
+        {
             if !executable(&notify) {
                 eprintln!("fleet-lease: {holder} stopped renewing the pinned {name} lease, and no agent-notify at {notify} pages it");
                 return;
             }
             let body = format!("{holder} holds the pinned {name} lease and stopped renewing it: it lapsed at {}, seen from {me}. Dispatch, Sentinel and agent-web run nowhere until {holder} is back, or until you pin another host: fleet-lease pin <host>.", hm(exp));
             let title = format!("Fleet lease holder down: {holder}");
-            quiet(Command::new(&notify).args(["-p", "urgent", "-k", "safety", "-d", &key, "-t", &title, &body]));
+            quiet(Command::new(&notify).args([
+                "-p", "urgent", "-k", "safety", "-d", &key, "-t", &title, &body,
+            ]));
             if !mark.exists() {
                 println!("fleet-lease: paged urgent: {holder} stopped renewing the pinned {name} lease (lapsed at {})", hm(exp));
             }
@@ -240,7 +329,10 @@ impl Lease {
                 // unpinned lease is no longer this machine's to renew.
                 _ => {
                     holds = self.held(0);
-                    eprintln!("fleet-lease: {me} could not renew or take the {} lease: {}", self.name, self.take_why);
+                    eprintln!(
+                        "fleet-lease: {me} could not renew or take the {} lease: {}",
+                        self.name, self.take_why
+                    );
                     if holds || (self.own_record() && self.pinned()) {
                         self.failed = true;
                     }
@@ -262,7 +354,8 @@ impl Lease {
     /// before the rm: a half-removed lease.git is no repo, so `git -C` there would find the store above it.
     fn drop_cache(&self) {
         let max = crate::env_i64("FLEET_LEASE_SHALLOW_MAX", 32); // limit(size): a cache reset size, no work waits on it
-        let n = std::fs::read_to_string(self.ldir.join("shallow")).map_or(0, |s| s.lines().count() as i64);
+        let n = std::fs::read_to_string(self.ldir.join("shallow"))
+            .map_or(0, |s| s.lines().count() as i64);
         if n > max {
             let old = self.ldir.with_extension("git.old");
             let _ = std::fs::remove_dir_all(&old);
@@ -317,7 +410,13 @@ impl Lease {
             return (0, String::new());
         }
         if self.nolease().is_file() {
-            return (1, format!("fleet-lease: {me} never holds the {name} lease ({})", self.nolease().display()));
+            return (
+                1,
+                format!(
+                    "fleet-lease: {me} never holds the {name} lease ({})",
+                    self.nolease().display()
+                ),
+            );
         }
         if !self.peer() {
             return (2, format!("fleet-lease: {} is not a peer clone (store-sync join), so {me} cannot hold the {name} lease", self.store.display()));
@@ -325,11 +424,20 @@ impl Lease {
         let rec = self.record();
         if let Some((h, e, r)) = &rec {
             if e.parse::<i64>().is_ok_and(|e| e > self.now()) {
-                return (1, format!("fleet-lease: {h} holds the {name} lease until {} (on {r})", hm(e.parse().unwrap_or(0))));
+                return (
+                    1,
+                    format!(
+                        "fleet-lease: {h} holds the {name} lease until {} (on {r})",
+                        hm(e.parse().unwrap_or(0))
+                    ),
+                );
             }
         }
         let last = match rec.map(|r| r.1).filter(|e| !e.is_empty()) {
-            Some(e) => format!(" (the last one read lapsed at {})", e.parse().map_or(e.clone(), hm)),
+            Some(e) => format!(
+                " (the last one read lapsed at {})",
+                e.parse().map_or(e.clone(), hm)
+            ),
             None => String::new(),
         };
         (2, format!("fleet-lease: no machine is known to hold the {name} lease{last}: fleet-lease status --lease {name}"))
@@ -361,14 +469,21 @@ impl Lease {
         }
         if rc == 2 && self.record().is_some_and(|(h, _, _)| h != self.me) {
             let h = self.record().map(|r| r.0).unwrap_or_default();
-            eprintln!("fleet-lease: {} last read the {} lease on {h}, so it is off the holder", self.me, self.name);
+            eprintln!(
+                "fleet-lease: {} last read the {} lease on {h}, so it is off the holder",
+                self.me, self.name
+            );
             rc = 1;
         }
         if rc != 0 {
             return rc;
         }
         let since = std::fs::read_to_string(self.since()).unwrap_or_default();
-        if let Some(t) = since.lines().next().filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())) {
+        if let Some(t) = since
+            .lines()
+            .next()
+            .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+        {
             println!("{t}");
         }
         0
@@ -436,7 +551,10 @@ impl Lease {
         if self.held(0) {
             println!("this machine ({me}) holds the {name} lease");
         } else if self.nolease().is_file() {
-            println!("this machine ({me}) never holds the {name} lease ({})", self.nolease().display());
+            println!(
+                "this machine ({me}) never holds the {name} lease ({})",
+                self.nolease().display()
+            );
         } else {
             println!("this machine ({me}) does not hold the {name} lease");
         }
@@ -469,7 +587,9 @@ impl Lease {
     /// about whether this machine holds it. Another machine holding the lease is a state.
     pub(super) fn cmd_check(&mut self) -> i32 {
         let reads = self.read_remotes();
-        let Some((r, (_, holder, exp))) = reads.into_iter().find_map(|(r, read)| read.map(|x| (r, x))) else {
+        let Some((r, (_, holder, exp))) =
+            reads.into_iter().find_map(|(r, read)| read.map(|x| (r, x)))
+        else {
             println!("unreadable: no lease remote answered");
             return 2;
         };
@@ -504,7 +624,12 @@ impl Lease {
     /// never moves the lease (2026-12-15).
     pub(super) fn cmd_pin(&mut self, args: &[String]) -> i32 {
         let to = match args {
-            [to] if lane_word(to) && to.starts_with(|c: char| c.is_ascii_alphanumeric()) && !to.contains('@') => to.clone(),
+            [to] if lane_word(to)
+                && to.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && !to.contains('@') =>
+            {
+                to.clone()
+            }
             _ => return die("usage: fleet-lease pin <host> [--lease L]"),
         };
         let (me, name) = (self.me.clone(), self.name.clone());
@@ -521,7 +646,8 @@ impl Lease {
         if !rec.is_file() {
             return die(&format!("{to} has no lease-ready record (a typo, or fleet-node publish never ran there): fleet-node peers lists the machines"));
         }
-        let r = crate::json::parse(&std::fs::read_to_string(&rec).unwrap_or_default()).unwrap_or_default();
+        let r = crate::json::parse(&std::fs::read_to_string(&rec).unwrap_or_default())
+            .unwrap_or_default();
         let is_false = |k: &str| matches!(r.get(k), Some(Value::Bool(false)));
         if is_false("candidate") {
             return die(&format!("{to} never holds the lease (its .sync/no-lease marker): fleet-node peers --names lists the ones that do"));
@@ -541,7 +667,9 @@ impl Lease {
         let _ = self.lock(); // keeps the timer's drop_cache out; past the wait the human's pin still writes, never refused
         let rc = self.take_on("origin", exp, true, &to);
         if rc != Took::Held {
-            return die(&format!("origin did not take the pin ({rc:?}): fleet-lease status --lease {name}"));
+            return die(&format!(
+                "origin did not take the pin ({rc:?}): fleet-lease status --lease {name}"
+            ));
         }
         let old = self.prev.clone();
         // Saved before backup is written, as take does: that write can hang (ar-11143).
@@ -553,7 +681,10 @@ impl Lease {
         if self.url_of("backup").is_some() && self.take_on("backup", exp, true, &to) != Took::Held {
             eprintln!("fleet-lease: backup did not take the pin; renew on {to} writes it there with the next take");
         }
-        println!("fleet-lease: pinned the {name} lease to {to} (was {})", if old.is_empty() { "-" } else { &old });
+        println!(
+            "fleet-lease: pinned the {name} lease to {to} (was {})",
+            if old.is_empty() { "-" } else { &old }
+        );
         self.lock = None; // each renew below takes the lock itself
         let mut hosts = vec![old.clone()];
         if to != old {
@@ -562,12 +693,16 @@ impl Lease {
         for h in hosts.iter().filter(|h| !h.is_empty() && *h != "-") {
             // This machine runs this binary itself, the one that wrote the pin, never another on PATH.
             let mut run = if *h == me {
-                let mut c = Command::new(crate::front::own_exe().map_or_else(|_| "fleet-lease".into(), |p| p.display().to_string()));
+                let mut c = Command::new(
+                    crate::front::own_exe()
+                        .map_or_else(|_| "fleet-lease".into(), |p| p.display().to_string()),
+                );
                 c.arg("renew");
                 c
             } else {
                 let mut c = Command::new(crate::hosts::host_run());
-                c.args([h.as_str(), "fleet-lease", "renew"]).env("FLEET_HOST", &me);
+                c.args([h.as_str(), "fleet-lease", "renew"])
+                    .env("FLEET_HOST", &me);
                 c
             };
             let rc = crate::status(&mut run).map_or(127, crate::rc_of);
@@ -587,13 +722,20 @@ impl Lease {
     /// its next fetch never reaches it (ar-10228).
     pub(super) fn cmd_log(&self) -> i32 {
         let days = crate::env_i64("FLEET_LEASE_LOG_DAYS", 14); // mechanism: the window a diagnosis read prints
-        let tmp = Scratch(std::env::temp_dir().join(format!("fleet-lease-log.{}.{}", std::process::id(), crate::clock::nanos())));
+        let tmp = Scratch(std::env::temp_dir().join(format!(
+            "fleet-lease-log.{}.{}",
+            std::process::id(),
+            crate::clock::nanos()
+        )));
         let git = || {
             let mut g = Command::new("git");
             g.arg("-C").arg(&tmp.0);
             g
         };
-        if !ok(Command::new("git").args(["init", "-q", "--bare"]).arg(&tmp.0)) {
+        if !ok(Command::new("git")
+            .args(["init", "-q", "--bare"])
+            .arg(&tmp.0))
+        {
             return die("cannot make a scratch repo");
         }
         let refspec = format!("+{}:refs/log", self.refname());
@@ -604,7 +746,14 @@ impl Lease {
             // info"), so the tip alone then says who wrote it last and when.
             let fetch = |depth: &str| {
                 let mut f = self.net(r);
-                f.arg("-C").arg(&tmp.0).args(["fetch", "-q", "--no-write-fetch-head", depth, &u, &refspec]);
+                f.arg("-C").arg(&tmp.0).args([
+                    "fetch",
+                    "-q",
+                    "--no-write-fetch-head",
+                    depth,
+                    &u,
+                    &refspec,
+                ]);
                 ok(&mut f)
             };
             if fetch(&format!("--shallow-since={days} days ago")) || fetch("--depth=1") {
@@ -615,8 +764,17 @@ impl Lease {
             return die(&format!("could not fetch the {0} lease branch from origin or backup: fleet-lease status --lease {0}", self.name));
         }
         let mut log = git();
-        log.args(["log", "--reverse", "--date=format-local:%F %T", "--format=%cd %ce %s", "refs/log"]).stdin(Stdio::null());
-        let text = crate::output(&mut log).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        log.args([
+            "log",
+            "--reverse",
+            "--date=format-local:%F %T",
+            "--format=%cd %ce %s",
+            "refs/log",
+        ])
+        .stdin(Stdio::null());
+        let text = crate::output(&mut log)
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
         print_lines(&moves(&text))
     }
 }
@@ -627,7 +785,12 @@ pub(super) fn moves(log: &str) -> Vec<String> {
     let (mut out, mut last) = (Vec::new(), String::new());
     for line in log.lines() {
         let mut f = line.splitn(4, ' ');
-        let (d, t, email, s) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+        let (d, t, email, s) = (
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+        );
         let h = s.split(' ').next().unwrap_or("").to_string();
         if h != last || s.contains(", pinned by ") {
             let w = email.strip_prefix("fleet-lease@").unwrap_or(email);

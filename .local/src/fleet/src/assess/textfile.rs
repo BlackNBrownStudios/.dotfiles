@@ -11,7 +11,9 @@ const RUN_UNITS_FRESH_MIN: u64 = 45; // mechanism: three dispatch passes missed
 
 /// A label value: `\` and `"` escaped, a newline read as a space.
 fn label(v: &str) -> String {
-    v.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
+    v.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', " ")
 }
 
 /// One fleet_local_gate line per session, worktree, branch, platform and repo, sorted: two runs with
@@ -28,15 +30,21 @@ pub(crate) fn gate_lines(runs: &[Run], session: impl Fn(&str) -> String) -> Vec<
             m.insert(k, (v, r.secs.clone()));
         }
     }
-    m.into_iter().map(|(k, (_, s))| format!("{k} {s}")).collect()
+    m.into_iter()
+        .map(|(k, (_, s))| format!("{k} {s}"))
+        .collect()
 }
 
 /// claude processes whose parent is not claude: one per session, this machine's.
 fn agent_count() -> usize {
     let pids = run_out("pgrep", &["-x", "claude"]).unwrap_or_default();
     let proc = Path::new("/proc");
-    let parent_comm = |p: &str| crate::procs::ppid_of(proc, p).and_then(|q| crate::read_text(proc.join(q).join("comm")));
-    pids.lines().filter(|p| parent_comm(p).is_none_or(|c| c.trim_end() != "claude")).count()
+    let parent_comm = |p: &str| {
+        crate::procs::ppid_of(proc, p).and_then(|q| crate::read_text(proc.join(q).join("comm")))
+    };
+    pids.lines()
+        .filter(|p| parent_comm(p).is_none_or(|c| c.trim_end() != "claude"))
+        .count()
 }
 
 /// `(units, max)`: the run units this machine's agent sessions hold, out of its size. A fleet worker
@@ -44,9 +52,19 @@ fn agent_count() -> usize {
 /// holder's last pass measured for it (headroom.json `hosts`), none when that is stale. The lease
 /// holder's units and size are that pass's `live_runs` and `units_max`. None, so no series, on a
 /// machine that is neither, or when the file is stale or lacks the two numbers.
-pub(crate) fn run_units(sessions: usize, hr: &Path, holder: bool, host: &str, on_roster: bool) -> Option<(String, Option<String>)> {
-    let fresh = crate::mtime(hr).and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() < RUN_UNITS_FRESH_MIN * 60);
-    let doc = fresh.then(|| crate::read_text(hr).and_then(|t| crate::json::parse(&t))).flatten();
+pub(crate) fn run_units(
+    sessions: usize,
+    hr: &Path,
+    holder: bool,
+    host: &str,
+    on_roster: bool,
+) -> Option<(String, Option<String>)> {
+    let fresh = crate::mtime(hr)
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|a| a.as_secs() < RUN_UNITS_FRESH_MIN * 60);
+    let doc = fresh
+        .then(|| crate::read_text(hr).and_then(|t| crate::json::parse(&t)))
+        .flatten();
     let number = |v: &crate::json::Value| (v.kind() == "number").then(|| v.text());
     if !holder && on_roster {
         let max = doc.as_ref().and_then(|d| number(d.at("hosts").at(host)));
@@ -75,7 +93,11 @@ pub(crate) struct Facts {
 /// The file's text.
 pub(crate) fn body(f: &Facts) -> String {
     let mut o = String::new();
-    head(&mut o, "fleet_local_gate", "Headless Unity run on this machine; value is seconds since it started.");
+    head(
+        &mut o,
+        "fleet_local_gate",
+        "Headless Unity run on this machine; value is seconds since it started.",
+    );
     f.gates.iter().for_each(|l| o.push_str(&format!("{l}\n")));
     // no series when the host has no sensor, never a 0
     if f.tctl != "-" {
@@ -91,11 +113,27 @@ pub(crate) fn body(f: &Facts) -> String {
             o.push_str(&format!("fleet_run_units_max {max}\n"));
         }
     }
-    head(&mut o, "fleet_local_gate_finished", "Local Unity runs that ended in the last 24h, by result (playground run ledger).");
-    f.finished.iter().for_each(|(r, n)| o.push_str(&format!("fleet_local_gate_finished{{result=\"{r}\"}} {n}\n")));
-    head(&mut o, "fleet_local_gate_by_hour", "Those runs by the hour they ended; hour = its start, epoch seconds.");
+    head(
+        &mut o,
+        "fleet_local_gate_finished",
+        "Local Unity runs that ended in the last 24h, by result (playground run ledger).",
+    );
+    f.finished.iter().for_each(|(r, n)| {
+        o.push_str(&format!(
+            "fleet_local_gate_finished{{result=\"{r}\"}} {n}\n"
+        ))
+    });
+    head(
+        &mut o,
+        "fleet_local_gate_by_hour",
+        "Those runs by the hour they ended; hour = its start, epoch seconds.",
+    );
     f.hours.0.iter().for_each(|l| o.push_str(&format!("{l}\n")));
-    head(&mut o, "fleet_local_gate_failed", "Those runs that did not pass, by the hour they ended and branch.");
+    head(
+        &mut o,
+        "fleet_local_gate_failed",
+        "Those runs that did not pass, by the hour they ended and branch.",
+    );
     f.hours.1.iter().for_each(|l| o.push_str(&format!("{l}\n")));
     o
 }
@@ -120,15 +158,36 @@ pub(crate) fn write(dir: &Path, text: &str) -> i32 {
 
 /// `--textfile [DIR]`: DIR, else the collector's directory; nothing on a machine with none.
 pub(crate) fn main(dir: &str) -> i32 {
-    let dir = if dir.is_empty() { crate::promtext::textfile_dir() } else { Some(dir.to_string()) };
+    let dir = if dir.is_empty() {
+        crate::promtext::textfile_dir()
+    } else {
+        Some(dir.to_string())
+    };
     let Some(dir) = dir else { return 0 };
     let gate = Gate::from_env();
-    let gates = gate_lines(&super::gate::runs(), |pid| rows::session_of(rows::pid_tmux(pid).as_ref()));
+    let gates = gate_lines(&super::gate::runs(), |pid| {
+        rows::session_of(rows::pid_tmux(pid).as_ref())
+    });
     let (_, crit, tctl) = super::tctl();
     let host = crate::hosts::this_host();
-    let on_roster = crate::hosts::roster().iter().any(|h| h.at("name").text() == host);
+    let on_roster = crate::hosts::roster()
+        .iter()
+        .any(|h| h.at("name").text() == host);
     let hr = agent_core::store::dispatch_dir().join("headroom.json");
-    let units = run_units(agent_count(), &hr, crate::hosts::lease_held(), &host, on_roster);
-    let facts = Facts { gates, tctl, crit, units, finished: gate.stats(LEDGER_WINDOW_SECS), hours: gate.hours() };
+    let units = run_units(
+        agent_count(),
+        &hr,
+        crate::hosts::lease_held(),
+        &host,
+        on_roster,
+    );
+    let facts = Facts {
+        gates,
+        tctl,
+        crit,
+        units,
+        finished: gate.stats(LEDGER_WINDOW_SECS),
+        hours: gate.hours(),
+    };
     write(Path::new(&dir), &body(&facts))
 }

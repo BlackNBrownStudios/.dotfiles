@@ -36,7 +36,19 @@ const TEXTFILES: &str = "fleet_bench.prom fleet_projects.prom fleet_after_merge.
 /// product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
 const TOOLS_TEXTFILES: &str = "store_reviews.prom store_sales.prom sentry_issues.prom";
 /// The verbs a unit's `fleet-lease <word>` may name that are no lane.
-const VERBS: &[&str] = &["renew", "held", "tenure", "holder", "status", "check", "pin", "log", "units", "singletons", "homes"];
+const VERBS: &[&str] = &[
+    "renew",
+    "held",
+    "tenure",
+    "holder",
+    "status",
+    "check",
+    "pin",
+    "log",
+    "units",
+    "singletons",
+    "homes",
+];
 /// The fleet lease's persistent singleton units with no conf; FLEET_LEASE_UNITS overrides it.
 const UNITS: &str = "agent-web.service";
 
@@ -47,7 +59,9 @@ fn hm(t: i64) -> String {
 
 /// A lane or host name the verbs take: letters, digits and `@._-`.
 fn lane_word(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "@._-".contains(c))
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._-".contains(c))
 }
 
 fn die(msg: &str) -> i32 {
@@ -55,7 +69,10 @@ fn die(msg: &str) -> i32 {
 }
 
 fn words(var: &str, default: &str) -> Vec<String> {
-    crate::var_or(var, default).split_whitespace().map(str::to_string).collect()
+    crate::var_or(var, default)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
 }
 
 /// This machine, its store and settings, and the one lease the methods act on ([`Lease::use_lease`]),
@@ -167,14 +184,22 @@ impl Lease {
     /// The lease the lane's conf names (LEASE=), fleet when it names none or one that is not a lease.
     fn lease_of(&self, lane: &str) -> String {
         let l = self.conf_value(lane, "LEASE");
-        if self.leases.contains(&l) { l } else { "fleet".into() }
+        if self.leases.contains(&l) {
+            l
+        } else {
+            "fleet".into()
+        }
     }
 
     /// "<holder> <expires> <remote>" of the last lease of this name this machine wrote or read.
     fn record(&self) -> Option<(String, String, String)> {
         let text = std::fs::read_to_string(self.local()).ok()?;
         let mut w = text.lines().next()?.split_whitespace().map(str::to_string);
-        Some((w.next()?, w.next().unwrap_or_default(), w.next().unwrap_or_default()))
+        Some((
+            w.next()?,
+            w.next().unwrap_or_default(),
+            w.next().unwrap_or_default(),
+        ))
     }
 
     /// The record's expiry, None when it has none that is a number.
@@ -191,7 +216,9 @@ impl Lease {
 
     /// The last lease this machine wrote or read says it holds it `secs` past now.
     fn held(&self, secs: i64) -> bool {
-        self.record().is_some_and(|(h, e, _)| h == self.me && e.parse::<i64>().is_ok_and(|e| e > self.now() + secs))
+        self.record().is_some_and(|(h, e, _)| {
+            h == self.me && e.parse::<i64>().is_ok_and(|e| e > self.now() + secs)
+        })
     }
 
     /// The last lease this machine wrote or read names it, lapsed or not.
@@ -217,7 +244,12 @@ impl Lease {
     /// there and waits for it (the human moves it: fleet-lease pin).
     fn held_by(&self) -> String {
         if self.held_to > self.now() {
-            format!("{} holds the {} lease until {}", self.holder, self.name, hm(self.held_to))
+            format!(
+                "{} holds the {} lease until {}",
+                self.holder,
+                self.name,
+                hm(self.held_to)
+            )
         } else {
             format!(
                 "the {} lease is pinned to {}, whose lease lapsed at {} (it moves only by fleet-lease pin)",
@@ -232,12 +264,20 @@ impl Lease {
     fn lock(&mut self) -> bool {
         let wait = crate::env_i64("FLEET_LEASE_LOCK_WAIT_S", 30).max(0); // mechanism: a lock wait under the gate's run
         let open = std::fs::create_dir_all(&self.sync).and_then(|()| {
-            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.sync.join("lease.lock"))
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(self.sync.join("lease.lock"))
         });
         let Ok(f) = open else { return false };
         let got = match f.try_lock() {
             Ok(()) => Some(f),
-            Err(_) => agent_core::files::flock_within(f, agent_core::files::Mode::Exclusive, wait as u64).ok().flatten(),
+            Err(_) => {
+                agent_core::files::flock_within(f, agent_core::files::Mode::Exclusive, wait as u64)
+                    .ok()
+                    .flatten()
+            }
         };
         self.lock = got;
         self.lock.is_some()
@@ -250,18 +290,35 @@ impl Lease {
             return None;
         }
         let node = crate::env_set("FLEET_LEASE_NODE").unwrap_or_else(|| sibling("fleet-node"));
-        let o = match crate::output(std::process::Command::new(&node).arg("tools").stdin(std::process::Stdio::null())) {
+        let o = match crate::output(
+            std::process::Command::new(&node)
+                .arg("tools")
+                .stdin(std::process::Stdio::null()),
+        ) {
             Ok(o) if o.status.success() => return None,
-            Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+            Ok(o) => format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
             Err(e) => format!("{node}: {e}"),
         };
-        Some(o.lines().next().filter(|l| !l.is_empty()).unwrap_or("fleet-node tools failed").to_string())
+        Some(
+            o.lines()
+                .next()
+                .filter(|l| !l.is_empty())
+                .unwrap_or("fleet-node tools failed")
+                .to_string(),
+        )
     }
 }
 
 /// A tool beside this one in the checkout's bin, else the one on PATH.
 fn sibling(tool: &str) -> String {
-    crate::front::local().map_or_else(|_| tool.to_string(), |l| l.join("bin").join(tool).display().to_string())
+    crate::front::local().map_or_else(
+        |_| tool.to_string(),
+        |l| l.join("bin").join(tool).display().to_string(),
+    )
 }
 
 /// `[ -x <path> ]`.
@@ -344,7 +401,10 @@ impl Lease {
         self.use_lease(&name);
         let (me, name) = (self.me.clone(), self.name.clone());
         if self.nolease().is_file() {
-            eprintln!("fleet-lease: {me} never holds the {name} lease ({}), so it skips {lane}", self.nolease().display());
+            eprintln!(
+                "fleet-lease: {me} never holds the {name} lease ({}), so it skips {lane}",
+                self.nolease().display()
+            );
             return 1;
         }
         if self.held(MARGIN_S) {
@@ -359,7 +419,9 @@ impl Lease {
         }
         if !self.lock() {
             let wait = crate::env_i64("FLEET_LEASE_LOCK_WAIT_S", 30);
-            eprintln!("fleet-lease: the lease lock is busy past {wait}s, so {me} skips {lane} this time");
+            eprintln!(
+                "fleet-lease: the lease lock is busy past {wait}s, so {me} skips {lane} this time"
+            );
             return 2;
         }
         // Another gate or the timer may have taken it while this one waited.
@@ -372,11 +434,18 @@ impl Lease {
         }
         match self.take(&me) {
             Took::Held => {
-                eprintln!("fleet-lease: {me} took the {name} lease on {} until {} for {lane}", self.source, hm(self.now() + TTL_S));
+                eprintln!(
+                    "fleet-lease: {me} took the {name} lease on {} until {} for {lane}",
+                    self.source,
+                    hm(self.now() + TTL_S)
+                );
                 0
             }
             Took::Other => {
-                eprintln!("fleet-lease: {lane} is a singleton and {}, so {me} skips it", self.held_by());
+                eprintln!(
+                    "fleet-lease: {lane} is a singleton and {}, so {me} skips it",
+                    self.held_by()
+                );
                 1
             }
             _ => {

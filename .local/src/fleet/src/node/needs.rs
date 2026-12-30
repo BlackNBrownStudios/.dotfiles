@@ -303,7 +303,10 @@ fn store_unreachable(c: &Ctx) -> Vec<String> {
 /// `git ls-remote <url> HEAD` the way store-sync's `net` runs it, with no shared connection: one call here.
 fn store_reach(remote: &str, url: &str, key: &str) -> bool {
     let mut g = crate::store_remote::net(remote, key, false);
-    g.args(["ls-remote", url, "HEAD"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    g.args(["ls-remote", url, "HEAD"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     crate::status(&mut g).is_ok_and(|s| s.success())
 }
 
