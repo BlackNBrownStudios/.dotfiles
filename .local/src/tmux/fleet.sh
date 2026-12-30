@@ -38,7 +38,7 @@ set -uo pipefail
 SELF="$(realpath "$0")"
 
 : "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
-# Both names, same precedence as .local/bin/agentctl - see the note there.
+# Both names, same precedence as agentctl reads them (Env in .local/src/fleet/src/agentctl/mod.rs).
 AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
 # Staleness is judged once, in the shared lib, so this view and the MQTT/Prometheus
 # publisher cannot disagree about which watches are stale.

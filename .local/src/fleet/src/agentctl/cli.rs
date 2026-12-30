@@ -1,62 +1,98 @@
-//! `agent-core agentctl VERB`: agentctl's conf loader and read verbs (`.local/bin/agentctl` execs these).
-//! conf NAME prints the loaded conf as KEY=value lines (bash's load_agent); list [--md|--rows]; status NAME;
-//! skill NAME|--dangling; enabled NAME and stage-free NAME (the unit's start checks); liveness [--peek];
-//! catch-up; skip-kvs NAME (the stop hook's state= and detail= for a skipped start).
+//! `agentctl`, the runners' tool: the front's verbs and help. Each verb's code is the module beside this
+//! one that owns it (read verbs here and in `list`, `liveness`; the unit verbs in `control` and `reload`;
+//! the status contract in `report`). kblab fronts these, and ar-10162 retires the name.
 
-use super::{print_lines, usage};
-use crate::agentctl::{self as ac, conf, list, liveness, unit, Env};
+use crate::agentctl::{self as ac, conf, control, list, liveness, reload, report, unit, Env};
 use std::path::Path;
 
-const USE: &str =
-    "agentctl: conf NAME | list [--md|--rows] | status NAME | skill NAME|--dangling | enabled NAME | stage-free NAME | liveness [--peek] | catch-up | skip-kvs NAME";
+const HELP: &str = include_str!("help.txt");
 
-pub fn run(args: &[String]) -> i32 {
+/// `agentctl ARGS`: the verb the first word names; help for none.
+pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Some((verb, rest)) = a.split_first() else {
-        return usage(USE);
-    };
-    match (*verb, rest) {
-        ("conf", [name]) => match conf::load(&Env::from_env(), name) {
-            Ok(agent) => print_lines(agent.lines()),
-            Err(e) => {
-                eprintln!("{e}");
-                1
-            }
-        },
-        ("list", []) => print_lines(list::plain(&Env::from_env())),
-        ("list", ["--md"]) => print_lines(list::md(&Env::from_env())),
-        ("list", ["--rows"]) => print_lines(list::rows(&Env::from_env())),
-        ("status", [name]) => status(&Env::from_env(), name),
-        ("status", []) => ac::die("usage: agentctl status <name>"),
-        ("skill", ["--dangling"]) => dangling(&Env::from_env()),
-        ("skill", [name]) => match conf::load(&Env::from_env(), name) {
+    let env = Env::from_env();
+    // The status, args and ledgers live under it: every verb may write there (the bash made it first).
+    let _ = std::fs::create_dir_all(&env.state_dir);
+    match a.as_slice() {
+        [] | ["help" | "--help" | "-h", ..] => {
+            print!("{HELP}");
+            0
+        }
+        ["list" | "status" | "skill" | "enabled" | "stage-free" | "liveness" | "catch-up", ..] => {
+            read(&env, &a)
+        }
+        ["report", rest @ ..] => report::report(&env, &own(rest)),
+        ["start", rest @ ..] => control::start(&env, &own(rest)),
+        ["busy", name, ..] => i32::from(!control::busy(&env, name)),
+        ["busy"] => ac::die("usage: agentctl busy <name>"),
+        ["stop", name, ..] => control::stop(name),
+        ["stop"] => ac::die("usage: agentctl stop <name>"),
+        ["restart", name, ..] => control::restart(&env, name),
+        ["restart"] => ac::die("usage: agentctl restart <name>"),
+        ["enable", name, ..] => control::switch(name, "yes"),
+        ["enable"] => ac::die("usage: agentctl enable <name>"),
+        ["disable", name, ..] => control::switch(name, "no"),
+        ["disable"] => ac::die("usage: agentctl disable <name>"),
+        ["logs", rest @ ..] => control::logs(&env, &own(rest)),
+        ["budget", rest @ ..] => control::budget(&env, &own(rest)),
+        ["reload", rest @ ..] => reload::reload(&env, rest.first() == Some(&"--if-stale")),
+        [verb, ..] => ac::die(&format!("unknown subcommand: {verb} (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)")),
+    }
+}
+
+fn own(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+/// Print each line to stdout, stopping quietly on a closed pipe; exit 0.
+fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    for l in lines {
+        if writeln!(out, "{l}").is_err() {
+            break;
+        }
+    }
+    0
+}
+
+/// The read verbs: what a runner is, and whether it may start.
+fn read(env: &Env, a: &[&str]) -> i32 {
+    match a {
+        ["list"] => print_lines(list::plain(env)),
+        ["list", "--md"] => print_lines(list::md(env)),
+        ["list", "--rows"] => print_lines(list::rows(env)),
+        ["list", "--json"] => print_lines([list::json(env)]),
+        ["list", ..] => ac::die("usage: agentctl list [--md|--rows|--json]"),
+        ["status", name, ..] => status(env, name),
+        ["status"] => ac::die("usage: agentctl status <name>"),
+        ["skill", "--dangling"] => dangling(env),
+        ["skill", name, ..] => match conf::load(env, name) {
             Ok(agent) => print_lines([agent.get("SKILL").to_string()]),
             Err(e) => {
                 eprintln!("{e}");
                 ac::die(&format!("cannot read agent: {name}"))
             }
         },
-        ("skill", []) => ac::die("usage: agentctl skill <name> | --dangling"),
-        ("enabled", [name]) => enabled(&Env::from_env(), name),
-        ("enabled", []) => ac::die("usage: agentctl enabled <name>"),
-        ("stage-free", [name]) => match unit::stage_held(&Env::from_env(), name) {
+        ["skill"] => ac::die("usage: agentctl skill <name> | --dangling"),
+        ["enabled", name, ..] => enabled(env, name),
+        ["enabled"] => ac::die("usage: agentctl enabled <name>"),
+        ["stage-free", name, ..] => match unit::stage_held(env, name) {
             Some(h) => {
                 eprintln!("{name}: its stage is held ({h}); the start is skipped until the hold is released");
                 1
             }
             None => 0,
         },
-        ("stage-free", []) => ac::die("usage: agentctl stage-free <name>"),
-        ("liveness", []) | ("liveness", ["--peek"]) => {
-            let (lines, rc) = liveness::liveness(&Env::from_env(), !rest.is_empty());
+        ["stage-free"] => ac::die("usage: agentctl stage-free <name>"),
+        ["liveness"] | ["liveness", "--peek"] => {
+            let (lines, rc) = liveness::liveness(env, a.len() > 1);
             print_lines(lines);
             rc
         }
-        ("liveness", _) => ac::die("usage: agentctl liveness [--peek]"),
-        ("catch-up", []) => liveness::catch_up(&Env::from_env()),
-        ("catch-up", _) => ac::die("usage: agentctl catch-up"),
-        ("skip-kvs", [name]) => print_lines(liveness::skip_kvs(&Env::from_env(), name)),
-        _ => usage(USE),
+        ["liveness", ..] => ac::die("usage: agentctl liveness [--peek]"),
+        ["catch-up"] => liveness::catch_up(env),
+        _ => ac::die("usage: agentctl catch-up"),
     }
 }
 
@@ -230,17 +266,23 @@ fn payload(env: &Env, name: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     fn code(a: &[&str]) -> i32 {
-        super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        super::main(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
     }
 
     #[test]
-    fn a_bad_call_is_the_usage_error_before_any_read() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["list", "--json"]), crate::EX_USAGE);
-        assert_eq!(code(&["conf"]), crate::EX_USAGE);
-        assert_eq!(code(&["nope"]), crate::EX_USAGE);
+    fn a_bad_call_dies_before_any_unit_is_touched() {
+        assert_eq!(code(&["nope"]), 1);
+        assert_eq!(code(&["list", "--bogus"]), 1);
+        assert_eq!(code(&["stop"]), 1);
+        assert_eq!(code(&["busy"]), 1);
+        assert_eq!(code(&["catch-up", "x"]), 1);
     }
 
+    #[test]
+    fn the_help_is_plain_ascii() {
+        assert!(super::HELP.is_ascii());
+        assert!(super::HELP.starts_with("agentctl - manage"));
+    }
     #[test]
     fn tail_keeps_the_last_ten_lines_under_a_header() {
         let dir = std::env::temp_dir().join(format!("agentctl-tail-{}", std::process::id()));
