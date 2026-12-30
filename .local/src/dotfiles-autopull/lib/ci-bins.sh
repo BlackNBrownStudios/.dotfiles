@@ -125,23 +125,25 @@ ci_waits() {
   announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)$wake"
 }
 
-# ci_wake <rev> -> 0 with CI_WAKE_RUN the run, when CI is still building <rev>: the oldest open main-bins.yml run of main
-# or its merge queue, of <rev> or a commit behind it, has a detached waiter (dotfiles-autopull --ci-wake) that requests a
+# ci_wake <rev> -> 0 with CI_WAKE_RUN the run, when CI is still building <rev>: the open main-bins.yml run of main or
+# its merge queue of <rev> itself, else the oldest of a commit behind it, has a detached waiter (dotfiles-autopull --ci-wake) that requests a
 # pass once the run ends. Why: a held checkout moved only on the next landing's or shell's pass, so the day's last merge
 # stayed undeployed (ar-12566). One waiter a run (it holds ci-wake-<run>.lock); a pass it requests that still holds
 # starts the next open run's. The waiter holds bg.lock shared, as a --bg request does, so a caller can await it.
 CI_WAKE_RUN=''
 ci_wake() {
-  local slug runs id sha run=''
+  local slug runs id sha run='' own=''
   can_detach && command -v flock >/dev/null 2>&1 || return 1
   slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || return 1
-  # newest first, so the last match is the oldest
+  # newest first, so the last match is the oldest; <rev>'s own run wins, so an older stuck run does not hold it
   runs=$(timeout 60 gh api "repos/$slug/actions/workflows/main-bins.yml/runs?per_page=30" --jq '.workflow_runs[]
     | select(.status != "completed") | select(.head_repository.id == .repository.id)
     | select(.head_branch == "main" or (.head_branch | startswith("gh-readonly-queue/main/"))) | "\(.id) \(.head_sha)"' 2>/dev/null) || return 1
   while read -r id sha; do
     [[ "$id" =~ ^[0-9]+$ ]] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$1" 2>/dev/null && run=$id
+    [ "$sha" != "$1" ] || [ -n "$own" ] || own=$id
   done <<<"$runs"
+  run=${own:-$run}
   [ -n "$run" ] && mkdir -p "$CACHE_DIR" || return 1
   # The waiter keeps only these two locks: fd 4, its run's, and fd 9, bg.lock. An open stdout would be the pass's
   # $(pull) pipe, which would then wait for the run.
