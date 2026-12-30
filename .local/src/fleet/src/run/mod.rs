@@ -7,6 +7,7 @@
 //! edit can remove is not a restriction. The role is the abstraction and claude is one
 //! implementation of it. Contract: .local/src/agent-run/docs/contract.md.
 
+use fleet_base::var;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -250,18 +251,14 @@ fn set(k: &str, v: &str) {
 
 fn run(argv: &[String]) -> Result<i32, Exit> {
     let mut f = parse(argv)?;
-    let mut role_name = crate::env_set("ROLE").unwrap_or_else(|| fleet_base::var("AGENTCTL_ROLE"));
+    let mut role_name = crate::env_set("ROLE").unwrap_or_else(|| var("AGENTCTL_ROLE"));
     // MODEL is the conf key (environment on a supervised runner); AGENTCTL_MODEL, the per-call
     // override, wins over it.
-    let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| fleet_base::var("MODEL"));
-    let mut harness = [
-        f.harness.clone(),
-        fleet_base::var("HARNESS"),
-        fleet_base::var("AGENTCTL_HARNESS"),
-    ]
-    .into_iter()
-    .find(|h| !h.is_empty())
-    .unwrap_or_else(|| "claude".into());
+    let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| var("MODEL"));
+    let mut harness = [f.harness.clone(), var("HARNESS"), var("AGENTCTL_HARNESS")]
+        .into_iter()
+        .find(|h| !h.is_empty())
+        .unwrap_or_else(|| "claude".into());
     stdin_prompt(&mut f.args);
     // A parent agent's, which only the agent load below may set for this call.
     std::env::remove_var("AGENT_CALL_CONTEXT");
@@ -497,10 +494,8 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
 /// where it came from is kept, so the audit line does not report every conf route as --route.
 /// Returns the declared route and where it came from.
 fn declare_and_scrub() -> Result<(String, &'static str), Exit> {
-    let declared_route =
-        crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| fleet_base::var("ROUTE"));
-    let declared_class =
-        crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| fleet_base::var("DATA_CLASS"));
+    let declared_route = crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| var("ROUTE"));
+    let declared_class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| var("DATA_CLASS"));
     let from = match () {
         _ if crate::env_set("AGENTCTL_ROUTE").is_some() => "--route / $AGENTCTL_ROUTE",
         _ if crate::env_set("ROUTE").is_some() => "$ROUTE (agent .conf)",
@@ -578,10 +573,7 @@ fn explain(
                 v
             }
         };
-        s += &format!(
-            "schema:      {}\n",
-            or_none(fleet_base::var("AGENT_SCHEMA"))
-        );
+        s += &format!("schema:      {}\n", or_none(var("AGENT_SCHEMA")));
         s += &format!("delay rules: {}\n", or_none(a.delay_rules.clone()));
         s += &format!("call log:    {}\n", crate::calls::path().display());
     }
@@ -602,7 +594,7 @@ fn explain(
         Some(file) => format!("sandbox:     {}  ({file})\n", r.sandbox_profile),
         None => "sandbox:     (none - this lane runs unsandboxed)\n".into(),
     };
-    s += &route.explain(&fleet_base::var("ROUTE_FROM"), class)?;
+    s += &route.explain(&var("ROUTE_FROM"), class)?;
     Ok(s)
 }
 
@@ -613,7 +605,7 @@ fn excludes(r: &Role) -> String {
         "" => "excludes:    (none - this role may run on ANY model family)".to_string(),
         "author" => format!(
             "excludes:    author -> {}",
-            role::family_of(&fleet_base::var("AGENT_AUTHOR_FAMILY"))
+            role::family_of(&var("AGENT_AUTHOR_FAMILY"))
         ),
         e => format!("excludes:    {e}"),
     };
