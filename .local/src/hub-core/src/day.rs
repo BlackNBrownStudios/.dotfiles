@@ -3,6 +3,7 @@
 //! charts. Described once: hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
+use agent_core::forge::OPEN_DAYS;
 use chrono::NaiveDate;
 use serde_json::Value;
 
@@ -18,8 +19,6 @@ use crate::view::{
 pub const CHART_DAYS: usize = 30; // mechanism: a month of days, as the Costs charts show
 /// A live record gathered longer ago than this is late: day-log.timer writes every 5 minutes.
 const LATE_SECS: i64 = 900; // mechanism: three missed passes of the 5-minute timer
-/// An open PR nobody touched for this many days counts as older, as `day-log show` lists them.
-const OPEN_DAYS: i64 = 7; // mechanism: display only
 const NO_RECORD: &str = "No day record yet. The fleet-lease holder's day-log.timer writes one every 5 minutes: fleet-lease holder, then systemctl --user status day-log.timer there";
 
 /// Day's sections: the day's head and figures, its sessions, its merges by hour and its timeline.
