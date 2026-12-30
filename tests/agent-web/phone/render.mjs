@@ -49,6 +49,8 @@
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
+// The look check (looks): on the same pages and widths, a fold's arrow sits on its heading's line and a warn or bad word
+// has a colour of its own. --control undoes both and fails unless each is reported.
 // The filter check (filters.mjs): at phone width the first record of Log, Home and Sessions is in the first screen, the
 // bar is one line and the sort, facets and window are only in the Filters sheet, which sorts, ticks and picks a window
 // on Log staying open; --control draws them in the bar again and fails unless that is reported.
@@ -407,6 +409,17 @@ function rowCards({ row: selector, strip }) {
   return out;
 }
 
+// Runs in the page: each fold whose heading takes the line its arrow is on, and each warn or bad word drawn in the
+// page's plain ink.
+function looks() {
+  const main = document.querySelector("#main"), ink = getComputedStyle(main).color, shown = (e) => e.getClientRects().length > 0;
+  const says = (e) => e.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
+  const arrows = [...main.querySelectorAll("summary > h2")].filter((h) => shown(h) && !getComputedStyle(h).display.startsWith("inline")
+    && getComputedStyle(h.parentElement).display === "list-item" && getComputedStyle(h.parentElement).listStyleType !== "none");
+  const plain = [...main.querySelectorAll(":is(span, a):is(.warn, .bad)")].filter((e) => shown(e) && getComputedStyle(e).color === ink);
+  return [...arrows.map((h) => `lone arrow over "${says(h)}"`), ...plain.map((e) => `no colour on ${e.className} "${says(e)}"`)];
+}
+
 // Runs in the page: each caption that takes more than one row. A caption is a block #main shows whose own text is drawn
 // in --muted (however it got the colour, so a new class is caught too), outside CAPTION_SKIP. Rows are counted from the
 // text's own boxes, so a tall button beside it is not a second row; text a clamp hides is not drawn.
@@ -439,6 +452,7 @@ function captions(skip) {
 // Not a caption: a table's cells, a KPI tile (its label and split wrap by design: ui.md rule 8), a closed fold, a log or
 // code block, a rendered document, a dialog.
 const CAPTION_SKIP = "table, .kb-tile, details:not([open]) > :not(summary), pre, .md, dialog";
+const LOOK_CONTROL_CSS = "summary > h2 { display: flex !important; } #main :is(.warn, .bad) { color: var(--ink) !important; }";
 const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !important; white-space: normal !important; }";
 
 // One page's height at a desktop size: the document's, or its tab element's when that scrolls
@@ -448,7 +462,7 @@ const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !importa
 // in a coalesced refresh that only warns, and then draws or not by which read lands first.
 async function heightOf(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, DESK, false);
-  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], errors: seen.errors };
+  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], looks: [], errors: seen.errors };
   try {
     await page.goto(`${ORIGIN}/#${spec.hash}`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
@@ -465,12 +479,13 @@ async function heightOf(browser, spec, page0) {
   await page.screenshot({ path: join(out, `tall-${spec.name.replace("/", "-")}.png`) }).catch((e) => seen.errors.push(`screenshot: ${e.message}`));
   // Last, since it resizes the page; a page that failed above has nothing to read.
   try {
-    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS });
+    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS + LOOK_CONTROL_CSS });
     for (const { width, height } of seen.errors.length ? [] : [DESK, VIEWPORT]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const long = await page.evaluate(captions, CAPTION_SKIP);
       result.captions.push(...long.map((c) => `${width}px: ${c}`));
+      result.looks.push(...(await page.evaluate(looks)).map((l) => `${width}px: ${l}`));
       if (long.length && !control) await page.screenshot({ path: join(out, `caption-${spec.name.replace("/", "-")}-${width}.png`), fullPage: true });
     }
   } catch (e) {
@@ -1087,6 +1102,12 @@ async function main() {
   if (control && capMissed.length) fail.push(`control caption not reported at ${capMissed.map((v) => `${v.width}px`).join(" and ")}`);
   if (!control && capErrors.length) fail.push(`caption check, ${capErrors.length} caption(s) longer than one row`);
   else if (!control) console.log(`captions ok: every muted line outside a table on ${heights.length} pages is one row at ${DESK.width}px and ${VIEWPORT.width}px`);
+  const lookErrors = heights.flatMap((h) => h.looks.map((l) => `${h.page} ${l}`));
+  if (!control) for (const e of lookErrors) console.log(`LOOK ${e}`);
+  const lookMissed = ["lone arrow", "no colour"].filter((k) => !lookErrors.some((e) => e.includes(`: ${k} `)));
+  if (control && lookMissed.length) fail.push(`control look fault not reported: ${lookMissed.join(" and ")}`);
+  if (!control && lookErrors.length) fail.push(`look check, ${lookErrors.length} fault(s)`);
+  else if (!control) console.log(`looks ok: every fold's arrow is on its heading's line and every warn or bad word is coloured on ${heights.length} pages`);
   const unmeasured = heights.filter((h) => h.errors.length || h.height == null);
   if (unmeasured.length) fail.push(`height not measured on ${unmeasured.map((h) => h.page).join(", ")}`);
   const tall = heights.filter((h) => h.height > budget);

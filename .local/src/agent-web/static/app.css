@@ -292,8 +292,9 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .row-end .err { flex: 1; }
 .rd summary { cursor: pointer; }
 .rd-body { white-space: pre-wrap; word-break: break-word; margin-top: var(--sp-2); }
-/* A section head in a board-like tab; a page head (kb-phead) lays out its own title. */
-.board h2.sec:not(.kb-phead > h2) { display: flex; gap: var(--sp-3); align-items: baseline; margin-top: var(--sp-5); }
+/* A section head in a board-like tab; a page head (kb-phead) lays out its own title, and a fold's head
+   stays inline beside its arrow. */
+.board h2.sec:not(.kb-phead > h2, summary > h2) { display: flex; gap: var(--sp-3); align-items: baseline; margin-top: var(--sp-5); }
 /* A table's state chips (static/table.js) and a muted mono time. */
 .fseg { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-2); }
 .tdays { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -506,8 +507,8 @@ details.sec-d summary::-webkit-details-marker { display: none; }
 .sp { height: 8px; }
 .glink { color: var(--accent); text-decoration: none; margin-left: var(--sp-3); font-family: var(--sans); }
 .burn.bad { color: var(--b-needs); } .burn.warn { color: var(--b-stalled); } .burn.ok { color: var(--b-done); }
-span.warn { color: var(--b-stalled); }
-.panel a.warn { color: var(--b-stalled); font-weight: 600; }
+span.warn { color: var(--b-stalled); } span.bad { color: var(--b-needs); }
+.panel a:is(.warn, .bad) { font-weight: 600; } .panel a.warn { color: var(--b-stalled); } .panel a.bad { color: var(--b-needs); }
 .tbl td.warn, .tbl td.bad { font-weight: 600; }
 .tbl td.warn { color: var(--b-stalled); } .tbl td.bad { color: var(--b-needs); }
 .tbl td.wrap { white-space: normal; min-width: 160px; }
