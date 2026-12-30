@@ -22,7 +22,8 @@ const PAGE_SECS: u64 = 15;
 /// The longest key a row id or an item slug is: one past it is no record's name.
 const KEY_MAX: usize = 200;
 
-static PAGE: ReadCache<TaskPage, PAGE_SECS, String> = ReadCache::new("task-page");
+/// Outdated by a queue or outbox event (watcher.rs), cleared by a write this server made.
+pub static PAGE: ReadCache<TaskPage, PAGE_SECS, String> = ReadCache::new("task-page");
 
 #[derive(Deserialize)]
 struct Q {
@@ -31,16 +32,6 @@ struct Q {
 
 pub fn routes() -> Router<Shared> {
     Router::new().route("/api/task/page", get(page))
-}
-
-/// A queue or outbox change: the next request answers the kept page once more and reads it again.
-pub fn outdate() {
-    PAGE.outdate();
-}
-
-/// A write this server made (a row closed or reopened): the next request reads again.
-pub fn clear() {
-    PAGE.clear();
 }
 
 /// Whether `k` can name a row or an item: ids and slugs are letters, digits, `-`, `_`, `.`, `:`,

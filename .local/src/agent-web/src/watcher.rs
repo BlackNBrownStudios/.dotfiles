@@ -434,11 +434,11 @@ fn outdate_for(msg: &str) {
         QUEUE_EVENT => {
             sprints::outdate();
             board::outdate();
-            task_page::outdate();
+            task_page::PAGE.outdate();
         }
         OUTBOX_EVENT => {
             board::outdate();
-            task_page::outdate();
+            task_page::PAGE.outdate();
         }
         SETTINGS_EVENT => {
             settings::LAST.outdate();
