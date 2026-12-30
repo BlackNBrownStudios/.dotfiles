@@ -743,15 +743,15 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
 }
 
 # trainee-steady-queue P3: a trainee harness's slots are its source's cap, computed from the provider's
-# published rpm, less every item live on it; the canaries share the key, so they leave it fewer.
-@test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with canaries live gets the smaller cap" {
+# published rpm, less every item live on it; other lanes share the key, so they leave it fewer.
+@test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with other items live gets the smaller cap" {
   src_setup
   echo sk-nim > "$SRC/nim.key"
   printf 'nim litellm-key %s/nim.key rpm=40 run_rpm=13\nnimlo litellm-key %s/nim.key rpm=40 run_rpm=13 max_live=2\nnimbad litellm-key %s/nim.key rpm=40\n' "$SRC" "$SRC" "$SRC" >> "$SANDBOX/sources"
   budget sk-nim key 0 100
   echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"},"codex":{"source":"codex"}}}' > "$CLAUDE_ACCT_HARNESSES"
   # Negative control: nothing live, so the trainee has all 3 slots (40 / 13, rounded down).
-  queue_items "$(item c0 codex running canary)"
+  queue_items "$(item c0 codex running)"
   run --separate-stderr "$ACCT" status --json
   assert_success
   assert_equal "$(field nim '[.max_live, .max_live_basis, .live, .room.ok]' <<<"$output" | jq -c .)" '[3,"40 rpm over 13 a run",0,true]'
@@ -760,12 +760,12 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   [[ "$stderr" == *"nimlo: unknown option 'max_live=2'"* ]] || fail "max_live= was not named: $stderr"
   assert_equal "$(field nimbad .max_live <<<"$output")" null
   [[ "$stderr" == *'nimbad: rpm and run_rpm are both numbers over 0, or neither is set'* ]] || fail "no warning: $stderr"
-  # Two canaries live on the key: one slot is left, so a trainee starts.
-  queue_items "$(item c1 nim running canary)" "$(item c2 nim running canary)" "$(item w1 nim review)"
+  # Two other items live on the key: one slot is left, so a trainee starts.
+  queue_items "$(item c1 nim running)" "$(item c2 nim running)" "$(item w1 nim review)"
   run --separate-stderr "$ACCT" room --source nim
   assert_success
-  # A third canary takes the last: the source refuses the trainee's start though no trainee runs.
-  queue_items "$(item c1 nim running canary)" "$(item c2 nim running canary)" "$(item c3 nim running canary)"
+  # A third takes the last: the source refuses the trainee's start though no trainee runs.
+  queue_items "$(item c1 nim running)" "$(item c2 nim running)" "$(item c3 nim running)"
   run --separate-stderr "$ACCT" room --source nim --json
   assert_failure 1
   assert_equal "$(jq -c '[.live, .max_live, .room.reason]' <<<"$output")" '[3,3,"max_live"]'
@@ -835,7 +835,7 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
 }
 
 # 2026-11-19: the go canary lane started 8 runs into one $2.85 window, each refused at its first message (ar-3902).
-@test "sources: room --source --model paces a priced route at its budget over run_usd, counting the runs started on it in its window, canaries too" {
+@test "sources: room --source --model paces a priced route at its budget over run_usd, counting the runs started on it in its window, any item's" {
   src_setup
   route_info
   budget sk-res key 5 20
@@ -845,12 +845,12 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"gotrain":{"source":"res","launcher":"opencode","models":{"glm":"go/m1 (glm)","kimi":"go/m1 (kimi)"}},"other":{"source":"lazer","launcher":"opencode","models":{"glm":"go/m1 (glm)"}}}}' > "$CLAUDE_ACCT_HARNESSES"
   # $2.85 over $1.2 a run is 2 runs a 5h window. Negative control: one run in it, one 6h ago, one on kimi,
   # one on another source: room.
-  queue_items "$(item g1 gotrain done canary glm $((NOW - 3600)))" "$(item g0 gotrain done '' glm $((NOW - 6 * 3600)))" \
+  queue_items "$(item g1 gotrain done '' glm $((NOW - 3600)))" "$(item g0 gotrain done '' glm $((NOW - 6 * 3600)))" \
     "$(item k1 gotrain running '' kimi)" "$(item o1 other running '' glm)"
   run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
   assert_success
-  # A second run on the route, a trainee beside the canary: the window carries no third.
-  queue_items "$(item g1 gotrain done canary glm $((NOW - 3600)))" "$(item g2 gotrain running '' glm $((NOW - 60)))"
+  # A second run on the route, a trainee beside the first: the window carries no third.
+  queue_items "$(item g1 gotrain done '' glm $((NOW - 3600)))" "$(item g2 gotrain running '' glm $((NOW - 60)))"
   run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
   assert_failure 1
   assert_output 'res: 2 runs started on m1 (glm) in the last 5h, all its $2.85 a window carries at $1.2 a run'
