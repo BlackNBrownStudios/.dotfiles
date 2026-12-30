@@ -102,7 +102,7 @@ sq() {
   printf '%s' "$out"
 }
 # The node's login shell is zsh, so each argument goes over single-quoted (sq); the runner has no agent-core,
-# so this is plain ssh and not _fh_ssh.
+# so this is plain ssh and not agent-core hosts ssh.
 on_node() {
   ssh -n kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \

@@ -1,6 +1,6 @@
 //! The one ssh path to a worker (plan P287): `agent-core hosts run WORKER CMD...` and
-//! `agent-core hosts ssh DEST [OPTS...] -- CMD...`, which fleet-hosts.sh's `fleet_host_run` and `_fh_ssh`
-//! call. Each argument reaches the worker single-quoted, with ~/.local/bin first on PATH and a UTF-8 LANG
+//! `agent-core hosts ssh DEST [OPTS...] -- CMD...` (fleet-hosts.sh's `fleet_host_run` calls the first).
+//! Each argument reaches the worker single-quoted, with ~/.local/bin first on PATH and a UTF-8 LANG
 //! when it set none; the command's own exit comes back, 255 being ssh's (a host that did not answer).
 //!
 //! - this machine's name runs the command here, never over ssh (a machine may refuse its own login)

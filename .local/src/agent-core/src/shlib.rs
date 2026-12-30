@@ -1,5 +1,5 @@
 //! The data lines the shared bash libs own and Rust reads too: exit-codes.sh's codes, judge.sh's criteria, levels and hard stops, panel-palette.sh's colour
-//! names and gh-budget.sh's REST reserve. Each stays one line in its lib, which bash sources, and is read here from that same file
+//! names, gh-budget.sh's REST reserve and agent-units.sh's pane scope globs. Each stays one line in its lib, which bash sources, and is read here from that same file
 //! embedded at build time, as verdicts.rs reads agent-proof.sh's words. Their logic is the fleet
 //! crate's calls.rs and judge.rs.
 
@@ -7,6 +7,7 @@ const EXIT: &str = include_str!("../../../lib/exit-codes.sh");
 const JUDGE: &str = include_str!("../../../lib/judge.sh");
 const PALETTE: &str = include_str!("../../tmux/panel-palette.sh");
 const GH_BUDGET: &str = include_str!("../../../lib/gh-budget.sh");
+const AGENT_UNITS: &str = include_str!("../../../lib/agent-units.sh");
 
 /// The value of `<name>=...` at the start of a line of `text`: a quoted value without its
 /// quotes, a bare one up to its first blank, and each `$NAME` in it (outside single quotes)
@@ -81,6 +82,14 @@ pub fn gh_budget_reserve() -> String {
     colon_default(GH_BUDGET, "GH_BUDGET_RESERVE")
 }
 
+/// agent-units.sh's `AGENT_PANE_SCOPES`: the unit globs an agent's tmux pane runs in.
+pub fn agent_pane_scopes() -> Vec<String> {
+    let lead = "AGENT_PANE_SCOPES=(";
+    let line = AGENT_UNITS.lines().find_map(|l| l.strip_prefix(lead));
+    let body = line.and_then(|l| l.split(')').next()).unwrap_or_default();
+    body.split_whitespace().map(|w| w.trim_matches('\'').to_string()).collect()
+}
+
 /// panel-palette.sh's colour `name` (C_BOLD, C_DIM...) as its escape sequence, empty when
 /// PANEL_NO_COLOR or NO_COLOR is set, as the lib sets them.
 pub fn colour(name: &str) -> String {
@@ -110,6 +119,7 @@ mod tests {
     fn the_libs_lines_read_with_their_expansions() {
         assert_eq!(exit_code("EX_CAPPED"), 76);
         assert_eq!(gh_budget_reserve(), "1000");
+        assert_eq!(agent_pane_scopes(), ["tmux-spawn-*.scope", "agent-*.scope"]);
         assert_eq!(colon_default(": \"${A:=7}\"\n", "B"), "");
         assert_eq!(judge_words("LEVELS"), "self repo fleet");
         let stops = judge_words("HARD_STOPS");

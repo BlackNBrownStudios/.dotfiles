@@ -72,7 +72,7 @@ pub fn verb(args: &[String]) -> i32 {
     if here || run(&["fleet-lease", "held"], &Opt::silent()).code != 0 {
         return 0;
     }
-    // One deadline and one wedged-host dir for every call (fleet-hosts.sh _fh_ssh), so a worker that
+    // One deadline and one wedged-host dir for every call (host_ssh.rs), so a worker that
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();

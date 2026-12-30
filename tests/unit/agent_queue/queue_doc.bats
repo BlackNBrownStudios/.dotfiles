@@ -20,7 +20,7 @@ setup() {
   AQ_ADMIT="$PUB/.local/src/fleet/src/queue/admit.rs"
   FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
-  FL="$PUB/.local/bin/fleet-lease"
+  FL="$PUB/.local/src/fleet/src/lease/mod.rs"
 }
 
 # section <heading>: the body of `## <heading>` up to the next level-2 heading.
@@ -28,9 +28,9 @@ section() {
   awk -v h="## $1" '$0 == h {f=1; next} f && /^## / {exit} f' "$DOC"
 }
 
-# default_of <file> <var>: N from `VAR=N`, `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
-default_of() {
-  sed -nE "s/^$2=([0-9]+)([[:space:]].*)?$/\1/p; s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
+# rust_const <NAME>: the value of fleet-lease's `const NAME: <type> = <value>;`.
+rust_const() {
+  sed -nE "s/^const $1: [^=]+ = (.*);( *\/\/.*)?$/\1/p" "$FL"
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).
@@ -82,16 +82,16 @@ native_lease_verbs() {
 @test "Fleet lease: the TTL and the no-network margin are fleet-lease's" {
   local body
   body=$(section 'The fleet lease')
-  [ "$(grep -oE 'TTL [0-9]+ s' <<<"$body" | grep -oE '[0-9]+')" = "$(default_of "$FL" TTL_S)" ]
-  [ "$(grep -oE 'more than [0-9]+ s from expiry' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^MARGIN_S=([0-9]+)$/\1/p' "$FL")" ]
+  [ "$(grep -oE 'TTL [0-9]+ s' <<<"$body" | grep -oE '[0-9]+')" = "$(rust_const TTL_S)" ]
+  [ "$(grep -oE 'more than [0-9]+ s from expiry' <<<"$body" | grep -oE '[0-9]+')" = "$(rust_const MARGIN_S)" ]
 }
 
 @test "Fleet lease: the lanes with no conf are the units gated on fleet-lease by name" {
   local units doc verbs
   # A word fleet-lease dispatches as its own verb (`fleet-lease held` gates agent-mqtt-bar.service) is
-  # no lane: only its last arm, cmd_gate, takes a lane name. The verbs are read from its dispatch case.
-  verbs=$(sed -nE '/^case "\$\{1:-\}" in$/,/^esac$/s/^  ([a-z][a-z0-9-]*)\) .*/\1/p' "$FL")
-  [ -n "$verbs" ] || { echo "found no verbs in fleet-lease's dispatch case"; return 1; }
+  # no lane: only its last arm, cmd_gate, takes a lane name. The verbs are its VERBS const.
+  verbs=$(rust_const VERBS | grep -oE '"[a-z][a-z0-9-]*"' | tr -d '"')
+  [ -n "$verbs" ] || { echo "found no VERBS in fleet-lease"; return 1; }
   units=$(for r in "$PUB" "$PRIV"; do
     git -C "$r" ls-files -z '.config/systemd/user/*.service' | (cd "$r" && xargs -0 cat)
   done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' |
@@ -107,7 +107,7 @@ native_lease_verbs() {
 @test "Fleet lease: the persistent singletons it names are fleet-lease's UNITS plus the persistent singleton confs" {
   local code doc
   code=$({
-    sed -nE 's/^UNITS="\$\{FLEET_LEASE_UNITS:-([^}]*)\}"$/\1/p' "$FL" | tr ' ' '\n' | sed 's/\.service$//'
+    rust_const UNITS | tr -d '"' | tr ' ' '\n' | sed 's/\.service$//'
     for f in "$PRIV"/.config/agentctl/agents/*.conf; do
       grep -qE '^KIND=["'\'']?persistent' "$f" && ! grep -qE '^SCOPE=["'\'']?every-node' "$f" && basename "$f" .conf
     done
