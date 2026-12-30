@@ -131,16 +131,16 @@ fn when(t: Option<i64>, now: i64) -> String {
     t.map_or("-".into(), |t| clock(t, now))
 }
 
-/// The page that explains a health domain; ntfy's pages are listed on this tab.
+/// The page that shows why a health domain is in its state. Any other domain has none: its watches
+/// are Firing's rows, right under its tile.
 fn explains(domain: &str) -> Option<String> {
     let tab = match domain {
-        "ntfy" => return None,
         "agents" => "sessions",
         "ci" => "ci",
         "queue" => "flow",
-        "projects" => "projects",
         "spend" => "costs",
-        _ => "infra",
+        "k3s" | "machines" => "infra",
+        _ => return None,
     };
     Some(Link::tab(tab).href())
 }
@@ -192,7 +192,6 @@ fn health(a: &Alerts, o: &Opts) -> Built {
             value: Shown::name(&green.len().to_string()),
             tone: Tone::Ok,
             sub: vec![Run::new(&names.join(", "), Tone::Dim)],
-            href: explains(""),
             ..Tile::default()
         });
     }

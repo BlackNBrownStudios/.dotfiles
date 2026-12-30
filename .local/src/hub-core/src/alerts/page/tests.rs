@@ -400,7 +400,20 @@ fn health_names_every_domain_the_red_first_and_ends_on_when_it_was_read() {
         [Tone::Ok, Tone::Ok, Tone::Bad, Tone::Warn, Tone::Ok],
         "each tile wears its own state"
     );
-    assert!(t.iter().all(|t| t.href.is_some()), "each opens its page");
+    assert_eq!(explains("ci").as_deref(), Some("#ci"));
+    assert_eq!(explains("k3s").as_deref(), Some("#infra"));
+    for d in ["projects", "home", "prod", "ntfy"] {
+        assert_eq!(
+            explains(d),
+            None,
+            "no page shows why {d} is red but this one"
+        );
+    }
+    assert_eq!(t[0].href.as_deref(), Some("#sessions"));
+    assert_eq!(
+        t[4].href, None,
+        "the green rest are many systems, no one page"
+    );
     a.health = chips(&[("ci", Level::Ok), ("agents", Level::Ok)]);
     assert_eq!(
         health_of(&a, &opts(NOW)).1,
