@@ -82,6 +82,9 @@ assert len(guard) == 1, "no step fails an unknown fronts value"
 build = next(s for s in steps if s.get("if") == "inputs.fronts == 'build'")
 assert "sparse-checkout disable" in build["run"], "build runs on the sparse checkout, which lacks fleet's build inputs"
 assert "target/release/skill-drift" in build["run"], "build leaves no binary where .local/bin/skill-drift links"
+# The binary is built in docker but run on the host: an image on a newer Debian than the hosted runner
+# links a glibc the runner lacks (review of f165d720), so the tag names bookworm.
+assert '"rust:$toolchain-bookworm"' in build["run"], "build's rust image is not pinned to bookworm (glibc 2.36)"
 print("ok")
 PY
   assert_success

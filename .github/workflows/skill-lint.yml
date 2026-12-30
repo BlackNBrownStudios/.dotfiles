@@ -136,7 +136,8 @@ jobs:
       # fleet's build reads files across the tree (build.rs, include_str!), so the sparse checkout is lifted
       # whole rather than listing them. The dev profile: a release build of the fleet lib is several times longer.
       # The toolchain is the official rust image at tests/rust-toolchain, run in docker, so the runner itself
-      # installs nothing (ci_gate.bats). Its gcc covers the cc crate, the build's one native dependency.
+      # installs nothing (ci_gate.bats). Its gcc covers the cc crate, the build's one native dependency. bookworm
+      # (glibc 2.36): the binary runs on the host, so the image is no newer than ubuntu-24.04 (glibc 2.39).
       - name: skill-drift (built in the rust image)
         if: inputs.fronts == 'build'
         working-directory: .skill-lint
@@ -144,7 +145,7 @@ jobs:
           git sparse-checkout disable
           toolchain=$(cat tests/rust-toolchain)
           docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo -e CARGO_INCREMENTAL=0 \
-            -v "$PWD:/src" -w /src "rust:$toolchain" \
+            -v "$PWD:/src" -w /src "rust:$toolchain-bookworm" \
             cargo build --locked --manifest-path .local/src/fleet/Cargo.toml --bin skill-drift
           mkdir -p .local/src/target/release
           cp .local/src/target/debug/skill-drift .local/src/target/release/skill-drift
