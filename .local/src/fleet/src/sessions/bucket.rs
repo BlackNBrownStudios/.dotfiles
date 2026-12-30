@@ -44,7 +44,7 @@ pub struct Rule {
 ///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 ///                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 ///                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
-///                 that train (landing.rs train_lapse), the item's validate wait or "failed <validate slug>" (landing.rs pr_wait), or ->]
+///                 that train (landing.rs train_lapse), "ask <id>", the human's yes its protected file waits on, the item's validate wait or "failed <validate slug>" (landing.rs pr_wait), or ->]
 ///                [<cron: yes when a recurring cron the session scheduled is still live (wakes.rs wake_facts), or ->]
 ///                [<merged PRs: work_blockers' 23rd, - here>]
 ///                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
@@ -472,6 +472,13 @@ fn open_bucket(f: &Facts) -> String {
     }
     if let Some(v) = wait.strip_prefix("failed ") {
         return validate_failed_bucket(pr, v, item, dirty, in_pr);
+    }
+    // Only the human's yes lands it, so a nudge to merge it is noise (agent-23, PR #7086, ar-12226).
+    if let Some(id) = wait.strip_prefix("ask ") {
+        let ci = if f.ci() == "PASS" { "green" } else { "open" };
+        return format!(
+            "NEEDS PR #{pr} {ci}, not merged: its protected file waits on pending ask {id}"
+        );
     }
     if wait != "-" {
         return format!("WORKING PR #{pr} waiting on {wait}");
@@ -1154,6 +1161,11 @@ pub(crate) mod tests {
         assert_eq!(
             w("failed v-1", "own:s,t"),
             "STALLED PR #9 failed validation (v-1): fix its findings (agent-queue show s) and push"
+        );
+        // a green PR held on a pending protected-file ask waits on the human, not the session
+        assert_eq!(
+            w("ask XIurjr", "own:s"),
+            "NEEDS PR #9 green, not merged: its protected file waits on pending ask XIurjr"
         );
     }
 

@@ -3,6 +3,8 @@
 //! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
 
 use agent_core::asks::{self, Ask, Scope};
+use std::collections::HashMap;
+use std::path::Path;
 
 use super::post::{HOLDS_ONE, QUESTION_MAX};
 use crate::json::Value;
@@ -144,9 +146,28 @@ fn token(diff: &str, of: &str) -> String {
 /// Whether an ask is one `post` made. No standing order answers it or is proposed from it: a yes
 /// covers one change, and the order would answer as the judge.
 pub fn asks_for_one(a: &Ask) -> bool {
-    let tail = a.get("context").rsplit_once("(change ").map(|(_, t)| t);
-    a.get("kind") == "approval"
-        && tail.is_some_and(|t| t.get(12..16) == Some(" of ") && t.ends_with(')'))
+    pr_of(a).is_some()
+}
+
+/// The PR (`owner/repo#7`) an ask `post` made is for, read from its token's tail; None for any
+/// other ask.
+pub fn pr_of(a: &Ask) -> Option<&str> {
+    let (_, t) = a.get("context").rsplit_once("(change ")?;
+    let of = t.strip_suffix(')')?.get(12..)?.strip_prefix(" of ")?;
+    (a.get("kind") == "approval").then_some(of)
+}
+
+/// The pending asks `post` made under `root`, by the PR each is for (lowercased) to its id: each
+/// such PR merges only once the human answers (fleet-sessions reads it NEEDS, not stalled).
+pub fn waiting(root: &Path) -> HashMap<String, String> {
+    asks::files(root, Scope::All)
+        .iter()
+        .filter_map(|f| {
+            let a = Ask::read(f).filter(|a| a.get("status") == "pending")?;
+            let of = pr_of(&a)?.to_ascii_lowercase();
+            Some((of, a.id_or(f).to_string()))
+        })
+        .collect()
 }
 
 /// A changed line's text with what a reader would not see spelled out: blanks at an end, tabs and runs

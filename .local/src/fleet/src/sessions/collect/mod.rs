@@ -109,6 +109,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         panel: &src.panel_rows,
         off: &src.off,
         asks: AskPass::read(Path::new(p.cache)),
+        consent: crate::ask::consent::waiting(Path::new(cfg.asks)),
         qblind: src.qblind,
         now,
         home: &home,
@@ -699,6 +700,7 @@ mod tests {
             chain: "",
             islugs: "a",
             health: "GREEN",
+            consent: "-",
         };
         let [_, wait] = landing::pr_wait(&q.row("a"), &pr, "", "", &base);
         assert_eq!(wait, "failed validate-a-1");

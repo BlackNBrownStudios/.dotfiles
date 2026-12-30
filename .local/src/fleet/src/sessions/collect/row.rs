@@ -32,6 +32,8 @@ pub(super) struct Ctx<'a> {
     /// The deployed checkouts off their default branch.
     pub(super) off: &'a [String],
     pub(super) asks: AskPass,
+    /// The pending protected-file asks, by the PR each holds (ask/consent.rs waiting).
+    pub(super) consent: HashMap<String, String>,
     /// The queue read failed: each row's item is unknown.
     pub(super) qblind: bool,
     /// The pass's clock, one for every row.
@@ -628,6 +630,17 @@ impl<'a> Row<'a> {
         self.set("bitem", b.trim_end_matches('\n'));
     }
 
+    /// The pending ask the open PR's protected file waits on, or "-": looked up by the checkout's
+    /// origin, which agent-land's ask names it by (`owner/repo#N`).
+    fn consent_ask(&self, gd: &str) -> String {
+        if self.ctx.consent.is_empty() || gd == "-" {
+            return "-".into();
+        }
+        let of = format!("{}#{}", git::origin_repo(gd), self.v("pr"));
+        let id = self.ctx.consent.get(&of.to_ascii_lowercase());
+        id.map_or_else(|| "-".into(), String::clone)
+    }
+
     /// What an open PR waits on (landing.rs pr_wait), and for a session waiting its
     /// landing turn how long its gate has waited and how deep its repo's landing queue is, so the
     /// shepherd names a multi-hour wait on its own line (ar-2525).
@@ -651,6 +664,7 @@ impl<'a> Row<'a> {
                 chain: self.v("chain"),
                 islugs: dash(self.v("islugs")),
                 health: dash(self.v("mh")),
+                consent: &self.consent_ask(&gd),
             };
             let [land, wait] = landing::pr_wait(&self.qrow, &o, &k, p.queue_label, &p.base());
             self.set("land_wait", land);
