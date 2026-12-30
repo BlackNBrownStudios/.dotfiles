@@ -622,16 +622,6 @@ STUB
   run sheet_pick gm-4 'rest recs' "$ctx";              assert_output start   # its neighbour reads its own line
 }
 
-@test "sheet_key: the line's key, else the one the answer names after the row's sheet; a row id or option word is none" {
-  run sheet_key gm-3 'gm-3 sheet physical, rest recs' '';                  assert_output 'capability: physical'
-  run sheet_key gm-3 'GM-3: sheet capability: store-credential' '';       assert_output 'capability: store-credential'
-  run sheet_key gm-3 'gm-3 sheet, gm-4 start' 'capability: pay';           assert_output 'capability: pay'
-  run sheet_key gm-3 'gm-3 sheet please' 'capability: pay';                assert_output 'capability: pay'   # a stray word keeps the line's key
-  run sheet_key gm-3 'gm-3 sheet gm-4 start' '';                           assert_output ''
-  run sheet_key gm-3 'gm-3 sheet rest recs' '';                            assert_output ''
-  run sheet_key gm-3 'gm-13 sheet physical' '';                            assert_output ''   # another row's key
-}
-
 @test "reap on a key line: recs and start-all start nothing, the row's own start does, its named key moves it (ar-12358)" {
   settle_fixture
   local d="$HOME/.agent/asks/game" k

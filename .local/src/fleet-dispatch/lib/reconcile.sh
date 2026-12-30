@@ -139,8 +139,8 @@ sheet_pick() {
 # settle_sheet_line <profile> <project> <row id> <gate> <sheet id> <ask file> <row tags> <board json> -- do what the
 # answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
 # there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
-# with no verdict; sheet moves it to the human lane (sheet_row, the capability the answer names, "gm-4 sheet physical", else
-# its line's): one notes refuses for want of a key goes on the next sheet as a key line, which asks for the key or the
+# with no verdict; sheet moves it to the human lane (sheet_row, its line's capability, or on a line with none the one the
+# answer names, "gm-4 sheet physical", a stray word notes refuses): one notes refuses for want of a key goes on the next sheet as a key line, which asks for the key or the
 # row's own start (sheet_pick), any other refusal with its recommendation kept; drop drops it on the
 # human's words; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
 # #ask/<sheet> (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.
@@ -156,13 +156,11 @@ settle_sheet_line() {
         { say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$aid"; return 0; } ;;
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
-      cap=$(sheet_key "$id" "$ans" "$cap")
+      re="(^|[^a-z0-9_-])${id,,}[[:space:]:=]+sheet[[:space:]]+(capability:[[:space:]]*)?([a-z][a-z0-9-]*)"
+      [[ -z $cap && ${ans,,} =~ $re ]] && cap="capability: ${BASH_REMATCH[3]}"
       sheet_row "$prof" "$p" "$id" ${cap:+"$cap"} || rc=$?
-      case $rc in
-        0) ;;
-        2) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet without a capability key" "$8" key; return 0 ;;
-        *) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet" "$8"; return 0 ;;
-      esac
+      [ "$rc" != 2 ] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet without a capability key" "$8" key; return 0; }
+      [ "$rc" = 0 ] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet" "$8"; return 0; }
       np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
@@ -171,19 +169,6 @@ settle_sheet_line() {
     *) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, which did not name it" "$8"; return 0 ;;
   esac
   logline "decision sheet $aid: $p row $id -> $pick ($why)"
-}
-
-# sheet_key <row id> <answer> <capability line> -> the capability line given, from the row's own line; with none (a key
-# line), the one the answer names for the row ("gm-4 sheet physical", "gm-4: sheet capability: pay"). A stray word never
-# replaces a key the line carries; a row id or an option word after sheet is no key, and any other word notes refuses.
-sheet_key() {
-  [ -z "$3" ] || { printf '%s' "$3"; return 0; }
-  local re="(^|[^a-z0-9_-])${1,,}([[:space:]]*[:=][[:space:]]*|[[:space:]]+)sheet[[:space:]]+(capability:[[:space:]]*)?([a-z][a-z0-9-]*)"
-  if [[ ${2,,} =~ $re ]] && [[ ! ${BASH_REMATCH[4]} =~ ^([a-z]+-[0-9]+|rest|recs|start-all|sheet-all|start|sheet|drop|leave|and)$ ]]; then
-    printf 'capability: %s' "${BASH_REMATCH[4]}"
-  else
-    printf '%s' "$3"
-  fi
 }
 
 # sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> [key] -- the row's line of
@@ -195,7 +180,7 @@ sheet_rejoin() {
   ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
   re="(^| )- $3 \\((start|sheet|key)([^)]*)\\)"
   [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-  [ "${9:-}" != key ] || rec=key
+  rec=${9:-$rec}
   [ "$rec" != key ] || why="$why; answer \"$3 sheet <key>\" with a key of capabilities.md, or \"$3 start\" to give it to an agent, since recs leaves it here"
   if sheet_join "$1" "$2" "$3" "$rec" "$why" "$8" "$4"; then
     logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"

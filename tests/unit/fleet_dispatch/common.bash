@@ -430,13 +430,11 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it for want of a capability key, exit 4 as notes' human_door
-        # does, unless a --detail names physical; $F/owner.broken.<id> fails it any other way): the open row goes to that owner's rows, id kept, an #owner/ tag it
+      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it with no physical key, exit 4 as notes' human_door does; owner.broken.<id> exit 1): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
-        [ ! -f "$F/owner.broken.$Q" ] || { echo "$Q: the sheet is locked" >&2; exit 1; }
-        [ ! -f "$F/owner.fail.$Q" ] || [[ " ${args[*]} " == *" capability: physical "* ]] ||
-          { echo "$Q: it has no capability line, so it was not moved to the human sheet" >&2; exit 4; }
+        [ ! -f "$F/owner.broken.$Q" ] || exit 1
+        [ ! -f "$F/owner.fail.$Q" ] || [[ " ${args[*]} " == *" capability: physical "* ]] || { echo "$Q: no capability line" >&2; exit 4; }
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
