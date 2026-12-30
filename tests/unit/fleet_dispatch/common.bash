@@ -903,6 +903,16 @@ fill() { run "$REPO_ROOT/.local/bin/fleet-dispatch" fill "$@"; }
 
 qfield() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1"; }
 qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
+# A refused item goes back behind one ask (refused_ask, ar-12201), so the next pass skips it; answering retry releases it for the next pass to judge again.
+retry_open_asks() {
+  local f id
+  for f in "$HOME"/.agent/asks/*/*.md; do
+    [ -e "$f" ] || continue
+    id=$(basename "$f" .md)
+    ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry ) >/dev/null 2>&1 || true
+  done
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask deliver --all ) >/dev/null 2>&1 || true
+}
 
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).

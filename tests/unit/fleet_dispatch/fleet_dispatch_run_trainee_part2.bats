@@ -78,6 +78,7 @@ load 'fleet_dispatch_run_trainee'
   # Room returns: the next batch is filed and started on claude at the reviewer lane's model.
   agent-queue move "$b" done --status ok >/dev/null
   agent-queue move w-1 done --status ok >/dev/null
+  retry_open_asks
   agent-queue move w-2 running >/dev/null; agent-queue move w-2 review >/dev/null
   acct "main:ok"
   TRAINEE_LANE="$lane$fb}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run

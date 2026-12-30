@@ -27,12 +27,14 @@ case "$1" in log) echo run-9 ;; classify)
   assert_not_called 'room --source ocfree'
   # With its project on the list it is still refused: a sandboxed run takes only a promoted class or a trainee row.
   harness_set '.harnesses.ocfree.projects = ["dotfiles", "game"]'
+  retry_open_asks
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'queue item pin-free has no source with room it may run on: ocfree: runs in a sandbox that sees its worktree alone, so it takes only a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee)'
   assert_not_called 'opencode run'
   # Positive control: the same pinned item, a trainee row, starts on ocfree, so each refusal above came
   # from the allowlist or the sandbox gate and nothing else.
   trainee_item pin-free ocfree beam
+  retry_open_asks
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item pin-free on ocfree (beam), the harness it is pinned to'
   assert_called "OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-ocfree.json")"
