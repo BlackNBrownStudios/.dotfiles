@@ -203,19 +203,18 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
-  wt_answer reap-reason 0 "$SANDBOX/work.log"
+  # agent-2 gets work after the list was taken: only a git work check would see it.
+  printf 'wip\n' > "$WT_ROOT/platform-agent-2/wip.txt"
   # agent-1's session opened after the list was taken: the pick moves to agent-2.
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
   run agent-core wt next-slot platform "$MAIN" -- 1 2
   assert_success
   assert_output "2${PANEL_TAB}recycle"
-  [ ! -s "$SANDBOX/work.log" ] || fail "the git work check ran under the lock: $(cat "$SANDBOX/work.log")"
-  # NEGATIVE CONTROL: with no list given, the pick takes one itself, work check and all.
+  # NEGATIVE CONTROL: with no list given, the pick scans itself, work check and all, and steps over agent-2.
   run agent-core wt next-slot platform "$MAIN"
   assert_success
-  assert_output "2${PANEL_TAB}recycle"
-  [ -s "$SANDBOX/work.log" ] || fail "the scan without a list ran no work check"
+  assert_output "3${PANEL_TAB}fresh"
 }
 
 @test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
@@ -526,7 +525,7 @@ make_unfilled_submodule() {
   }
   so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
   gh_has_token() { true; }
-  agent-core wt recycle "$WT" 1 origin/main
+  host_creds agent-core wt recycle "$WT" 1 origin/main
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
   [ -e "$SANDBOX/forgejo-env-called" ] || fail "so_forgejo_git_env was not applied to the update"
@@ -587,7 +586,7 @@ make_unfilled_submodule() {
   so_forgejo_git_env() { :; }
   gh_has_token() { true; }
   before=${GIT_CONFIG_COUNT:-0}
-  agent-core wt recycle "$WT_ROOT/repo-agent-1" 1 origin/main
+  host_creds agent-core wt recycle "$WT_ROOT/repo-agent-1" 1 origin/main
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
   assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" 'landed elsewhere'
   assert_equal "${GIT_CONFIG_COUNT:-0}" "$before" # the rewrite stayed in the switch's subshell
