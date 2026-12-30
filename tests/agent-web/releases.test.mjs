@@ -32,8 +32,10 @@ let lanes = {};
 let relpage = {};
 let verpage = {};
 let appsNow = null;
-// What /api/settings/apps?app= answers: one app's flags (hub_core::app_flags::of_app).
-const noFlags = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+// What /api/settings/apps?app= answers for an app with no flag file (hub_core::releases::page::flags).
+const noFlags = { page: [{ id: "flags", head: { name: { role: "title", text: "Flags" }, count: "0", tone: "plain" }, parts: [{ kind: "line", runs: [
+  { text: { role: "note", text: "No flag file sits beside this app's channels in o/home-config." }, tone: "dim" },
+  { text: { role: "note", text: "Releases > Flags" }, tone: "plain", href: "#releases/flags" }, { text: { role: "note", text: "lists every app's." }, tone: "dim" }] }] }] };
 let appFlagsNow = noFlags;
 let refuseSet = "";
 let yes = true;
@@ -490,16 +492,24 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
 });
 
 // hub_core::lanes::Flow as served: its words are Shown (lane label a name, sub a sub, the rest notes).
+// What /api/releases/lanes answers (hub_core::releases::page::flow_read): the pickers' choices and
+// the Timeline page hub-core describes (tested in Rust for what it says), built here from its parts.
+const MARKS = [["red", "failed", "wait"], ["green", "passed", "idle"], ["tag", "tagged", "c5"], ["reached", "reached the channel", "c6"]].map(([key, name, hue]) => ({ key, name, hue, ch: "x", tone: "plain" }));
+const flowRead = ({ ci, release, ci_empty, release_empty, clipped, t0, t1, ...o }) => ({ ...o, page: [{ id: "swimlanes", head: { name: { role: "title", text: "Timeline" }, tone: "plain" }, parts: [
+  { kind: "ctl", ctl: "rel-flow", target: o.project }, { kind: "legend", marks: MARKS },
+  ...(clipped ? [vline(vrun(clipped, "warn"))] : []),
+  ...[["CI", ci, ci_empty], ["Release", release, release_empty]].map(([name, l, empty]) => ({ kind: "lanes", name: note(name), t0, t1, from: "", to: "now", marks: MARKS, lanes: l, empty: note(empty) })),
+] }] });
 test("Flow reads /api/releases/lanes only while it shows, draws CI and Release lanes whose segments open their records, and a pick re-reads", async () => {
   const T = 1_800_000_000;
   const seg = (a, key, link) => ({ a, b: a + 120, key, title: { role: "note", text: `${key} run` }, link, n: 1 });
-  lanes = {
-    project: "unity-core-playground", window: "7d", clipped: note(""), keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
-    keys: [["red", "failed"], ["green", "passed"], ["tag", "tagged"], ["reached", "reached the channel"]],
+  let flowAt = {
+    project: "unity-core-playground", window: "7d", clipped: "", keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
     ci: [{ label: { role: "name", text: "Checks" }, sub: { role: "sub", text: "2 runs, 1 red" }, segs: [seg(T - 3600, "green", "#infra/runs/unity-core-playground%2F1"), seg(T - 1800, "red", "#infra/runs/unity-core-playground%2F2")] }],
     release: [{ label: { role: "name", text: "dodginballs-steam-development" }, sub: { role: "sub", text: "alpha" }, segs: [{ a: T - 600, b: T - 600, key: "reached", title: { role: "note", text: "v0.5.0-dodginballs7 reached" }, link: "#releases/apps/dodginballs", n: 1 }] }],
-    ci_empty: note(""), release_empty: note(""), errors: [],
+    ci_empty: "", release_empty: "",
   };
+  lanes = flowRead(flowAt);
   body = data();
   run("st.tab = 'releases'; st.arg = ''; st.page = ''");
   asked.length = 0;
@@ -511,21 +521,21 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.ok(asked.includes("/api/releases/lanes?project=&window="), asked.join(" "));
   let h = box.innerHTML;
   assert.ok(shownIn(h, "flow") && !shownIn(h, "apps"));
-  assert.match(h, /<div class="kb-phead"><h2 class="sec">Timeline<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Timeline's page head, then its pickers (ui.md rule 7)");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-swimlanes">Timeline<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Timeline's page head, then its pickers (ui.md rule 7)");
   assert.match(h, /<option selected>unity-core-playground<\/option>/);
   assert.match(h, /<button class="on" data-flow-win="7d">7d<\/button>/);
   assert.match(h, /<input type="date" class="tdate" data-flow-from value="" min="\d{4}-\d\d-\d\d" max=/, "no day pair is picked on a named window");
-  assert.match(h, /<h2 class="sec">CI <span class="n">1<\/span><\/h2>/);
+  assert.match(h, /<h3 class="sec">CI <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<a href="#infra\/runs\/unity-core-playground%2F2"><rect [^>]*fill="var\(--wait\)">/, "a red run opens its record");
   assert.match(h, /<a href="#releases\/apps\/dodginballs"><rect [^>]*fill="var\(--c6\)">/, "a reach opens the app");
   assert.match(h, /<span style="left:[\d.]+%">\d\d-\d\d<\/span>/, "a week's axis is days");
-  lanes = { ...lanes, window: "24h" };
+  lanes = flowRead(flowAt = { ...flowAt, window: "24h" });
   asked.length = 0;
   fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flow-win]" ? { dataset: { flowWin: "24h" } } : null) } });
   await settled();
   assert.deepEqual(asked, ["/api/releases/lanes?project=unity-core-playground&window=24h"]);
   // A day pair picked reads that pair; the answer says what it clipped, and fills the pickers.
-  lanes = { ...lanes, window: "2026-10-01..2026-11-10", clipped: note("the ledger keeps 30 days, drawn from 2026-10-22") };
+  lanes = flowRead(flowAt = { ...flowAt, window: "2026-10-01..2026-11-10", clipped: "the ledger keeps 30 days, drawn from 2026-10-22" });
   asked.length = 0;
   const day = (attr, value) => ({ target: { value, closest: (sel) => (sel === `[data-flow-${attr}]` ? { value } : null) } });
   fire("change", day("from", "2026-10-01"));
@@ -538,11 +548,11 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.match(h, /data-flow-to value="2026-11-10"/);
   assert.ok(!/class="on" data-flow-win/.test(h), "no named window is on for a pair");
   // Back to a named window: the pickers empty.
-  lanes = { ...lanes, window: "24h", clipped: note("") };
+  lanes = flowRead(flowAt = { ...flowAt, window: "24h", clipped: "" });
   fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flow-win]" ? { dataset: { flowWin: "24h" } } : null) } });
   await settled();
   assert.match(box.innerHTML, /data-flow-from value="" min=/);
-  lanes = { ...lanes, project: "trader", ci: [], release: [], ci_empty: note("no CI runs in 24h"), release_empty: note("no release joins") };
+  lanes = flowRead(flowAt = { ...flowAt, project: "trader", ci: [], release: [], ci_empty: "no CI runs in 24h", release_empty: "no release joins" });
   asked.length = 0;
   fire("change", { target: { closest: (sel) => (sel === "select.rel-flow" ? { value: "trader" } : null) } });
   await settled();
@@ -700,14 +710,23 @@ test("a form the runner would refuse posts nothing and says why", async () => {
 // Flags: home-config's app flags, moved here from Settings > Apps. They are read only while the Flags inner tab shows.
 const shownText = (text) => ({ role: "note", text });
 const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shownText("Tool calls in chat."), confirm: false, ...o });
-// The read as agent-web serves it (settings::with_flags): each flag file without its items, and
-// every flag, app by app, in the flags table.
-const flagData = (flags, o = {}) => ({
-  error: null, repo: "o/home-config", git_ref: "master",
-  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shownText("committed, not yet in the cluster"), level: "warn", commit_text: shownText("abc123def, me, 2026-11-30"), commit_what: shownText("flags: first") }],
-  links: [{ app: "pmp", label: { role: "name", text: "PMP in-app flags" }, url: "https://pmp.test/admin/flags", note: shownText("In its own admin screen.") }],
-  tables: { flags: served(flags.map((f) => ({ app: "a", ...f })), ["app", "name", "value", "gates"], "name", ["value"]) }, ...o,
-});
+// The read as agent-web serves it (hub_core::releases::page::flags, tested in Rust for what it
+// says): where a flip commits, each flag file, the in-app flag screens, then every flag in one
+// table, its app column left out on an app's page (`one`).
+const flagData = (flags, o = {}) => {
+  const { error, links = [vline(vrun("PMP in-app flags", "plain", "https://pmp.test/admin/flags"), vrun("In its own admin screen.", "dim"))], one } = o;
+  const head = { name: { role: "title", text: "Flags" }, tone: error ? "warn" : "plain", ...(error ? {} : { count: String(flags.length) }) };
+  if (error) return { page: [{ id: "flags", head, parts: [vline(vrun(error.text, "warn"))] }] };
+  const keys = ["app", "name", "value", "gates"].filter((k) => !(one && k === "app"));
+  const value = (f) => ({ v: f.value, tone: "head", ...(f.on == null ? { more: [vrun("change it by a PR", "dim")] } : { ctl: { ctl: "rel-flip", target: `a/${f.name}`, flip: { to: !f.on, confirm: f.confirm } } }) });
+  const rows = flags.map((f) => ({ cells: [...(one ? [] : [{ v: "a" }]), { v: f.name }, value(f), { v: f.gates.text }] }));
+  const table = { kind: "table", pre: "rf", id: "rel-rf", hint: "search, or app:site", view: served(rows, keys, "name", ["value"]).table,
+    cols: keys.map((key) => ({ key, name: key === "name" ? "flag" : key, ...(key === "gates" ? { flex: 12 } : {}) })), rows, empty: note("No flag in these files.") };
+  return { page: [{ id: "flags", head, parts: [
+    vline(vrun("Flips commit to", "dim"), vrun("o/home-config"), vrun("master", "dim")),
+    vline(vrun("a", "head"), vrun("committed, not yet in the cluster", "warn"), vrun("abc123def, me, 2026-11-30", "dim"), vrun("apps/a/flags.properties"), vrun("flags: first", "dim")),
+    ...links, table] }] };
+};
 const showFlags = async (d) => {
   appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
   body = data();
@@ -718,15 +737,16 @@ const showFlags = async (d) => {
   await settled();
   return box.innerHTML;
 };
-const flip = (key, to) => fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flip]" ? { dataset: { flip: key, to } } : null) } });
+// A click on a switch, its dataset as the button carries it (data-confirm on a guarded flag).
+const flip = (key, to, confirm) => fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flip]" ? { dataset: { flip: key, to, ...(confirm ? { confirm: "" } : {}) } } : null) } });
 
 test("Flags lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", async () => {
   const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
   assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags <span class="n">2<\/span><\/h2><\/div>/, "the page head counts the flags (ui.md rule 7)");
-  assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
+  assert.match(h, /<div class="cline cbody">a <span class="warn">committed, not yet in the cluster<\/span> <span class="muted">abc123def, me, 2026-11-30<\/span>/, "each flag file's rollout and commit");
   assert.match(h, /<div data-tbl="rf">/, "the flags are a table with their own view keys");
-  assert.match(h, /<tr><td>a<\/td><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button><\/td><td class="wrap">Tool calls in chat\.<\/td><\/tr>/, "each flag names its app, its switch sits by its value");
-  assert.match(h, /<td>MODE<\/td><td><b>fast<\/b> <span class="muted">change it by a PR<\/span><\/td>/, "a flag that is not true or false has no switch");
+  assert.match(h, /<tr><td>a<\/td><td>X_ENABLED<\/td><td>true <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button><\/td><td class="wrap">Tool calls in chat\.<\/td><\/tr>/, "each flag names its app, its switch sits by its value");
+  assert.match(h, /<td>MODE<\/td><td>fast <span class="muted">change it by a PR<\/span><\/td>/, "a flag that is not true or false has no switch");
   assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
 });
 
@@ -738,20 +758,21 @@ test("a Flags read that failed says so, and one not yet answered says it is read
 });
 
 test("Turn off runs the flag-set row confirmed by its click, and a guarded flag asks first: declined, nothing is posted", async () => {
-  await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
+  const h = await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
+  assert.match(h, /<button class="btn danger" data-flip="a\/AUTH_DISABLED" data-to="true" data-confirm data-pending=/, "a guarded flag's switch is the danger one and asks");
   posted.length = 0;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
   assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });
   assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
   asked.length = 0; posted.length = 0; yes = false;
-  flip("a/AUTH_DISABLED", "true");
+  flip("a/AUTH_DISABLED", "true", true);
   await settled(); await settled();
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
   assert.equal(posted.length, 0, "declined, so nothing is committed");
   yes = true;
-  flip("a/AUTH_DISABLED", "true");
+  flip("a/AUTH_DISABLED", "true", true);
   await settled(); await settled();
   assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/AUTH_DISABLED", value: "true", confirm: true } });
   assert.ok(asked.includes("/api/settings/apps"), "the page reads the flags again");
@@ -767,7 +788,7 @@ test("a refused flip shows the server's words on its row", async () => {
 });
 
 test("an app's page lists its own flags from /api/settings/apps?app=, and a flip there commits and reads that app's again", async () => {
-  appFlagsNow = flagData([flag()], { links: [] });
+  appFlagsNow = flagData([flag()], { links: [], one: true });
   status = { level: "ok", banner: { role: "note", text: "Operational" }, newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], tables: { incidents: served([], ["check", "from", "to", "fails"], "check") } };
   run("st.views.releases = ''");
   await page();
@@ -776,8 +797,8 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
   assert.ok(!asked.includes("/api/settings/apps"), "the page reads its own flags, not every app's");
   let h = box.innerHTML;
-  assert.match(h, /<h2 class="sec">Flags <span class="n">1<\/span><\/h2>/);
-  assert.match(h, /<tr><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button>/, "an app's page leaves its app column out");
+  assert.match(h, /<h2 class="sec" id="sec-flags">Flags <span class="n">1<\/span><\/h2>/);
+  assert.match(h, /<tr><td>X_ENABLED<\/td><td>true <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button>/, "an app's page leaves its app column out");
   assert.ok(h.indexOf('data-label="deployed"') < h.indexOf(">Flags <"), "the channels lead, the flags follow");
   asked.length = 0; posted.length = 0; yes = true;
   flip("a/X_ENABLED", "false");
@@ -788,7 +809,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   Object.assign(run("afst"), { data: noFlags, err: null });
   run("relst.render()");
   h = box.innerHTML;
-  assert.match(h, /Flags <span class="n">0<\/span>.*No flag file sits beside this app's channels in o\/home-config\..*Releases &gt; Flags<\/a> lists every app's/s);
+  assert.match(h, /Flags <span class="n">0<\/span>.*No flag file sits beside this app(&#39;|')s channels in o\/home-config\..*Releases &gt; Flags<\/a> <span class="muted">lists every app(&#39;|')s/s);
   assert.doesNotMatch(h, /data-flip=/);
   appFlagsNow = noFlags;
   status = STATUS;
