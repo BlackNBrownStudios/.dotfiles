@@ -84,7 +84,7 @@ fn idx<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// jq's `a // b`.
-fn alt<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
+fn either<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
     if a.truthy() {
         a
     } else {
@@ -118,7 +118,7 @@ fn incidentio(text: &str) -> Option<String> {
     let mut out = Vec::new();
     for i in list {
         let name = idx(i, "name")?.clone();
-        let impact = match alt(idx(i, "current_worst_impact")?, &empty) {
+        let impact = match either(idx(i, "current_worst_impact")?, &empty) {
             Value::Str(s) if s == "full_outage" => "critical",
             Value::Str(s) if s == "partial_outage" => "major",
             Value::Str(_) => "minor",
@@ -130,7 +130,7 @@ fn incidentio(text: &str) -> Option<String> {
         {
             comps.push(Value::obj(vec![("name", idx(c, "name")?.clone())]));
         }
-        let url = alt(idx(i, "url")?, &Value::Null).clone();
+        let url = either(idx(i, "url")?, &Value::Null).clone();
         out.push(incident(name, impact, comps, url));
     }
     Some(Value::Arr(out).to_json())
@@ -288,9 +288,9 @@ fn aws(body: &[u8]) -> Option<String> {
         }
         let name = format!(
             "{} {}: {}",
-            alt(idx(e, "region_name")?, &Value::Str("global".into())).text(),
-            alt(idx(e, "service_name")?, idx(e, "service")?).text(),
-            alt(idx(e, "summary")?, &Value::Str("event".into())).text()
+            either(idx(e, "region_name")?, &Value::Str("global".into())).text(),
+            either(idx(e, "service_name")?, idx(e, "service")?).text(),
+            either(idx(e, "summary")?, &Value::Str("event".into())).text()
         );
         let impact = match status.as_str() {
             "2" => "major",
@@ -298,7 +298,7 @@ fn aws(body: &[u8]) -> Option<String> {
             _ => "minor",
         };
         let mut comps = vec![Value::obj(vec![("name", idx(e, "service")?.clone())])];
-        if let Value::Obj(kv) = alt(idx(e, "impacted_services")?, &Value::Obj(Vec::new())) {
+        if let Value::Obj(kv) = either(idx(e, "impacted_services")?, &Value::Obj(Vec::new())) {
             for (k, v) in kv {
                 if idx(v, "current")?.text() != "0" {
                     comps.push(Value::obj(vec![("name", Value::Str(k.clone()))]));

@@ -208,15 +208,6 @@ fn is_problem(l: &str) -> bool {
         .any(|w| l.contains(&format!("] {w}:")))
 }
 
-/// The first `n` bytes of `s`, as `cut -c1-n` keeps them, ending on a whole character.
-fn head_bytes(s: &str, n: usize) -> &str {
-    let mut end = n.min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
 /// The newest COMPLETE line's stamp, and the newest problem line cut short, of a log's text.
 /// tr: an unclean shutdown can leave a run of NUL bytes in the log (razer-laptop, 2026-11-28), and
 /// grep then called it binary and printed no line after it, so a current sync read as stale.
@@ -229,7 +220,7 @@ fn newest(text: &str) -> (Option<&str>, Option<&str>) {
     });
     let why = lines()
         .rfind(|l| is_problem(l))
-        .map(|l| head_bytes(l, WHY_BYTES));
+        .map(|l| crate::text::cut_bytes(l, WHY_BYTES));
     (stamp, why)
 }
 
@@ -464,7 +455,7 @@ mod tests {
     fn a_problem_line_is_cut_to_200_bytes_on_a_character() {
         let long = format!("[t] [h] ERROR: {}", "e".repeat(300));
         assert_eq!(newest(&long).1.map(str::len), Some(200));
-        assert_eq!(head_bytes("a\u{e9}", 2), "a");
+        assert_eq!(crate::text::cut_bytes("a\u{e9}", 2), "a");
     }
 
     #[test]

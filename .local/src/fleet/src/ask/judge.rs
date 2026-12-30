@@ -6,6 +6,7 @@ use super::learn;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use crate::json;
 use crate::store::text::oneline;
+use crate::text::cut_bytes;
 use agent_core::asks::Ask;
 use std::path::{Path, PathBuf};
 
@@ -218,15 +219,6 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         .join("\n")
 }
 
-/// The first `n` bytes of `s`, cut at a character.
-fn head(s: &str, n: usize) -> &str {
-    let mut end = n.min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
 /// A verdict string as `jq -r` prints it.
 fn field(v: &json::Value, key: &str) -> String {
     v.get(key).map(json::Value::text).unwrap_or_default()
@@ -283,7 +275,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
         Err(rc) => return rc,
     };
     let Some(verdict) = derive(&out) else {
-        let why = format!("the reply had no verdict: {}", head(&out, 200));
+        let why = format!("the reply had no verdict: {}", cut_bytes(&out, 200));
         record(env, &f, "error", "", &why, &cid, &[]);
         eprintln!("agent-ask: no judge verdict for {id}");
         return 1;
@@ -467,7 +459,7 @@ fn call_model(env: &Env, f: &Path, id: &str, prompt: &str, cid: &str) -> Result<
             f,
             "error",
             "",
-            &format!("call failed (exit {}): {}", r.code, head(&r.err, 200)),
+            &format!("call failed (exit {}): {}", r.code, cut_bytes(&r.err, 200)),
             cid,
             &[],
         );

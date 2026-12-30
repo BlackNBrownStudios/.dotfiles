@@ -448,15 +448,6 @@ fn fresh_sample(log: &str, boot: i64, last: i64) -> Option<Value> {
     found
 }
 
-/// jq -r's `.x // empty`: the text of a value that is not null or false.
-fn raw(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
-    }
-}
-
 /// How many OTHER hosts booted within CO_WINDOW of this one, from a node_boot_time_seconds answer;
 /// `None` for one the jq would fail on. The raw series carries only instance and job, so this
 /// host's own is the one whose value IS the boot epoch (node_exporter reads the same /proc/stat
@@ -678,7 +669,7 @@ fn classify_shutdown(f: &mut Found) {
 /// The kernel it ran, on every record, so a run of deaths on one kernel shows (2026-11-19: every boot on
 /// 7.3.5 died, the 7.3.4 boot before it ran 40 h clean).
 fn set_kernel(f: &mut Found, sample: &Value) {
-    f.kernel = raw(sample.at("kernel"));
+    f.kernel = json::truthy_text(sample.at("kernel"));
     if f.kernel.is_empty() {
         // No fresh sample: the dead boot's own kernel banner, when the journal still holds its start.
         let banner = journal(&["-k", "-o", "cat"]).1;
@@ -694,7 +685,7 @@ fn set_kernel(f: &mut Found, sample: &Value) {
 /// The UPS status in the last sample, empty when it had none.
 fn sample_ups_status(sample: &Value) -> String {
     match sample.at("ups") {
-        u @ Value::Obj(_) => raw(u.at("status")),
+        u @ Value::Obj(_) => json::truthy_text(u.at("status")),
         _ => String::new(),
     }
 }
@@ -706,7 +697,7 @@ fn pick_cause(f: &mut Found, sample: &Value, hot: &str, pst: &[String], fault: O
         Value::Null => String::new(),
         v => v.text(),
     };
-    let sample_pct = raw(sample.at("battery_pct"));
+    let sample_pct = json::truthy_text(sample.at("battery_pct"));
     let sample_ups = sample_ups_status(sample);
     let hot_v = json::parse(hot).unwrap_or(Value::Null);
     let cpu = Some(sample.at("cpu_temp_c"))

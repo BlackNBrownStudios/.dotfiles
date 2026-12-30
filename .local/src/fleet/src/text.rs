@@ -1,7 +1,7 @@
 //! Shell idioms the ported bash read by, one copy for every tool: `$(cat f)`, the `none` an empty
 //! list prints, `grep -F` in bytes ([`find`]), a shell text read without its comments
 //! ([`uncomment`]), `[[:space:]]` ([`blank`]), a name byte ([`ident`]), awk's records and a lab
-//! page's stage tag ([`head_tag`]).
+//! page's stage tag ([`head_tag`]), `cut -c1-n` in bytes ([`cut_bytes`]).
 
 use std::path::Path;
 
@@ -119,6 +119,15 @@ pub fn after_slash(s: &str) -> &str {
 }
 
 /// ` (note)` after a line's main text, nothing for an empty note.
+/// The first `n` bytes of `s`, as `cut -c1-n` keeps them, ending on a whole character.
+pub fn cut_bytes(s: &str, n: usize) -> &str {
+    let mut end = n.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 pub fn paren(note: &str) -> String {
     if note.is_empty() {
         String::new()

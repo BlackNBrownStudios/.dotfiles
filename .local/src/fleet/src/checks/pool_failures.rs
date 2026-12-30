@@ -31,6 +31,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use crate::release_state::scope;
+use agent_core::files::with_suffix;
 
 const TOOL: &str = "pool-test-failures";
 const RUNS: usize = 20; // mechanism: red runs listed per sync; a new one is read once, so this only bounds a backfill
@@ -86,13 +87,6 @@ fn beside(ledger: &Path, name: &str) -> PathBuf {
         Some(d) if !d.as_os_str().is_empty() => d.join(name),
         _ => PathBuf::from(".").join(name),
     }
-}
-
-/// `<path><suffix>`.
-fn with(path: &Path, suffix: &str) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(suffix);
-    PathBuf::from(s)
 }
 
 /// What one sync runs against: the checkout, the store lister and its repo, and the sync's start.
@@ -349,7 +343,7 @@ fn keep_tail(path: &Path, n: usize) {
     let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let tail = lines[lines.len().saturating_sub(n)..].concat();
-    let tmp = with(path, ".tmp");
+    let tmp = with_suffix(path, ".tmp");
     if fs::write(&tmp, tail).is_ok() {
         let _ = fs::rename(&tmp, path);
     }
@@ -459,7 +453,7 @@ fn read_new_runs(
 fn trim_ledger(ledger: &Path) {
     if let Ok(b) = fs::read(ledger) {
         let cut = crate::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
-        let tmp = with(ledger, ".tmp");
+        let tmp = with_suffix(ledger, ".tmp");
         if fs::write(&tmp, kept(&String::from_utf8_lossy(&b), cut)).is_ok() {
             let _ = fs::rename(&tmp, ledger);
         }
@@ -482,7 +476,7 @@ fn sync() -> i32 {
     if let Some(d) = ledger.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = fs::create_dir_all(d);
     }
-    let lock = match File::create(with(&seen, ".lock")) {
+    let lock = match File::create(with_suffix(&seen, ".lock")) {
         Ok(f) => f,
         Err(e) => return die(&format!("cannot open {}.lock: {e}", seen.display()), 2),
     };
@@ -498,7 +492,7 @@ fn sync() -> i32 {
     let Some(listed) = list_failed(&s, &workflow) else {
         return die(&format!("gh run list failed in {}", s.checkout), 1);
     };
-    let fail = with(&seen, ".fail");
+    let fail = with_suffix(&seen, ".fail");
     for f in [&seen, &fail] {
         let _ = OpenOptions::new().create(true).append(true).open(f);
     }
@@ -518,7 +512,7 @@ fn sync() -> i32 {
 fn drop_ledger() -> i32 {
     let ledger = ledger();
     let seen = beside(&ledger, "pool-runs.seen");
-    let fail = with(&seen, ".fail");
+    let fail = with_suffix(&seen, ".fail");
     for f in [ledger, seen, fail] {
         if f.exists() && fs::remove_file(&f).is_ok() {
             println!("{}", f.file_name().unwrap_or_default().to_string_lossy());
