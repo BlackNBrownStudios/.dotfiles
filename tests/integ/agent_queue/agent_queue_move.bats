@@ -409,7 +409,7 @@ load 'common'
   assert_failure; assert_output --partial "usage"
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue forms --hold mac-desktop --class legal >/dev/null
-  assert_called "tag --add hold/mac-desktop gm-9"
+  assert_called "tag --add hold/mac-desktop --add desk/legal gm-9"
   [ "$(field "$(done_item forms)" tags)" = "hold/mac-desktop desk:legal" ]
   # One class per item: a --class replaces the one it had.
   "$AQ" add --project game --running --slug legal --tags desk:legal "sign the terms" >/dev/null

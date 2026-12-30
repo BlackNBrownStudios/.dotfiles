@@ -407,7 +407,7 @@ pub(super) fn return_held(s: &super::add::Setting, slug: &str) -> Result<bool, i
         s,
         &lists::env()?,
         &Sel {
-            states: vec!["queued".into(), "running".into(), "review".into()],
+            states: super::store::ACTIVE.iter().map(|s| s.to_string()).collect(),
             date: None,
             since: None,
         },
