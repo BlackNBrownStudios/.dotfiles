@@ -40,7 +40,8 @@ const MERGE_OPTS: &str = "approve=a lander merges the PR as it stands at this he
 /// fix after a fix-ci run, so the stamp alone would let a lander merge it; its green PR gets one once the
 /// human answered approve on its merge ask at `head` (`approved`, merge_approved), which own_parked_pr
 /// files (merge_ask) instead of leaving it parked with nobody asked (platform#1896 sat 28h green). A red
-/// one still gets fix-ci, which merges nothing. Any other item: a green PR stamped pr_owner human. The
+/// one still gets fix-ci, which merges nothing. Any other item: a green PR stamped pr_owner human or held
+/// on the human's no (held_prs, agent-ask consent.rs hold), which a fix-ci restamp of pr_owner leaves. The
 /// case table is tests/fixtures/human-merges-pr.tsv.
 pub(super) fn human_merges_pr(
     it: &Value,
@@ -51,7 +52,8 @@ pub(super) fn human_merges_pr(
     if human_approves(&key_text(it, "tags")) {
         return owner == "land" && !(color == "green" && approved());
     }
-    color == "green" && key_text(it, "pr_owner") == "human"
+    color == "green"
+        && (key_text(it, "pr_owner") == "human" || !key_text(it, "held_prs").trim().is_empty())
 }
 
 /// Whether the human answered approve on the merge ask the item records for `head`.
@@ -207,13 +209,15 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
         {
             let cols: Vec<&str> = line.split('\t').collect();
-            let [tags, pr_owner, owner, color, stamp, answer, head, want, case] = cols[..] else {
-                panic!("nine columns: {line}");
+            let [tags, pr_owner, held, owner, color, stamp, answer, head, want, case] = cols[..]
+            else {
+                panic!("ten columns: {line}");
             };
             let dash = |s: &'static str| if s == "-" { "" } else { s };
             let it = Value::Obj(vec![
                 ("tags".into(), Value::Str(dash(tags).into())),
                 ("pr_owner".into(), Value::Str(pr_owner.into())),
+                ("held_prs".into(), Value::Str(dash(held).into())),
                 ("merge_ask".into(), Value::Str(dash(stamp).into())),
             ]);
             // merge_approved's read of the ask, the answer column standing for it: the judge's answer
@@ -229,7 +233,7 @@ mod tests {
             assert_eq!(got, want == "yes", "{line}: {case}");
             n += 1;
         }
-        assert!(n >= 18, "the fixture lost its rows: {n}");
+        assert!(n >= 20, "the fixture lost its rows: {n}");
     }
 
     #[test]

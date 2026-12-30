@@ -6,11 +6,11 @@
 // writer and audits the click. What stops work (a release) asks a second click first, since
 // the page has no confirm dialog. A mode or hold click that went
 // through shows a toast with what it was and what it is now, and an Undo that posts the opposite (a
-// mode's goes through `machine-mode undo`, which refuses once the mode has moved since). The machine
-// mode row links Infra and CI, where its pace shows. The holds are a shared table
+// mode's goes through `machine-mode undo`, which refuses once the mode has moved since). The page is
+// described once in hub_core::settings_view (the terminal draws the same) and drawn by page.js;
+// this file wires its controls (VIEW_CTL) and its writes. The holds are a shared table
 // (hub_core::settings_rows) with its own view keys. settings.js owns the tab and draws these
-// parts into it; this file reads them only while one of them shows. Every row here is a setrow.js
-// row (`setRowOf`), and the mode pick its `setSeg`.
+// parts into it; this file reads them only while one of them shows.
 
 // The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
 const SETTINGS_LIVE_MS = 15e3;
@@ -27,25 +27,14 @@ const slive = {
 };
 let settingsToastTimer = 0;
 
-// The view keys' prefix of Holds, the same in the URL and in /api/settings/live (settings.rs HOLDS_PRE).
+// The view keys' prefix of Holds, the same in the URL and in /api/settings/live (settings_view::HOLDS_PRE).
 const LIVE_HOLDS_PRE = "h";
-const LIVE_HOLD_COLS = { resource: ["resource", "n"], kind: ["kind"], by: ["by"], since: ["since", "n"], until: ["until", "n", true], why: ["why"] };
 
 // /api/settings/live as the URL's Holds view asks for it.
 const settingsLivePath = () => {
   const p = new URLSearchParams([...tblParams(st.views.settings, LIVE_HOLDS_PRE)]).toString();
   return "/api/settings/live" + (p ? "?" + p : "");
 };
-
-// A Settings table, drawn by settingsRender from its source's one read (`src`, a getter of its
-// {rows, table}); it keeps its view and its repaints around a search or dropdown in use. Fleet's and
-// Bars' (settings.js) take it too.
-const settingsTbl = (id, pre, hint, src, refresh, body) => tblTab({
-  tab: "settings", id, el: "settings", pre, hint, refresh, table: () => src()?.table,
-  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => body(src()), render: () => settingsRender(),
-});
-const liveTable = (id, pre, part, hint, body) => settingsTbl(id, pre, hint, () => slive.data?.[part], () => settingsLiveRefresh(), body);
-const liveHoldT = liveTable("set-holds", LIVE_HOLDS_PRE, "holds", "search, or kind:claim", (h) => liveHoldsBody(h));
 
 // A hold, its release and the machine mode are rows of the typed action table
 // (hub_core::action_table), not routes of their own: `/api/action/<LIVE_ACTIONS[kind]>`.
@@ -104,60 +93,24 @@ const settingsToast = () => slive.toast
 
 const liveMsg = (sec) => errPanel(slive.msg[sec], { id: `live-msg-${sec}` });
 
-function liveRead(what, err) {
-  return errPanel(`${NOT_READ}: ${what}: ${errText(err)}`, { card: true });
-}
-
-// The machine mode and the fleet lease, two setrow.js rows: the switch, its control, what is in force.
-const LIVE_SWITCH_HEAD = `<tr><th data-role="lead">switch</th><th data-named>set</th><th data-role="glance">in force</th></tr>`;
-function settingsModeRow(m) {
-  if (m.error) return setRowOf("mode", "Machine mode", "", [{ html: liveRead("the machine mode", m.error), cls: "wrap" }, ""]);
-  const c = { a: (w) => `data-lk="mode" data-la="${esc(w)}"`, pend: (w) => pendingAttrs(livePend("mode", w)) };
-  const seg = setSeg(m.by === "hand" ? m.mode : "auto", [...m.modes.map((r) => r.name), "auto"], c, "Machine mode", null, "seg fseg");
-  const sub = `${m.level} load, ${m.by === "hand" ? "set by hand" : "by the clock"}`;
-  return setRowOf("mode", "Machine mode", "", [seg, rec2(`<b>${esc(m.mode)}</b>`, m.mode, esc(sub), sub)]);
-}
-
-// The holds the view keeps; a row's Release sits in its last cell, under its reason.
-function liveHoldsBody(h) {
-  if (!h.rows.length) return tblEmpty(h.table, "Nothing is held.", "panel muted");
-  const rows = h.rows.map((r) => {
-    const act = r.can_release ? liveButton("release", r.resource, "Release") : `<span class="muted">its holder releases it</span>`;
-    return setRowOf(`hold:${r.resource}`, r.resource, "", [{ html: esc(r.kind), cls: "muted" }, { html: esc(r.by), cls: "muted" }, { html: esc(r.since), cls: "n" }, { html: esc(r.until), cls: "n" },
-      { html: `<div${r.level === "warn" ? ' class="warn"' : ""}>${esc(shownFull(r.reason))}</div><div class="cline">${act}</div>`, cls: "wrap" }]);
-  });
-  return tblPanel(tblHead(h.table, LIVE_HOLD_COLS), rows, "setrows");
-}
-
-function settingsHolds(h) {
-  if (h.error) return liveRead("the holds", h.error);
-  const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
-    `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
-  return `<div class="panel">${form}${liveMsg("hold")}</div>${liveHoldT.html()}`;
-}
-
-// A stage's switch sits on its connector in Flow (flow.js `railSwitch`), and so does its hold:
-// hub-core leaves the stages' holds out of the Holds list (`Holds::on_flow`, ar-7723). Settings
-// keeps the one line that says so and names the held ones.
-function settingsStages(h) {
-  const held = h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "";
-  return `<div class="panel muted">Stage switches and holds: <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
-}
-
+// The page's controls (hub_core::settings_view): the mode's pick before the mode in force, the lease's
+// Renew with what it printed and either's refusal, the hold form, and a hold's Release under its reason.
+VIEW_CTL["live-mode"] = () => {
+  const m = slive.data.mode, c = { a: (w) => `data-lk="mode" data-la="${esc(w)}"`, pend: (w) => pendingAttrs(livePend("mode", w)) };
+  return setSeg(m.by === "hand" ? m.mode : "auto", [...m.modes.map((r) => r.name), "auto"], c, "Machine mode", null, "seg fseg");
+};
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
 // status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
 // this is for a lease that lapsed or a machine that should take it now.
-function settingsLeaseRow() {
-  const [head = "", ...rest] = slive.lease.out.split("\n"), more = rest.join(", ");
-  return setRowOf("lease", "Fleet lease", "", [`<button class="btn sm" data-renew${pendingAttrs("live:renew")}>Renew lease</button>`,
-    head ? rec2(esc(head), head, esc(more), more) : ""]);
-}
-
-// The two rows, then the mode's warning and either's refusal.
-function settingsSwitchTable(m) {
-  const off = !m.error && m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
-  return setPanel(LIVE_SWITCH_HEAD, [settingsModeRow(m), settingsLeaseRow()]) + off + liveMsg("mode") + errPanel(slive.lease.err);
-}
+VIEW_CTL["live-lease"] = () => `<div class="set-row"><b>Fleet lease</b><button class="btn sm" data-renew${pendingAttrs("live:renew")}>Renew lease</button>` +
+  (slive.lease.out ? `<span class="muted wrap">${esc(slive.lease.out.split("\n").join(", "))}</span>` : "") + `</div>` + liveMsg("mode") + (slive.lease.err ? errPanel(slive.lease.err) : "");
+VIEW_CTL["hold-form"] = () => {
+  const h = slive.data.holds;
+  const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
+    `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
+  return `<div class="panel">${form}${liveMsg("hold")}</div>`;
+};
+VIEW_CTL["hold-release"] = (c) => `<div class="cline">${liveButton("release", c.target, "Release")}</div>`;
 
 async function settingsRenew() {
   const l = slive.lease;
@@ -170,13 +123,11 @@ async function settingsRenew() {
   settingsRender();
 }
 
+// Switches as hub_core::settings_view describes it: the mode and lease, the line to Flow, and Holds,
+// a shared table (its tblTab made by page.js pageTable the first time a read holds it).
 function settingsSwitches(d) {
-  const warn = d.mode.off_clock || d.holds.held.some((r) => r.level === "warn");
-  const bad = [d.mode.error, d.holds.error].some(Boolean);
-  const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsSwitchTable(d.mode) +
-    secHead("settings-stages", "Stages", null, "", "h3") + settingsStages(d.holds) +
-    secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.table.total, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+  viewTables(d.page).forEach((x) => pageTable(x, "settings", "settings", settingsFind(() => slive.data), () => settingsLiveRefresh(), () => settingsRender()));
+  return d.page.map((s) => viewSection(s, sset.open)).join("");
 }
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));

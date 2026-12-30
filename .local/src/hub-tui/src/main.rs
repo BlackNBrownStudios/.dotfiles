@@ -14,7 +14,6 @@ mod controls;
 mod coststab;
 mod coveragetab;
 mod datatable;
-mod day;
 mod fit;
 mod fleet;
 mod fleettab;

@@ -8,6 +8,7 @@ pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
 pub mod agent_web;
+pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
@@ -22,18 +23,23 @@ pub mod claude_end;
 pub mod claude_status;
 pub mod clock;
 pub mod close_diff;
+pub mod cloud_run;
 pub mod columns;
+pub mod control_menu;
 pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
 pub mod deploy;
+pub mod deploy_step;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
 pub mod ere;
 pub mod figure;
+pub mod fleet_agent;
+pub mod fleet_view;
 pub mod forge;
 pub mod hash;
 pub mod host_ssh;
@@ -62,8 +68,10 @@ pub mod planlinks;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
+pub mod pr_viewer;
 pub mod presence;
 pub mod procs;
+pub mod projects_finder;
 pub mod prompt;
 pub mod promtext;
 pub mod proof;
@@ -89,6 +97,7 @@ pub mod shepherd;
 pub mod signals;
 pub mod sms;
 pub mod stage_check;
+pub mod steps;
 pub mod stopped_line;
 pub mod store;
 pub mod store_fsck;
@@ -98,6 +107,7 @@ pub mod termux_lease;
 pub mod text;
 pub mod timeline;
 pub mod tmx;
+pub mod triage;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
@@ -307,6 +317,7 @@ pub mod front {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "fleet-triage" => Some(env!("FLEET_BASH_HASH_FLEET_TRIAGE")),
             _ => None,
         }
     }
@@ -787,11 +798,9 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            front::bash_hash("fleet-dispatch"),
-            "one hash a tool"
-        );
+        for other in ["fleet-dispatch", "fleet-triage"] {
+            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
+        }
         assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),

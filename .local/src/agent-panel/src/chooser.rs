@@ -101,7 +101,7 @@ fn rows_text(rows: &[render::Row]) -> String {
 }
 
 /// Jump to one `<server>/<session>:<window>` target, for surfaces that list agents
-/// themselves (fleet.sh) and should not re-implement the cross-server hop.
+/// themselves (fleet-view) and should not re-implement the cross-server hop.
 pub fn run_jump(target: &str) -> Result<()> {
     tmux::jump(target);
     Ok(())
@@ -110,7 +110,7 @@ pub fn run_jump(target: &str) -> Result<()> {
 /// Plain TSV of every live agent: `target \t glyph \t project \t summary`, where
 /// target is `<server>/<session>:<window>`.
 ///
-/// Exists so other surfaces (fleet.sh in the cockpit) can reuse the pane x
+/// Exists so other surfaces (fleet-view in the cockpit) can reuse the pane x
 /// `~/.claude/sessions` join instead of reimplementing it in bash and drifting.
 /// Deliberately raw fields, not the chooser's display text: that carries box-drawing
 /// header rows and alignment padding meant only for fzf.

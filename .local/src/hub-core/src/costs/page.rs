@@ -10,7 +10,7 @@ use crate::links::{Kind as LinkKind, Link};
 use crate::table::{Row as _, Summary, Val};
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Meter, Opt, Part, Row, Run, Section,
-    Seg, Swatch, Switch, Table, Tile, Tone, Unit,
+    Seg, Swatch, Switch, Table, Tile, Tone, Unit, OTHER, SLOTS,
 };
 
 mod burn;
@@ -23,10 +23,6 @@ pub struct Opts {
     pub tok_day: bool,
     pub tok_open: Vec<String>,
 }
-
-/// The chart hues, by slot; a row past them, or an Other row, takes `OTHER`.
-const SLOTS: [&str; 4] = ["c1", "c2", "c3", "c4"];
-const OTHER: &str = "c-other";
 
 /// Why What Langfuse sees is empty when the snapshot names no reason.
 const NO_LANGFUSE: &str =
@@ -253,6 +249,7 @@ fn sessions(b: &Board) -> Built {
             legend: vec![],
             unit: Unit::Usd,
             phone: 0,
+            numbers: None,
         }));
     }
     let f = &b.fleet_cost;
@@ -305,9 +302,9 @@ fn day_keys(d: &crate::spend_history::DayView) -> Vec<Part> {
         out.push(Part::line(d.outside.full(), Tone::Dim));
     }
     if d.has_live {
-        let mut opts = vec![opt("", "last 24h", d.live)];
+        let mut opts = vec![Opt::new("", "last 24h", d.live)];
         if !d.live {
-            opts.push(opt(&d.day, &d.day, true));
+            opts.push(Opt::new(&d.day, &d.day, true));
         }
         out.push(Part::Switch(Switch {
             label: "day",
@@ -316,7 +313,11 @@ fn day_keys(d: &crate::spend_history::DayView) -> Vec<Part> {
             hotkey: ", .",
         }));
     }
-    let opts = d.cuts.iter().map(|c| opt(c, c, *c == d.cut_id)).collect();
+    let opts = d
+        .cuts
+        .iter()
+        .map(|c| Opt::new(c, c, *c == d.cut_id))
+        .collect();
     out.push(Part::Switch(Switch {
         label: "group",
         key: "g",
@@ -406,14 +407,6 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
     })
 }
 
-fn opt(pick: &str, name: &str, on: bool) -> Opt {
-    Opt {
-        pick: pick.into(),
-        name: Shown::name(name),
-        on,
-    }
-}
-
 fn set(key: &'static str, pick: &str) -> Go {
     Go {
         key,
@@ -496,6 +489,7 @@ fn spend_charts(b: &Board) -> Vec<Part> {
         legend,
         unit: Unit::Usd,
         phone: 0,
+        numbers: None,
     }));
     out.push(Part::Keys {
         keys: ", and . pick a day   v opens a session",
@@ -513,6 +507,7 @@ fn spend_charts(b: &Board) -> Vec<Part> {
             legend: vec![],
             unit: Unit::Usd,
             phone: 0,
+            numbers: None,
         }));
     }
     out
@@ -652,7 +647,7 @@ fn show(l: &CostLine, col: &str) -> String {
 /// The window and cut switches, the table of the cut and what is under it.
 fn table(b: &Board) -> Vec<Part> {
     let sw = |label, key, all: &[&'static str], on: &str, hotkey| {
-        let opts = all.iter().map(|x| opt(x, x, *x == on)).collect();
+        let opts = all.iter().map(|x| Opt::new(x, x, *x == on)).collect();
         Part::Switch(Switch {
             label,
             key,
@@ -998,8 +993,8 @@ fn tokens_section(b: &Board, o: &Opts) -> Built {
         label: "window",
         key: "tw",
         opts: vec![
-            opt("day", "yesterday", o.tok_day),
-            opt("", "7d", !o.tok_day),
+            Opt::new("day", "yesterday", o.tok_day),
+            Opt::new("", "7d", !o.tok_day),
         ],
         hotkey: "U",
     }));

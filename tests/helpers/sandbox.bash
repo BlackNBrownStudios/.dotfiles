@@ -29,14 +29,15 @@ source_untraced() {
   eval "$_su_trap"
 }
 
-FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
+# fleet-view, the built binary (CI builds the workspace before the bats tiers).
+FLEET="$REPO_ROOT/.local/src/target/release/fleet-view"
 STATUS_BIN="$REPO_ROOT/.local/bin/claude-status"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
 AGENT_ASK="$REPO_ROOT/.local/bin/agent-ask"
 ASK_RESUME="$REPO_ROOT/.local/bin/ask-resume"
 # The headless version roll (agentctl-wave-roll and the release runbook call it).
 NOTES_ROLL="$REPO_ROOT/.local/bin/notes-roll"
-# The REAL agentctl, by path. `agentctl` on PATH is a stub (fleet.sh's mutation verbs are
+# The REAL agentctl, by path. `agentctl` on PATH is a stub (fleet-view's mutation verbs are
 # asserted through it), so a test of agentctl's own contract must not go through PATH.
 AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 # The shared lab-feed parser, same reason again. Its other consumer lives in the private
@@ -61,12 +62,9 @@ PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 # The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
-# The store resolver session-preflight sources: suites run a copy of the hook, whose own path
-# reaches no .local/lib.
-AGENT_STORE_LIB="$REPO_ROOT/.local/lib/agent-store.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_BIN EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -425,7 +423,7 @@ sandbox_fixture() {
 
 # sandbox_deployed -> the deployed lib links and the agentctl and watch state roots
 sandbox_deployed() {
-  # fleet.sh's four data roots. They already default under $HOME, so the HOME redirect in sandbox_home
+  # fleet-view's four data roots. They already default under $HOME, so the HOME redirect in sandbox_home
   # relocates them for free; they are exported explicitly anyway so a test can point
   # one at an empty dir to exercise the "nothing here" branch without touching the others.
   # Mirror the DEPLOYED lib path. Several subjects source ~/.local/lib/*.sh directly
@@ -511,7 +509,7 @@ sandbox_init() {
 }
 
 # seed_runner <name> [activity-line]
-# A runner exists because its .conf exists — that is the whole roster contract fleet.sh
+# A runner exists because its .conf exists — that is the whole roster contract fleet-view
 # enforces, so seeding one is exactly "drop a conf in".
 seed_runner() {
   local name="$1" activity="${2:-}"

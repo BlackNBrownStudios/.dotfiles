@@ -637,11 +637,20 @@ impl App {
     pub fn read_work(&mut self) {
         if self.work_read.want() {
             let tx = self.tx.clone();
+            let daylog = self.files.daylog.clone();
             std::thread::spawn(move || {
-                let g = hub_core::worklog::read(&hub_core::session_actions::System);
+                let g = hub_core::worklog::prs::read(&hub_core::session_actions::System, &daylog);
                 let _ = tx.send(Msg::Work(Box::new(g)));
             });
         }
+    }
+
+    /// Work read in line, for `hub --once`, which prints once and has no worker to wait for.
+    pub fn read_work_now(&mut self) {
+        self.work = Some(hub_core::worklog::prs::read(
+            self.runner.as_ref(),
+            &self.files.daylog,
+        ));
     }
 
     /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
@@ -669,9 +678,9 @@ impl App {
             self.scroll = 0;
         }
         self.log_inner = id;
+        self.log.days = false;
         self.log.work = false;
         self.log.actions = false;
-        self.log_days = false;
         self.read_log_tab();
     }
 

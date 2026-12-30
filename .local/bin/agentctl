@@ -14,12 +14,6 @@ SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # proof_report: the STALLED promotion writes its verdict through the one writer runners use.
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/agent-proof.sh"
-# _skip_kvs, _lease_skipped, _skip_standing, _outcome_standing, _fail_filed, _fail_handoff: the stop hook's skip record and what liveness reads of it.
-# shellcheck source=../src/agentctl/skips.sh
-. "$(dirname "$SETTINGS_BIN")/../src/agentctl/skips.sh"
-# list_hold_lead, _list_call_last, _list_last, _list_holder_rows, _list_row: what `agentctl list` prints a row from.
-# shellcheck source=../src/agentctl/list.sh
-. "$(dirname "$SETTINGS_BIN")/../src/agentctl/list.sh"
 # _run_lock, _missed_run: the run lock and the OnFailure= handler's check (report --lifecycle missed).
 # shellcheck source=../src/agentctl/run.sh
 . "$(dirname "$SETTINGS_BIN")/../src/agentctl/run.sh"
@@ -34,63 +28,14 @@ STATE_DIR="${AGENTCTL_STATE_DIR:-${HOME}/.local/state/agentctl}"
 
 mkdir -p "$STATE_DIR"
 
-# The stop switches are agent-hold resources, read through .local/lib/runners-hold.sh: `runners` stops
-# every machine's oneshot starts (one hold in the synced agent store), `runners.<host>` this machine's.
-# agentctl@.service's ExecCondition skips a oneshot start while either is held, so a timer fire,
-# `agentctl start` and a Restart= all honour them; persistent runners (sentinel) and CRITICAL=yes ones
-# (the RAM and disk reapers) keep running, so a held fleet is still watched and its tmpfs and disks
-# still reaped, and HOLD_SELF=yes fleet-dispatch, which then only settles the sessions the pause ended. A forgotten hold pages through the hold-age watch (`agent-hold aged`), and the hold
-# carries its own who, why and since.
-# shellcheck source=../lib/runners-hold.sh
-. "$(dirname "$SETTINGS_BIN")/../lib/runners-hold.sh"
-# A runner's conf may name the flow stage it serves (STAGE=promote): that stage's hold stops its
-# oneshot starts too (cmd_stage_free, the unit's ExecCondition), so one switch stops the whole step.
-# shellcheck source=../lib/stage-hold.sh
-. "$(dirname "$SETTINGS_BIN")/../lib/stage-hold.sh"
-
-# A start a runners hold skipped stays excused this long after the skipped fire, so the hold's
-# release does not page for the fires it held back until each runner's next one.
-LIVENESS_HELD_SKIP_S=86400
-
-# A FAILED or STALLED verdict is a liveness fault only from this many bad passes in a row
-# (proof_report's bad_streak). last-outcome changes only on the runner's next pass, so one bad
-# pass whose fault was fixed after it paged until that pass, up to a day for a daily runner.
-LIVENESS_BAD_STREAK=2
-
-# Skipped starts in a row (skip_streak in the runner's state dir) while this machine holds the fleet
-# lease and the runners holds are free: a liveness fault from this many. Nothing but a gate that failed skips a
-# start then (lock busy, no remote answered), and liveness forgave each such skip for a day, so a
-# lease holder whose gate kept failing ran no singleton lane and paged nothing (ar-7124).
-LIVENESS_SKIP_STREAK=3
-
-# A lease_skip stamp excuses the timer fire it follows by at most this much: the gate's network read of
-# the lease, not a later hand start that the lease also skipped (_lease_skipped).
-LIVENESS_LEASE_SKIP_S=300
+# The stop switches are agent-hold resources: `runners` stops every machine's oneshot starts (one hold in
+# the synced agent store), `runners.<host>` this machine's, and a conf's STAGE= names a flow stage whose
+# hold stops its oneshot starts too. agentctl@.service's ExecCondition (`agentctl enabled`, `stage-free`)
+# skips a start while one is held; persistent runners and CRITICAL=yes ones keep running, and HOLD_SELF=yes
+# fleet-dispatch reads the hold itself. The Rust verbs read them through this checkout's agent-hold.
+export RUNNERS_HOLD_BIN="${RUNNERS_HOLD_BIN:-$(dirname "$SETTINGS_BIN")/agent-hold}"
 
 die() { printf 'agentctl: %s\n' "$*" >&2; exit 1; }
-
-# The lanes a conf's LANE= may name, in the order `agentctl list` shows them: the lanes.tsv rows
-# whose `lane` column is yes (the file is the one home of the kinds and what each means; README.md
-# says which lane a new runner belongs in). A missing file leaves no lane, so every conf reads
-# invalid and names the file, rather than running on a second list here.
-AGENTCTL_LANES_FILE="${AGENTCTL_LANES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/lanes.tsv}"
-AGENTCTL_LANES=
-[ -r "$AGENTCTL_LANES_FILE" ] && AGENTCTL_LANES=$(awk -F'\t' '!/^#/ && $4 == "yes" { printf "%s%s", s, $1; s = " " }' "$AGENTCTL_LANES_FILE")
-
-# Each timer fires up to this long after its OnCalendar time, at an offset fixed per timer
-# (FixedRandomDelay), so a runner keeps a steady cadence. Without it every runner on :00
-# and :30 started in the same second: on 2026-11-02 that was 12 start failures at load 28.
-# Kept well under the half hour between nightly-measure (02:30), whose session-outcomes step
-# dream reads, and dream (03:00), so the order holds. A conf sets RANDOM_DELAY=0 when
-# its start time is a promise to the human.
-AGENTCTL_RANDOM_DELAY=5min
-
-# The hard wall-clock cap on one run of a oneshot (RuntimeMaxSec in its drop-in): systemd kills
-# a run past it, so a hung one (a stuck IMAP fetch) cannot hold its slot, and its timer cannot
-# start the next run, forever. It sits above the longest legitimate runner; a conf sets
-# MAX_RUNTIME for a tighter cap (a runner on a short cadence) or infinity for none. The template
-# cannot carry it: persistent runners share it and must run for ever.
-AGENTCTL_MAX_RUNTIME=4h
 
 list_agent_names() {
     [ -d "$CONFIG_DIR" ] || return 0
@@ -100,180 +45,9 @@ list_agent_names() {
     done
 }
 
-# The two places a runner's SKILL can live: a skill directory (<name>/SKILL.md) or a slash
-# command (<name>.md, with "ns:name" at <ns>/<name>.md). Env-overridable so a test points
-# them at a fixture tree instead of the host's.
-AGENTCTL_SKILLS_DIR="${AGENTCTL_SKILLS_DIR:-$HOME/.claude/skills}"
-AGENTCTL_COMMANDS_DIR="${AGENTCTL_COMMANDS_DIR:-$HOME/.claude/commands}"
-
-# skill_resolves <name> - status 0 when the name is an existing skill or command.
-skill_resolves() {
-    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9][A-Za-z0-9_-]*)?$ ]] || return 1
-    [ -f "$AGENTCTL_SKILLS_DIR/$1/SKILL.md" ] || [ -f "$AGENTCTL_COMMANDS_DIR/${1//://}.md" ]
-}
-
-# resolve_enabled <name> -> sets ENABLED: the conf's line (yes when it has none) under a live override of
-# runner.<name>.ENABLED (settings). A malformed override row, or a value other than yes or no, is an
-# invalid conf, named, rather than a runner that quietly keeps its conf's value.
-resolve_enabled() {
-    local ov
-    ov=$(agent-core settings override "runner.$1.ENABLED" 2>&1) || { printf '%s\n' "$ov" >&2; return 1; }
-    ENABLED=${ov:-${ENABLED:-yes}}
-    case "$ENABLED" in
-        yes|no) ;;
-        *) printf 'invalid ENABLED=%s (yes|no)\n' "$ENABLED" >&2; return 1 ;;
-    esac
-}
-
-# _enum_ok <KEY> <value> <allowed...>: 0 when value is one of them, else the invalid-conf line and 1.
-_enum_ok() {
-    local k=$1 v=$2 IFS='|'; shift 2
-    case "|$*|" in *"|$v|"*) return 0 ;; esac
-    printf 'invalid %s=%s (%s)\n' "$k" "$v" "$*" >&2; return 1
-}
-
-# hold_self_ok: defaults HOLD_SELF to no and checks it. HOLD_SELF=yes starts through a runners hold too and reads
-# the hold itself: fleet-dispatch's alone, whose pass under it only settles the sessions the pause ended (ar-11644),
-# so no other runner opts out of a pause.
-hold_self_ok() {
-    : "${HOLD_SELF:=no}"; _enum_ok HOLD_SELF "$HOLD_SELF" yes no || return 1
-    [ "$HOLD_SELF" = no ] || [ "$NAME" = fleet-dispatch ] \
-        || { printf 'HOLD_SELF=yes is fleet-dispatch'"'"'s alone, not %s: the runners holds must stop every other runner\n' "$NAME" >&2; return 1; }
-}
-
-# Source a config in a subshell, validate, emit normalized KEY=VALUE lines.
-load_agent() {
-    local name="$1"
-    local conf="$CONFIG_DIR/${name}.conf"
-    [ -f "$conf" ] || { printf 'no such agent: %s\n' "$name" >&2; return 1; }
-    (
-        set -e
-        # A conf without one of its keys must not inherit the caller's: Sentinel exports its
-        # own AUTOSTART=yes, which made every KIND=call conf read as invalid.
-        unset NAME KIND COMMAND LANE DESCRIPTION EFFECT SKILL MODEL ROLE ROUTE PRIORITY SCHEDULE AUTOSTART ENABLED CRITICAL HOLD_SELF RANDOM_DELAY RESTART START_LIMIT MAX_RUNTIME INBOX SCOPE LEASE
-        # shellcheck disable=SC1090
-        source "$conf"
-        : "${NAME:?missing NAME}"
-        : "${KIND:?missing KIND}"
-        # KIND=call is a model call another script makes (a judge): its caller starts it
-        # through `agentctl-run --agent <name>`, so it has no COMMAND, unit or timer. It is
-        # in the roster so every model call is defined, listed and scored the same way.
-        case "$KIND" in
-            oneshot|persistent) : "${COMMAND:?missing COMMAND}" ;;
-            call)
-                [ -z "${SCHEDULE:-}" ] && [ "${AUTOSTART:-no}" = no ] \
-                    || { printf 'KIND=call is started by its caller: no SCHEDULE or AUTOSTART\n' >&2; exit 1; }
-                : "${ROLE:?missing ROLE (KIND=call)}"
-                COMMAND="agentctl-run --agent $NAME" ;;
-            *) printf 'invalid KIND=%s (oneshot|persistent|call)\n' "$KIND" >&2; exit 1 ;;
-        esac
-        [ "$NAME" = "$name" ] || { printf 'NAME=%s does not match filename %s\n' "$NAME" "$name" >&2; exit 1; }
-        # Every runner says which lane it is in and what it is for, so `agentctl list` can
-        # answer "what are all these" from the confs instead of from a README that drifts.
-        : "${LANE:?missing LANE (${AGENTCTL_LANES:-no lanes.tsv rows with lane yes at $AGENTCTL_LANES_FILE})}"
-        case " $AGENTCTL_LANES " in
-            *" $LANE "*) ;;
-            *) printf 'invalid LANE=%s (%s)\n' "$LANE" "${AGENTCTL_LANES:-no lanes.tsv rows with lane yes at $AGENTCTL_LANES_FILE}" >&2; exit 1 ;;
-        esac
-        : "${DESCRIPTION:?missing DESCRIPTION (one line: what it is for)}"
-        # What a run may change on its own, so the catalog (`list --md`) says which runners
-        # act unattended: none (runs no model, itself or through a session it starts), draft
-        # (a report or draft for the human), shadow (a verdict nothing acts on yet), acts
-        # (model output changes state: rows, files, labels, sessions, merges).
-        : "${EFFECT:?missing EFFECT (none|draft|shadow|acts)}"
-        case "$EFFECT" in
-            none|draft|shadow|acts) ;;
-            *) printf 'invalid EFFECT=%s (none|draft|shadow|acts)\n' "$EFFECT" >&2; exit 1 ;;
-        esac
-        # How much a runner that launches a model matters when money is short (README, PRIORITY):
-        # must unless its conf says low. The Costs tab's Consumers (hub-core gateway.rs) lists it and
-        # calls a must runner on a low budget a MISMATCH. A conf with no ROLE launches no model, so
-        # nothing reads one there. Off is ENABLED=no, not a priority.
-        if [ -n "${ROLE:-}" ]; then
-            : "${PRIORITY:=must}"; _enum_ok PRIORITY "$PRIORITY" must low || exit 1
-        elif [ -n "${PRIORITY:-}" ]; then
-            printf 'invalid PRIORITY=%s on a conf with no ROLE (it launches no model, so nothing reads it)\n' "$PRIORITY" >&2; exit 1
-        fi
-        : "${SCHEDULE:=}"
-        : "${AUTOSTART:=no}"
-        resolve_enabled "$NAME" || exit 1
-        # CRITICAL=yes starts even while a runners hold is set (agentctl@.service's
-        # ExecCondition): infra the machine needs whatever the fleet is doing.
-        : "${CRITICAL:=no}"; _enum_ok CRITICAL "$CRITICAL" yes no || exit 1
-        # The runners holds are how model work and load are stopped, so only a runner that runs no
-        # model may start through one.
-        [ "$CRITICAL" = no ] || [ "$EFFECT" = none ] \
-            || { printf 'CRITICAL=yes needs EFFECT=none, not %s: the runners holds must stop model work\n' "$EFFECT" >&2; exit 1; }
-        hold_self_ok || exit 1
-        # A systemd time span, or 0 for a runner whose start time is a promise (see
-        # write_timer_file). Checked here so a typo is an invalid conf, not a timer that
-        # systemd quietly runs with no delay.
-        : "${RANDOM_DELAY:=$AGENTCTL_RANDOM_DELAY}"
-        [[ "$RANDOM_DELAY" =~ ^[0-9]+(s|min|h)?$ ]] \
-            || { printf 'invalid RANDOM_DELAY=%s (a span like 5min, or 0)\n' "$RANDOM_DELAY" >&2; exit 1; }
-        # A oneshot's restart policy (write_oneshot_dropin): no, or on-abnormal for a runner
-        # that needs a run killed by a signal retried before its next timer fire.
-        : "${RESTART:=no}"
-        case "$RESTART" in
-            no|on-abnormal) ;;
-            *) printf 'invalid RESTART=%s (no|on-abnormal)\n' "$RESTART" >&2; exit 1 ;;
-        esac
-        # An event runner (a .path unit starts it) fires as often as its event does, which the template's
-        # 5 starts in 5 minutes would refuse: the unit would then read failed and its .path stop
-        # watching. off lifts the limit for that runner (write_oneshot_dropin).
-        : "${START_LIMIT:=on}"
-        case "$START_LIMIT" in
-            on|off) ;;
-            *) printf 'invalid START_LIMIT=%s (on|off)\n' "$START_LIMIT" >&2; exit 1 ;;
-        esac
-        # A oneshot's hard runtime cap (write_oneshot_dropin): one number with an optional systemd
-        # unit (s, sec, m, min, h, hr, d; a bare number is seconds), or infinity. A persistent
-        # runner ignores it, so only a oneshot's value is checked.
-        : "${MAX_RUNTIME:=$AGENTCTL_MAX_RUNTIME}"
-        if [ "$KIND" = oneshot ]; then
-            [[ "$MAX_RUNTIME" =~ ^([1-9][0-9]*(s|sec|m|min|h|hr|d)?|infinity)$ ]] \
-                || { printf 'invalid MAX_RUNTIME=%s (a span like 15min or 4h, or infinity)\n' "$MAX_RUNTIME" >&2; exit 1; }
-        fi
-        # Where it runs: singleton on the one machine that holds its lease (fleet, or tools for a lane that
-        # needs rbw, codex, the age key or the admin contexts), every-node on each (fleet-lease reads both).
-        : "${SCOPE:=singleton}"; _enum_ok SCOPE "$SCOPE" singleton every-node || exit 1
-        : "${LEASE:=fleet}"; _enum_ok LEASE "$LEASE" fleet tools || exit 1
-        # SKILL is optional: the skill or command that owns the runner's job (its procedure,
-        # or the docs describing it). Blank on purpose for a runner with no owner. It is an
-        # owner link, not a prompt: a runner script reads it (`agentctl skill`) to name the skill
-        # it starts, but a name that resolves to nothing must not make the conf invalid (install
-        # would drop the runner's timer for a doc field). It is reported as SKILL_FOUND=no instead, which `list` and
-        # `list --md` show and `fleet-triage triage --coverage` counts.
-        SKILL_FOUND=-
-        if [ -n "${SKILL:-}" ]; then
-            if skill_resolves "$SKILL"; then SKILL_FOUND=yes; else SKILL_FOUND=no; fi
-        fi
-        : "${INBOX:=$STATE_DIR/$NAME}"
-        printf 'NAME=%s\n' "$NAME"
-        printf 'KIND=%s\n' "$KIND"
-        printf 'COMMAND=%s\n' "$COMMAND"
-        printf 'LANE=%s\n' "$LANE"
-        printf 'DESCRIPTION=%s\n' "$DESCRIPTION"
-        printf 'SCHEDULE=%s\n' "$SCHEDULE"
-        printf 'AUTOSTART=%s\n' "$AUTOSTART"
-        printf 'ENABLED=%s\n' "$ENABLED"
-        printf 'CRITICAL=%s\nHOLD_SELF=%s\n' "$CRITICAL" "$HOLD_SELF"
-        printf 'RANDOM_DELAY=%s\n' "$RANDOM_DELAY"
-        printf 'RESTART=%s\n' "$RESTART"
-        printf 'START_LIMIT=%s\n' "$START_LIMIT"
-        printf 'MAX_RUNTIME=%s\n' "$MAX_RUNTIME"
-        printf 'SCOPE=%s\n' "$SCOPE"
-        printf 'LEASE=%s\n' "$LEASE"
-        printf 'INBOX=%s\n' "$INBOX"
-        printf 'EFFECT=%s\n' "$EFFECT"
-        printf 'ROLE=%s\n' "${ROLE:-}"
-        printf 'MODEL=%s\n' "${MODEL:-}"
-        printf 'ROUTE=%s\n' "${ROUTE:-}"
-        printf 'PRIORITY=%s\n' "${PRIORITY:-}"
-        printf 'SKILL=%s\n' "${SKILL:-}"
-        printf 'SKILL_FOUND=%s\n' "$SKILL_FOUND"
-    )
-}
+# load_agent <name>: the conf, validated, as KEY=value lines (agent-core agentctl conf, which reads it
+# without a shell); exit 1 with the reason on stderr when it is invalid.
+load_agent() { agent-core agentctl conf "$1"; }
 
 agent_field() {
     local name="$1" field="$2"
@@ -287,45 +61,6 @@ systemd_show() {
 }
 
 unit_state() { systemd_show "agentctl@${1}.service" ActiveState; }
-unit_substate() { systemd_show "agentctl@${1}.service" SubState; }
-unit_result() { systemd_show "agentctl@${1}.service" Result; }
-
-unit_uptime() {
-    local started
-    started=$(systemd_show "agentctl@${1}.service" ExecMainStartTimestamp)
-    if [ -z "$started" ] || [ "$started" = "n/a" ]; then
-        echo ""; return 0
-    fi
-    local started_epoch now_epoch diff
-    if ! started_epoch=$(date -d "$started" +%s 2>/dev/null); then
-        echo ""; return 0
-    fi
-    now_epoch=$(date +%s)
-    diff=$((now_epoch - started_epoch))
-    if [ "$diff" -lt 0 ]; then
-        echo ""; return 0
-    fi
-    fmt_dur "$diff"
-}
-
-unit_next_run() {
-    local timer="agentctl-${1}.timer"
-    # systemd output: "Fri 2026-05-01 03:00:00 PDT      11h -  ..."
-    # Show "Fri 03:00:00" as a compact next-run marker. awk reads to EOF instead of
-    # exiting on the match: an early exit SIGPIPEs systemctl, and under pipefail + set -e
-    # that kills `agentctl list` after the first row.
-    systemctl --user list-timers --all 2>/dev/null \
-        | awk -v t="$timer" '!f && $0 ~ t {print $1" "$3; f=1}'
-}
-
-fmt_dur() {
-    local s=$1
-    if   [ "$s" -lt 60 ];    then printf '%ds\n' "$s"
-    elif [ "$s" -lt 3600 ];  then printf '%dm%ds\n' $((s/60)) $((s%60))
-    elif [ "$s" -lt 86400 ]; then printf '%dh%dm\n' $((s/3600)) $(((s%3600)/60))
-    else                          printf '%dd%dh\n' $((s/86400)) $(((s%86400)/3600))
-    fi
-}
 
 # ----------------------------------------------------------------------
 # Runner status contract
@@ -345,7 +80,7 @@ fmt_dur() {
 #     next=<epoch of the runner's own next try, for one no timer starts (a retry); empty when none>
 #     updated=<epoch of the last report>
 #
-# It sits beside that runner's activity.log in the same INBOX dir. Readers (fleet.sh)
+# It sits beside that runner's activity.log in the same INBOX dir. Readers (fleet-view)
 # parse the FILE, not this command — the file is the contract, `report` is just the
 # blessed writer, so a reader keeps working if this script is rewritten.
 #
@@ -357,12 +92,6 @@ STATUS_STATES=' working idle ok blocked error '
 
 status_file() { printf '%s/%s/status' "$STATE_DIR" "$1"; }
 
-# status_get <name> <key> -> value, or empty. First match wins.
-status_get() {
-    local f; f="$(status_file "$1")"
-    [ -f "$f" ] || return 0
-    awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$f"
-}
 
 # status_write <name> <k=v>... — merge into the existing file and replace it atomically.
 # Atomic because a reader polling this file must never catch it half-written; the tmp
@@ -505,9 +234,9 @@ _report_stop() {
     # systemd sets these for ExecStopPost only. Anything but `success` is a fault
     # worth a glyph, which is the distinction `inactive` alone can never make.
     # exec-condition is a skip: a runners hold, or a singleton on a machine that does
-    # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
+    # not hold the fleet lease (fleet-lease), which is no fault and writes no status (agent-core agentctl skip-kvs).
     if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-        mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
+        mapfile -t -O "${#kvs[@]}" kvs < <(agent-core agentctl skip-kvs "$name")
     elif _sigpipe_kill; then
         kvs+=(state=error "detail=result=${SERVICE_RESULT:-success} exit=PIPE (killed by SIGPIPE)")
     elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
@@ -583,68 +312,8 @@ cmd_report() {
 # kv_get <KEY> - read one key from load_agent output on stdin.
 kv_get() { awk -v k="$1" 'substr($0,1,length(k)+1) == k"=" {print substr($0, length(k)+2); exit}'; }
 
-# cmd_list_md - the runner catalog as one markdown table, from the confs alone (no systemd),
-# so it prints the same on any machine. PIPELINES.md points here instead of copying it.
-cmd_list_md() {
-    local name conf lane kind sched trigger model effect role priority route skill
-    printf '| Runner | Lane | Trigger | Role | Priority | Skill | Model | Effect | Purpose |\n'
-    printf '|---|---|---|---|---|---|---|---|---|\n'
-    local -a names=() invalid=()
-    mapfile -t names < <(list_agent_names)
-    declare -A confs=()
-    for name in "${names[@]}"; do
-        if conf=$(load_agent "$name" 2>/dev/null); then confs[$name]=$conf; else invalid+=("$name"); fi
-    done
-    for lane in $AGENTCTL_LANES; do
-        for name in "${names[@]}"; do
-            conf=${confs[$name]:-}
-            [ -n "$conf" ] && [ "$(kv_get LANE <<<"$conf")" = "$lane" ] || continue
-            kind=$(kv_get KIND <<<"$conf"); sched=$(kv_get SCHEDULE <<<"$conf")
-            effect=$(kv_get EFFECT <<<"$conf"); role=$(kv_get ROLE <<<"$conf"); priority=$(kv_get PRIORITY <<<"$conf")
-            skill=$(kv_get SKILL <<<"$conf")
-            [ "$(kv_get SKILL_FOUND <<<"$conf")" = no ] && skill="$skill (not found)"
-            model=$(kv_get MODEL <<<"$conf"); route=$(kv_get ROUTE <<<"$conf")
-            if [ "$kind" = call ]; then trigger='called by its caller'
-            elif [ "$kind" = persistent ]; then trigger='always on'
-            elif [ -n "$sched" ]; then trigger="\`$sched\`"
-            else trigger='started by another runner'; fi
-            [ "$(kv_get ENABLED <<<"$conf")" = no ] && trigger="$trigger (disabled)"
-            # A model shows only where one runs: EFFECT=none runs none, and a conf with no ROLE
-            # launches none (load_agent's PRIORITY rule), even one that acts (lfs-store).
-            if [ "$effect" = none ] || [ -z "$role" ]; then model=- route=
-            elif [ -z "$model" ]; then model='not in conf'; fi
-            [ -n "$route" ] && model="$model via $route"
-            printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' "$name" "$lane" "$trigger" \
-                "${role:--}" "${priority:--}" "${skill:--}" "$model" "$effect" "$(kv_get DESCRIPTION <<<"$conf" | sed 's/|/\\|/g')"
-        done
-    done
-    [ "${#invalid[@]}" -eq 0 ] || printf '\nInvalid (see `agentctl list`): %s\n' "${invalid[*]}"
-    return 0
-}
-
-# skill <name>: the skill or command the runner's conf names (empty when it names none), so a
-# script that starts that skill reads the name from the conf instead of holding a copy.
-# skill --dangling: each runner whose SKILL resolves to nothing, as "<runner> SKILL=<name>", exit 1
-# when there is one (fleet-triage triage --coverage counts these).
-cmd_skill() {
-    local name conf bad=0
-    case "${1:-}" in
-        "") die "usage: agentctl skill <name> | --dangling" ;;
-        --dangling)
-            while read -r name; do
-                conf=$(load_agent "$name" 2>/dev/null) || continue
-                [ "$(kv_get SKILL_FOUND <<<"$conf")" = no ] || continue
-                printf '%s SKILL=%s\n' "$name" "$(kv_get SKILL <<<"$conf")"; bad=1
-            done < <(list_agent_names)
-            return "$bad" ;;
-        *)
-            conf=$(load_agent "$1") || die "cannot read agent: $1"
-            kv_get SKILL <<<"$conf" ;;
-    esac
-}
-
 # list --json: one object per runner with what it runs on, for the Costs tab's Consumers (hub-core
-# gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, description, the
+# gateway.rs): name, enabled (live: load_agent's ENABLED), role, priority, harness, description, the
 # claude-acct source it spends from (SOURCE, else its harness's `source` in harnesses.json, else
 # codex for the codex harness), and what `agentctl-run resolve` says the run takes: its model, the
 # route with that route's transport, model, key source and payer, and role_error when the role
@@ -664,8 +333,8 @@ cmd_list_json() {
             source "$CONFIG_DIR/$name.conf"
             # enabled is the live switch, the one the unit starts on, not the conf's default line
             # (the Intake panel read a runner as off while settings had it on). load_agent above
-            # already resolved it, so this cannot fail here.
-            resolve_enabled "$name"
+            # already resolved it.
+            ENABLED=$(kv_get ENABLED <<<"$conf")
             harness=${HARNESS:-claude}
             src=${SOURCE:-$(awk -v h="$harness" '$1 == h {print $2; exit}' <<<"$sources")}
             [ -n "$src" ] || [ "$harness" != codex ] || src=codex
@@ -681,146 +350,6 @@ cmd_list_json() {
                  route_key: $run.route_key, route_payer: $run.route_payer, role_error: $run.role_error}'
         )
     done | jq -s .
-}
-
-cmd_list() {
-    [ "${1:-}" = --md ] && { cmd_list_md; return; }
-    [ "${1:-}" = --json ] && { cmd_list_json; return; }
-    [ "${1:-}" = --rows ] && { cmd_list_rows; return; }
-    local -a names=()
-    mapfile -t names < <(list_agent_names)
-    list_hold_lead "${names[@]}"
-    if [ "${#names[@]}" -eq 0 ]; then
-        printf '(no agents configured at %s)\n' "$CONFIG_DIR"
-        return 0
-    fi
-
-    # Load each conf once; a conf that does not load is listed under "invalid" with the
-    # reason, because reload skips it and nothing else would say so.
-    local name conf w=4
-    declare -A confs=() bad=()
-    for name in "${names[@]}"; do
-        [ "${#name}" -gt "$w" ] && w=${#name}
-        if conf=$(load_agent "$name" 2>&1); then confs[$name]=$conf; else bad[$name]=$conf; fi
-    done
-
-    declare -A call_last=() held_by=()
-    _list_call_last
-    _list_holder_rows
-
-    local fmt="  %-${w}s  %-8s %-14s %-13s %s\n" cols="${COLUMNS:-160}"
-    # shellcheck disable=SC2059
-    printf "$fmt" NAME STATE LAST NEXT PURPOSE
-    local lane state last next desc now
-    now=$(date +%s)
-    for lane in $AGENTCTL_LANES; do
-        local header=0
-        for name in "${names[@]}"; do
-            [ -n "${confs[$name]:-}" ] || continue
-            conf=${confs[$name]}
-            [ "$(kv_get LANE <<<"$conf")" = "$lane" ] || continue
-            IFS=$'\t' read -r state last next <<<"${held_by[$name]:-$(_list_row "$name" "$conf" "$now")}"
-            [ "$header" -eq 1 ] || { printf '%s\n' "$lane"; header=1; }
-            desc=$(kv_get DESCRIPTION <<<"$conf")
-            # One row per runner, even under `watch`: the purpose is cut to the terminal.
-            desc=${desc:0:$(( cols > w + 44 ? cols - w - 44 : 20 ))}
-            # shellcheck disable=SC2059
-            printf "$fmt" "$name" "$state" "$last" "$next" "$desc"
-        done
-    done
-    local lost=()
-    for name in "${names[@]}"; do
-        [ "$(kv_get SKILL_FOUND <<<"${confs[$name]:-}")" = no ] \
-            && lost+=("$(printf "  %-${w}s  SKILL=%s" "$name" "$(kv_get SKILL <<<"${confs[$name]}")")")
-    done
-    if [ "${#lost[@]}" -gt 0 ]; then
-        printf 'skill not found (the runner still runs)\n'
-        printf '%s\n' "${lost[@]}"
-    fi
-    if [ "${#bad[@]}" -gt 0 ]; then
-        printf 'invalid (reload skips these)\n'
-        for name in "${names[@]}"; do
-            [ -n "${bad[$name]:-}" ] && printf "  %-${w}s  %s\n" "$name" "$(tail -1 <<<"${bad[$name]}" | sed 's/^.*: line [0-9]*: //')"
-        done
-    fi
-    return 0
-}
-
-cmd_status() {
-    local name="${1:-}"
-    [ -n "$name" ] || die "usage: agentctl status <name>"
-    [ -f "$CONFIG_DIR/${name}.conf" ] || die "no such agent: $name"
-
-    local desc kind inbox state substate pid uptime restarts result lastexit nextrun
-    desc=$(agent_field "$name" DESCRIPTION)
-    kind=$(agent_field "$name" KIND)
-    inbox=$(agent_field "$name" INBOX)
-    state=$(unit_state "$name")
-    substate=$(unit_substate "$name")
-    pid=$(systemd_show "agentctl@${name}.service" MainPID); [ "$pid" != 0 ] || pid=""
-    uptime=$(unit_uptime "$name")
-    restarts=$(systemd_show "agentctl@${name}.service" NRestarts)
-    result=$(unit_result "$name")
-    lastexit=$(systemd_show "agentctl@${name}.service" ExecMainStatus)
-    nextrun=$(unit_next_run "$name")
-
-    printf '%s [%s]\n' "$name" "$kind"
-    [ -n "$desc" ] && printf '  description: %s\n' "$desc"
-    printf '  state:    %s' "${state:-unknown}"
-    [ -n "$substate" ] && [ "$substate" != "$state" ] && printf ' (%s)' "$substate"
-    printf '\n'
-    [ -n "$pid" ]      && printf '  pid:      %s\n' "$pid"
-    [ -n "$uptime" ]   && printf '  uptime:   %s\n' "$uptime"
-    [ -n "$restarts" ] && [ "$restarts" != "0" ] && printf '  restarts: %s\n' "$restarts"
-    [ -n "$result" ]   && [ "$result" != "success" ] && printf '  result:   %s\n' "$result"
-    if [[ -n "$lastexit" && "$state" != "active" && ( "$result" != "success" || -n "$pid" ) ]]; then
-        printf '  last_exit: %s\n' "$lastexit"
-    fi
-    [ -n "$nextrun" ]  && printf '  next_run: %s\n' "$nextrun"
-    printf '  inbox:    %s\n' "$inbox"
-
-    # What the runner itself said it was doing. systemd's view above is the envelope;
-    # this is the payload, and it is the half that answers "on what".
-    local r_state r_project r_item r_detail r_updated
-    r_state="$(status_get "$name" state)"
-    if [ -n "$r_state" ]; then
-        r_project="$(status_get "$name" project)"
-        r_item="$(status_get "$name" item)"
-        r_detail="$(status_get "$name" detail)"
-        r_updated="$(status_get "$name" updated)"
-        printf '  reported: %s' "$r_state"
-        [ -n "$r_updated" ] && printf ' (%s ago)' "$(fmt_dur $(( $(date +%s) - r_updated )))"
-        printf '\n'
-        [ -n "$r_project" ] && printf '  project:  %s\n' "$r_project"
-        [ -n "$r_item" ]    && printf '  item:     %s\n' "$r_item"
-        [ -n "$r_detail" ]  && printf '  detail:   %s\n' "$r_detail"
-    fi
-    # The runner's verdict on its last run (proof_report), with that run's activity line.
-    local r_outcome r_line
-    r_outcome="$(cat "$(_outcome_file "$name")" 2>/dev/null)" || true
-    if [ -n "$r_outcome" ]; then
-        r_line="$(tail -n 1 "$STATE_DIR/$name/activity.log" 2>/dev/null)" || true
-        case "$r_line" in
-            "["*"] outcome=$r_outcome "*) printf '  outcome:  %s %s\n' "$r_outcome" "${r_line#*"] outcome=$r_outcome "}" ;;
-            *) printf '  outcome:  %s\n' "$r_outcome" ;;
-        esac
-    fi
-
-    local stdout="$STATE_DIR/${name}.stdout.log"
-    local stderr="$STATE_DIR/${name}.stderr.log"
-    local activity="$inbox/activity.log"
-    if [ -s "$stdout" ]; then
-        printf '\n--- stdout (tail 10) ---\n'
-        tail -n 10 "$stdout"
-    fi
-    if [ -s "$stderr" ]; then
-        printf '\n--- stderr (tail 10) ---\n'
-        tail -n 10 "$stderr"
-    fi
-    if [ -s "$activity" ]; then
-        printf '\n--- inbox activity (tail 10) ---\n'
-        tail -n 10 "$activity"
-    fi
 }
 
 # start <name> [--no-block] [-- args...]: --no-block queues the start job and returns, for a caller that must not wait
@@ -916,222 +445,6 @@ cmd_disable() {
     set_enabled "$name" no
 }
 
-# cmd_enabled <name>: the unit's start check. Exit 0 when the runner is on; 1, with the switch named,
-# when it is off or its override is malformed. Reads the conf and the override as load_agent does.
-cmd_enabled() {
-    local name="${1:-}" v
-    [ -n "$name" ] || die "usage: agentctl enabled <name>"
-    v=$(agent-core settings runner-enabled "$name" "$CONFIG_DIR/$name.conf")
-    case "$v" in
-        no) printf '%s is off (ENABLED=no); agentctl enable %s turns it on\n' "$name" "$name" >&2; return 1 ;;
-        invalid) printf '%s: its runner.%s.ENABLED override is malformed (settings end runner.%s.ENABLED)\n' "$name" "$name" "$name" >&2; return 1 ;;
-    esac
-}
-
-# _stage_held <name>: exit 0, the stage's `held: ...` line on stdout, while the flow stage its conf names
-# (STAGE=) is held and the runner is a oneshot. A persistent runner passes: a start the unit skips is
-# never retried, so it reads its stage's hold itself, as notes inbox-triage --watch does.
-# Read raw, as the unit's other checks read the conf.
-_stage_held() {
-    local conf="$CONFIG_DIR/$1.conf" stage kind
-    stage=$(sed -n '/^STAGE=/{s///p;q;}' "$conf" 2>/dev/null | tr -d "\"' ")
-    kind=$(sed -n '/^KIND=/{s///p;q;}' "$conf" 2>/dev/null | tr -d "\"' ")
-    [ -n "$stage" ] && [ "$kind" != persistent ] || return 1
-    STAGE_HOLD_BIN=$RUNNERS_HOLD_BIN stage_held "$stage" --no-caller
-}
-
-# cmd_stage_free <name>: the unit's start check for the stage switch. Exit 0 when the runner serves no
-# stage, is persistent, or its stage is free; 1, with the hold named, while the stage is held. A switch
-# that cannot be read holds its stage (stage_held).
-cmd_stage_free() {
-    local name="${1:-}" held
-    [ -n "$name" ] || die "usage: agentctl stage-free <name>"
-    held=$(_stage_held "$name") || return 0
-    printf '%s: its stage is held (%s); the start is skipped until the hold is released\n' "$name" "$held" >&2
-    return 1
-}
-
-# unit_epoch <unit> <timestamp property> - epoch seconds, read as systemd's own @<seconds>
-# (never its local-time text, which date -d cannot read in every zone); status 1 when unset.
-unit_epoch() {
-    local v
-    v=$(systemctl --user show "$1" --property="$2" --value --timestamp=unix 2>/dev/null)
-    v="${v#@}"
-    [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" != 0 ] || return 1
-    printf '%s\n' "$v"
-}
-
-# timer_seed <timer> - epoch of a Persistent timer's first arming when it has never fired since;
-# status 1 otherwise. systemd creates the stamp file when the timer is first armed and touches it on
-# each fire, and after a restart reads LastTriggerUSec back from it, so once the machine reboots a
-# new runner's timer reads as fired at its arming. A stamp still at its birth time is that seed.
-timer_seed() {
-    local f="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/timers/stamp-$1" born mod
-    born=$(stat -c %W "$f" 2>/dev/null) && mod=$(stat -c %Y "$f") || return 1
-    # %W is 0 where the filesystem keeps no birth time: no seed is known, so it reads as a fire.
-    [ "$born" != 0 ] || return 1
-    case $((mod - born)) in 0|1) ;; *) return 1 ;; esac
-    printf '%s\n' "$born"
-}
-
-# _leases_held NOW: fill the caller's held[] with 1 or 0 per lease (0 where another machine holds it), say
-# each lease nobody holds once that stands LIVENESS_FAULT_STREAK passes (_fault, key .liveness/lease-<lease>),
-# and fail then. A lease no conf names has no lane waiting on it.
-_leases_held() {
-    local l lease lrc rc=0
-    for l in "${!held[@]}"; do
-        _fault_load ".liveness/lease-$l"
-        [ "$l" = fleet ] || grep -qsE "^LEASE=[\"']?$l" "$CONFIG_DIR"/*.conf || continue
-        lease=$(fleet-lease held --lease "$l" 2>&1) && lrc=0 || lrc=$?
-        case $lrc in
-            1) held[$l]=0 ;;
-            2) held[$l]=0; _fault ".liveness/lease-$l" no-holder "$1" '%s: %s' "$l" "${lease#fleet-lease: }" && rc=1 ;;
-        esac
-    done
-    return $rc
-}
-
-# liveness - the fleet-liveness watch's probe: exit 1 with one line per fault when scheduled
-# work is not running at its times. The roster is every enabled runner the clock fires (a
-# SCHEDULE, or AUTOSTART), plus one another runner starts once it has reported; a conf with
-# neither is a called slot nobody expects to report. A fault is:
-#   - an invalid conf: reload writes it no timer, so it never runs
-#   - a SCHEDULE whose timer is not armed: it will never fire again
-#   - a persistent AUTOSTART runner that is not running
-#   - no last-outcome, unless it is mid-first-run, or its timer was armed in the last 8 days
-#     (the longest cadence is weekly) and nothing has fired or started it (timer_seed: a
-#     LastTriggerUSec systemd read back from the stamp of its first arming is not a fire)
-#   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
-#     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
-#     next start's proof_streak_carry records it as one pass), but not the FAILED of a run a
-#     session item was filed for (_fail_filed), nor a day-old FAILED on a runner with no schedule or autostart once a board row owns it (_fail_handoff), or
-#     PENDING with the unit not running
-#   - a timer fire with no run recorded after it: the start was refused or died before
-#     ExecStartPost, so the verdict on file is an older run's and reads green
-#   - on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK starts in a row skipped
-#     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
-#     no other trace
-#   - every start skipped on exec-condition for LIVENESS_SKIP_AGE_S (_skip_aged): on its own line, or while a
-#     runners hold stands, one fleet line (key .liveness/held-skips) naming each runner it held that long
-# Every line waits for LIVENESS_FAULT_STREAK passes in a row on the same runner (or fleet-level key) and fault
-# (_fault, skips.sh); a pass without it clears the count. --peek prints every fault standing now, with
-# no streak, and counts nothing: the hub and agent-web read it, so only the watch's passes count.
-# A start a runners hold or its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while
-# it is held and for LIVENESS_HELD_SKIP_S after the skipped fire; past that the missed run is a fault.
-# A hold's own age is the hold-age watch's page (agent-hold aged); the runs it held back for LIVENESS_SKIP_AGE_S
-# are liveness's, since a human hold with no until ages for days before that watch pages.
-# A singleton whose newest fire was skipped here while another machine held its lease is out of
-# scope (_lease_skipped): that fire ran on the holder of the time, though this machine holds it now.
-# Fails closed: an empty roster, or nobody reporting, is a fault (key .liveness/fleet), because "no
-# runner reports" looks exactly like "the reporting broke".
-# _liveness_hold NOW - 0 when a runners hold is on (its starts are stopped), 1 when none is, 2 when the hold
-# check failed on the second pass in a row (its fault line printed).
-_liveness_hold() {
-    local hrc=0
-    LIVENESS_HELD=$(runners_held 2>/dev/null) || hrc=$?
-    _fault_load .liveness/runners-hold
-    case $hrc in
-        0) return 0 ;;
-        2) _fault .liveness/runners-hold check-failed "$1" 'fleet: agent-hold check failed on the runners holds (%s), so neither stops a start: %s' "${RUNNERS_HOLDS[*]}" "$RUNNERS_HOLD_BIN" && return 2 ;;
-    esac
-    return 1
-}
-
-# _liveness_fleet ROSTER REPORTED NOW - fail closed: an empty roster, or no runner reporting, is a fault
-# (key .liveness/fleet) once it stands two passes; returns 1 with its line printed.
-_liveness_fleet() {
-    _fault_load .liveness/fleet
-    if [ "$1" = 0 ]; then
-        _fault .liveness/fleet no-roster "$3" 'fleet: no enabled runner on the roster: the config is broken' && return 1
-    elif [ "$2" = 0 ]; then
-        _fault .liveness/fleet none-reported "$3" 'fleet: no runner has reported an outcome' && return 1
-    fi
-    return 0
-}
-
-cmd_liveness() {
-    case "$*" in --peek) LIVENESS_PEEK=1 ;; "") ;; *) die "usage: agentctl liveness [--peek]" ;; esac
-    local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped stopped=0 seed lease outcome skip LIVENESS_HELD="" aged=() FAULT_KEY FAULT_N FAULT_T
-    now=$(date +%s)
-    _liveness_hold "$now" && stopped=1 || { [ $? = 2 ] && rc=1; } || :
-    # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
-    # skipped fires and stopped units are the lease working. With no holder known, no machine may be
-    # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
-    local -A held=([fleet]=1 [tools]=1)
-    _leases_held "$now" || rc=1
-    for n in $(list_agent_names); do
-        _fault_load "$n"
-        # Read raw first: a switched-off conf is out of scope even when it would not load.
-        [ "$(agent-core settings runner-enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
-        if ! conf=$(load_agent "$n" 2>&1); then
-            _fault "$n" invalid-conf "$now" '%s: invalid conf (%s)' "$n" "${conf//$'\n'/; }" && rc=1; continue
-        fi
-        kind=$(kv_get KIND <<<"$conf"); sched=$(kv_get SCHEDULE <<<"$conf")
-        auto=$(kv_get AUTOSTART <<<"$conf")
-        f=$(_outcome_file "$n")
-        [ -n "$sched" ] || [ "$auto" = yes ] || [ -e "$f" ] || continue
-        roster=$((roster + 1))
-        lease=$(kv_get LEASE <<<"$conf")
-        { [ "${held[${lease:-fleet}]}" = 1 ] && ! _lease_skipped "$n"; } || [ "$(kv_get SCOPE <<<"$conf")" != singleton ] || continue
-        # activating also covers the wait between restarts (SubState auto-restart): not running.
-        running=0
-        case "$(unit_state "$n")" in
-            active|reloading) running=1 ;;
-            activating) [ "$(unit_substate "$n")" = auto-restart ] || running=1 ;;
-        esac
-        fired=""; seed=""; timer="agentctl-$n.timer"
-        if [ -n "$sched" ]; then
-            if [ "$(systemd_show "$timer" ActiveState)" != active ]; then
-                _fault "$n" timer-not-armed "$now" '%s: timer not armed, it never fires (agentctl reload)' "$n" && rc=1; continue
-            fi
-            seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
-        fi
-        if [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && skip=$(_skip_standing "$n"); then _fault "$n" skip-streak "$now" '%s' "$skip" && rc=1; continue; fi
-        skipped=0
-        if [ "$(unit_result "$n")" = exec-condition ] \
-           && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
-        if [ "$kind" = persistent ] && [ "$auto" = yes ] && [ "$running" = 0 ]; then
-            _fault "$n" not-running "$now" '%s: persistent runner not running (agentctl start %s)' "$n" "$n" && rc=1; continue
-        fi
-        if [ ! -r "$f" ]; then
-            [ "$running" = 1 ] || [ "$skipped" = 1 ] && continue
-            # A seed is the first arming; ActiveEnterTimestamp restarts with every boot.
-            if [ -n "$sched" ] && [ -z "$fired" ] \
-               && { armed=$seed; [ -n "$armed" ] || armed=$(unit_epoch "$timer" ActiveEnterTimestamp); } \
-               && [ $((now - armed)) -lt $((8 * 86400)) ] \
-               && ! unit_epoch "agentctl@$n.service" InactiveExitTimestamp >/dev/null; then
-                continue
-            fi
-            _fault "$n" never-reported "$now" '%s: never reported an outcome' "$n" && rc=1; continue
-        fi
-        reported=$((reported + 1))
-        _skip_aged_fault "$n" "$now" "$stopped" && { rc=1; continue; } || [ $? != 3 ] || continue
-        outcome=$(cat "$f")
-        case "$outcome" in
-            # FAILED is a pass that ran and failed (game-build, playground-night). bad_streak counts runs, so a
-            # runner firing every few minutes stands inside one pass: the pass count still applies (ar-8865).
-            STALLED|FAILED) if ! { [ "$outcome" = FAILED ] && { _fail_filed "$n" || _fail_handoff "$n" "$sched" "$auto" "$now"; }; } && _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
-            # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
-            # seen with the unit down means the stop hook never ran.
-            PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;
-        esac
-        # Every start rewrites last-outcome (PENDING in ExecStartPost, the verdict at the
-        # end), so an outcome older than the last fire means that fire never became a run.
-        # 60s covers the second-granular mtime against systemd's microsecond trigger stamp.
-        if [ -n "$fired" ] && [ "$running" = 0 ] && [ "$skipped" = 0 ]; then
-            ran=$(stat -c %Y "$f")
-            if [ $((fired - ran)) -gt 60 ]; then
-                _fault "$n" no-run "$now" '%s: timer fired %s but no run since (last run %s ago, result=%s)' \
-                    "$n" "$(date -d "@$fired" '+%a %H:%M')" "$(fmt_dur $((now - ran)))" "$(unit_result "$n")" && rc=1
-            fi
-        fi
-    done
-    _held_skips_fault "$now" && rc=1
-    _liveness_fleet "$roster" "$reported" "$now" || return 1
-    return "$rc"
-}
-
 cmd_logs() {
     local follow=""
     local name=""
@@ -1193,7 +506,7 @@ EOF
 # 75 is a budget stop (budget.rs): the runner reported BLOCKED, and a cap holding is not a
 # failed unit. A conf's START_LIMIT=off (an event runner, a .path unit starts it) drops the
 # template's 5-starts-in-5-minutes limit: a refused start would fail the unit and stop its .path.
-# RuntimeMaxSec is the hard cap (AGENTCTL_MAX_RUNTIME, a conf's MAX_RUNTIME): a run past it is
+# RuntimeMaxSec is the hard cap (a conf's MAX_RUNTIME, 4h when it sets none: load_agent): a run past it is
 # killed and the unit reads failed with Result=timeout, which `agentctl report` records. A conf
 # with RESTART=on-abnormal counts that timeout as abnormal and is started again 5s later, as its
 # README row says; no conf sets it today.
@@ -1206,7 +519,7 @@ write_oneshot_dropin() {
 # Generated by 'agentctl reload' for every oneshot runner. Why: write_oneshot_dropin in agentctl.
 ${limit}[Service]
 Restart=${2:-no}
-RuntimeMaxSec=${4:-$AGENTCTL_MAX_RUNTIME}
+RuntimeMaxSec=$4
 SuccessExitStatus=75
 EOF
 }
@@ -1443,21 +756,21 @@ _budget_row() {
 # ----------------------------------------------------------------------
 
 case "${1:-}" in
-    list)              shift; cmd_list "$@" ;;
-    status)            shift; cmd_status "$@" ;;
+    list)              shift; if [ "${1:-}" = --json ]; then cmd_list_json; else exec agent-core agentctl list "$@"; fi ;;
+    status)            shift; exec agent-core agentctl status "$@" ;;
     budget)            shift; cmd_budget "$@" ;;
     report)            shift; cmd_report "$@" ;;
-    skill)             shift; cmd_skill "$@" ;;
+    skill)             shift; exec agent-core agentctl skill "$@" ;;
     start)             shift; cmd_start "$@" ;;
     busy)              shift; [ -n "${1:-}" ] || die "usage: agentctl busy <name>"; runner_busy "$1" ;;
     stop)              shift; cmd_stop "$@" ;;
     restart)           shift; cmd_restart "$@" ;;
     enable)            shift; cmd_enable "$@" ;;
     disable)           shift; cmd_disable "$@" ;;
-    enabled)           shift; cmd_enabled "$@" ;;
-    stage-free)        shift; cmd_stage_free "$@" ;;
-    catch-up)          shift; cmd_catch_up "$@" ;;
-    liveness)          shift; cmd_liveness "$@" ;;
+    enabled)           shift; exec agent-core agentctl enabled "$@" ;;
+    stage-free)        shift; exec agent-core agentctl stage-free "$@" ;;
+    catch-up)          shift; exec agent-core agentctl catch-up "$@" ;;
+    liveness)          shift; exec agent-core agentctl liveness "$@" ;;
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@"; [ "$RELOAD_ERRORS" = 0 ] || exit 1 ;;
     help|--help|-h|"") cmd_help ;;

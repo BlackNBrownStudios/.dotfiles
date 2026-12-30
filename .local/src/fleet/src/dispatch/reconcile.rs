@@ -16,11 +16,11 @@ use super::closers::{self, BoardRow};
 use super::op::Ops;
 use super::reap::ask_read;
 use super::settle_tree::ask_show;
-use super::sheet::{agent_row, to_human, Page, Sheets};
+use super::sheet::{agent_row, to_human, Handed, Page, Sheets};
 use super::stuck::{ask_post, posting};
 use super::switch::{load_gates, Pass};
 use super::sys::{self, TOOL};
-use super::{key_text, movedgates, orphans, verbs};
+use super::{feed, key_text, movedgates, orphans, verbs};
 use crate::ask::due::SHEET_Q;
 use crate::ask::sys::Opt;
 use crate::call::{emit, say};
@@ -82,12 +82,12 @@ fn ptask(prof: &str, p: &str, words: &[&str]) -> bool {
     closers::notes(&agent_row(prof, p), words, &Opt::silent()).ok()
 }
 
-/// The open agent rows of the board with an id: profile, project, id and the row.
+/// The open agent rows of the board with an id, those in `## Waiting` too when the read lists them: profile, project,
+/// id and the row.
 fn open_agent_rows(board: &Value) -> Vec<(String, String, String, &Value)> {
-    board
-        .at("rows")
-        .items()
+    ["rows", "waiting"]
         .iter()
+        .flat_map(|k| board.at(k).items())
         .filter(|r| {
             r.str_at("state") == "open" && r.str_at("owner") == "agent" && !r.at("id").is_null()
         })
@@ -332,6 +332,10 @@ pub(super) fn sheet_pick(id: &str, answer: &str, ctx: &str) -> String {
     if Ere::new(&format!("(^|[^a-z0-9_-]){id}([^a-z0-9_-]|$)")).is_match(&a) {
         return String::new();
     }
+    // A key line (ar-12358) is decided by its own word alone: no bulk option starts a row the human kept.
+    if Ere::new(&format!("(^| )- {id} \\(key[,)]")).is_match(&ctx.to_lowercase()) {
+        return String::new();
+    }
     let rest = Ere::new(&format!("(^|[^a-z0-9_-])[a-z]+-[0-9]+{SHEET_WORD}"))
         .substitute(&a, "\\1 \\4", true);
     let named: Vec<&str> = ["recs", "start-all", "sheet-all"]
@@ -345,6 +349,15 @@ pub(super) fn sheet_pick(id: &str, answer: &str, ctx: &str) -> String {
         [b] => b.trim_end_matches("-all").to_string(),
         _ => String::new(),
     }
+}
+
+/// The capability key a sheet answer names for one row, "gm-4 sheet physical"; empty when it names none.
+fn answer_key(id: &str, answer: &str) -> String {
+    let id = re_quote(&id.to_lowercase());
+    Ere::new(&format!(
+        "(^|[^a-z0-9_-]){id}[[:space:]:=]+sheet[[:space:]]+(capability:[[:space:]]*)?([a-z][a-z0-9-]*)"
+    ))
+    .group(&answer.to_lowercase(), 3)
 }
 
 /// One open agent row on a dead #ask/ gate, and the ask it waits on as agent-ask shows it.
@@ -409,13 +422,14 @@ struct Gates<'a> {
 }
 
 /// settle_answered_gates: each open agent row on a dead #ask/ gate, settled by what its ask says (settle_one).
-/// Open rows only: a started row's item already passed its gates.
+/// Open rows only: a started row's item already passed its gates. Those in `## Waiting` too: a sheet holds them, and
+/// route puts one whose answer was not applied here on a new sheet each pass (ar-12357).
 pub fn settle_answered_gates(pass: &mut Pass) -> Result<i32, String> {
     load_gates(pass)?;
     if !pass.gates_failed.is_empty() {
         return Ok(0);
     }
-    let Some(board) = sys::board(&[]) else {
+    let Some(board) = feed::read_feed().and_then(|t| json::parse(&t)) else {
         return Ok(0);
     };
     let rows: Vec<(String, String, String, Vec<String>)> = open_agent_rows(&board)
@@ -692,6 +706,7 @@ impl Gates<'_> {
             self.rejoin(
                 l,
                 &format!("your answer on sheet {} named several options", l.aid),
+                false,
             );
             return;
         }
@@ -725,7 +740,7 @@ impl Gates<'_> {
                 }
             }
             _ => {
-                self.rejoin(l, &format!("{why}, which did not name it"));
+                self.rejoin(l, &format!("{why}, which did not name it"), false);
                 return;
             }
         }
@@ -735,22 +750,32 @@ impl Gates<'_> {
         ));
     }
 
-    /// The sheet answer's "sheet" for one line: the row moves to the human lane with the capability its line names,
-    /// its gate off; one notes will not move goes on the next sheet. False when it did not move.
+    /// The sheet answer's "sheet" for one line: the row moves to the human lane with the capability its line names, or
+    /// on a line with none the key the answer names, its gate off; one notes will not move goes on the next sheet, as
+    /// a key line when notes wants a capability key (ar-12358). False when it did not move.
     fn hand_to_human(&mut self, l: &Line, ctx: &str, why: &str) -> bool {
         let (p, id, g) = (l.p, l.id, l.g);
-        let cap = Ere::new(&format!(
+        let mut cap = Ere::new(&format!(
             "(^| )- {} \\(sheet, capability: ([^)]+)\\)",
             re_quote(id)
         ))
         .group(ctx, 2);
+        if cap.is_empty() {
+            cap = answer_key(id, field(l.ask, "answer"));
+        }
         let details: Vec<String> = (!cap.is_empty())
             .then(|| format!("capability: {cap}"))
             .into_iter()
             .collect();
-        if !to_human(l.prof, p, id, &details) {
-            let w = format!("{why}, but notes would not move it to your sheet (a capability key, capabilities.md)");
-            self.rejoin(l, &w);
+        let no_key = match to_human(l.prof, p, id, &details) {
+            Handed::Done => None,
+            Handed::NoKey => Some(true),
+            Handed::Failed => Some(false),
+        };
+        if let Some(key) = no_key {
+            let without = if key { " without a capability key" } else { "" };
+            let w = format!("{why}, but notes would not move it to your sheet{without}");
+            self.rejoin(l, &w, key);
             return false;
         }
         let human = BoardRow {
@@ -764,19 +789,28 @@ impl Gates<'_> {
     }
 
     /// sheet_rejoin: the row's line of a sheet that did not settle it goes on the board's next sheet, its
-    /// recommendation kept (sheet when its line is gone).
-    fn rejoin(&mut self, l: &Line, why: &str) {
+    /// recommendation kept (sheet when its line is gone). `key` makes it a key line: its why asks for the key or the
+    /// row's own start, and only those settle it, so recs never starts it (sheet_pick, ar-12358).
+    fn rejoin(&mut self, l: &Line, why: &str, key: bool) {
         let re = Ere::new(&format!(
-            "(^| )- {} \\((start|sheet)([^)]*)\\)",
+            "(^| )- {} \\((start|sheet|key)([^)]*)\\)",
             re_quote(l.id)
         ));
         let ctx = field(l.ask, "context");
-        let rec = if re.is_match(ctx) {
+        let rec = if key {
+            "key".into()
+        } else if re.is_match(ctx) {
             format!("{}{}", re.group(ctx, 2), re.group(ctx, 3))
         } else {
             "sheet".into()
         };
-        if self.sheets.join(l.at(), l.id, &rec, why, &self.board, l.g) {
+        let id = l.id;
+        let text = if rec == "key" {
+            format!("{why}; answer \"{id} sheet <key>\" with a key of capabilities.md, or \"{id} start\" to give it to an agent, since recs leaves it here")
+        } else {
+            why.to_string()
+        };
+        if self.sheets.join(l.at(), id, &rec, &text, &self.board, l.g) {
             sys::logline(&format!(
                 "decision sheet {}: {} row {} -> the next sheet ({why})",
                 l.aid, l.p, l.id
@@ -1035,6 +1069,44 @@ mod tests {
         ] {
             assert_eq!(sheet_pick(id, ans, ctx), want, "{id} on {ans:?}");
         }
+    }
+
+    #[test]
+    fn a_key_line_is_decided_by_its_own_word_alone() {
+        let ctx = "Lines: - gm-3 (key): no key - gm-4 (start): a";
+        for (id, ans, want) in [
+            ("gm-3", "recs", ""),
+            ("gm-3", "start-all", ""),
+            ("gm-3", "sheet-all", ""),
+            ("gm-3", "gm-3 start, rest recs", "start"),
+            ("gm-3", "gm-3 sheet physical", "sheet"),
+            ("gm-4", "rest recs", "start"),
+        ] {
+            assert_eq!(sheet_pick(id, ans, ctx), want, "{id} on {ans:?}");
+        }
+    }
+
+    #[test]
+    fn the_answers_key_is_the_word_after_that_rows_sheet() {
+        for (ans, want) in [
+            ("gm-3 sheet physical, rest recs", "physical"),
+            ("GM-3: sheet capability: Real-Money", "real-money"),
+            ("gm-3 sheet, gm-4 sheet physical", ""),
+            ("gm-3 start", ""),
+        ] {
+            assert_eq!(answer_key("gm-3", ans), want, "{ans:?}");
+        }
+    }
+
+    #[test]
+    fn the_open_agent_rows_are_those_on_tasks_and_in_waiting() {
+        let board = json::parse(
+            r#"{"rows":[{"project":"p","owner":"agent","state":"open","id":"a-1"},{"project":"p","owner":"human","state":"open","id":"a-2"}],
+            "waiting":[{"project":"p","owner":"agent","state":"open","id":"a-3"},{"project":"p","owner":"agent","state":"started","id":"a-4"}]}"#,
+        )
+        .unwrap();
+        let ids: Vec<String> = open_agent_rows(&board).into_iter().map(|r| r.2).collect();
+        assert_eq!(ids, ["a-1", "a-3"]);
     }
 
     #[test]

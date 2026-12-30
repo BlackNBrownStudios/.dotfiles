@@ -34,16 +34,14 @@ use crate::datatable::{DataTable, Took};
 use crate::flowline;
 use crate::fmt::{clock, Palette};
 use crate::infrapage::InfraPage;
-use crate::jobs::{log_lines, row_id, JobsView, LogPane};
+use crate::jobs::{log_lines, JobsView, LogPane};
 use crate::projtab::{self, ProjView};
 use crate::proptab::ProposalsView;
 use crate::queuetab::{self, QueueView};
 use crate::releases::{self, ReleasesView};
 use crate::schedules::{self, SchedulesView};
 use crate::tasktab::{self, TaskView};
-use crate::{
-    board, day, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab,
-};
+use crate::{board, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab};
 
 /// How often Prometheus is read again, and the job sources with no file to watch (CI, k8s,
 /// timers in the journal). A genuine UI cadence: Prometheus has no push, and its rules
@@ -547,6 +545,10 @@ pub enum Msg {
 /// Log's own view state.
 #[derive(Default)]
 pub(crate) struct LogView {
+    /// The day list (`h`) is open in place of the day.
+    pub days: bool,
+    /// The day list's picked row, newest first.
+    pub day_sel: usize,
     /// The Work table has the keys.
     work: bool,
     /// The Actions table has the keys: its own letters are not Log's.
@@ -756,10 +758,6 @@ pub struct App {
     pub seams: Seams,
     /// The day Log shows; None follows the newest record.
     pub day: Option<String>,
-    /// Log's day list (`h`) is open in place of the day.
-    pub log_days: bool,
-    /// The day list's selected row, newest first.
-    pub hist_sel: usize,
     /// Log's inner tab shown (`hub_core::layout`'s Log groups): only its sections are drawn and read.
     pub log_inner: &'static str,
     /// Log's Work table; None until Log is first read.
@@ -1011,8 +1009,6 @@ impl App {
             runner: Arc::new(actions::System),
             seams: Seams::default(),
             day: None,
-            log_days: false,
-            hist_sel: 0,
             log_inner: innertabs::first("log"),
             actions: None,
             actions_table: DataTable::default(),

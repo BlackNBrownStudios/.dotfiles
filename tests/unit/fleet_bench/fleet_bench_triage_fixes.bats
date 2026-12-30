@@ -450,7 +450,7 @@ EOS
 # ar-6929: 5 ConvergenceDrift asks, one per host, inside 15 minutes, each "what should the next fix do?".
 @test "triage: the spent reds of one family post on one blocker, and one red leaving keeps the ask its siblings share" {
   log_triage_setup
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   run red_family 'check(alert): ConvergenceDrift host1 firing' c1
   assert_output ConvergenceDrift
   run red_family 'check(watch): links tripped since 2026-11-01, expected: x' c1
@@ -1332,7 +1332,7 @@ NT
 # ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
 @test "triage: a spent red's ask context carries the watch's output now, and says (no watch output) when it has none" {
   log_triage_setup
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   mkdir -p "$TRIAGE_WATCH_STATE"
   printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
   : > "$ASKLOG"
@@ -1351,7 +1351,7 @@ NT
 # 2026-12-20 (ar-10761): the spent line named one key of its cause, so fleet-dispatch suggest told the cause's other rows "triage queues it".
 @test "triage: the spent file lists every key of a spent cause in a 4th column; a key of no cause is its own" {
   log_triage_setup
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   local routed spent
   routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
   spent=$'c1\tk1\tA1\nk3\tk3\t'

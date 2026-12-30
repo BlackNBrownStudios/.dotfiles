@@ -105,7 +105,7 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
-  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `settingsLeaseRow()` });
+  await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `VIEW_CTL["live-lease"]()` });
   await midWrite({ id: "live:mode:calm", start: `settingsLiveAct("mode", "calm")`, draw: `liveButton("mode", "calm", "calm")` });
 });
 
@@ -182,7 +182,7 @@ test("Board, Queue, Projects' focus and Releases' build: a dialog's submit is bu
   });
   await dialogWrite({ id: "p-focus", setup: `pst.pfocus = { key: "personal/demo", hours: "" }`, start: `pFocusGo()` });
   await dialogWrite({
-    id: "rel-new", setup: `Object.assign(relBuild, { action: "cut", version: "1.2.3", sha: "", when: "now" })`, start: `relBuildQueue()`,
-    redraw: `$(REL_DLG + "-body").innerHTML = relBuildFields()`,
+    id: "rel-new", setup: `Object.assign(viewFormOf("rel-new"), { vals: { version: "1.2.3" }, f: { id: "rel-new", action: "build-queue", done: "Queued", notes: [], rows: [[{ key: "version", label: "Version", entry: { kind: "text", ph: "", list: [] } }]] } })`, start: `viewFormQueue(viewFormOf("rel-new"))`,
+    redraw: `viewFormDraw(viewFormOf("rel-new"))`,
   });
 });

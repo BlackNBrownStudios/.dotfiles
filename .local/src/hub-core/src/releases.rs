@@ -39,6 +39,15 @@ const STATUSES: [(&str, Level); 6] = [
     ("unreleased", Level::Ok),
 ];
 
+/// What a collector word says on its own, whatever watches or deploys sit beside it: `ok` is one
+/// level on every card. A word not in [`STATUSES`] is new, so amber.
+pub fn word_level(status: &str) -> Level {
+    STATUSES
+        .iter()
+        .find(|(s, _)| *s == status)
+        .map_or(Level::Warn, |(_, l)| *l)
+}
+
 /// How the tab says a collector word: `unknown` is a channel the collector could not read, which
 /// is what the human needs to hear. Every other word is said as it is written.
 fn shown(status: &str) -> &str {
@@ -54,6 +63,7 @@ const ENVS: [&str; 6] = ["prod", "release", "beta", "alpha", "internal", "previe
 
 pub use crate::vocab::Level;
 
+pub mod build;
 pub mod page;
 
 /// One side of a channel: the version pinned there or the version running there.
@@ -100,13 +110,29 @@ pub fn blank(cell: &str) -> bool {
     cell.is_empty() || cell == "-" || BLANKS.contains(&cell)
 }
 
+/// A version read as a whole 40-char commit hash is said as its 7-char short form, as a tag is said whole.
+fn short_version(v: &str) -> String {
+    let hash = v.len() == 40 && v.bytes().all(|b| b.is_ascii_hexdigit());
+    if hash {
+        crate::run_detail::short_sha(v).to_string()
+    } else {
+        v.to_string()
+    }
+}
+
+/// Versions as one cell: each said short, comma-joined.
+fn said(vs: &[String]) -> String {
+    let v: Vec<String> = vs.iter().map(|v| short_version(v)).collect();
+    v.join(", ")
+}
+
 impl Side {
     /// The cell: the value, `manual` for a channel moved by hand, `not recorded` for a release
     /// tag or a recorded pin nothing has made yet, `none` when this side has no source, `not
     /// read` when a read failed.
     fn text(&self, none: &str) -> String {
         match &self.version {
-            Some(v) => v.clone(),
+            Some(v) => short_version(v),
             None if self.source == "manual" => "manual".into(),
             None if self
                 .error
@@ -173,7 +199,7 @@ impl Deploys {
     fn prev_text(&self, none: &str) -> String {
         match (&self.error, &self.prev) {
             (Some(_), _) => NOT_READ.into(),
-            (None, Some(v)) => v.clone(),
+            (None, Some(v)) => short_version(v),
             (None, None) => none.into(),
         }
     }
@@ -303,6 +329,12 @@ impl Release {
         }
     }
 
+    /// The version live here, else the one pinned, as the collector read it.
+    fn version(&self) -> Option<String> {
+        let v = self.live.version.as_ref().or(self.pinned.version.as_ref());
+        v.cloned()
+    }
+
     /// Nothing about this channel asks for attention.
     pub fn green(&self) -> bool {
         self.level.calm()
@@ -325,10 +357,7 @@ impl Release {
     }
 
     fn word(&self) -> Level {
-        STATUSES
-            .iter()
-            .find(|(s, _)| *s == self.status)
-            .map_or(Level::Warn, |(_, l)| *l)
+        word_level(&self.status)
     }
 
     /// What the channel says about its app: an unread one's watches and deploys, never its word.
@@ -1019,7 +1048,7 @@ fn app(
         (env_rank(&a.channel), key(a), &a.id).cmp(&(env_rank(&b.channel), key(b), &b.id))
     });
     // Only a channel that was read speaks for what is live: an unread one's pin is not.
-    let value = |r: &Release| r.live.version.clone().or_else(|| r.pinned.version.clone());
+    let value = Release::version;
     let head = channels.iter().find(|r| !r.unread() && value(r).is_some());
     let live_text = head.map_or_else(
         || {
@@ -1043,7 +1072,7 @@ fn app(
                     vs.push(v);
                 }
             }
-            let vs = vs.join(", ");
+            let vs = said(&vs);
             if h.implicit {
                 vs
             } else {
