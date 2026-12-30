@@ -107,8 +107,10 @@ fn all(env: &Env) -> &'static [Value] {
 }
 
 fn read(env: &Env, project: &str) -> Vec<Value> {
-    let files = file::files(&env.root, project).unwrap_or_default();
-    files.iter().flat_map(|f| file::rows(f)).collect()
+    file::read(&env.root, project, "fleet-sessions")
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .collect()
 }
 
 /// Field `f` of session `id`'s newest registry line, of any project; empty when none has it.

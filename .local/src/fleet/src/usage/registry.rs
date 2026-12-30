@@ -104,11 +104,10 @@ pub fn rows(root: &Path, project: &str, since: &str) -> Vec<Row> {
     let Some(w) = window(since, UNTIL_MAX) else {
         return Vec::new();
     };
-    let files = file::files(root, project).unwrap_or_default();
-    let mut out: Vec<Row> = files
+    let mut out: Vec<Row> = file::read(root, project, "agent-usage")
         .iter()
-        .flat_map(|f| file::rows(f))
-        .filter_map(|r| row(&r, &w))
+        .flat_map(|(_, rows)| rows)
+        .filter_map(|r| row(r, &w))
         .collect();
     largest_first(&mut out, UPDATED);
     out
@@ -176,8 +175,8 @@ fn rollup(root: &Path, project: &str, since: &str, until: &str) -> Vec<Row> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for f in file::files(root, project).unwrap_or_default() {
-        let rows: Vec<Row> = file::rows(&f).iter().filter_map(|r| row(r, &w)).collect();
+    for (f, rows) in file::read(root, project, "agent-usage") {
+        let rows: Vec<Row> = rows.iter().filter_map(|r| row(r, &w)).collect();
         let name = f.parent().and_then(Path::file_name).unwrap_or_default();
         if !rows.is_empty() {
             out.push(fold(&name.to_string_lossy(), &rows));

@@ -184,12 +184,11 @@ pub fn origin<'a>(
 }
 /// Each registry file's newest row per session, file by file: a session in two files is in both.
 pub fn registry_files(sessions: &Path) -> Vec<BTreeMap<String, Value>> {
-    crate::session_registry::file::files(sessions, "")
-        .unwrap_or_default()
-        .iter()
-        .map(|f| {
+    crate::session_registry::file::read(sessions, "", "agent-usage")
+        .into_iter()
+        .map(|(_, rows)| {
             let mut last = BTreeMap::new();
-            for r in lines(f) {
+            for r in rows {
                 if !text(r.at("session_id")).is_empty() {
                     last.insert(text(r.at("session_id")).to_owned(), r);
                 }

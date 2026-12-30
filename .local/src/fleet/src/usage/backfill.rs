@@ -132,7 +132,12 @@ pub fn run(argv: &[String]) -> i32 {
         false => &a.what,
     };
     let (mut n, mut rc) = (0, 0);
-    for f in file::files(&root, project).unwrap_or_default() {
+    let files = file::files(&root, project);
+    for why in &files.unread {
+        eprintln!("agent-usage: {why}");
+        rc = 1;
+    }
+    for f in files.found {
         match fill(&f, since, looked_up) {
             Ok(k) => n += k,
             Err(e) => {

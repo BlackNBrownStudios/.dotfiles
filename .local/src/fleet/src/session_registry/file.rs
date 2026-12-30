@@ -4,8 +4,9 @@
 
 use crate::json::{self, Value};
 use crate::jsonl;
-use crate::outcomes::{self, Seen};
+use crate::outcomes::Seen;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -16,15 +17,56 @@ pub fn of(root: &Path, project: &str) -> PathBuf {
     root.join(project).join(NAME)
 }
 
-/// Every registry file under `root` in path order, or one project's when named.
-pub fn files(root: &Path, project: &str) -> Result<Vec<PathBuf>, String> {
-    if !project.is_empty() {
-        let own = of(root, project);
-        return Ok(own.is_file().then_some(own).into_iter().collect());
+/// The registry files found, and why each one that could not be looked at failed.
+pub struct Files {
+    pub found: Vec<PathBuf>,
+    pub unread: Vec<String>,
+}
+
+impl Files {
+    /// The files when every one could be looked at, else the first failure: for a reader whose
+    /// answer is wrong with a project missing.
+    pub fn all(self) -> Result<Vec<PathBuf>, String> {
+        match self.unread.into_iter().next() {
+            Some(why) => Err(why),
+            None => Ok(self.found),
+        }
     }
-    let mut out = outcomes::files(root)?;
-    out.retain(|f| f.ends_with(NAME));
-    Ok(out)
+}
+
+/// Every registry file under `root` in path order, or one project's when named. A project that
+/// does not read costs only itself. One with no registry, and a store not made yet, are no failure.
+pub fn files(root: &Path, project: &str) -> Files {
+    let mut out = Files {
+        found: Vec::new(),
+        unread: Vec::new(),
+    };
+    let candidates = match project {
+        "" => match std::fs::read_dir(root) {
+            Ok(dirs) => dirs
+                .flatten()
+                .filter(|d| !d.file_name().as_encoded_bytes().starts_with(b"."))
+                .map(|d| d.path().join(NAME))
+                .collect(),
+            Err(e) => {
+                if e.kind() != ErrorKind::NotFound {
+                    out.unread.push(format!("{}: {e}", root.display()));
+                }
+                Vec::new()
+            }
+        },
+        one => vec![of(root, one)],
+    };
+    for f in candidates {
+        match std::fs::metadata(&f) {
+            Ok(m) if m.is_file() => out.found.push(f),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(e) => out.unread.push(format!("{}: {e}", f.display())),
+        }
+    }
+    out.found.sort();
+    out
 }
 
 /// Each line of `f` that `want` takes, parsed: None for one that is no JSON.
@@ -41,10 +83,21 @@ fn each(
     })
 }
 
-/// The rows of one file in file order, none for a file that does not read.
-pub fn rows(f: &Path) -> Vec<Value> {
+/// Each registry file with its rows in file order, one project's when named. A file that does not
+/// read is said on stderr as `who`, and the others still answer.
+pub fn read(root: &Path, project: &str, who: &str) -> Vec<(PathBuf, Vec<Value>)> {
+    let Files { found, mut unread } = files(root, project);
     let mut out = Vec::new();
-    let _ = each(f, |_| true, |row| out.extend(row));
+    for f in found {
+        let mut rows = Vec::new();
+        match each(&f, |_| true, |row| rows.extend(row)) {
+            Ok(()) => out.push((f, rows)),
+            Err(why) => unread.push(why),
+        }
+    }
+    for why in unread {
+        eprintln!("{who}: session registry: {why}");
+    }
     out
 }
 
@@ -66,12 +119,9 @@ pub fn newest<T>(
     pick: impl Fn(Value) -> Option<T>,
 ) -> Newest<T> {
     let mut kept: BTreeMap<String, (Seen, T)> = BTreeMap::new();
-    let (mut skipped, mut unread) = (0, Vec::new());
-    let files = files(root, "").unwrap_or_else(|e| {
-        unread.push(e);
-        Vec::new()
-    });
-    for f in files {
+    let mut skipped = 0;
+    let Files { found, mut unread } = files(root, "");
+    for f in found {
         let read = each(&f, &want, |row| {
             let Some(row) = row else {
                 skipped += 1;
@@ -112,7 +162,11 @@ mod tests {
             b"{\"session_id\":\"a\"}\n\xff\n\n{\"session_id\":\"b\",\"title\":\"x\xff\"}\n",
         )
         .unwrap();
-        let ids: Vec<String> = rows(&f).iter().map(|r| r.at("session_id").text()).collect();
+        let ids: Vec<String> = read(&s.0, "p", "test")
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .map(|r| r.at("session_id").text())
+            .collect();
         assert_eq!(ids, ["a", "b"]);
         let n = newest(&s.0, |_| true, Some);
         assert_eq!((n.rows.len(), n.skipped, n.unread.len()), (2, 1, 0));
@@ -134,7 +188,28 @@ mod tests {
         assert_eq!(n, BTreeMap::from([("x".into(), 1.0), ("y".into(), 3.0)]));
         let only = newest(&s.0, |l| l.contains("\"x\""), |r| r.at("n").as_f64()).rows;
         assert_eq!(only.into_keys().collect::<Vec<_>>(), ["x"]);
-        assert_eq!(files(&s.0, "b").unwrap(), [s.0.join("b/sessions.jsonl")]);
-        assert!(files(&s.0, "none").unwrap().is_empty());
+        assert_eq!(
+            files(&s.0, "b").all().unwrap(),
+            [s.0.join("b/sessions.jsonl")]
+        );
+        assert!(files(&s.0, "none").all().unwrap().is_empty());
+        assert!(files(&s.0.join("none"), "").all().unwrap().is_empty());
+    }
+
+    // A link to itself fails to open for root too, which a mode of 000 does not.
+    #[test]
+    fn a_project_that_does_not_read_costs_only_itself_and_is_named() {
+        let s = Scratch::new("registry-unread");
+        write(&s.0.join("a/sessions.jsonl"), "{\"session_id\":\"x\"}");
+        let bad = s.0.join("b/sessions.jsonl");
+        std::fs::create_dir_all(s.0.join("b")).unwrap();
+        std::os::unix::fs::symlink(&bad, &bad).unwrap();
+        let got = files(&s.0, "");
+        assert_eq!(got.found, [s.0.join("a/sessions.jsonl")]);
+        assert!(got.unread[0].contains("b/sessions.jsonl"));
+        assert!(got.all().is_err());
+        assert_eq!(read(&s.0, "", "test").len(), 1);
+        let n = newest(&s.0, |_| true, Some);
+        assert_eq!((n.rows.len(), n.unread.len()), (1, 1));
     }
 }

@@ -12,10 +12,11 @@ pub fn registry() -> PathBuf {
     agent_core::store::path("sessions")
 }
 
-/// Each session's cost, from its newest row that has one, and the count of registry lines skipped.
-pub fn costs(root: &Path) -> (HashMap<String, f64>, usize) {
+/// Each session's cost, from its newest row that has one, the count of registry lines skipped, and
+/// why each registry file that did not read failed.
+pub fn costs(root: &Path) -> (HashMap<String, f64>, usize, Vec<String>) {
     let read = file::newest(root, |_| true, |r| r.at("cost_usd").as_f64());
-    (read.rows.into_iter().collect(), read.skipped)
+    (read.rows.into_iter().collect(), read.skipped, read.unread)
 }
 
 /// Where the registry says a session's transcript is: a path on the disk of the host that wrote it.
@@ -57,7 +58,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             c,
-            (HashMap::from([("a".to_string(), 2.5)]), 2),
+            (HashMap::from([("a".to_string(), 2.5)]), 2, vec![]),
             "a line not JSON or not UTF-8 is skipped and counted, and the rows after it still read"
         );
     }

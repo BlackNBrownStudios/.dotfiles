@@ -142,7 +142,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
 /// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
 /// it in that file would be lost unseen.
 pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
-    let files = file::files(sessions, "")?;
+    let files = file::files(sessions, "").all()?;
     let rows = outcomes::newest_with(&files, None, |why| {
         eprintln!("{NAME} lessons: {why}: skipped");
         Ok(())
