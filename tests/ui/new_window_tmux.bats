@@ -65,6 +65,13 @@ order() {
   assert_equal "$(t display-message -p -t '=one:' '#{window_index}')" 5
 }
 
+@test "Prefix+c opens at the end when the window numbers have a hole" {
+  t set-option -g renumber-windows off
+  t kill-window -t '=one:3'
+  press c
+  assert_equal "$(order)" "w1 w2 w4 NEW"
+}
+
 @test "Prefix+C from a window named by hand numbers the next ones from its name" {
   t rename-window -t '=one:2' 'BAD #CI'
   press C
