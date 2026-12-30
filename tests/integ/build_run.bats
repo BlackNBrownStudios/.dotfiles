@@ -47,7 +47,8 @@ hold_slot0() {
 @test "a build takes an extra slot beside one whose reservation leaves room and idle CPUs, and puts its own on record (ar-12288)" {
   slice_fixture "$T/cg" 65536 2000
   hold_slot0 "1000 1 $$"
-  run "$RUN" bash -c 'cat "$1"' _ "$SLOT.1.res" 8>&-
+  # mechanism: a guard, so a build_slot with no extra slot fails here instead of waiting on the held one for ever
+  run timeout 60 "$RUN" bash -c 'cat "$1"' _ "$SLOT.1.res" 8>&-
   exec 8>&-
   assert_success
   assert_output --regexp '^[0-9]+ [1-9][0-9]* [0-9]+$'
@@ -69,7 +70,7 @@ hold_slot0() {
 @test "cargo fmt runs at once, outside the slots (ar-12288)" {
   hold_slot0 ''
   printf '#!/bin/sh\necho "cargo $*"\n' >"$T/bin/cargo" && chmod +x "$T/bin/cargo"
-  run "$RUN" cargo fmt --check 8>&-
+  run timeout 60 "$RUN" cargo fmt --check 8>&- # mechanism: a guard, as above
   exec 8>&-
   assert_success
   assert_output 'cargo fmt --check'
