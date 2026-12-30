@@ -306,8 +306,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "flow", "sessions", "log", "costs", "settings", "alerts", "infra", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "flow", "sessions", "log", "costs", "scorecard", "settings", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "scorecard": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "tasks", "stack": "flow", "agents": "kblab", "ops": "kblab" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).

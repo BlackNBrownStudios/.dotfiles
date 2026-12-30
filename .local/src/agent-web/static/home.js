@@ -165,7 +165,7 @@ const openStream = (h) => /^stream:=(\S+)$/.exec(h.proposals_table.q)?.[1] || ""
 const streamRow = (r, open) => `<tr class="jr pstream${r.stream === open ? " sel" : ""}" data-stream="${esc(r.stream)}"><td>${esc(r.stream)}</td><td>${esc(r.project)}</td>` +
   `<td class="n">${r.newest == null ? "-" : esc(ago(r.newest))}</td><td class="n">${r.oldest == null ? "-" : esc(ago(r.oldest))}</td><td class="n">${r.count}</td></tr>`;
 
-const STREAM_COLS = { stream: ["stream"], project: ["project"], newest: ["newest", "n"], oldest: ["oldest", "n"], count: ["count", "n"] };
+const STREAM_COLS = { stream: ["stream"], project: ["project"], newest: ["newest", "n"], oldest: ["oldest", "n"], count: ["count", "n", true] };
 function streamsBody(h) {
   const t = h.streams_table, open = openStream(h);
   return h.streams.length ? tblPanel(tblHead(t, STREAM_COLS), h.streams.map((r) => streamRow(r, open)))

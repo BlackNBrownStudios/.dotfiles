@@ -14,7 +14,7 @@
 # never from text sent to a worker.
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh,
-# tmux/worlds.sh, agent-ask, dotfiles-autopull, fleet-bench,
+# tmx/worlds.rs, agent-ask, dotfiles-autopull, fleet-bench,
 # fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
 # from text, so fleet_host_panel sends this file ahead of it.
 

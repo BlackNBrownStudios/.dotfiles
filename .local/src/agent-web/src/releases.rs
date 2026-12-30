@@ -13,11 +13,11 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hub_core::app_status::AppStatus;
 use hub_core::queue::Item;
-use hub_core::releases::{self, App, Releases};
+use hub_core::releases::{self, page, App, Releases};
 use hub_core::session_actions::{Runner, System};
-use hub_core::table::{Row, Summary, View};
+use hub_core::table::{Row, View};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -61,33 +61,11 @@ fn checks_in(cache: &ChecksCache, groups: &[(String, Vec<String>)]) -> Checks {
         .map(|kept| (*kept).clone())
 }
 
-/// The tab's tables past the Apps one, each with the prefix its view keys carry in the page's URL
-/// (static/releases.js `REL_TABLES`): `rc` reads `rcq`, `rcs`, `rcsort`, `rcdir` and `rcpg`.
-pub const TABLES: [(&str, &str); 8] = [
-    ("channels", "rc"),
-    ("history", "rh"),
-    ("builds", "rb"),
-    ("incidents", "ri"),
-    ("flags", "rf"),
-    ("cuts", "rk"),
-    ("rows", "rv"),
-    ("apps", "ra"),
-];
-
-/// `name`'s rows (one of `TABLES`) under the view its prefix asks for, paged at
-/// `layout::page_rows("releases/<name>")`, and the controls that drew them.
+/// `name`'s rows (one of `hub_core::releases::page::TABLES`) under the view its prefix asks for,
+/// paged at `layout::page_rows("releases/<name>")`, and the controls that drew them.
 pub fn table_of<R: Row + Serialize>(rows: &[R], q: &ViewQuery, name: &str) -> Value {
-    let pre = TABLES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, p)| *p)
-        .expect("a releases table is one of TABLES");
-    crate::infra::paged(
-        rows,
-        q,
-        pre,
-        hub_core::layout::page_rows(&format!("releases/{name}")),
-    )
+    let (rows, t) = page::cut(rows, q, name);
+    json!({ "rows": rows, "table": t })
 }
 
 /// A query key, blank when absent.
@@ -97,7 +75,7 @@ fn key(q: &ViewQuery, k: &str) -> String {
 
 /// The table view (`q`, `s`, `sort`, `dir`, the keys the page keeps in its URL), the app whose
 /// page is open (`#releases/apps/<name>`, links::Kind::App), read whatever the view hides, and
-/// every key, for that page's own tables (`TABLES`).
+/// every key, for that page's own tables (`hub_core::releases::page::TABLES`).
 #[derive(Default)]
 pub struct Query {
     pub q: String,
@@ -121,68 +99,61 @@ impl From<ViewQuery> for Query {
     }
 }
 
-/// The read with the view applied: the apps drawn, the channels it could not read, the controls.
+/// The Apps page under the view (`hub_core::releases::page`), with what the rest of the tab reads
+/// beside it: the build tags the Queue build dialog offers, the reads' errors, the opened app.
 #[derive(Serialize)]
 struct Shown<'a> {
-    at: i64,
-    gaps: &'a hub_core::display::Shown,
-    /// `Releases::coverage`: how full each history column is, over every app.
-    coverage: &'a hub_core::display::Shown,
-    /// `Releases::state`: whether the snapshot is older than the collector's cadence.
-    reading: hub_core::reading::State,
-    rows: Vec<&'a App>,
+    page: Vec<hub_core::view::Section>,
+    /// The newest build tags of each app (`TAGS_PER_APP`), newest app first, each once.
+    tags: Vec<&'a str>,
     errors: &'a [hub_core::display::Shown],
     /// `Releases::needs_look`: the count on the Apps inner tab.
     look: bool,
-    table: Summary,
-    /// The words a cell says when the fact is absent (`releases::BLANKS`), which the page dims.
-    blanks: &'static [&'static str],
     /// The app this read was asked for (`Query::app`), so a page can tell a read still on its way
     /// from an app the snapshot does not have.
     #[serde(skip_serializing_if = "str::is_empty")]
     asked: &'a str,
-    /// The app `Query::app` names, absent when none is asked or no app has that name, and the
-    /// records its cells link to.
+    /// The page of the app `Query::app` names (`page::app`), absent when none is asked or no app
+    /// has that name, and the records its cells link to.
     #[serde(skip_serializing_if = "Option::is_none")]
-    app: Option<&'a App>,
+    app: Option<Vec<hub_core::view::Section>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     app_links: Option<BTreeMap<std::borrow::Cow<'static, str>, String>>,
-    /// The open app's channels, history and builds as tables, each under its own view.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tables: Option<Map<String, Value>>,
 }
 
-/// An app's page's lists from the snapshot, each under the view `q` asks for.
-fn app_tables(a: &App, q: &ViewQuery) -> Map<String, Value> {
-    let mut t = Map::new();
-    t.insert("channels".into(), table_of(&a.channels, q, "channels"));
-    t.insert("history".into(), table_of(&a.history, q, "history"));
-    t.insert("builds".into(), table_of(&a.builds, q, "builds"));
-    t
-}
+/// How many of an app's newest releases the Queue build dialog offers as tags.
+const TAGS_PER_APP: usize = 6; // mechanism: the dialog's list length, carried over from releases.js, not an operator choice
 
 fn render(s: &Releases, q: &Query) -> String {
-    let view = View::new::<App>(&q.q, &q.s, &q.sort, &q.dir);
-    let (rows, table) = view.summary(&s.apps);
+    let now = hub_core::jobs::now();
+    let o = page::Opts {
+        apps: View::new::<App>(&q.q, &q.s, &q.sort, &q.dir),
+        runs: s.release_runs.as_ref(),
+        now,
+    };
+    let mut tags: Vec<&str> = vec![];
+    for h in s
+        .apps
+        .iter()
+        .flat_map(|a| a.history.iter().take(TAGS_PER_APP))
+    {
+        if !tags.contains(&h.tag.as_str()) {
+            tags.push(&h.tag);
+        }
+    }
     let app = (!q.app.is_empty())
         .then(|| s.apps.iter().find(|a| a.project == q.app))
         .flatten();
     let out = Shown {
-        at: s.at,
-        gaps: &s.gaps,
-        coverage: &s.coverage,
-        reading: s.state(hub_core::jobs::now()),
-        rows,
+        page: page::page(s, &o),
+        tags,
         errors: &s.errors,
         look: s.needs_look(),
-        table,
-        blanks: &releases::BLANKS,
         asked: &q.app,
-        app,
+        app: app.map(|a| page::app(a, &q.view, now)),
         app_links: app.map(|a| hub_core::table::links(&[a]).pop().unwrap_or_default()),
-        tables: app.map(|a| app_tables(a, &q.view)),
     };
-    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
+    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["page"], e.to_string()))
 }
 
 /// The view `q` asks for, over a read of its own joined to the queue `items`, each app with its
@@ -212,7 +183,7 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
     };
     match off(read).await {
         Ok(s) => render(&s, &q),
-        Err(e) => failed(&["rows"], e),
+        Err(e) => failed(&["page"], e),
     }
 }
 
@@ -278,8 +249,8 @@ fn page_reads(
 
 /// `#releases/apps/<app>/<version>` (`hub_core::release_page`): the app's cuts of the version
 /// (`app`, and `version`, `0.5.3` or one cut's tag), their runs from the builds read Release runs
-/// shares, and those runs' jobs from the archive; the cuts also as a table under the view `q`
-/// asks for. An unknown app or a version with no cut is a 404.
+/// shares, and those runs' jobs from the archive, described by `page::release` with its cuts under
+/// the view `q` asks for. An unknown app or a version with no cut is a 404.
 pub async fn release(
     q: ViewQuery,
     (items, queue_error): (Vec<Item>, Option<String>),
@@ -306,11 +277,8 @@ pub async fn release(
             StatusCode::NOT_FOUND,
             format!("{name} has no tag of version {version}"),
         ))?;
-        let tables = json!({ "cuts": table_of(&page.cuts, &q, "cuts") });
-        Ok(
-            json!({ "asked": version, "page": page, "errors": errors, "tables": tables })
-                .to_string(),
-        )
+        let page = page::release(&page, &q);
+        Ok(json!({ "asked": version, "page": page, "errors": errors }).to_string())
     };
     tokio::task::spawn_blocking(read)
         .await
@@ -319,7 +287,7 @@ pub async fn release(
 
 /// `#releases/versions/<project>/<version>` (`hub_core::version_page`, `project` and `version`):
 /// the rows aimed at the version, then each app's cut of it, from the same reads as the release
-/// page. A 404 when no app of the project has a cut of it and no row names it.
+/// page, described by `page::version` with its tables under the view `q` asks for. A 404 when no app of the project has a cut of it and no row names it.
 pub async fn version(
     q: ViewQuery,
     (items, queue_error): (Vec<Item>, Option<String>),
@@ -336,35 +304,13 @@ pub async fn version(
             StatusCode::NOT_FOUND,
             format!("{project} has no cut of version {version} and no row names it"),
         ))?;
-        Ok(version_json(&page, &errors, &q))
+        let asked = format!("{project}/{version}");
+        let page = page::version(&page, &q);
+        Ok(json!({ "asked": asked, "page": page, "errors": errors }).to_string())
     };
     tokio::task::spawn_blocking(read)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-}
-
-/// A version's page with its rows, apps and every app's cuts as tables under the view `q` asks
-/// for. Each app's release page rides once, in `page.apps` (its pipeline); the rows only in their
-/// table.
-fn version_json(page: &hub_core::version_page::Page, errors: &[String], q: &ViewQuery) -> String {
-    let cuts: Vec<&hub_core::release_page::Cut> = page
-        .apps
-        .iter()
-        .filter_map(|a| a.page.as_ref())
-        .flat_map(|p| &p.cuts)
-        .collect();
-    let mut apps = table_of(&page.apps, q, "apps");
-    for r in apps["rows"].as_array_mut().into_iter().flatten() {
-        if let Some(o) = r.as_object_mut() {
-            o.remove("page");
-        }
-    }
-    let tables = json!({ "rows": table_of(&page.rows, q, "rows"), "apps": apps, "cuts": table_of(&cuts, q, "cuts") });
-    let mut body = json!({ "page": page, "errors": errors, "tables": tables });
-    if let Some(p) = body["page"].as_object_mut() {
-        p.remove("rows");
-    }
-    body.to_string()
 }
 
 /// An app's status page (`hub_core::app_status`) with its incidents as the `incidents` table under
@@ -519,28 +465,41 @@ mod tests {
         serde_json::from_str(&render(&sample(), &q)).unwrap()
     }
 
-    #[test]
-    fn the_plain_view_lists_every_app_and_says_what_it_could_not_read() {
-        let v = body(Query::default());
-        let rows: Vec<&str> = v["rows"]
+    /// The served Apps table (`page::page`'s one `table` part).
+    fn apps(v: &serde_json::Value) -> &serde_json::Value {
+        v["page"][0]["parts"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["project"].as_str().unwrap())
-            .collect();
+            .find(|p| p["kind"] == "table")
+            .unwrap()
+    }
+
+    fn projects(v: &serde_json::Value) -> Vec<&str> {
+        apps(v)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["go"]["pick"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_plain_view_lists_every_app_and_says_what_it_could_not_read() {
+        let v = body(Query::default());
         assert_eq!(
-            rows,
+            projects(&v),
             ["game", "site"],
             "nothing folded: the green app shows too"
         );
-        assert!(v.get("fold").is_none());
-        assert_eq!(v["gaps"]["text"], "1 channel not read: steam 403 (1)");
-        assert_eq!(v["coverage"]["text"], "prev 2/2, deployed 1/2");
-        assert_eq!(v["table"]["total"], 2);
-        assert_eq!(
-            v["reading"]["state"], "stale",
-            "a fixture snapshot is long past the cadence"
+        let page = v["page"].to_string();
+        assert!(page.contains("1 channel not read: steam 403 (1)"), "{page}");
+        assert!(page.contains("prev 2/2, deployed 1/2"), "{page}");
+        assert!(
+            page.contains("Snapshot taken"),
+            "a fixture snapshot is long past the cadence: {page}"
         );
+        assert_eq!(apps(&v)["view"]["total"], 2);
     }
 
     #[test]
@@ -549,8 +508,7 @@ mod tests {
             s: "ok".into(),
             ..Default::default()
         });
-        assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["rows"][0]["project"], "site");
+        assert_eq!(projects(&v), ["site"]);
     }
 
     #[test]
@@ -560,14 +518,9 @@ mod tests {
             app: "game".into(),
             ..Default::default()
         });
-        assert_eq!(
-            v["rows"].as_array().unwrap().len(),
-            1,
-            "the view still applies"
-        );
-        assert_eq!(v["app"]["project"], "game");
+        assert_eq!(projects(&v).len(), 1, "the view still applies");
+        assert!(v["app"][0]["head"]["name"].to_string().contains("game"));
         assert_eq!(v["app_links"]["project"], "#projects/game");
-        assert_eq!(v["blanks"][0], "none declared");
         let none = body(Query {
             app: "nope".into(),
             ..Default::default()
@@ -598,22 +551,11 @@ mod tests {
             .to_vec();
         let q = Query::from(view(&[("app", "game"), ("rcq", "channel:prod"), ("q", "")]));
         let v: Value = serde_json::from_str(&render(&s, &q)).unwrap();
-        assert_eq!(
-            v["rows"].as_array().unwrap().len(),
-            2,
-            "the Apps table keeps its own view"
-        );
-        let ch = &v["tables"]["channels"];
+        assert_eq!(projects(&v).len(), 2, "the Apps table keeps its own view");
+        let ch = &v["app"][1]["parts"][0];
         assert_eq!(ch["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(ch["rows"][0]["channel"], "prod");
-        assert_eq!(ch["table"]["total"], 2);
-        assert!(
-            v["tables"]["history"]["table"].is_object() && v["tables"]["builds"]["rows"].is_array()
-        );
-        assert!(
-            body(Query::default()).get("tables").is_none(),
-            "no app, no app tables"
-        );
+        assert_eq!(ch["rows"][0]["cells"][0]["v"], "prod");
+        assert_eq!(ch["view"]["total"], 2);
     }
 
     #[test]
@@ -649,59 +591,5 @@ mod tests {
         assert_eq!(t["rows"].as_array().unwrap().len(), 1);
         assert_eq!(t["rows"][0]["check"], "home");
         assert_eq!(v["app"], "home", "the page's own fields stay");
-    }
-
-    #[test]
-    fn a_version_page_lists_every_apps_cuts_in_one_table_and_its_rows_once() {
-        use hub_core::release_page::{Cut, Page as Release};
-        use hub_core::version_page::{AppRelease, Page, Row};
-        let cut = |app: &str, state: &str| Cut {
-            app: app.into(),
-            tag: format!("{app}-v1"),
-            state: state.into(),
-            ..Default::default()
-        };
-        let app = |name: &str, state: &str| AppRelease {
-            app: name.into(),
-            page: Some(Release {
-                cuts: vec![cut(name, state)],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let page = Page {
-            rows: vec![Row {
-                id: "ar-1".into(),
-                state: "open".into(),
-                ..Default::default()
-            }],
-            apps: vec![app("game", "red"), app("site", "green")],
-            ..Default::default()
-        };
-        let q = view(&[("rkq", "app:site"), ("rvs", "open")]);
-        let v: Value = serde_json::from_str(&version_json(&page, &[], &q)).unwrap();
-        assert_eq!(v["tables"]["cuts"]["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["tables"]["cuts"]["rows"][0]["app"], "site");
-        assert_eq!(v["tables"]["cuts"]["table"]["total"], 2);
-        assert_eq!(v["tables"]["rows"]["rows"][0]["id"], "ar-1");
-        assert!(
-            v["page"].get("rows").is_none(),
-            "the rows ride once, in their table"
-        );
-        assert!(v["tables"]["apps"]["rows"][0].get("page").is_none());
-        assert!(
-            v["page"]["apps"][0]["page"].is_object(),
-            "the pipelines keep their pages"
-        );
-    }
-
-    #[test]
-    fn every_releases_table_has_its_own_prefix() {
-        let mut pre: Vec<&str> = TABLES.iter().map(|(_, p)| *p).collect();
-        pre.push("");
-        let n = pre.len();
-        pre.sort();
-        pre.dedup();
-        assert_eq!(pre.len(), n, "{TABLES:?}");
     }
 }

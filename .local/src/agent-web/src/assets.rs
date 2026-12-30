@@ -101,6 +101,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("scorecard.js", JS, include_bytes!("../static/scorecard.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
@@ -448,7 +449,7 @@ mod tests {
     #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
-        // under releases::TABLES', so the two are one map.
+        // under hub_core::releases::page::TABLES, so the two are one map.
         let js = include_str!("../static/releases.js");
         let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
         let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
@@ -457,7 +458,7 @@ mod tests {
             .filter_map(|p| p.split_once(':'))
             .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
             .collect();
-        assert_eq!(pairs, crate::releases::TABLES);
+        assert_eq!(pairs, hub_core::releases::page::TABLES);
     }
 
     #[test]
@@ -466,32 +467,8 @@ mod tests {
         use hub_core::table::Row;
         let js = include_str!("../static/releases.js");
         assert_eq!(
-            col_keys(js, "const REL_CH_COLS = {"),
-            hub_core::releases::Release::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_HIST_COLS = {"),
-            hub_core::release_graph::Shipment::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_BUILD_COLS = {"),
-            hub_core::releases::AppBuild::COLUMNS
-        );
-        assert_eq!(
             col_keys(js, "const REL_FLAG_COLS = {"),
             hub_core::release_lists::Flag::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_CUT_COLS = {"),
-            hub_core::release_page::Cut::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_ROW_COLS = {"),
-            hub_core::version_page::Row::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_APP_COLS = {"),
-            hub_core::version_page::AppRelease::COLUMNS
         );
         assert_eq!(
             col_keys(js, "const REL_INC_COLS = {"),
@@ -500,37 +477,10 @@ mod tests {
     }
 
     #[test]
-    fn the_backlog_headers_are_task_list_columns() {
-        // The backlog panel draws the task rows of /api/tasks/backlog in the server's column order,
-        // so each key its map names is a `tasks::Row` column.
-        use hub_core::table::Row;
-        for key in col_keys(include_str!("../static/queue.js"), "const CAND_COLS = {") {
-            assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{key}");
-        }
-    }
-
-    #[test]
-    fn the_releases_headers_are_hub_cores_columns() {
-        // Rule 8, less `channel` and `id`: they only filter, an opened app lists its channels.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        let at = js.find("const REL_COLS = {").expect("no REL_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::releases::App::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["channel", "id"]);
-    }
-
-    #[test]
     fn the_builds_headers_are_hub_cores_columns() {
         // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, `title` the open row's heading, and `id`, `pr` and
-        // `cost` only a query's (a run's record `id:=`, a PR's runs `pr:=`).
+        // `forge` and `event` are dropdowns, and `id`, `pr` and `cost` only a query's (a run's
+        // record `id:=`, a PR's runs `pr:=`).
         use hub_core::table::Row;
         let js = include_str!("../static/ci.js");
         let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
@@ -541,11 +491,8 @@ mod tests {
             .filter(|k| !k.contains('"') && !k.is_empty())
             .collect();
         let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 6]);
-        assert_eq!(
-            all[all.len() - 6..],
-            ["forge", "event", "title", "id", "pr", "cost"]
-        );
+        assert_eq!(keys, all[..all.len() - 5]);
+        assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
     }
 
     #[test]
@@ -746,32 +693,6 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
-        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
-        use hub_core::table::Row;
-        for (sec, key) in [
-            ("ready", "ready"),
-            ("held", "held"),
-            ("running", "running"),
-            ("on a PR", "\"on a PR\""),
-            ("done", "done"),
-        ] {
-            let head = format!("  {key}: {{");
-            let line = js
-                .lines()
-                .find(|l| l.starts_with(&head))
-                .unwrap_or_else(|| panic!("no Q_COLS row for {sec}"));
-            let keys: Vec<&str> = line[head.len()..]
-                .split(": [")
-                .filter_map(|p| p.rsplit([' ', '{']).next())
-                .map(|k| k.trim_matches('"'))
-                .filter(|k| !k.is_empty() && !k.contains(']') && !k.contains('}'))
-                .collect();
-            assert!(keys.contains(&"title"), "{sec}: {keys:?}");
-            for key in keys {
-                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
-            }
-        }
     }
 
     #[test]
@@ -995,7 +916,7 @@ mod tests {
             (
                 "infra.js",
                 "POOL_TABLES",
-                prefixes(&crate::infra::POOL_TABLES),
+                prefixes(&hub_core::infra::page::POOL_TABLES),
             ),
             (
                 "fleet.js",

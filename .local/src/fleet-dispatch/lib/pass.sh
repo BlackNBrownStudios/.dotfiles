@@ -67,11 +67,19 @@ room_record() {
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
   [ -z "$runnable" ] || room_picks=0 room_held='' room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
-  [ "$3" = 0 ] || room_picks=''   # beside launches: no pick yet is no read of the room (room_flush)
+  [ "$3" = 0 ] || room_picks=''; room_base=$room_picks   # beside launches: no pick yet is no read of the room (room_flush); room_pick_back's floor
 }
 
+# room_pick_back -- a pick round_picks counted in room_picks that a hold then kept from starting (start_item_done's rc 4: another
+# start took it, a run of its own is live, a hold went pending, no worktree slot; round_slot_hold) is no start the read owed, so
+# it leaves the count, back to room_base at the most: room_flush caps the line to 0 and names the hold start_items set. Why: counted,
+# the line kept its room with held null while the same live item was picked and refused on every read, 96 of 416 reads with
+# room and a runnable item from 2026-12-29 (razer, ar-11699 live on cachyos-x8664-main), the tail of close_to_start_p90_s (ar-12284).
+room_pick_back() { [[ "${room_picks:-}" =~ ^[1-9][0-9]*$ ]] || return 0; room_picks=$(( room_picks - 1 )); [ "$room_picks" -gt 0 ] || room_picks=${room_base-0}; }
+
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
-# (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room-fits counts the units
+# (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included, one a hold kept from starting not:
+# room_pick_back). room-fits counts the units
 # free, not pick_item's and start_item_prep's holds (a red cluster, no checkout here, the run-units
 # reserve, the gate, no account room), so a read whose every runnable item was held owed no start (ar-9861: 470 such
 # reads were about half of close_to_start_p90_s's 1556 s). A read stopped by a fault or a yield
@@ -402,7 +410,7 @@ kick_start() {
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR event wakes a kick (schedules-sync): a merged, closed or red PR's parked session resumes here, a green one starts its reap (greenreap.rs).
-  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"; start_jobs; pass_mark "${KICK_ROUND:-}jobs"
+  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"; dispatch_store start-jobs ${DRY:+--dry "$DRY"}; pass_mark "${KICK_ROUND:-}jobs"
   # A job item takes no run unit, so it starts above, before the room is read: a wake from a job's runner stopping
   # (agentctl's stop report) or a job queued starts the next one with every unit full. Three home-config deploys
   # sat behind one another for a pass each, 22 in 3 days waiting 12 min at p50 (2026-12-29, ar-12166).
@@ -576,7 +584,7 @@ cmd_run() {
   # write gates onto the rows they un-start (agent-queue return, writers.rs pending_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
   [ "$DRY" = 1 ] || { serve_events; pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
-  start_jobs; pass_mark jobs   # a kick starts jobs on their events (kick_start); this is the resync for an at: hold that clears with no event
+  dispatch_store start-jobs ${DRY:+--dry "$DRY"}; pass_mark jobs   # job items, an agentctl runner and no session (jobs.rs); a kick starts jobs on their events (kick_start); this is the resync for an at: hold that clears with no event
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }

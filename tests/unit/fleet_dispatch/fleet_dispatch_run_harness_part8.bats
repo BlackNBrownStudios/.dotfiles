@@ -43,7 +43,7 @@ load 'fleet_dispatch_run_harness'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t-pin on gotrain (glm), the harness it is pinned to'
   assert_equal "$(qfield "$(qitem running t-pin)" trainee)" gotrain:glm
-  assert_called 'fleet-dispatch trainee-review t-pin'
+  assert_called 'fleet-dispatch direct-land t-pin'
 }
 
 

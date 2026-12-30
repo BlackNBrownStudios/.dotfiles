@@ -172,7 +172,7 @@ through to the fzf UI. So a typo opens a picker instead of erroring, and in a he
 blocks *forever* rather than failing. Do not copy that shape.
 
 `panel_usage` prints the header block with no hardcoded line range - unlike
-`servers.sh:436`'s `sed -n '2,40p'`, which silently truncates once the header outgrows it. So
+the old servers.sh's `sed -n '2,40p'`, which silently truncates once the header outgrows it. So
 write the header as the help text.
 
 ## The test seam stays copy-pasted

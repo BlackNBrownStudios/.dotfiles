@@ -40,7 +40,7 @@ wt_done_arm() {
 wt_done_close_cmd() {
   local srv on=''
   srv=$(wt_session_server "$1") && [ "$srv" != "$(wt_current_server)" ] && on="-L '$srv' "
-  printf "%q %ssession '%s'" "${SELF%/*}/close.sh" "$on" "$1"
+  printf "%q %ssession '%s'" "${SELF%/*}/../../bin/tmux-close" "$on" "$1"
 }
 
 # done [<name|path>] -- the whole cleanup, from INSIDE the session it is cleaning up.

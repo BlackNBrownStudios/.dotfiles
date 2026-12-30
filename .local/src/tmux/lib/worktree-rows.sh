@@ -395,7 +395,7 @@ wt_to_agent_world() {
   local session="${1:-}" world=''
   [ -z "$WT_SERVER" ] || return 0
   [ -z "$session" ] || world="$(wt_session_server "$session")"
-  [ -n "$world" ] || world="$(world_agents)"
+  [ -n "$world" ] || world="$(tmux-world agents)"
   [ -n "$world" ] && [ "$world" != "$(wt_current_server)" ] || return 0
   WT_SERVER="$world"
   panel_in_tmux && WT_HOP=1

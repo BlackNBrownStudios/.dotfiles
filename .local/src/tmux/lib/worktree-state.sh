@@ -4,7 +4,7 @@
 # and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
 # EVERY SERVER, not just this one. Agents run in `lab` while you sit in `hub`
-# (servers.sh), so asking only the server the key was pressed on saw a worktree with a Claude
+# (tmx), so asking only the server the key was pressed on saw a worktree with a Claude
 # working in it as idle: Prefix+F from hub would recycle it and `gc` would reap it, both
 # under a live agent. wt_tmux_all runs one tmux query on the current server, then on each
 # other live one, and concatenates the answers.
@@ -281,7 +281,7 @@ wt_idle_prompt() {
 wt_close_idle() {
   local path="$1" srv="$2"
   shift 2
-  "${SELF%/*}/close.sh" -L "$srv" session "$(panel_session_name "$path")" || return 1
+  "${SELF%/*}/../../bin/tmux-close" -L "$srv" session "$(panel_session_name "$path")" || return 1
   [ $# -eq 0 ] || wt_await_exit "$@"
 }
 

@@ -503,7 +503,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   TMUX=/tmp/tmux-1000/hub,1,0 run cmd_done repo-agent-1
   assert_success
   run cat "$NOTES_FIXTURE/tmux.jobs"
-  assert_output --partial "close.sh -L 'lab' session 'repo-agent-1'"
+  assert_output --partial "tmux-close -L 'lab' session 'repo-agent-1'"
 }
 
 @test "done from a Claude session arms the wind-down for its Stop hook, no timed kill" {

@@ -63,6 +63,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub phone --json
        hub cards --json
        hub vitals [--json]
+       hub scorecard --md | --json
        hub needs --json | --page
        hub ui-text --json
        hub conversation ID [--before N | --after N] --limit N
@@ -187,13 +188,14 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 14] = [
+const VERBS: [(&str, Verb); 15] = [
     ("actions", actions),
     ("booked", booked),
     ("cards", cards),
     ("conversation", conversation),
     ("phone", phone),
     ("vitals", vitals),
+    ("scorecard", scorecard),
     ("briefing", briefing),
     ("ci", ci),
     ("needs", needs),
@@ -903,6 +905,32 @@ fn vitals(args: Vec<String>) -> i32 {
     0
 }
 
+/// `hub scorecard`: the Scorecard tab's page (`hub_core::scorecard`) as markdown for the briefing,
+/// or as the page JSON agent-web draws; exit 1 when a source could not be read, its section
+/// saying why.
+fn scorecard(args: Vec<String>) -> i32 {
+    let md = match args.as_slice() {
+        [a] if a == "--md" => true,
+        [a] if a == "--json" => false,
+        _ => die(USAGE),
+    };
+    let c = hub_core::scorecard::read();
+    let page = hub_core::scorecard::page(&c);
+    if md {
+        let day = chrono::Local::now().format("%Y-%m-%d");
+        print!(
+            "# Scorecard, {day}\n\n{}",
+            hub_core::view::markdown::markdown(&page)
+        );
+    } else {
+        println!("{}", serde_json::to_string(&page).unwrap_or_default());
+    }
+    for e in c.errors() {
+        eprintln!("hub scorecard: {e}");
+    }
+    i32::from(!c.errors().is_empty())
+}
+
 /// The CI runs ledger, joined to the PR store, these queue items and the releases snapshot, as
 /// the live app's `read_builds` reads it.
 fn read_runs(a: &App, items: &[hub_core::queue::Item], now: i64) -> hub_core::builds::Builds {
@@ -967,9 +995,7 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
             flow.errors
         }
         _ => {
-            lines.extend(a.rv.status(&s, a.p, now));
-            lines.extend(a.rv.table(&s, a.p, w, false));
-            lines.push(releases::footer(Some(&b), a.p));
+            lines.extend(a.rv.apps(&s, Some(&b), a.p, (w, now, false)).concat());
             s.errors.clone()
         }
     };

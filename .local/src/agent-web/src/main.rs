@@ -57,6 +57,7 @@ mod reports;
 mod reqlog;
 mod restarts;
 mod schedules;
+mod scorecard;
 mod sessions;
 mod settings;
 mod setup;
@@ -391,7 +392,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .merge(flow_lanes::routes().merge(agent_lanes::routes()))
+        .merge(flow_lanes::routes().merge(agent_lanes::routes().merge(scorecard::routes())))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -1162,7 +1163,7 @@ async fn releases_app(
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
-    /// Its tables' view keys (`infra::POOL_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::POOL_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }

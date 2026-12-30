@@ -1,6 +1,8 @@
 //! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
 //! localtime_r), so the calendar needs no dependency and reads TZ as `date` does.
 
+pub const DAY: i64 = 86_400; // mechanism: seconds in a day
+
 #[repr(C)]
 struct Tm {
     sec: i32,
@@ -90,6 +92,11 @@ pub fn utc_z(t: i64) -> String {
 /// `date +%F` for `t`, in the local zone: the day a done item is filed under.
 pub fn local_day(t: i64) -> String {
     iso(t, true)[..10].to_string()
+}
+
+/// `date +%F` now, in the local zone.
+pub fn today() -> String {
+    local_day(now())
 }
 
 /// `printf '%(%Y-%m-%dT%H:%M)T'` for `t`, in the local zone: the minute the hold tags compare against.

@@ -100,20 +100,19 @@ Layout tab `ops` (`layout.rs:540`): no sections; `hub_core::cards::overview` dra
 
 ## Releases
 
-Layout tab `releases` (`layout.rs:552`): sections table, detail, swimlanes, flags. An app page is the `detail` section of one row.
+Layout tab `releases` (`layout.rs:552`): sections table, detail, swimlanes, flags. An app page is the `detail` section of one row. Since ar-12167 the Apps table is described once, `page.rs` (`hub-core/src/releases/page.rs`), and both hubs draw that description (`tui/pagedraw.rs`, `web/page.js`); since ar-12301 an app's page (`page::app`: stage, channels, history, builds), the release page and the version page are too (`page::release`, `page::version`); an app's status, changelog and flags are still drawn by each hub.
 
 | Fact | hub-core source | Layout | hub TUI | agent-web | Shown |
 |---|---|---|---|---|---|
-| App row: level, stage, released text, coverage, gaps | `hub-core/src/releases.rs:244`, `:390`, `:432`, `:703`, `:794` | `releases/table` | `tui/releases.rs:412-441` | `web/releases.js:66-76` | both |
-| Release-line summary, question line, other-releases fold | `hub-core/src/releases.rs:792`, `:353`, `:359` | `releases/table` | `tui/releases.rs:334`, `:353`, `:640` | - | TUI only |
-| Release runs count | `hub-core/src/builds.rs:474` | `releases/table` | `tui/releases.rs:152` | `web/releases.js:47` | both |
-| Channels: pin, live version, drift, tag, deps, deploy history and error, watches | `hub-core/src/releases.rs:221-271` | `releases/detail` | `tui/releases.rs:466-518` | `web/releases.js:152-158`, `:277-285` | both |
-| Side source, image and error | `hub-core/src/releases.rs:58-76` | `releases/detail` | `tui/releases.rs:444` | `web/releases.js:232-236` | both |
-| Last deploy line, deploy build and run link, side build and reason | `hub-core/src/releases.rs:114-126`, `:62`, `:70`, `:265` | `releases/detail` | - | `web/releases.js:234`, `:270-282` | web only |
-| Tag history | `hub-core/src/release_graph.rs:155-180` | `releases/detail` | `tui/releases.rs:650-686` (8 lines, no link) | `web/releases.js:197-209` | both |
-| Builds tied to a tag | `hub-core/src/releases.rs:383`, `:408-426` | `releases/detail` | `tui/releases.rs:730-745` | `web/releases.js:218-225` | both |
+| App row: level, stage, released text, coverage, gaps | `hub-core/src/releases.rs:244`, `:390`, `:432`, `:703`, `:794` | `releases/table` | `page.rs` `row`, `page` | `page.rs` `row`, `page` | both |
+| Apps summary and question line | `hub-core/src/releases.rs:792`, `:353` | `releases/table` | `page.rs` `page` | `page.rs` `page` | both |
+| Other-releases fold | `hub-core/src/releases.rs:359` | `releases/table` | `tui/releases.rs:640` | - | TUI only |
+| Release runs count | `hub-core/src/builds.rs:474` | `releases/table` | `page.rs` `page` | `page.rs` `page` | both |
+| Channels: pin, live version, drift, tag, deps, deploy history and error, watches; each side's source, image, build, reason and error | `hub-core/src/releases.rs` `Release`, `Side` | `releases/detail` | `page.rs` `app` (`channel_row`, `channel`) | `page.rs` `app` | both |
+| Tag history | `hub-core/src/release_graph.rs` `Shipment` | `releases/detail` | `page.rs` `app` | `page.rs` `app` | both |
+| Builds tied to a tag | `hub-core/src/releases.rs` `AppBuild` | `releases/detail` | `page.rs` `app` | `page.rs` `app` | both |
 | Changelog | `hub-core/src/releases.rs:1371` | `releases/detail` | `tui/releases.rs:690-723` | `web/releases.js:259` | both |
-| Release page and version page | `hub-core/src/release_page.rs:200-228`; `hub-core/src/version_page.rs:169-187` | `releases/detail` | `tui/releases.rs:520`, `:530` | `web/releases.js:604`, `:623` | both |
+| Release page and version page | `hub-core/src/release_page.rs`, `hub-core/src/version_page.rs`; described in `hub-core/src/releases/page.rs` `release`, `version` | `releases/detail` | `page.rs` `release`, `version` | `page.rs` `release`, `version` | both |
 | Flow lanes | `hub-core/src/lanes.rs:304`, `:375`, `:484` | `releases/swimlanes` | `tui/releases.rs:898` | `web/releases.js:437-455` | both |
 | Flags: files, items, rollout, switch | `hub-core/src/app_flags.rs:83`, `:146`, `:159-171`, `:260-327` | `releases/flags` | - (a pointer to agent-web only, `tui/releases.rs:750`, `:867`) | `web/releases.js:467-520`, `:526` | web only |
 | Flag counts on a project page | `hub-core/src/app_flags.rs:311-327` | `releases/flags` | - | `web/projects.js:396-402` | web only |

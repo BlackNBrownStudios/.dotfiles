@@ -64,6 +64,10 @@ pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
+/// The scorecard's reads (fleet-bench's gauges, its bottleneck and queue reads) move by the
+/// minute at most and no file is watched, so the tick re-reads them this often while the tab is
+/// shown; entering it and `r` read at once. agent-web keeps its read as long.
+pub const SCORECARD_REFRESH: Duration = Duration::from_secs(300);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
@@ -102,6 +106,7 @@ pub enum Tab {
     Log,
     Schedules,
     Costs,
+    Scorecard,
     Releases,
     Settings,
 }
@@ -116,7 +121,7 @@ impl Tab {
         self == Tab::Home || self.cards()
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 15] = [
+    pub const ALL: [Tab; 16] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
@@ -129,6 +134,8 @@ impl Tab {
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
+        // The scorecard, off the bar: Tab from Costs reaches it.
+        Tab::Scorecard,
         Tab::Settings,
         Tab::Alerts,
         Tab::Infra,
@@ -137,7 +144,8 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
+    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. Tasks and
+    /// Scorecard are left off too (`hub_core::layout::OFF_BAR`).
     pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
         Tab::Home,
@@ -168,6 +176,7 @@ impl Tab {
             Tab::Log => "Log",
             Tab::Schedules => "Schedules",
             Tab::Costs => "Costs",
+            Tab::Scorecard => "Scorecard",
             Tab::Releases => "Releases",
             Tab::Settings => "Settings",
         }
@@ -221,6 +230,7 @@ impl Tab {
             | Tab::Alerts
             | Tab::Log
             | Tab::Schedules
+            | Tab::Scorecard
             | Tab::Releases
             | Tab::Settings => None,
         }
@@ -428,6 +438,8 @@ pub enum Msg {
     Providers(Box<hub_core::providers::Providers>),
     /// Sessions' Lanes table (`hub_core::agent_lanes`), read while it is shown.
     Lanes(Box<hub_core::agent_lanes::Lanes>),
+    /// The Scorecard tab's reads (`hub_core::scorecard`), read while it is shown.
+    Scorecard(Box<hub_core::scorecard::Scorecard>),
     Jobs(Box<Jobs>),
     Schedules(Box<Schedules>),
     Releases(Box<Releases>),
@@ -570,6 +582,7 @@ pub struct Polls {
     /// Sessions' Lanes table: `/` query, `f` state, `s`/`S` sort, `x` clear; no row is picked.
     pub lanes_table: DataTable,
     pub trader: Polled<Vec<hub_core::money::Source>>,
+    pub scorecard: Polled<hub_core::scorecard::Scorecard>,
 }
 
 /// A read no file feeds (a tab's, Shepherd's pass card): the last result, the read in flight and
