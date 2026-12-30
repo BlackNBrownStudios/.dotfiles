@@ -109,14 +109,11 @@ fn file_pin(run: &Run, proj: &str, pin: &Value) -> Value {
 
 /// The pin's own branch, else the repo's registry branch, else the checkout's default, else main.
 fn pin_branch(run: &Run, pin: &Value, repo: &str, dir: &str) -> String {
-    [
-        txt(pin.at("branch")),
-        scope::field(&run.reg, repo, "branch"),
-    ]
-    .into_iter()
-    .find(|b| !b.is_empty())
-    .or_else(|| Some(tags::default_branch(dir)).filter(|b| !b.is_empty()))
-    .unwrap_or_else(|| "main".into())
+    [txt(pin.at("branch")), run.reg.field(repo, "branch")]
+        .into_iter()
+        .find(|b| !b.is_empty())
+        .or_else(|| Some(tags::default_branch(dir)).filter(|b| !b.is_empty()))
+        .unwrap_or_else(|| "main".into())
 }
 
 /// A store channel's pin: the newest ok deploy's version and build.
