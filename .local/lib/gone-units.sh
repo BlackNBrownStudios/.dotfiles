@@ -8,7 +8,8 @@
 # A unit that moves between the checkouts also loses its file for a while, and systemd may still hold its old
 # start time once it is back, so nothing would start it. Each stop leaves a note, an empty file named after
 # the unit in the user's runtime dir (a reboot starts every wanted unit and clears it), and each
-# dotfiles-autopull pass starts a noted unit whose file is back.
+# dotfiles-autopull pass starts a noted unit whose file is back (`agent-core autopull attach missing`,
+# .local/src/fleet/src/core_cli/autopull/units.rs back_units, which reads this dir by the same rule).
 
 GONE_UNITS_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gone-units"
 
@@ -30,22 +31,5 @@ stop_gone_unit() {
     echo "$unit lost its unit file and could not be stopped: systemctl --user stop $unit" >&2
   fi
   return 0
-}
-
-# start_back_units -> one line per unit stop_gone_unit stopped whose file is back, started now or failed to.
-# The note goes either way, and for one already running, so a later stop by hand holds.
-start_back_units() {
-  local note unit
-  for note in "$GONE_UNITS_DIR"/*; do
-    unit=${note##*/}
-    [ -e "$note" ] && [ -e "$HOME/.config/systemd/user/$unit" ] || continue
-    rm -f "$note"
-    ! systemctl --user is-active --quiet "$unit" 2>/dev/null || continue
-    if systemctl --user start "$unit" 2>/dev/null; then
-      echo "started $unit, its unit file is back"
-    else
-      echo "$unit has its unit file back and could not be started: systemctl --user start $unit"
-    fi
-  done
 }
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

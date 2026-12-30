@@ -30,8 +30,6 @@
 .local/bin/agent-mqtt-publish 392
 .local/bin/agent-propose 196
 .local/bin/agent-request 161
-.local/bin/agent-sms 145
-.local/bin/agent-voice 107
 .local/bin/agent-web-exit 91
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
@@ -60,7 +58,6 @@
 .local/bin/git-store-fsck 71
 .local/bin/hub-figure 75
 .local/bin/knowledge-retired 61
-.local/bin/lessons 596
 .local/bin/machine-mode 142
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
@@ -71,7 +68,6 @@
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
-.local/bin/quarantine-expiry 200
 .local/bin/repo-layout-check 77
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
@@ -82,7 +78,6 @@
 .local/bin/skill-drift 462
 .local/bin/store-sync 858
 .local/bin/store-sync-age 96
-.local/bin/termux-lease 91
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54

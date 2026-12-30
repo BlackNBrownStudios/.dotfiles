@@ -720,18 +720,7 @@ mod tests {
         sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
         sh(&d, &["add", "module"]);
         std::fs::write(d.join("tracked"), "x\n").unwrap();
-        let lib = s.0.join("lib");
-        std::fs::create_dir_all(&lib).unwrap();
-        let panel = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../lib/fleet-worker-panel.sh"
-        );
-        std::fs::write(
-            lib.join("fleet-worker-panel.sh"),
-            format!("HOME='{}'\n. '{panel}'\n", home.display()),
-        )
-        .unwrap();
-        (lib, d, module)
+        (home.join(".worktrees"), d, module)
     }
 
     // ar-5937: a submodule pin another writer staged in a worktree the session edited, not its
@@ -739,14 +728,14 @@ mod tests {
     #[test]
     fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
         let s = crate::test_util::Scratch::new("stops-foreign-pin");
-        let (lib, d, module) = foreign_pin_worktree(&s);
+        let (worktrees, d, module) = foreign_pin_worktree(&s);
         let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
         std::fs::create_dir_all(&pass_dir).unwrap();
         let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: lib.to_str().unwrap(),
+            worktrees: worktrees.to_str().unwrap(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         let ds = d.to_str().unwrap();
