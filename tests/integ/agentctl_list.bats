@@ -382,3 +382,19 @@ skill_fixture() {
   # negative control: a role that does not load pins nothing, and says why
   assert_line '["gamma","conf-model","subscription",true]'
 }
+
+@test "list --json names a failed agentctl-run resolve in resolve_error, apart from a run that pins nothing (ar-12222)" {
+  # beta's resolve fails; alpha's prints a run that pins nothing.
+  stub_bin agentctl-run 'case "$2" in
+    broken) echo "agentctl-run: harnesses.json unreadable" >&2; exit 3 ;;
+    *) echo "{\"model\":null,\"route\":null}" ;;
+  esac'
+  printf 'ROLE=fine\nPRIORITY=must\n' >> "$HOME/.config/agentctl/agents/alpha.conf"
+  printf 'ROLE=broken\nPRIORITY=low\n' >> "$HOME/.config/agentctl/agents/beta.conf"
+  run "$AGENTCTL_BIN" list --json
+  assert_success
+  run jq -c '.[] | [.name, .route, .resolve_error]' <<< "$output"
+  assert_line '["beta",null,"exit 3: agentctl-run: harnesses.json unreadable"]'
+  # negative control: a resolve that succeeds with nothing set carries no resolve_error
+  assert_line '["alpha",null,null]'
+}

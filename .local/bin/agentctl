@@ -647,8 +647,8 @@ cmd_skill() {
 # gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, description, the
 # claude-acct source it spends from (SOURCE, else its harness's `source` in harnesses.json, else
 # codex for the codex harness), and what `agentctl-run resolve` says the run takes: its model, the
-# route with that route's transport, model, key source and payer, and role_error when the role
-# does not load. A conf that does not load is {name, invalid: true}.
+# route with that route's transport, model, key source and payer, role_error when the role does
+# not load, and resolve_error when resolve itself fails. A conf that does not load is {name, invalid: true}.
 cmd_list_json() {
     local name conf harnesses="${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json" sources
     # Each harness's claude-acct source, read once: one "<harness> <source>" line each.
@@ -669,16 +669,26 @@ cmd_list_json() {
             harness=${HARNESS:-claude}
             src=${SOURCE:-$(awk -v h="$harness" '$1 == h {print $2; exit}' <<<"$sources")}
             [ -n "$src" ] || [ "$harness" != codex ] || src=codex
-            run=$(agentctl-run resolve "$harness" "${ROLE:-}" "${MODEL:-}" "${ROUTE:-}") || run='{}'
+            # A resolve that fails names its exit and last stderr line in resolve_error, so the row
+            # reads "could not resolve", not "nothing set"; the stderr is read by a second call, as
+            # `reload` reads load_agent's.
+            resolve_error=''
+            run=$(agentctl-run resolve "$harness" "${ROLE:-}" "${MODEL:-}" "${ROUTE:-}") || {
+                rc=$?
+                err=$(agentctl-run resolve "$harness" "${ROLE:-}" "${MODEL:-}" "${ROUTE:-}" 2>&1 >/dev/null | tail -n 1 || true)
+                resolve_error="exit $rc${err:+: $err}" run='{}'
+            }
             # bounded: resolve prints one object of seven short fields
             jq -nc --arg name "$name" --arg enabled "${ENABLED:-yes}" --arg role "${ROLE:-}" \
                 --arg priority "$(kv_get PRIORITY <<<"$conf")" --arg harness "$harness" \
-                --arg source "$src" --arg desc "${DESCRIPTION:-}" --argjson run "$run" '
+                --arg source "$src" --arg desc "${DESCRIPTION:-}" --argjson run "$run" \
+                --arg resolve_error "$resolve_error" '
                 def n: if . == "" then null else . end;
                 {name: $name, enabled: ($enabled == "yes"), role: ($role | n), priority: ($priority | n),
                  harness: $harness, model: $run.model, route: $run.route, source: ($source | n),
                  description: $desc, route_transport: $run.route_transport, route_model: $run.route_model,
-                 route_key: $run.route_key, route_payer: $run.route_payer, role_error: $run.role_error}'
+                 route_key: $run.route_key, route_payer: $run.route_payer, role_error: $run.role_error,
+                 resolve_error: ($resolve_error | n)}'
         )
     done | jq -s .
 }
