@@ -13,7 +13,7 @@ use super::moveverbs::{
 };
 use super::ownstamps::add_session;
 use super::setverbs::{env, exclusive, find, item_set, transition};
-use super::{gate, hold, owners, ownstamps, store};
+use super::{gate, hold, owners, ownstamps, store, writers};
 use crate::store::set::{pair, Pair};
 use std::path::Path;
 
@@ -438,7 +438,8 @@ fn await_prs(pr: &str, merged: &str, wait: &str, partial: bool) -> (String, bool
 /// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (brief.rs pr_line). The
 /// note becomes `handoff:`, which the next brief names first (handoff_line). The item goes back to queued with
 /// end_reason: handoff, an unrated end (lib/end-reasons.conf), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2)
-/// per item, so a run that keeps handing off finishes where it is instead.
+/// per item, so a run that keeps handing off finishes where it is instead. Dispatch is asked to start it at
+/// once, through add's start guards (writers::start_at_add).
 ///
 /// --await <owner>/<repo>#<N> (lever 1 of the same plan, ar-6496): the session is waiting on that open PR's
 /// checks and ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole
@@ -480,6 +481,11 @@ pub fn handoff(args: &[String]) -> i32 {
         let (slug, note) = (&h.slug, &h.note);
         if h.wait.is_empty() {
             println!("{slug}: handed off ({n} of {max}); end this session now (/wind-down auto): the next start reads {note}");
+            // The move stands whatever comes of the ask: a start that cannot be asked for waits for a pass.
+            if let Ok(w) = world(s) {
+                let priority = store::field(&mv.dest, "priority");
+                writers::start_at_add(s, &w, &mv.dest.to_string_lossy(), slug, &priority);
+            }
         } else {
             println!("{slug}: handed off ({n} of {max}) to wait on {} in review; end this session now with /wind-down, not auto (the PR is open): dispatch starts a lander or a fix-ci session when its checks finish, and it reads {note}", h.wait);
         }

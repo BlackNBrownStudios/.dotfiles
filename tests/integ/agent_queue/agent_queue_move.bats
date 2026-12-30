@@ -720,6 +720,31 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_output --partial 'h is queued, not running'
 }
 
+@test "a plain handoff asks dispatch to start the item now; a refused one, one parked on its PR and a normal item ask nothing" {
+  handoff_repo
+  E="$AGENT_QUEUE_DIR/events"
+  "$AQ" add --project game --running --priority high --slug go "go" >/dev/null
+  "$AQ" add --project game --running --priority high --slug wt "wt" >/dev/null
+  "$AQ" add --project game --running --priority normal --slug nm "nm" >/dev/null
+  # NEGATIVE CONTROL: refused, its branch is not pushed.
+  run "$AQ" handoff go --note "$NOTE" --dir "$WT"
+  assert_failure
+  [ ! -e "$E/go.start" ]
+  git -C "$WT" push -q origin feat 2>/dev/null
+  run "$AQ" handoff go --note "$NOTE" --dir "$WT"
+  assert_success
+  assert_output --partial 'go is asked to start now'
+  [ -e "$E/go.start" ]
+  # NEGATIVE CONTROLS: review on an open PR has nothing to start, and a normal item waits its turn.
+  run "$AQ" handoff wt --note "$NOTE" --dir "$WT" --await o/game#12
+  assert_success
+  [ ! -e "$E/wt.start" ]
+  run "$AQ" handoff nm --note "$NOTE" --dir "$WT"
+  assert_success
+  assert_output --partial 'nm is normal priority'
+  [ ! -e "$E/nm.start" ]
+}
+
 @test "handoff stops at AGENT_HANDOFF_MAX; an item with a PR, or a head the trunk holds, carries no salvage (ar-2777)" {
   handoff_repo
   git -C "$WT" push -q origin feat 2>/dev/null
