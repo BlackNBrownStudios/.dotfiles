@@ -84,9 +84,6 @@ kpi_now() { bench_store kpi-now --now "$1" --read-cache "${BENCH_READ_CACHE:-}";
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
-# throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
-throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
-
 # What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage and review call, one-line wrappers until they are ported (P23).
 # routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
 routes_store() { local op=$1; shift; bench_store "$op" --routes "$TRIAGE_ROUTES" --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" --skills "$BENCH_SKILLS_DIR" --system-skills "$TRIAGE_SYSTEM_SKILLS" --alert-watch "$TRIAGE_ALERT_WATCH" --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"; }
@@ -123,15 +120,12 @@ alerts_held() { bench_store alerts-held --watches "$TRIAGE_WATCHES" --now "$1" $
 alert_trip() { bench_store alert-trip -- "$1"; }
 # runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
 runner_verdicts() { bench_store runner-verdicts -- "$1"; }
-# epics_read <now> [--idle | --text | --count | --reds BOUND]: the epics doc, as fleet-bench epics reads it (epics_run.rs); rc 1 when a read failed
-epics_read() { bench_store epics-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" "${@:2}"; }
 
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
 
 main() {
   case "${1:-}" in
-    scorecard) cmd_scorecard ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
   esac

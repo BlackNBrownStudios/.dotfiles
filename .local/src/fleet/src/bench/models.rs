@@ -1155,66 +1155,6 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
     out
 }
 
-/// trainee_section's pool and floor lines, from `fleet-dispatch trainee-pool`; none when it has no floor.
-pub fn trainee_pool(p: &Value) -> Option<String> {
-    let floor = p.at("floor");
-    if !floor.truthy() {
-        return None;
-    }
-    let mut s = format!(
-        "- Pool: {} of {} open agent-board rows",
-        p.at("eligible").text(),
-        p.at("rows").text()
-    );
-    if let Some(top) = p.at("refused").items().first() {
-        s += &format!(
-            ", most turned away: {} ({})",
-            top.at("why").text(),
-            top.at("count").text()
-        );
-    }
-    s += &format!("\n- Floor now: {}", floor.at("state").text());
-    if floor.at("why") != &text("") {
-        s += &format!(", {}", floor.at("why").text());
-    }
-    Some(s + "\n")
-}
-
-/// trainee_section's pair rows, from models `--by lane`; none when no pair ran in lane trainee.
-pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
-    let rows = sorted(
-        j,
-        |r| r.at("lane").as_str() == Some("trainee"),
-        |r| {
-            Ok(vec![
-                neg(r.at("runs"))?,
-                r.at("run_type").clone(),
-                r.at("model").clone(),
-            ])
-        },
-    )?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(
-        rows.iter()
-            .map(|r| {
-                format!(
-                    "| {}:{} | {} | {} | {} | {} | {} | {} |\n",
-                    r.at("run_type").text(),
-                    r.at("model").text(),
-                    r.at("runs").text(),
-                    r.at("approved").text(),
-                    r.at("redo").text(),
-                    r.at("landed").text(),
-                    r.at("fix_none").text(),
-                    r.at("fix_small").text(),
-                )
-            })
-            .collect(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1255,18 +1195,6 @@ mod tests {
         assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
         let ci = [v(r#"{"repo":"Old/R","number":5,"ci_red":1}"#)];
         assert!(ci_index(&ci, &mv).contains_key("new/r#5"));
-    }
-
-    #[test]
-    fn a_refused_that_is_no_array_leaves_the_pool_line_without_its_clause() {
-        let p = json::parse(
-            r#"{"floor":{"state":"open","why":""},"eligible":1,"rows":2,"refused":{"why":"x","count":3}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            trainee_pool(&p).as_deref(),
-            Some("- Pool: 1 of 2 open agent-board rows\n- Floor now: open\n")
-        );
     }
 
     #[test]

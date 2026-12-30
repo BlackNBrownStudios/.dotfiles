@@ -41,5 +41,4 @@ pub(super) use io::time_arg;
 pub use ops::answer;
 pub use plan_links::plan_notes;
 pub use release::release_notes;
-pub use scorecard_run::spend_by_session;
 pub use verbs::VERBS;
