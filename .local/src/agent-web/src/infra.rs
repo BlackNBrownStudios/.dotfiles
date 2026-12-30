@@ -23,7 +23,6 @@ use crate::cache::{off, within, ReadCache};
 /// this is its cadence too.
 const CACHE_SECS: u64 = 30;
 
-
 /// provider-status's answer for the Providers section (`hub_core::providers`), read beside the
 /// gather and never inside it, so a slow status feed never holds the Prometheus numbers.
 /// hub-core keeps the answer for `Providers`' `Kept::KEEP_SECS` in a file, so a fill here is mostly a
