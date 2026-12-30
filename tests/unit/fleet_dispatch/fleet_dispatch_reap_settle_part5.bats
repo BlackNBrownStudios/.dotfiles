@@ -6,8 +6,9 @@ load 'common'
 
 # ar-10197: on 2026-12-17, 20 queued items were held on an at: days out.
 # An item with its own PR returns too: the PR stays on its returned item (ar-11992).
-# An at: hours away returns as well (hc-2407, ar-12064). NEGATIVE CONTROLS: an item with no row, a red item, an
-# after-deploy step another item filed, and one whose row another live item shares stay queued.
+# An at: hours away returns as well (hc-2407, ar-12064). NEGATIVE CONTROLS: an item with no row a machine filer
+# files again when due (a hand add with none gets one filed, ar-12084), a red item, and one whose row another live
+# item shares stay queued.
 @test "reap: a queued item held on an at: goes back to its board row, however near; an item with a PR or one another item filed returns too; no row or red keeps it (ar-10197, ar-12145)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
@@ -20,6 +21,7 @@ load 'common'
   q later gm-2 "at:$far"
   q soon gm-3 "at:$near"
   q norow - "at:$far"
+  agent-queue set norow from=auto:plans >/dev/null
   q owned gm-4 "at:$far"
   agent-queue set owned open_pr=o/game#4 >/dev/null
   q redi gm-5 "red at:$far"
