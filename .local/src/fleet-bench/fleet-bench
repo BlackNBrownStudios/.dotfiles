@@ -242,8 +242,6 @@ set -uo pipefail
 BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/end-reasons.sh
 . "$BENCH_BIN/../lib/end-reasons.sh"
-# shellcheck source=../lib/run-types.sh
-. "$BENCH_BIN/../lib/run-types.sh"   # schema validation for chain and kpi run-type reads
 # shellcheck source=../lib/scratch.sh
 . "$BENCH_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
