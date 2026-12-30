@@ -128,10 +128,13 @@ pub struct Row {
     /// --json --id` and the feed send it on a closed row).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dup: Option<String>,
-    /// Its detail lines as written (`was: <words>`), read by [`Row::details`]: raw text, so
-    /// private (display.rs `no_prose_field_is_a_string`).
-    #[serde(default, skip_serializing)]
-    details: Vec<String>,
+    /// Its detail lines as written (`was: <words>`), which only a row's page reads.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "crate::display::read::notes_kept"
+    )]
+    pub details: Vec<Shown>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -410,11 +413,6 @@ impl Row {
             .as_ref()
             .map(RowGroup::words)
             .filter(|w| !w.is_empty())
-    }
-
-    /// The detail lines under it as the sheet holds them (`was: <words>`, `goal: <words>`).
-    pub fn details(&self) -> &[String] {
-        &self.details
     }
 
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the

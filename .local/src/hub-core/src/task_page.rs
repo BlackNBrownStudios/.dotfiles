@@ -276,7 +276,11 @@ fn works(item: &Item, project: Option<&str>, id: &str) -> bool {
 /// The human's words before triage reworded them, the day it was filed, and its intake trace.
 fn origin<'a>(row: &Row, steps: impl Iterator<Item = &'a intake_trace::Step>) -> Vec<Part> {
     let mut parts = vec![];
-    for was in row.details().iter().filter_map(|d| d.strip_prefix("was:")) {
+    for was in row
+        .details
+        .iter()
+        .filter_map(|d| d.full().strip_prefix("was:"))
+    {
         parts.push(Part::new("Was", was.trim()));
     }
     if let Some(day) = &row.filed {
@@ -347,9 +351,9 @@ fn row_parts(row: &Row) -> Vec<Part> {
         },
     ));
     let details: Vec<&str> = row
-        .details()
+        .details
         .iter()
-        .map(String::as_str)
+        .map(Shown::full)
         .filter(|d| !d.starts_with("was:"))
         .collect();
     if !details.is_empty() {
