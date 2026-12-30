@@ -9,29 +9,38 @@
 
 use super::switch::{stub, Pass};
 
+stub! {
 /// lib/fill.sh:55 `cmd_fill`; called by P239 (main).
-stub! { "P235" cmd_fill(_p: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+"P235" cmd_fill(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
 
+stub! {
 /// lib/fill.sh:66 `cmd_pull_after`; called by P239 (main).
-stub! { "P235" cmd_pull_after(_p: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+"P235" cmd_pull_after(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
 
+stub! {
 /// lib/restore.sh:126 `cmd_restore`; called by P239 (main).
-stub! { "P235" cmd_restore(_p: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
+"P235" cmd_restore(_pass: &mut Pass, _arg1: &str, _arg2: &str) -> Result<i32, String> }
 
+stub! {
 /// lib/fill.sh:51 `fill_day`; called by P237 (early_promote).
-stub! { "P235" fill_day(_p: &mut Pass) -> Result<i32, String> }
+"P235" fill_day(_pass: &mut Pass) -> Result<i32, String> }
 
+stub! {
 /// lib/fill.sh:53 `judge_once`; called by P239 (main).
-stub! { "P235" judge_once(_p: &mut Pass) -> Result<i32, String> }
+"P235" judge_once(_pass: &mut Pass) -> Result<i32, String> }
 
+stub! {
 /// lib/fill.sh:16 `promote`; called by P238, P239 (cmd_run, main, promote_feed, provider_hold_scan, starved_run).
-stub! { "P235" promote(_p: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str) -> Result<String, String> }
+"P235" promote(_pass: &mut Pass, _arg1: &str, _arg2: &str, _arg3: &str, _arg4: &str, _arg5: &str) -> Result<String, String> }
 
+stub! {
 /// lib/fill.sh:52 `promote_ready`; called by P239 (main).
-stub! { "P235" promote_ready(_p: &mut Pass) -> Result<i32, String> }
+"P235" promote_ready(_pass: &mut Pass) -> Result<i32, String> }
 
+stub! {
 /// lib/fill.sh:112 `pull_closed_after`; called by P238 (cmd_run).
-stub! { "P235" pull_closed_after(_p: &mut Pass) -> Result<i32, String> }
+"P235" pull_closed_after(_pass: &mut Pass) -> Result<i32, String> }
 
+stub! {
 /// lib/fill.sh:128 `take_approved_rows`; called by P238 (cmd_run).
-stub! { "P235" take_approved_rows(_p: &mut Pass) -> Result<i32, String> }
+"P235" take_approved_rows(_pass: &mut Pass) -> Result<i32, String> }
