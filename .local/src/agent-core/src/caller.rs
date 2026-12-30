@@ -151,15 +151,39 @@ pub fn base(arg: &str) -> &str {
 /// The script runtimes an agent CLI may run under, so its name is the script's (`node /usr/bin/gemini`).
 const RUNTIMES: &[&str] = &["node", "bun"];
 
+/// The runtime flags whose value is the next argument (`--require /x.js`), so it is not the script.
+const VALUE_FLAGS: &[&str] = &[
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "-C",
+    "--conditions",
+    "--env-file",
+    "--title",
+    "--preload",
+];
+
 /// The agent CLI a process is, by its name or its program: `claude`, or one of [`HARNESSES`]. The
-/// program is argv[0], or under a [`RUNTIMES`] argv[0] the first argument past the runtime's flags,
-/// so a node-run Gemini is one too, and so is the child it relaunches itself as
-/// (`node --max-old-space-size=N /usr/bin/gemini`).
+/// program is argv[0], or under a [`RUNTIMES`] argv[0] the first argument past the runtime's flags
+/// and their [`VALUE_FLAGS`] values, so a node-run Gemini is one too, and so is the child it
+/// relaunches itself as (`node --max-old-space-size=N /usr/bin/gemini`).
 fn agent_of(comm: &str, argv: &[String]) -> Option<&'static str> {
     let mut args = argv.iter();
     let arg0 = args.next().map_or("", |a| base(a));
     let prog = if RUNTIMES.contains(&arg0) {
-        args.find(|a| !a.starts_with('-')).map_or("", |a| base(a))
+        let mut prog = "";
+        while let Some(a) = args.next() {
+            if !a.starts_with('-') {
+                prog = base(a);
+                break;
+            }
+            if VALUE_FLAGS.contains(&a.as_str()) {
+                args.next();
+            }
+        }
+        prog
     } else {
         arg0
     };
@@ -838,6 +862,15 @@ mod tests {
                 "/usr/bin/node",
                 "--max-old-space-size=8192",
                 "--require=/opt/hook.js",
+                "/usr/bin/gemini",
+            ][..],
+            &["node", "--require", "/opt/hook.js", "/usr/bin/gemini"][..],
+            &[
+                "node",
+                "--import",
+                "/x.mjs",
+                "-r",
+                "/y.js",
                 "/usr/bin/gemini",
             ][..],
             &["bun", "/usr/bin/gemini"][..],
