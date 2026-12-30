@@ -11,7 +11,8 @@
 #   <path>            the public repo's <path> links to ~/<path>
 #   <dir>/            every tracked file under <dir> links to ~/<same path>, one link each
 #   <path> -> <dest>  <path> (a file or a directory) links to ~/<dest> as one link
-# A path in $HOME that is not a link into a dotfiles repo is never touched, except a plain file with
+#   !<path>           drops what an earlier row linked at <path> or under it (a file, or a dir/)
+A path in $HOME that is not a link into a dotfiles repo is never touched, except a plain file with
 # the source's exact bytes, which becomes the link; any other in the manifest's way is a CONFLICT.
 
 set -uo pipefail
@@ -70,7 +71,13 @@ while IFS= read -r line || [ -n "$line" ]; do
   line="${line#"${line%%[![:space:]]*}"}"
   line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
-  if [[ $line == *' -> '* ]]; then
+  if [[ $line == '!'* ]]; then
+    drop="${line#!}" n=0
+    for k in "${!want[@]}"; do
+      if [[ $k == "$drop" || $k == "${drop%/}/"* ]]; then unset "want[$k]"; n=$((n + 1)); fi
+    done
+    [ "$n" -gt 0 ] || { echo "work-deploy: manifest row '$line': no earlier row linked $drop" >&2; exit 2; }
+  elif [[ $line == *' -> '* ]]; then
     src="${line%% -> *}" dest="${line#* -> }"
     [ -e "$PUB/$src" ] || { echo "work-deploy: manifest row '$line': no $src in $PUB" >&2; exit 2; }
     want[$dest]="$PUB/$src"
