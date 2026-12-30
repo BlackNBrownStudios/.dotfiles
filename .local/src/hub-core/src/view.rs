@@ -464,7 +464,7 @@ impl Tile {
     pub fn figure(label: &str, value: &str, tone: Tone) -> Tile {
         Tile {
             label: Shown::name(label),
-            value: Shown::name(value),
+            value: Shown::note_kept(value),
             hue: "c-other",
             tone,
             ..Tile::default()

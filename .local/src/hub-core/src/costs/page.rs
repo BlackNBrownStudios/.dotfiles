@@ -1278,6 +1278,7 @@ fn budget(b: &Board) -> Built {
                 .noted(&format!("so far, {} by month end", g.month))
         })
         .collect();
+    out.push(Part::line("By group", Tone::Dim));
     out.push(tiles(groups));
     let rows = u
         .rows
@@ -1317,21 +1318,16 @@ fn budget(b: &Board) -> Built {
         empty: Some(Shown::note_kept("no bill read")),
         ..Default::default()
     }));
-    let shares = u
+    let shares: Vec<Tile> = u
         .by_project
         .iter()
         .map(|x| Tile::figure(&x.project, x.usd.full(), Tone::Plain))
         .collect();
-    out.push(tiles(shares));
-    // A lane reads `Agents: queue $175`: its name, then its cash.
-    let lanes = u
-        .by_lane
-        .iter()
-        .map(|l| match l.full().split_once('$') {
-            Some((name, usd)) => Tile::figure(name.trim(), &format!("${usd}"), Tone::Plain),
-            None => Tile::figure(l.full(), "", Tone::Plain),
-        })
-        .collect();
-    out.push(tiles(lanes));
+    if !shares.is_empty() {
+        out.push(Part::line("By project", Tone::Dim));
+        out.push(tiles(shares));
+    }
+    let lanes: Vec<&str> = u.by_lane.iter().map(Shown::full).collect();
+    out.push(Part::labelled("By lane ", &lanes.join(", "), Tone::Plain));
     (h, out)
 }
