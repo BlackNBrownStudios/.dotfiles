@@ -1,12 +1,12 @@
 //! `fleet-bench landing [--json]` and `fleet-bench landing score`: the queue items' landing
-//! estimate (bench/landing.rs) as the newest night scored it, and the nightly step that scores it
+//! estimate (queue/landing.rs) as the newest night scored it, and the nightly step that scores it
 //! (nightly-measure's `landing-score`), one line per project appended to the bench dir's
 //! `landing.jsonl`.
 
-use super::io::{self, Cache};
 use super::conf;
+use super::io::{self, Cache};
 use crate::bench::board;
-use crate::bench::landing::{self, Item};
+use crate::queue::landing::{self, Item};
 use std::io::Write;
 
 /// `fleet-bench landing ...`.
@@ -44,7 +44,8 @@ fn show(dir: &std::path::Path, json: bool) -> i32 {
     let mut text = String::from("project  shown  usual  85%  landed by 85% (n)  by usual (n)\n");
     for s in scores.values() {
         let h = |f: fn(&landing::Est) -> i64| {
-            s.now.map_or("-".into(), |e| format!("{:.1}h", f(&e) as f64 / 3600.0))
+            s.now
+                .map_or("-".into(), |e| format!("{:.1}h", f(&e) as f64 / 3600.0))
         };
         let pct = |k: usize, n: usize| match n {
             0 => "-".to_string(),
@@ -79,7 +80,11 @@ fn score(dir: &std::path::Path) -> i32 {
     };
     let mut argv = io::words(&conf::get("BENCH_ALL_ITEMS_CMD"));
     let since = now - landing::SCORE_S - landing::WINDOW_S;
-    argv.extend(["--since".into(), crate::clock::local_day(since), "--brief".into()]);
+    argv.extend([
+        "--since".into(),
+        crate::clock::local_day(since),
+        "--brief".into(),
+    ]);
     let items = match cache.read(&argv) {
         (0, text) => board::values_in(&text, "the queue"),
         (rc, _) => Err(format!("exit {rc}")),
@@ -87,7 +92,9 @@ fn score(dir: &std::path::Path) -> i32 {
     let items: Vec<Item> = match items {
         Ok(v) => v.iter().filter_map(Item::of).collect(),
         Err(e) => {
-            io::say(&format!("landing score: the agent queue is unreadable: {e}"));
+            io::say(&format!(
+                "landing score: the agent queue is unreadable: {e}"
+            ));
             return 1;
         }
     };

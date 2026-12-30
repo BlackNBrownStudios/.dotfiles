@@ -461,7 +461,7 @@ impl Item {
     /// estimate` (`landing::word`); None for a done item or one with no field.
     pub fn lands_word(&self, now: i64) -> Option<String> {
         let f = said(&self.lands).filter(|_| self.state != State::Done)?;
-        Some(fleet_tools::bench::landing::word(f, now))
+        Some(fleet_tools::queue::landing::word(f, now))
     }
 
     /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,

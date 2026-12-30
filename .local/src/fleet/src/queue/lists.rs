@@ -500,10 +500,10 @@ fn feed_text(mut f: File) -> String {
     text
 }
 
-/// Each open item's `lands` field (`bench::landing::field`) from the newest night scored in
-/// `bench`; none while no night has.
+/// Each open item's `lands` field (`landing::field`) from the newest night fleet-bench scored in
+/// `bench` (the bench store, as `bench::progress::dir` reads it); none while no night has.
 fn put_lands(items: &mut [Value], bench: &Path) {
-    use crate::bench::landing;
+    use super::landing;
     if !items.iter().any(|i| i.str_at("state") != "done") {
         return;
     }
@@ -557,7 +557,10 @@ pub fn list(args: &[String]) -> i32 {
     items.retain(|i| a.queued.keeps(i));
     if a.json_out {
         if a.keys.is_empty() {
-            put_lands(&mut items, &crate::bench::progress::dir());
+            put_lands(
+                &mut items,
+                &agent_core::store::env_dir("FLEET_BENCH_DIR", "bench"),
+            );
         }
         super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
         return 0;
@@ -1071,7 +1074,7 @@ mod tests {
 
     #[test]
     fn an_open_item_gets_its_lands_field_from_the_newest_night_and_a_done_one_none() {
-        use crate::bench::landing::{self, Est, Score};
+        use crate::queue::landing::{self, Est, Score};
         let dir = std::env::temp_dir().join(format!("lands-list-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut items = vals(concat!(
@@ -1080,7 +1083,10 @@ mod tests {
             r#"{"state":"running","project":"q","queued":"2026-12-29T10:00:00Z"}"#
         ));
         put_lands(&mut items, &dir);
-        assert!(items.iter().all(|i| i.get("lands").is_none()), "no night scored yet");
+        assert!(
+            items.iter().all(|i| i.get("lands").is_none()),
+            "no night scored yet"
+        );
         let shown = Score {
             t: 1,
             project: "p".into(),
@@ -1088,7 +1094,11 @@ mod tests {
             by_p85: 34,
             n_usual: 40,
             by_usual: 20,
-            now: Some(Est { usual_s: 600, p85_s: 3600, n: 40 }),
+            now: Some(Est {
+                usual_s: 600,
+                p85_s: 3600,
+                n: 40,
+            }),
         };
         std::fs::write(dir.join(landing::FILE), shown.to_json() + "\n").unwrap();
         put_lands(&mut items, &dir);

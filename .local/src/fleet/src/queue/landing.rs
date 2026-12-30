@@ -17,10 +17,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The days of history one estimate reads.
+// mechanism: the plan's method (Approach 3); the nightly score judges it, so a change is a design change
 pub const WINDOW_S: i64 = 7 * 86_400;
 /// The days of queued items one night's score covers.
+// mechanism: the plan's method (Approach 3), the window the score is read over
 pub const SCORE_S: i64 = 14 * 86_400;
 /// Fewer decided items than this and the project shows no estimate.
+// mechanism: the plan's method (Approach 3), the fewest items a share is read from
 pub const MIN_SCORED: usize = 30;
 /// The share landed by the 85% time a shown estimate keeps: outside it, the time is wrong.
 pub const BAND: (f64, f64) = (0.75, 0.95);
@@ -192,6 +195,7 @@ pub fn score(items: &[Item], now: i64) -> Vec<Score> {
 
 /// The tail of the history [`newest`] reads: one night is a line per project (about 200 bytes),
 /// so this holds hundreds of projects while every `agent-queue list` reads a few kilobytes.
+// mechanism: a read size, how much of the file one list reads
 const TAIL_BYTES: u64 = 64 * 1024;
 
 /// Each project's newest score in `dir`'s history, the lines of its last night; empty with no
@@ -228,8 +232,14 @@ pub fn field(scores: &BTreeMap<String, Score>, project: &str, queued: i64) -> Op
     if scores.is_empty() {
         return None;
     }
-    let est = scores.get(project).filter(|s| s.shown()).and_then(|s| s.now);
-    Some(est.map_or_else(|| NO_ESTIMATE.to_string(), |e| clock::utc_z(queued + e.p85_s)))
+    let est = scores
+        .get(project)
+        .filter(|s| s.shown())
+        .and_then(|s| s.now);
+    Some(est.map_or_else(
+        || NO_ESTIMATE.to_string(),
+        |e| clock::utc_z(queued + e.p85_s),
+    ))
 }
 
 /// What a project whose score does not pass shows.
@@ -272,13 +282,20 @@ mod tests {
             item(NOW - 10 * H, Some(H), true),
             item(NOW - 9 * H, Some(2 * H), true),
             item(NOW - 8 * H, Some(3 * H), true),
-            item(NOW - 7 * H, None, false),           // open: 7h old at NOW
-            item(NOW - 6 * H, Some(H), false),        // cancelled: left out
-            item(NOW - 8 * 86_400, Some(H), true),    // before the week
-            item(NOW + H, Some(H), true),             // queued after: unknown at NOW
+            item(NOW - 7 * H, None, false),    // open: 7h old at NOW
+            item(NOW - 6 * H, Some(H), false), // cancelled: left out
+            item(NOW - 8 * 86_400, Some(H), true), // before the week
+            item(NOW + H, Some(H), true),      // queued after: unknown at NOW
         ];
         let e = estimate(&items, "p", NOW).unwrap();
-        assert_eq!(e, Est { usual_s: 2 * H, p85_s: 7 * H, n: 4 });
+        assert_eq!(
+            e,
+            Est {
+                usual_s: 2 * H,
+                p85_s: 7 * H,
+                n: 4
+            }
+        );
         assert_eq!(estimate(&items, "q", NOW), None);
     }
 
@@ -286,7 +303,10 @@ mod tests {
     fn an_item_closed_after_the_estimate_counts_as_open_then() {
         // Cancelled 5h after queued, but at NOW-3h (2h in) nobody knew: it counts at 2h.
         let items = [item(NOW - 5 * H, Some(5 * H), false)];
-        assert_eq!(estimate(&items, "p", NOW - 3 * H).map(|e| e.p85_s), Some(2 * H));
+        assert_eq!(
+            estimate(&items, "p", NOW - 3 * H).map(|e| e.p85_s),
+            Some(2 * H)
+        );
     }
 
     /// Two weeks of items that each land in one hour, one in ten in five: the 85% time is an
@@ -310,7 +330,10 @@ mod tests {
         let scores = [("p".into(), s.clone())].into();
         let w = word(&field(&scores, "p", NOW - 1800).unwrap(), NOW);
         assert!(w.starts_with("lands ~"), "{w}");
-        assert_eq!(word(&field(&scores, "p", NOW - 2 * H).unwrap(), NOW), "late");
+        assert_eq!(
+            word(&field(&scores, "p", NOW - 2 * H).unwrap(), NOW),
+            "late"
+        );
     }
 
     #[test]
@@ -318,13 +341,18 @@ mod tests {
         // The negative control: the week before the scored two took a day an item, and every
         // item since lands in an hour. The estimates still carry the slow week, so every item
         // lands long before its 85% time: above the band, the time no longer says anything.
-        let mut items: Vec<Item> = (0..40).map(|k| item(NOW - 21 * 86_400 + k * 4 * H, Some(24 * H), true)).collect();
+        let mut items: Vec<Item> = (0..40)
+            .map(|k| item(NOW - 21 * 86_400 + k * 4 * H, Some(24 * H), true))
+            .collect();
         items.extend((0..40).map(|k| item(NOW - 14 * 86_400 + k * 8 * H, Some(H), true)));
         let s = score(&items, NOW);
         assert!(!s[0].shown(), "{:?}", s[0]);
         let scores = [("p".to_string(), s[0].clone())].into();
         assert_eq!(field(&scores, "p", NOW - H).as_deref(), Some(NO_ESTIMATE));
-        assert_eq!(field(&scores, "other", NOW - H).as_deref(), Some(NO_ESTIMATE));
+        assert_eq!(
+            field(&scores, "other", NOW - H).as_deref(),
+            Some(NO_ESTIMATE)
+        );
         assert_eq!(word(NO_ESTIMATE, NOW), NO_ESTIMATE);
     }
 
@@ -350,7 +378,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("landing-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let s = score(&steady(), NOW).remove(0);
-        let old = Score { t: NOW - 86_400, project: "gone".into(), ..s.clone() };
+        let old = Score {
+            t: NOW - 86_400,
+            project: "gone".into(),
+            ..s.clone()
+        };
         let text = format!("{}\nnot json\n{}\n", old.to_json(), s.to_json());
         std::fs::write(dir.join(FILE), text).unwrap();
         let got = newest(&dir);
@@ -365,7 +397,10 @@ mod tests {
         let v = json::parse(r#"{"project":"p","queued":"2026-12-18T04:47:43Z","state":"done","finished":"2026-12-18T05:47:43Z","outcome":"landed"}"#).unwrap();
         let i = Item::of(&v).unwrap();
         assert_eq!((i.finished.unwrap() - i.queued, i.landed), (H, true));
-        let open = json::parse(r#"{"project":"p","queued":"2026-12-18T04:47:43Z","state":"running","finished":""}"#).unwrap();
+        let open = json::parse(
+            r#"{"project":"p","queued":"2026-12-18T04:47:43Z","state":"running","finished":""}"#,
+        )
+        .unwrap();
         assert_eq!(Item::of(&open).unwrap().finished, None);
         assert_eq!(Item::of(&json::parse(r#"{"project":"p"}"#).unwrap()), None);
     }

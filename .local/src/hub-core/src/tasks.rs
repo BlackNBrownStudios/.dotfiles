@@ -130,7 +130,7 @@ pub struct Row {
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
     /// When its open queue item should land, worded at the read (`queue::Item::lands_word`):
-    /// `lands ~14:20`, `late`, `no estimate`. It takes the place of `forecast` in `when`.
+    /// `lands ~14:20`, `late`, `no estimate`. `when` draws it over `forecast` (`lands_or`).
     pub lands: Option<String>,
     /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
@@ -289,7 +289,8 @@ impl Row {
 
     /// What a board draws beside the row, the same words on every surface: a closed row's day
     /// and PRs (`11-07 pr 63`), else what it waits on (`waiting on another row: ar-12`), its queue
-    /// item's state and its forecast day (`queued ~11-12`).
+    /// item's state and when it should land, else its forecast day (`queued  lands ~14:20`,
+    /// `queued ~11-12`).
     pub fn when(&self) -> String {
         self.when_with(self.forecast.as_deref())
     }
@@ -311,10 +312,21 @@ impl Row {
             let at = forecast.map(|f| format!("~{}", short_day(f)));
             why.into_iter()
                 .chain(self.queue.clone())
-                .chain(self.lands.clone().or(at))
+                .chain(self.lands_or(at))
                 .collect()
         };
         words.join("  ")
+    }
+
+    /// What WHEN says of when it closes: its item's landing time (or `late`) over the forecast
+    /// day, the forecast over its item's `no estimate`, which shows only with no forecast.
+    fn lands_or(&self, forecast: Option<String>) -> Option<String> {
+        let no = fleet_tools::queue::landing::NO_ESTIMATE;
+        let lands = self.lands.clone();
+        match lands.as_deref() {
+            Some(l) if l != no => lands,
+            _ => forecast.or(lands),
+        }
     }
 
     /// Its place on the sheet: the section, then the feed's rank within it.
@@ -444,7 +456,8 @@ impl crate::table::Row for Row {
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
         "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck",
-        "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished", "lands",
+        "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
+        "lands",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
