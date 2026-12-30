@@ -40,11 +40,12 @@ fn line(l: &str, now: i64) -> Option<String> {
     }
 }
 
-/// The text whole up to [`CHARS`], else cut with a mark, so no lost "do not" reads as complete.
+/// The text whole up to [`CHARS`], else clipped by [`agent_core::lines::clip`] with a pointer to the
+/// file, so no lost "do not" reads as complete.
 fn cut(text: &str) -> String {
-    if text.chars().count() <= CHARS {
-        return text.into();
+    let clipped = agent_core::lines::clip(text, CHARS);
+    if clipped == text {
+        return clipped;
     }
-    let head: String = text.chars().take(CHARS).collect();
-    format!("{head}... (cut: read the rest in the file)")
+    format!("{clipped} (cut: read the rest in the file)")
 }
