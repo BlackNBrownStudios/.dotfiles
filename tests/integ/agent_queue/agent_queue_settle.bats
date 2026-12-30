@@ -606,9 +606,22 @@ tags: validate" --project game --from shepherd "validate a"
   assert_success
   assert_output ""
   assert_not_called "ptask"
-  # One with no row to go back to is asked about once, drop recommended: retry would undo a close made on purpose.
+  # NEGATIVE CONTROL: after a drop its row never runs again, so the item stays for the cleanup loop, untouched.
+  "$AQ" add --project game --from shepherd --slug ya "a"
+  "$AQ" set ya row=game:gm-14
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop ya --why "set aside" >/dev/null
+  legacy yb "after: ya" --project game --from shepherd "b"
+  "$AQ" set yb row=game:gm-15
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  assert_not_called "ptask"
+  [ -n "$(item queued yb)" ]
+  [ -z "$(asks)" ]
+  # One with no row to go back to is asked about once, drop recommended: a returned item runs again from its row.
   "$AQ" add --project game --from shepherd --slug xa "a"
-  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop xa --why "set aside" >/dev/null
+  "$AQ" set xa row=game:gm-13
+  "$AQ" return xa --why "back to its row" >/dev/null
   legacy xn "after: xa" --project game --from shepherd "has no row"
   run "$AQ" settle-after --all
   assert_success
