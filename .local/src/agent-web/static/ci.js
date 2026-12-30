@@ -17,68 +17,42 @@
 // are shared tables too, served with the detail they are part of.
 
 const RUNS_PRE = "b";
-const RUNS_HINT = "search, or repo:binks state:red owner:agent-3 workflow:Tests release:v1";
 // Which folds are open on Infra's CI tables (a run's steps and coverage), so a repaint keeps them.
 const CI_OPEN = {};
-const BLD_COLS = { started: ["started", "n"], state: ["state"], repo: ["repo"], workflow: ["workflow"], class: ["class"], branch: ["branch"], took: ["took", "n"], usual: ["usual", "n"], eta: ["eta", "n"], owner: ["owner"], release: ["release"], title: ["change"] };
-// A workflow's usual time as "median/p90", "-" below the runs a median needs.
-const usualText = (u) => (u ? `${secs(u.median)}/${secs(u.p90)}` : "-");
-// A running run's expected end, or once passed how far past it (a past clock reads as on time).
-const runEta = (t) => (!t ? "-" : t * 1e3 < Date.now() ? `+${secs(Date.now() / 1e3 - t)}` : when(t));
 const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
-// An opened run's Jobs (hub_core::run_detail::JobRow), served by /api/builds/detail as `jobs` and
-// `jobs_table` under the `j` keys. The Runs table's open row and the run's own page each keep one.
+// An opened run's Jobs (hub_core::run_detail::JobRow): the Jobs table of the run's description
+// (`page_view`, hub_core::builds::run_sections), under the `j` keys. The Runs table's open row and
+// the run's own page each keep one tab for it.
 const RJOBS_PRE = "j";
 // Drop an opened table's view keys from the infra query, so the next one it opens starts clean.
 const ciClear = (pre) => setQuery(tblSet(st.views.infra, { q: "", s: "", sort: "", dir: "", pg: "" }, pre));
-const RJOBS_HINT = "search a job or a step, or result:failure class:pool";
-const RJOB_COLS = { job: ["job"], result: ["result"], class: ["class"], wait: ["wait", "n"], took: ["took", "n"], cost: ["cost", "n"], runner: ["runner"] };
-
-// What each class of run cost: runs, runner hours and dollars over 24 hours and the window, one fold
-// above the runs, each cell worded by hub-core (`Window::says`).
-function classTotals(rows, folds) {
-  if (!(rows || []).length) return "";
-  const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(shownFull(c.day.says))}</td><td class="n">${esc(shownFull(c.month.says))}</td></tr>`;
-  const t = tblTable(`<tr><th>class</th><th class="n">24h</th><th class="n">30d</th></tr>`, rows.map(tr));
-  return cfold("bld-classes", "<b>Cost by class</b>", t, folds);
-}
-
-// One run table. `o.tab` and `o.el` are where it draws; `o.render` is the tab's own render when
-// it draws inside a page, else it paints `o.el`. `o.title` is its heading, `o.folds` the map its folds keep their state in.
+// One run table, drawn from the page hub-core describes (hub_core::builds::runs_page, in `page`):
+// its head and lead parts, then its rows, an opened row's run page under it. `o.tab` and `o.el` are
+// where it draws; `o.render` is the tab's own render when it draws inside a page, else it paints
+// `o.el`. `o.title` is its heading (the description's), `o.folds` the map its folds keep their state in.
 function runsTable(o) {
   const folds = o.folds || CI_OPEN, id = o.id;
+  const split = (d) => viewSplit(d, "runs");
   const t = tblTab({
-    tab: o.tab, id, pre: RUNS_PRE, el: o.el, api: "/api/builds", hint: RUNS_HINT, state: { log: null, detail: null, jobLog: null },
+    tab: o.tab, id, pre: RUNS_PRE, el: o.el, api: "/api/builds", get hint() { return split(t.data).table?.hint || ""; }, state: { log: null, detail: null, jobLog: null },
     open: () => folds, head: () => head(t.data), body: () => body(t.data),
     render: o.render || (() => ciPaint(o.el, t, t.jobsT)),
     after: o.after,
   });
   t.jobsT = runJobsTab(o.tab, o.el, `${id}j`, t, () => (t.data?.rows || []).find((y) => bldKey(y) === t.sel), () => t.render());
 
-  function row(r, n) {
-    const open = bldKey(r) === t.sel, L = tblLinks(t.data.table, n);
-    const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
-    const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
-      `<td class="n">${when(r.started)}</td><td>${statePill(r.state, r.level)}</td><td>${tblLink(L.repo, r.project || r.repo)}</td>` +
-      `<td class="wrap">${tblLink(L.workflow, r.name || r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
-      `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
-      `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td>` +
-      `<td class="wrap muted" title="${esc(shownFull(r.title))}">${esc(r.title?.text || "-")}</td></tr>`;
-    return open ? tr + `<tr class="wdet"><td colspan="12">${runDetail(r, t, folds)}</td></tr>` : tr;
-  }
+  // The row's own run page under it when it is the open one.
+  const under = (r, n) => (r.key === t.sel ? `<tr class="wdet"><td colspan="${n}">${runDetail((t.data.rows || []).find((y) => bldKey(y) === r.key), t, folds)}</td></tr>` : "");
 
   function body(d) {
-    const v = d.table, rows = d.rows || [];
-    if (!rows.length) return `<div class="panel">${v && v.total ? "No runs match." : o.none}</div>`;
-    return tblPanel(tblHead(v, BLD_COLS), rows.map(row));
+    const m = split(d).table;
+    return m ? viewRows(m, under) : "";
   }
 
+  // The section's head and what leads the table (the ledger's age, what it could not read, the class totals).
   function head(d) {
-    const stale = d.at && Date.now() / 1e3 - d.at > d.stale_after, v = d.table;
-    let html = secHead("runs", o.title, v && tblCount(v), stale ? "warn" : "");
-    if (stale) html += `<div class="cline warn">ledger older than ${dur(d.stale_after / 60)}</div>`;
-    html += errPanels(d.errors);
-    return html + classTotals(d.class_totals, folds);
+    const sec = (d.page || []).find((x) => x.id === "runs");
+    return sec ? viewSection({ ...sec, parts: split(d).lead }, folds) : "";
   }
 
   // The whole block, once it has been read.
@@ -87,7 +61,7 @@ function runsTable(o) {
     const stale = `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
     if (!t.data.table) return `<div id="${id}-head">${head(t.data)}</div>${stale}`;
     const b = tblPaged(t.data.table, () => body(t.data));
-    return `<div data-tbl="${RUNS_PRE}"><div id="${id}-head">${head(t.data)}</div>${stale}${tblBar(id, t.data.table, RUNS_HINT)}<div id="${id}-body" class="tbl-body">${b}</div></div>`;
+    return `<div data-tbl="${RUNS_PRE}"><div id="${id}-head">${head(t.data)}</div>${stale}${tblBar(id, t.data.table, split(t.data).table?.hint || "")}<div id="${id}-body" class="tbl-body">${b}</div></div>`;
   };
 
   async function openRun(key, r) {
@@ -101,16 +75,17 @@ function runsTable(o) {
 
   $(o.el).addEventListener("click", (e) => {
     const x = e.target;
-    const jb = x.closest("[data-jobbox]");
+    // A stage-table row is a job: its log (the run page's own click is below).
+    const jb = x.closest(".sdet tr[data-key]");
     if (jb) {
       const r = (t.data.rows || []).find((y) => bldKey(y) === t.sel);
-      if (r) openJob(t, r, Number(jb.dataset.jobbox), () => t.render());
+      if (r) openJob(t, r, Number(jb.dataset.key), () => t.render());
       return;
     }
     if (x.closest("a") || x.closest(".wdet") || x.closest("button")) return;
-    const tr = x.closest("tr.br");
+    const tr = x.closest("tr[data-key]");
     if (!tr) return;
-    const key = tr.dataset.bkey;
+    const key = tr.dataset.key;
     if (t.sel === key) { t.sel = null; t.log = null; t.detail = null; t.jobLog = null; ciClear(RJOBS_PRE); t.render(); return; }
     const r = (t.data.rows || []).find((y) => bldKey(y) === key);
     if (r) openRun(key, r);
@@ -145,110 +120,39 @@ function detailUrl(r) {
 }
 
 // The Jobs table of `owner` (the Runs table or the run's page): `run()` is its opened run, and a
-// view change re-reads that run's detail with the new keys, the last read staying on screen.
+// view change re-reads that run's detail with the new keys, the last read staying on screen. Its
+// table is the description's (id RUN_JOBS, hub_core::builds::page::JOBS_ID), found in the read.
+const RUN_JOBS = "bldj";
+const runJobsFound = (owner) => viewTables(owner.detail?.d?.page_view || []).find((x) => x.id === RUN_JOBS);
 function runJobsTab(tab, el, id, owner, run, render) {
   return tblTab({
-    tab, id, pre: RJOBS_PRE, el, hint: RJOBS_HINT, render,
-    table: () => owner.detail?.d?.jobs_table,
+    tab, id, pre: RJOBS_PRE, el, get hint() { return runJobsFound(owner)?.hint || ""; }, render,
+    table: () => { const f = runJobsFound(owner); return f && viewSummary(f); },
     refresh: async () => { const r = run(); if (r) { await readDetail(owner, r); render(); } },
     wrap: (h) => `<div data-tbl="${RJOBS_PRE}">${h}</div>`,
-    body: () => runJobsBody(owner.detail.d),
+    body: () => { const f = runJobsFound(owner); return f ? viewRows(f) : ""; },
   });
 }
 
-const RJOB_CELLS = {
-  job: (j) => td("wrap", esc(j.name)),
-  result: (j) => td("", statePill(j.conclusion || "running", conclusionLevel(j.conclusion))),
-  class: (j) => td("muted", esc(j.class)),
-  wait: (j) => td("n", esc(shownFull(j.wait_text))),
-  took: (j) => td("n", esc(shownFull(j.took_text))),
-  cost: (j) => td("n", esc(shownFull(j.cost_text))),
-  runner: (j) => td("wrap muted", esc(j.runner)),
-};
-function runJobsBody(d) {
-  const v = d.jobs_table, rows = d.jobs || [];
-  if (!rows.length) return `<div class="panel">No job matches.</div>`;
-  const keys = v.columns.map((c) => c.key).filter((k) => RJOB_CELLS[k]);
-  return tblPanel(tblHead(v, RJOB_COLS), rows.map((j) => `<tr>${keys.map((k) => RJOB_CELLS[k](j)).join("")}</tr>`));
-}
-
-// One run's page (docs/dashboards.md, "Run page"): Summary, Changes, Tests, Jobs, Artifacts and Chain, in that
-// order, each from the one read /api/builds/detail answers (o.detail, filled by readRun) and then the
-// run's log. The table's open row and the run's own page draw the same.
+// One run's page (docs/dashboards.md, "Run page"): the sections hub-core describes for it
+// (hub_core::builds::run_sections: Summary, Changes, Tests, Jobs, Artifacts, Chain), from the one
+// read /api/builds/detail answers (o.detail, filled by readRun), then the run's log. Before that
+// read lands, the run's own title and what the read is doing. The table's open row and the run's
+// own page draw the same.
 function runDetail(r, o, folds) {
-  const prs = (r.prs || []).map((n) => `#${n}`).join(" ");
-  const log = o.log && o.log.key === bldKey(r) ? `<pre class="joblog">${esc(o.log.text)}</pre>` : "";
-  const link = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">Open run</a>` : "";
-  const rel = r.release ? `<a href="${esc(r.release.href)}">${esc(r.release.project)} ${esc(r.release.tag)}</a>` : "";
   const read = o.detail && o.detail.key === bldKey(r) ? o.detail : null;
-  const d = read && read.d, page = d && d.page;
-  const summary = `<div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>` +
-    kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
-    // The run's own name when it carries arguments the WORKFLOW cell drops (hub_core::builds::timed_as).
-    (r.name && r.workflow !== r.name ? kvLine("Named", esc(r.workflow)) : "") +
-    kvLine("Event", esc(r.event)) + kvLine("Class", esc(r.class || "-")) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
-    kvLine("Release", rel) + (read ? runHeader(read) : "");
+  const sections = read && !read.err && read.d && read.d.page_view;
   const own = o === runst ? "run" : "bld";
-  return `<div class="sdet" data-own="${own}">${rsec("Summary", "", summary)}` +
-    (page ? runChanges(page.changes) + runTests(page.tests) : "") +
-    (read && !read.err && d ? runJobs(read, folds, page, o, r) : "") +
-    (page ? runArtifacts(page.artifacts) + runChain(page.chain) : "") + log + `</div>`;
-}
-
-// A section of the run page: its name, what it is as of, then its body.
-const rsec = (title, note, body) =>
-  `<div class="rsec"><div class="rhead"><b>${title}</b>${note ? ` <span class="muted">${note}</span>` : ""}</div>${body}</div>`;
-const rnote = (t, cls = "muted") => (t ? `<div class="cline ${cls}">${esc(t)}</div>` : "");
-
-// Changes: the commits since the previous run of this workflow on the branch, with their PRs.
-function runChanges(c) {
-  const commit = (k) => `<div class="cline"><code>${esc(k.sha)}</code>${k.pr ? ` <span class="muted">#${k.pr}</span>` : ""} ${esc(shownFull(k.subject))}</div>`;
-  const prs = (c.prs || []).filter((p) => p.title.text).map((p) =>
-    `<div class="cline muted">PR ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : "#" + p.number} ${esc(shownFull(p.title))}</div>`).join("");
-  const more = c.more ? rnote(`and ${c.more} more commits`) : "";
-  return rsec("Changes", c.since ? "since " + esc(c.since) : "", rnote(shownFull(c.note)) + (c.commits || []).map(commit).join("") + more + prs);
-}
-
-// Tests: the run's junit, folded to one line when nothing failed, else each failure with its message.
-function runTests(t) {
-  if (t.note.text) return rsec("Tests", "", rnote(shownFull(t.note)));
-  const bad = (t.failed || []).map((f) =>
-    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "new" : "failed"}</b> ` +
-    `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message.text ? `<div class="muted">${esc(shownFull(f.message))}</div>` : ""}</div>`).join("");
-  return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(shownFull(t.says))}</div>` + bad +
-    (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(shownFull(t.compared)) + (t.errors || []).map((e) => rnote(errText(e), "warn")).join(""));
-}
-
-// Artifacts: what a build run built, one row per artifact with its size, where it is kept and when
-// it goes; an expired one stays listed, muted.
-function runArtifacts(a) {
-  if (!a) return "";
-  if (a.note.text) return rsec("Artifacts", "", rnote(shownFull(a.note)));
-  const row = (x) => `<div class="cline${x.expired ? " muted" : ""}"><b>${esc(x.name)}</b> ${esc(shownFull(x.size_text))} ${esc(x.place)} ` +
-    `${x.expired ? "expired" : x.expires ? "until " + esc(x.expires.slice(0, 10)) : ""}</div>`;
-  return rsec("Artifacts", esc(shownFull(a.says)), (a.items || []).map(row).join("") + (a.errors || []).map((e) => rnote(errText(e), "warn")).join(""));
-}
-
-// Chain: what started the run, the release it fed and the channels that release reached.
-function runChain(c) {
-  const hop = (h) => (h.href ? `<a href="${esc(h.href)}">${esc(shownFull(h.text))}</a>` : esc(shownFull(h.text)));
-  const rows = [`<div class="cline"><b>Started by</b> ${esc(c.trigger)}</div>`];
-  if (c.upstream) rows.push(`<div class="cline"><b>After</b> ${hop(c.upstream)}</div>`);
-  if (c.release) rows.push(`<div class="cline"><b>Release</b> ${hop(c.release)}</div>`);
-  if ((c.reached || []).length) rows.push(`<div class="cline"><b>Reached</b> ${c.reached.map((x) => esc(shownFull(x))).join(", ")}</div>`);
-  return rsec("Chain", "", rows.join("") + (c.notes || []).map((n) => rnote(shownFull(n))).join("") + `<div class="cline">${hop(c.flow)}</div>`);
-}
-
-// Jobs: the staged graph (a column per depth of the workflow file's needs:), each job a box that
-// opens its log once it has ended; a job still running re-reads the jobs when clicked.
-function runStages(s, o, r) {
+  const log = o.log && o.log.key === bldKey(r) ? `<pre class="joblog">${esc(o.log.text)}</pre>` : "";
+  if (!sections) {
+    const note = read && read.err ? `<div class="cline down">${esc(read.err)}</div>` : `<div class="cline">Loading jobs...</div>`;
+    return `<div class="sdet" data-own="${own}"><div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>${note}${log}</div>`;
+  }
+  // The table of the Jobs section is this owner's own tab (its bar and repaint).
+  VIEW_TABS.set(RUN_JOBS, o.jobsT);
   const jl = o.jobLog && o.jobLog.key === bldKey(r) ? o.jobLog : null;
-  const box = (j) => `<button type="button" class="rjob ${esc(j.state)}${jl && jl.id === j.id ? " on" : ""}" data-jobbox="${j.id}" ` +
-    `title="${j.log ? "open this job's log" : "not ended: click to re-read the jobs"}">${esc(j.name)} <span class="muted">${esc(shownFull(j.took_text))}</span>` +
-    `${j.failing ? ` <span class="bad">at ${esc(j.failing)}</span>` : ""}</button>`;
-  const col = (c) => `<div class="rcol"><div class="muted">${esc(shownFull(c.label))}</div>${c.jobs.map(box).join("")}</div>`;
-  return rnote(shownFull(s.note), "warn") + ((s.columns || []).length ? `<div class="rgraph">${(s.columns).map(col).join("")}</div>` : "") +
-    (jl ? `<div class="cline"><b>Log</b> ${esc(jl.name)}</div><pre class="joblog">${esc(jl.text)}</pre>` : "");
+  const jobLog = jl ? `<div class="cline"><b>Log</b> ${esc(jl.name)}</div><pre class="joblog">${esc(jl.text)}</pre>` : "";
+  return `<div class="sdet" data-own="${own}">` + sections.map((s) => viewSection(s, folds) + (s.id === "jobs" ? jobLog : "")).join("") + log + `</div>`;
 }
 
 // `#infra/runs/<repo>/<run>` (hub_core::links Kind::CiRun, which the hub opens too): one run's
@@ -302,10 +206,10 @@ function runPage() {
   return h + stalePanel(runst.err) + `<div class="panel">${runDetail(runst.run, runst, CI_OPEN)}</div>`;
 }
 
-// The run's own page: a job box opens that job's log (the table's open row has its own handler).
+// The run's own page: a stage-table row opens that job's log (the table's open row has its own handler).
 $("infra-main").addEventListener("click", (e) => {
-  const jb = e.target.closest("[data-jobbox]");
-  if (jb && ciRunId() && runst.run) openJob(runst, runst.run, Number(jb.dataset.jobbox), renderInfra);
+  const jb = e.target.closest(".sdet tr[data-key]");
+  if (jb && ciRunId() && runst.run) openJob(runst, runst.run, Number(jb.dataset.key), renderInfra);
 });
 
 // An Infra CI element's own paint: its block, unless a repaint around a focused search box in it,
@@ -318,30 +222,7 @@ function ciPaint(el, t, ...more) {
   seekSection();
 }
 
-// The opened run's title and header line (/api/builds/detail, hub_core::run_detail): its Summary.
-function runHeader(o) {
-  if (o.err) return `<div class="cline down">${esc(o.err)}</div>`;
-  const d = o.d;
-  if (!d) return `<div class="cline">Loading jobs...</div>`;
-  return `<div class="cline"><b>${esc(shownFull(d.title))}</b></div><div class="cline">${esc(shownFull(d.header))}</div>`;
-}
-
-// The opened run's Jobs: the stage graph, then the Jobs table and every job's steps (read when
-// the row opens).
-function runJobs(o, folds, page, owner, r) {
-  const d = o.d;
-  const k = o.key;
-  const jobs = d.jobs_table && d.jobs_table.total ? owner.jobsT.html() : "";
-  const steps = (d.jobs || []).filter((j) => j.steps_text.text).map((j) => `<div class="cline"><b>${esc(j.name)}</b> ${esc(shownFull(j.steps_text))}</div>`).join("");
-  const cover = `<div class="cline">${esc(shownFull(d.coverage_text))}</div>` +
-    ((d.attempts || []).length > 1 ? `<div class="cline"><b>Attempts</b> ${d.attempts.join(", ")}</div>` : "");
-  const graph = page ? runStages(page.stages, owner, r) : "";
-  return rsec("Jobs", page && page.stages.source ? esc(page.stages.source) : "", graph + jobs +
-    (steps ? cfold(`bld-steps:${k}`, `<b>Steps</b>`, steps, folds) : "") +
-    cfold(`bld-cover:${k}`, `<b>Coverage</b> <span class="muted">${esc(d.coverage)}</span>`, cover, folds));
-}
-
-// A job box: its log when the job has ended; a job still going re-reads the jobs (one gh call, kept
+// A job row of the stage table: its log when the job has ended; a job still going re-reads the jobs (one gh call, kept
 // 30 s by the server) and opens the log if it has ended by now. Never a timer: a click is the event.
 async function openJob(o, r, id, render) {
   const key = bldKey(r);
