@@ -1103,7 +1103,8 @@ mod tests {
         let rows = [row("gm-1", ""), row("gm-2", "")].join(",");
         let board = json::parse(&format!(r#"{{"rows":[{rows}]}}"#)).unwrap();
         let report = Contract::new(&f, &board).report();
-        let said = |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let said =
+            |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
         let mut read: Vec<String> = (report.at("rows").items().iter())
             .map(|r| said(r).join(" "))
             .collect();
