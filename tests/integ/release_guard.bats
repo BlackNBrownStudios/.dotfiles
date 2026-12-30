@@ -232,7 +232,7 @@ allowed() { assert_success; assert_output ''; }
 }
 
 @test "a remote that reads as an option is never run by the tag probe and keeps the deny; one probe covers every branch spec (ar-11925)" {
-  run at "$T/game" "git push -- '--upload-pack=touch $T/pwned' HEAD:fix-v1.2-bug"
+  run at "$T/game" "git push -- '--upload-pack=touch $T/pwned' HEAD:fix-v1.4-bug"
   denied
   [ ! -e "$T/pwned" ]
   run at "$T/game" 'git push origin HEAD:a-v1.0 HEAD:b-v1.0 HEAD:c-v1.0'
