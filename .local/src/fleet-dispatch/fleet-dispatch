@@ -351,8 +351,7 @@ declare -gA REAP_HOST=()
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
-# shellcheck source=../lib/run-types.sh
-. "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
+: "${DISPATCH_RUN_TYPES:=$SPLIT_DIR/../../../.config/fleet-dispatch/run-types.json}"   # as fleet src/dispatch/sys.rs run_types
 
 # lane_cached <slug> -> the verdict a pass recorded today for an item no source could take;
 # the store op lane-cache records it, so later passes do not ask model-lane again for every

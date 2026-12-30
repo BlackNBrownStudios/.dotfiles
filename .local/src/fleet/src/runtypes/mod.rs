@@ -1,10 +1,10 @@
-//! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a
-//! harness's end classifier and liveness witness, the mode an item is, the type a judge owns, and
-//! whether a mode lists an end as outside the model. lib/run-types.sh reads the same file for the
-//! bash callers (run_type_of_harness and the ready probe), and dispatch's run_liveness and
-//! process_run_live read the witness here; its run_types_check stays the
-//! schema's one check (CI holds the checked-in file to it), and a file these readers cannot use is
-//! refused here as it is there.
+//! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a harness's run type, end
+//! classifier and liveness witness, the mode an item is, the type a judge owns, and whether a mode
+//! lists an end as outside the model. The schema's one check is [`check`]; fleet-dispatch's bash asks
+//! both through `fleet-dispatch store` (dispatch/profiles.rs), and a file these readers cannot use is
+//! refused here.
+
+pub mod check;
 
 use crate::ask::sys::{run, Opt};
 use crate::json::Value;
@@ -43,26 +43,37 @@ impl RunTypes {
 
     /// The harness type that lists `h`, the default type for none; None for one no profile takes.
     pub fn harness_type(&self, h: &str) -> Option<&Value> {
-        self.kind("harness")
-            .find(|(_, t)| {
-                if h.is_empty() {
-                    t.at("default").truthy()
-                } else {
-                    t.at("harnesses")
-                        .items()
-                        .iter()
-                        .any(|x| x.as_str() == Some(h))
-                }
-            })
-            .map(|(_, t)| t)
+        self.harness_entry(h).map(|(_, t)| t)
     }
 
-    /// The type that watches a run of `agent`: its own (harness_profiled), else its launcher's (a map
-    /// entry like lazer-reserve, launched by claude-lazer, behaves as the launcher's profile).
+    fn harness_entry(&self, h: &str) -> Option<&(String, Value)> {
+        self.kind("harness").find(|(_, t)| {
+            if h.is_empty() {
+                t.at("default").truthy()
+            } else {
+                t.at("harnesses")
+                    .items()
+                    .iter()
+                    .any(|x| x.as_str() == Some(h))
+            }
+        })
+    }
+
+    /// The type that watches a run of `agent`: its own, else its launcher's (a map entry like
+    /// lazer-reserve, launched by claude-lazer, behaves as the launcher's profile).
     fn watch_type(&self, agent: &str, launcher: &str) -> Option<&Value> {
-        self.harness_type(agent).or_else(|| {
+        self.watch_entry(agent, launcher).map(|(_, t)| t)
+    }
+
+    /// The name of [`Self::watch_type`]'s profile: the run type a log line names a run by.
+    pub fn watch_type_name(&self, agent: &str, launcher: &str) -> Option<&str> {
+        self.watch_entry(agent, launcher).map(|(k, _)| k.as_str())
+    }
+
+    fn watch_entry(&self, agent: &str, launcher: &str) -> Option<&(String, Value)> {
+        self.harness_entry(agent).or_else(|| {
             (!launcher.is_empty())
-                .then(|| self.harness_type(launcher))
+                .then(|| self.harness_entry(launcher))
                 .flatten()
         })
     }
@@ -97,7 +108,7 @@ impl RunTypes {
 
     /// The first mode whose `item_match` filter jq finds true of the item, in
     /// file order; None for an item that is no mode's. The filter runs in parentheses, the position
-    /// run_types_check compiled it in.
+    /// check::check compiled it in.
     pub fn item_mode(&self, item: &str) -> Option<&str> {
         let it = format!("{item}\n");
         self.kind("mode")
