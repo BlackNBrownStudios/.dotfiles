@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use hub_core::infra::Infra;
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
-use hub_core::providers::{Provider, Providers};
+use hub_core::providers::Providers;
 use hub_core::table::{self, Keys, Row};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -23,8 +23,6 @@ use crate::cache::{off, within, ReadCache};
 /// this is its cadence too.
 const CACHE_SECS: u64 = 30;
 
-/// The Providers table's view-key prefix; infra.js `PROV_PRE` is written from it.
-pub const PROVIDERS_PRE: &str = "v";
 
 /// provider-status's answer for the Providers section (`hub_core::providers`), read beside the
 /// gather and never inside it, so a slow status feed never holds the Prometheus numbers.
@@ -32,25 +30,12 @@ pub const PROVIDERS_PRE: &str = "v";
 /// file read; an answer with an error is shown and read again on the next request.
 static PROVIDERS: ReadCache<Providers, 60> = ReadCache::new("providers");
 
-/// The Providers section's document: `Providers::doc` with its rows as a table under the page's
-/// view, each row with its `level` (a minor incident is amber, a major one red), as a machine row
-/// carries its own.
+/// The Providers section as `hub_core::infra::page::providers_section` describes it under the
+/// page's view, beside its verdict for the inner tab's flag.
 fn providers_doc(p: &Providers, q: &ViewQuery) -> Value {
-    let (rows, table) = Keys::of(q, PROVIDERS_PRE)
-        .view::<Provider>()
-        .summary(&p.rows);
-    let rows: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            let mut v = json!(r);
-            v["level"] = json!(r.level());
-            v
-        })
-        .collect();
-    let mut doc = p.doc();
-    doc["rows"] = json!(rows);
-    doc["table"] = json!(table);
-    doc
+    use hub_core::infra::page::{pre, providers_section};
+    let v = Keys::of(q, pre("providers")).view::<hub_core::providers::Provider>();
+    json!({"level": p.level(), "page": [providers_section(Some(p), &v)]})
 }
 
 /// How long a request waits on the Providers read. A cold read runs provider-status, which reads
@@ -555,10 +540,10 @@ mod tests {
         assert!(out["ci"]["red"].is_array());
     }
 
-    /// The Providers section rides the answer as a page table with hub-core's verdict, problems
-    /// first, so infra.js judges nothing.
+    /// The Providers section rides the answer as hub-core describes it, beside its verdict, under
+    /// its own view keys, so infra.js judges nothing.
     #[test]
-    fn providers_ride_as_a_page_table_with_their_verdict() {
+    fn providers_ride_as_a_described_section_with_their_verdict() {
         let p = hub_core::providers::parse(
             1,
             r#"[{"name":"Claude","state":"ok"},
@@ -567,18 +552,17 @@ mod tests {
         );
         let d = providers_doc(&p, &ViewQuery::new());
         assert_eq!(d["level"], "bad");
-        assert_eq!(d["says"][0], "GitHub: Actions down (major)");
-        assert_eq!(d["rows"][0]["name"], "GitHub");
-        assert_eq!(d["rows"][0]["level"], "bad");
-        assert_eq!(d["rows"][1]["level"], "ok");
-        assert_eq!(d["table"]["columns"][0]["key"], "provider");
-        let incident = providers_doc(&p, &view(&[("vs", "incident")]));
         assert_eq!(
-            incident["rows"].as_array().unwrap().len(),
+            d["page"][0]["parts"][1]["rows"][0]["cells"][0]["v"],
+            "GitHub"
+        );
+        let incident = providers_doc(&p, &view(&[("vs", "incident")]));
+        let t = &incident["page"][0]["parts"][1];
+        assert_eq!(
+            t["rows"].as_array().unwrap().len(),
             1,
             "its own v keys: {incident}"
         );
-        assert_eq!(incident["rows"][0]["level"], "bad");
-        assert_eq!(incident["table"]["state"], "incident");
+        assert_eq!(t["view"]["state"], "incident");
     }
 }

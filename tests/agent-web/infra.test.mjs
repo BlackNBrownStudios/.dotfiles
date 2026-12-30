@@ -213,17 +213,20 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
   assert.match(main, /role="tablist"/);
 });
 
-// hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
-const PROV_KEYS = ["provider", "state", "incident"];
-const providers = (o = {}) => ({
-  level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
-  rows: [
-    { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: { role: "title", text: "Actions down" }, impact: "critical", url: "https://stspg.io/x" }] },
-    { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
-  ],
-  table: { ...tbl([{}, {}], PROV_KEYS).table, links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
-  ...o,
-});
+// hub_core::infra::page::providers_section via agent-web infra.rs providers_doc: problems first,
+// each cell in its verdict's tone, the says lines over the table.
+const pcell = (v, tone, href) => ({ v, tone, ...(href ? { href } : {}) });
+const PROV_COLS = [pcol("provider"), pcol("state"), { ...pcol("incident"), flex: 12 }];
+const PROV_ROWS = [
+  { cells: [pcell("GitHub", "bad", "https://www.githubstatus.com"), pcell("incident", "bad"), pcell("Actions down (critical)", "bad", "https://stspg.io/x")] },
+  { cells: [pcell("Claude", "plain", "https://status.claude.com"), pcell("ok", "plain"), pcell("-", "plain")] },
+];
+const providers = ({ level = "bad", count = "1", says = ["GitHub: Actions down (critical)"], rows = PROV_ROWS } = {}) => {
+  const tone = { ok: "plain" }[level] || level;
+  const table = ptable("v", "", PROV_COLS, rows, { head: undefined, hint: "search, or state:incident", empty: sh("No provider matches.") });
+  const head = { name: { role: "title", text: "Providers" }, tone, ...(count ? { count } : {}) };
+  return { level, page: [{ id: "providers", head, parts: [...says.map((x) => ({ kind: "line", runs: [{ text: sh(x), tone }] })), ...(rows.length ? [table] : [])] }] };
+};
 
 test("Providers names the open incident in red, flags its inner tab, and draws on the Prometheus-down path too", () => {
   doc.getElementById = page;
@@ -232,9 +235,9 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
-  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
-  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td><span class="cchip state bad">Incident<\/span><\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
-  assert.match(main, /<td><span class="cchip state ok">Ok<\/span><\/td><td class="wrap">-<\/td>/, "an ok provider is a green pill and a dash");
+  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline cbody"><span class="bad">GitHub: Actions down \(critical\)<\/span><\/div>/);
+  assert.match(main, /<td class="bad"><a href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a href="https:\/\/stspg.io\/x"/);
+  assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider is plain and a dash");
   ist.data = { ok: false, error: { role: "note", text: "no answer" }, providers: providers() };
   run(`renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
@@ -243,18 +246,18 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
-  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { ...tbl([{}], PROV_KEYS).table, links: [{}] } });
+  const clear = providers({ level: "ok", count: null, says: [], rows: [PROV_ROWS[1]] });
   ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageFor(ci), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
   // Its table is a shared one, with its own bar under its v keys.
-  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"[\s\S]*?<div class="panel/);
-  ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"/);
+  ist.data.providers = providers({ level: "warn", count: null, says: ["provider-status not read: provider-status exited 127"], rows: [] });
   run(`renderInfra()`);
   main = els["infra-main"].innerHTML;
   assert.match(main, /Providers <span class="pill warn">1<\/span>/, "an unread answer flags the tab");
-  assert.match(main, /<h2 class="sec warn" id="sec-providers">Providers<\/h2><div class="cline warn">provider-status not read: provider-status exited 127<\/div><\/div>/, "the line alone, no table");
+  assert.match(main, /<h2 class="sec warn" id="sec-providers">Providers<\/h2><div class="cline cbody"><span class="warn">provider-status not read: provider-status exited 127<\/span><\/div><\/div>/, "the line alone, no table");
   ist.data = null;
 });
 
@@ -551,7 +554,7 @@ test("Machines draws hub_core's page: one tile row, each table under its head, i
   assert.match(h, /<a href="#infra\/machines\/razer">razer<\/a>/, "a linked cell is its record's link");
   assert.match(h, /<td class="n warn">3<\/td>/, "a cell's tone is its class");
   // The tab's repaint and bar events reach each page table's own tblTab.
-  assert.equal(run("infraPageTabs().map((t) => t.id).join()"), "infra-m,infra-p,infra-w");
+  assert.equal(run("infraPageTabs(ist.data.page).map((t) => t.id).join()"), "infra-m,infra-p,infra-w");
 });
 
 test("a page table's sort menu offers only the columns it draws, each by its header", () => {
