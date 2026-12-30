@@ -14,7 +14,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use take::Took;
 
-const LEASE_USAGE: &str = include_str!("usage.txt");
+const FLEET_LEASE_USAGE: &str = include_str!("usage.txt");
 
 /// A lapsed holder's lanes move within TTL_S. Renewal writes only once half of it is gone, so the
 /// branch grows by under 600 small commits a day.
@@ -348,7 +348,7 @@ pub fn cli(args: &[String]) -> i32 {
         "renew" => l.cmd_renew(),
         "homes" => verbs::homes(),
         "-h" | "--help" => {
-            print!("{LEASE_USAGE}");
+            print!("{FLEET_LEASE_USAGE}");
             0
         }
         "" => die(&format!(
