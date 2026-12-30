@@ -149,132 +149,92 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
     assert_eq!(v.flow_window, "24h", "24h, 7d, 30d, then round");
 }
 
-#[test]
-fn the_header_is_hub_cores_columns() {
-    use hub_core::table::Row;
-    let lower: Vec<String> = HEADER
-        .iter()
-        .map(|h| {
-            h.to_lowercase()
-                .replace(' ', "_")
-                .replace("app", "project")
-                .replace("deployed", "live")
-        })
-        .collect();
-    let all = App::COLUMNS;
-    assert_eq!(lower, all[..HEADER.len()]);
-    assert_eq!(all[HEADER.len()..], ["channel", "id"]);
+/// The Apps page as `hub --tab releases` prints it: over the table, the table, under it.
+fn apps(s: &Releases, w: usize, now: i64) -> [Vec<String>; 3] {
+    ReleasesView::default()
+        .apps(s, None, Palette::default(), (w, now, false))
+        .map(|ls| ls.iter().map(text).collect())
 }
 
+// What each line says is hub_core::releases::page's (its tests); these pin where the hub draws it.
 #[test]
-fn the_status_counts_apps_names_what_it_could_not_read_and_says_the_snapshots_age() {
-    let (s, p) = (sample(), Palette::default());
-    let st = ReleasesView::default().status(&s, p, AT + 120);
-    assert_eq!(
-        text(&st[0]),
-        "What is deployed where, and which builds made it?"
-    );
+fn the_head_and_lead_sit_over_the_chips_and_the_runs_count_under_the_table() {
+    let [top, _, under] = apps(&sample(), 80, AT + 120);
+    assert!(top[0].starts_with("APPS (2)"), "{top:?}");
+    assert!(top[1].starts_with("2 apps: 1 drift, 1 ok"), "{top:?}");
     assert!(
-        text(&st[1]).starts_with("2 apps: 1 drift, 1 ok"),
+        top.last().unwrap().contains("all"),
+        "the view's chips close the top: {top:?}"
+    );
+    assert_eq!(
+        under.last().map(String::as_str),
+        Some("Release runs: reading...")
+    );
+}
+
+#[test]
+fn a_view_that_hides_every_app_says_which_keys_bring_them_back() {
+    let s = sample();
+    let mut v = ReleasesView::default();
+    v.table.view.q = "nothing-matches".into();
+    let [top, grid, _] = v.apps(&s, None, Palette::default(), (80, AT, true));
+    assert!(
+        text(&top[0]).starts_with("APPS (0 of 2)"),
         "{}",
-        text(&st[1])
+        text(&top[0])
     );
-    assert!(text(&st[1]).contains("(2m ago)"), "{}", text(&st[1]));
-    assert!(!text(&st[1]).contains("older than"));
     assert_eq!(
-        text(&st[2]),
-        "1 channel not read: steam GetAppBetas failed (1)"
-    );
-    assert_eq!(st[2].style, p.warn());
-    assert!(text(&st[3]).ends_with("2 of 2"), "{}", text(&st[3]));
-}
-
-#[test]
-fn a_stale_snapshot_is_said_in_amber() {
-    let (s, p) = (sample(), Palette::default());
-    let st = ReleasesView::default().status(&s, p, AT + STALE_SECS + 1);
-    assert!(text(&st[1]).contains("older than 1h"), "{}", text(&st[1]));
-    assert_eq!(st[1].spans[2].style, p.warn());
-}
-
-#[test]
-fn a_failed_read_names_the_error_and_draws_no_rows() {
-    let s = Releases {
-        summary: hub_core::display::Shown::sub("not read"),
-        errors: vec![hub_core::display::Shown::note(
-            "release-state show: no snapshot yet",
-        )],
-        ..Default::default()
-    };
-    let v = ReleasesView::default();
-    let st = v.status(&s, Palette::default(), AT);
-    assert_eq!(text(&st[3]), "unread: release-state show: no snapshot yet");
-    assert_eq!(
-        text(&v.table(&s, Palette::default(), 80, false)[0]),
-        "no apps"
+        text(&grid[0]),
+        "No app matches.  (/ query, f state, x clears)"
     );
 }
 
 #[test]
 fn each_app_is_one_row_that_fits_eighty_columns_with_what_is_live() {
-    let s = sample();
-    let t = ReleasesView::default().table(&s, Palette::default(), 80, false);
-    let head = text(&t[0]);
-    for col in ["APP", "STAGE", "DEPLOYED", "STATUS", "CHANNELS"] {
+    let [_, t, _] = apps(&sample(), 80, AT);
+    let head = &t[0];
+    for col in ["app", "stage", "deployed", "status", "channels"] {
         assert!(head.contains(col), "{head}");
     }
     assert_eq!(t.len(), 3, "a header and one row per app, not per channel");
-    assert!(t.iter().all(|l| text(l).chars().count() <= 80));
-    let binks = t.iter().map(text).find(|l| l.contains("binks ")).unwrap();
+    assert!(t.iter().all(|l| l.chars().count() <= 80));
+    let binks = t.iter().find(|l| l.contains("binks ")).unwrap();
     assert!(
         binks.contains("v1.2.3 prod") && binks.contains("ok") && binks.contains("1 not read, 1 ok"),
         "{binks}"
     );
-    assert!(
-        text(&t[1]).contains("drift"),
-        "drift first: {}",
-        text(&t[1])
-    );
+    assert!(t[1].contains("drift"), "drift first: {}", t[1]);
+}
+
+#[test]
+fn a_long_value_never_hides_the_app_column_at_eighty_columns() {
+    let mut s = sample();
+    s.apps[0].project = "an-app-whose-name-is-longer-than-any-column-has-room-for".into();
+    s.apps[0].live_text = hub_core::display::Shown::sub(&"v1.2.3-rc.4+build.5678 prod ".repeat(4));
+    let [_, t, _] = apps(&s, 80, AT);
+    assert!(t[0].starts_with("app"), "{}", t[0]);
+    assert!(t.iter().any(|l| l.starts_with("an-app-whose")), "{t:?}");
+    assert!(t.iter().any(|l| l.starts_with("binks")), "{t:?}");
+    assert!(t.iter().all(|l| l.chars().count() <= 80));
 }
 
 #[test]
 fn a_wide_table_shows_the_last_deploy() {
     let mut s = sample();
     s.apps[0].last_deploy_text = hub_core::display::Shown::note("11-06 15:00 ok");
-    let wide = ReleasesView::default().table(&s, Palette::default(), 160, false);
-    assert!(text(&wide[0]).contains("LAST DEPLOY"), "{}", text(&wide[0]));
-    assert!(
-        text(&wide[1]).contains("11-06 15:00 ok"),
-        "{}",
-        text(&wide[1])
-    );
+    let [_, wide, _] = apps(&s, 160, AT);
+    assert!(wide[0].contains("last deploy"), "{}", wide[0]);
+    assert!(wide[1].contains("11-06 15:00 ok"), "{}", wide[1]);
 }
 
 #[test]
-fn a_channel_not_read_tints_the_channels_cell_amber_and_drift_the_status_red() {
-    let (s, p) = (sample(), Palette::default());
-    let cells = row(app(&s, "binks"), p);
-    assert_eq!(cells[5].style, p.warn());
-    assert_eq!(cells[3].style, p.good());
-    let drift = row(app(&s, "kenneth-black-portfolio"), p);
-    assert_eq!(drift[3].style, p.bad());
-    assert_eq!(drift[5].style, Style::default());
-    // CHECKS not read is amber, never dimmed to look like a blank; `no check` is the blank.
-    assert_eq!(cells[4].style, p.warn());
-    let mut down = app(&s, "binks").clone();
-    down.checks.says = hub_core::display::Shown::note("no check");
-    assert_eq!(row(&down, p)[4].style, p.dim());
-    down.checks = hub_core::releases::Badge::new("Down", Level::Bad);
-    assert_eq!(row(&down, p)[4].style, p.bad());
-}
-
-#[test]
-fn an_app_with_no_lab_stage_says_a_dim_dash_as_the_web_does() {
-    let (s, p) = (sample(), Palette::default());
-    let mut a = app(&s, "binks").clone();
-    a.stage = String::new();
-    let cells = row(&a, p);
-    assert_eq!((cells[1].text.as_str(), cells[1].style), ("-", p.dim()));
+fn the_selected_app_is_marked() {
+    let s = sample();
+    let mut v = ReleasesView::default();
+    v.table.sel = 1;
+    let p = Palette::default();
+    let [_, grid, _] = v.apps(&s, None, p, (80, AT, true));
+    assert_eq!(grid[2].style, p.sel());
 }
 
 #[test]
