@@ -304,6 +304,25 @@ cover() {
   printf '%s' "$under"
 }
 
+# set_word <resource> <by> <in_agent> <quote> <quoted> <ask> <end> <now>: the checks on whose word a set is,
+# before anything is written: --quote and --ask go only with --by human, and a hold by the human says when it
+# ends (<end>: its until or released) and is their word by human_word, or by human_paused on --ask. Exits 1 or 2
+# with why on stderr when it is refused.
+set_word() {
+  local res=$1 by=$2 in_agent=$3 quote=$4 quoted=$5 ask=$6 end=$7 now=$8
+  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
+    echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
+  fi
+  if [ -n "$ask" ] && { [ "$by" != human ] || [ -n "$quoted" ]; }; then
+    echo "agent-hold set: --ask is the human's answer standing for their word, with --by human and no --quote" >&2; exit 2
+  fi
+  [ "$by" = human ] || return 0
+  [ -n "$end" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
+  if [ -n "$ask" ]; then human_paused "$ask" "$now" || exit 1
+  else human_word set "$res" "$quote" "$now"
+  fi
+}
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -344,18 +363,7 @@ cmd_set() {
   # has no human at it, so it sets one only on such an ask.
   local in_agent=""
   ! caller_in_session || in_agent=1; need_until_in_session "$in_agent" "$kind" "$u" "$by"
-  if [ -n "$quoted" ] && { [ "$(oneline "$by")" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
-    echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
-  fi
-  if [ -n "$ask" ] && { [ "$(oneline "$by")" != human ] || [ -n "$quoted" ]; }; then
-    echo "agent-hold set: --ask is the human's answer standing for their word, with --by human and no --quote" >&2; exit 2
-  fi
-  if [ "$(oneline "$by")" = human ]; then
-    [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
-    if [ -n "$ask" ]; then human_paused "$ask" "$now" || exit 1
-    else human_word set "$resource" "$quote" "$now"
-    fi
-  fi
+  set_word "$resource" "$(oneline "$by")" "$in_agent" "$quote" "$quoted" "$ask" "$u$released" "$now"
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
 
   local f="$HOLD_ROOT/$resource" tmp lowered since=""
