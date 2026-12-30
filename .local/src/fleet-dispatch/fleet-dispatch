@@ -187,9 +187,8 @@ export DISPATCH_CLASSES="${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classe
 : "${DISPATCH_SANDBOX_GH_TOKEN_FILE:=}"   # the sandboxed session's own repo-scoped GitHub token file, as GH_TOKEN_FILE is for a runner; empty gives it no token
 PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || exit 2   # claude-acct park: a parked pane is never reaped and holds no run unit
 # The machine-mode level scales the limits that bind starts; the conf holds the mid numbers.
-# Scaled into names of their own, never back into the exported DISPATCH_* a child would scale again.
-# shellcheck source=../lib/machine-mode.sh
-. "$HERE/../lib/machine-mode.sh"
+# Scaled into names of their own, never back into the exported DISPATCH_* a child would scale again
+# (agent-core machine-mode, below).
 # shellcheck source=../lib/end-reasons.sh
 . "$HERE/../lib/end-reasons.sh"
 # The priority table reads with jq and stops the caller when it cannot; a worker verb ranks no row, and the
@@ -202,8 +201,8 @@ WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
 # shellcheck source=../lib/dispatch-wake.sh
 . "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake
-LEVEL=$(machine_level)
-[ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(level_scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD") || { echo "fleet-dispatch: no scaled DISPATCH_MAX_LOAD (agent-core machine-mode scale said why)" >&2; exit "$EX_CONFIG"; }
+LEVEL=$(agent-core machine-mode level)
+[ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(agent-core machine-mode scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD") || { echo "fleet-dispatch: no scaled DISPATCH_MAX_LOAD (agent-core machine-mode scale said why)" >&2; exit "$EX_CONFIG"; }
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2

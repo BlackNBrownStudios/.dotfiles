@@ -1,0 +1,10 @@
+machine-mode - how much of this workstation background work may use.
+
+  machine-mode            print the mode and what each part reads right now
+  machine-mode <mode>     switch to a mode from the modes file, by hand
+  machine-mode next       switch to the next one, wrapping (the waybar chip's click)
+  machine-mode hours      print the day's parts, the mode each runs in, and which one is now
+  machine-mode clock      the timer's tick: a new part's mode applies once (machine-clock.timer, at each part's start)
+  machine-mode auto       give the mode back to the clock: apply this part's mode now
+  machine-mode undo [AT] put back the state before the last hand switch, if nothing has changed it since (AT: only that switch, the --json undo_at)
+  machine-mode --json     the same as one JSON document: the mode, its level, who set it, the part now and every mode (the Settings tab's read)

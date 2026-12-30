@@ -126,3 +126,13 @@ required-features = ["front"]
 name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "settings"
+path = "src/bin/settings.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "machine-mode"
+path = "src/bin/machine-mode.rs"
+required-features = ["front"]

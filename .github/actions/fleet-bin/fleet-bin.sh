@@ -41,6 +41,7 @@ inputs() {
 .config/agent-ask
 .config/agent-panel
 .config/agent-stores/stores.json
+.config/machine-mode/hours
 .config/machine-mode/levels
 .config/machine-mode/modes
 .config/priority/priorities.json

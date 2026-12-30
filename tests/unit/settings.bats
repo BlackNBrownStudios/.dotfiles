@@ -16,7 +16,7 @@ setup() {
   ST="$REPO_ROOT/.local/bin/settings"
   CONF="$REPO_ROOT/.config/claude-acct/pace.conf"
   DEFAULT=$(sed -n 's/^RESERVE_PCT=//p' "$CONF")
-  # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
+  # a suite run from an agent session would be one `Settings::refusal` refuses: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
   seed_runner_confs

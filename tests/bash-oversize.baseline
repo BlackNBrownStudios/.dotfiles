@@ -62,7 +62,6 @@
 .local/bin/hub-figure 75
 .local/bin/knowledge-retired 61
 .local/bin/lessons 596
-.local/bin/machine-mode 142
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
 .local/bin/pool-test-failures 111
@@ -78,7 +77,6 @@
 .local/bin/runner-host-dark 50
 .local/bin/sessions 725
 .local/bin/session-snapshot 141
-.local/bin/settings 528
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
 .local/bin/store-sync 858
@@ -101,7 +99,6 @@
 .local/lib/git-release.sh 203
 .local/lib/inbox-epics.sh 145
 .local/lib/lab-feed.sh 95
-.local/lib/machine-mode.sh 48
 .local/lib/md-splice.sh 60
 .local/lib/mem0.sh 127
 .local/lib/origin-repo.sh 136

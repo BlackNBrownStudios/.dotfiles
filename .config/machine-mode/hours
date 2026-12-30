@@ -1,5 +1,5 @@
-# The day's parts: which machine mode this workstation runs in at what time of day, read by
-# .local/lib/machine-mode.sh. The one place the system's clock hours live.
+# The day's parts: which machine mode this workstation runs in at what time of day, built into
+# agent_core::machine_mode (machine-mode, its clock tick). The one place the system's clock hours live.
 # Format:  part|window|mode|for
 #   part    the word `machine-mode hours` prints
 #   window  HH:MM-HH:MM local time, start inclusive, end exclusive; it may wrap midnight

@@ -1,8 +1,6 @@
-//! The rest of the settings layer's readers, and its writer of a record (the history): the body of
-//! each `agent-core settings <verb>`.
+//! The rest of the settings layer's readers: the body of each `agent-core settings <verb>`.
 
 use super::{conf_line, num, Conf, Paths, Settings};
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
@@ -87,62 +85,6 @@ pub fn stale(text: &str, now: f64, max: f64) -> String {
         }
     }
     out
-}
-
-/// A string as a JSON string, for a record written in its own key order.
-fn js(s: &str) -> String {
-    Value::from(s).to_string()
-}
-
-/// `tonumber` of a non-empty field, else null.
-fn jn(s: &str) -> Result<String, String> {
-    if s.is_empty() {
-        return Ok("null".into());
-    }
-    s.parse::<serde_json::Number>()
-        .map(|n| n.to_string())
-        .map_err(|_| format!("'{s}' is not a number for the settings history"))
-}
-
-fn append(file: &Path, line: &str) -> Result<(), String> {
-    use std::io::Write;
-    if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
-    }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)
-        .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
-        .map_err(|e| format!("cannot append to {}: {e}", file.display()))
-}
-
-/// One line appended to the history, the record `settings history` reads: OP is set, end or refused;
-/// an empty VALUE, FROM or UNTIL is null.
-pub fn log(
-    paths: &Paths,
-    op: &str,
-    key: &str,
-    value: &str,
-    from: &str,
-    until: &str,
-    by: &str,
-) -> Result<(), String> {
-    let value = if value.is_empty() {
-        "null".into()
-    } else {
-        js(value)
-    };
-    let line = format!(
-        "{{\"at\":{},\"op\":{},\"key\":{},\"value\":{value},\"from\":{},\"until\":{},\"by\":{}}}",
-        paths.now,
-        js(op),
-        js(key),
-        jn(from)?,
-        jn(until)?,
-        js(by)
-    );
-    append(&paths.history(), &line)
 }
 
 impl Settings {
