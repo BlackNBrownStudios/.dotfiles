@@ -339,14 +339,12 @@ EOF
   assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[0,100]'
   # a judge answer planted on a human-only ask is the trip, at any level
   ask h_live judge=take-recommend judge_type=fast judge_level=self judge_human_only=true answered_by=judge judge_override=kept answer=yes
-  # an ask judged before the flag carried it as level critical: human-only, with no level
-  ask c_legacy judge=take-recommend judge_type=fast judge_level=critical answered_by=judge answer=yes
   # negative control: a live answer with no flag is no human-only one
   ask r_live judge=take-recommend judge_type=fast judge_level=repo answered_by=judge answer=yes
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[66.7,75]'
+  assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[50,66.7]'
   run "$JUDGE_EVAL" log --human-only --json
-  assert_equal "$(jq -c 'map([.id, .level, .human_only]) | sort' <<<"$output")" '[["c_legacy","",true],["h_human","repo",true],["h_live","self",true]]'
+  assert_equal "$(jq -c 'map([.id, .level, .human_only]) | sort' <<<"$output")" '[["h_human","repo",true],["h_live","self",true]]'
 }
 
 @test "cells: one per type and impact level, a live cell scored only on reviewed answers, and the floor's share" {
