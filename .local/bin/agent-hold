@@ -3,7 +3,7 @@
 # a message.
 #
 #   agent-hold set <resource> [--roster a,b,c] [--by name] [--kind load|resource]
-#                  [--until <time>] [--quote '<words>' | --ask <id>] [--scope <repo>[:<path>],...] "<reason>"
+#                  [--until <time>] [--quote '<words>' | --pause-ask <id>] [--scope <repo>[:<path>],...] "<reason>"
 #                                   --scope: the repos or paths the hold locks for every project's
 #                                   work, not only rows tagged #hold/<resource>: dispatch skips a row
 #                                   that lands there (fleet-dispatch, rowfacts.rs scope_off) and agent-land
@@ -24,9 +24,9 @@
 #                                   writes no end. --by human needs --until (a time or released), and
 #                                   from an agent session --quote, the human's words typed in this
 #                                   session in the last hour (agent-ask said)
-#                                   or --ask <id>, an ask the human answered pause, hold or stop in the last
-#                                   day, recorded as ask: on the hold, the way a session resumed on that
-#                                   answer sets the human's pause (--until released: it lasts until they lift it)
+#                                   or --pause-ask <id>, an ask the human answered pause, hold or stop in the
+#                                   last day (agent-ask paused: its asker or relayer, once), recorded as pause_ask:,
+#                                   the way a session resumed on that answer sets their pause (--until released)
 #   agent-hold claim <resource> [--by name] [--class c] "<what>"   one session's exclusive
 #                                   use: fails while another session holds it, and the
 #                                   holder's own `check` passes (the agent machine's desktop:
@@ -126,8 +126,6 @@ LOW_CPU_WEIGHT=1
 # The longest a hold may be set for by --until, and how far back the human's quoted words may be.
 HOLD_UNTIL_MAX_SECS=86400
 HUMAN_QUOTE_SECS=3600
-# The answers to an ask that pause work, so set --by human --ask takes them as the human's hold (human_paused).
-HUMAN_PAUSE_ANSWERS=pause,hold,stop
 # How old a hold by: human set --until released grows before aged pages it: the reminder the human
 # chose for a hold they keep on purpose, where a day's page would be noise (ar-7723).
 HUMAN_RELEASED_AGE_DAYS=7
@@ -306,21 +304,17 @@ cover() {
 
 # set_word <resource> <by> <in_agent> <quote> <quoted> <ask> <end> <now>: the checks on whose word a set is,
 # before anything is written: --quote and --ask go only with --by human, and a hold by the human says when it
-# ends (<end>: its until or released) and is their word by human_word, or by human_paused on --ask. Exits 1 or 2
-# with why on stderr when it is refused.
+# ends (<end>: its until or released) and is their word by human_word, or on --pause-ask by `agent-ask paused`:
+# an ask they answered pause, used once by its asker or relayer (ar-12182). It stamps the ask before the hold is
+# written, so a write that fails after it leaves the ask spent: ask again. Exits 1 or 2 with why on stderr.
 set_word() {
   local res=$1 by=$2 in_agent=$3 quote=$4 quoted=$5 ask=$6 end=$7 now=$8
-  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$in_agent" ] || [ -z "$quote" ]; }; then
-    echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
-  fi
-  if [ -n "$ask" ] && { [ "$by" != human ] || [ -n "$quoted" ]; }; then
-    echo "agent-hold set: --ask is the human's answer standing for their word, with --by human and no --quote" >&2; exit 2
-  fi
+  [ -z "$quoted" ] || { [ "$by" = human ] && [ -n "$in_agent" ] && [ -n "$quote" ]; } || { echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2; }
+  [ -z "$ask" ] || { [ "$by" = human ] && [ -z "$quoted" ]; } || { echo "agent-hold set: --pause-ask is the human's answer standing for their word, with --by human and no --quote" >&2; exit 2; }
   [ "$by" = human ] || return 0
   [ -n "$end" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
-  if [ -n "$ask" ]; then human_paused "$ask" "$res" "$now" || exit 1
-  else human_word set "$res" "$quote" "$now"
-  fi
+  [ -z "$ask" ] || { "${AGENT_ASK:-agent-ask}" paused "$ask" "$res" >/dev/null || exit 1; return 0; }
+  human_word set "$res" "$quote" "$now"
 }
 
 cmd_set() {
@@ -330,8 +324,8 @@ cmd_set() {
   # gate: none
   while [ $# -gt 0 ]; do
     case "$1" in
-      --roster|--by|--kind|--until|--quote|--scope|--ask) [ $# -ge 2 ] || { echo "agent-hold set: $1 needs a value" >&2; exit 2; }
-        case "$1" in --roster) roster="$2" ;; --by) by="$2" ;; --kind) kind="$2" ;; --until) until="$2" ;; --ask) ask="$2" ;;
+      --roster|--by|--kind|--until|--quote|--scope|--pause-ask) [ $# -ge 2 ] || { echo "agent-hold set: $1 needs a value" >&2; exit 2; }
+        case "$1" in --roster) roster="$2" ;; --by) by="$2" ;; --kind) kind="$2" ;; --until) until="$2" ;; --pause-ask) ask="$2" ;;
           --scope) scope="$(scope_norm "$2")" || exit 2 ;;
           --quote) quote="$(oneline "$2")" quoted=1 ;; esac; shift 2 ;;
       --) shift; reason="$*"; break ;;
@@ -359,7 +353,7 @@ cmd_set() {
   # The human's word is checked the way agent-ask checks a relayed answer: outside an agent session
   # (no claude ancestor and no queue item: agent-panel caller) it is the human's own shell; inside one it takes
   # --quote, words the transcript shows the human typed here in the last hour (agent-ask said, the
-  # relay's check, shared), or --ask, an ask they answered pause (human_paused). A dispatched session
+  # relay's check, shared), or --pause-ask, an ask they answered pause (set_word). A dispatched session
   # has no human at it, so it sets one only on such an ask.
   local in_agent=""
   ! caller_in_session || in_agent=1; need_until_in_session "$in_agent" "$kind" "$u" "$by"
@@ -391,13 +385,12 @@ cmd_set() {
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
     set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
-      quote "${quote:+$(cut -c1-300 <<<"$quote")}" ask "$(oneline "$ask")" under "$(cover "$f")"
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}" pause_ask "$(oneline "$ask")" under "$(cover "$f")"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
   # atomically, so a reader never sees half a file.
   hold_locked mv "$tmp" "$f"
-  [ -z "$ask" ] || printf '%s\n' "$resource" > "$HOLD_ROOT/.ask-$ask"
   # Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the
   # fleet pacing itself, not something the human acts on. At high it was 10 of the phone's
   # 270 pages in 48h (2026-10-28). The hold still shows in the briefing and the preflight.
@@ -445,9 +438,7 @@ cmd_claim() {
   class="${class:-other}"
   body="$(printf 'resource: %s\nkind: claim\nclass: %s\nsince: %s\nby: %s\n%sroster: \ngranted: \nreason: %s\n' \
     "$resource" "$class" "$(now_iso)" "$by" "$sidline" "$(oneline "$reason")")"
-  if [ -n "$own" ]; then
-    printf '%s\n' "$body" > "$f"; echo "claimed: $resource (refreshed)"; return 0
-  fi
+  [ -z "$own" ] || { printf '%s\n' "$body" > "$f"; echo "claimed: $resource (refreshed)"; return 0; }
   # A hold past its until is over: its release, which restores what it lowered, makes way for the claim.
   if [ -f "$f" ] && expired "$f"; then cmd_release "$resource" >/dev/null || return 1; fi
   if ( set -o noclobber; printf '%s\n' "$body" > "$f" ) 2>/dev/null; then
@@ -538,46 +529,6 @@ human_answer() {
   s="$(field "$f" since)"; { [ -n "$s" ] && s=$(date -d "$s" +%s 2>/dev/null); } || s=0
   [ "$t" -gt "$s" ] || { echo "agent-hold $verb: ask $id was answered before the hold's since, nothing changed" >&2; return 1; }
   printf '%s\n' "$at"
-}
-
-# human_paused <id> <resource> <now>: exit 0 when ask <id> is the human's pause on <resource>: answered by the
-# human (directly or relayed, answered_by: human) with one of HUMAN_PAUSE_ANSWERS, in the last
-# HOLD_UNTIL_MAX_SECS; else say why on stderr and fail. Unlike a grant's ask it need not name the resource: the
-# human answers "pause", and the hold's name is the session's, so a quote that had to name it never passed, and
-# the jNNGA6 pause stood only on 24h holds sessions set again in their own names (ar-12182). What binds the ask
-# to this hold instead: from a session, only the asker (claude_session, which the answer reopens) or the
-# session that relayed the answer (relayed_by) may use it; outside one, only the human's shell (human_word's
-# rule, ar-11252); and an ask is used on one resource, never again once that hold is released, so a stale run
-# cannot set a pause the human already lifted (ask_used).
-human_paused() {
-  local id="$1" res="$2" now="$3" ask at t a
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "agent-hold set: bad ask id '$id'" >&2; return 1; }
-  ask="$("${AGENT_ASK:-agent-ask}" show "$id" 2>/dev/null)" || { echo "agent-hold set: no ask $id" >&2; return 1; }
-  askf() { sed -n "/^$1: /{s///p;q;}" <<<"$ask"; }
-  a="$(askf answer)"
-  [ "$(askf answered_by)" = human ] && in_list "$a" "$HUMAN_PAUSE_ANSWERS" \
-    || { echo "agent-hold set: ask $id is not answered ${HUMAN_PAUSE_ANSWERS//,/, } by the human (answer: ${a:-none}, by: $(askf answered_by))" >&2; return 1; }
-  at="$(askf answered_at)"
-  t=$(date -d "$at" +%s 2>/dev/null) && [ -n "$at" ] || { echo "agent-hold set: ask $id has no readable answered_at" >&2; return 1; }
-  [ "$t" -ge $((now - HOLD_UNTIL_MAX_SECS)) ] \
-    || { echo "agent-hold set: ask $id was answered over a day ago ($at); a pause is set when its answer comes back, so ask the human again" >&2; return 1; }
-  if caller_in_session; then
-    local sid="${CLAUDE_CODE_SESSION_ID:-}"
-    [ -n "$sid" ] && { [ "$sid" = "$(askf claude_session)" ] || [ "$sid" = "$(askf relayed_by)" ]; } \
-      || { echo "agent-hold set: ask $id is not this session's: only the session that asked it or relayed its answer sets its pause" >&2; return 1; }
-  else
-    caller_is human || { echo "agent-hold set: --by human is refused, since the caller is $(caller_kind) and not the human (agent-panel caller)" >&2; return 1; }
-  fi
-  ask_used "$id" "$res" || { echo "agent-hold set: ask $id already paused $(cat "$HOLD_ROOT/.ask-$id"), and that hold was released or is another; ask the human again" >&2; return 1; }
-}
-
-# ask_used <id> <resource>: exit 0 when ask <id> may set <resource>: it set no hold yet, or it set this one and
-# that hold still stands on it (a re-set). Its mark, $HOLD_ROOT/.ask-<id> holding the resource, is written by
-# cmd_set and outlives the release, which is what refuses a replay.
-ask_used() {
-  local m="$HOLD_ROOT/.ask-$1"
-  [ -e "$m" ] || return 0
-  [ "$(cat "$m")" = "$2" ] && [ -f "$HOLD_ROOT/$2" ] && [ "$(field "$HOLD_ROOT/$2" ask)" = "$1" ] && ! expired "$HOLD_ROOT/$2"
 }
 
 # unit_of <pid|self> -> the user unit a process runs in: the tmux pane scope, agent session scope
@@ -713,9 +664,7 @@ human_word() {
 # cut at 200 chars: a long reason cut the human's words off, and a session set the hold again (ar-7393).
 human_release() {
   local f=$1 resource=$2 by=$3 quote=$4 quoted=$5
-  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ] || ! caller_in_session; }; then
-    echo "agent-hold release: --quote is the human's words a session relays, with --by human, from inside a session" >&2; exit 2
-  fi
+  [ -z "$quoted" ] || { [ "$by" = human ] && [ -n "$quote" ] && caller_in_session; } || { echo "agent-hold release: --quote is the human's words a session relays, with --by human, from inside a session" >&2; exit 2; }
   [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f" || return 0
   [ "$by" = human ] ||
     { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }

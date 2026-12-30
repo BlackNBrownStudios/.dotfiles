@@ -211,62 +211,43 @@ STUB
 }
 
 # ar-12182: the human answered ask jNNGA6 "pause", but the hold's name was the session's, so no quote named it and
-# the pause stood only on 24h holds sessions set again in their own names.
-@test "set --by human --ask takes an ask the human answered pause as their word, lasting until released (ar-12182)" {
-  mkdir -p "$SANDBOX/asks"
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && cat "%s/asks/$2"\n' "$SANDBOX" > "$SANDBOX/bin/agent-ask"
+# the pause stood only on 24h holds sessions set again in their own names. `agent-ask paused` judges the ask
+# (its own tests in ask/pause.rs); here, set takes its verdict and writes the human's hold with no end.
+@test "set --by human --pause-ask takes an ask the human answered pause as their word, lasting until released (ar-12182)" {
+  cat > "$SANDBOX/bin/agent-ask" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ask.log"
+[ "\$1" = paused ] && [ "\$2" = ok ] && [ "\$3" = rewrites ] || { echo "agent-ask paused: refused" >&2; exit 1; }
+STUB
   chmod +x "$SANDBOX/bin/agent-ask"
   export AGENT_ASK="$SANDBOX/bin/agent-ask"
-  # ask <id> <answer> <answered_by> [hours ago]: asked by session sid-1, its answer relayed in sid-r.
-  ask() { printf 'question: Should I pause the ports?\nclaude_session: sid-1\nrelayed_by: sid-r\nanswer: %s\nanswered_by: %s\nanswered_at: %s\n' "$2" "$3" "$(date -d "-${4:-1} hours" +%Y-%m-%dT%H:%M:%S%z)" > "$SANDBOX/asks/$1"; }
-  set_on() { run env CLAUDE_CODE_SESSION_ID="$1" AGENT_QUEUE_ITEM=ar-1 "$HOLD" set "${3:-rewrites}" --kind resource --by human --ask "$2" --until released "paused (ask $2)"; }
-  ask go continue human
-  ask agent pause agent
-  ask old pause human 30
-  ask ok pause human
-  # Refused, nothing written: no such ask, another answer, an agent's answer, an answer over a day old.
-  for id in none go agent old; do
-    set_on sid-1 "$id"
-    assert_failure 1
-  done
-  assert_output --partial 'over a day ago'
-  # A session that neither asked it nor relayed its answer: refused.
-  set_on sid-other ok
-  assert_failure 1
-  assert_output --partial "not this session's"
-  # Outside a session, a caller that is not the human: refused (ar-11252).
-  run env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM AGENT_CALLER_FAKE='{"kind":"machine","claude":false}' "$HOLD" set rewrites --kind resource --by human --ask ok --until released "paused"
+  set_on() { run env CLAUDE_CODE_SESSION_ID=sid-1 AGENT_QUEUE_ITEM=ar-1 "$HOLD" set "${2:-rewrites}" --kind resource --by human --pause-ask "$1" --until released "paused (ask $1)"; }
+  # agent-ask refuses the ask: nothing written.
+  set_on bad
   assert_failure 1
   [ ! -e "$AGENT_HOLD_DIR/rewrites" ]
-  # --ask needs --by human, and is not given with --quote.
-  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" set rewrites --kind resource --by agent-7 --ask ok --until '+1 hour' "paused"
+  # --pause-ask needs --by human, and is not given with --quote; neither reaches agent-ask.
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" set rewrites --kind resource --by agent-7 --pause-ask ok --until '+1 hour' "paused"
   assert_failure 2
-  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" set rewrites --kind resource --by human --ask ok --quote 'pause rewrites' --until released "paused"
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" set rewrites --kind resource --by human --pause-ask ok --quote 'pause rewrites' --until released "paused"
   assert_failure 2
-  # The human's pause answer, from the session it reopened with no human at it: held with no end, the ask on it.
-  set_on sid-1 ok
+  run grep -c . "$SANDBOX/ask.log"
+  assert_output 1
+  # The human's pause answer: held with no end, the ask on it, asked about this resource.
+  set_on ok
   assert_success
+  run tail -n 1 "$SANDBOX/ask.log"
+  assert_output 'paused ok rewrites'
   run "$HOLD" show rewrites
   assert_line 'by: human'
-  assert_line 'ask: ok'
+  assert_line 'pause_ask: ok'
   refute_output --partial 'until:'
   run "$HOLD" check rewrites
   assert_failure 1
-  # The relaying session may re-set the hold that stands on its ask; the ask sets no second resource.
-  set_on sid-r ok
-  assert_success
-  set_on sid-1 ok other
-  assert_failure 1
-  assert_output --partial 'already paused rewrites'
   # It is the human's now: no session lifts it in its own name.
   run env CLAUDE_CODE_SESSION_ID=sid-2 "$HOLD" release rewrites --by agent-7
   assert_failure 1
   [ -e "$AGENT_HOLD_DIR/rewrites" ]
-  # Once the human releases it, the same ask cannot set it again (a stale run replaying the pause).
-  env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$HOLD" release rewrites --by human >/dev/null
-  set_on sid-1 ok
-  assert_failure 1
-  [ ! -e "$AGENT_HOLD_DIR/rewrites" ]
 }
 
 @test "a release on the human's words puts them first in its audit line, which a long reason would otherwise cut off" {
