@@ -859,6 +859,7 @@ pub fn tag(
         eprintln!("nothing tagged: no open row is above the closed parent");
         return Ok(1);
     }
+    refuse_self_gate(p, name, pick, &add)?;
     let row = |l: &str| relinked(&retag(l, &add, &remove), &moves);
     refuse_rewrite(p, name, pick, writer, row)?;
     let change = add
@@ -878,6 +879,20 @@ pub fn tag(
     .0;
     say();
     Ok(rc)
+}
+
+/// Refuse an `#after/` in `add` naming the row `pick` finds: a row gated on itself never starts, and
+/// neither does any row gated on it. Why: ar-12333 got `#after/ar-12333` and held every row behind
+/// it (ar-12444).
+fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Result<()> {
+    let Some(id) = picked_line(p, name, pick)?.and_then(|(_, l)| md::row_id(&l)) else {
+        return Ok(());
+    };
+    let own = format!("#after/{id}");
+    if add.iter().any(|t| t.eq_ignore_ascii_case(&own)) {
+        bail!("{id} cannot wait on itself: {own} would hold it and every row behind it for good, so nothing was tagged");
+    }
+    Ok(())
 }
 
 /// `line` moved under each move's open row, or unlinked when none is open, and off the closed
