@@ -322,6 +322,12 @@ impl Release {
         }
     }
 
+    /// The version live here, else the one pinned, said short (`short_version`).
+    fn version(&self) -> Option<String> {
+        let v = self.live.version.as_ref().or(self.pinned.version.as_ref());
+        v.map(|v| short_version(v))
+    }
+
     /// Nothing about this channel asks for attention.
     pub fn green(&self) -> bool {
         self.level.calm()
@@ -1035,7 +1041,7 @@ fn app(
         (env_rank(&a.channel), key(a), &a.id).cmp(&(env_rank(&b.channel), key(b), &b.id))
     });
     // Only a channel that was read speaks for what is live: an unread one's pin is not.
-    let value = |r: &Release| r.live.version.clone().or_else(|| r.pinned.version.clone());
+    let value = Release::version;
     let head = channels.iter().find(|r| !r.unread() && value(r).is_some());
     let live_text = head.map_or_else(
         || {
@@ -1054,7 +1060,6 @@ fn app(
                 .iter()
                 .filter(|r| r.channel == h.channel && !r.unread())
                 .filter_map(value)
-                .map(|v| short_version(&v))
             {
                 if !vs.contains(&v) {
                     vs.push(v);
