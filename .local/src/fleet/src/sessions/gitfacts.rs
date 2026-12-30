@@ -476,10 +476,10 @@ fn based_on(d: &str, base: &str) -> String {
 pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let d = c.dir;
     if !Path::new(d).is_dir() {
-        return "gone 0 0 - - - 1 - - - - 0 -".into();
+        return "gone 0 0 - - - 1 - - - - - 0 -".into();
     }
     if !git_ok(d, &["rev-parse", "--git-dir"]) {
-        return "0 0 0 - - - 1 - - - - 0 -".into();
+        return "0 0 0 - - - 1 - - - - - 0 -".into();
     }
     let branch = remote::git(d, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     // A session working in a store reads other writers' files and store-sync's unpushed commit
@@ -617,7 +617,7 @@ pub fn worker_git_facts(
         "0"
     };
     if g != "1" {
-        return format!("{g} 0 0 - - - 1 - - - - 0 -");
+        return format!("{g} 0 0 - - - 1 - - - - - 0 -");
     }
     let branch = dash(cell(3));
     let (head, up) = (cell(4), cell(5));
@@ -1070,7 +1070,7 @@ mod tests {
             .any(|l| l == format!("PR store for {other} (no clone here)")));
         assert!(p.file("blind_row").exists());
         // A row that is not JSON is a read with a gap, never a checkout outside git.
-        assert_eq!(facts("not json", &wt), "0 0 0 - - - 1 - - - - 0 -");
+        assert_eq!(facts("not json", &wt), "0 0 0 - - - 1 - - - - - 0 -");
         assert!(unreadable().lines().any(|l| l == "git facts on a worker"));
         // A checkout with no commit has no PR: never this clone's HEAD and its PR in its place.
         assert_eq!(

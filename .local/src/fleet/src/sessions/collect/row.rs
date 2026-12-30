@@ -385,15 +385,15 @@ impl<'a> Row<'a> {
         let p = self.p;
         if self.local() && self.is("g", "1") && self.is("pr", "-") {
             let row = own_prs::sibling_pr(p, self.v("cwd"), self.v("prs")).unwrap_or_default();
-            let mut f = read_ws(&row, 4, &['\t']).into_iter();
+            let mut f = read_ws(&row, 5, &['\t']).into_iter();
             let mut next = || f.next().unwrap_or_default();
-            let (xr, xpr, xci, xoid) = (next(), next(), next(), next());
+            let (xr, xpr, xci, xoid, xdraft) = (next(), next(), next(), next(), next());
             if xpr.is_empty() {
                 self.set("xr", "-");
             } else {
                 self.set_all(
                     &["xr", "pr", "state", "ci", "oid", "conflicts", "draft"],
-                    vec![xr, xpr, "OPEN".into(), xci, xoid, "-".into(), "0".into()],
+                    vec![xr, xpr, "OPEN".into(), xci, xoid, "-".into(), xdraft],
                 );
             }
         }
