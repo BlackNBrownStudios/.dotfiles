@@ -53,7 +53,8 @@ NORMAL = [
     (re.compile(r"(?<=/sessions/)\d+(?=\.json)|(?<=\"pid\":)\d+"), "PID"),
     (re.compile(r"-agent-\d+\b"), "-agent-N"),   # whichever of a round's starts ran first took the lower one
 ]
-TIMED = re.compile(r"\d+(\.\d+)?(?=s\b)|(?<=\":)\d+(\.\d+)?(?=[,}])")   # in a row that times a pass's steps
+TIMED = re.compile(r"\d+(\.\d+)?(?=s\b)|(?<=\":)\d+(\.\d+)?(?=[,}])")   # in a TIMES row
+TIMES = re.compile(r'\bsteps( for \S+)?: |"(steps|phases)":')   # a row that times a command's steps
 
 READS = re.compile(r"notes (--profile \S+ )?(board --json|log --days|projects|ptask \S+ (--owner \S+ )?list)|"
                    r"systemctl --user show |agentctl enabled ")
@@ -76,7 +77,7 @@ def normal(text, roots, asks=None):
 def lines(text):
     """Sorted: the two versions may write independent lines in another order, never another line."""
     rows = (line.rstrip() for line in text.split("\n") if line.strip())
-    return sorted(TIMED.sub("N", row) if " steps: " in row or '"steps":' in row or '"phases":' in row else row for row in rows)
+    return sorted(TIMED.sub("N", row) if TIMES.search(row) else row for row in rows)
 
 
 def load_case(d):
@@ -249,6 +250,7 @@ def compare_self_test():
     paths = "h/sessions/791.json srt-ses_eval1798660442589546320.json"
     assert normal(paths, ["", ""]) == "h/sessions/PID.json srt-ses_evalEPOCH.json", normal(paths, ["", ""])
     assert lines("kick steps: pr waits 0s, live 1.5s\nheld 300s\n") == ["held 300s", "kick steps: pr waits Ns, live Ns"]
+    assert lines("start steps for gm-1: lock 0s; 1s in all") == ["start steps for gm-1: lock Ns; Ns in all"]
     assert normal("lab:game-agent-18", ["", ""]) == "lab:game-agent-N"
     text = "at 2026-12-30T10:00:00Z 1798647006 /sb/x 0015584f-4913-4b71-9881-61d52ecea953 10:22"
     assert normal(text, ["/sb", ""]) == "at TIME EPOCH SANDBOX/x UUID CLOCK", normal(text, ["/sb", ""])
