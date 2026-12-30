@@ -226,6 +226,14 @@ fn score_stands(key: &str) -> bool {
     age.is_some_and(|age| flake::score_current(age, same))
 }
 
+/// Records the inputs key of the score just written; it lands after the score, so a crash between
+/// them rescores.
+fn write_score_key(path: &Path, key: &str) {
+    if let Err(e) = agent_core::files::replace(&flake::key_path(path), format!("{key}\n")) {
+        eprintln!("hub-cases: {e}");
+    }
+}
+
 /// `hub-cases score` and `hub-cases causes`: the flake score of the ledger.
 fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let a = match parse_score(args) {
@@ -308,13 +316,7 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
             eprintln!("hub-cases: {e}");
             return ExitCode::from(1);
         }
-        if let Some(key) = &key {
-            // the key lands after the score it describes: a crash between them rescores
-            if let Err(e) = agent_core::files::replace(&flake::key_path(&path), format!("{key}\n"))
-            {
-                eprintln!("hub-cases: {e}");
-            }
-        }
+        key.iter().for_each(|k| write_score_key(&path, k));
     }
     if a.json {
         println!("{doc}");
