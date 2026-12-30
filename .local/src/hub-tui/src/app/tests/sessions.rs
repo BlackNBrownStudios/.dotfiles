@@ -658,8 +658,8 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     a.runner = Arc::new(Fake::default());
     // Each inner tab in strip order, the headings it draws, and one it must not.
     let pages: [(&str, &[&str], &str); 4] = [
-        ("[Work]", &["WORK ("], "HISTORY"),
-        ("[Day]", &["HISTORY", "No day record yet"], "WORK ("),
+        ("[Work]", &["WORK ("], "No day record yet"),
+        ("[Day]", &["No day record yet"], "WORK ("),
         ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
         (
             "[Changes]",
