@@ -181,7 +181,7 @@ pub fn move_to_project(
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
 /// frozen sprint and the twin check do not apply; the agent's ready door does, and to the human
-/// an automated writer's move needs a capability key ([`human_door`]). An active queue
+/// an automated writer's move needs a capability key ([`human_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
 /// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
@@ -213,7 +213,10 @@ pub fn set_owner(
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "given to the agent")?;
     if to == Lane::Human {
-        human_door(writer, &row, &brief)?;
+        if let Some(refused) = human_door(writer, &row, &brief)? {
+            eprintln!("{refused}");
+            return Ok(agent_core::capabilities::NO_KEY_EXIT);
+        }
     }
     let Some((new, line)) = relane_in(&content, &pick, to, details) else {
         eprintln!("no open task {id} on {name}'s sheet");

@@ -8,6 +8,7 @@ pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
 pub mod agent_web;
+pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
