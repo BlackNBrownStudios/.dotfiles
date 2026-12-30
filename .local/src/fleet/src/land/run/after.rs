@@ -399,8 +399,12 @@ impl Land {
     /// time, so a check started before its own apply polls for a value only that apply sets and holds the runner the
     /// apply needs. Filing order alone does not do it: queued: is in whole seconds. Why:
     /// home-config#2684's shard check held the runner 40 minutes and timed out, and its helm upgrade ran 2 minutes later
-    /// (2026-12-22, hc-2345).
+    /// (2026-12-22, hc-2345). It also waits on each earlier command step of the same body that went into the queue, so
+    /// the steps run in the order the body gives them: the runner takes same-second items in slug order, a hash of the
+    /// step. Why: #7474's closing `hub releases check` ran before the `kblab land merge` re-run above it that files
+    /// the row it checks for, and failed (2026-12-30).
     pub(super) fn deploy_steps(&self, after: &[String]) {
+        let mut waits = after.to_vec();
         let (pr, pr_ref) = (&self.c.pr, &self.c.pr_ref);
         let text = match self.c.op("pr-view", &[], &["body", ".body"]) {
             Ok(t) => t,
@@ -423,7 +427,7 @@ impl Land {
                 "{pr_ref} (merge {}) left this step for once its change is live: {step}\n",
                 json::head(&self.oid, 12)
             );
-            body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
+            body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items and the steps above it in the body closed ok, before any other rollout: a step that needs one waits on it in its own command. ";
             body += "Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.";
             if ssh_quote(&step) {
                 let warn = "It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\".";
@@ -432,19 +436,22 @@ impl Land {
             }
             let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
             let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
-            self.add_step(
+            let queued = self.add_step(
                 &project,
                 Step {
                     label: "deploy",
-                    slug,
+                    slug: slug.clone(),
                     tags,
                     title: String::new(),
                     step,
                     body,
                     job: true,
-                    after: after.join(" "),
+                    after: waits.join(" "),
                 },
             );
+            if queued && !waits.contains(&slug) {
+                waits.push(slug);
+            }
         }
     }
 
