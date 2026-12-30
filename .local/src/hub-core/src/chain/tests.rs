@@ -30,7 +30,7 @@ fn chain_with(
             queue: q,
             sessions: &[],
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -206,7 +206,7 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
             queue: &q,
             sessions: &[],
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -217,7 +217,11 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
     assert_eq!(n.rows.len(), ROWS_MAX);
     // 11 sent rows and the rail's lines beyond the cap of 8, and 9 more the bar never sent.
     assert!(n.more >= 3 + 9, "{}", n.more);
-    assert_eq!(n.rows[0], "high dotfiles: task 0");
+    assert_eq!(
+        (n.rows[0].full(), n.rows[1].full()),
+        ("2 held", "high dotfiles: task 0"),
+        "the held count, then what starts next"
+    );
 }
 
 /// A dotfiles session on opus in `bucket`, with its PR and check state.
@@ -257,7 +261,7 @@ fn chain_with_sessions() -> Chain {
             queue: &q,
             sessions: &sessions,
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -355,7 +359,7 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
     let (q, st, ready) = (queue(), stages(), Ready::default());
     let read = Ok(Some(pipe(0.5)));
     let hosts = [host];
-    let with = |unheld: Option<usize>| {
+    let with = |unheld: Unheld| {
         Chain::build(
             &rail(&q, &read, &st),
             &st,
@@ -371,39 +375,104 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
             },
         )
     };
-    // A running item no session holds gets its own line, so the lines sum to the stage's count.
-    assert_eq!(
-        node(&with(Some(2)), "running").summary,
-        [
-            "razer-laptop 1 running, 14 free (opus 1)",
-            "2 running with no session"
-        ]
-    );
-    // Negative controls: none unheld, or the sessions not read, adds no line.
-    let c = with(Some(0));
-    assert_eq!(
-        node(&with(None), "running").summary,
-        node(&c, "running").summary
-    );
-    assert_eq!(
-        node(&c, "running").summary,
-        ["razer-laptop 1 running, 14 free (opus 1)"]
-    );
-    assert!(c
+    // An ended item is in the count's sub, not a summary line of its own.
+    for u in [
+        Unheld::Ended(1),
+        Unheld::Ended(0),
+        Unheld::Unasked,
+        Unheld::Unread,
+    ] {
+        assert_eq!(
+            node(&with(u), "running").summary,
+            ["razer-laptop 1 running, 14 free (opus 1)"],
+            "{u:?}"
+        );
+    }
+    assert!(with(Unheld::Ended(0))
         .nodes
         .iter()
         .filter(|n| n.key != "running")
         .all(|n| n.summary.is_empty()));
 }
 
+/// The chain over three running items, the sessions fed as `unheld` says.
+fn three_running(unheld: Unheld) -> Chain {
+    let mut q = queue();
+    for slug in ["r2", "r3"] {
+        q.items.push(crate::queue::Item {
+            slug: slug.into(),
+            state: crate::queue::State::Running,
+            ..crate::queue::Item::default()
+        });
+    }
+    let (st, ready) = (stages(), Ready::default());
+    let read = Ok(Some(pipe(0.5)));
+    Chain::build(
+        &rail(&q, &read, &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &[],
+            hosts: &[],
+            unheld,
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    )
+}
+
+#[test]
+fn running_counts_live_sessions_and_says_the_ended_ones_return_to_the_queue() {
+    // 3 running items, 1 with a live session: Running reads 1, the other 2 beside it (ar-11644).
+    let c = three_running(Unheld::Ended(2));
+    let n = node(&c, "running");
+    assert_eq!(n.count.as_deref(), Some("1"));
+    assert_eq!(
+        n.sub.as_ref().map(Shown::full),
+        Some("2 ended, returning to queue")
+    );
+    assert!(c.line.full().contains(&format!("{} 1", n.chip.full())));
+    // Negative controls: every item held reads all 3 and no ended sub; a surface that reads no
+    // sessions keeps the queue's count.
+    let held = three_running(Unheld::Ended(0));
+    assert_eq!(node(&held, "running").count.as_deref(), Some("3"));
+    assert!(node(&held, "running")
+        .sub
+        .as_ref()
+        .is_none_or(|s| !s.full().contains("ended")));
+    assert_eq!(
+        node(&three_running(Unheld::Unasked), "running")
+            .count
+            .as_deref(),
+        Some("3")
+    );
+}
+
+#[test]
+fn running_reads_unknown_never_zero_when_the_sessions_were_not_read() {
+    let c = three_running(Unheld::Unread);
+    let n = node(&c, "running");
+    assert_eq!(n.count, None);
+    assert_eq!(n.said(), "-");
+    assert_eq!(n.tone, Level::Bad);
+    assert!(n
+        .why
+        .as_ref()
+        .is_some_and(|w| w.full().contains("not read")));
+    // Negative control: the other nodes keep their counts.
+    assert!(node(&c, "queued").count.is_some());
+}
+
 #[test]
 fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
-    let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
+    let st = Stages::of(Err("pipeline: not found".into()), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("flow.json: not found")
+        Some("pipeline: not found")
     );
 }
 
@@ -445,7 +514,7 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
             queue: &q,
             sessions: &[],
             hosts: &[],
-            unheld: None,
+            unheld: Unheld::Unasked,
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -470,7 +539,7 @@ fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 

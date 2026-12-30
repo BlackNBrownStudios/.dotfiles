@@ -247,7 +247,15 @@ fn ensure_session(ctx: &Ctx) -> bool {
     let tmx = which("tmx")
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut argv = vec!["systemd-run", "--user", "--scope", "--quiet", "env", "-i"];
+    let mut argv = vec![
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--expand-environment=no",
+        "--quiet",
+        "env",
+        "-i",
+    ];
     argv.extend(uenv);
     argv.push(&tmx);
     argv.extend(ensure);

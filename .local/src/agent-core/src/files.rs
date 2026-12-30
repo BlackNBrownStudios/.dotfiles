@@ -49,14 +49,26 @@ pub fn temp_beside(file: &Path) -> PathBuf {
 /// reader never sees half of it. The temp is made with `mode`, so it is never wider while it
 /// fills; the chmod after restores any bit the umask took. The temp is removed on any failure.
 pub fn replace_mode(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    fill_and_rename(file, bytes, Some(mode))
+}
+
+/// The one temp-and-rename: a new temp beside `file` (made with `mode` and chmodded to it when
+/// one is given, else the umask's default as `fs::write` makes it), filled, renamed over `file`.
+fn fill_and_rename(file: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     let tmp = &temp_beside(file);
-    let r = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
+    let mut open = fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    if let Some(m) = mode {
+        open.mode(m);
+    }
+    let r = open
         .open(tmp)
         .and_then(|mut f| f.write_all(bytes))
-        .and_then(|()| fs::set_permissions(tmp, fs::Permissions::from_mode(mode)))
+        .and_then(|()| {
+            mode.map_or(Ok(()), |m| {
+                fs::set_permissions(tmp, fs::Permissions::from_mode(m))
+            })
+        })
         .and_then(|()| fs::rename(tmp, file));
     if r.is_err() {
         let _ = fs::remove_file(tmp);
@@ -74,14 +86,11 @@ pub fn nonempty(p: &Path) -> bool {
     fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 
-/// Replace the file's text through `<file>.tmp`, so a reader never sees half of it.
-pub fn replace(p: &Path, body: &str) -> std::io::Result<()> {
-    let tmp = with_suffix(p, ".tmp");
-    let r = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, p));
-    if r.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    r
+/// Replace the file's content whole through a temp of its own beside it ([`temp_beside`]), so a
+/// reader never sees half of it and two writers at once never share a temp. A new file gets the
+/// umask's default mode; an existing one's mode is not kept (use [`replace_mode`] for that).
+pub fn replace(p: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
+    fill_and_rename(p, body.as_ref(), None)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -140,6 +149,30 @@ mod tests {
             "only the file itself"
         );
         assert!(replace_mode(&dir.join("no/such/dir/f"), b"x", 0o644).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replace_writes_whole_through_its_own_temp_and_leaves_none() {
+        let dir = std::env::temp_dir().join(format!("replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("order");
+        fs::write(&f, "old\n").unwrap();
+        fs::write(dir.join("order.tmp"), "another writer's temp").unwrap();
+        replace(&f, "new\n").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "new\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("order.tmp")).unwrap(),
+            "another writer's temp",
+            "a fixed `<file>.tmp` is never the temp"
+        );
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            2,
+            "no temp of its own left"
+        );
+        assert!(replace(&dir.join("no/such/dir/f"), "x").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

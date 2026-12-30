@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 151 (main run 50337005474's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
 
@@ -73,7 +72,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t2-big --priority low --tags tier2 "Fix the save footer #pts/3" >/dev/null
   run trainee_why "$(agent-queue show t2-big --json)" gotrain
   assert_failure; assert_output 'it is 3 points, and a trainee takes 2 at most'
-  # Tier 3 (a cleanup project's untagged row): only a row cleanup_row accepts, and one in tier3_share by slug.
+  # Tier 3 (a cleanup project's untagged row): only a row the cleanup verdict (rowfacts.rs) accepts, and one in tier3_share by slug.
   export DISPATCH_CLEANUP_PROJECTS=game
   agent-queue add --project game --slug t3-feat --priority low "feat(menu): add a save label #pts/1" >/dev/null
   run trainee_why "$(agent-queue show t3-feat --json)" gotrain

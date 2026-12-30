@@ -5,12 +5,11 @@
 use super::candidates::{self, Input};
 use super::rowstate_contract::{bare_asks, Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, plan_wait, reads, walk, Id};
-use super::suggest::word;
 use super::{covered, picks, sys, verbs};
 use crate::ask::list;
 use crate::call::say;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::links_rules::gated_rows;
 use crate::{switches, var};
 use agent_core::asks::Scope;
@@ -44,7 +43,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
         ..Facts::default()
     };
     projects(&mut facts, &r.board)?;
-    listed(&mut facts, input)?;
+    listed(&mut facts, input, &r.board_text)?;
     facts.judged = judged()?;
     facts.asked = asked(&facts.gates)?;
     facts.capabilities = capabilities()?;
@@ -62,8 +61,8 @@ pub(super) fn over(record: &Value) -> bool {
 fn story(items: &[Value]) -> HashSet<String> {
     items
         .iter()
-        .filter(|it| word(it, "state") != "done" && word(it, "row").is_empty())
-        .map(|it| word(it, "slug").to_string())
+        .filter(|it| field(it, "state") != "done" && field(it, "row").is_empty())
+        .map(|it| field(it, "slug").to_string())
         .collect()
 }
 
@@ -71,8 +70,8 @@ fn story(items: &[Value]) -> HashSet<String> {
 /// answered among the bare #ask/<id> gates of those projects' open rows.
 fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
     let rows = board.at("rows").items().iter();
-    let agent: Vec<&Value> = rows.filter(|r| word(r, "owner") == "agent").collect();
-    let names: BTreeSet<&str> = agent.iter().map(|r| word(r, "project")).collect();
+    let agent: Vec<&Value> = rows.filter(|r| field(r, "owner") == "agent").collect();
+    let names: BTreeSet<&str> = agent.iter().map(|r| field(r, "project")).collect();
     let off = var("DISPATCH_OFF_PROJECTS");
     let named = names.iter().filter(|p| covered::turned_off(&off, p));
     facts.off = named
@@ -86,9 +85,9 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
     facts.unlisted = unlisted.into_iter().collect();
     let asks: BTreeSet<&str> = agent
         .into_iter()
-        .filter(|r| word(r, "state") == "open")
+        .filter(|r| field(r, "state") == "open")
         .filter(|r| {
-            let p = word(r, "project");
+            let p = field(r, "project");
             facts.off.contains_key(p) || facts.unlisted.contains_key(p)
         })
         .flat_map(bare_asks)
@@ -103,15 +102,16 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
 
 /// Every row suggest lists, verdicts aside, and the row ahead of each in its area. Picks starts one
 /// row a free area, the first in rank, so each other row of it names that one (ar-8230); it reads the
-/// ranking day_rows (picks.rs) cuts, tier-3 rows included (ar-10337).
-fn listed(facts: &mut Facts, input: &str) -> Result<(), String> {
-    let rows = walk(input).map_err(|()| "fleet-dispatch candidates failed")?;
+/// ranking day_rows (picks.rs) cuts, tier-3 rows included (ar-10337). Both walks read `board`, the
+/// report's one `notes board --json` (ar-11545).
+fn listed(facts: &mut Facts, input: &str, board: &str) -> Result<(), String> {
+    let rows = walk(input, board).map_err(|()| "fleet-dispatch candidates failed")?;
     let free = |r: &&Value| {
         let holds = ["off", "gate_wait", "nobody"];
-        r.at("plan") != &Value::Bool(true) && holds.iter().all(|k| word(r, k).is_empty())
+        r.at("plan") != &Value::Bool(true) && holds.iter().all(|k| field(r, k).is_empty())
     };
     let free: Vec<Value> = rows.iter().filter(free).cloned().collect();
-    let ranked = match picks::day_ranked(Input::parse(input), free) {
+    let ranked = match picks::day_ranked(Input::parse(input).reading(board), free) {
         Ok((0, ranked)) => ranked,
         failed => {
             if let Err(why) = failed {
@@ -158,14 +158,14 @@ fn judged() -> Result<HashMap<Id, Judged>, String> {
         .map_err(|_| format!("the verdict cache {} did not parse", var("VERDICTS")))?;
     let sig = verbs::sig().ok();
     let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
-    let agent = verdicts.iter().filter(|v| word(v, "owner") == "agent");
+    let agent = verdicts.iter().filter(|v| field(v, "owner") == "agent");
     let held = agent.filter_map(|v| Some((id_of(v), holds(v, sig.as_deref(), &rules)?)));
     Ok(held.collect())
 }
 
 fn holds(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<Judged> {
     let (line, dsig) = candidates::in_force(v, sig, rules)?;
-    match word(v, "verdict") {
+    match field(v, "verdict") {
         "failed" => {
             return Some(Judged {
                 line,
@@ -181,7 +181,7 @@ fn holds(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<Judged> {
     let capability = if agent_only {
         ""
     } else {
-        word(v, "capability")
+        field(v, "capability")
     };
     Some(Judged {
         line,
@@ -190,10 +190,10 @@ fn holds(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<Judged> {
             rule: or("rule", "skip"),
             capability: capability.to_string(),
             agent_only,
-            fits: matches!(word(v, "size"), "S" | "M")
+            fits: matches!(field(v, "size"), "S" | "M")
                 && v.at("clear") == &Value::Bool(true)
                 && agent_only
-                && !word(v, "area").is_empty(),
+                && !field(v, "area").is_empty(),
             reason: v.at("reason").as_str().map(str::to_string),
             call: or("judge_call", ""),
         }),

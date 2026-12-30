@@ -1,29 +1,23 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
-//! (bash-callgraph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
+//! (the call graph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
 //! P145: waits, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
 //! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
-//! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
-//! and ablate here in-process; canary-tasks, canary-source-why and canary-retire
-//! are what fleet-triage asks until it is ported (P23). The logic lives in its domain module; an
-//! arm here reads the flags and stdin and prints.
+//! depth 2 and 3). The logic lives in its domain module; an arm here reads the flags and stdin and
+//! prints.
 
 use super::{
-    flags_only, known_flags, need, print, print_lines, rows_at, stdin_value, stdin_values, text_of,
-    values_of, whole, Call, Fail,
+    flags_only, need, print, print_lines, stdin_value, stdin_values, text_of, values_of, whole,
+    Call, Fail,
 };
-use crate::bench::canary_cmd::pairs::due as pair_due;
-use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
-use crate::bench::{canary as can, kpi, prio, prom, sample, scorecard};
-use crate::bench::{vals, waits};
+use crate::bench::waits;
+use crate::bench::{kpi, prio, prom, sample, scorecard};
 use crate::json::{self, Value};
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "baseline-pick" => baseline_pick(c)?,
-        "canary-verdict" => canary_verdict(c)?,
         "kpi-past" => {
             flags_only(c, &[])?;
             let past = kpi::past(&stdin_value()?).map_err(Fail::Read)?;
@@ -31,10 +25,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             if !past.is_empty() {
                 return Err(Fail::No);
             }
-        }
-        "kv-json" => {
-            flags_only(c, &[])?;
-            print(&(vals::kv_json(&text_of(None)?).to_pretty() + "\n"))?;
         }
         "waits" => waits_op(c)?,
         "trainee-days" => {
@@ -99,10 +89,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "prio-defaults" => prio_defaults(c)?,
         "local-figures" => local_figures(c)?,
-        "canary-tasks" => canary_tasks(c)?,
-        "canary-source-why" => canary_source_why(c)?,
-        "canary-retire" => canary_retire(c)?,
-        "canary-pair-due" => canary_pair_due(c)?,
         "claimed" => {
             flags_only(c, &[])?;
             let rows = stdin_values()?;
@@ -170,143 +156,6 @@ fn local_figures(c: &Call) -> Result<(), Fail> {
     }))
 }
 
-/// canary-tasks --dir D [--harvest-dir H] -- [id...]: canary_tasks for fleet-triage, the tasks by
-/// id (every task with none) one compact line each; a missing id or a file that is no task ends the
-/// read, said, with the tasks read before it printed.
-fn canary_tasks(c: &Call) -> Result<(), Fail> {
-    known_flags(c, &["--dir", "--harvest-dir"])?;
-    let dir = std::path::Path::new(need(c, "--dir")?);
-    let harvest = std::path::Path::new(c.flag("--harvest-dir").unwrap_or(""));
-    let files = task_files(dir, harvest, &c.words).map_err(|e| {
-        eprintln!("fleet-bench: {e}");
-        Fail::No
-    })?;
-    match read_tasks(&files) {
-        Ok(out) => print_lines(&out),
-        Err((out, e)) => {
-            print_lines(&out)?;
-            eprintln!("fleet-bench: {e}");
-            Err(Fail::No)
-        }
-    }
-}
-
-/// canary-source-why --harnesses F --room CMD --holds JSON -- <harness> <model>: why the harness's
-/// source takes no canary of the model now; exit 1 when it does.
-fn canary_source_why(c: &Call) -> Result<(), Fail> {
-    known_flags(c, &["--harnesses", "--room", "--holds"])?;
-    let [h, m] = c.words.as_slice() else {
-        return Err(Fail::Usage(
-            "canary-source-why: give <harness> <model>".into(),
-        ));
-    };
-    let holds = json::parse(need(c, "--holds")?)
-        .ok_or_else(|| Fail::Usage("canary-source-why: --holds is no JSON".into()))?;
-    let room: Vec<String> = need(c, "--room")?
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    let harnesses = std::path::Path::new(need(c, "--harnesses")?);
-    match source_why(harnesses, &room, &holds, h, m) {
-        Some(why) => print(&format!("{why}\n")),
-        None => Err(Fail::No),
-    }
-}
-
-/// canary-retire --week W: each queued canary item of an earlier week cancelled; exit 1
-/// when the queue is unreadable or a cancel fails, each said.
-fn canary_retire(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--week"])?;
-    match retire(&Queue::from_env(), need(c, "--week")?) {
-        true => Ok(()),
-        false => Err(Fail::No),
-    }
-}
-
-/// canary-pair-due --canary F --room CMD: the lanes the model pair set owes a run (canary_cmd's
-/// pairs), one `claude|<model>|<effort>\t<id,id>` a line; why it asks none is said, exit 1.
-fn canary_pair_due(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--canary", "--room"])?;
-    let room: Vec<String> = need(c, "--room")?
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    match pair_due(values_of(c, "--canary").ok(), &room) {
-        Ok(lines) => print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>()),
-        Err(e) => {
-            eprintln!("fleet-bench: canary: {e}, so no pair run is queued");
-            Err(Fail::No)
-        }
-    }
-}
-
-/// baseline-pick: the newest frozen forecast with the label, or the newest of all for `latest`.
-fn baseline_pick(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--rows", "--label"])?;
-    let label = need(c, "--label")?;
-    let (want, latest) = (Value::Str(label.into()), label == "latest");
-    let rows = rows_at(c, "--rows")?;
-    match rows
-        .into_iter()
-        .rev()
-        .find(|r| latest || r.at("label") == &want)
-    {
-        Some(r) => print_lines(&[r]),
-        None => Err(Fail::No),
-    }
-}
-
-/// canary verdict <run> [--json]: the word, or why there is none; `--json` is the run's row
-/// (canary::run_row), its reason read from the oracle log under `--logs`.
-fn canary_verdict(c: &Call) -> Result<(), Fail> {
-    known_flags(c, &["--canary", "--logs"])?;
-    let json = c.words.iter().any(|w| w == "--json");
-    let words: Vec<&String> = c.words.iter().filter(|w| *w != "--json").collect();
-    let run = match words.as_slice() {
-        [r] if !r.is_empty() => r.as_str(),
-        _ => {
-            return Err(Fail::Usage(
-                "usage: fleet-bench canary verdict <run> [--json]".into(),
-            ))
-        }
-    };
-    let file = need(c, "--canary")?;
-    if std::fs::metadata(file).map_or(true, |m| m.len() == 0) {
-        eprintln!("fleet-bench: canary verdict: no run is scored yet");
-        return Err(Fail::No);
-    }
-    let rows = values_of(c, "--canary").ok();
-    match rows.and_then(|k| kpi::canary_verdict(k, run)) {
-        Some((v, _)) if !json => print(&format!("{v}\n")),
-        Some((v, g)) => {
-            // run names a scored run, so it is a file name canary score wrote, never a path
-            let log = c
-                .flag("--logs")
-                .filter(|_| !run.contains('/'))
-                .and_then(|d| oracle_log(&std::path::Path::new(d).join(format!("{run}.log"))));
-            print_lines(&[can::run_row(v, &g, log.as_deref())])
-        }
-        None => {
-            eprintln!("fleet-bench: canary verdict: {run} has no score");
-            Err(Fail::No)
-        }
-    }
-}
-
-/// How much of an oracle log `canary verdict --json` reads. measured: the largest of 1270 logs
-/// was 11.6 KB (2026-12-20), so this only bounds a runaway one.
-const ORACLE_LOG_MAX: u64 = 1 << 20; // mechanism: a bound on a runaway file, no operator choice
-
-/// An oracle log's text, a bad byte read as U+FFFD (a test may print any), None when it is gone.
-fn oracle_log(path: &std::path::Path) -> Option<String> {
-    use std::io::Read;
-    let mut bytes = vec![];
-    std::fs::File::open(path)
-        .and_then(|f| f.take(ORACLE_LOG_MAX).read_to_end(&mut bytes))
-        .ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
 /// waits: the job archive's runs and the run ledger (each its first value, none read as []).
 fn waits_op(c: &Call) -> Result<(), Fail> {
     flags_only(
@@ -331,42 +180,6 @@ fn waits_op(c: &Call) -> Result<(), Fail> {
         Some(_) => print(&(d.to_json() + "\n")),
         None => print(&waits::waits_text(&d)),
     }
-}
-
-/// canary ablate: the verb's own words after `--`, refused as the bash refused them (exit 2), and
-/// the verb's exit code. A note goes to stderr as `say` wrote it.
-pub(super) fn canary(c: &Call) -> Result<i32, Fail> {
-    let say = |m: &str, code: i32| {
-        eprintln!("fleet-bench: canary ablate: {m}");
-        Ok(code)
-    };
-    known_flags(c, &["--ablation", "--canary"])?;
-    match c.words.first().map(String::as_str) {
-        None | Some("") => ablate(c, false, say),
-        Some("--json") => ablate(c, true, say),
-        Some(_) => {
-            eprintln!("fleet-bench: usage: fleet-bench canary ablate [--json]");
-            Ok(2)
-        }
-    }
-}
-
-/// canary ablate over the registered task set and the score rows.
-fn ablate(c: &Call, json: bool, say: impl Fn(&str, i32) -> Result<i32, Fail>) -> Result<i32, Fail> {
-    let path = need(c, "--ablation")?;
-    let Some(text) = lossy(path) else {
-        return say(&format!("no task set at {path}"), 2);
-    };
-    let Some(cfg) = json::parse(&text).filter(can::ablation_ok) else {
-        return say(&format!("{path} needs tasks, reps and min_gain_pts"), 2);
-    };
-    let v = can::ablate(&cfg, values_of(c, "--canary")?);
-    print(&if json {
-        v.to_pretty() + "\n"
-    } else {
-        can::ablate_text(&v)
-    })?;
-    Ok(0)
 }
 
 /// A file's text, a bad byte read as U+FFFD as jq reads it; none when it cannot be read.

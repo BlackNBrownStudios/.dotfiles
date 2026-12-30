@@ -73,7 +73,8 @@ event = "schedule"
 [[rule]]
 class = "maintenance"
 file = ["drop-closed-gates.yml", "gh-artifacts-purge.yml", "catalog.yml", "forgejo-sync.yml", "mirror-to-github.yaml",
-        "vikunja-close-on-merge.yml", "renovate.yaml", "dependabot-updates", "fleet-agent.yml", "hosted-image.yml", "image.yml"]
+        "vikunja-close-on-merge.yml", "renovate.yaml", "dependabot-updates", "fleet-agent.yml", "hosted-image.yml", "image.yml",
+        "mutants.yml"]
 
 [[rule]]
 class = "maintenance"
@@ -134,8 +135,7 @@ label = ["ubuntu-*"]
 # TypeError in the post-checkout and artifact steps, run 46507473803; the bats-vendor composite step, whose
 # cache restore died on the runner's container hook, run 48238134664 job 148084186622, 2026-12-09, ar-8530; the job
 # record names the whole composite, so its clone reads setup too, and a PR with a broken bootstrap still fails its own gate;
-# tests.yml's checkout retry, which fails only when both checkouts did, run 50542367195, ar-10716: the first failure of a
-# merge queue shard that fast-again ran green stays on the merged run);
+# tests.yml's checkout retry, which fails only when both checkouts did, run 50542367195, ar-10716);
 # at least one failed step must match it. `verdict` is a step that only restates other jobs' results, which fails with them. A failed
 # step neither list names, or a failed job with no failed step, keeps the run a real red. Globs as above.
 [setup]

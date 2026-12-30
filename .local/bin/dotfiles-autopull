@@ -12,6 +12,10 @@
 #   dotfiles-autopull --now <path> --bg   the same pass detached (in its own scope under a service), one line logged when it ends; the
 #                                   lease holder's `fleet-dispatch record` runs it on every host for any landing.
 #                                   It counts as done once a pass that fetched after it asked has pulled
+#   dotfiles-autopull --build <name>...  the installer's builds (build_local_rust_tools): the named tools at
+#                                   the public checkout's HEAD, put in its target/release; it pulls and
+#                                   links nothing, waits for a pass or round that runs, and exits 1 when
+#                                   a named build failed at HEAD, a fleet front's did not end in its budget, or each after round gave way (build_named)
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -32,7 +36,8 @@
 # yet (a merge that moves where a tool builds) is installed before the fast-forward, and the checkout
 # stays on its old head while a tool that runs now would have none there (lost_tools), so no link
 # dangles. A build there the budget cuts short also holds the checkout, for the next pass to finish (hold). Every other crate (hub-core,
-# agent-web) builds once the pass lets the lock go, under a lock of its own (after_build). The pass
+# agent-web) builds once the pass lets the lock go, under a lock of its own (after_build), and gives the build slot
+# to a staged build that has something to compile (after_give_way). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
 # command). A build restarts a running unit named after one whose binary is newer than the unit
@@ -51,7 +56,7 @@
 # (restore_no_work). One pass at a time owns the pull and the staged builds (run_locked), and one round
 # at a time owns the other builds and their restarts (after_build), so agent-web is restarted once per
 # landing.
-# Fail-soft: every path exits 0, so no network or repo state can break a shell start or a landing.
+# Fail-soft: every path but --build exits 0, so no network or repo state can break a shell start or a landing.
 
 set -uo pipefail
 
@@ -59,6 +64,8 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/crate-links.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
+# shellcheck source=../lib/git-locks.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
 # The stowed checkouts, whatever $DOTFILES and $DOTFILES_PRIVATE say: those point a script at a
 # worktree, and a session that set one and landed ran skill-deploy against its worktree, every skill
 # link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.
@@ -80,18 +87,19 @@ LOG="$CACHE_DIR/autopull.log"
 # The public checkout's own copy, so a pull that changed it runs the new one.
 DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
-DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
+DEPLOY_SECS=120 # mechanism: a guard on a hung deploy
 RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
-RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
+RECALL_SECS=300 # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
 BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
-BENCH_SECS="${DOTFILES_AUTOPULL_BENCH_SECS:-300}" # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
-FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
-MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
-TMUX_SECS="${DOTFILES_AUTOPULL_TMUX_SECS:-10}" # mechanism: a guard on a wedged tmux server, which holds its socket and never answers
+BENCH_SECS=300 # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
+FETCH_SECS=60 # mechanism: a guard on a hung fetch
+MANAGER_SECS=30 # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
+TMUX_SECS=10 # mechanism: a guard on a wedged tmux server, which holds its socket and never answers
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pass, which hold the pass lock and the fast-forward
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
 AFTER_SECS="${DOTFILES_AUTOPULL_AFTER_SECS:-3600}" # mechanism: a guard on a hung build, 8x the slowest crate seen
+AFTER_STOPS=2 # measured: razer-laptop 2026-12-29, 9 of 13 agent-web streaks ended at 1 or 2 stops, the rest ran to 6 (after_give_way)
 # Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # One deadline for every staged build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
@@ -100,12 +108,20 @@ BUILD_DEADLINE=''
 STAGING=''
 # Set once a pull of this pass fast-forwards a checkout, so a later staged build links its files first (pull).
 PASS_MOVED=''
-CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
+# The tools --build was asked for, space separated; empty in a pass, which builds every tool of rust_targets.
+BUILD_NAMES="${DOTFILES_AUTOPULL_BUILD_NAMES:-}"
+CHECK_SECS=600 # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
 # each build root's target dir (the workspace's, timebox's), kept between passes so a build is incremental.
 # Several GB, so in the cache.
 BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
+# The pid of the after build compiling now (its timeout); the mark a staged build leaves when it stops that build
+# (after_give_way), so the after round reads the stop as giving way, not as a failed build; and the pid of the staged
+# build waiting for the slot, so an after build that starts after that wait began gives way at once (staged_waits).
+AFTER_PID="$BUILD_DIR/after-build.pid"
+AFTER_YIELD="$BUILD_DIR/after-yield"
+STAGED_WAIT="$BUILD_DIR/staged-wait.pid"
 # The tree build_at syncs its sources into and builds in: the pass's, or the after round's own ($BUILD_DIR/after,
 # with its own target dirs), so a pass that syncs the next head never rewrites a source an after build is
 # reading, and the staged and after builds of the one workspace never share a target from two source paths.
@@ -117,6 +133,9 @@ BUILD_TREE=$BUILD_DIR
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/gone-units.sh"   # start_back_units, for attach_manager
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
+AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 # A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
@@ -444,16 +463,19 @@ deploy_check() {
 # against, ar-9873) and notes (ar-10323). After: every other crate, built once the pass lets the lock go
 # (after_build), since under it a fleet change rebuilt hub-core, hub-tui and agent-web past the budget
 # on ctl-hel1 every pass, and the next pass started the cut build over (ar-10369). After also takes a
-# tracked link's tool with no binary here at all: another tool or a hand pull may bring its link.
+# tracked link's tool with no binary here at all: another tool or a hand pull may bring its link. Staged also takes each tool whose bash entry <rev> deletes (gone_entries), linked or not.
+# With BUILD_NAMES (--build), only the tools it names, of the tracked links and the installer's list.
 rust_targets() {
-  local link target tracked staged t
+  local link target tracked gone staged t
   tracked=$(crate_links_at "${REPOS[0]}" "$1" | cut -f2)
-  staged=$NOTES_TARGET
+  gone=$(gone_entries "${REPOS[0]}" "$1")
+  staged=$NOTES_TARGET$'\n'$gone
   while IFS= read -r t; do
     [ "${2:-}" = after ] && [ ! -e "$t" ] || staged+=$'\n'$t
   done <<<"$tracked"
   {
-    [ -z "$tracked" ] || printf '%s\n' "$tracked"
+    printf '%s\n' "$tracked" "$gone" | grep .
+    [ -z "$BUILD_NAMES" ] || { installer_tools | cut -f2; exit; }
     for link in "$BIN_DIR"/*; do
       [ -L "$link" ] || continue
       target=$(readlink "$link")
@@ -464,9 +486,10 @@ rust_targets() {
     done
     ! notes_live >/dev/null || printf '%s\n' "$NOTES_TARGET"
     unlinked_tools | cut -f2
-  } | STAGED="$staged" awk -v want="${2:-}" '
+  } | STAGED="$staged" awk -v want="${2:-}" -v names="$BUILD_NAMES" '
     BEGIN { n = split(ENVIRON["STAGED"], s, "\n"); for (i = 1; i <= n; i++) st[s[i]] = 1 }
     seen[$0]++ { next }
+    names != "" { b = $0; sub(/.*\//, "", b); if (!index(" " names " ", " " b " ")) next }
     want == "" || ($0 in st) == (want == "staged")'
 }
 
@@ -527,20 +550,17 @@ prune_member_targets() {
   done
 }
 
-# unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
-# (its local_rust_tools, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here, but
-# agent-web: as in fleet-node's tool_needs, only the holder serves it and the fleet-worker play installs it
-# (web_needs), so a home without it builds none.
+# unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" of installer_tools with
+# nothing at ~/.local/bin/<name> here, but agent-web: as in fleet-node's tool_needs, only the holder serves
+# it and the fleet-worker play installs it (web_needs), so a home without it builds none.
 # rust_targets lists each, so the after round builds it, and link_unlinked links it once built: #6321 added
 # kblab to that list, and with no link nothing built it on any home, so every lease home read not ready
 # (ar-10550).
 unlinked_tools() {
-  local f="${REPOS[0]}/.local/src/installation_scripts/base_functions.sh" entry name
-  [ -r "$f" ] || return 0
-  bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | while IFS= read -r entry; do
-    name=${entry%%:*}
+  local name target
+  installer_tools | while IFS=$'\t' read -r name target; do
     [ "$name" != agent-web ] || continue
-    [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ] || printf '%s\t%s\n' "$name" "$(bin_path "${REPOS[0]}" "${entry#*:}" "$name")"
+    [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ] || printf '%s\t%s\n' "$name" "$target"
   done
 }
 
@@ -609,21 +629,26 @@ sync_tree() {
 # mid-build (exit 124), or the build killed for memory (build_oom). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
 # $BUILD_TREE/src and each build root's target dir under $BUILD_TREE/target/<root path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
-# install_built puts the result in place. cargo follows path dependencies (hub-core), so it rebuilds a
+# install_built puts the result in place: a staged one's once the round ends (pull, attach_rust), an after one's as its build ends. cargo follows path dependencies (hub-core), so it rebuilds a
 # tool whatever crate the move touched, and is a no-op of about 0.1s per crate when nothing changed.
 # The staged builds of a pass share one BUILD_SECS budget, since the fast-forward waits on them; an
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
-# build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
+# build, then attach_rust's) is not built or said again ($BUILD_TREE/failed). A staged member's build takes -p for every staged
+# member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
+# 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key
+  local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
+  crates=$(rust_crates "$rev" "$2")
+  [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   key=$(build_key "$rev") # after the PATH line: it reads rustc's version
   local synced=''
   while IFS=$'\t' read -r crate bins member; do
+    [ -n "$crate" ] || continue
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -642,10 +667,15 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins")
+    out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins" "${member:+$pkgs}")
     rc=$?
     if [ "$rc" -eq 0 ]; then
-      for b in $bins; do BUILT+="$crate/target/release/$b"$'\n'; done
+      new=''
+      for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
+      # An after build goes in place as it ends, so a later crate's slow, failed or killed build holds none of it
+      # back: hp-victus's fleet fronts built at 12:14 waited for a hub build oomd killed at 12:23 (ar-11420).
+      [ "$2" != after ] || BUILT=$new install_built
+      BUILT+=$new
     elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
       [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
@@ -655,16 +685,16 @@ build_at() {
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
       CUT=1
-    elif [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
-      # The round ends here: each crate left would wait AFTER_SECS of its own for the same slot or room.
-      announce "~: $(build_slot_why "$rc") past ${AFTER_SECS}s, $bins not rebuilt and the round ends"
+    elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
+      announce "~: $(round_end_why "$rc" "$bins")"
+      [ "$rc" -ne 77 ] || YIELDED=1
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
-  done < <(rust_crates "$rev" "$2")
+  done <<<"$crates"
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
@@ -680,37 +710,100 @@ build_key() {
   { rustc -vV 2>/dev/null; git -C "$repo" ls-tree -r "$1" -- "${paths[@]}"; } | git hash-object --stdin
 }
 
-# build_crate <dir> <target dir> staged|after <deadline> <key> <bins> -> cargo build --release of each named binary
-# (`--bin`, space-separated) in <dir>, a member or a crate of its own, so a staged build compiles no after tool; its output on
+# build_crate <dir> <target dir> staged|after <deadline> <key> <bins> [pkgs] -> cargo build --release of each named binary
+# (`--bin`, space-separated) in <dir>, a member or a crate of its own, with `-p` for each of [pkgs] (build_at's why), so a staged build compiles no after tool; its output on
 # stdout, once it holds the host's one build slot and the slice has room (build_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
-# nothing to compile, so it asks only for BUILD_LIGHT_MB: with a build's room asked on every pass and every docs merge, a full
-# slice would hold the pass lock and the checkout for a no-op. A staged build's wait comes out of its budget; returns 75 when the wait leaves it none.
+# nothing to compile: with its binaries in the target it returns at once, taking no slot and running no cargo, else it asks
+# only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
+# 2026-12-23, ar-11118). A staged build that has something to compile makes a running after build give way (after_give_way),
+# its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
+# that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin rc args=()
+  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin pkg rc args=() t0=$SECONDS
   cd "$1" || return 1
-  [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ] || need=$BUILD_NEED_MB
+  if [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ]; then
+    for bin in $6; do [ -f "$2/release/$bin" ] || break; done
+    [ -f "$2/release/$bin" ] && return 0
+  else
+    need=$BUILD_NEED_MB
+    # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
+    [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
+  fi
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  build_slot "$left" "$need" || return
+  build_slot "$left" "$need"
+  rc=$?
+  [ "$3" != staged ] || rm -f "$STAGED_WAIT"
+  [ "$rc" -eq 0 ] || return "$rc"
+  [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for the host's build slot"
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
   rm -f "$built"
+  for pkg in ${7:-}; do args+=(-p "$pkg"); done
   for bin in $6; do args+=(--bin "$bin"); done
-  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
-  rc=$?
+  if [ "$3" = after ] && command -v timeout >/dev/null 2>&1; then
+    # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
+    build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
+    timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
+    write_stamp "$AFTER_PID" "$! $(($(wc -l 2>/dev/null <"$built.stops") + 0))"
+    # A staged build that began its wait before that pid was written stopped nothing, so this build stops its own child.
+    ! staged_waits || stop_after "$!"
+    wait "$!"
+    rc=$?
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
+    rm -f "$AFTER_PID" "$AFTER_YIELD" "$built.stops"
+  else
+    building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
+    rc=$?
+  fi
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
   return "$rc"
 }
 
-# install_built [new] -> one line per tool whose binary it put in place, setting REBUILT; with new,
-# only those whose path has no binary yet. For each binary
+# round_end_why <rc> <bins> -> why an after round ends at this crate: it gave way to a staged build (77; the pass that
+# stopped it runs the next round once it lets the pass lock go, after_pass), or it waited past AFTER_SECS for the slot or
+# room (75, 76), which each crate left would wait again.
+round_end_why() {
+  if [ "$1" -eq 77 ]; then
+    echo "the build of $2 gave way to a staged build, and the next round finishes it"
+  else
+    echo "$(build_slot_why "$1") past ${AFTER_SECS}s, $2 not rebuilt and the round ends"
+  fi
+}
+
+# staged_waits: a staged build that has something to compile is waiting for the build slot now (its pid is alive).
+staged_waits() {
+  local pid
+  pid=$(cat "$STAGED_WAIT" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+# after_give_way -> stops the after build that is compiling now (only a timeout that builds into the after tree), so a staged
+# build takes the slot at once; after_pass finishes it from the units it kept. Why: 26 of 53 staged cuts on ctl-hel1 spent
+# their 900s waiting on the slot (2026-12-23, ar-11118). One stopped AFTER_STOPS times in a row first gets half that budget
+# to end: razer-laptop's hub ran old code for 2h (2026-12-29, ar-12119).
+after_give_way() {
+  local pid stops
+  read -r pid stops 2>/dev/null <"$AFTER_PID" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  [ "${stops:-0}" -lt "$AFTER_STOPS" ] || ! flock -w "$((BUILD_SECS / 2))" "$BUILD_SLOT" true || return 0
+  grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
+  stop_after "$pid"
+}
+
+# stop_after <pid> -> marks the after build's stop as giving way and sends TERM to <pid>, its timeout.
+stop_after() {
+  : >"$AFTER_YIELD"
+  if kill -TERM "$1" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
+}
+
+# install_built [new [gone]] -> one line per tool whose binary it put in place, setting REBUILT; with new,
+# only those whose path has no binary yet or is a line of gone (gone_entries). For each binary
 # build_at just built, each one that differs from the checkout's copy (cmp: a build that wrote the
 # same bytes changes nothing) is copied in beside it and renamed over it, so a running process keeps
 # its old file and a reader never sees half a binary. A copy, never a link: a fleet front finds its
 # bash from its own canonical path, the checkout's. notes goes over its published copy instead
 # (notes_live). pull runs it right after the fast-forward, so the checkout's bash and its binaries
 # move together, and with new right before it (stage_build): the old head runs nothing at a path that is
-# empty, and the new head's link to it resolves from the moment the checkout switches (ar-11431).
+# empty, and the new head's link to it resolves from the moment the checkout switches (ar-11431); a front whose bash entry the move deletes is native by then, so it never runs without its entry (ar-11572).
 install_built() {
   local target crate bin built into tmp
   while IFS= read -r target; do
@@ -721,7 +814,7 @@ install_built() {
     [ -f "$built" ] || continue
     into=$target
     [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
-    [ "${1:-}" != new ] || [ ! -e "$into" ] || continue
+    [ "${1:-}" != new ] || [ ! -e "$into" ] || [[ $'\n'${2:-}$'\n' == *$'\n'"$target"$'\n'* ]] || continue
     ! cmp -s "$built" "$into" || continue
     tmp="$into.new.$$"
     # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
@@ -772,44 +865,52 @@ restart_built() {
   restart_panes ${targets[@]+"${targets[@]}"}
 }
 
-# after_round -> what build_at, install_built, link_unlinked, relink_moved and restart_built say for the after tools (rust_targets) at the
+# after_round -> what build_at (which installs each build as it ends), link_unlinked, relink_moved, restart_built and
+# attach_timers say for the after tools (rust_targets) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
-# the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again.
+# the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
+# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). 77: a build gave way (after_named).
 after_round() {
-  local rev BUILT='' BUILD_TREE="$BUILD_DIR/after"
+  local rev BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
   rm -f "$BUILD_TREE/failed"
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
   build_at "$rev" after
-  install_built
-  link_unlinked
+  keep_failed
+  [ -n "$BUILD_NAMES" ] || link_unlinked # the installer links what it asked for
   relink_moved
   restart_built < <(rust_targets "$rev" after)
+  [ -z "$REBUILT" ] || attach_timers
+  [ -z "$YIELDED" ] || return 77
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
 # go, so no pass waits on a build it does not need. A round that is running takes the request instead:
-# the request's stamp ($CACHE_DIR/after-asked) is newer than the start of that round, which goes round
-# once more and so builds the head this pass moved to; no request waits on the lock. A missing or
-# failing flock runs the round here. A work machine builds no fleet crate.
+# the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
+# ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
+# to; no request waits on the lock. A missing or failing flock runs the round here. A work machine builds
+# no fleet crate in a pass. --build runs its own rounds (after_named) and serves no request.
 after_build() {
-  local f="$CACHE_DIR/after-asked" started asked rc
+  local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked rc
   [ -z "$WORK" ] || return 0
   mkdir -p "$CACHE_DIR" 2>/dev/null
   write_stamp "$f" "$(date +%s%N)"
   command -v flock >/dev/null 2>&1 || { after_round; return 0; }
   while :; do
     started=$(date +%s%N)
-    flock -o -n -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
+    DOTFILES_AUTOPULL_BUILD_NAMES='' flock -o -n -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
     rc=$?
     case $rc in
-      0) ;;
+      0 | 77) ;; # a round that gave way: the pass that stopped it asks for the next one
       75) return 0 ;;
       *) after_round; return 0 ;;
     esac
-    asked=$(cat "$f" 2>/dev/null) && [[ "$asked" =~ ^[0-9]+$ && "$started" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$started" ] || return 0
+    asked=$(cat "$f" 2>/dev/null)
+    # A full round goes by its own start, never the file read back: one it cannot write would loop it.
+    write_stamp "$served" "$started"
+    [[ "$asked" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$started" ] || return 0
   done
 }
 
@@ -848,10 +949,17 @@ attach_runners() {
 # not armed until `agentctl reload` writes its timer, and nothing else in a landing runs one:
 # mkt-drafts and store-sales merged and never fired (2026-11-17). `reload --if-stale` owns the rule
 # of which timer lags and is silent when none does. Runs after attach_missing, which links a conf
-# the pull added. Its whole report goes to the log.
+# the pull added. Its whole report goes to the log. A host with no systemctl (macOS) has no timer to
+# arm, and the reload there died at its daemon-reload, exit 127, every pass (mac-mini, ar-11534). It waits while a
+# tracked front has no binary still to be built (dangling_front): agentctl runs on the fleet fronts, so the after round that builds it reloads.
 attach_timers() {
-  local out rc
+  local out rc front
+  command -v systemctl >/dev/null 2>&1 || return 0
   command -v agentctl >/dev/null 2>&1 || return 0
+  if front=$(dangling_front); then
+    log "agentctl reload --if-stale waits: the front $front has no binary yet, the after round that builds it reloads"
+    return 0
+  fi
   out=$(capped "$DEPLOY_SECS" agentctl reload --if-stale 2>&1)
   rc=$?
   [ "$rc" -ne 0 ] || [ -n "$out" ] || return 0
@@ -861,6 +969,24 @@ attach_timers() {
   else
     announce "~: agentctl reload --if-stale failed (exit $rc), a timer may lag its conf; report in ${LOG/#"$HOME"/\~}"
   fi
+}
+
+# dangling_front -> the first tracked .local/bin front (crate_links_at, at the public checkout's HEAD) whose binary is
+# missing and still to be built; fails when none is. A front whose build failed at HEAD (a staged or after round's
+# failed file) or a host with no cargo builds nothing to wait for, so it never holds the reload.
+dangling_front() {
+  local bin t rev
+  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ] || return 1
+  while IFS=$'\t' read -r bin t; do
+    [ ! -e "$t" ] || continue
+    # Either failed file may be missing, and pipefail would read that as no match.
+    { cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null || :; } |
+      awk -v r="$rev" -v b="${t##*/}" '$1 == r { for (i = 3; i <= NF; i++) if ($i == b) f = 1 } END { exit !f }' && continue
+    printf '%s\n' "$bin"
+    return 0
+  done < <(crate_links_at "${REPOS[0]}" HEAD)
+  return 1
 }
 
 # attach_all: what every pass runs once, moved or not. The deploy comes before the builds, which take
@@ -928,8 +1054,12 @@ run_locked() {
 }
 
 # pass_start: the pass holds the lock, so it fixes the one deadline of its staged builds, notes when it
-# started (PASS_T0), and forgets the build failures of the pass before, which it tries again.
+# started (PASS_T0), and forgets the build failures of the pass before, which it tries again. It takes the deploy's
+# claim on the build slot (build_first), so its staged builds, pull's and attach_rust's, go ahead of every other build
+# waiting for the slot (agent-land's overlay builds) and keep it between crates; the pass runs each step under it with
+# 6>&- and lets it go once attach_all ends, before the after round (ar-11632).
 pass_start() {
+  build_first || log "the deploy's claim on the build slot was not taken, its builds wait their turn"
   PASS_T0=$(date +%s)
   BUILD_DEADLINE=$((PASS_T0 + BUILD_SECS))
   rm -f "$BUILD_DIR/failed"
@@ -1009,9 +1139,14 @@ held_checkout() {
 # pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
 backstop() {
   gave_way || held_checkout || return 0
+  request_pass || log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
+}
+
+# request_pass -> a detached --now request for the public checkout, as agent-land files one, free of this process's state.
+request_pass() {
   env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
-    bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
-    log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
+    -u DOTFILES_AUTOPULL_BUILD_NAMES -u DOTFILES_AUTOPULL_FAILED_OUT \
+    bash "$AUTOPULL_SELF" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&-
 }
 
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
@@ -1134,22 +1269,37 @@ stays() {
 
 # stage_build <checkout> <up>: pull's pre-merge build of the incoming head, unless local files are in
 # the way and the move would leave no tool dangling (lost_tools: restore_no_work may still let it through),
-# then each binary whose path has none yet, put in place (install_built new). A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after
+# then each binary whose path has none yet or whose bash entry <up> deletes (gone_entries), put in place (install_built new). A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after
 # this build, a private file pulled first sat unlinked through it, and the 6h dotfiles-deploy probe
 # read that gap as a red (ar-10788, #621's agentctl-state-gc unlinked 23:53 to 23:55 on 2026-12-20).
 stage_build() {
   in_the_way "$1" "$2" && [ -z "$(lost_tools "$1" "$2")" ] && return 0
   [ -z "$PASS_MOVED" ] || attach_missing
   STAGING=1 build_at "$2" staged
-  install_built new
+  install_built new "$(gone_entries "$1" "$2")"
+}
+
+# unlocked <checkout> <name> <branch> <head> -> succeeds when no lock a fast-forward needs is left: a dead one
+# is removed with a line (git_lock_clear). One that stays holds the merge, since git writes the files and the
+# index before it takes HEAD's lock: a refused one left razer's checkout with 103 staged files on its old head.
+unlocked() {
+  local lk out
+  for lk in "$1/.git/index.lock" "$1/.git/HEAD.lock" "$1/.git/refs/heads/$3.lock"; do
+    [ -e "$lk" ] || continue
+    if out=$(git_lock_clear "$lk"); then
+      announce "$2: $out"
+    elif [ -e "$lk" ]; then # a live git may have let it go meanwhile
+      announce "$2: not fast-forwarded, $3 stays at ${4:0:8}: $out"
+      return 1
+    fi
+  done
 }
 
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
 # lines and one line per file restore_no_work restored; every outcome but "already current" is logged,
 # so the silent shell pass leaves a trace of a checkout it could not move. The public checkout, outside
 # work mode, builds the staged crates at the incoming head before the fast-forward and installs them
-# right after, or right before at a path with no binary yet (stage), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes
-# each landing's builds took after the merge (ar-9873).
+# right after, or right before at a path with no binary yet or for a tool whose bash entry the move deletes (stage_build), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes each landing's builds took after the merge (ar-9873).
 pull() {
   local repo=$1 name branch head up out files creds stage='' BUILT='' CUT=''
   name=${repo/#"$HOME"/\~}
@@ -1189,6 +1339,7 @@ pull() {
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || stage_build "$repo" "$up"
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT" "$repo"; then return 0; fi
+  unlocked "$repo" "$name" "$branch" "$head" || return 0
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built
@@ -1203,7 +1354,7 @@ pull() {
     if [ -n "$files" ]; then
       announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: local files in the way: $files"
     else
-      announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: $(printf '%s\n' "$out" | tail -n 1)"
+      announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: $(printf '%s\n' "$out" | awk '/^(error|fatal):/ { e = $0; exit } { l = $0 } END { print (e != "" ? e : l) }')"
     fi
   fi
 }
@@ -1229,7 +1380,15 @@ pulled_since() {
 }
 
 # The after round, as after_build runs it under after.lock.
-[ "${1:-}" != --after-round ] || { after_round; exit 0; }
+[ "${1:-}" != --after-round ] || { after_round; exit; }
+[ "${1:-}" != --staged-round ] || { staged_round; exit; }
+
+if [ "${1:-}" = --build ]; then
+  shift
+  [ $# -gt 0 ] || { echo "usage: dotfiles-autopull --build <name>..." >&2; exit 2; }
+  build_named "$@"
+  exit
+fi
 
 if [ "${1:-}" = --now ]; then
   set -- --now "${2:-.}" "${3:-}"
@@ -1254,7 +1413,7 @@ if [ "${1:-}" = --now ]; then
         export DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED
         DOTFILES_AUTOPULL_ASKED=$(date +%s%N)
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
           log "--now $2 (background): systemd-run gave the pass no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
@@ -1293,13 +1452,14 @@ if [ "${1:-}" = --now ]; then
     fetched=() lines=()
     for r in "${order[@]}"; do
       fetched+=("$(date +%s%N)")
-      line=$(pull "$r")
+      line=$(pull "$r" 6>&-)
       lines+=("$line")
       [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
       # Another checkout speaks only when it moved or could not.
       if [ "$r" = "$repo" ]; then echo "$line"; else printf '%s\n' "$line" | grep -v ' already current at [0-9a-f]*$' || :; fi
     done
-    attach_all
+    attach_all 6>&-
+    build_first_end
     for i in "${!order[@]}"; do proved "$(phys "${order[$i]}")" "${fetched[$i]}" "${lines[$i]}"; done
     [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${lines[0]##*$'\n'}"
     log "--now $2: the pass held the pass lock $(($(date +%s) - PASS_T0))s"
@@ -1324,14 +1484,16 @@ echo "$now" >"$STAMP"
 
 for repo in "${REPOS[@]}"; do
   [ -d "$repo/.git" ] || continue
-  line=$(pull "$repo")
+  line=$(pull "$repo" 6>&-)
   [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
   # Only speak in the foreground: backgrounded from .zshrc it stays silent.
   if [[ -t 1 && "$line" == *": fast-forwarded "* ]]; then echo "$line"; fi
 done
 # Every pass attaches, moved or not: a checkout another tool pulled moved without this script, and
 # its new files would otherwise never link.
-line=$(attach_all)
+line=$(attach_all 6>&-)
+build_first_end
 [[ ! -t 1 || -z "$line" ]] || echo "$line"
 [ -n "${DOTFILES_AUTOPULL_LOCKED:-}" ] || after_pass "$@"
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

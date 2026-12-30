@@ -2,12 +2,12 @@
 //! resume, and the close of one whose PR has already merged.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (start.sh start_load_item)
-//! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (settle.sh settle_queued_merged)
+//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR --host-secs S [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (start.sh start_load_item)
+//! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
-//! The first two print what the closer did with the row as `closers::tell` does, so the bash calls them through
-//! settle.sh `settled`.
+//! The first two print what the closer did with the row as `closers::tell` does, and a stuck row goes to
+//! stuck.rs reap_stuck.
 
 use super::closers::{self, close_row, tell, Did};
 use super::op::{item, text_out, Ops};
@@ -15,11 +15,11 @@ use super::routing::{agent, last_thread, tagged};
 use super::sys::{self, TOOL};
 use super::{key_text, ladder, locks, shell_text};
 use crate::call::{need, say, Call};
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::runtypes::RunTypes;
 use std::path::Path;
 
-const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
+pub(super) const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
 const MERGED: i32 = 4; // mechanism: cmd_start's exits, which start_item_done reads
 const LIVE: i32 = 6; // mechanism: a run of the item is still live
 const HELD: i32 = 7; // mechanism: the item is held, so it stays queued
@@ -33,6 +33,7 @@ pub(crate) const OPS: &Ops = &[
             "--run-types",
             "--codex-sessions",
             "--proc",
+            "--host-secs",
             "--resume",
             "--session",
             "--row",
@@ -63,18 +64,8 @@ struct Runs<'a> {
     run_types: &'a str,
     threads: &'a Path,
     proc: &'a Path,
-}
-
-/// Say why a start stops, and its exit.
-fn stop(rc: i32, why: &str) -> i32 {
-    say(TOOL, &format!("start: {why}"));
-    rc
-}
-
-/// The item with its points: a trainee row's may live on its board row alone.
-fn show_points(slug: &str) -> Option<Value> {
-    let r = sys::queue_read(&["show", slug, "--json", "--points"]);
-    json::parse(&r.out).filter(|_| r.ok())
+    /// The bound of a worker's live read (fleet-hosts.sh `_FH_PANEL_SECS`).
+    host_secs: &'a str,
 }
 
 fn start_load(c: &Call) -> Result<i32, String> {
@@ -85,24 +76,28 @@ fn start_load(c: &Call) -> Result<i32, String> {
         run_types: need(c, "--run-types")?,
         threads: Path::new(need(c, "--codex-sessions")?),
         proc: Path::new(need(c, "--proc")?),
+        host_secs: need(c, "--host-secs")?,
     };
     let flag = |name: &str| c.flag(name).unwrap_or("");
     let (resume, session) = (flag("--resume"), flag("--session"));
-    let Some(it) = show_points(slug) else {
-        return Ok(stop(2, &format!("no queue item: {slug}")));
+    let Some(it) = sys::show_points(slug) else {
+        return Ok(super::claude_start::refuse(
+            2,
+            &format!("no queue item: {slug}"),
+        ));
     };
     if let Some(why) = self_why(&it, resume, session, sys::show) {
-        return Ok(stop(2, &format!("{slug} {why}")));
+        return Ok(super::claude_start::refuse(2, &format!("{slug} {why}")));
     }
     if !resume.is_empty() {
         if let Err((rc, why)) = resume_check(slug, &it, resume, &runs) {
-            return Ok(stop(rc, &why));
+            return Ok(super::claude_start::refuse(rc, &why));
         }
         return Ok(text_out(&it.to_json()));
     }
     if !flag("--row").is_empty() || !session.is_empty() {
         let why = "--item is a launch of its own: no --row or --session";
-        return Ok(stop(2, why));
+        return Ok(super::claude_start::refuse(2, why));
     }
     fresh_load(slug, it, wait, &runs)
 }
@@ -112,7 +107,10 @@ fn start_load(c: &Call) -> Result<i32, String> {
 fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32, String> {
     let state = key_text(&it, "state");
     if state != "queued" {
-        return Ok(stop(1, &format!("{slug} is {state}, not queued")));
+        return Ok(super::claude_start::refuse(
+            1,
+            &format!("{slug} is {state}, not queued"),
+        ));
     }
     // agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
     // refused start leaves no session working an item still queued. Its own exit: a pass that picked
@@ -120,9 +118,14 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     let hold = key_text(&it, "hold");
     if !hold.is_empty() {
         let why = format!("{slug} waits on {hold}; it starts once that clears");
-        return Ok(stop(HELD, &why));
+        return Ok(super::claude_start::refuse(HELD, &why));
     }
-    match start_merged(slug, &it, None, wait) {
+    // One read of the PR gives the merge start_merged looks for and the head the brief names.
+    let line = match tagged(&it, "validate") || key_text(&it, "pr").is_empty() {
+        true => String::new(),
+        false => closers::head_state(slug, &waited(&it)).unwrap_or_default(),
+    };
+    match start_merged(slug, &it, Some(&line), wait) {
         Merged::GoOn => {}
         Merged::Busy => return Ok(MERGED),
         Merged::Closed(done, did) => {
@@ -133,16 +136,35 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     // start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief
     // reads the item it left.
     if stale_try(&it) {
-        match show_points(slug) {
+        match sys::show_points(slug) {
             Some(fresh) => it = fresh,
-            None => return Ok(stop(2, &format!("no queue item: {slug}"))),
+            None => {
+                return Ok(super::claude_start::refuse(
+                    2,
+                    &format!("no queue item: {slug}"),
+                ))
+            }
         }
     }
-    if let Some(why) = runs.live_why(&it) {
+    if let Some(why) = runs.live_why(&it).or_else(|| runs.remote_why(&it)) {
         let why = format!("{slug} {why}; it stays queued until that run ends");
-        return Ok(stop(LIVE, &why));
+        return Ok(super::claude_start::refuse(LIVE, &why));
+    }
+    if let Some(head) = pr_head(&waited(&it), &line) {
+        it.put("pr_head", Value::Str(head));
     }
     Ok(text_out(&it.to_json()))
+}
+
+/// `<pr> <head>`: the head its forge reads now of the one open PR the item waits on, which the brief
+/// names over the head a fix or land try stamped. Why: ucp-4835's restart was told its PR was green at
+/// 6e66a0d7, while its live session had pushed f2eda43f (ar-11526).
+fn pr_head(it: &Value, line: &str) -> Option<String> {
+    let pr = key_text(it, "pr");
+    let mut w = line.split_whitespace();
+    let (state, head) = (w.next()?, w.nth(1)?);
+    (!pr.is_empty() && !pr.contains(' ') && state == "OPEN" && head != "-")
+        .then(|| format!("{pr} {head}"))
 }
 
 /// Why a validate item (validate.rs) would run as its author: no author item (`after:`) or itself, or
@@ -260,6 +282,44 @@ impl Runs<'_> {
             && self.holds(&key_text(it, "slug"), &agent, &rt))
         .then(|| format!("is still live in its {agent} run"))
     }
+
+    /// Why the item may still be live on the host its last run was on (`ran_on:`, kept by the requeue),
+    /// asked there over fleet-host-run as reap asks a worker (settle.sh host_claude_live). A host that
+    /// answers live holds the item; any other answer lets the start go on, said when it is not a plain
+    /// none-live: a read that fails (ssh lost, past its bound, an unreadable registry, no /proc or
+    /// agent-core) may fail on every pass, and a hold on it would keep the item queued with no run
+    /// known to exist and nothing to settle it.
+    fn remote_why(&self, it: &Value) -> Option<String> {
+        let host = key_text(it, "ran_on");
+        let sessions = key_text(it, "sessions");
+        let ids: Vec<&str> = sessions.split(' ').filter(|s| !s.is_empty()).collect();
+        if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
+            return None;
+        }
+        let bin = crate::hosts::host_run();
+        let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
+        let mut words = vec![
+            bin.as_str(),
+            &host,
+            "timeout",
+            self.host_secs,
+            "bash",
+            "-c",
+            probe,
+            "host-claude-live",
+        ];
+        words.extend(ids);
+        match sys::read(&words, None).code {
+            0 => Some(format!(
+                "is still live in a Claude conversation on {host}, where it last ran"
+            )),
+            1 => None,
+            rc => {
+                say(TOOL, &format!("start: {host}, where {} last ran, could not say whether its run lives (exit {rc}), so it starts", key_text(it, "slug")));
+                None
+            }
+        }
+    }
 }
 
 /// The first, in sort order, of the conversations the item lists that is live.
@@ -272,7 +332,7 @@ fn live_sid(it: &Value, live: &[String]) -> Option<String> {
 }
 
 /// What a start does with an item whose `pr:` may have merged.
-enum Merged {
+pub(super) enum Merged {
     /// No PR merged that ends the item, so the start goes on.
     GoOn,
     /// Closed done: the item as closed, and what came of its row.
@@ -316,7 +376,7 @@ fn waited(it: &Value) -> Value {
 /// The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits `wait`
 /// seconds for that lock, not the loop's 600: a kick held the dispatch lock 10 min per close while a
 /// 22 min Sentinel pass ran, and every dispatch pass beside it was a NOOP (2026-11-29).
-fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merged {
+pub(super) fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merged {
     let pr = key_text(it, "pr");
     if pr.is_empty() || tagged(it, "validate") {
         return Merged::GoOn;
@@ -352,13 +412,13 @@ fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merge
             return Merged::GoOn;
         }
         sys::logline(&format!("start: queue item {slug} not started: its PR {pr} merged, and its close found a lock busy (exit 75, waited {wait}s); it stays queued for the next pass"));
-        stop(0, &format!("{slug} not started: its PR {pr} merged but its close found a lock busy; it stays queued"));
+        super::claude_start::refuse(0, &format!("{slug} not started: its PR {pr} merged but its close found a lock busy; it stays queued"));
         return Merged::Busy;
     }
     sys::logline(&format!(
         "start: queue item {slug} not started: its PR {pr} merged; closed done"
     ));
-    stop(
+    super::claude_start::refuse(
         0,
         &format!("{slug} not started: its PR {pr} already merged; closed done"),
     );
@@ -493,6 +553,38 @@ mod tests {
     }
 
     #[test]
+    fn the_head_named_is_the_one_open_pr_its_forge_read() {
+        let one = v(r#"{"pr":"o/a#1"}"#);
+        let line = "OPEN - f2eda43f PASS MERGEABLE - -";
+        assert_eq!(pr_head(&one, line).as_deref(), Some("o/a#1 f2eda43f"));
+        // merged or closed, no head read, no line, or several PRs: none
+        for l in ["MERGED abc f2eda43f", "OPEN - -", "OPEN", ""] {
+            assert_eq!(pr_head(&one, l), None, "{l}");
+        }
+        assert_eq!(pr_head(&v(r#"{"pr":"o/a#1 o/b#2"}"#), line), None);
+        assert_eq!(pr_head(&v("{}"), line), None);
+    }
+
+    #[test]
+    fn no_host_is_asked_for_an_item_that_last_ran_here_or_nowhere() {
+        let runs = Runs {
+            harnesses: "",
+            run_types: "",
+            threads: Path::new("/nonexistent"),
+            proc: Path::new("/nonexistent"),
+            host_secs: "0",
+        };
+        let here = crate::hosts::this_host();
+        for it in [
+            r#"{"sessions":"conv-old"}"#.to_string(),
+            format!(r#"{{"sessions":"conv-old","ran_on":"{here}"}}"#),
+            r#"{"ran_on":"elsewhere-host"}"#.to_string(),
+        ] {
+            assert_eq!(runs.remote_why(&v(&it)), None, "{it}");
+        }
+    }
+
+    #[test]
     fn a_resume_re_attaches_a_started_item_on_a_harness_that_resumes() {
         let d = crate::test_util::Scratch::new("startload");
         let map = d.0.join("h.json");
@@ -502,6 +594,7 @@ mod tests {
             run_types: "",
             threads: &d.0,
             proc: &d.0,
+            host_secs: "0",
         };
         let why = |it: &str| resume_check("x", &v(it), "th-1", &runs).unwrap_err();
         let (rc, said) = why(r#"{"state":"queued"}"#);

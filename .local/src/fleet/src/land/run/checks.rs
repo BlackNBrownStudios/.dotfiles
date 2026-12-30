@@ -80,6 +80,17 @@ fn lists_all(rollup: &Value, checks: &[Value]) -> bool {
 }
 
 impl Land {
+    /// The `checks` gate: the checks, on a head the base has not moved under; the gates after it judge that head.
+    pub(super) fn checks_gate(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_run()?;
+        } else {
+            self.checks_caught_up()?;
+        }
+        self.c.head = self.here();
+        Ok(())
+    }
+
     /// The wait for the PR's checks, on whichever forge holds it.
     pub(super) fn wait_checks(&mut self) -> Gate {
         let deadline = self.secs() + self.k.wait_timeout;
@@ -87,7 +98,7 @@ impl Land {
         self.unlisted = 0;
         loop {
             w.tries += 1;
-            self.wait_handoff()?;
+            self.wait_handoff("checks")?;
             if self.secs() >= w.deadline {
                 // gate: none
                 return fail(
@@ -153,7 +164,15 @@ impl Land {
         }
         self.net = 0; // a read that answered ends the run of lost ones: a long wait meets several separate bursts
         let ci = Ci::of_statuses(&got.out);
-        Ok(match ci.verdict {
+        // A red status ends the wait at once, whatever else still runs: a reusable workflow's caller status stays
+        // pending ("Blocked by required conditions") after its job fails, so the verdict never leaves PENDING
+        // (private #654 waited 3600 s, ar-11494). The reading keeps only the newest run of each context, so a red here is current.
+        let verdict = if ci.reds.is_empty() {
+            ci.verdict
+        } else {
+            "FAIL"
+        };
+        Ok(match verdict {
             "PASS" => {
                 println!("checks: green");
                 Read::Green
@@ -627,6 +646,17 @@ impl Land {
         true
     }
 }
+
+#[cfg(test)]
+pub(super) mod flow;
+#[cfg(test)]
+mod forgejo;
+#[cfg(test)]
+mod handoff;
+#[cfg(test)]
+mod none;
+#[cfg(test)]
+mod reds;
 
 #[cfg(test)]
 mod tests {

@@ -10,6 +10,11 @@
 pub mod api;
 pub mod remote;
 
+/// A commit's sha, or 7 or more characters of one.
+pub fn is_sha(s: &str) -> bool {
+    s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever `limit` asks for.
 pub const PAGE: usize = 50; // mechanism: the server's page cap, not a choice
 

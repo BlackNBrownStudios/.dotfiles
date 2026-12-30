@@ -103,7 +103,7 @@ raw_chat() {
   # The PROMPT file is the system message, unless its caller rendered it into the input (--rendered-prompt).
   : >"$RAW_TMP/sys"
   if [ -n "${AGENT_PROMPT:-}" ] && [ -z "${AGENT_PROMPT_RENDERED:-}" ]; then
-    prompt_expand "$AGENT_PROMPT" >"$RAW_TMP/sys" || return 78
+    agent-core prompt expand "$AGENT_PROMPT" >"$RAW_TMP/sys" || return 78
   fi
   # bounded: a number or flag with a null or zero default
   jq -n --arg m "${LLM_MODEL:-}" --rawfile s "$RAW_TMP/sys" --rawfile u "$RAW_TMP/in" \

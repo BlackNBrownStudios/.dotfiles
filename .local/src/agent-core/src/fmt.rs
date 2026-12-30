@@ -138,6 +138,12 @@ pub fn counted(n: usize, unit: &str) -> String {
     plural(n, unit, &format!("{unit}s"))
 }
 
+/// `x` to `places` decimals, the exact value rounded, a tie to the even digit. `* 10 | round / 10`
+/// instead lifts 0.285 to 0.29, because the product rounds before the round.
+pub fn round_to(x: f64, places: usize) -> f64 {
+    format!("{x:.places$}").parse().unwrap_or(x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

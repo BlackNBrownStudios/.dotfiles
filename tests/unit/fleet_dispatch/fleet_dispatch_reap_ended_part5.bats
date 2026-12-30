@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 228 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one, 15 for the three ar-10186 ones and 25 for the five ar-11170 ones; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -207,7 +206,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   echo '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' >> "$NOTES_INGEST"
   INVOCATION_ID=abc pull_read "$dir"
   assert_success
-  assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
+  assert_called "systemd-run --user --scope --expand-environment=no --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
   assert_called "scope TMPDIR=unset RUNTIME_DIRECTORY=unset"
   # A TMPDIR of the unit's own choosing outside its runtime dir stays.
   export RUNTIME_DIRECTORY="$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/tmp/own"

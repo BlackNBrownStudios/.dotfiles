@@ -1,5 +1,7 @@
 # Lifecycle: from idea to verified
 
+Findings beyond this doc: `kblab knowledge show core/agents/landing-and-worktrees`.
+
 A piece of work sits at one step, from a first idea to a goal proven live. The step is worked out from the artifacts and never stored, so it cannot drift from them. "Stage" is a different ladder: a project's maturity, in `~/.local/src/docs/stages.md`.
 
 Work enters at any step. A small fix is a row and never needs a brief. The table says what an artifact must meet if it exists.
@@ -14,7 +16,7 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 | landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
 | verified | the epic closed on proof of its outcome | `kblab board done <p> --proof` | `ptask done` refuses a PR alone |
 
-These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the list in `flow.json`): idea, brief, plan and epic come before it or enter it as wants through the inbox and the `intake` arrow; `rows` is the board (`QUEUE.md` "Board"), which the `promote` arrow turns into queue items that `dispatch` starts; `landed` is the `land` arrow; and `verified` follows done, when the epic closes on proof.
+These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the list in the pipeline): idea, brief, plan and epic come before it or enter it as wants through the inbox and the `intake` arrow; `rows` is the board (`QUEUE.md` "Board"), which the `promote` arrow turns into queue items that `dispatch` starts; `landed` is the `land` arrow; and `verified` follows done, when the epic closes on proof.
 
 ## What an epic is
 
@@ -50,6 +52,6 @@ A plan also names the board rows it answers on a lowercase `rows: <id>, <id>` li
 
 ## Merged is not done
 
-An epic whose leaves have all landed is ready to verify, and nothing closes it automatically. `fleet-dispatch` reap queues one verify item for it (`reconcile_epics`, with automation on for the profile), so it does not wait unseen: that session gathers proof of the outcome, a URL, a run or a screenshot, and closes the epic on it, posting one agent-ask only when the proof is the human's word. Its own story row carries `#of/<epic>`, so the item links the epic it checks, but a `check(epics)` row is no leaf of it: it neither holds the epic open nor counts toward the next verify. A part that does not work gets a gap row under the epic, with `goal:` and `check:` detail lines (without them the board keeps it in the Inbox and the epic stalls), and once those land the next verify is queued. `notes projects --roadmap <p> --json` lists each closed epic with that `proof`, and `verified` is false for one closed `--unverified`.
+An epic whose leaves have all landed is ready to verify, and nothing closes it automatically. `fleet-dispatch` reap queues one verify item for it (`reconcile_epics`, with automation on for the profile), so it does not wait unseen: that session gathers proof of the outcome, a URL, a run or a screenshot, and closes the epic on it, posting one agent-ask only when the proof is the human's word. Its own story row carries `#of/<epic>`, so the item links the epic it checks, but a `check(epics)` row is no leaf of it: it neither holds the epic open nor counts toward the next verify. A part that does not work gets a gap row under the epic, with `goal:` and `check:` detail lines (without them the board keeps it in the Inbox and the epic stalls), and once those land the next verify is queued. When its checks are spent (`DISPATCH_FIX_TRIES` runs, or one cancelled or closed) and no gap is live and no open ask names it, reap asks the human once per landing round, a question the judge can answer, recommending refile when the last check's note names a gap, else close: close it as it is, refile the gaps, or drop it (`dispatch/epicask.rs`). `notes projects --roadmap <p> --json` lists each closed epic with that `proof`, and `verified` is false for one closed `--unverified`.
 
 Who files an epic and who closes one: `~/.claude/skills/notes-system/SKILL.md`, "Project board".

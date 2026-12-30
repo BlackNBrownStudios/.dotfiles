@@ -8,7 +8,7 @@ use super::{conf, reads};
 use crate::bench::{sources, sources_read};
 use crate::clock;
 use crate::front::Verb;
-use std::fs;
+use crate::queue::requests::last_rundown;
 use std::path::PathBuf;
 
 /// The verbs the front runs itself: every other verb is the bash entry's.
@@ -25,19 +25,23 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("reds", super::reds::reds_verb),
     ("skills", super::reds::skills_verb),
     ("landed", super::reds::landed_verb),
-    ("forecast", super::epics_run::forecast_verb),
     ("epics", super::epics_run::epics_verb),
     ("throughput", super::throughput_run::throughput),
+    ("landing", super::landing_run::verb),
     ("bottleneck", super::bottleneck::verb),
     ("chain", super::chain_verbs::chain),
     ("pipeline", super::chain_verbs::pipeline),
     ("prio-defaults", super::chain_verbs::prio_defaults),
+    ("kpi", super::kpi_run::verb),
+    ("kept-step", super::kept_run::step_verb),
     ("ledger", super::ledger_run::verb),
     ("rules", super::rules_run::verb),
     ("asks", super::asks::verb),
     ("room", super::room::verb),
     ("gates", super::gate_rows::gates),
     ("board", super::board_run::verb),
+    ("models", super::models_run::models_verb),
+    ("effect", super::models_run::effect_verb),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.
@@ -78,27 +82,11 @@ fn queue(args: &[String]) -> i32 {
 
 /// The newest rundown's mtime, else the last BENCH_WINDOW_H hours: where `requests` starts when no `--since` says.
 fn since_default(now: i64) -> Result<i64, i32> {
-    let window = conf::whole("BENCH_WINDOW_H").map_err(|e| {
-        io::say(&e);
-        1
-    })?;
     let dir = conf::shepherd_dir().map_err(|e| {
         io::say(&e);
         2
     })?;
-    let newest = fs::read_dir(dir.join("rundowns"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
-        .max();
-    Ok(match newest {
-        Some(t) => t
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64),
-        None => now - window * 3600,
-    })
+    Ok(last_rundown(&dir).unwrap_or(now - crate::queue::requests::WINDOW_H * 3600))
 }
 
 /// `fleet-bench requests [--json] [--since T]`: the human's requests, from the queue, the fleet state

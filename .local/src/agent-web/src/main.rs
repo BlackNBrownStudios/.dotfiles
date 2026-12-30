@@ -286,6 +286,11 @@ async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
     actions::cap_children(child_data_limit());
+    // Live reader and writer CLIs at once: the two refresh slots, the warm's step, and a few
+    // cold reads and clicks. A slow one past RUN_MAX keeps its place until it ends, so under load
+    // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
+    const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
+    actions::limit_children(CHILDREN_MAX);
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
@@ -1134,13 +1139,12 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The reads that head the front pages: the Overview's vitals and sections, then Home's card grid.
+/// The reads that head the front pages: the Overview's vitals, sections and Directory.
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
         .route("/api/overview", get(cards::overview))
         .route("/api/directory", get(directory))
-        .route("/api/home/cards", get(cards::get))
 }
 
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {

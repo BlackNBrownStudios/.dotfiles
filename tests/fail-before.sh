@@ -63,7 +63,7 @@ BATS="$TESTS/vendor/bats-core/bin/bats"
 # cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches. A hunk that
 # only deletes lines touches the block it deleted from. When no block is touched but an added or changed
 # line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
-# outside blocks, changes only comments there (a `# shard-seconds:` declaration), or changes only the
+# outside blocks, changes only comments there (a note), or changes only the
 # mode, counts none. A `# bats ...` directive is not a comment: it changes which cases run. Why: a
 # declaration edit counted every case of four heavy files, about 3,100 s on one pool pod, cut at the
 # job's 10-minute guard (PR #4896, ar-7879). raw is the description as written, what bats
@@ -109,7 +109,7 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # A tracked link into a crate's build (.local/bin/agent-queue -> ../src/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
-# the base's builds (tests.yml's fail-before job downloads them there, ar-8489), and crate_borrow copies
+# the base's builds (tests.yml's fail-before job puts them there, ar-8489), and crate_borrow copies
 # each in. A copy whose --version refuses still runs its exec'd verbs, so that only warns. Without a
 # base build the links dangle, the verdict says so, and a case that runs one fails from a missing piece.
 # shellcheck source=../.local/lib/crate-links.sh

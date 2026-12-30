@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    /// Whether the page shown draws a Boards read: the card tabs, Projects and Tasks (the fleet state),
+    /// Whether the page shown draws a Boards read: Home and the Overview, Projects and Tasks (the fleet state),
     /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
     /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
     /// Shepherd read their own (rule 10).
@@ -11,7 +11,7 @@ impl App {
         match self.tab {
             Tab::Projects | Tab::Tasks | Tab::Log | Tab::Flow => true,
             Tab::Reports => self.on.reports == "rundowns",
-            t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
+            t => t.home_reads() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
     }
 
@@ -39,17 +39,6 @@ impl App {
             let day = self.day.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Boards(Box::new(Boards::read(&f, day.as_deref()))));
-            });
-        }
-    }
-
-    /// fleet-bench writes no file to watch, so the Sessions tab reads it on the tick, and only
-    /// while it is shown: each read is a `fleet-bench forecast --json` over the progress history.
-    pub fn read_forecast(&mut self) {
-        if self.forecast_read.want() {
-            let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Forecast(Box::new(Forecast::read())));
             });
         }
     }
@@ -798,17 +787,14 @@ impl App {
         }
     }
 
-    /// The shown Sessions inner tab's read, and only its: the sessions and their forecast, the
+    /// The shown Sessions inner tab's read, and only its: the sessions, the
     /// runners (or the open runner's page), or the shepherd's ledger.
     pub fn read_sessions_shown(&mut self) {
         match self.sessions_inner {
             "runners" => self.read_fleet_shown(),
             "shepherd" => self.read_shepherd(),
             "lanes" => self.read_lanes(),
-            _ => {
-                self.read_forecast();
-                self.read_sessions();
-            }
+            _ => self.read_sessions(),
         }
     }
 
@@ -1114,7 +1100,9 @@ impl App {
         if self.tasks_read.done() {
             self.read_tasks();
         }
-        self.read_sprint_due();
+        self.open_wanted();
+        self.want_proj_page();
+        self.read_inner_due();
     }
 
     /// The rows and the cards are read through `notes board --json` (hub_core::tasks) and
@@ -1344,9 +1332,11 @@ impl App {
         )
     }
 
-    /// Open the project a `hub tab projects <name>` named, once the cards are read.
+    /// Open the project a `hub tab projects <name>` named, once the cards, the queue that orders
+    /// them and the feed that lists the sprint windows have all answered. The caller asks for the
+    /// project's page (`want_proj_page`): `--once` has read it already.
     pub(super) fn open_wanted(&mut self) {
-        if self.projects.is_none() {
+        if self.projects.is_none() || self.queue.is_none() || self.tasks.is_none() {
             return;
         }
         if let Some(name) = self.pv.want.take() {
@@ -1361,7 +1351,7 @@ impl App {
             self.read_deliverables_due();
             self.read_ladder_due();
             self.read_coverage_due();
-            self.read_sprint_due();
+            self.read_inner_due();
         }
     }
 
@@ -1439,7 +1429,7 @@ impl App {
             });
         }
     }
-    /// Sessions' Lanes: fleet-bench's canary grades joined with its real work. The answer is
+    /// Sessions' Lanes: fleet-bench's real work by harness and model. The answer is
     /// kept for `Lanes`' `Kept::KEEP_SECS`, so most of these reads are a file read.
     pub fn read_lanes(&mut self) {
         if self.polls.lanes.read.want() {

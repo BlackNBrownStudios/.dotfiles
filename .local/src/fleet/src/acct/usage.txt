@@ -54,7 +54,7 @@ the report verbs in cli.rs):
                        # host's claude-acct asks the host a row's host= names for it (route.rs read_remote)
   claude-acct check tokens # a line per token that is missing, expired or expiring within 30 days (token-expiry reads them), exit 1, 2 when rbw cannot be read
   claude-acct check usage  # one line, exit 1 when an account cannot be read live, cache or not (the Sentinel watch probes)
-  claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one source.ALERT leaves out only when unread)
+  claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one with alert=off only when unread)
   claude-acct check underuse [source...]
                        # one line, exit 1 when a paced source resets within 48 hours with
                        # its use 25 points or more under its week gone
@@ -75,7 +75,7 @@ the report verbs in cli.rs):
                        # keeping the pane; the resume goes to ~/.agent/parked/<key>, with
                        # why=<reason>, the park's owner (default park, which takes only a
                        # dispatched session; human, the hub's Park of any session; fleet-dispatch's
-                       # preempt writes preempt, fleet-shepherd's budget checkpoint budget) and
+                       # PR wait writes pr, fleet-shepherd's budget checkpoint budget) and
                        # for=<slug>, the queue item the park made room for. --why pr --pr <ref>
                        # parks a dispatched session on its PR wait (an open PR, per the PR store):
                        # pr=<ref> goes in the ledger, and fleet-dispatch resumes it on that PR's merge,
@@ -84,8 +84,7 @@ the report verbs in cli.rs):
   claude-acct cancel-ci <key>|--all   # that cancel for a parked session; --all takes why=human only
   claude-acct unpark <target> [--event merged|closed|red]|--all
                        # resume a parked session in its pane, on the account pick returns now;
-                       # --all leaves preempt and pr parks to fleet-dispatch (unpark_preempted,
-                       # unpark_pr_waits) and budget parks to an unpark by name. --event names what
+                       # --all leaves pr parks to fleet-dispatch (unpark_pr_waits) and budget parks to an unpark by name. --event names what
                        # woke a pr park, so its resume prompt says the next step
                        # <target> is [server/]session[:window] or a pane id (%N). A session
                        # holds one claude; a window or pane picks one claude in a shared
@@ -96,7 +95,7 @@ the report verbs in cli.rs):
                        # (its mode footer), answering the folder trust prompt on the way
 
 Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
-Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
+Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [alert=off] [host=a,b]`
 per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, usage-source), for every source that is not a Claude account (read by claude-acct only; cl and
 agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
@@ -108,8 +107,8 @@ a route with a deployment budget to the runs that budget carries a window (route
 --model route once its requests since 00:00 UTC reach it (route.rs route_rpd); parent names a pool the source spends inside:
 a source has room only when its parent does. A harness is tied to its source by `source` in
 harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
-treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
-parent, host or priority) is the setting source.<name>.<opt>: a live override of it wins over the line (sources.rs).
+treat all sources alike. Each source is in exactly one of the two files. alert=off keeps `check pace`
+from tripping on the source over pace.
 One account per session via CLAUDE_CONFIG_DIR, signed in by its setup token: a long-lived token in
 rbw (`claude-acct setup-token`) that every launch exports as CLAUDE_CODE_OAUTH_TOKEN. There is no
 /login and no .credentials.json read: nothing here signs an account in any other way.

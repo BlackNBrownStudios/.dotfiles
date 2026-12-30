@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agentctl-session-outcomes, PRs and reports: pr-link records, reverts, Forgejo claims, detectors, activity and the worst, ran, ended and card reports.
 # One of the tests/unit/session_outcomes/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 92 (estimated by test share of the old session_outcomes.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -642,6 +641,15 @@ EOF
   assert_equal "$(field a '[.account, (.models | join(",")), .cost_by_model.m1] | @tsv')" "$(printf 'claude-work\tm1,m2\t0.75')"
   assert_equal "$(field a '.uses | keys | join(",")')" 'skills,slash,subagents'
   assert_equal "$(field b '[.account, .models, .cost_by_model] | tojson')" '[null,null,null]'
+}
+
+@test "row: subagent_runs is each subagent transcript's type, model and start; none for a session that ran none (ar-11085)" {
+  mkdir -p "$TR/a/subagents"
+  echo '{"agentType":"Explore","model":"inherit"}' > "$TR/a/subagents/agent-1.meta.json"
+  echo '{"type":"assistant","timestamp":"2026-10-19T00:00:00.000Z","message":{"model":"claude-sonnet-5-5","content":[]}}' > "$TR/a/subagents/agent-1.jsonl"
+  "$SUBJECT" run
+  assert_equal "$(field a '.subagent_runs | tojson')" '[{"type":"Explore","model":"claude-sonnet-5-5","at":"2026-10-19T00:00:00.000Z"}]'
+  assert_equal "$(field b '.subagent_runs | tojson')" '[]'
 }
 
 @test "friction counts nudges and CI reds before merge; worst --json says why, weights included" {

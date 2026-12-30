@@ -1,28 +1,12 @@
-//! headroom.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
+//! The depth 1 reads over the runner state (plan P217): the count of passes whose
 //! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
-//! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (headroom.sh)
-//! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (headroom.sh)
+//! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs. The
+//! starved probe (starved.rs) reads `kept` and `row_state_failing` natively.
 
-use super::op::{int, lines, Ops};
-use crate::call::need;
 use crate::clock;
 use crate::json::{self, Value};
 use std::path::Path;
-
-pub(super) const OPS: &Ops = &[
-    ("row-state-failing", &["--file", "--min"], 0, |c| {
-        let kept = kept(Path::new(need(c, "--file")?), int(c, "--min")?);
-        lines(kept.map(|t| row_state_failing(&t)).unwrap_or_default())
-    }),
-    ("stalled-full", &["--target"], 0, |c| {
-        let target = int(c, "--target")?;
-        lines(stalled_full(&c.stdin_text()?, target).into_iter().collect())
-    }),
-];
 
 /// kept_read: the snapshot's text while it is under `min` minutes old (`find -mmin -<min>`) and not
 /// empty; None when it is older, missing or empty, or `min` is 0.
@@ -107,17 +91,14 @@ pub fn row_state_failing(kept: &str) -> Vec<String> {
     ]
 }
 
-/// stalled_full's line over live_counts' object (live_sessions.rs counts): the fleet holds `target` or more live sessions and more than half of its live dispatch
+/// The jam line over live_counts' object (live_sessions.rs counts): more than half of the live dispatch
 /// sessions read STALLED; None else, and for no object (a document that was missing or stale).
-pub fn stalled_full(counts: &str, target: i64) -> Option<String> {
+pub fn stalled_most(counts: &str) -> Option<String> {
     let v = json::values(counts).into_iter().next()?;
-    let live = v.at("live");
     let (stalled, dispatch) = (v.at("stalled").as_f64()?, v.at("dispatch").as_f64()?);
-    let at_target = json::cmp(live, &Value::Num(target as f64)).is_ge();
-    (at_target && stalled * 2.0 > dispatch).then(|| {
+    (stalled * 2.0 > dispatch).then(|| {
         format!(
-            "dispatch is at its pace target ({} live sessions, the target is {target}) with {} of its {} live dispatch sessions STALLED, holding the slots so nothing starts (fleet-sessions close gives the verdict on each)",
-            live.text(),
+            "no run unit is free and {} of {} live dispatch sessions are STALLED, holding room others wait for (fleet-sessions close gives the verdict on each)",
             v.at("stalled").text(),
             v.at("dispatch").text()
         )
@@ -126,7 +107,7 @@ pub fn stalled_full(counts: &str, target: i64) -> Option<String> {
 
 /// stage_stopped's line for one `<stage>\t<stage_held output>` row (`held: <res> since <since>
 /// <why>`, read as bash's `read -r _ res _ since why`): "Promote held since <since> <why>. Clears
-/// with agent-hold release <res>.", or None for a row with no tab.
+/// with kblab hold release <res>.", or None for a row with no tab.
 pub fn stage_line(row: &str) -> Option<String> {
     let (s, out) = row.split_once('\t')?;
     let mut first = s.chars();
@@ -147,7 +128,7 @@ pub fn stage_line(row: &str) -> Option<String> {
     let clears = if since == "-" {
         "Clears once its switch can be read.".to_string()
     } else {
-        format!("Clears with agent-hold release {res}.")
+        format!("Clears with kblab hold release {res}.")
     };
     let why = if why.is_empty() {
         "by nobody named"
@@ -229,26 +210,25 @@ mod tests {
     }
 
     #[test]
-    fn stalled_full_trips_at_the_target_with_most_dispatch_sessions_stalled() {
+    fn stalled_most_trips_when_most_dispatch_sessions_are_stalled() {
         let c = r#"{"live":10,"needs":0,"working":4,"dispatch":8,"stalled":5}"#;
         assert_eq!(
-            stalled_full(c, 10).as_deref(),
-            Some("dispatch is at its pace target (10 live sessions, the target is 10) with 5 of its 8 live dispatch sessions STALLED, holding the slots so nothing starts (fleet-sessions close gives the verdict on each)")
+            stalled_most(c).as_deref(),
+            Some("no run unit is free and 5 of 8 live dispatch sessions are STALLED, holding room others wait for (fleet-sessions close gives the verdict on each)")
         );
-        // NEGATIVE CONTROL: under the target, half stalled, no document
-        assert_eq!(stalled_full(c, 11), None);
+        // NEGATIVE CONTROL: half stalled, no document
         assert_eq!(
-            stalled_full(r#"{"live":10,"dispatch":8,"stalled":4}"#, 10),
+            stalled_most(r#"{"live":10,"dispatch":8,"stalled":4}"#),
             None
         );
-        assert_eq!(stalled_full("", 10), None);
+        assert_eq!(stalled_most(""), None);
     }
 
     #[test]
     fn a_held_stage_says_since_when_and_what_clears_it() {
         assert_eq!(
             stage_line("promote\theld: promote since 2026-12-20T10:00 by agent-9: a red").as_deref(),
-            Some("Promote held since 2026-12-20T10:00 by agent-9: a red. Clears with agent-hold release promote.")
+            Some("Promote held since 2026-12-20T10:00 by agent-9: a red. Clears with kblab hold release promote.")
         );
         assert_eq!(
             stage_line("registry\theld: registry since - by stage-registry: names no hold").as_deref(),
@@ -256,7 +236,7 @@ mod tests {
         );
         assert_eq!(
             stage_line("land\theld: land since 2026-12-20T10:00").as_deref(),
-            Some("Land held since 2026-12-20T10:00 by nobody named. Clears with agent-hold release land.")
+            Some("Land held since 2026-12-20T10:00 by nobody named. Clears with kblab hold release land.")
         );
         // NEGATIVE CONTROL: a row with no tab is no stage
         assert_eq!(stage_line("promote held: promote since - x"), None);

@@ -37,3 +37,4 @@ lines=$(list) || { notify "could not reach $base"; exit 1; }
 choice=$(sort -f <<<"$lines" | menu "bookmarks") || exit 0
 url=${choice##*  |  }
 [ -n "$url" ] && xdg-open "$url" >/dev/null 2>&1 &
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

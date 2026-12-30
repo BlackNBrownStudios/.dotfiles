@@ -6,6 +6,8 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/gh_annotations'
+  ANN_DIR=$BATS_TEST_TMPDIR
   # shellcheck source=../../.local/lib/pr-ci.sh
   . "$BATS_TEST_DIRNAME/../../.local/lib/pr-ci.sh"
 }
@@ -78,12 +80,6 @@ reading() {
   assert_output 'PASS false -'
 }
 
-# ann <job id> <message>... -> the failure annotations gh api answers for that check run, the runner's own
-# "Process completed" line after them, as GitHub adds it to every failed step
-ann() {
-  local id=$1; shift
-  { printf '%s\n' "$@" "Process completed with exit code 1."; } | jq -Rsc 'split("\n")[:-1] | map({annotation_level: "failure", message: .})' > "$BATS_TEST_TMPDIR/ann.$id"
-}
 # A job's own read (gh api .../actions/jobs/<id> --jq <filter>) answers $BATS_TEST_TMPDIR/job.<id>, which steps writes.
 gh() {
   echo "gh $*" >> "$BATS_TEST_TMPDIR/calls.log"
@@ -342,16 +338,18 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 2'
 }
 
-# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build or upload step of a
+# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
-@test "PR_CI_PULL_CUT names the test, build and upload steps cut at their own timeout-minutes, and no other step" {
+# A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
+@test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
   local lines line
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
     for s in jobs[j]["steps"]:
         does = s.get("run", "") + s.get("uses", "")
-        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s:
+        saves = s.get("with", {}).get("mode") == "save"
+        if (saves or any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
   assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)
@@ -450,4 +448,14 @@ PASS_LOW=(SUCCESS 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)
   run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" \
     "$(job 'gate guard' '' 50916519708 0001-01-01T00:00:00Z 0001-01-01T00:00:00Z)"
   assert_output 'PENDING false -'
+}
+
+@test "twins: a higher id's job cancelled while the lower id's ran and failed leaves that failure a code red (ar-11519)" {
+  run verdict "$(job lint FAILURE 7 2026-12-21T22:00:00Z 2026-12-21T22:05:00Z)" \
+    "$(job lint CANCELLED 8 2026-12-21T22:00:01Z 2026-12-21T22:00:02Z)"
+  assert_output 'FAIL false 7'
+  # NEGATIVE CONTROL: a cancel begun once the failure had ended is the newest run's verdict
+  run verdict "$(job lint FAILURE 7 2026-12-21T22:00:00Z 2026-12-21T22:05:00Z)" \
+    "$(job lint CANCELLED 8 2026-12-21T22:10:00Z 2026-12-21T22:10:01Z)"
+  assert_output 'FAIL true 8'
 }

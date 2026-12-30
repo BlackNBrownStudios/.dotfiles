@@ -188,6 +188,7 @@ impl App {
             match self.pv.inner {
                 "overview" => "j/k pick a system  Enter its epics  F lists Needs you  Esc back  ",
                 "deliverables" => "j/k pick  Enter the epic's rows  / search  f chip  s sort  S flip  x clear  Esc clear, back  ",
+                "changelog" => "[ older  ] newer  j/k scroll  Esc back  ",
                 "departments" => "[ ] pick a department  j/k scroll  Esc back  ",
                 _ => "j/k scroll  Esc back  ",
             }
@@ -235,7 +236,7 @@ impl App {
                 "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
             ),
             "lanes" if self.polls.lanes_table.typing.is_some() => {
-                "type a query (harness:codex vs_claude:below -model:x), Enter applies, Esc drops it"
+                "type a query (harness:codex -model:x), Enter applies, Esc drops it"
                     .into()
             }
             "lanes" => format!(
@@ -479,7 +480,7 @@ impl App {
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
             (Tab::Overview, _, i) => self.root_page(i.as_ref(), w),
-            (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
+            (Tab::Home, ..) => self.home_page(now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows. Only Rows reads the board, so the
             // other inner tabs draw while it is read or failed.
@@ -535,7 +536,7 @@ impl App {
                 l.insert(0, self.sessions_strip(w));
                 (l, at)
             }
-            // Lanes: each harness and model's canary grade beside its real work, under the strip.
+            // Lanes: each harness and model's real work, under the strip.
             "lanes" => {
                 let mut l = crate::lanestab::page(
                     self.polls.lanes.data.as_ref(),
@@ -570,13 +571,8 @@ impl App {
         (crate::overviewtab::page(i, cards, self.p, w), vec![])
     }
 
-    /// Home: the cards, the night shift and the open proposals on one page.
-    fn home_page(
-        &self,
-        i: Option<&Infra>,
-        now: i64,
-        w: usize,
-    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+    /// Home: what needs you, the night shift and the open proposals on one page.
+    fn home_page(&self, now: i64, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let mut home = self.home_build();
         match &self.proposals {
             Some(open) => home.set_proposals(open),
@@ -586,21 +582,11 @@ impl App {
             night: self.night.as_ref(),
             fixes: &self.fixes,
         };
-        // Only the work site's cards; the rest are the Overview's (`cards::site`).
-        let grid = hub_core::cards::site(&self.home_cards(&home, i), "work");
         let chain = self
             .queue
             .as_ref()
             .map(|q| hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now));
-        let l = hometab::page(
-            &home,
-            (chain.as_ref(), &grid),
-            &self.hv,
-            &night,
-            self.p,
-            now,
-            w,
-        );
+        let l = hometab::page(&home, chain.as_ref(), &self.hv, &night, self.p, now, w);
         (l, vec![])
     }
 
@@ -719,7 +705,7 @@ impl App {
             // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
-                Some(c) => self.cv.lines(c, self.p, now, w),
+                Some(c) => self.cv.lines(c, self.p, w),
             },
             // Daily's outbox view: the outbox and today's intake steps (outboxtab.rs); Enter
             // edits the file.
@@ -933,7 +919,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let table = self.controls.lines(self.p, now, w);
+        let table = self.controls.lines(self.p, w);
         let mut l = vec![self.sessions_strip(w)];
         match b {
             None => {
@@ -1068,21 +1054,18 @@ impl App {
         } else {
             (area, None)
         };
-        let status = self.sv.status(s, self.p);
-        let table = self.sv.table(s, self.p, list.width as usize, true);
+        let drawn = self.sv.drawn(s, self.p, list.width as usize, true);
         let h = (list.height as usize)
-            .saturating_sub(status.len() + 1)
+            .saturating_sub(drawn.top.len() + 1)
             .max(1);
         self.page = h;
-        let mut lines = status;
-        lines.extend(self.sv.table.window(table, h));
+        let mut lines = drawn.top;
+        lines.extend(self.sv.table.window(drawn.list, h));
         f.render_widget(Paragraph::new(lines), list);
-        let row = self.sv.shown(s).get(self.sv.table.sel).copied();
-        if let (Some(area), Some(r)) = (pane, row) {
-            let lines = schedules::detail(r, self.p, s.at, area.width as usize);
-            let max = lines.len().saturating_sub(area.height as usize);
+        if let Some(area) = pane.filter(|_| !drawn.detail.is_empty()) {
+            let max = drawn.detail.len().saturating_sub(area.height as usize);
             self.sv.down = self.sv.down.min(max);
-            let shown: Vec<Line> = lines.into_iter().skip(self.sv.down).collect();
+            let shown: Vec<Line> = drawn.detail.into_iter().skip(self.sv.down).collect();
             f.render_widget(Paragraph::new(shown), area);
         }
     }

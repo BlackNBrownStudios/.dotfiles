@@ -23,11 +23,6 @@ pub const BAD_BY: &str = "agent-ask: --by is human, judge, shepherd or agent";
 const USAGE: &str =
     "usage: agent-ask answer [--by human|judge|shepherd|agent] [--quote words] <id> <answer...>";
 
-/// The first `n` characters of `s` (`cut -c1-n`).
-pub(crate) fn first(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
-
 /// The one option of `options` the text names, when it names exactly one (`named_option`).
 pub(crate) fn named_option(options: &str, text: &str) -> Option<String> {
     match named_options(options, text).as_slice() {
@@ -75,7 +70,10 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
     if pipe_fields(ask.get("set")).iter().all(|s| s.is_empty()) {
         return None;
     }
-    let (id, q) = (ask.get("id"), first(ask.get("question"), 120));
+    let (id, q) = (
+        ask.get("id"),
+        crate::store::text::cut(ask.get("question"), 120),
+    );
     Some(format!(
         "agent-ask: ask {id} (\"{q}\") stays pending: some of its options set a setting only the human applies, and the message just sent picks none. Answer the human in chat; the ask waits for their pick on agent-web."
     ))
@@ -185,6 +183,8 @@ fn beside_blocked(env: &Env, f: &Path, id: &str, say: Say) -> bool {
     true
 }
 
+/// `human_answer` is the lasting copy: delivery clears `delivery_answer`, and `judge_override` holds
+/// only the first option they named, so a later or free-text answer had nowhere to stay (ar-10766).
 fn queue_beside(env: &Env, f: &Path, said: &str) {
     let now = env.now_iso();
     sys::fm_set(
@@ -193,6 +193,7 @@ fn queue_beside(env: &Env, f: &Path, said: &str) {
             ("delivery", "queued"),
             ("delivery_at", &now),
             ("delivery_answer", said),
+            ("human_answer", said),
         ],
     );
     env.changed();
@@ -332,6 +333,12 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
                     ("judge_override_at", &now),
                 ],
             );
+            // Newer than any answer they gave before it; kept leaves the judge's standing. On a
+            // pending ask their full words become the ask's own answer, so no copy is made.
+            if !pending {
+                let over = if other { pick.as_str() } else { "" };
+                sys::fm_set(file, &[("human_answer", over)]);
+            }
             env.changed();
             // A standing order's answer is the human's own rule, not a judge cell: nothing to demote.
             if other && ask.get("standing_order").is_empty() {
@@ -513,6 +520,6 @@ mod tests {
     fn a_text_names_one_option_or_none() {
         assert_eq!(named_option("keep|drop", "drop"), Some("drop".into()));
         assert_eq!(named_option("keep|drop", "keep or drop"), None);
-        assert_eq!(first("abcdef", 3), "abc");
+        assert_eq!(crate::store::text::cut("abcdef", 3), "abc");
     }
 }

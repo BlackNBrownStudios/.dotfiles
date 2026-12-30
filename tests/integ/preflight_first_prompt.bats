@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 # session-preflight.sh on UserPromptSubmit: the first prompt of a session gets the project's lessons
 # that match it (a dispatched session's: its item title), less the ones turn 1 already carried,
-# logged as delivered; a later prompt and a prompt nothing matches get nothing.
+# logged as delivered, and up to 2 hub pages it matches; a later prompt and a prompt nothing matches get nothing.
 
 setup() {
+  bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
@@ -166,4 +167,88 @@ prompt() { # SID PROMPT
   AGENT_QUEUE_ITEM=x-p2 run prompt s9 "did we finish the agent-runtime board ledger cut"
   assert_success
   assert_output ""
+}
+
+# hub_fixture: the hint's conf beside the hook and a kblab that answers `knowledge search` with
+# $SANDBOX/search.json (the arguments after `search` appended to $SANDBOX/queries) and `knowledge list <d>`
+# with $SANDBOX/list.json; a $SANDBOX/fail file makes search fail, a $SANDBOX/listfail one list.
+hub_fixture() {
+  cp "$REPO_ROOT/.config/shared-hooks/knowledge-hint.conf" "$DEPLOY/"
+  cat > "$SANDBOX/bin/kblab" <<STUB
+#!/usr/bin/env bash
+case "\$2" in
+  search) [ ! -e "$SANDBOX/fail" ] || exit 1; printf '%s\n' "\${*:3}" >> "$SANDBOX/queries"; cat "$SANDBOX/search.json" ;;
+  list) [ ! -e "$SANDBOX/listfail" ] || exit 1; cat "$SANDBOX/list.json" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/kblab"
+  # The core page twice (two of its sections), a core page under the cut-off, the session's own project
+  # page, another project's and a health page, both scored high.
+  cat > "$SANDBOX/search.json" <<'JSON'
+[{"name":"core/ops/ci","score":30.1},{"name":"core/ops/ci","score":22},
+ {"name":"projects/other/secret","score":29},{"name":"subjects/health/sleep","score":28},
+ {"name":"projects/repo/release","score":21},{"name":"core/ops/deploys","score":14.9}]
+JSON
+  printf '[{"name":"core/ops/ci","summary":"How CI runs\\nand fails"},{"name":"projects/repo/release","summary":"%s"}]\n' \
+    "$(printf 'word %.0s' $(seq 60))" > "$SANDBOX/list.json"
+}
+
+hint_lines() { jq -r .hookSpecificOutput.additionalContext <<<"$1" | grep '^Hub page for this work: ' || true; }
+
+@test "the first prompt names up to 2 hub pages over the cut-off, core and its own project's only, with their summaries" {
+  hub_fixture
+  run prompt h1 "why is ci red on the waybar chip width $(seq -s ' ' 1 30)"
+  assert_success
+  ctx=$(jq -r .hookSpecificOutput.additionalContext <<<"$output")
+  [[ "$ctx" == "## Lessons for this work"* ]] || fail "the lessons lead: $ctx"
+  run hint_lines "$output"
+  assert_line --index 0 'Hub page for this work: `kblab knowledge show core/ops/ci`: How CI runs and fails'
+  assert_line --index 1 --regexp '^Hub page for this work: `kblab knowledge show projects/repo/release`: (word ){39}word\.\.\.$'
+  [ "${#lines[@]}" = 2 ] || fail "more than 2 pages: $output"
+  [[ "$output" != *other/secret* && "$output" != *health* && "$output" != *deploys* ]] || fail "a page that never shows: $output"
+  # The query is the prompt's first 12 distinct words, after `--`.
+  run cat "$SANDBOX/queries"
+  assert_output -- "--json -n 20 -- why is ci red on the waybar chip width 1 2 3"
+}
+
+@test "a prompt that starts with a dash is a query, a conf with no final newline reads whole, a page with no summary is still named" {
+  hub_fixture
+  printf '%s' "$(cat "$DEPLOY/knowledge-hint.conf")" > "$DEPLOY/knowledge-hint.conf"
+  touch "$SANDBOX/listfail"
+  run --separate-stderr prompt h7 "- fix the flaky check on main"
+  assert_success
+  run hint_lines "$output"
+  assert_line --index 0 'Hub page for this work: `kblab knowledge show core/ops/ci`'
+  assert_line --index 1 'Hub page for this work: `kblab knowledge show projects/repo/release`'
+  run cat "$SANDBOX/queries"
+  assert_output -- "--json -n 20 -- - fix the flaky check on main"
+}
+
+@test "no page over the cut-off, a failed search and no conf add no hub page; a queued item is searched on its title" {
+  hub_fixture
+  echo '[{"name":"core/ops/ci","score":15}]' > "$SANDBOX/search.json"
+  run prompt h2 "set up the kubernetes ingress"
+  assert_success
+  assert_output ""
+  touch "$SANDBOX/fail"
+  run --separate-stderr prompt h3 "set up the kubernetes ingress"
+  assert_success
+  assert_output ""
+  [[ "$stderr" == *"kblab knowledge search failed"*"so no hub page is named"* ]] || fail "the miss is not said: $stderr"
+  rm "$SANDBOX/fail"
+  hub_fixture
+  rm "$DEPLOY/knowledge-hint.conf"
+  run prompt h4 "set up the kubernetes ingress"
+  assert_output ""
+  # A queued item's run is searched on its title, not its brief.
+  rm -f "$SANDBOX/queries"
+  cp "$REPO_ROOT/.config/shared-hooks/knowledge-hint.conf" "$DEPLOY/"
+  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' "'{\"title\":\"x P2: fix the ci red\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  echo '[{"name":"core/ops/ci","score":16}]' > "$SANDBOX/search.json"
+  AGENT_QUEUE_ITEM=x-p2 run prompt h6 "Phase 2 of the plan /home/x/ci.md: do it"
+  run hint_lines "$output"
+  assert_output 'Hub page for this work: `kblab knowledge show core/ops/ci`: How CI runs and fails'
+  run cat "$SANDBOX/queries"
+  assert_output -- "--json -n 20 -- fix the ci red"
 }

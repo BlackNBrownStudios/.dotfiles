@@ -1,47 +1,19 @@
-//! What the ladder reads and says with no program of its own: the canary top-up's idle stamp, the
-//! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
+//! What the ladder reads and says with no program of its own: the line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
 //! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
 //! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
+//! (provider_hold_scan) stays bash in lib/trainee.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{self, int, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
-use crate::call::{emit, need, say, Call};
+use crate::call::{emit, need, say};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::text::find;
 use std::path::{Path, PathBuf};
-
-/// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
-/// week's and under `min` minutes old at `now`. Every lane such a top-up skipped waits on a source's
-/// room, a provider hold, a spent monthly quota or a lane with no source, and its week's set queued
-/// already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
-/// cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about
-/// 20s (ar-7459). A new week asks at once, since its set is not queued yet. Bash's `read` refused a
-/// file with no newline (the writer always ends its line), and read the rest of the line as the
-/// epoch, so a third word is no number.
-pub fn canary_idle(stamp: &str, now: i64, min: i64) -> bool {
-    let Some((line, _)) = stamp.split_once('\n') else {
-        return false;
-    };
-    let line = line.trim_matches([' ', '\t']);
-    let (week, at) = line
-        .split_once([' ', '\t'])
-        .map_or((line, ""), |(w, a)| (w, a.trim_matches([' ', '\t'])));
-    if week != clock::local_iso_week(now)
-        || at.is_empty()
-        || !at.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    at.parse::<i64>()
-        .is_ok_and(|at| now.saturating_sub(at) < min.saturating_mul(60))
-}
 
 /// The run-result line of a review hand-off's patch: its files and its added and removed lines,
 /// counting no header line of a file's diff (`---`/`+++`) until its first hunk.
@@ -221,7 +193,9 @@ pub fn run_log(log: &[u8], ids: &[String]) -> Vec<u8> {
 
 /// ladder.sh `ladder_counts`: the active items of agent `harness` that a ladder run took (their
 /// `trainee` or `direct` starts `<harness>:`) and whose run is under way: past queued, not running.
-/// A `trainee` or `direct` that is no string is the jq's `startswith` error.
+/// One that records a PR (`open_pr:` or `pr:`) was approved and only waits on CI to merge, so it holds
+/// no `max_waiting` place: two approved diffs on a slow CI queue shut agy-claude for 16 hours on
+/// 2026-12-22 (ar-11529). A `trainee` or `direct` that is no string is the jq's `startswith` error.
 pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     let prefix = format!("{harness}:");
     let empty = Value::Str(String::new());
@@ -231,6 +205,8 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
         if state == Some("queued")
             || state == Some("running")
             || it.at("agent").as_str() != Some(harness)
+            || !super::key_text(it, "open_pr").is_empty()
+            || !super::key_text(it, "pr").is_empty()
         {
             continue;
         }
@@ -249,14 +225,11 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     Ok(n)
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("ladder-counts", &["--harness"], 0, |c| {
-        let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
-        emit(n.to_string());
-        Ok(0)
-    }),
-];
+pub(crate) const OPS: &Ops = &[("ladder-counts", &["--harness"], 0, |c| {
+    let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
+    emit(n.to_string());
+    Ok(0)
+})];
 
 /// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
 /// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).
@@ -326,14 +299,6 @@ fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-fn canary_idle_op(c: &Call) -> Result<i32, String> {
-    let min = int(c, "--min")?;
-    // no stamp is no idle top-up, and says nothing (the runner log read the open error each pass, ar-10208)
-    let stamp = readable(need(c, "--stamp")?).unwrap_or_default();
-    let idle = canary_idle(&String::from_utf8_lossy(&stamp), clock::now(), min);
-    Ok(op::verdict(idle))
-}
-
 /// `fleet-dispatch run-result <slug>`: a headless run's replay line, from its trainee patch when
 /// that has any bytes, else from its queue item (none: "no queue item").
 pub fn run_result_verb(args: &[String]) -> i32 {
@@ -364,7 +329,7 @@ pub fn run_log_verb(args: &[String]) -> i32 {
         say(TOOL, "run-log: no harness");
         return 2;
     }
-    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
+    if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
         say(TOOL, &format!("run-log: {id} is not a session id"));
         return 2;
     }
@@ -408,7 +373,7 @@ pub fn provider_holds() -> String {
     holds(&ledger, &sources.join("\n"), clock::now())
 }
 
-/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
+/// The verdict on `p` for an entry with a `projects` key: whether it may run the
 /// project; why not, when its list is not a list of names.
 pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
     let Value::Arr(ps) = entry.at("projects") else {
@@ -503,12 +468,15 @@ mod tests {
             r#"{"state":"review","agent":"claude","trainee":"codex:e"}"#,
             r#"{"state":"review","agent":"codex","trainee":"opencode:f"}"#,
             r#"{"state":"review","agent":"codex"}"#,
+            r#"{"state":"review","agent":"codex","trainee":"codex:g","open_pr":"o/r#1","pr":""}"#,
+            r#"{"state":"review","agent":"codex","trainee":"codex:h","pr":"o/r#2"}"#,
         ]
         .iter()
         .map(|l| json::parse(l).unwrap())
         .collect();
         assert_eq!(ladder_counts(&q, "codex").unwrap(), 2);
-        // NEGATIVE CONTROL: another harness, and a run that is no string
+        // NEGATIVE CONTROL: an approved diff whose PR waits on CI (open_pr or pr) counts for none,
+        // another harness, and a run that is no string
         assert_eq!(ladder_counts(&q, "opencode").unwrap(), 0);
         let bad = [json::parse(r#"{"state":"review","agent":"codex","trainee":5}"#).unwrap()];
         assert!(ladder_counts(&bad, "codex").is_err());
@@ -528,22 +496,6 @@ mod tests {
         assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
         // NEGATIVE CONTROL: no config_dir, no run dir
         assert_eq!(harness_run_dir(&map, "nodir"), None);
-    }
-
-    #[test]
-    fn canary_idle_holds_this_week_under_the_window_only() {
-        let now = 1_766_000_000;
-        let week = clock::local_iso_week(now);
-        assert!(canary_idle(&format!("{week} {}\n", now - 60), now, 60));
-        // NEGATIVE CONTROL: past the window, another week, no newline, a third word, no epoch
-        assert!(!canary_idle(&format!("{week} {}\n", now - 3600), now, 60));
-        assert!(!canary_idle(&format!("1999w01 {}\n", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week} {}", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week} {} x\n", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week}\n"), now, 60));
-        assert!(!canary_idle("", now, 60));
-        // a window of 0 never holds
-        assert!(!canary_idle(&format!("{week} {now}\n"), now, 0));
     }
 
     #[test]

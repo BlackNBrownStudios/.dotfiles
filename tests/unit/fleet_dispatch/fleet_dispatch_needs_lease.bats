@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, `needs:lease`: an item whose proof reads the fleet lease holder's live dispatch state starts only on that holder (ar-8906).
 # The setup and fixtures are fleet_dispatch_run_harness.bash's; the sandbox's fleet-lease stub makes this machine the fleet lease holder.
-# shard-seconds: 30 (estimated: two tests, each a few starts and passes; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_harness'
 

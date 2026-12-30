@@ -483,7 +483,7 @@ END {
 '
 
 cmd_seen() {
-  local min="${LESSON_SEEN_MIN:-1}" arg f files=()
+  local min=1 arg f files=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --min) min="${2:-}"; shift $(($# > 1 ? 2 : 1)) ;;
@@ -599,9 +599,7 @@ cmd_archive() {
   fi
 
   local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-archive.XXXXXX")
-  # The scratch goes however archive_into ends, set -e still on inside it (a `||` would turn it off). Not a
-  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
-  # one fires on every nested return (tests/lint.sh rule 8).
+  # The scratch goes however archive_into ends, set -e still on inside it (a `||` would turn it off).
   # shellcheck disable=SC2064
   (trap "rm -rf '$tmp'" EXIT; archive_into)
 }
@@ -662,9 +660,7 @@ cmd_supersede() {
   done
   dir="${1:-$LESSONS_DIR_DEFAULT}"
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-supersede.XXXXXX")
-  # The scratch goes however supersede_into ends, set -e still on inside it (a `||` would turn it off). Not a
-  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
-  # one fires on every nested return (tests/lint.sh rule 8).
+  # The scratch goes however supersede_into ends, set -e still on inside it (a `||` would turn it off).
   # shellcheck disable=SC2064
   (trap "rm -rf '$tmp'" EXIT; supersede_into)
 }
@@ -723,9 +719,7 @@ cmd_compact() {
   fi
   [ -d "$dir" ] || { echo "lessons compact: no dir $dir" >&2; return 2; }
   local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-compact.XXXXXX")
-  # The scratch goes however compact_into ends, set -e still on inside it (a `||` would turn it off). Not a
-  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
-  # one fires on every nested return (tests/lint.sh rule 8).
+  # The scratch goes however compact_into ends, set -e still on inside it (a `||` would turn it off).
   # shellcheck disable=SC2064
   (trap "rm -rf '$tmp'" EXIT; compact_into)
 }
@@ -777,3 +771,4 @@ case "${1:-}" in
   -h|--help|'') usage ;;
   *) echo "lessons: unknown command '$1'" >&2; usage 2 ;;
 esac
+# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: notes

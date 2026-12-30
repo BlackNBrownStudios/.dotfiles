@@ -4,7 +4,7 @@
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
 use super::{fail, Gate, Stop};
-use crate::ancestry::merges_clean;
+use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::json::Value;
 use crate::judge;
@@ -38,6 +38,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
         let got = if covered {
             posted(c, &vslug, vit)?
         } else {
+            say_merged_by_hand(c, &vslug);
             Posted::None
         };
         if let Posted::Verdict(v) = got {
@@ -74,7 +75,6 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
-    protected(c)?;
     let policy = judge::conf(
         "PROMPT",
         &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
@@ -102,7 +102,7 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
 
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
-fn protected(c: &Ctx) -> Gate {
+pub fn protected(c: &Ctx) -> Gate {
     let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
@@ -269,9 +269,18 @@ fn wait(c: &Ctx, why: &str) -> Gate {
     Err(Stop::Exit(VALIDATE_WAIT))
 }
 
-/// Whether the fail VSLUG posted on SHA holds on HEAD. It does only across git's own merges of the base: a merge that
-/// resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new validate item
-/// reviews. A fail on the body alone holds while the body reads as it did.
+/// HEAD descends from the head VSLUG reviews but merged the base with changes of its own (a conflict resolved by hand,
+/// often the very fix a fail asked for), which is why `covers` turned the review down: said, so the new validate item
+/// it gets reads as that (ar-11537).
+fn say_merged_by_hand(c: &Ctx, vslug: &str) {
+    let vhead = head_of(vslug);
+    if is_ancestor(".", vhead, "HEAD") && !merges_clean(".", "HEAD", vhead, &c.onto()) {
+        println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
+    }
+}
+
+/// Whether the fail VSLUG posted on SHA holds on HEAD, which `covers` already read as SHA plus git's own merges of the
+/// base alone. A fail on the body alone holds while the body reads as it did.
 fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
     let body = if marked(&desc) {
         review::body_now(c).or_else(|e| {
@@ -287,14 +296,9 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
     } else {
         String::new()
     };
-    let clean = merges_clean(".", "HEAD", &sha, &c.onto());
-    let fix = match hold(clean, &desc, &body) {
+    let fix = match hold(&desc, &body) {
         Hold::Holds => "a new head",
         Hold::HoldsBody => "an edit of the PR body (or a new head)",
-        Hold::Merged => {
-            println!("validate: {vslug} failed {}; HEAD {} merged {} with changes of its own, so a new validate item reviews it", cut(&sha), cut(&c.head), c.base);
-            return Ok(Posted::Stale);
-        }
         Hold::Edited => {
             println!("validate: #{}'s body changed since {vslug} failed it, so a new validate item reviews it", c.pr);
             // A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older

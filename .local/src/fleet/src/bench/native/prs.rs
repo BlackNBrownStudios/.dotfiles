@@ -1,7 +1,8 @@
 //! fleet-bench's prs verb (once lib/review.sh): the fleet's open PRs and pushed branches, classed
 //! by `bench::prs`. This gathers what it reads: GitHub's open PRs by one GraphQL search, every open
 //! PR of the Forgejo repos from the PR store, the pushed branches of each project-map checkout, the
-//! off and hidden projects, the live queue items, and each unread PR's own mergeable read.
+//! off and hidden projects, the live queue items, and each unread PR's own mergeable read. A good read
+//! is also written to the bench store (bench_store::prs), where dispatch's adopt-prs reads it.
 //!
 //! Scope: GitHub PRs authored by the login gh runs as (every fleet session's), plus every open PR of
 //! the Forgejo repos `schedules-sync repos` lists (gh sees none of them: home-config's 20 open PRs, 11
@@ -14,32 +15,35 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
+use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::board as qboard;
 use std::time::Instant;
 
 const USAGE: &str =
     "usage: fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]";
 
-/// The open PRs the fleet authored, 100 a page: the last commit's check rollup and GitHub's
+/// The open PRs the fleet authored, 50 a page (100 a page drew GitHub 504s, ar-11533): the last commit's check rollup and GitHub's
 /// mergeable verdict ride along, so a check costs one request, not one per PR. The search never
 /// makes GitHub compute mergeable, so it reads UNKNOWN for hours; prs_json reads each UNKNOWN PR
 /// that would be blocked on a conflict on its own (`mergeable`).
 const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+  search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName
+    nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName headRefOid
       repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status conclusion checkSuite { workflowRun { databaseId event workflow { databaseId } } } } } } } } } } } }
   }
 }";
 
-/// One {ref, branch, title, items, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
-/// checks, contexts} per open PR; items is the slugs its body's `Item: <slug>` lines name, read as the PR
+/// One {ref, branch, head, title, items, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
+/// checks, contexts} per open PR; head is the head sha checks and mergeable were read at, which
+/// adopt-prs holds the PR to; items is the slugs its body's `Item: <slug>` lines name, read as the PR
 /// store reads them (schedules_sync/prs.py pr_row); enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
 /// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
 /// Landing lane and each check's newest run from them).
-const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
+const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, head: .headRefOid, title, draft: .isDraft,
       items: [(.body // "") | scan("(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\\s*$") | .[0]],
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), contexts: .commits.nodes[0].commit.statusCheckRollup.contexts}"#;
@@ -333,6 +337,78 @@ fn mergeable(r#ref: &str) -> String {
     .to_string()
 }
 
+/// The header keys of a done item `prs::owners` reads, and the profile its row is read in.
+const RETURNED_KEYS: &str =
+    "slug state status end_reason pr open_pr pr_owner tags merge_ask row profile";
+
+/// The items returned to a board row that is still open, finished within the PR window (`window_d`;
+/// an older PR is aged whatever owns it): each still owns its PR (`prs::returned`, ar-12038). A row
+/// closed or dropped since will never reopen its item, so that item owns nothing and its PR strands. A
+/// done queue or a board that cannot be read fails the answer, as the live queue does: read as no
+/// owner, their PRs would go to adopt-prs.
+fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, String> {
+    let days = crate::bench::review::number(prs::bounds(lim).at("window_d"))?;
+    let since = clock::local_day(t - (days * 86_400.0) as i64);
+    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
+    argv.extend(["--keys", RETURNED_KEYS, "--since", &since].map(String::from));
+    let (rc, done) = cache.read(&argv);
+    if rc != 0 {
+        return Err("the done queue items cannot be read".into());
+    }
+    let at = |i: &Value, k: &str| i.at(k).as_str().unwrap_or("").to_owned();
+    let mut back: Vec<Value> = board::values_in(&done, "the done queue items")?
+        .into_iter()
+        .filter(|i| prs::returned(i) && at(i, "row").contains(':'))
+        .collect();
+    let mut open: Vec<String> = Vec::new();
+    let mut profiles: Vec<String> = back.iter().map(|i| at(i, "profile")).collect();
+    profiles.sort();
+    profiles.dedup();
+    for prof in profiles {
+        let ids: Vec<String> = back
+            .iter()
+            .filter(|i| at(i, "profile") == prof)
+            .filter_map(|i| at(i, "row").split_once(':').map(|(_, id)| id.to_owned()))
+            .collect();
+        let feed = qboard::read(qboard::NOTES, &prof, &ids).ok_or_else(|| {
+            format!("the board rows of the returned items cannot be read ({prof})")
+        })?;
+        open.extend(
+            feed.rows
+                .iter()
+                .filter(|r| r.open())
+                .filter_map(|r| r.id.as_ref().map(|id| format!("{}:{id}", r.project))),
+        );
+    }
+    back.retain(|i| open.contains(&at(i, "row")));
+    Ok(back)
+}
+
+/// Marks each review item with the pending approval ask filed for it (`agent-ask post --kind approval
+/// --task`, parked or not) as `asked: <id>`: its PR's merge waits on the human's yes, not an agent
+/// (`prs::orphan`). agent-land's protected-file gate posts such an ask and records nothing on the item,
+/// so home-config#2736 and #2740 read stranded a day while asks HXlnO2 and cgAtGg waited on the human
+/// (ar-11823). Only an approval ask counts: a question filed for the item says nothing about who
+/// merges its PR. An asks root that cannot be read marks none, so its PRs read stranded.
+fn asked(items: &mut [Value]) {
+    use agent_core::asks::{self, Ask, Scope};
+    let by_task: std::collections::HashMap<String, String> = asks::files(&asks::root(), Scope::All)
+        .iter()
+        .filter_map(|f| Ask::read(f).map(|a| (f, a)))
+        .filter(|(_, a)| a.get("status") == "pending" && a.get("kind") == "approval")
+        .filter(|(_, a)| !a.get("task").is_empty())
+        .map(|(f, a)| (a.get("task").to_string(), a.id_or(f).to_string()))
+        .collect();
+    for i in items.iter_mut() {
+        if i.at("state").as_str() != Some("review") {
+            continue;
+        }
+        if let Some(id) = by_task.get(i.str_at("slug")) {
+            i.put("asked", Value::Str(id.clone()));
+        }
+    }
+}
+
 /// {as_of, bounds, prs, branches}, classed by `bench::prs::prs` (its doc says how). Each PR the
 /// search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past
 /// BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are
@@ -352,9 +428,12 @@ fn prs_json(t: i64) -> Result<Value, String> {
         return Err("the queue items cannot be read".into());
     }
     let lim = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
+    let mut items = board::values_in(&items, "the queue items")?;
+    items.extend(returned_items(&cache, t, &lim)?);
+    asked(&mut items);
     let mut input = prs::PrsIn {
         prs: all,
-        items: board::values_in(&items, "the queue items")?,
+        items,
         branches,
         lim,
         off,
@@ -400,6 +479,10 @@ pub fn prs(args: &[String]) -> i32 {
             return 2;
         }
     };
+    // Dispatch's adopt-prs acts on this report; one not written is an old one, which it refuses.
+    if let Err(e) = crate::bench_store::prs::write(&j) {
+        io::say(&format!("the report was not kept: {e}"));
+    }
     match a(0) {
         "--json" => io::out(&(j.to_json() + "\n")),
         "--check" => return check_out(&j, a(1)),
@@ -435,6 +518,18 @@ fn check_out(j: &Value, class: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pr_search_asks_for_at_most_50_a_page() {
+        // 100 a page timed out at GitHub with a 504 (4 of 4, 2026-12-23); 50 read in 7.4s.
+        let page: u32 = GRAPHQL
+            .split("type: ISSUE, first: ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|n| n.trim().parse().ok())
+            .expect("the search names its page size");
+        assert!(page <= 50, "page size {page} is over 50");
+    }
 
     #[test]
     fn a_branch_an_open_pr_names_or_a_merged_head_is_owned() {

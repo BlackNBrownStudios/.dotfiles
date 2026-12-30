@@ -1,0 +1,8 @@
+[Unit]
+Description=Start each runner whose last start a runners hold skipped (agentctl catch-up)
+
+[Service]
+Type=oneshot
+# Every machine: each runs its own skipped lanes, and catch-up leaves a singleton to its lease holder.
+ExecStart=%h/.local/bin/agentctl catch-up
+TimeoutStartSec=60

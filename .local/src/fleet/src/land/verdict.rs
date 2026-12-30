@@ -33,15 +33,12 @@ pub(super) enum Hold {
     HoldsBody,
     /// Marked, and the body changed.
     Edited,
-    /// HEAD merged the base with changes of its own, or git cannot say.
-    Merged,
 }
 
-/// Whether the fail DESC holds: CLEAN says HEAD adds to the failed commit only git's own merges. BODY counts only for a
-/// marked DESC.
-pub(super) fn hold(clean: bool, desc: &str, body: &str) -> Hold {
+/// Whether the fail DESC holds on a head that adds to the failed commit only git's own merges (`ancestry::adds_only_merges`,
+/// which the validate gate's covers reads first). BODY counts only for a marked DESC.
+pub(super) fn hold(desc: &str, body: &str) -> Hold {
     match note(desc) {
-        _ if !clean => Hold::Merged,
         n if !n.starts_with(MARK) => Hold::Holds,
         n if n.starts_with(&body_mark(body)) => Hold::HoldsBody,
         _ => Hold::Edited,
@@ -55,14 +52,13 @@ mod tests {
     #[test]
     fn a_marked_fail_holds_only_while_the_body_it_judged_stands() {
         let desc = format!("validate-a-01234567: {} reword it", body_mark("one\n"));
-        assert_eq!(hold(true, &desc, "one\r\n\r\n"), Hold::HoldsBody);
-        assert_eq!(hold(true, &desc, "two"), Hold::Edited);
-        assert_eq!(hold(false, &desc, "two"), Hold::Merged);
+        assert_eq!(hold(&desc, "one\r\n\r\n"), Hold::HoldsBody);
+        assert_eq!(hold(&desc, "two"), Hold::Edited);
     }
 
     #[test]
     fn an_unmarked_fail_holds_whatever_the_body_says() {
         let desc = "validate-a-01234567: the [body x] of this note is not at its start";
-        assert_eq!(hold(true, desc, "two"), Hold::Holds);
+        assert_eq!(hold(desc, "two"), Hold::Holds);
     }
 }

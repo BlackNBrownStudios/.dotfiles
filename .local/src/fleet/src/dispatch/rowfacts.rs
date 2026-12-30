@@ -1,25 +1,21 @@
 //! row-facts.sh's depth-0 bodies (P184 of the port plan): the row and verdict sigs, the games a
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
-//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold: `row-holds` answers
-//! the first two to the shell (cleanup_row), and the walk (candidates.rs, P265) reads all three in
-//! process, as it does the pure row facts (walk.rs).
+//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold, which the walk
+//! (candidates.rs, P265) reads in process, as it does the pure row facts (walk.rs).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
-//! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
-//! asker-map --ingest F                  {row id: "human" | "agent"}, whose words a #requested row is (row-facts.sh)
-//! row-holds --skip S --skip-words W --cleanup-not N [--kinds F] < rows
-//!                                        `kind US tags US full US cleanup` per `kind US text` row, RS-ended; a kind "?" is
-//!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
+//! row-holds --skip S --cleanup-not N [--kinds F] < rows
+//!                                        `kind US tag US cleanup` per `kind US text` row, RS-ended; a kind "?" is
+//!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (the bats helper walk_of, P215, P257)
 
 use super::op::{text_out, Ops};
-use super::suggest::word;
 use super::walkload::{row_kinds, Kinds};
-use crate::call::{emit, need, Call};
+use crate::call::emit;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::row_tags::said;
 use crate::sha256;
 use std::collections::BTreeMap;
@@ -135,7 +131,7 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
 
 /// load_gates' lines (walkload gates): from `agent-queue gate --json` lines, `key US state US why US queue US clause` for
 /// each tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row; the
-/// clause is what gate_wait says of it (gate.rs `wait_clause`, empty for a clear one). A unit
+/// clause is what the walk says of it (gate.rs `wait_clause`, empty for a clear one). A unit
 /// separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
 pub fn gate_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -218,11 +214,10 @@ pub fn focus_projects(prios: &str) -> String {
 }
 
 /// The tier-3 policy and scope holds `row-holds` reads each row against (load_tier3_policy,
-/// load_gates): the skip list, the skip words (empty is off), cleanup_not, the `agent-hold scopes`
-/// lines and the repo of the rows' project (candidates.rs pushed_as).
+/// load_gates): the skip list, cleanup_not, the `agent-hold scopes` lines and the repo of the rows'
+/// project (candidates.rs pushed_as).
 pub struct Holds<'a> {
     pub skip: &'a str,
-    pub words: &'a str,
     pub cleanup_not: &'a str,
     pub scopes: &'a str,
     pub repo: &'a str,
@@ -240,31 +235,21 @@ fn ere_literal(s: &str) -> String {
     out
 }
 
-/// What holds the row off tier 3 by its kind (`kind/<kind>`, when the skip list
-/// names a kind) or the first tag the skip list matches, then, failing those, the whole match of
-/// the skip words in its text. Both matched case-blind; a tag is a word opening on `#` with a `/`.
-pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> (String, String) {
-    let body = said(text);
+/// What holds the row off tier 3: its kind (`kind/<kind>`, when the skip list names a kind) or
+/// the first tag the skip list matches, matched case-blind; a tag is a word opening on `#` with a
+/// `/`. Never a word of its title (ask RZ6TvB, 2026-12-29): a row the human merges carries the tag.
+pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> String {
     let skip = Ere::icase(h.skip);
-    let mut tag = String::new();
     if h.skip.contains("kind/") && !kind.is_empty() && skip.is_match(&format!("kind/{kind}")) {
-        tag = format!("kind/{kind}");
-    } else {
-        let re = Ere::new(r"^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])");
-        for w in body.split([' ', '\t', '\n']).filter(|w| !w.is_empty()) {
-            let t = re.group(w, 1);
-            if !t.is_empty() && skip.is_match(&t) {
-                tag = t;
-                break;
-            }
-        }
+        return format!("kind/{kind}");
     }
-    let full = if !tag.is_empty() || h.words.is_empty() {
-        tag.clone()
-    } else {
-        Ere::icase(h.words).group(body, 0)
-    };
-    (tag, full)
+    let re = Ere::new(r"^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])");
+    said(text)
+        .split([' ', '\t', '\n'])
+        .filter(|w| !w.is_empty())
+        .map(|w| re.group(w, 1))
+        .find(|t| !t.is_empty() && skip.is_match(t))
+        .unwrap_or_default()
 }
 
 /// The verdict on a row of a cleanup project: 0 when its kind's `cleanup` (`true`,
@@ -348,18 +333,18 @@ pub struct HoldRow<'a> {
     pub text: &'a str,
 }
 
-/// `row-holds`: one `kind US tags US full US cleanup` record ended by RS a row: its kind ("?" when
+/// `row-holds`: one `kind US tag US cleanup` record ended by RS a row: its kind ("?" when
 /// none was read), its t3_skips and its cleanup_of by the kind's `cleanup` value (`kinds`, given only
 /// for a DISPATCH_CLEANUP_PROJECTS board).
 pub fn row_holds(rows: &[HoldRow], kinds: Option<&Kinds>, h: &Holds) -> String {
     let mut out = String::new();
     for r in rows {
         let kind = r.kind.as_deref().unwrap_or("");
-        let (tag, full) = t3_skips(r.text, kind, h);
+        let tag = t3_skips(r.text, kind, h);
         let cleanup = kinds.map(|k| k.cleanup(kind)).unwrap_or_default();
         let c = cleanup_of(r.text, &cleanup, h);
         let k = r.kind.as_deref().unwrap_or("?");
-        out.push_str(&format!("{k}\x1f{tag}\x1f{full}\x1f{c}\x1e"));
+        out.push_str(&format!("{k}\x1f{tag}\x1f{c}\x1e"));
     }
     out
 }
@@ -409,15 +394,15 @@ pub(super) fn askers(record: &str) -> BTreeMap<String, &'static str> {
         .any(|w| l.contains(w))
     };
     for e in record.lines().filter(said_who).filter_map(json::parse) {
-        let id = word(&e, "id");
+        let id = field(&e, "id");
         if id.is_empty() {
             continue;
         }
-        let (want, by, action) = (word(&e, "want"), word(&e, "by"), word(&e, "action"));
-        let hand = word(&e, "session_id").is_empty() && matches!(by, "" | "human");
+        let (want, by, action) = (field(&e, "want"), field(&e, "by"), field(&e, "action"));
+        let hand = field(&e, "session_id").is_empty() && matches!(by, "" | "human");
         let said = ["text", "row", "why"]
             .iter()
-            .map(|k| word(&e, k))
+            .map(|k| field(&e, k))
             .find(|s| !s.is_empty())
             .unwrap_or("");
         let human = matches!(want, "focus" | "voice" | "request" | "meeting")
@@ -438,34 +423,20 @@ pub(super) fn asker_record(ingest: &str) -> BTreeMap<String, &'static str> {
     ))
 }
 
-fn asker_map(c: &Call) -> Result<i32, String> {
-    let map = asker_record(need(c, "--ingest")?)
-        .into_iter()
-        .map(|(id, who)| (id, Value::Str(who.into())))
-        .collect();
-    emit(Value::Obj(map).to_json());
-    Ok(0)
-}
-
 pub(crate) const OPS: &Ops = &[
-    ("asker-map", &["--ingest"], 0, asker_map),
     ("game-areas", &[], 0, |c| {
         let cands: Vec<Value> = keyed_values(&c.stdin_text()?).collect();
         emit(game_areas(&cands).to_json());
         Ok(0)
     }),
-    ("focus-projects", &[], 0, |c| {
-        Ok(text_out(&focus_projects(&c.stdin_text()?)))
-    }),
     (
         "row-holds",
-        &["--skip", "--skip-words", "--cleanup-not", "--kinds"],
+        &["--skip", "--cleanup-not", "--kinds"],
         0,
         |c| {
             let f = |k| c.flag(k).unwrap_or("");
             let h = Holds {
                 skip: f("--skip"),
-                words: f("--skip-words"),
                 cleanup_not: f("--cleanup-not"),
                 scopes: "",
                 repo: "",
@@ -649,7 +620,6 @@ mod tests {
     fn holds<'a>(scopes: &'a str, repo: &'a str) -> Holds<'a> {
         Holds {
             skip: "needs/human-merge|kind/release",
-            words: "secret|oauth",
             cleanup_not: "ci|gate",
             scopes,
             repo,
@@ -657,52 +627,32 @@ mod tests {
     }
 
     #[test]
-    fn t3_skips_reads_the_kind_then_each_tag_then_the_words() {
+    fn t3_skips_reads_the_kind_then_each_tag_never_a_word() {
         let h = holds("", "");
         let k = |t: &str, kind: &str| t3_skips(t, kind, &h);
-        assert_eq!(
-            k("- [ ] cut v1", "release"),
-            ("kind/release".into(), "kind/release".into())
-        );
+        assert_eq!(k("- [ ] cut v1", "release"), "kind/release");
         assert_eq!(
             k("- [ ] fix it [#Needs/Human-Merge] now", "fix"),
-            ("#Needs/Human-Merge".into(), "#Needs/Human-Merge".into())
-        );
-        assert_eq!(
-            k("rotate the OAuth key", "fix"),
-            (String::new(), "OAuth".into())
+            "#Needs/Human-Merge"
         );
         // a tag after a newline is still a word of the row
+        assert_eq!(k("x\n#needs/human-merge", ""), "#needs/human-merge");
+        // NEGATIVE CONTROL: a title word holds nothing (ask RZ6TvB), nor a tag in the row's comment,
+        // a tag the list does not name, or a kind when the list names none
         assert_eq!(
-            k("x\n#needs/human-merge", ""),
-            ("#needs/human-merge".into(), "#needs/human-merge".into())
+            k(
+                "fix(ci): logs disk, DNS and node; rotate the OAuth secret",
+                "fix"
+            ),
+            ""
         );
-        // NEGATIVE CONTROL: a tag or word in the row's comment, a tag the list does not name, a kind
-        // when the list names none, and an empty skip_words say nothing
-        assert_eq!(
-            k("fix <!-- #needs/human-merge secret -->", "fix"),
-            (String::new(), String::new())
-        );
-        assert_eq!(
-            k("fix #needs/review", "fix"),
-            (String::new(), String::new())
-        );
+        assert_eq!(k("fix <!-- #needs/human-merge -->", "fix"), "");
+        assert_eq!(k("fix #needs/review", "fix"), "");
         let no_kind = Holds {
             skip: "needs/human-merge",
             ..holds("", "")
         };
-        assert_eq!(
-            t3_skips("cut", "release", &no_kind),
-            (String::new(), String::new())
-        );
-        let no_words = Holds {
-            words: "",
-            ..holds("", "")
-        };
-        assert_eq!(
-            t3_skips("a secret", "fix", &no_words),
-            (String::new(), String::new())
-        );
+        assert_eq!(t3_skips("cut", "release", &no_kind), "");
     }
 
     #[test]
@@ -762,13 +712,13 @@ mod tests {
         let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#).unwrap();
         assert_eq!(
             row_holds(&hold_rows(input, true), Some(&kinds), &h),
-            "fix\x1f#needs/human-merge\x1f#needs/human-merge\x1f0\x1e\x1f\x1f\x1f1\x1e"
+            "fix\x1f#needs/human-merge\x1f0\x1e\x1f\x1f1\x1e"
         );
         // NEGATIVE CONTROLS: no kinds given is no cleanup verdict, an unread kind not needed stays "?"
         // and is no kind to the skips, and no records is no output
         assert_eq!(
             row_holds(&hold_rows("?\x1f- [ ] tidy\x1e", false), None, &h),
-            "?\x1f\x1f\x1f1\x1e"
+            "?\x1f\x1f1\x1e"
         );
         assert_eq!(row_holds(&hold_rows("", true), Some(&kinds), &h), "");
     }

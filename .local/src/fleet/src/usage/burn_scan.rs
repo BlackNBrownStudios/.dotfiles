@@ -5,8 +5,9 @@ use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-/// The peer shard schema; 2 added lanes, so a peer on 1 is named unread, never merged without them.
-pub(super) const SCHEMA: f64 = 2.0; // mechanism: the shard format version a peer and this burn must share
+/// The peer shard schema; 2 added lanes, 3 an h2c row's fleet flag in place of its first prompt's
+/// head, so a peer on an older one is named unread, never merged without them.
+pub(super) const SCHEMA: f64 = 3.0; // mechanism: the shard format version a peer and this burn must share
 pub(super) const COUNTERS: &[&str] = &[
     "kind",
     "model",
@@ -145,7 +146,7 @@ fn human_prompt(d: &Value, text: &str) -> bool {
     let command = typed_command(s);
     interactive
         && !yes(d, "isMeta")
-        && (!s.starts_with('<') || command)
+        && (!s.starts_with('<') || command || s.starts_with("<pasted_content"))
         && !agent_core::prefixes::harness_text(s)
         && !text
             .lines()
@@ -157,17 +158,42 @@ struct ToCompact {
     responses: usize,
     boundary: Option<f64>,
     continued: bool,
-    entry: Option<Value>,
-    first: Option<String>,
+    fleet: Option<bool>,
     mids: BTreeSet<String>,
+}
+/// A session the fleet started, read from its whole first prompt: headless, a runner or /one-shot
+/// command, or a brief with a task line of typed-prefixes.conf at column 0 anywhere in it outside a
+/// pasted block (a verify brief opens with its task and types that line further down, ar-11886).
+fn fleet_started(entry: Option<&str>, first: &str) -> bool {
+    let command = first
+        .trim_start()
+        .strip_prefix("<command-message>")
+        .and_then(|s| {
+            s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != ':')
+                .next()
+        })
+        .unwrap_or("");
+    // a line the human pasted is theirs, never the brief's task line
+    let mut pasted = false;
+    let task = first.lines().any(|line| {
+        let open = pasted || line.starts_with("<pasted_content");
+        pasted = open && !line.contains("</pasted_content");
+        !open
+            && !line.starts_with(char::is_whitespace)
+            && agent_core::prefixes::typed_kind(line) == Some("task")
+    });
+    entry == Some("sdk-cli")
+        || matches!(command, "fleet-lead" | "fleet-overseer" | "one-shot")
+        || task
 }
 impl ToCompact {
     fn see(&mut self, d: &Value) {
         let kind = d.at("type").as_str().unwrap_or("");
         let text = user_text(d);
-        if self.first.is_none() && kind == "user" && !yes(d, "isMeta") {
-            self.entry = Some(d.at("entrypoint").clone());
-            self.first = text.clone().filter(|s| !s.is_empty());
+        if self.fleet.is_none() && kind == "user" && !yes(d, "isMeta") {
+            if let Some(first) = text.as_deref().filter(|s| !s.is_empty()) {
+                self.fleet = Some(fleet_started(d.at("entrypoint").as_str(), first));
+            }
         }
         if self.boundary.is_some() || yes(d, "isSidechain") {
             return;
@@ -211,9 +237,7 @@ impl ToCompact {
             json::count(self.responses),
             self.boundary.map_or(Value::Null, Value::Num),
             Value::Bool(self.continued),
-            self.entry.unwrap_or(Value::Null),
-            self.first
-                .map_or(Value::Null, |s| Value::Str(s.chars().take(200).collect())),
+            Value::Bool(self.fleet.unwrap_or(false)),
         ])
     }
 }
@@ -225,7 +249,7 @@ fn message_id(d: &Value) -> String {
         mid
     }
 }
-fn without_reminders(text: &str) -> String {
+pub(super) fn without_reminders(text: &str) -> String {
     let mut rest = text;
     let mut out = String::new();
     while let Some((before, body)) = rest.split_once("<system-reminder>") {
@@ -949,5 +973,33 @@ mod tests {
         }
         assert_eq!((c.prompts, c.responses), (1, 1));
         assert!(c.boundary.is_some());
+    }
+    #[test]
+    fn a_brief_with_its_task_line_past_the_head_reads_fleet_started() {
+        let head = "x".repeat(300);
+        let brief = format!("Verify epic ar-1 on p: \"{head}\"\n\nThis is agent-queue item verify-ar-1-4, a verify row.");
+        let mut c = ToCompact::default();
+        c.see(&Value::obj(vec![
+            ("type", Value::Str("user".into())),
+            ("message", Value::obj(vec![("content", Value::Str(brief))])),
+        ]));
+        assert_eq!(c.json().items()[4], Value::Bool(true));
+        let mut hand = ToCompact::default();
+        hand.see(&json::parse(r#"{"type":"user","message":{"content":"why is the hub red?\n  This is agent-queue item pasted indented"}}"#).unwrap());
+        assert_eq!(hand.json().items()[4], Value::Bool(false));
+        let mut paste = ToCompact::default();
+        paste.see(&json::parse(r#"{"type":"user","message":{"content":"<pasted_content id=\"a1\">\nThis is agent-queue item ar-1\n</pasted_content id=\"a1\">\nwhy did this stall?"}}"#).unwrap());
+        assert_eq!(paste.json().items()[4], Value::Bool(false));
+    }
+    #[test]
+    fn a_prompt_that_opens_with_a_paste_is_the_humans() {
+        let mut c = ToCompact::default();
+        for line in [
+            r#"{"type":"user","message":{"content":"<pasted_content id=\"a1\">log</pasted_content id=\"a1\"> why?"}}"#,
+            r#"{"type":"user","message":{"content":"<task-notification>done</task-notification>"}}"#,
+        ] {
+            c.see(&json::parse(line).unwrap());
+        }
+        assert_eq!(c.prompts, 1);
     }
 }

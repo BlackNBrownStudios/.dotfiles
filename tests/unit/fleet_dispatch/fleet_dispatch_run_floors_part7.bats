@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_floors.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 164 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_floors.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_floors'
 
@@ -19,10 +18,10 @@ load 'fleet_dispatch_run_floors'
 }
 
 
-@test "human floor: it lifts the pace reason alone: the reserve, the 5h window and committed burn still refuse, and so does load" {
+@test "human floor: it lifts the pace reason alone: the reserve and the 5h window still refuse, and so does load" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
-  for r in pace,five_hour pace,committed reserve,pace; do
+  for r in pace,five_hour reserve,pace; do
     acct "alt:$r:/home/u/.claude-personal"
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial 'no account has room; alt is the closest'
@@ -36,16 +35,16 @@ load 'fleet_dispatch_run_floors'
 }
 
 
-# Plan vast-soaring-prism P3: the plan floor that started a ready phase past a full pace target is gone.
-@test "human floor: a ready phase of an approved plan starts past the weekly pace; past a full pace target it waits" {
+# Plan vast-soaring-prism P3: the plan floor that started a ready phase past a full fleet is gone.
+@test "human floor: a ready phase of an approved plan starts past the weekly pace; with every run unit held it waits" {
   full_fleet
   plan_queued pa '- [ ] one'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
+  assert_output --partial 'run units held, none free'
   assert_not_called 'wt new'
-  [ -n "$(qitem queued pa-p1)" ] || fail "pa-p1 left the queue past a full target"
-  # Positive control: room under the target and the weekly pace shut, the human floor takes it.
+  [ -n "$(qitem queued pa-p1)" ] || fail "pa-p1 left the queue with no unit free"
+  # Positive control: a run unit free and the weekly pace shut, the human floor takes it.
   pace_shut
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

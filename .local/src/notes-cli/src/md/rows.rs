@@ -205,7 +205,7 @@ pub fn stamp_line(line: &str, today: NaiveDate, origin_if_new: NaiveDate) -> Str
     let (core, _) = split_due(&core);
     let core = strip_due(&core);
     // Already stamped: everything from the first comment on goes, as the overnight carry
-    // always has (the legacy since-comment, and a `cu:` marker - see clickup.rs).
+    // always has (the legacy since-comment among them).
     let core = match origin {
         Some(_) => &core[..core.find("<!--").unwrap_or(core.len())],
         None => core.as_str(),

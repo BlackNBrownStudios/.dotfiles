@@ -92,6 +92,8 @@ BRANCH=master
 # and SSH_KEY set above; its own defaults are the agent store's.
 # shellcheck source=../lib/store-remote.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-remote.sh"
+# shellcheck source=../lib/git-locks.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
 # shellcheck source=../lib/frontmatter.sh
@@ -101,6 +103,13 @@ BRANCH=master
 # shellcheck source=../lib/chain-event.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn renumber merge-item; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
+# A push refused because origin moved during the round lost a race to another peer, not a fault, so it
+# costs none of TRIES; this bounds those rounds. measured: a round is about 5 s (hp-victus 2026-12-28:
+# fetch 2.9 s, merge 1.3 s, push) and origin took a push every 6 s at peak (101 in 10 min), so a round
+# wins about 43% of the time and 13 rounds (65 s) win 99.9%. Three fixed rounds lost every time about
+# one sync in six, and two in a row on a worker that only syncs on its timer passed store-sync-fresh's
+# 30 min (ar-10911).
+PUSH_RACE_S=90 # mechanism: a bound measured from the round time and push rate above, no operator choice
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
 LOCK_WAIT_S=${STORE_SYNC_LOCK_WAIT_S:-300} # mechanism: a bound on one sync's wait behind another; the env form lets a test shorten it
@@ -109,9 +118,6 @@ SYNC_NO_BACKUP=0 # mechanism: a flag a caller sets for one sync, not an operator
 # How long backup may go without taking HEAD while origin answers, before the page: an hour of a
 # dead backup rather than one bad Wi-Fi moment. Time, not a run count: write hooks run many syncs.
 BACKUP_ALERT_AFTER_S=3600
-# A git killed mid-write leaves .git/index.lock, and every commit after it fails. One older than
-# this that no process holds open is that leftover: a live git holds its lock for seconds.
-STALE_LOCK_MIN=10
 # A sync that could not commit exits this, outside the unit's SuccessExitStatus=1, so the unit
 # fails: on 2026-11-18 a stale index.lock failed every ~/.agent commit for two hours as clean runs.
 EXIT_NO_COMMIT=3
@@ -668,12 +674,13 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   A move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
 #   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
+# - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side then started or closed
+#   (conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
-  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how
-  local tmp blob mode
-  declare -A done_at=() move_from=()
+  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how tmp blob mode twins=()
+  declare -A done_at=() move_from=() twin_of=()
   tree=$(head -n 1 <<<"$2")
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
   [ "${#paths[@]}" -gt 0 ] || return 1
@@ -687,9 +694,10 @@ settle_closes() {
       done_at[${p##*/}]="$side $p"
     done
   done
+  while read -r p side at; do twin_of[${p##*/}]=1 twins+=("${p##*/}") done_at[${at##*/}]=${done_at[${at##*/}]:-"$side $at"}; done < <(conflict_twins "$ref" "$tree" "${paths[@]}")
   for p in "${paths[@]}"; do
     base=${p##*/}
-    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] || continue
+    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] && [ -z "${twin_of[$base]:-}" ] || continue
     # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
     [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
     move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
@@ -731,8 +739,8 @@ settle_closes() {
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
   how="the close kept for"
-  [ "${#move_from[@]}" -eq 0 ] || how=settled
-  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}"
+  [ "${#move_from[@]}" -eq 0 ] && [ "${#twins[@]}" -eq 0 ] || how=settled
+  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}${twins[*]:+, a twin dropped: ${twins[*]}}"
 }
 
 # move_winner <ref> <merge base> <file name> <conflict path>... -> `<merge|whole> <winning side> <its
@@ -832,21 +840,18 @@ commit_paths() {
 # clear_stale_lock: remove the index.lock or ref lock a killed git left; a crash mid-commit leaves
 # HEAD.lock or the branch's, mid-fetch a remote branch's, and every commit or fetch after it fails
 # on "cannot lock ref" (~/.notes, 2026-11-20, ar-2940). Run under the sync lock, so no other
-# store-sync is in git here; a lock younger than STALE_LOCK_MIN or held open stays, and so does
-# every lock on a machine with no fuser to ask. git closes a ref lock before renaming it, so for
-# those the age is the guard. A killed gc leaves objects/maintenance.lock, and every auto gc after it
+# store-sync is in git here; which lock is dead is git_lock_clear's rule (lib/git-locks.sh).
+# A killed gc leaves objects/maintenance.lock, and every auto gc after it
 # exits 0 having done nothing: hp-victus's store grew from about 2G to 72G in a week (ar-10933).
 clear_stale_lock() {
-  local lk at r locks=("$STORE/.git/index.lock" "$STORE/.git/HEAD.lock" "$STORE/.git/refs/heads/$BRANCH.lock"
+  local lk r out rc locks=("$STORE/.git/index.lock" "$STORE/.git/HEAD.lock" "$STORE/.git/refs/heads/$BRANCH.lock"
     "$STORE/.git/objects/maintenance.lock")
   for r in $(remotes); do locks+=("$STORE/.git/refs/remotes/$r/$BRANCH.lock"); done
   for lk in "${locks[@]}"; do
-    [ -e "$lk" ] && [ -n "$(find "$lk" -maxdepth 0 -mmin +"$STALE_LOCK_MIN" 2>/dev/null)" ] || continue
-    command -v fuser >/dev/null 2>&1 \
-      || { log "WARN: $lk is over ${STALE_LOCK_MIN}m old, and with no fuser to check for a holder it stays"; continue; }
-    [ -z "$(fuser "$lk" 2>/dev/null)" ] || continue
-    at=$(date -r "$lk" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'an unknown time')
-    rm -f "$lk" && log "WARN: removed $lk, left at $at by a git that no longer holds it"
+    [ -e "$lk" ] || continue
+    rc=0
+    out=$(git_lock_clear "$lk") || rc=$?
+    [ "$rc" = 1 ] || log "WARN: $out"
   done
   return 0
 }
@@ -948,7 +953,7 @@ rollback_head() {
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
 # settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.??????, unit-exits/.*.?????? and queue/events/.* are a writer's lock or the temp file it renames (bin/settings, fleet bench/orphans.rs, agent-hold, fm_set, agent-web-exit and fleet queue/events.rs).
-LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
+LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.green dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
   'settings/overrides.*' 'bench/chain.*.lock' 'bench/chain.*.tmp' 'holds/.*.??????' 'unit-exits/.*.??????' 'queue/events/.*')
 apply_local_excludes() {
   local ex a
@@ -966,11 +971,15 @@ apply_local_excludes() {
 # what came in differs from it. A close arrives as a move into queue/done and a release of a held item as
 # an edit of a queued file, so renames are off and an edit counts with an add. No pipe into grep -q: its
 # early exit would SIGPIPE a long diff, and pipefail would read the match as none.
+# A hold a peer lifted arrives as a deleted file under holds/, and wakes dispatch as a release here does.
 wake_on_pull() {
   [ "$STORE_NAME" = agent ] && [ -n "${SYNC_BASE:-}" ] || return 0
-  [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
+  local lifted
+  lifted=$(g diff --no-renames --diff-filter=D --name-only "$SYNC_BASE" HEAD -- holds 2>/dev/null)
+  [ -n "$lifted" ] || [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
   fleet-lease held >/dev/null 2>&1 || return 0
-  dispatch_wake "store-sync pulled a change in queue/"
+  if [ -n "$lifted" ]; then dispatch_release_wake "store-sync pulled a hold release: ${lifted//$'\n'/ }"
+  else dispatch_wake "store-sync pulled a change in queue/"; fi
 }
 
 # reload_on_pull -- a sync that pulled a change to settings/overrides re-arms the timers: a runner switched
@@ -1050,7 +1059,7 @@ merge_ref() {
 # merged, and sync_paced sends it to backup_snapshot.
 sync_one() {
   local r="$1" ref err rc
-  PUSH_ERR=""
+  PUSH_ERR="" PUSH_RACE=0
   # master alone: the lease branch (fleet-lease) is not the store, and its history stays off clones.
   if ! FETCH_ERR=$(net "$r" -C "$STORE" fetch -q "$r" "+refs/heads/$BRANCH:refs/remotes/$r/$BRANCH" 2>&1); then
     FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200)
@@ -1099,12 +1108,28 @@ commit_and_merge() {
   fi
 }
 
+# next_stuck <stuck> <origin lost a race this round: 0|1> <deadline> -> the count of rounds that cost one of
+# TRIES. A round counts unless git refused origin's push because another peer's push got there first
+# (PUSH_RACE_S); a refusal for any other reason (a read-only key, a hook) counts even while origin is busy.
+# Past the deadline one last round runs, backup included.
+next_stuck() {
+  if [ "$SECONDS" -ge "$3" ]; then echo $(($1 < TRIES - 1 ? TRIES - 1 : TRIES))
+  elif [ "$2" = 1 ]; then echo "$1"
+  else echo $(($1 + 1)); fi
+}
+
 # push_head <remote>: sync_one's push of HEAD, with its return codes.
 push_head() {
   local r="$1"
   if PUSH_ERR=$(net "$r" -C "$STORE" push -q "$r" "HEAD:refs/heads/$BRANCH" 2>&1); then
     g update-ref "refs/remotes/$r/$BRANCH" HEAD
     return 0
+  fi
+  # git's own verdict that origin moved: refused before sending (non-fast-forward, fetch first), or a peer's
+  # push landed while ours was in flight, which receive-pack reports on its own line as "cannot lock ref
+  # ...: is at X but expected Y" whatever the bracket says (incorrect old value, failed to update ref).
+  if grep -qE '\[rejected\].*\((non-fast-forward|fetch first)\)|\[remote rejected\].*\(incorrect old value|cannot lock ref .*is at [0-9a-f]+ but expected' <<<"$PUSH_ERR"; then
+    PUSH_RACE=1
   fi
   PUSH_ERR=$(printf '%s' "$PUSH_ERR" | tail -n 1 | cut -c1-200)
   return 3
@@ -1158,7 +1183,7 @@ cmd_sync() {
       [ -r "$cgf" ] && while IFS= read -r cg; do [[ "$cg" == 0::* ]] && break; cg=""; done < "$cgf"
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && eval "exec $a>&-"; done
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
           log "WARN: systemd-run gave the background sync no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" ) </dev/null >/dev/null 2>/dev/null
@@ -1193,17 +1218,17 @@ cmd_sync() {
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
   exit_trap_add 'write_unlock; wake_on_pull; feed_pulled; follow_merges; reload_on_pull'
 
-  local round=0 again r rc rs=()
+  local round=0 stuck=0 raced deadline=$((SECONDS + PUSH_RACE_S)) again r rc rs=() head bk
   declare -A down=() why=()
   mapfile -t rs < <(remotes)
   [ "${#rs[@]}" -gt 0 ] || { log "ERROR: $STORE has no origin or backup remote (${CONF:-notes-sync-bootstrap.sh sets them})"; exit 1; }
-  while [ "$round" -lt "$TRIES" ]; do
-    round=$((round + 1)) again=0
+  while [ "$stuck" -lt "$TRIES" ]; do
+    round=$((round + 1)) again=0 raced=0
     for r in "${rs[@]}"; do
       [ -z "${down[$r]:-}" ] || continue
       # Backup takes a write after origin has it, while origin is unreachable, or in the last
       # round once origin has refused it; so it never runs ahead of an origin that takes writes.
-      if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$round" -lt "$TRIES" ]; then
+      if [ "$r" = backup ] && has_remote origin && [ -z "${down[origin]:-}" ] && ! at_head origin && [ "$stuck" -lt $((TRIES - 1)) ]; then
         again=1; continue
       fi
       sync_paced "$r"; rc=$?
@@ -1211,15 +1236,15 @@ cmd_sync() {
         1) down[$r]=1 why[$r]="$FETCH_ERR" ;;
         2) log "ERROR: merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}; resolve by hand in $STORE (local commits kept, nothing pushed)"
            exit 1 ;;
-        3) again=1 why[$r]="${PUSH_ERR:-could not merge}" ;;
+        3) again=1 why[$r]="${PUSH_ERR:-could not merge}"; [ "$r" != origin ] || raced=$PUSH_RACE ;;
       esac
     done
     # A remote not yet at HEAD (a refused push, or backup held until origin had it) runs again.
     [ "$again" = 1 ] || for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
+    stuck=$(next_stuck "$stuck" "$raced" "$deadline")
   done
 
-  local head bk
   head=$(g rev-parse --short HEAD)
   bk=$(backup_verdict "$head")
   if has_remote origin && at_head origin; then
@@ -1229,7 +1254,7 @@ cmd_sync() {
   elif [ -n "${down[origin]:-}" ] && { ! uses_backup || [ -n "${down[backup]:-}" ]; }; then
     log "SKIP: no remote reachable (${why[origin]}); $(g rev-list --count "refs/remotes/origin/$BRANCH..HEAD" 2>/dev/null || echo some) commit(s) kept for the next sync"
   else
-    log "ERROR: origin did not take $head after $TRIES rounds: ${why[origin]:-unknown}; $bk"
+    log "ERROR: origin did not take $head after $round rounds: ${why[origin]:-unknown}; $bk"
     exit 1
   fi
 }
@@ -1251,3 +1276,4 @@ case "${1:-}" in
   follow-renumbered) shift; follow_renumbered "$@" ;;
   *) cmd_sync "$@" ;;
 esac
+# Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch

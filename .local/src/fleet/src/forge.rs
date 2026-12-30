@@ -5,14 +5,16 @@
 //! - `hosts`: so_forgejo_hosts, the listed hosts as one line with no newline.
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
-//! - `marked`, `canonical`, `failover-on CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
+//! - `marked`, `canonical CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
 //! - `checkout-key MAP CHECKOUT`: so_checkout_store_key, the key the PR store lists the checkout's repo
 //!   under, rc 1 when it has none. MAP is the project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`: every item, one JSON array.
 //! - `pr REPO N`: gh's `pr view` shape, rc 3 when the forge lost the PR. `checks REPO SHA`: gh's
-//!   statusCheckRollup. `pr-files REPO N`: each path the PR changes, one a line, a rename's old path too.
+//!   statusCheckRollup. `comments REPO N`: the PR's comments, oldest first, as gh's `comments`
+//!   field reads body and createdAt. `pr-files REPO N`: each path the PR changes, one a line, a rename's old path too;
+//!   `pr-lines REPO N` the same, each as `<lines added and deleted> TAB <path>` (`-` for no count).
 //!
 //! REPO is `HOST/OWNER/REPO`. Every API verb checks the host and reads the token itself: the one on
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
@@ -26,15 +28,8 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, checkout-key, auth, get, pages, pr, pr-files, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
     EX_USAGE
-}
-
-fn env(k: &str, default: &str) -> String {
-    std::env::var(k)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 /// forgejo-token in this binary's checkout: `<checkout>/.local/bin`, from
@@ -81,8 +76,8 @@ pub(crate) fn client_for(repo: &str, have: &str) -> Result<Client<Curl>, Fail> {
         &Hosts::from_env(),
         have,
         &token_bin(),
-        &env("SO_RBW", "rbw"),
-        &env("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
+        &crate::var_or("SO_RBW", "rbw"),
+        &crate::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
     )?;
     Ok(Client {
         net: Curl::from_env(),
@@ -147,7 +142,6 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
         }
         "marked" => one().map(|()| ok(remote::marked(&rest[0]))),
         "canonical" => one().map(|()| ok(remote::canonical(&rest[0], &state()))),
-        "failover-on" => one().map(|()| ok(remote::failover_on(&rest[0], &state()))),
         "repo-name" => {
             one()?;
             Ok(match remote::repo_name(&rest[0]) {
@@ -190,7 +184,7 @@ fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     let n = match verb {
         "auth" => 1,
-        "get" | "pages" | "checks" | "pr" | "pr-files" => 2,
+        "get" | "pages" | "checks" | "comments" | "pr" | "pr-files" | "pr-lines" => 2,
         _ => return Err(usage(&format!("unknown verb {verb}"))),
     };
     need(verb, rest, n)?;
@@ -220,6 +214,14 @@ fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             }
             0
         }
+        "pr-lines" => {
+            for (lines, path) in c.pr_file_lines(repo, arg).map_err(fail)? {
+                let lines = lines.map_or("-".into(), |n| n.to_string());
+                println!("{lines}\t{path}");
+            }
+            0
+        }
+        "comments" => print_json(api::json_line(&c.comments(repo, arg).map_err(fail)?)),
         "checks" => {
             let all = c.statuses(repo, arg).map_err(fail)?;
             let checks = api::checks(&all).map_err(|e| fail(Fail { rc: 1, err: e }))?;
@@ -258,6 +260,7 @@ mod tests {
         assert_eq!(code(&["marked"]), EX_USAGE);
         assert_eq!(code(&["pr", "git.example.test/o/r"]), EX_USAGE);
         assert_eq!(code(&["pr-files", "git.example.test/o/r"]), EX_USAGE);
+        assert_eq!(code(&["comments", "git.example.test/o/r"]), EX_USAGE);
         // the MAX parse fails before the host check or a token read
         assert_eq!(
             code(&["pages", "git.example.test/o/r", "pulls", "x"]),

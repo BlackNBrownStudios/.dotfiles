@@ -1,5 +1,5 @@
 //! What the queue asks of the ask tool and cannot answer itself: whether the human typed some words
-//! in this session (`said`), and an ask filed for the human (`post`). The queue is the layer below
+//! in this session (`said`), an ask filed for the human (`post`), and one closed once it is moot (`close`). The queue is the layer below
 //! agent-ask, so it names no ask tool: `bin/agent-queue.rs` connects agent-ask's (ask/forqueue.rs)
 //! as the process starts, and so must a tool that
 //! runs `add --plan`, `settle-after` or a quoted drop in its own process (`queue::TOOL`). An ask's own fields the queue reads itself (asks.rs).
@@ -21,6 +21,10 @@ pub struct Post<'a> {
     pub why: &'a str,
     pub context: &'a str,
     pub resume: &'a str,
+    /// Empty: no `--task`; else the queue item it holds.
+    pub task: &'a str,
+    /// Empty: no `--blocker`; else the key a second post on the same blocker joins.
+    pub blocker: &'a str,
     pub question: &'a str,
 }
 
@@ -31,6 +35,8 @@ pub struct AskTool {
     pub said: fn(since: i64, quote: &str) -> Result<(), String>,
     /// The new ask's id, or why none was filed.
     pub post: fn(&Post) -> Result<String, String>,
+    /// Cancel ask `id` under `root` for the queue while it is still pending, `why` its reason; else why not.
+    pub close: fn(root: &Path, id: &str, why: &str) -> Result<(), String>,
 }
 
 static TOOL: OnceLock<AskTool> = OnceLock::new();
@@ -51,6 +57,10 @@ pub(super) fn said(since: i64, quote: &str) -> Result<(), String> {
 
 pub(super) fn post(p: &Post) -> Result<String, String> {
     (tool()?.post)(p)
+}
+
+pub(super) fn close(root: &Path, id: &str, why: &str) -> Result<(), String> {
+    (tool()?.close)(root, id, why)
 }
 
 #[cfg(test)]

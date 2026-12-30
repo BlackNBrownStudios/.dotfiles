@@ -19,13 +19,11 @@
 //! requested-stalled --ingest F          stdin as above; F is notes' ingest record
 
 use super::op::Ops;
-use super::suggest::word;
 use super::walk::Workers;
 use super::{candidates, covered, rowfacts, sys, verbs};
 use crate::call::{emit, need, say};
-use crate::dispatch_conf::dir;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::var;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -56,7 +54,7 @@ pub(super) fn answer(r: Result<i32, String>) -> Result<i32, String> {
 }
 
 pub(super) fn id_of(v: &Value) -> Id {
-    (word(v, "project").into(), word(v, "key").into())
+    (field(v, "project").into(), field(v, "key").into())
 }
 
 fn paused() -> bool {
@@ -70,7 +68,7 @@ pub(super) struct Reads {
     /// The rows a live queue item names in `row:` or `takes:`.
     pub(super) linked: HashSet<Id>,
     /// `notes board --json`, as text and parsed.
-    board_text: String,
+    pub(super) board_text: String,
     pub(super) board: Value,
     pub(super) gates: candidates::Gates,
 }
@@ -115,8 +113,8 @@ pub(super) fn reads(input: &str) -> Result<Reads, String> {
 
 fn linked(items: &[Value]) -> HashSet<Id> {
     let mut out = HashSet::new();
-    for it in items.iter().filter(|it| word(it, "state") != "done") {
-        let rows = std::iter::once(word(it, "row")).chain(word(it, "takes").split(' '));
+    for it in items.iter().filter(|it| field(it, "state") != "done") {
+        let rows = std::iter::once(field(it, "row")).chain(field(it, "takes").split(' '));
         out.extend(
             rows.filter_map(|r| r.split_once(':'))
                 .map(|(p, k)| (p.to_string(), k.to_string())),
@@ -125,9 +123,10 @@ fn linked(items: &[Value]) -> HashSet<Id> {
     out
 }
 
-/// suggest's walk; Err when it could not list, said.
-pub(super) fn walk(input: &str) -> Result<Vec<Value>, ()> {
-    match candidates::listing(input) {
+/// suggest's walk over `board`, the `notes board --json` reads() holds; Err when it could not list,
+/// said.
+pub(super) fn walk(input: &str, board: &str) -> Result<Vec<Value>, ()> {
+    match candidates::listing(candidates::Input::parse(input).reading(board)) {
         Ok((0, rows)) => Ok(rows),
         Ok(_) => Err(()),
         Err(why) => {
@@ -143,13 +142,13 @@ fn last_verdicts(wanted: &HashSet<&Id>) -> HashMap<Id, String> {
     String::from_utf8_lossy(&text)
         .lines()
         .filter_map(json::parse)
-        .filter(|v| word(v, "owner") == "agent")
+        .filter(|v| field(v, "owner") == "agent")
         .filter_map(|v| {
             let id = id_of(&v);
             if !wanted.contains(&id) {
                 return None;
             }
-            let (said, why) = (word(&v, "verdict"), word(&v, "reason"));
+            let (said, why) = (field(&v, "verdict"), field(&v, "reason"));
             let line = if why.is_empty() {
                 said.to_string()
             } else {
@@ -204,7 +203,7 @@ fn sprint_line(row: &Value, min: i64, plan: &str, last: Option<&String>) -> Stri
         ""
     };
     let mut line = format!("  {key} ({project}{uncommitted}, {min} min)");
-    let nobody = word(row, "nobody");
+    let nobody = field(row, "nobody");
     if !nobody.is_empty() {
         line += &format!("; no worker takes it: {nobody}");
     }
@@ -223,12 +222,12 @@ fn sprint_open(board_text: &str, input: &str) -> Result<Vec<Value>, String> {
     {
         return Ok(Vec::new());
     }
-    let mut open = walk(input).map_err(|()| "the candidates walk failed")?;
+    let mut open = walk(input, board_text).map_err(|()| "the candidates walk failed")?;
     open.retain(|r| {
         r.at("sprint").as_f64() == Some(0.0)
-            && word(r, "owner") == "agent"
-            && word(r, "gate_wait").is_empty()
-            && word(r, "off").is_empty()
+            && field(r, "owner") == "agent"
+            && field(r, "gate_wait").is_empty()
+            && field(r, "off").is_empty()
     });
     Ok(open)
 }
@@ -278,7 +277,7 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
     if let Some(line) = verbs::stopped_line(false) {
         emit(line);
     }
-    let keys: Vec<&str> = stalled.iter().map(|(r, _)| word(r, "key")).collect();
+    let keys: Vec<&str> = stalled.iter().map(|(r, _)| field(r, "key")).collect();
     emit(format!(
         "{} open sprint row(s) stalled: {} (fleet-dispatch suggest says why each waits)",
         keys.len(),
@@ -287,7 +286,7 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
 }
 
 fn sprint_stalled(input: &str) -> Result<i32, String> {
-    let dir = dir();
+    let dir = sys::dir();
     let seen_file = dir.join("sprint-stalled.tsv");
     let cannot = |e: std::io::Error| format!("{}: {e}", seen_file.display());
     std::fs::create_dir_all(&dir).map_err(cannot)?;
@@ -336,15 +335,17 @@ fn aged(
     let mut out = Vec::new();
     for r in board.at("rows").items() {
         let tagged = |t: &Value| t.as_str() == Some("requested");
-        if !profiles.split_whitespace().any(|p| p == word(r, "profile"))
-            || word(r, "owner") != "agent"
-            || word(r, "state") != "open"
+        if !profiles
+            .split_whitespace()
+            .any(|p| p == field(r, "profile"))
+            || field(r, "owner") != "agent"
+            || field(r, "state") != "open"
             || !(r.at("requested") == &Value::Bool(true) || r.at("tags").items().iter().any(tagged))
-            || askers.get(word(r, "id")) == Some(&"agent")
+            || askers.get(field(r, "id")) == Some(&"agent")
         {
             continue;
         }
-        let Some(day) = crate::clock::day_num(word(r, "since")) else {
+        let Some(day) = crate::clock::day_num(field(r, "since")) else {
             continue;
         };
         let hours = (now - day * 86400).div_euclid(3600);
@@ -354,7 +355,7 @@ fn aged(
         let tags = r.get("tags_cased").unwrap_or_else(|| r.at("tags"));
         let tags = tags.items().iter().filter_map(Value::as_str);
         out.push(Aged {
-            id: (word(r, "project").into(), word(r, "id").into()),
+            id: (field(r, "project").into(), field(r, "id").into()),
             hours,
             tags: tags.map(str::to_string).collect(),
         });
@@ -364,9 +365,9 @@ fn aged(
 
 /// Whether the walk holds the row on purpose: an open gate or child, or a switch.
 fn on_purpose(c: &Value) -> bool {
-    !word(c, "gate_wait").is_empty()
-        || !word(c, "off").is_empty()
-        || (c.at("gated") == &Value::Bool(true) && word(c, "gates").contains("hold/"))
+    !field(c, "gate_wait").is_empty()
+        || !field(c, "off").is_empty()
+        || (c.at("gated") == &Value::Bool(true) && field(c, "gates").contains("hold/"))
 }
 
 /// Why dispatch does not list a row, None when one of its gates holds it on purpose.
@@ -411,7 +412,7 @@ fn project_reasons(
 
 /// Why a row the walk lists has not started.
 fn listed_row(c: &Value, plan: &std::cell::OnceCell<String>) -> String {
-    match word(c, "nobody") {
+    match field(c, "nobody") {
         "" if c.at("plan") == &Value::Bool(true) => plan.get_or_init(plan_wait).clone(),
         "" => "listed and runnable, no pass started it".to_string(),
         nobody => format!("no worker takes it: {nobody}"),
@@ -424,7 +425,7 @@ fn requested_lines(
     reads: &Reads,
     input: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    let cands: HashMap<Id, Value> = walk(input)
+    let cands: HashMap<Id, Value> = walk(input, &reads.board_text)
         .map_err(|()| "fleet-dispatch candidates failed")?
         .into_iter()
         .map(|c| (id_of(&c), c))

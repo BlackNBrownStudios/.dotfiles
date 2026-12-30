@@ -170,6 +170,22 @@ fn outweighed(check: &Value, all: &[&Value]) -> bool {
     from > "2000" && twins.iter().any(|(r, o)| speaks(o) && passed_whole(*r))
 }
 
+/// A cancelled check that leaves its job to another run's real red, one that ended once the cancel
+/// had begun: concurrency can cancel the higher id (ar-11108), so the lower id's failure is the
+/// verdict, never a runner cut (ar-11519). A cancel that began after that red ended is the newest.
+fn hides_red(check: &Value, group: &[&Value]) -> bool {
+    let from = Some(field(check, "startedAt"))
+        .filter(|s| *s > "2000")
+        .unwrap_or_else(|| field(check, "completedAt"));
+    cancelled(check)
+        && group.iter().any(|o| {
+            run_of(o) != run_of(check)
+                && is_red(o)
+                && !cancelled(o)
+                && field(o, "completedAt") >= from
+        })
+}
+
 /// A FAILURE of a job that ran no step (`stepCount` 0, which pr_ci_steps adds; the rollup itself
 /// has no steps): GitHub failed it having run none, most often a runner lost before the job began
 /// (ar-8164). A container or services image that cannot start looks the same and costs its head's
@@ -234,7 +250,11 @@ impl<'a> Checks<'a> {
         };
         let mut all: Vec<&Value> = Vec::new();
         for group in json::group_by(ran, same) {
-            let newest = group.iter().filter_map(|c| run_of(c)).max();
+            let newest = group
+                .iter()
+                .filter(|c| !hides_red(c, &group))
+                .filter_map(|c| run_of(c))
+                .max();
             all.extend(group.into_iter().filter(|c| run_of(c) == newest));
         }
         all.extend(plain);
@@ -668,6 +688,20 @@ mod tests {
             ci_red(&[shard("FAILURE", 21), shard("SUCCESS", 22)]),
             "FAIL 21"
         );
+    }
+
+    #[test]
+    fn a_higher_ids_cancel_leaves_the_lower_ids_real_failure_the_verdict() {
+        // ar-11519: concurrency cancelled the higher id's job while the lower id's ran and failed
+        let failed = job("lint", "FAILURE", 11, "10:00:00", "10:05:00");
+        let cut = job("lint", "CANCELLED", 13, "10:00:01", "10:00:02");
+        assert_eq!(verdict(&[failed.clone(), cut]), "FAIL false 11");
+        let queued = job("lint", "CANCELLED", 13, "00:00:00", "10:00:02")
+            .replace("2026-11-25T00:00:00Z", "0001-01-01T00:00:00Z");
+        assert_eq!(verdict(&[failed.clone(), queued]), "FAIL false 11");
+        // NEGATIVE CONTROL: a cancel begun after the failure ended is the newest run's verdict
+        let later = job("lint", "CANCELLED", 13, "10:10:00", "10:10:01");
+        assert_eq!(verdict(&[failed, later]), "FAIL true 13");
     }
 
     #[test]

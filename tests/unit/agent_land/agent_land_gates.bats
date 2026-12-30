@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: the pre-merge gates: a red watch item, the validate review (verdict, status, tier 3 share), workflow PRs and hold scopes.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 39 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -884,7 +883,18 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(merges)" 1
 }
 
+# unqueued: a merge queue read of the PR (a fail verdict makes two) says neither queued nor set to auto-merge.
+unqueued() {
+  fake_sleep
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
+  gh_script <<'EOF'
+[ "$1 $2" != 'api graphql' ] || { echo '{"data":{"repository":{"pullRequest":{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}}}}'; exit 0; }
+. "$NOTES_FIXTURE/gh.main"
+EOF
+}
+
 @test "validate: --verdict fail posts a failure status, leaves the PR open and sends the author item back with the findings" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -899,7 +909,30 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+# ar-11516: ar-11167 and the item adopt-prs filed for its PR .dotfiles#6832 each had a validate fail at b8afbd92, and each
+# fail sent its own author back, so the PR had two authors again.
+@test "validate: --verdict fail on an adopted item sends the findings to the item that owns its PR, and only that one goes back" {
+  unqueued
+  mkdir -p "$AGENT_QUEUE_DIR/review"
+  item pr-o-r-42 auto:adopt
+  fm pr-o-r-42 'sessions: s-author' 'validate: validate-pr-o-r-42-01234567' 'pr: o\/r#42'
+  mv "$AGENT_QUEUE_DIR"/running/*-pr-o-r-42.md "$AGENT_QUEUE_DIR/review/"
+  item ar-1
+  fm ar-1 'open_pr: o\/r#42'
+  mv "$AGENT_QUEUE_DIR"/running/*-ar-1.md "$AGENT_QUEUE_DIR/review/"
+  vitem validate-pr-o-r-42-01234567 pr-o-r-42 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-pr-o-r-42-01234567 run "$LAND" 42 --item pr-o-r-42 --verdict fail --note 'a stale cap'
+  assert_failure 1
+  assert_output --partial 'ar-1 is back in the queue with its findings (it owns #42 over pr-o-r-42, which stays as it is)'
+  assert_equal "$(agent-queue show pr-o-r-42 --json | jq -r .state)" review
+  run agent-queue show ar-1 --json
+  assert_equal "$(jq -r .state <<<"$output")" queued
+  assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-pr-o-r-42-01234567): a stale cap'
+}
+
 @test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
@@ -931,6 +964,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
+  unqueued
   # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
   # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
   item crit
@@ -1043,14 +1077,62 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
   run "$LAND" 42 --item crit
   assert_failure 5
-  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
+  assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
   assert_output --partial 'queued validate-crit-01234567'
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
+@test "validate: a waiting review of an older head covers git's own merge of main; a merge that resolved a conflict replaces it (ar-11537)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself: the review still covers it
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'so it waits on validate-crit-aaaaaaaa'
+  # the merge resolved a conflict: code the waiting review never saw, so a new validate item reviews the head
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  run agent-queue show validate-crit-aaaaaaaa --json
+  assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
+}
+
+@test "validate: a pass on an older head does not carry across a merge of main the author resolved by hand (ar-11515)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json success 'validate-crit-aaaaaaaa: read the diff'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main whose tree is not git's own: the author resolved it by hand
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  # the reviewer's own --verdict on the old head is refused: HEAD is more than a merge of main into it
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567, which is more than a merge of main into it'
+  # and agent-land does not carry the posted pass to it: a new validate item reviews the resolution
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  refute_output --partial 'validate: pass from validate-crit-aaaaaaaa'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
 @test "validate: a --body-only fail clears on a body edit and a merge of main, with no hand-filed validate (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
@@ -1081,6 +1163,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: a body edit under a --body-only fail on this head drops its ruled item and files the review again (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -1103,6 +1186,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: a body edit on an unchanged head files the review again under the slug its reviewer closed ok (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -1238,11 +1322,11 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
-@test "files that cannot be read on an open PR refuse the merge (workflow gate, before the checks)" {
+@test "files that cannot be read on an open PR refuse the merge (validate gate)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "workflow failed: could not read #42's changed files"
+  assert_output --partial "validate failed: could not read #42's changed files"
   assert_equal "$(merges)" 0
 }
 
@@ -1280,7 +1364,6 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   printf '%s\n' README.md .github/workflows/ci.yml .github/workflows/gate-guard.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_failure 5
-  assert_output --partial 'workflow: it changes .github/workflows, so a second agent reviews it'
   assert_output --partial "needs a second agent's review (it changes .github/workflows; check it for a leaked secret"
   assert_equal "$(merges)" 0
   run agent-queue show ship --json
@@ -1318,7 +1401,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_output --partial 'landed #42'
 }
 
-# The land stage's one switch is its hold (flow.json, stage_held land): no merge while it stands, but one it grants
+# The land stage's one switch is its hold (the pipeline, stage_held land): no merge while it stands, but one it grants
 # (plan lib-caller-sh-69-caller-hand-breezy-prism P3, ar-7247).
 @test "the land hold stops every merge before the checks, and a grant to the item lets that one land (ar-7247)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
@@ -1352,7 +1435,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  *'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;   # read as git -C <checkout> show
   'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
 esac
 exec "$SANDBOX/bin/git.stub" "$@"

@@ -1,25 +1,24 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 148 (main run 50337005474's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
 
 
-# 2026-11-18: the free keys (go, nim, ocfree) sat at 0% used while every pass ran over the pace
-# target: no trainee row started, so none was reviewed or promoted.
-@test "trainee floor: past the pace target a trainee with a free slot starts a queued row it takes, then stops when its source has no room; candidates [] is off" {
+# 2026-11-18: the free keys (go, nim, ocfree) sat at 0% used while every pass was over the
+# Claude pace: no trainee row started, so none was reviewed or promoted.
+@test "trainee floor: with no Claude room a trainee with a free slot starts a queued row it takes, then stops when its source has no room; candidates [] is off" {
   trainee_ready
-  srcs go:ok:0.1 codex:reserve:5   # codex without room: an item routed to it would start past the target (other_source_start)
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  srcs go:ok:0.1 codex:reserve:5   # codex without room: an item routed to it would start there
+  run_room 0
   agent-queue add --project game --slug p --priority high "plain p" >/dev/null
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
-  # Negative control first: no candidates, the floor says it is shut, and the full fleet starts nothing.
+  # Negative control first: no candidates, the floor says it is shut, and with every run unit held nothing starts.
   TRAINEE_LANE='{"candidates":[],"points":1}' run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, lanes.yaml has no trainee: lane'
-  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
+  assert_output --partial 'run units held, none free'
   assert_not_called 'opencode run'
+  run_room 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'started queue item t-one on gotrain \((glm|kimi)\), a trainee run .*, on the trainee floor \(lanes.yaml trainee:, a free slot\)'
@@ -43,8 +42,7 @@ load 'fleet_dispatch_run_harness_part2'
 @test "trainee floor: a red k3s cluster does not shut it while the gateway answers; a down gateway does; a plain start goes on, cluster work waits" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control first: the gateway is not ready, so the floor is shut on both, and says so.
@@ -64,7 +62,6 @@ load 'fleet_dispatch_run_harness_part2'
   assert_output --regexp 'started queue item t-one on gotrain \((glm|kimi)\), a trainee run .*, on the trainee floor'
   # A plain game item is judged on its route, not the red cluster; a home-config one, cluster work, waits on it (ar-4889).
   agent-queue move t-one done --status ok >/dev/null
-  fleet_state 0
   project home-config beta "$SANDBOX/repos/home-config"
   agent-queue add --project home-config --slug hc --priority high "fix the cluster janitor" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

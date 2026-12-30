@@ -1,7 +1,8 @@
-//! Home's status grid: one card per tab, each the tab's own reader worded as a tile (docs/
+//! The status grid: one card per tab, each the tab's own reader worded as a tile (docs/
 //! dashboards.md, Tile pattern). A card counts nothing itself: each `fn` here maps what its tab's
 //! reader already counted, so the card and the tab cannot disagree (rule 8), and every number
-//! links to the tab that owns it (rule 2). Both surfaces draw `Card` as it is sent.
+//! links to the tab that owns it (rule 2). The Overview draws it on both surfaces, each `Card` as
+//! it is sent.
 
 use std::collections::HashSet;
 
@@ -130,8 +131,8 @@ impl Card {
     /// says nothing is there, and only the headline (`big`) stays when it is zero; its lists keep
     /// `ROWS_SHOWN` rows (`cap::cap`) and `more` counts the rest. Every reader that looks a part
     /// up by its label or wants every row (the widget, the phone, the waybar chips) takes the
-    /// whole card, so this is applied only where a grid is drawn: Home, the Overview and the site
-    /// roots, each card's tab listing the rest.
+    /// whole card, so this is applied only where the grid is drawn, the Overview, each card's
+    /// tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
         self.more = cap::cap(&mut self.lists, ROWS_SHOWN);
@@ -406,31 +407,23 @@ pub fn queue(
 ) -> Card {
     use crate::queue::State;
     let (running, review) = (q.count(State::Running), q.count(State::Review));
-    // On deck is the queued items nothing holds; the rest are held. Waybar's Q: is the two summed.
-    // With no stats read the card says "queued" and counts them all, never a runnable number.
-    let crate::queue::Queued {
-        all: queued,
-        ready: on_deck,
-        held,
-    } = q.queued_counts();
+    // On deck is the queued items nothing holds; the rest are held.
+    let queued = q.queued_counts();
+    let on_deck = queued.map_or(0, |c| c.ready);
     let mut c = Card::new(
         "queue",
         "Queue",
         "agent-queue items by state (agent-queue list)",
     )
-    .bar(
-        running + review + on_deck.map_or(queued, |n| n as usize),
-        0,
-        0,
-    );
+    .bar(running + review + on_deck, 0, 0);
     // Running and On a PR are the Home head's (chain `running` and `review`): the card keeps the
     // rows behind them (the Running and On a PR lists), not the count a second time.
-    // The On deck and Held parts are what waybar's Q: sums, so with no stats they are absent and Q: says -,
-    // never the queued count the headline falls back to.
-    if let (Some(d), Some(h)) = (on_deck, held) {
+    // The On deck and Held parts are what waybar's Q: reads, so for a list that was not read they
+    // are absent and Q: says -, never 0.
+    if let Some(n) = queued {
         c = c
-            .part("On deck", d as usize, Level::Ok)
-            .part("Held", h as usize, Level::Ok);
+            .part("On deck", n.ready, Level::Ok)
+            .part("Held", n.held, Level::Ok);
     }
     c.big = Shown::note(&running.to_string());
     c.unit = "running".into();
@@ -500,11 +493,14 @@ pub fn queue(
         .rows(
             format!(
                 "Up next: {} ready, {} urgent, {} high",
-                on_deck.map_or(ready.total, |n| n as usize),
+                queued.map_or("?".into(), |c| c.ready.to_string()),
                 ready.urgent,
                 ready.high
             ),
-            said(next.take(SHOWN_FIRST).collect(), "Nothing ready"),
+            said(
+                next.take(SHOWN_FIRST).collect(),
+                queued.map_or("The queue list was not read", |_| "Nothing ready"),
+            ),
         );
     if let Some(v) = &q.verdict {
         c = room(c, v);
@@ -573,18 +569,16 @@ fn flow_rows(
     flow
 }
 
-/// The room the last dispatch pass had, as parts: sessions against the target (amber once the run
-/// units fill it, the gates and not the count decide when the machine is full) and load against its
-/// cap (amber from 80%, red past it; none when the pass sent no load; held on load, the load the gate
+/// The room the last dispatch pass had, as parts: run units in use of the ones its memory holds
+/// (amber once full) and load against its cap (amber from 80%, red past it; none when the pass sent no load; held on load, the load the gate
 /// judged), and how many projects are on focus (each runs its release windows as sprints). None
 /// without a pass.
 fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
     let d = |k: &str| v.get(&format!("dispatch.{k}"));
-    if let Some(cap) = d("room_max_live") {
+    if let Some(cap) = d("room_units_max") {
         let units = d("room_live_runs").unwrap_or(0);
-        let total = d("room_total_live").map_or("-".into(), |n| n.to_string());
         let ul = if units >= cap { Level::Warn } else { Level::Ok };
-        c = c.part("Sessions", format!("{total} of {cap}"), ul);
+        c = c.part("Run units", format!("{units} of {cap}"), ul);
         let f = |k: &str| v.fact(&format!("dispatch.{k}"));
         // Held on load, the load is the one the gate judged, as the pause line says it: the
         // feed carries room_load_at_hold only when the machine gate held on load.
@@ -1125,31 +1119,33 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 /// The `board` card's title: the tab it counts and opens.
 const BOARD_TITLE: &str = "Tasks";
 
-/// Tasks: every open row on the boards, held ones left out, the feed's `totals.open`
+/// Where a row ranks among the places to look: late (started or not, it is still late), then asked
+/// for and not started, then Now and Next not started; None is not a place to look, which a row held
+/// to a date or parked is not: it counts as open, and nobody can work on it yet.
+fn look_at(r: &crate::tasks::Row, today: &str) -> Option<Level> {
+    if r.held() || r.parked {
+        None
+    } else if r.due.as_deref().is_some_and(|d| d < today) {
+        Some(Level::Red)
+    } else if r.doing() {
+        None
+    } else if r.requested {
+        Some(Level::Warn)
+    } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
+        Some(Level::Ok)
+    } else {
+        None
+    }
+}
+
+/// Tasks: every open row on the boards, an agent row that cannot start yet included, the feed's `totals.open`
 /// (`tasks::Totals`), the rows the Tasks table lists. Its id stays `board`, which saved `?cards=`
-/// lists name; Board is the chain's word for the agent backlog (`totals.backlog`). Late rows (past
+/// lists name; Board is the chain's word for the agent rows not started (`Totals::board`). Late rows (past
 /// their `#due`) and rows the human asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
-    use crate::tasks::Row;
     let today = f.day.as_str();
     let open = f.counted_rows();
-    let doing = |r: &Row| r.state == "doing";
-    // Where a row ranks among the places to look: late (started or not, it is still late), then
-    // asked for and not started, then Now and Next not started; None is not a place to look.
-    let look_at = |r: &Row| {
-        if r.due.as_deref().is_some_and(|d| d < today) {
-            Some(Level::Red)
-        } else if doing(r) {
-            None
-        } else if r.requested {
-            Some(Level::Warn)
-        } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
-            Some(Level::Ok)
-        } else {
-            None
-        }
-    };
-    let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r))).collect();
+    let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r, today))).collect();
     let at = |l: Level| looked.iter().filter(|(_, x)| *x == Some(l)).count();
     let Some(t) = &f.totals else {
         return Card::failed(
@@ -1164,7 +1160,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         BOARD_TITLE,
-        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic; an agent row that waits for a date or is parked counts here, and is never called late or requested; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1286,11 +1282,10 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
-/// site's cards of it (`home`): Needs you, Tasks and Projects on the web, Tasks and Projects in
-/// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
-/// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
-/// sits beside Costs, money in beside money out.
+/// The card order on every surface: the widgets take it whole, the Overview by section. Needs you
+/// and Main red lead; after Health, Flow sums the work chain on one card and the cards follow it,
+/// inbox to done (`chain.rs`, the Home head's order); Trader sits beside Costs, money in beside
+/// money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
@@ -1379,10 +1374,8 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
-/// within a level. Home draws the work site's and the Overview draws each as that site's section,
-/// so the two hold the same cards in the same order. A card `all` lacks is left out, never drawn
-/// empty.
-pub fn site(all: &[Card], id: &str) -> Vec<Card> {
+/// within a level. A card `all` lacks is left out, never drawn empty.
+fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn | Level::Nodata => 1,

@@ -92,3 +92,4 @@ done | sort -u -k1,1 | while IFS=$'\t' read -r name repo; do
     [ "$back" = 0 ] && ! command -v "$name" >/dev/null 2>&1 || continue
     printf 'command\t%s\twas deleted from %s/.local/bin\n' "$name" "$repo"
 done
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

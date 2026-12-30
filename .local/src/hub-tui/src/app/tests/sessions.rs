@@ -118,16 +118,16 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let t = top(&mut a);
     assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
     assert!(
-        t[1].starts_with("INBOX -> agent backlog -> up next -> running"),
+        t[1].starts_with("INBOX -> agent board -> up next -> running"),
         "{t:?}"
     );
     assert!(!has(&t, "Bottleneck"), "{t:?}");
-    // `]` walks entry by entry: intake, agent backlog (with dispatch's line), promote, up next.
+    // `]` walks entry by entry: intake, agent board (with dispatch's line), promote, up next.
     for _ in 0..2 {
         press(&mut a, KeyCode::Char(']'));
     }
     let t = top(&mut a);
-    assert!(has(&t, "-> AGENT BACKLOG ->"), "{t:?}");
+    assert!(has(&t, "-> AGENT BOARD ->"), "{t:?}");
     assert!(has(&t, "dispatch: Dispatch paused 2h00m"), "{t:?}");
     for _ in 0..3 {
         press(&mut a, KeyCode::Char(']'));
@@ -219,7 +219,7 @@ fn ctrl_d_scrolls_any_other_page_half_a_page() {
 fn the_home_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
     let mut a = infra_app();
     a.handle(Msg::Boards(Box::new(boards())));
-    assert_popup_scrolls_half_a_page("home", a);
+    assert_popup_scrolls_half_a_page_in("home", a, 8);
 }
 
 #[test]
@@ -508,10 +508,9 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
 }
 
 #[test]
-fn enter_opens_the_selected_sessions_detail_and_its_timeline() {
+fn enter_opens_the_selected_sessions_detail() {
     let mut a = app(Tab::Sessions);
     a.handle(Msg::Boards(Box::new(boards())));
-    a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
     a.handle(key('j'));
     assert!(!screen(&mut a, 200, 60).contains("DETAIL"));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
@@ -524,7 +523,7 @@ fn enter_opens_the_selected_sessions_detail_and_its_timeline() {
         assert!(s.contains(want), "{want} missing from\n{s}");
     }
     assert!(!s.contains("3 behind"), "the page's Worktree says it: {s}");
-    assert!(s.contains("TIMELINE"), "{s}");
+    assert!(!s.contains("TIMELINE"), "no forecast draws a timeline: {s}");
     assert!(s.contains("PAGE       reading"), "{s}");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
     assert!(!screen(&mut a, 200, 60).contains("DETAIL"));
@@ -643,14 +642,13 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
 }
 
 #[test]
-fn the_forecasts_etas_are_the_sessions_rows() {
+fn a_sessions_eta_is_fleet_sessions_own() {
     let mut a = app(Tab::Sessions);
     let mut b = boards();
-    b.watch.state["sessions"][0]["target"] = "hub/dotfiles:8".into();
+    b.watch.state["sessions"][0]["eta"] = "in 3h17m".into();
     a.handle(Msg::Boards(Box::new(b)));
-    a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
-    let s = screen(&mut a, 200, 60);
-    assert!(s.contains("late 5h35m"), "the forecast's ETA wins: {s}");
+    let s = screen(&mut a, 240, 60);
+    assert!(s.contains("in 3h17m"), "fleet-sessions' ETA: {s}");
 }
 
 #[test]
@@ -937,7 +935,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
 }
 
 #[test]
-fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
+fn hub_cards_is_the_widget_document_over_every_card_in_order() {
     let mut a = app(Tab::Home);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     let doc = hub_core::widget_doc::document(&a.widget_cards(), &[], 0, None);
@@ -955,7 +953,7 @@ fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
             .map(|c| c.tab.to_string()),
     );
     assert_eq!(ids, want);
-    // The queue read is in the document with the Home card's unit.
+    // The queue read is in the document with the Queue card's unit.
     let queue = v["sections"]
         .as_array()
         .unwrap()
@@ -991,7 +989,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
         ),
         "{s}"
     );
-    // Home draws the work site's cards only (`cards::site`); the Queue card is the Overview's.
+    // Home draws no status card; the Queue card is the Overview's.
     assert!(!s.contains("QUEUE  ") && !s.contains("SESSIONS  "), "{s}");
     a.handle(key(Tab::Overview.digit()));
     let s = screen(&mut a, 140, 50);
@@ -999,8 +997,8 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     assert!(
         s.contains("QUEUE  1 running")
             && !s.contains("On a PR")
-            && !s.contains("Ready")
-            && !s.contains("Held")
+            && s.contains("On deck")
+            && s.contains("Held")
             && s.contains("SESSIONS  - reading"),
         "{s}"
     );
@@ -1016,7 +1014,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     // The done chip is done today, and the fixture's item finished weeks before the clock here.
     assert!(
         s.contains(
-            "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 0  cancelled 0  all 5"
+            "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 0  cancelled 0  all 5"
         ),
         "{s}"
     );
@@ -1155,7 +1153,7 @@ fn the_queue_tab_reads_candidates_and_p_promotes_through_fleet_dispatch() {
         !ran.iter().any(|c| c.contains("suggest")),
         "the snapshot is read, never a live suggest: {ran:?}"
     );
-    assert!(screen(&mut a, 160, 40).contains("- CANDIDATES (0, 0 auto)"));
+    assert!(screen(&mut a, 160, 40).contains("- CANDIDATES (0 auto)"));
     a.handle(Msg::Candidates(Ok(queuetab::tests::cands())));
     for _ in 0..4 {
         a.handle(key('j'));
