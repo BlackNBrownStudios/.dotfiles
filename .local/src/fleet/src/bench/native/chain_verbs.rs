@@ -165,10 +165,13 @@ fn evidence(cache: &Cache, kpis: &Value) {
             None
         }
     };
-    if let Some(b) = bound("epic_idle_h").filter(|_| past("epic_idle_h")) {
+    if let Some(b) = past("epic_idle_h").then(|| bound("epic_idle_h")).flatten() {
         io::out(&super::epics_run::idle_reds(io::now(), cache, b));
     }
-    if let Some(b) = bound("ready_unstarted_h").filter(|_| past("ready_unstarted_h")) {
+    if let Some(b) = past("ready_unstarted_h")
+        .then(|| bound("ready_unstarted_h"))
+        .flatten()
+    {
         io::out(&chain_run::ready_reds(io::now(), b));
     }
 }

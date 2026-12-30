@@ -12,10 +12,12 @@ use std::collections::HashMap;
 
 const USAGE_EPICS: &str = "usage: fleet-bench epics [--json] [--project P]";
 
-/// One run's reads: the clock it works at and the cache its commands go through.
+/// One run's reads: the clock it works at, the cache its commands go through, and whether what it
+/// could not read goes unsaid (the chain count, which reads `?` instead).
 struct Run<'a> {
     t: i64,
     cache: &'a Cache,
+    quiet: bool,
 }
 
 fn words(key: &str) -> Vec<String> {
@@ -76,6 +78,7 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
             epic_projects::read(&epic_projects::Reads {
                 projects_cmd: &conf::get("BENCH_PROJECTS_CMD"),
                 roadmap_cmd: &conf::get("BENCH_ROADMAP_CMD"),
+                quiet: r.quiet,
                 cache: Some(&r.cache.dir),
                 project,
             })
@@ -111,7 +114,9 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
         idle: extra,
     } = gather(r, project, idle)?;
     let all = items.clone().unwrap_or_else(|| {
-        io::say("epics: the agent queue could not be read");
+        if !r.quiet {
+            io::say("epics: the agent queue could not be read");
+        }
         Vec::new()
     });
     let mut doc = epics::epics(&epics::Input {
@@ -138,7 +143,12 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
 
 /// The chain count's `epic_idle_h` line at `t`, `epic_idle_h=?` when a read failed.
 pub(super) fn idle_line(t: i64, cache: &Cache) -> String {
-    epics_doc(&Run { t, cache }, None, true).map_or_else(
+    let r = Run {
+        t,
+        cache,
+        quiet: true,
+    };
+    epics_doc(&r, None, true).map_or_else(
         |_| "epic_idle_h=?\n".into(),
         |doc| epic_idle::chain_line(&doc),
     )
@@ -147,7 +157,12 @@ pub(super) fn idle_line(t: i64, cache: &Cache) -> String {
 /// The RED lines of the epics idle past `bound` hours at `t`; nothing, said on stderr, when a read
 /// failed.
 pub(super) fn idle_reds(t: i64, cache: &Cache, bound: f64) -> String {
-    epics_doc(&Run { t, cache }, None, true).map_or_else(
+    let r = Run {
+        t,
+        cache,
+        quiet: false,
+    };
+    epics_doc(&r, None, true).map_or_else(
         |e| {
             io::say(&format!("store: {e}"));
             String::new()
@@ -188,6 +203,7 @@ pub fn epics_verb(args: &[String]) -> i32 {
             &Run {
                 t: io::now(),
                 cache: &cache,
+                quiet: false,
             },
             project,
             true,

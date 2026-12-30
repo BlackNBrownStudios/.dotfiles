@@ -21,6 +21,8 @@ pub struct Reads<'a> {
     pub projects_cmd: &'a str,
     /// BENCH_ROADMAP_CMD, run as `<cmd> <project> --json`.
     pub roadmap_cmd: &'a str,
+    /// Whether a project with no roadmap goes unsaid: the chain count reads the doc for a count only.
+    pub quiet: bool,
     /// BENCH_READ_CACHE, when the run has one.
     pub cache: Option<&'a Path>,
     pub project: Option<&'a str>,
@@ -52,6 +54,7 @@ pub fn read(r: &Reads) -> Result<Vec<Value>, String> {
     for ((name, profile, dir), rm) in rows.into_iter().zip(rms) {
         match rm {
             Some(rm) => out.push(project(name, profile, dir, rm)),
+            None if r.quiet => {}
             None => eprintln!("fleet-bench: epics: no roadmap for {name}"),
         }
     }
@@ -221,6 +224,7 @@ mod tests {
         read(&Reads {
             projects_cmd: projects,
             roadmap_cmd: roadmap,
+            quiet: false,
             cache: None,
             project,
         })
@@ -285,6 +289,7 @@ mod tests {
         let got = read(&Reads {
             projects_cmd: "notes projects --stats --json",
             roadmap_cmd: &roadmap,
+            quiet: false,
             cache: Some(&cache),
             project: Some("game"),
         })
@@ -298,6 +303,7 @@ mod tests {
         let cold = read(&Reads {
             projects_cmd: "notes projects --stats --json",
             roadmap_cmd: &roadmap,
+            quiet: false,
             cache: None,
             project: Some("game"),
         });

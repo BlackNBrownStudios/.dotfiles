@@ -106,11 +106,6 @@ impl Cache {
         }
     }
 
-    /// The shared listing day, empty for none.
-    pub fn share(&self) -> &str {
-        self.share.as_deref().unwrap_or("")
-    }
-
     /// core.sh `bench_read`: the command's status and stdout, once a run under this cache. Inside a
     /// chain count a `queue_view` read is cut from the count's one listing; an item that fails the
     /// cut fails the read.
