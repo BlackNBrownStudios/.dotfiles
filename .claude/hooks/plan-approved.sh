@@ -48,8 +48,9 @@ trap '[ "${#said[@]}" -eq 0 ] || jq -nc --arg c "plan-approved: ${said[*]}" '"'"
 # item keeps the first open phase: it is filed running under that session (add --plan --keep), so dispatch never
 # starts it and no second item is filed for it. A dispatched or item-carrying session keeps none: its item is
 # its record, and every phase goes to a fresh session. A plan with one open phase files nothing: that work is
-# this session's own. A plan whose `epic: new` is still proposed files whole after the verdict (reconcile_plans),
-# keeping none: its session should not start phase 1 on its own. Re-approving a filed plan files nothing new (add --plan refuses a plan already queued).
+# this session's own. A plan with an `epic: new` line files at once once its proposal is through (file_chain nokeep below),
+# keeping none: its session should not start phase 1 on its own. Filed in that call, the epic's id is on the plan and the
+# chain queues now; sent to the outbox, the add holds it (exit 5, a held line) and reconcile_plans files it after the verdict. Re-approving a filed plan files nothing new (add --plan refuses a plan already queued).
 # Every outcome is one line in the chain log beside the ledger, with the open-phase count at approval, so reap and
 # fleet-bench can tell a chain filed here from one given up on; the started line goes first, so a hook killed past
 # its timeout still leaves one. The add is bounded well under the hook's 120 s timeout, which six lock tries of two
@@ -71,14 +72,13 @@ open_phases() {
   plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open" and (.n | type) == "number") | .n] | "\(length) \(first // "")"' 2>/dev/null
 }
 file_chain() {
-  local open count first keep='' out rc=0 t0 secs
+  local open count first keep='' out rc=0 t0 secs sig=''
   open=$(open_phases) || return 0
   read -r count first <<<"$open"
   [ "${count:-0}" -gt 1 ] || { chain_note "not a chain" "${count:-0}"; return 0; }
-  if declare -F caller_human_session >/dev/null && caller_human_session && [ -z "$(caller_item)" ]; then keep="$first"; fi
+  if [ -z "${1-}" ] && declare -F caller_human_session >/dev/null && caller_human_session && [ -z "$(caller_item)" ]; then keep="$first"; fi
   # A hook stopped mid-add (the human interrupts the approval) still logs why: the trap keeps bash alive past
   # the signal, so the add's own outcome is logged, and one the signal ended logs interrupted (ar-10005).
-  local sig=''
   trap 'sig=1' TERM INT HUP
   chain_note started "$count"
   t0=$SECONDS
@@ -110,7 +110,8 @@ file_chain() {
 # in the outbox while inbox-triage reads it, and `notes ptask add` files it at once while triage is off.
 # The plan reviewed its shortlist at approval (plan-standard.sh, Overlap:). Its tag (plan_epic_tag) is how plan_epic_verdict finds the verdict
 # later. A filed epic's id replaces the line, so every reader sees an ordinary `epic: <id>`.
-# The chain waits behind that proposal (add --plan holds it); a plan with no `epic: new` line files at once.
+# The chain goes to the queue right after the proposal: the add files it when the epic was filed and holds it while the
+# epic waits in the outbox, so either way the chain log has a line; a plan with no `epic: new` line files at once.
 declare -F plan_epic_new >/dev/null || exit 0
 title=$(plan_epic_new "$plan")
 [ -n "$title" ] || { file_chain; exit 0; }
@@ -125,6 +126,7 @@ case "$(plan_epic_verdict "$plan")" in
   *) exit 0 ;;
 esac
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"
-tell "$(plan_epic_propose "$plan" "$project" "$title")" # a failed proposal is told too
+# The proposal is told either way; a failed one queues no chain, as its epic is not there.
+if msg=$(plan_epic_propose "$plan" "$project" "$title"); then tell "$msg"; file_chain nokeep; else tell "$msg"; fi
 exit 0
 # Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch

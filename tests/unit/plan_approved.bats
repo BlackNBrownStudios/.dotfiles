@@ -282,14 +282,45 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_output $'["interrupted",2,143]\n["filed",2,0]'
 }
 
-@test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
+# ar-12400: an `epic: new` filed in the approval's own call queues its chain in that call, keeping no phase; one sent
+# to the outbox reaches the add too, which holds it and logs held; a refused one queues nothing.
+epic_chain() {
   chaining "$HUMAN"
-  proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
+  proposing "$1" "$2"
   printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
-  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+}
+
+@test "an epic: new filed in the same call queues its chain at once, keeping no phase" {
+  epic_chain 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
   run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
-  run grep -c 'agent-queue' "$CALLS"
+  assert_output --partial 'filed as ag-9'
+  assert_output --partial 'is in the queue'
+  refute_output --partial 'running under this session'
+  run grep '^agent-queue' "$CALLS"
+  assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans"
+  run jq -c 'select(.outcome != "started") | [.outcome, .open]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["filed",2]'
+}
+
+@test "an epic: new sent to the outbox reaches the add, which holds the chain and logs held" {
+  epic_chain 4 'inboxed: - [ ] #p:agame #from/x epic(ui): a lobby #plan/p'
+  export AQ_RC=5 AQ_OUT='held: epic waits'
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'went to the outbox'
+  run grep -c '^agent-queue add --plan' "$CALLS"
+  assert_output 1
+  run jq -c 'select(.outcome != "started") | [.outcome, .open, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["held",2,5]'
+}
+
+@test "a refused epic: new queues no chain" {
+  epic_chain 1 'epic(views) names no system of agame'
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'was not filed'
+  run grep -c '^agent-queue' "$CALLS"
   assert_output 0
 }
 
