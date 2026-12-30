@@ -279,6 +279,21 @@ mod tests {
         assert!(!table(&[&a], "queued", Some(searched), "").rows[0].drag);
     }
 
+    /// Each stuck word leaves the title room in the narrowest title column.
+    #[test]
+    fn a_stuck_word_leaves_room_for_the_title() {
+        use crate::queue::Stuck;
+        for w in [
+            Stuck::Stalled,
+            Stuck::NoSession,
+            Stuck::PrRed,
+            Stuck::PrGreen,
+        ] {
+            let left = TITLE - format!("{}: ", w.word()).len();
+            assert!(left >= 8, "{}: {left}", w.word());
+        }
+    }
+
     /// A stuck row's title is amber, its word first and why after; urgent is amber; a missing fact is a dash.
     #[test]
     fn cells_carry_their_tones() {
