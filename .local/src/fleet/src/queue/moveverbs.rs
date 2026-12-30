@@ -732,9 +732,8 @@ pub(super) fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32
 /// reported. A run whose end says nothing about the model (UNRATED_ENDS, its own cause), a cancel and an
 /// UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run carries its why: `(end
 /// <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup` files no "end
-/// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A canary
-/// closed failed with no end is filed unrated, so a task every model fails never counts against the
-/// lane. A redo gets no why here:
+/// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A redo
+/// gets no why here:
 /// trainee-reject filed the reviewer's, which a why would replace. None: nothing to file. Ok is the outcome,
 /// its cause and its why.
 #[allow(clippy::too_many_arguments)]
@@ -747,7 +746,6 @@ fn lane_outcome(
     end: &str,
     cause: &str,
     note: &str,
-    item_from: &str,
 ) -> Option<(String, String, String)> {
     if run.is_empty() {
         return None;
@@ -766,9 +764,6 @@ fn lane_outcome(
         o = "unrated";
         c = end.to_string();
     } else if ends.unrated_cause(&c) {
-        o = "unrated";
-    }
-    if o == "failed" && end.is_empty() && item_from == "canary" {
         o = "unrated";
     }
     let why = match o {
@@ -800,7 +795,7 @@ fn trainee_outcome(
     if trainee_run == run || !matches!(review_fix, "none" | "small") {
         return None;
     }
-    lane_outcome(ends, trainee_run, "review", to, status, end, "", "", "")
+    lane_outcome(ends, trainee_run, "review", to, status, end, "", "")
         .filter(|(o, _, _)| o == "ok")
 }
 
@@ -839,7 +834,6 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         &mv.end,
         &m.cause,
         &lane_note(&dest),
-        &store::field(&dest, "from"),
     );
     if let Some((o, c, why)) = filed {
         file_lane(&mv.run, &o, &c, &why);
@@ -1258,24 +1252,24 @@ mod tests {
     #[test]
     fn lane_outcomes_file_as_the_bash_filed_them() {
         let e = ends();
-        let of = |from: &str, to: &str, st: &str, end: &str, cause: &str, item: &str| {
-            lane_outcome(&e, "r1", from, to, st, end, cause, "the gate was red", item)
+        let of = |from: &str, to: &str, st: &str, end: &str, cause: &str| {
+            lane_outcome(&e, "r1", from, to, st, end, cause, "the gate was red")
         };
         let t = |o: &str, c: &str, w: &str| Some((o.to_string(), c.to_string(), w.to_string()));
         assert_eq!(
-            lane_outcome(&e, "", "running", "done", "ok", "", "", "", ""),
+            lane_outcome(&e, "", "running", "done", "ok", "", "", ""),
             None
         );
         assert_eq!(
-            of("running", "done", "ok", "", "", ""),
+            of("running", "done", "ok", "", ""),
             t("ok", "close", "")
         );
         assert_eq!(
-            of("running", "done", "failed", "", "", ""),
+            of("running", "done", "failed", "", ""),
             t("failed", "close", "the gate was red")
         );
         assert_eq!(
-            of("running", "done", "failed", "stopped", "", ""),
+            of("running", "done", "failed", "stopped", ""),
             t(
                 "failed",
                 "close",
@@ -1283,32 +1277,28 @@ mod tests {
             )
         );
         assert_eq!(
-            of("running", "done", "failed", "", "", "canary"),
-            t("unrated", "close", "")
-        );
-        assert_eq!(
-            of("running", "done", "cancelled", "", "", ""),
+            of("running", "done", "cancelled", "", ""),
             t("unrated", "cancel", "")
         );
         assert_eq!(
-            of("running", "queued", "", "", "", ""),
+            of("running", "queued", "", "", ""),
             t("redo", "requeue", "")
         );
         assert_eq!(
-            of("review", "queued", "", "", "fix-ci", ""),
+            of("review", "queued", "", "", "fix-ci"),
             t("redo", "fix-ci", "")
         );
         assert_eq!(
-            of("running", "queued", "", "", "land", ""),
+            of("running", "queued", "", "", "land"),
             t("unrated", "land", "")
         );
         assert_eq!(
-            of("running", "queued", "", "handoff", "", ""),
+            of("running", "queued", "", "handoff", ""),
             t("unrated", "handoff", "")
         );
-        assert_eq!(of("queued", "running", "", "", "", ""), None);
-        assert_eq!(of("running", "review", "", "handoff", "", ""), None);
-        assert_eq!(of("queued", "queued", "", "", "", ""), None);
+        assert_eq!(of("queued", "running", "", "", ""), None);
+        assert_eq!(of("running", "review", "", "handoff", ""), None);
+        assert_eq!(of("queued", "queued", "", "", ""), None);
     }
 
     // ar-11913: an approved diff landed by a later Claude start rates the trainee's run ok as well.
@@ -1339,7 +1329,7 @@ mod tests {
     fn a_requeue_is_rated_by_its_end_then_by_its_cause() {
         let e = ends();
         let back = |end: &str, cause: &str| {
-            lane_outcome(&e, "r1", "running", "queued", "", end, cause, "", "")
+            lane_outcome(&e, "r1", "running", "queued", "", end, cause, "")
         };
         let t = |o: &str, c: &str, w: &str| Some((o.to_string(), c.to_string(), w.to_string()));
         // ar-4725, ar-7426: an unrated end outranks the mover's cause; a cause that is no model's miss

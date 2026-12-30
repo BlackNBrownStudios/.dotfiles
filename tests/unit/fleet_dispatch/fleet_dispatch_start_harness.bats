@@ -6,7 +6,7 @@
 load 'common'
 
 # agy_ready -- an allowlisted agy harness in lane sandbox "pub" (which masks ~/), its stubbed agy on
-# PATH, and fix-menu a canary of it.
+# PATH, and fix-menu a trainee row of it.
 agy_ready() {
   harness_ready
   harness_sandboxed paid
@@ -17,7 +17,7 @@ agy_ready() {
   cp "$REPO_ROOT/.local/bin/agent-agy" "$SANDBOX/bin/agent-agy"   # copied, never linked (helpers/sandbox.bash)
   mkdir -p "$SANDBOX/src/agent-run/harnesses" && ln -sf "$REPO_ROOT/.local/src/agent-run/harnesses/agy.sh" "$SANDBOX/src/agent-run/harnesses/agy.sh"   # agent-agy sources it for agy_tmp_prune
   mkdir -p "$HOME/.local/lib" && cp "$REPO_ROOT/.local/lib/agy-result.jq" "$HOME/.local/lib/agy-result.jq"   # item-end reads it at its default path
-  canary_item fix-menu c-7
+  trainee_item fix-menu agy flash
   git init -q "$SANDBOX/repos/game"
 }
 
@@ -94,7 +94,7 @@ trainee_start_ready() {
   harness_ready
   harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
   harness_sandboxed paid
-  canary_item fix-menu c-1
+  trainee_item fix-menu paid glm
   local repo="$SANDBOX/repos/game" other="$SANDBOX/other-repo"
   git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git init -q "$other" && git -C "$other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -146,7 +146,7 @@ trainee_start_ready() {
   assert_not_called 'opencode run'
   # Positive control: in its own repo, sandboxed, it starts, and no Claude Code or above-worktree rules load.
   harness_sandboxed paid
-  canary_item fix-menu c-1
+  trainee_item fix-menu paid glm
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_success
   assert_called "OPENCODE_CONFIG_DIR=$(printf '%q' "$SANDBOX/oc-public") OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1"
@@ -159,7 +159,7 @@ trainee_start_ready() {
   harness_sandboxed paid
   ln -s "$SANDBOX/eval-paid.json" "$SANDBOX/paid-link.json"
   harness_set --arg c "$SANDBOX/paid-link.json" '.harnesses.paid.config = $c'
-  canary_item fix-menu c-7
+  trainee_item fix-menu agy flash
   git init -q "$SANDBOX/repos/game"
   export LITELLM_MASTER_KEY=sk-master
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
@@ -238,19 +238,14 @@ trainee_start_ready() {
   assert_not_called 'wt new'
 }
 
-@test "a sandboxed harness refuses an item that is not a canary, a non-opencode harness holds no sandbox, and a missing srt starts nothing" {
+@test "a sandboxed harness refuses an item that is neither promoted nor a trainee row, a non-opencode harness holds no sandbox, and a missing srt starts nothing" {
   harness_ready
   harness_set --arg d "$SANDBOX/oc-public" '.harnesses.paid.projects = ["game"] | .harnesses.paid.config_dir = $d'
   harness_sandboxed paid
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
   assert_failure 2
-  assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and it carries no #pts/N (fix-menu)'
-  # A canary tag without its task id is refused too: the score step would have nothing to score.
-  agent-queue set fix-menu from=canary tags=canary >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness paid --model glm
-  assert_failure 2
-  assert_output --partial 'takes only a canary item with its task id'
-  canary_item fix-menu c-1
+  assert_output --partial 'paid runs in a sandbox that sees its worktree alone, so it takes only a class promoted for it or a trainee row, and it carries no #pts/N (fix-menu)'
+  trainee_item fix-menu paid glm
   harness_set '.harnesses.codex.sandbox = "pub"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness codex --model sol
   assert_failure 2

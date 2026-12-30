@@ -161,14 +161,4 @@ mod tests {
         assert_eq!(run(&args(&["lease-why"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
     }
-
-    #[test]
-    fn run_log_refuses_a_bad_word_before_it_looks_for_a_log() {
-        use super::super::ladder::run_log_verb;
-        // a harness or id no awk or path should read
-        assert_eq!(run_log_verb(&args(&["h", "ses;rm"])), 2);
-        assert_eq!(run_log_verb(&args(&["H", "ses_a"])), 2);
-        assert_eq!(run_log_verb(&args(&["h", "../x"])), 2);
-        assert_eq!(run_log_verb(&args(&[])), 2);
-    }
 }

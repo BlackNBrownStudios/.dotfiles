@@ -6,20 +6,20 @@ load 'common'
 load 'real_notes'
 load 'urgent_phase'
 
-@test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
+@test "a trainee item files no story row, and --from takes only the known origins, research:<facet> among them" {
   story_notes
-  run "$AQ" add --project level --from canary --tags canary --slug c1 "check(canary): greet 2026w45"
+  run "$AQ" add --project level --from trainee --slug c1 "review(trainee): greet 2026w45"
   assert_success
   refute_output --partial 'story'
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  [ "$(field "$(item queued c1)" from)" = canary ]
+  [ "$(field "$(item queued c1)" from)" = trainee ]
   run "$AQ" add --project game --from research:dotfiles-hooks --slug r1 "research(dotfiles-hooks): look"
   assert_success
   [ "$(field "$(item queued r1)" from)" = research:dotfiles-hooks ]
   run "$AQ" add --project game --from robot --slug c2 "x"
   assert_failure
-  assert_output --partial 'human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board'
+  assert_output --partial 'human, session, shepherd, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board'
   run "$AQ" add --project game --from research: --slug c3 "x"
   assert_failure
 }
@@ -101,7 +101,7 @@ notes --profile bnb ptask level --owner agent start lv-9'
   assert_output --partial 'not marked run'
   [ -n "$(item running live)" ]
   # No row, no write.
-  "$AQ" add --project game --from canary --slug norow "check(canary): x" >/dev/null
+  "$AQ" add --project game --from trainee --slug norow "review(trainee): x" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" move norow running >/dev/null
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
@@ -249,7 +249,7 @@ notes --profile work ptask level run lv-8'
 @test "link gives an item with no row its story row and marks it by the item's state; a done ok item's closes, a PR's too (ar-7103)" {
   # inbox-triage links a story row it filed from the outbox this way: the item ran with none.
   story_notes
-  "$AQ" add --project level --from canary --tags canary --slug norow "check(canary): no row" >/dev/null
+  "$AQ" add --project level --from trainee --slug norow "review(trainee): no row" >/dev/null
   [ -z "$(field "$(item queued norow)" row)" ]
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" link norow level:lv-2 profile=bnb
@@ -257,13 +257,13 @@ notes --profile work ptask level run lv-8'
   [ "$(field "$(item queued norow)" row)" = level:lv-2 ]
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent start lv-2'
-  "$AQ" add --project level --from canary --tags canary --running --slug live "check(canary): live" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug live "review(trainee): live" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" link live level:lv-3 profile=bnb >/dev/null
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent run lv-3'
   # Landed before its row was filed: the landing found no row to close, so the link closes it.
-  "$AQ" add --project level --from canary --tags canary --running --slug shipped "check(canary): shipped" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug shipped "review(trainee): shipped" >/dev/null
   "$AQ" set shipped pr=o/r#4 merged=abc123 >/dev/null
   "$AQ" move shipped done --status ok >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
@@ -272,7 +272,7 @@ notes --profile work ptask level run lv-8'
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent done lv-5 --proof item:shipped'
   # NEGATIVE CONTROL: a failed item's new row stays open, for the work it did not do.
-  "$AQ" add --project level --from canary --tags canary --running --slug lost "check(canary): lost" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug lost "review(trainee): lost" >/dev/null
   "$AQ" move lost done --status failed >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" link lost level:lv-6 profile=bnb >/dev/null
@@ -282,7 +282,7 @@ notes --profile work ptask level run lv-8'
 
 @test "link refuses an item that already works a row, and set row= stays a record that marks nothing (negative control, ar-7103)" {
   story_notes
-  "$AQ" add --project level --from canary --tags canary --running --slug owned "check(canary): owned" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug owned "review(trainee): owned" >/dev/null
   "$AQ" link owned level:lv-2 profile=bnb >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" link owned level:lv-7 profile=bnb
@@ -292,7 +292,7 @@ notes --profile work ptask level run lv-8'
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # agent-land writes the row's state itself before it records it.
-  "$AQ" add --project level --from canary --tags canary --running --slug plain "check(canary): plain" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug plain "review(trainee): plain" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" set plain row=level:lv-8 owner=agent profile=bnb >/dev/null
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
@@ -301,9 +301,9 @@ notes --profile work ptask level run lv-8'
 
 @test "link --free (route) refuses a row another active item works; plain link (agent-land's Task: line) still takes it; no profile argument links (ar-6518)" {
   story_notes
-  "$AQ" add --project level --from canary --tags canary --running --slug holder "check(canary): holder" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug holder "review(trainee): holder" >/dev/null
   "$AQ" link holder level:lv-2 profile=bnb >/dev/null
-  "$AQ" add --project level --from canary --tags canary --running --slug late "check(canary): late" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug late "review(trainee): late" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" link late level:lv-2 profile=bnb --free
   assert_failure
@@ -312,7 +312,7 @@ notes --profile work ptask level run lv-8'
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A PR's Task: line names its row on purpose, so agent-land's plain link takes it as before.
-  "$AQ" add --project level --from canary --tags canary --running --slug lander "check(canary): lander" >/dev/null
+  "$AQ" add --project level --from trainee --running --slug lander "review(trainee): lander" >/dev/null
   run "$AQ" link lander level:lv-2 profile=bnb
   assert_success
   [ "$(field "$(item running lander)" row)" = level:lv-2 ]

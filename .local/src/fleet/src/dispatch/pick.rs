@@ -1,7 +1,7 @@
 //! A pick of a pass's start round (queue.sh pick_item): the first queued item that has a place and
 //! nothing holds, or why every one is held. The place is a row of the machine table (route.rs
 //! place): a machine that runs the item's harness and holds its checkout, one whose `first` names its
-//! class first (a canary), then the roomiest, a `local` row last. This machine's row is a start here
+//! class first (a trainee floor start), then the roomiest, a `local` row last. This machine's row is a start here
 //! (an empty host): the item must fit its run units (`var units_free`) and its memory's room, and,
 //! with fleet workers to go to or on the trainee floor, its own pace (`var self_pace`, empty while
 //! open). An item whose run was OOM-killed here is never placed here (`oom:`, ar-9741). With no row

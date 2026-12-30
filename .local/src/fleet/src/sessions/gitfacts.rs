@@ -1218,7 +1218,6 @@ mod tests {
             stale_min: 120,
             hung: "HUNG".into(),
             ended: "ENDED".into(),
-            canary: String::new(),
         }
     }
 

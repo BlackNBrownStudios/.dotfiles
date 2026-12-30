@@ -91,8 +91,8 @@ impl<'a> Row<'a> {
         let mut m: HashMap<&'static str, String> =
             CELLS.iter().map(|k| (*k, String::new())).collect();
         for k in [
-            "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "icanary", "iat",
-            "sjob", "whead", "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth",
+            "islug", "islugs", "irel", "irow", "iby", "carried", "landers", "iat", "sjob",
+            "whead", "xr", "dsp", "prun", "pwq", "red", "mh", "act_dir", "qwait", "qdepth",
             "qslot", "qrepo", "qpr", "qdir",
         ] {
             m.insert(k, "-".into());
@@ -282,7 +282,7 @@ impl<'a> Row<'a> {
     }
 
     /// The queue item's board row and starter, the session's carried asks, its
-    /// landers and canary, the landed PRs and where a moved item went (row.rs row_item). islugs
+    /// landers, the landed PRs and where a moved item went (row.rs row_item). islugs
     /// keeps every item running here (own:a,b). It sets qrow, the row's slice of the queue, which
     /// every later queue reader takes.
     fn item(&mut self) {
@@ -302,14 +302,13 @@ impl<'a> Row<'a> {
             me: self.v("me"),
         };
         let prs = format!("{}\n", self.v("prs"));
-        let canary = &self.ctx.cfg.rule.canary;
-        let f = row::row_item(self.p, &self.qrow, &prs, &r, canary, self.ctx.now);
+        let f = row::row_item(self.p, &self.qrow, &prs, &r, self.ctx.now);
         self.set_all(
             &[
-                "irel", "islug", "irow", "iby", "carried", "landers", "icanary", "landed", "iat",
+                "irel", "islug", "irow", "iby", "carried", "landers", "landed", "iat",
             ],
             vec![
-                f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.canary, f.landed, f.at,
+                f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.landed, f.at,
             ],
         );
     }

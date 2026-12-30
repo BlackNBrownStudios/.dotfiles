@@ -7,18 +7,15 @@
 //! function: `Facts` documents each. A position read as a
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
-use crate::ere::Ere;
 use std::ops::ControlFlow::{self, Break, Continue};
 
 /// The settings the classifier reads (conf.rs): FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,
-/// HUNG_REASON, ENDED_REASON and CANARY_SLUG_RE.
+/// HUNG_REASON and ENDED_REASON.
 pub struct Rule {
     pub idle_min: i64,
     pub stale_min: i64,
     pub hung: String,
     pub ended: String,
-    /// Empty: no slug is a canary.
-    pub canary: String,
 }
 
 /// session_bucket's arguments, by their 1-based bash position:
@@ -201,34 +198,6 @@ impl Facts {
         a[n - 1] = v.to_string();
         Facts(a)
     }
-}
-
-/// The slug of a canary item still running for this session (`own:`, or `moved:` while it runs
-/// under another name), else none. Every lane runs the same four-step canary brief, and a canary's
-/// dirty tree is its run's diff, which nothing ever lands (ar-5878).
-pub fn canary_open(item: &str, rule: &Rule) -> Option<String> {
-    let s = if let Some(s) = item.strip_prefix("own:") {
-        s
-    } else if item.starts_with("moved:") && item.contains("(running in ") {
-        &item["moved:".len()..]
-    } else {
-        return None;
-    };
-    if rule.canary.is_empty() {
-        return None;
-    }
-    let re = Ere::new(&rule.canary);
-    before_first(s, " ")
-        .split(',')
-        .find(|slug| re.is_match(slug))
-        .map(str::to_string)
-}
-
-/// What an open canary does next: nothing scores it since the canary command went (ar-12044).
-pub fn canary_step(slug: &str) -> String {
-    format!(
-        "canary {slug} still open: the canary command is gone (ar-12044), so its run is not scored; drop it with kblab item drop {slug} --as moot; a canary opens no PR"
-    )
 }
 
 /// validate_failed_bucket reads DONE: the item went back to the queue and nothing here is outside
@@ -423,24 +392,19 @@ pub fn bucket_facts(f: &Facts, rule: &Rule) -> String {
                 format!("STALLED PR #{pr} closed without merging")
             }
         }
-        _ => no_pr_bucket(f, rule),
+        _ => no_pr_bucket(f),
     }
 }
 
 /// bucket_facts with no PR: the work left in the tree, else the plan's answer.
-fn no_pr_bucket(f: &Facts, rule: &Rule) -> String {
+fn no_pr_bucket(f: &Facts) -> String {
     let (dirty, ahead, nm) = (f.dirty(), f.ahead(), f.names());
-    match canary_open(f.item(), rule) {
-        Some(cs) if gt(dirty, 0) => {
-            format!("STALLED {dirty} dirty file(s){nm}, {}", canary_step(&cs))
-        }
-        Some(cs) if gt(ahead, 0) => format!(
-            "STALLED {ahead} file(s) not on the default branch, {}",
-            canary_step(&cs)
-        ),
-        _ if gt(dirty, 0) => format!("STALLED {dirty} dirty file(s){nm}, no PR"),
-        _ if gt(ahead, 0) => format!("STALLED {ahead} file(s) not on the default branch, no PR"),
-        _ => clean_bucket(f),
+    if gt(dirty, 0) {
+        format!("STALLED {dirty} dirty file(s){nm}, no PR")
+    } else if gt(ahead, 0) {
+        format!("STALLED {ahead} file(s) not on the default branch, no PR")
+    } else {
+        clean_bucket(f)
     }
 }
 
@@ -709,7 +673,7 @@ pub fn work_blockers(ids: &str, f: &Facts, rule: &Rule) -> String {
                 "OPEN" => open_blockers(f, rule, &mut w),
                 "CLOSED" if !w.merged => w.b.push(format!("PR #{} closed without merging", f.pr())),
                 "CLOSED" => {}
-                _ => no_pr_blockers(f, rule, &mut w),
+                _ => no_pr_blockers(f, &mut w),
             }
             plan_blockers(f, &mut w);
         }
@@ -793,27 +757,16 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
     }
 }
 
-fn no_pr_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
+fn no_pr_blockers(f: &Facts, w: &mut Blockers) {
     let (dirty, ahead, nm) = (f.dirty(), f.ahead(), f.names());
     if num(dirty).unwrap_or(0) + num(ahead).unwrap_or(0) <= 0 {
         w.item = lander_rest(&w.item, f.landers(), f.job());
     }
-    match canary_open(f.item(), rule) {
-        Some(cs) if gt(dirty, 0) => {
-            w.b.push(format!("{dirty} dirty file(s){nm}, {}", canary_step(&cs)))
-        }
-        Some(cs) if gt(ahead, 0) => w.b.push(format!(
-            "{ahead} file(s) not on the default branch, {}",
-            canary_step(&cs)
-        )),
-        _ => {
-            if gt(dirty, 0) {
-                w.b.push(format!("{dirty} dirty file(s){nm}, no PR"));
-            }
-            if gt(ahead, 0) {
-                w.b.push(format!("{ahead} file(s) not on the default branch, no PR"));
-            }
-        }
+    if gt(dirty, 0) {
+        w.b.push(format!("{dirty} dirty file(s){nm}, no PR"));
+    }
+    if gt(ahead, 0) {
+        w.b.push(format!("{ahead} file(s) not on the default branch, no PR"));
     }
 }
 
@@ -869,7 +822,6 @@ pub(crate) mod tests {
             stale_min: 120,
             hung: "HUNG".into(),
             ended: "ENDED".into(),
-            canary: "^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$".into(),
         }
     }
 
@@ -1167,38 +1119,6 @@ pub(crate) mod tests {
         assert_eq!(
             sh("shell 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3", "test"),
             "DONE PR #875 merged, tree clean, all 3 phases done, background shell still running"
-        );
-    }
-
-    #[test]
-    fn an_open_canary_names_its_brief_not_a_pr() {
-        let r = rule();
-        let slug = "canary-telemetry-r-1975-2026w50-haiku";
-        assert_eq!(
-            canary_open(&format!("own:x,{slug}"), &r).as_deref(),
-            Some(slug)
-        );
-        assert_eq!(
-            canary_open(&format!("moved:{slug} (running in lab:a)"), &r).as_deref(),
-            Some(slug)
-        );
-        assert_eq!(
-            canary_open(&format!("moved:{slug} moved on (done)"), &r),
-            None
-        );
-        assert_eq!(canary_open("own:ar-1", &r), None);
-        let off = Rule {
-            canary: String::new(),
-            ..rule()
-        };
-        assert_eq!(canary_open(&format!("own:{slug}"), &off), None);
-        let row = at(
-            "idle 0 0 0 30 1 2 0 - - - 1",
-            &[(20, &format!("own:{slug}"))],
-        );
-        assert_eq!(
-            session_bucket(&row, &r),
-            format!("STALLED 2 dirty file(s), {}", canary_step(slug))
         );
     }
 

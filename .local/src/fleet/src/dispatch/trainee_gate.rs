@@ -1,7 +1,6 @@
 //! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and the route
 //! (routing.rs) ask (row_why and, for a trainee, its points, kind, project and the files its words
-//! name). Whether a harness is open is the ladder gate's, source_gate.rs, which the canary return
-//! reads too.
+//! name). Whether a harness is open is the ladder gate's, source_gate.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
@@ -9,7 +8,6 @@
 
 use super::ladder::{harness_map, project_why};
 use super::op::{answer, item, Ops};
-use super::routing::is_canary;
 use super::source_gate::Sources;
 use super::sys;
 use super::walkload::{row_kinds, Kinds};
@@ -381,8 +379,8 @@ impl Gate {
         cksum(&salted).is_multiple_of(share)
     }
 
-    /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
-    /// validate or review item, one took it already, it has a PR of its own, it names its model, it is
+    /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a verify, validate
+    /// or review item, one took it already, it has a PR of its own, it names its model, it is
     /// a plan item, its tier is not in `tiers`, or its kind opens no PR.
     pub(crate) fn row_why(
         &self,
@@ -393,8 +391,8 @@ impl Gate {
     ) -> Option<String> {
         let tags = format!(" {} ", first_text(it, &["tags"]));
         let reviewed = [" trainee-review ", " verify ", " validate "];
-        if is_canary(it) || reviewed.iter().any(|t| tags.contains(t)) {
-            return Some("it is a canary, verify, validate or review item".into());
+        if reviewed.iter().any(|t| tags.contains(t)) {
+            return Some("it is a verify, validate or review item".into());
         }
         let prev = first_text(it, &["trainee", "direct"]);
         if !prev.is_empty() {

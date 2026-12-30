@@ -339,7 +339,7 @@ impl Land {
     /// agent-land` that admission row notes-admit-landed lets past the outbox, and recorded as the item's row; the board
     /// step closes it with the PR as proof. Left out: an item whose row waits in the outbox (`intake:`, which
     /// inbox-triage files and links), and the work with a record of its own that add files no row for (queue/addrun.rs
-    /// story): a job, a board: or ask: item, a canary or a trainee. A twin (add exits 3) is not adopted: it is a word
+    /// story): a job, a board: or ask: item, or a trainee. A twin (add exits 3) is not adopted: it is a word
     /// match, and closing it with this PR would close an open row for other work.
     // gate: none
     pub(super) fn landed_row(&mut self) -> Gate {
@@ -412,7 +412,7 @@ impl Land {
         let from = of("from");
         of("mode") == "job"
             || ["board:", "ask:"].iter().any(|p| from.starts_with(p))
-            || ["canary", "trainee"].contains(&from.as_str())
+            || from == "trainee"
             || !of("takes").is_empty()
             || !of("intake").is_empty()
     }

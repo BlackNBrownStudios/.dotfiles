@@ -174,23 +174,3 @@ load 'common'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "fix-menu left the queue"
 }
-
-
-# Plan vast-soaring-prism P3: the canary floor that started canaries past a full fleet is gone;
-# a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
-@test "canary: with every run unit held no canary starts; with room it starts in queue order, on no floor" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a $(date +%Gw%V)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'run units held, none free'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued ca1)" ] || fail "ca1 left the queue with no unit free"
-  # Positive control: with room, the same canary starts as a plain queue item.
-  run_room 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item ca1'
-  refute_output --partial 'canary floor'
-}

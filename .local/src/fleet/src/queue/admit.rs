@@ -343,8 +343,8 @@ pub fn row_guard(row: &str, epic_want: &str, from: &str) -> Result<(), String> {
     if !epic_want.is_empty() {
         return Err("--epic and --want shape a new story; --row links a row already filed".into());
     }
-    if from.starts_with("board:") || from == "canary" || from == "trainee" {
-        return Err(format!("--row is for an item not promoted from the board and not a canary or trainee review, not --from {from}"));
+    if from.starts_with("board:") || from == "trainee" {
+        return Err(format!("--row is for an item not promoted from the board and not a trainee review, not --from {from}"));
     }
     Ok(())
 }
@@ -508,7 +508,7 @@ pub fn board_hold(
             ));
             return held(err, None);
         }
-        if (from == "canary" || from == "trainee") && !gates.is_empty() {
+        if from == "trainee" && !gates.is_empty() {
             return Err(format!(
                 "a {from} item waits on no gate: add it once {g} clears"
             ));
@@ -755,7 +755,7 @@ mod tests {
             );
         }
         assert!(row_guard("ar-1", "e", "").unwrap_err().contains("--epic"));
-        for from in ["board:p:ar-1", "canary", "trainee"] {
+        for from in ["board:p:ar-1", "trainee"] {
             assert!(row_guard("ar-1", "", from).is_err(), "{from}");
         }
         let cmd = promote_cmd("agent-runtime", "lab", "ar-1");
@@ -837,9 +837,9 @@ mod tests {
         assert!(
             matches!(board_hold("", "board:p:p-1", "x", "night", never), Err(m) if m.contains("row p:p-1 stays"))
         );
-        assert!(board_hold("", "canary", "x", "night", never).is_err());
+        assert!(board_hold("", "trainee", "x", "night", never).is_err());
         assert_eq!(
-            board_hold("", "canary", "x", "", never),
+            board_hold("", "trainee", "x", "", never),
             Ok(Said {
                 err: vec![BOARD_ONLY.into()],
                 out: None,

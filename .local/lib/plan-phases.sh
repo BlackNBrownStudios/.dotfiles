@@ -56,18 +56,6 @@ plan_left() {
 # pointer stub is judged as the plan it names (crate::plans pointer).
 plan_open() { _pp_test plan-open "$1"; }
 
-# A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
-# since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
-# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
-# replays a landed phase's task word for word and owns no phase, so its task never names the plan
-# (a canary is filed with no `plan:` field, so that branch needs no guard).
-# names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, which fleet-bench's epics
-# join and fleet-sessions read) until fill.sh moves to a store op: change both
-# together. Whether an item holds a plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
-# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
-  def names_plan($p): ($p | split("/") | last) as $b | ((.plan // "") | split("/") | last) == $b
-    or (if replay then "" else (.task // "") end | contains("/" + $b));'
 # BOARD_GATED_RE is the ERE of the tag of a board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/ or outbox/);
 # fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
