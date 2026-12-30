@@ -5,7 +5,8 @@
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
-use crate::json::Value;
+use super::verbs::hold_free;
+use crate::json::{self, Value};
 
 /// The comments left on the item since its last run started, oldest first and the last five at
 /// most, under their header, or none. The cutoff is `started` (a re-attach of the live run) else
@@ -14,8 +15,14 @@ use crate::json::Value;
 /// (the queue stores no later one), so a twice-requeued item may replay a comment it already acted
 /// on: a repeat costs less than a lost direction, so the cutoff is inclusive too. agent-queue
 /// comment writes them, `show --json` and `list --json` return them as `comments` (agent-queue
-/// docs/contract.md "Comments").
+/// docs/contract.md "Comments"). A comment is a copy of what stood when it was written, so one that
+/// names a hold released since says so on its line (ended_holds).
 pub fn comments(it: &Value) -> Vec<String> {
+    comments_with(it, &|text| ended_holds(text, &audit_log(), &hold_free))
+}
+
+/// comments, with `ended` the holds a comment's text names that have ended.
+fn comments_with(it: &Value, ended: &dyn Fn(&str) -> Vec<String>) -> Vec<String> {
     let head19 = |s: &str| s.chars().take(19).collect::<String>();
     let none = Value::Str(String::new());
     let since = match it.or("started", it.or("first_started", &none)) {
@@ -45,14 +52,63 @@ pub fn comments(it: &Value) -> Vec<String> {
     }
     let mut out = vec!["Comments left on this item since its run began, oldest first (one you already acted on may repeat; the newest wins); a human comment is a direction to follow:".to_string()];
     out.extend(kept[kept.len().saturating_sub(5)..].iter().map(|c| {
+        let text = c.at("text").text();
+        let notes: String = ended(&text)
+            .iter()
+            .map(|h| format!(" (hold {h} has ended: its pause no longer applies)"))
+            .collect();
         format!(
-            "  {} {}: {}",
+            "  {} {}: {text}{notes}",
             c.at("at").text(),
             c.at("by").text(),
-            c.at("text").text()
         )
     }));
     out
+}
+
+/// The audit log, which names every hold ever placed; one that cannot be read names none, so a
+/// comment prints as it was written.
+fn audit_log() -> String {
+    std::fs::read_to_string(agent_core::audit::path()).unwrap_or_default()
+}
+
+/// The holds `text` names as `hold <name>`, `hold:<name>` or `hold/<name>`, each once, that `audit`
+/// says were placed and `free` says are not held now. The log decides what a hold's name is, so
+/// "hold the PR" names none, and it is parsed only for a text that could name one.
+fn ended_holds(text: &str, audit: &str, free: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut named: Vec<&str> = vec![];
+    for (i, _) in text.match_indices("hold") {
+        let inside = text[..i].chars().next_back().is_some_and(name_char);
+        let Some(rest) = text[i + 4..].strip_prefix([' ', ':', '/']) else {
+            continue;
+        };
+        let rest = rest.trim_start_matches('`');
+        let name = &rest[..rest.find(|c: char| !name_char(c)).unwrap_or(rest.len())];
+        if !inside && !name.is_empty() && !named.contains(&name) {
+            named.push(name);
+        }
+    }
+    if named.is_empty() {
+        return vec![];
+    }
+    let placed: Vec<Value> = audit
+        .lines()
+        .filter(|l| l.contains("hold.placed"))
+        .filter_map(json::parse)
+        .collect();
+    named.retain(|n| {
+        placed.iter().any(|v| {
+            v.at("action").as_str() == Some("hold.placed")
+                && v.at("outcome").as_str() == Some("ok")
+                && v.at("target").as_str() == Some(*n)
+        }) && free(n)
+    });
+    named.into_iter().map(String::from).collect()
+}
+
+/// A character of a hold's name.
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
 }
 
 /// An earlier run of the item handed it to this fresh session to keep its context small
@@ -158,6 +214,54 @@ mod tests {
         assert!(comments(&rq).is_empty());
         assert!(comments(&v(r#"{"started":"2026"}"#)).is_empty());
         assert!(comments(&Value::Null).is_empty());
+    }
+
+    const LOG: &str = r#"{"at":1,"action":"hold.placed","target":"ar-8003-rewrites","outcome":"ok"}
+{"at":2,"action":"hold.placed","target":"cpu","outcome":"ok"}
+{"at":3,"action":"hold.placed","target":"unity","outcome":"failed: held by human"}
+{"at":4,"action":"hold.released","target":"ar-8003-rewrites","outcome":"ok"}"#;
+
+    /// Every hold but `cpu` is free.
+    fn ended(text: &str) -> Vec<String> {
+        ended_holds(text, LOG, &|h| h != "cpu")
+    }
+
+    #[test]
+    fn a_comment_that_names_a_released_hold_says_the_pause_is_over() {
+        // the comment that stopped nine restarted ports on 2026-12-29
+        let it = v(
+            r#"{"comments":[{"at":"x","by":"h","text":"The human paused the rewrites (ask jNNGA6 answered pause, hold ar-8003-rewrites). Stop there. Your item is tagged hold:ar-8003-rewrites."}]}"#,
+        );
+        let out = comments_with(&it, &ended);
+        assert!(
+            out[1].ends_with("Stop there. Your item is tagged hold:ar-8003-rewrites. (hold ar-8003-rewrites has ended: its pause no longer applies)"),
+            "{out:?}"
+        );
+        assert_eq!(ended("see #hold/ar-8003-rewrites"), ["ar-8003-rewrites"]);
+        assert_eq!(ended("hold `ar-8003-rewrites` is on"), ["ar-8003-rewrites"]);
+    }
+
+    #[test]
+    fn a_comment_that_names_no_ended_hold_prints_as_written() {
+        // NEGATIVE CONTROLS: a hold still in force, one never placed, no hold's name, a longer name,
+        // a word that ends in hold, a name with no `hold` before it
+        for text in [
+            "hold cpu is on, wait",
+            "hold unity",
+            "hold the PR until Friday",
+            "hold ar-8003-rewrites-2",
+            "threshold ar-8003-rewrites",
+            "ar-8003-rewrites",
+            "hold",
+        ] {
+            assert!(ended(text).is_empty(), "{text}");
+            let it = v(&format!(
+                r#"{{"comments":[{{"at":"x","by":"h","text":"{text}"}}]}}"#
+            ));
+            assert_eq!(comments_with(&it, &ended)[1], format!("  x h: {text}"));
+        }
+        // a log that cannot be read names no hold
+        assert!(ended_holds("hold ar-8003-rewrites", "", &|_| true).is_empty());
     }
 
     #[test]
