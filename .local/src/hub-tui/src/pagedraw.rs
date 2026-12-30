@@ -356,14 +356,7 @@ impl Draw<'_> {
         let flex = t.cols.iter().position(|c| c.flex > 0);
         let mut keep: Vec<usize> = (0..t.cols.len()).filter(|&i| Some(i) != flex).collect();
         keep.sort_by_key(|&i| t.cols[i].drop);
-        let spare = self.w.saturating_sub(BASE_W) / 2;
-        let caps: Vec<(usize, usize)> = (0..t.cols.len())
-            .map(|i| match t.cols[i] {
-                c if c.grow > 0 => (i, (c.cap + spare).min(c.grow)),
-                c => (i, c.cap),
-            })
-            .filter(|&(_, n)| n > 0)
-            .collect();
+        let caps = self.caps(t);
         let cursor = self.cursor.filter(|(id, _)| *id == t.id).map(|(_, i)| i);
         let pickable = self.pickable(t);
         let mut clicks = 0;
@@ -385,12 +378,11 @@ impl Draw<'_> {
             })
             .collect();
         let picked = cursor.and_then(|c| {
-            t.rows[..shown]
+            let mut at = t.rows[..shown]
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| pickable(r))
-                .nth(c)
-                .map(|(i, _)| i)
+                .filter(|(_, r)| pickable(r));
+            at.nth(c).map(|(i, _)| i)
         });
         let mark = t
             .view
@@ -400,7 +392,7 @@ impl Draw<'_> {
                 let at = t.cols.iter().position(|c| c.key == k)?;
                 Some((at, if asc { " ^" } else { " v" }))
             });
-        fit::Table {
+        let mut lines = fit::Table {
             header: t.cols.iter().map(|c| c.name).collect(),
             rows,
             keep,
@@ -411,16 +403,25 @@ impl Draw<'_> {
             cap: caps,
             mark,
         }
-        .fit(self.w, self.p.head())
-        .into_iter()
-        .enumerate()
+        .fit(self.w, self.p.head());
         // The picked row's line wears the pick too, so a key that moves it scrolls it into view
         // (`datatable::ROW`).
-        .map(|(i, l)| match picked {
-            Some(p) if i == p + 1 => l.style(self.p.sel()),
-            _ => l,
-        })
-        .collect()
+        if let Some(l) = picked.and_then(|p| lines.get_mut(p + 1)) {
+            *l = std::mem::take(l).style(self.p.sel());
+        }
+        lines
+    }
+
+    /// Each column's width cap: a growing cap takes half of what the width adds past 80.
+    fn caps(&self, t: &Table) -> Vec<(usize, usize)> {
+        let spare = self.w.saturating_sub(BASE_W) / 2;
+        (0..t.cols.len())
+            .map(|i| match t.cols[i] {
+                c if c.grow > 0 => (i, (c.cap + spare).min(c.grow)),
+                c => (i, c.cap),
+            })
+            .filter(|&(_, n)| n > 0)
+            .collect()
     }
 
     /// Which rows a cursor steps through: those that click, or every row of the keyed table when
