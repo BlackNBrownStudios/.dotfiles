@@ -15,6 +15,18 @@ use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use std::path::Path;
 
+/// A dispatch event about the item's PR on the chain log, naming its board row (`--id`) as every
+/// item event does, and the PR head when there is one.
+pub(super) fn pr_event(action: &str, slug: &str, it: &Value, text: &str, head: &str) {
+    let (key, pr) = (super::adopt::row_key(it), key_text(it, "pr"));
+    let mut flags = vec![("--item", slug), ("--id", &key), ("--pr", &pr)];
+    if !head.is_empty() {
+        flags.push(("--sha", head));
+    }
+    flags.push(("--by", sys::TOOL));
+    chain_event("dispatch", action, &key_text(it, "project"), text, &flags);
+}
+
 /// The first word of the item's `key`, then its second.
 fn words2(it: &Value, key: &str) -> (String, String) {
     let v = key_text(it, key);
@@ -85,19 +97,12 @@ pub(super) fn infra_rerun(slug: &str, it: &Value, head: &str, runs: &str) -> Opt
     let h = short(head);
     set(slug, &[&format!("note=PR {pr} red at {h} only on jobs the runners cut (cancelled, timed out, no step run or no test image served); reran run{ran} once")]);
     logline(&format!("queue item {slug}: PR {pr} red at {h} only on jobs the runners cut, reran run{ran} (once per head)"));
-    let key = super::adopt::row_key(it);
-    chain_event(
-        "dispatch",
+    pr_event(
         "rerun",
-        &project,
+        slug,
+        it,
         "PR red on runner timeouts only: reran its failed jobs once",
-        &[
-            ("--item", slug),
-            ("--id", &key),
-            ("--pr", &pr),
-            ("--sha", head),
-            ("--by", sys::TOOL),
-        ],
+        head,
     );
     Some(format!(
         "rerun queue item {slug} (PR {pr} red at {h} on runner timeouts, run{ran})"
@@ -233,7 +238,7 @@ pub(super) fn stack_held(slug: &str, it: &Value) -> bool {
     let Some(base) = base_red_only(it) else {
         return false;
     };
-    let (pr, project) = (key_text(it, "pr"), key_text(it, "project"));
+    let pr = key_text(it, "pr");
     let note = format!(
         "PR {pr} red only on checks red on {base} too, stacked: its fix-ci starts once {} closes ok",
         on.out
@@ -241,19 +246,7 @@ pub(super) fn stack_held(slug: &str, it: &Value) -> bool {
     if key_text(it, "note") != note {
         set(slug, &[&format!("note={note}")]);
         logline(&format!("queue item {slug}: {note}"));
-        let key = super::adopt::row_key(it);
-        chain_event(
-            "dispatch",
-            "parked",
-            &project,
-            &note,
-            &[
-                ("--item", slug),
-                ("--id", &key),
-                ("--pr", &pr),
-                ("--by", sys::TOOL),
-            ],
-        );
+        pr_event("parked", slug, it, &note, "");
     }
     true
 }

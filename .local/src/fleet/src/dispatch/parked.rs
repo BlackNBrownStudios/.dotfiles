@@ -26,12 +26,11 @@ use super::key_text;
 use super::marks::set;
 use super::mergeask::{approved_at, human_merges_pr, merge_ask, pr_open_at_filing, short};
 use super::op::{item, line, Ops};
-use super::prreds::{infra_rerun, regate_wait, stack_held, unstarted_cut};
+use super::prreds::{infra_rerun, pr_event, regate_wait, stack_held, unstarted_cut};
 use super::stuck::{ask_stuck, park_on_ask, Stuck};
 use super::sys::{self, logline};
 use crate::call::{need, Call};
 use crate::json::Value;
-use crate::queue::itemevent::chain_event;
 use std::cell::RefCell;
 
 const FLAGS: &[&str] = &["--fields", "--snap", "--validating", "--held", "--remote"];
@@ -299,7 +298,7 @@ fn give(
     clear: Vec<String>,
 ) -> Option<String> {
     let (slug, head, h) = (p.slug, p.head, short(p.head));
-    let (pr, project) = (key_text(it, "pr"), key_text(it, "project"));
+    let pr = key_text(it, "pr");
     if o.color == "green" {
         if let Land::Taken(l) = headless_land(slug, it, &pr, head, &r.held) {
             return l;
@@ -311,20 +310,8 @@ fn give(
         "reaped {}: queue item {slug} requeued for {}, PR {pr} {} at {h} (try {n} of {fix})",
         r.session, o.verb, o.color
     ));
-    let key = super::adopt::row_key(it);
-    chain_event(
-        "dispatch",
-        "requeued",
-        &project,
-        &format!("PR {} with nobody on it: {} try {n}", o.color, o.verb),
-        &[
-            ("--item", slug),
-            ("--id", &key),
-            ("--pr", &pr),
-            ("--sha", head),
-            ("--by", sys::TOOL),
-        ],
-    );
+    let said = format!("PR {} with nobody on it: {} try {n}", o.color, o.verb);
+    pr_event("requeued", slug, it, &said, head);
     Some(format!(
         "{} queue item {slug} (PR {pr} {} at {h}, try {n} of {fix})",
         o.verb, o.color
