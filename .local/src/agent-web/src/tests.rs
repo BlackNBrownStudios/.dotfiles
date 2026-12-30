@@ -191,9 +191,9 @@ fn a_view_on_home_narrows_the_needs_it_sends_and_nothing_else() {
     assert_eq!(needs["shown"], 1);
     assert_eq!(needs["total"], 2, "the count is of the whole list");
     assert_eq!(needs["q"], "project:b");
-    assert_eq!(
-        home_table(&out, "proposals")["id"],
-        "home-str",
+    let page = out["page"].as_array().unwrap();
+    assert!(
+        page.iter().any(|s| s["id"] == "proposals"),
         "Proposals rides beside it"
     );
 }

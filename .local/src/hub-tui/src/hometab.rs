@@ -44,7 +44,7 @@ pub fn page(
     let left = rows.len().saturating_sub(SHOWN);
     let streams = hub_core::proposals::by_stream(&h.proposals);
     let page: Vec<_> = [
-        Some(home_view::errors(&h.errors)),
+        (!h.errors.is_empty()).then(|| home_view::errors(&h.errors)),
         Some(with_ids(
             home_view::needs(&rows[..rows.len() - left], summary, left, now),
             &rows[..rows.len() - left],
@@ -285,7 +285,7 @@ mod tests {
     fn needs_draw_in_rank_with_the_columns_of_the_shared_table() {
         let out = text(&three());
         assert!(
-            out.contains("RANK") && out.contains("KIND") && out.contains("WAITED"),
+            out.contains("rank") && out.contains("kind") && out.contains("waited"),
             "{out}"
         );
         assert!(
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn a_row_shows_the_id_it_acts_on() {
         let out = text(&three());
-        assert!(out.contains("ID"), "{out}");
+        assert!(out.lines().any(|l| l.trim_end().ends_with(" id")), "{out}");
         let line = |t: &str| out.lines().find(|l| l.contains(t)).unwrap().to_string();
         assert!(line("Which lobby?").contains("a1"), "{out}");
         assert!(line("Go on?").contains("hub/x:1"), "{out}");
@@ -353,7 +353,7 @@ mod tests {
         let out = viewed_at(&h, &v, Some(&night()), &Fixes::new(), 80);
         assert!(out.lines().all(|l| l.chars().count() <= 80), "{out}");
         assert!(out.contains("/k_"), "{out}");
-        assert!(out.contains("KIND") && out.contains("WHAT"), "{out}");
+        assert!(out.contains("kind") && out.contains("what"), "{out}");
         assert!(out.contains("Workers overnight"), "{out}");
     }
 
@@ -490,7 +490,7 @@ mod tests {
             .unwrap_or_else(|| panic!("{out}"));
         assert!(row.starts_with("ci-failures"), "{out}");
         assert!(row.trim_end().ends_with(" 3"), "the count: {out}");
-        assert!(out.contains("NEWEST") && out.contains("OLDEST"), "{out}");
+        assert!(out.contains("newest") && out.contains("oldest"), "{out}");
         assert_eq!(
             out.matches("ci-failures").count(),
             1,
@@ -526,7 +526,7 @@ mod tests {
         auto.score = Some(Score::new(false, false, 0, 0, 2));
         h.needs.push(auto);
         let out = text(&h);
-        assert!(out.contains("HOLDS"), "{out}");
+        assert!(out.contains("holds"), "{out}");
         assert!(out.contains("session, 3 phases"), "{out}");
         let line = out.lines().find(|l| l.contains("Keep the alias?")).unwrap();
         assert!(line.contains("~Question") && line.contains(" - "), "{out}");

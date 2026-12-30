@@ -147,6 +147,7 @@ mod tests {
             proposals: (0..SHOWN + 2)
                 .map(|i| Proposal {
                     id: format!("p{i}"),
+                    stream: "p".into(),
                     ..Proposal::default()
                 })
                 .collect(),

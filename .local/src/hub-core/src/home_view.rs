@@ -111,7 +111,6 @@ pub fn needs(rows: &[&Need], view: Summary, left: usize, now: i64) -> Section {
             rows: rows.iter().map(|n| need_row(n, now)).collect(),
             empty: Some(Shown::note(empty)),
             more: (left > 0).then(|| Shown::note_kept(&format!("+{left} more"))),
-            ..Table::default()
         })],
     }
 }
@@ -203,7 +202,7 @@ pub fn night(n: Option<&Night>, fixes: &Fixes) -> Section {
                     href: Some(a.link.to_string()),
                     ..Cell::new(a.name)
                 },
-                Cell::tone(&a.level.word(), level),
+                Cell::tone(a.level.word(), level),
                 Cell::new(&area_what(a)),
                 fix,
             ])
