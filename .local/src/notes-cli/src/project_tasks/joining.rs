@@ -8,20 +8,25 @@ use super::*;
 /// `base` with the line's cause ([`cause_twin`], whatever either title says), else the open row
 /// a model-written filing (not as written, not a standing link's rows) twins, else the open fault
 /// row a session's follow-up repeats ([`fault_fold`]). `linked` is the rows a standing link
-/// rewrote, on the second pass: only they carry the `#of/` parent the fold matches by.
+/// rewrote, on the second pass: only they carry the `#of/` parent the fold matches by. `own` is the
+/// rows the line's own session works ([`crate::gate::rows_worked`]): no twin or fold may name one,
+/// since it closes with the follow-up inside (hc-2366), unless the line repeats its very words.
 pub(super) fn dup_target(
     how: &How,
     as_is: bool,
     linked: Option<&[String]>,
     base: &str,
     line: &sheet::InboxLine,
+    own: &[String],
 ) -> Option<String> {
     let texts = match how {
         How::Dup(id) => return Some(id.clone()),
         How::Rows { texts, .. } => texts,
     };
+    let others = own_rows_shut(base, own, texts);
     let twin = || {
         caused_row(base, line).or_else(|| {
+            let base = others.as_str();
             // A row keyed by another cause is another fault, however alike its title.
             let base = match Cause::of(&line.raw) {
                 Some(c) => std::borrow::Cow::Owned(other_causes_out(base, &c)),
@@ -36,7 +41,26 @@ pub(super) fn dup_target(
         .is_none()
         .then(twin)
         .flatten()
-        .or_else(|| (!as_is).then(|| fault_fold(base, rows, line)).flatten())
+        .or_else(|| (!as_is).then(|| fault_fold(&others, rows, line)).flatten())
+}
+
+/// `base` with the open rows `own` marked done, so each keeps its detail lines and no open-row check
+/// names it; one that holds the very words of a text of `texts` stays open, as a line sent again.
+fn own_rows_shut(base: &str, own: &[String], texts: &[String]) -> String {
+    let shut = |l: &str| {
+        md::is_open_task(l)
+            && md::row_id(l).is_some_and(|id| own.iter().any(|o| o.eq_ignore_ascii_case(&id)))
+            && !texts
+                .iter()
+                .filter_map(|t| open_twin(base, t))
+                .any(|twin| twin == l)
+    };
+    base.split_inclusive('\n')
+        .map(|l| match l.trim_end_matches('\n') {
+            row if shut(row) => l.replacen("[ ]", "[x]", 1).replacen("[/]", "[x]", 1),
+            _ => l.to_string(),
+        })
+        .collect()
 }
 
 /// The least [`closest_where`] percent at which a session's follow-up folds into an open fault

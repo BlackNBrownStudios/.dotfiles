@@ -57,17 +57,31 @@ fn an_agent_word_sends_rows_to_the_agent_lane_but_not_a_dup() {
     assert!(dest_lane(&filing(How::Dup("ar-1".into()), Lane::Human), line) == Lane::Human);
 }
 
+/// hc-2366: the row a session works closes with whatever joined it, so a near twin of it is a row.
+#[test]
+fn a_near_twin_of_the_row_its_own_session_works_is_no_twin() {
+    let line = inbox_line("fix the notes pass", &[]);
+    let near = as_rows(&[&NOTES_ROW.replace("reds first", "reds first again")]);
+    let target =
+        |how: &How, own: &str| dup_target(how, false, None, SIBLINGS, &line, &[own.to_string()]);
+    assert_eq!(target(&near, "AR-5776"), None);
+    // NEGATIVE CONTROLS: another session's row is a twin, and so is the row's very words sent again.
+    let twin = Some("ar-5776".to_string());
+    assert_eq!(target(&near, "ar-5813"), twin);
+    assert_eq!(target(&as_rows(&[NOTES_ROW]), "ar-5776"), twin);
+}
+
 #[test]
 fn dup_target_takes_a_dup_id_or_a_model_rows_twin() {
     let line = inbox_line("fix the notes pass", &[]);
     let dup = How::Dup("ar-42".into());
     assert_eq!(
-        dup_target(&dup, false, None, SIBLINGS, &line),
+        dup_target(&dup, false, None, SIBLINGS, &line, &[]),
         Some("ar-42".to_string())
     );
     let twin = as_rows(&[NOTES_ROW]);
     assert_eq!(
-        dup_target(&twin, false, None, SIBLINGS, &line),
+        dup_target(&twin, false, None, SIBLINGS, &line, &[]),
         Some("ar-5776".to_string())
     );
     // NEGATIVE CONTROLS: a standing link's rows and a line filed as written never join a twin,
@@ -78,13 +92,14 @@ fn dup_target_takes_a_dup_id_or_a_model_rows_twin() {
             false,
             Some(&[NOTES_ROW.to_string()][..]),
             SIBLINGS,
-            &line
+            &line,
+            &[]
         ),
         None
     );
-    assert_eq!(dup_target(&twin, true, None, SIBLINGS, &line), None);
+    assert_eq!(dup_target(&twin, true, None, SIBLINGS, &line, &[]), None);
     let fresh = as_rows(&["feat(hub): a brand new tab for gardening"]);
-    assert_eq!(dup_target(&fresh, false, None, SIBLINGS, &line), None);
+    assert_eq!(dup_target(&fresh, false, None, SIBLINGS, &line, &[]), None);
 }
 
 #[test]

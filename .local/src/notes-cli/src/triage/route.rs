@@ -110,13 +110,18 @@ pub(super) fn has_word(text: &str, w: &str) -> bool {
     text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))
 }
 
-/// `text` without its leading tags, which the filing reads off the line itself, when that leads with
-/// one of `types` (space-separated) and loses nothing to the row length cut.
+/// `text` as a row, its leading tags moved to its end, where the filing reads them as it does any
+/// row's: one of `types` (space-separated) leads it and it loses nothing to the row length cut. A
+/// leading `#p:` word goes, as the inbox line's own is read off the line.
 fn typed_row(text: &str, types: &str) -> Option<String> {
-    let bare = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
+    let words = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
+    let row = text[..text.len() - words.len()]
+        .split_whitespace()
+        .filter(|t| !t.starts_with("#p:"))
+        .fold(words, |row, tag| format!("{row} {tag}"));
     let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
-    let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(&bare);
-    (typed && clean(&bare, ROW_CHARS) == clean(&bare, usize::MAX)).then_some(bare)
+    let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(&row);
+    (typed && clean(&row, ROW_CHARS) == clean(&row, usize::MAX)).then_some(row)
 }
 
 /// The item a session's line came from (its ` #from/<item>`), lower-cased, or empty. A systemd unit
@@ -827,7 +832,7 @@ impl Pass {
         typed_row(text, &types).unwrap_or_else(|| format!("#plan {text}"))
     }
 
-    /// Whether session item `from` works row `id`: by its own name, or by the record's `item-added`
+    /// Whether session item `from` works row `id`: by its own name, or by the record ([`crate::gate::rows_of`])
     /// (a plan phase's item is `<plan>-p<N>`, never its row's id).
     fn worked_by(&self, from: &str, id: &str) -> bool {
         !from.is_empty()
@@ -1355,8 +1360,9 @@ mod tests {
     #[test]
     fn a_lines_leading_tags_do_not_hide_its_row_type() {
         let row = |t: &str| typed_row(t, "fix feat");
-        let tagged = "#agent #p:p #from/sc-3 fix(x): y #size/s";
-        assert_eq!(row(tagged).as_deref(), Some("fix(x): y #size/s"));
+        let tagged = "#agent #p:p #rbw/k #from/sc-3 fix(x): y #size/s";
+        let moved = "fix(x): y #size/s #agent #rbw/k #from/sc-3";
+        assert_eq!(row(tagged).as_deref(), Some(moved), "every tag is kept");
         assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
         assert_eq!(row("#agent look at x"), None, "no type: the planner's");
         assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
