@@ -118,6 +118,8 @@ pub struct Conf {
     pub route_transport: Option<String>,
     pub route_model: Option<String>,
     pub route_key: Option<String>,
+    /// Why `agentctl-run resolve` failed for this runner; set, the run fields above are unknown.
+    pub resolve_error: Option<String>,
 }
 
 /// The inputs, read once with the rest of the tab.
@@ -463,7 +465,10 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
         consumer: f.runner.clone(),
         kind: "runner",
         priority: prio.clone(),
-        runs_on: format!("{} {model} via {route}", f.harness),
+        runs_on: match &f.resolve_error {
+            Some(_) => format!("{} (run not resolved)", f.harness),
+            None => format!("{} {model} via {route}", f.harness),
+        },
         ..Consumer::default()
     };
     let mut status = None;
@@ -505,7 +510,11 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
     }
     let stopped = f.enabled && status.is_some();
     row.status = status.unwrap_or_else(|| "ok".into());
-    finish(row, c.mismatch(&prio, key, team, src), stopped)
+    let why = match &f.resolve_error {
+        Some(e) => Some(format!("could not resolve: {e}")),
+        None => c.mismatch(&prio, key, team, src),
+    };
+    finish(row, why, stopped)
 }
 
 fn key_row(c: &Ctx, k: &Key, taken: &BTreeSet<&str>) -> Consumer {
@@ -790,6 +799,25 @@ mod tests {
             errors: vec![],
         };
         build(&r, &Burn::default(), NOW, Keys::default())
+    }
+
+    #[test]
+    fn a_runner_whose_resolve_failed_is_a_mismatch_naming_why_not_a_default_run() {
+        let failed = Conf {
+            runner: "broken".into(),
+            enabled: true,
+            harness: "claude".into(),
+            resolve_error: Some("agentctl-run resolve exited 3: route table unreadable".into()),
+            ..Conf::default()
+        };
+        let c = built(vec![failed]);
+        let r = row(&c, "broken");
+        assert!(r.mismatch);
+        assert_eq!(
+            r.status,
+            "MISMATCH: could not resolve: agentctl-run resolve exited 3: route table unreadable"
+        );
+        assert_eq!(r.runs_on, "claude (run not resolved)");
     }
 
     #[test]
