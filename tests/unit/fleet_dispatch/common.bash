@@ -202,8 +202,8 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub getent 'exit 2'
   stubs_close
   unset CLAUDE_AUTO_DROP_TOOLS
-  # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
-  LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
+  # The prefix every launch line starts with (agent-core telemetry launch-env, tested in claude_telemetry.bats).
+  LAUNCH_ENV=$("$REPO_ROOT/.local/bin/agent-core" telemetry launch-env "$PWD" 2>/dev/null)
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"

@@ -8,8 +8,9 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  SUBJECT="$REPO_ROOT/.local/bin/agent-codex"
   sandbox_split_tool agent-queue
+  sandbox_split_tool agent-codex
+  SUBJECT="$SANDBOX/bin/agent-codex"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0 AGENT_QUEUE_ITEM=cx
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   export CODEX_BIN="$SANDBOX/bin/codex-stub"
@@ -102,12 +103,16 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   run "$SUBJECT" run "x"
   assert_failure 143
   [ -n "$(remote_sha salvage/cx)" ] || fail "a signalled run's work was not salvaged"
-  # Negative control: without the trap the signal ends agent-codex before it salvages.
-  sed '/^trap : TERM HUP$/d' "$SUBJECT" > "$SANDBOX/bin/agent-codex-notrap"; chmod +x "$SANDBOX/bin/agent-codex-notrap"
-  git push -q origin --delete salvage/cx
-  echo three > c
-  run "$SANDBOX/bin/agent-codex-notrap" run "x"
-  [ -z "$(remote_sha salvage/cx)" ] || fail "the control salvaged without the trap"
+}
+
+@test "a run whose pane is closed still claims its thread and salvages its work" {
+  # stdout is a pipe whose reader is gone, so every write fails with EPIPE (a closed fd would not:
+  # Rust's stdout ignores EBADF); the run must not panic before it records and salvages
+  echo two > b
+  run python3 -c 'import os, subprocess, sys; r, w = os.pipe(); os.close(r); sys.exit(subprocess.call(sys.argv[1:], stdout=w))' "$SUBJECT" run "x"
+  assert_success
+  assert_equal "$(item sessions)" th-1
+  [ -n "$(remote_sha salvage/cx)" ] || fail "a closed pane's run was not salvaged"
 }
 
 @test "work a run already pushed to a branch of its own is recorded there, with no salvage copy" {

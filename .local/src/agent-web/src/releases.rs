@@ -17,7 +17,7 @@ use hub_core::releases::{self, page, App, Releases};
 use hub_core::session_actions::{Runner, System};
 use hub_core::table::{Row, View};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -61,33 +61,11 @@ fn checks_in(cache: &ChecksCache, groups: &[(String, Vec<String>)]) -> Checks {
         .map(|kept| (*kept).clone())
 }
 
-/// The tab's tables past the Apps one, each with the prefix its view keys carry in the page's URL
-/// (static/releases.js `REL_TABLES`): `rc` reads `rcq`, `rcs`, `rcsort`, `rcdir` and `rcpg`.
-pub const TABLES: [(&str, &str); 8] = [
-    ("channels", "rc"),
-    ("history", "rh"),
-    ("builds", "rb"),
-    ("incidents", "ri"),
-    ("flags", "rf"),
-    ("cuts", "rk"),
-    ("rows", "rv"),
-    ("apps", "ra"),
-];
-
-/// `name`'s rows (one of `TABLES`) under the view its prefix asks for, paged at
-/// `layout::page_rows("releases/<name>")`, and the controls that drew them.
+/// `name`'s rows (one of `hub_core::releases::page::TABLES`) under the view its prefix asks for,
+/// paged at `layout::page_rows("releases/<name>")`, and the controls that drew them.
 pub fn table_of<R: Row + Serialize>(rows: &[R], q: &ViewQuery, name: &str) -> Value {
-    let pre = TABLES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, p)| *p)
-        .expect("a releases table is one of TABLES");
-    crate::infra::paged(
-        rows,
-        q,
-        pre,
-        hub_core::layout::page_rows(&format!("releases/{name}")),
-    )
+    let (rows, t) = page::cut(rows, q, name);
+    json!({ "rows": rows, "table": t })
 }
 
 /// A query key, blank when absent.
@@ -97,7 +75,7 @@ fn key(q: &ViewQuery, k: &str) -> String {
 
 /// The table view (`q`, `s`, `sort`, `dir`, the keys the page keeps in its URL), the app whose
 /// page is open (`#releases/apps/<name>`, links::Kind::App), read whatever the view hides, and
-/// every key, for that page's own tables (`TABLES`).
+/// every key, for that page's own tables (`hub_core::releases::page::TABLES`).
 #[derive(Default)]
 pub struct Query {
     pub q: String,
@@ -135,34 +113,23 @@ struct Shown<'a> {
     /// from an app the snapshot does not have.
     #[serde(skip_serializing_if = "str::is_empty")]
     asked: &'a str,
-    /// The app `Query::app` names, absent when none is asked or no app has that name, and the
-    /// records its cells link to.
+    /// The page of the app `Query::app` names (`page::app`), absent when none is asked or no app
+    /// has that name, and the records its cells link to.
     #[serde(skip_serializing_if = "Option::is_none")]
-    app: Option<&'a App>,
+    app: Option<Vec<hub_core::view::Section>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     app_links: Option<BTreeMap<std::borrow::Cow<'static, str>, String>>,
-    /// The open app's channels, history and builds as tables, each under its own view.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tables: Option<Map<String, Value>>,
-}
-
-/// An app's page's lists from the snapshot, each under the view `q` asks for.
-fn app_tables(a: &App, q: &ViewQuery) -> Map<String, Value> {
-    let mut t = Map::new();
-    t.insert("channels".into(), table_of(&a.channels, q, "channels"));
-    t.insert("history".into(), table_of(&a.history, q, "history"));
-    t.insert("builds".into(), table_of(&a.builds, q, "builds"));
-    t
 }
 
 /// How many of an app's newest releases the Queue build dialog offers as tags.
 const TAGS_PER_APP: usize = 6; // mechanism: the dialog's list length, carried over from releases.js, not an operator choice
 
 fn render(s: &Releases, q: &Query) -> String {
+    let now = hub_core::jobs::now();
     let o = page::Opts {
         apps: View::new::<App>(&q.q, &q.s, &q.sort, &q.dir),
         runs: s.release_runs.as_ref(),
-        now: hub_core::jobs::now(),
+        now,
     };
     let mut tags: Vec<&str> = vec![];
     for h in s
@@ -183,9 +150,8 @@ fn render(s: &Releases, q: &Query) -> String {
         errors: &s.errors,
         look: s.needs_look(),
         asked: &q.app,
-        app,
+        app: app.map(|a| page::app(a, &q.view, now)),
         app_links: app.map(|a| hub_core::table::links(&[a]).pop().unwrap_or_default()),
-        tables: app.map(|a| app_tables(a, &q.view)),
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["page"], e.to_string()))
 }
@@ -230,7 +196,8 @@ pub struct LanesQuery {
 }
 
 /// Releases > Timeline: one project's CI and release lanes (`hub_core::lanes::build`), over the
-/// builds read Release runs shares (`builds::current`) and a releases read of its own.
+/// builds read Release runs shares (`builds::current`) and a releases read of its own, served as
+/// its pickers' choices and the page `page::flow` describes.
 pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<String>)) -> String {
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
@@ -243,22 +210,24 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
                 ..Default::default()
             })
         });
-        let flow = hub_core::lanes::build(&b, &rel, &q.project, &q.window, hub_core::jobs::now());
-        serde_json::to_string(&flow).unwrap_or_else(|e| flow_failed(e.to_string()))
+        let now = hub_core::jobs::now();
+        let flow = hub_core::lanes::build(&b, &rel, &q.project, &q.window, now);
+        serde_json::to_string(&page::flow_read(flow, now))
+            .unwrap_or_else(|e| flow_failed(e.to_string()))
     };
     tokio::task::spawn_blocking(read)
         .await
         .unwrap_or_else(|e| flow_failed(e.to_string()))
 }
 
-/// A Flow read that failed: an empty `Flow` naming why, so the page draws its error, not a
-/// shape it cannot read.
+/// A Flow read that failed: the page of an empty `Flow` naming why, so the page draws its error,
+/// not a shape it cannot read.
 fn flow_failed(e: String) -> String {
     let flow = hub_core::lanes::Flow {
         errors: vec![hub_core::display::Shown::note(&e)],
         ..Default::default()
     };
-    serde_json::to_string(&flow).unwrap_or_default()
+    serde_json::to_string(&page::flow_read(flow, hub_core::jobs::now())).unwrap_or_default()
 }
 
 /// A page's reads: the releases snapshot, the build runs (an empty read naming why when they
@@ -283,8 +252,8 @@ fn page_reads(
 
 /// `#releases/apps/<app>/<version>` (`hub_core::release_page`): the app's cuts of the version
 /// (`app`, and `version`, `0.5.3` or one cut's tag), their runs from the builds read Release runs
-/// shares, and those runs' jobs from the archive; the cuts also as a table under the view `q`
-/// asks for. An unknown app or a version with no cut is a 404.
+/// shares, and those runs' jobs from the archive, described by `page::release` with its cuts under
+/// the view `q` asks for. An unknown app or a version with no cut is a 404.
 pub async fn release(
     q: ViewQuery,
     (items, queue_error): (Vec<Item>, Option<String>),
@@ -311,11 +280,8 @@ pub async fn release(
             StatusCode::NOT_FOUND,
             format!("{name} has no tag of version {version}"),
         ))?;
-        let tables = json!({ "cuts": table_of(&page.cuts, &q, "cuts") });
-        Ok(
-            json!({ "asked": version, "page": page, "errors": errors, "tables": tables })
-                .to_string(),
-        )
+        let page = page::release(&page, &q);
+        Ok(json!({ "asked": version, "page": page, "errors": errors }).to_string())
     };
     tokio::task::spawn_blocking(read)
         .await
@@ -324,7 +290,7 @@ pub async fn release(
 
 /// `#releases/versions/<project>/<version>` (`hub_core::version_page`, `project` and `version`):
 /// the rows aimed at the version, then each app's cut of it, from the same reads as the release
-/// page. A 404 when no app of the project has a cut of it and no row names it.
+/// page, described by `page::version` with its tables under the view `q` asks for. A 404 when no app of the project has a cut of it and no row names it.
 pub async fn version(
     q: ViewQuery,
     (items, queue_error): (Vec<Item>, Option<String>),
@@ -341,35 +307,13 @@ pub async fn version(
             StatusCode::NOT_FOUND,
             format!("{project} has no cut of version {version} and no row names it"),
         ))?;
-        Ok(version_json(&page, &errors, &q))
+        let asked = format!("{project}/{version}");
+        let page = page::version(&page, &q);
+        Ok(json!({ "asked": asked, "page": page, "errors": errors }).to_string())
     };
     tokio::task::spawn_blocking(read)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-}
-
-/// A version's page with its rows, apps and every app's cuts as tables under the view `q` asks
-/// for. Each app's release page rides once, in `page.apps` (its pipeline); the rows only in their
-/// table.
-fn version_json(page: &hub_core::version_page::Page, errors: &[String], q: &ViewQuery) -> String {
-    let cuts: Vec<&hub_core::release_page::Cut> = page
-        .apps
-        .iter()
-        .filter_map(|a| a.page.as_ref())
-        .flat_map(|p| &p.cuts)
-        .collect();
-    let mut apps = table_of(&page.apps, q, "apps");
-    for r in apps["rows"].as_array_mut().into_iter().flatten() {
-        if let Some(o) = r.as_object_mut() {
-            o.remove("page");
-        }
-    }
-    let tables = json!({ "rows": table_of(&page.rows, q, "rows"), "apps": apps, "cuts": table_of(&cuts, q, "cuts") });
-    let mut body = json!({ "page": page, "errors": errors, "tables": tables });
-    if let Some(p) = body["page"].as_object_mut() {
-        p.remove("rows");
-    }
-    body.to_string()
 }
 
 /// An app's status page (`hub_core::app_status`) with its incidents as the `incidents` table under
@@ -455,11 +399,11 @@ mod tests {
     #[test]
     fn a_failed_flow_read_is_still_a_flow_that_names_the_error() {
         let v: serde_json::Value = serde_json::from_str(&flow_failed("boom".into())).unwrap();
-        for k in ["projects", "windows", "keys", "ci", "release"] {
+        for k in ["projects", "windows", "page"] {
             assert!(v[k].is_array(), "{k}: {v}");
         }
-        assert_eq!(v["errors"][0]["text"], "boom");
-        assert_eq!(v["errors"].as_array().unwrap().len(), 1);
+        assert_eq!(v["page"].as_array().unwrap().len(), 1);
+        assert_eq!(v.to_string().matches("boom").count(), 1, "{v}");
     }
 
     struct Says(Result<String, String>);
@@ -578,7 +522,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(projects(&v).len(), 1, "the view still applies");
-        assert_eq!(v["app"]["project"], "game");
+        assert!(v["app"][0]["head"]["name"].to_string().contains("game"));
         assert_eq!(v["app_links"]["project"], "#projects/game");
         let none = body(Query {
             app: "nope".into(),
@@ -611,17 +555,10 @@ mod tests {
         let q = Query::from(view(&[("app", "game"), ("rcq", "channel:prod"), ("q", "")]));
         let v: Value = serde_json::from_str(&render(&s, &q)).unwrap();
         assert_eq!(projects(&v).len(), 2, "the Apps table keeps its own view");
-        let ch = &v["tables"]["channels"];
+        let ch = &v["app"][1]["parts"][0];
         assert_eq!(ch["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(ch["rows"][0]["channel"], "prod");
-        assert_eq!(ch["table"]["total"], 2);
-        assert!(
-            v["tables"]["history"]["table"].is_object() && v["tables"]["builds"]["rows"].is_array()
-        );
-        assert!(
-            body(Query::default()).get("tables").is_none(),
-            "no app, no app tables"
-        );
+        assert_eq!(ch["rows"][0]["cells"][0]["v"], "prod");
+        assert_eq!(ch["view"]["total"], 2);
     }
 
     #[test]
@@ -657,59 +594,5 @@ mod tests {
         assert_eq!(t["rows"].as_array().unwrap().len(), 1);
         assert_eq!(t["rows"][0]["check"], "home");
         assert_eq!(v["app"], "home", "the page's own fields stay");
-    }
-
-    #[test]
-    fn a_version_page_lists_every_apps_cuts_in_one_table_and_its_rows_once() {
-        use hub_core::release_page::{Cut, Page as Release};
-        use hub_core::version_page::{AppRelease, Page, Row};
-        let cut = |app: &str, state: &str| Cut {
-            app: app.into(),
-            tag: format!("{app}-v1"),
-            state: state.into(),
-            ..Default::default()
-        };
-        let app = |name: &str, state: &str| AppRelease {
-            app: name.into(),
-            page: Some(Release {
-                cuts: vec![cut(name, state)],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let page = Page {
-            rows: vec![Row {
-                id: "ar-1".into(),
-                state: "open".into(),
-                ..Default::default()
-            }],
-            apps: vec![app("game", "red"), app("site", "green")],
-            ..Default::default()
-        };
-        let q = view(&[("rkq", "app:site"), ("rvs", "open")]);
-        let v: Value = serde_json::from_str(&version_json(&page, &[], &q)).unwrap();
-        assert_eq!(v["tables"]["cuts"]["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["tables"]["cuts"]["rows"][0]["app"], "site");
-        assert_eq!(v["tables"]["cuts"]["table"]["total"], 2);
-        assert_eq!(v["tables"]["rows"]["rows"][0]["id"], "ar-1");
-        assert!(
-            v["page"].get("rows").is_none(),
-            "the rows ride once, in their table"
-        );
-        assert!(v["tables"]["apps"]["rows"][0].get("page").is_none());
-        assert!(
-            v["page"]["apps"][0]["page"].is_object(),
-            "the pipelines keep their pages"
-        );
-    }
-
-    #[test]
-    fn every_releases_table_has_its_own_prefix() {
-        let mut pre: Vec<&str> = TABLES.iter().map(|(_, p)| *p).collect();
-        pre.push("");
-        let n = pre.len();
-        pre.sort();
-        pre.dedup();
-        assert_eq!(pre.len(), n, "{TABLES:?}");
     }
 }

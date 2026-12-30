@@ -237,7 +237,7 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
   run "$ACCT" move agent-2 --server lab
   assert_success
-  assert_output --partial 'no launch env from'
+  assert_output --partial "no launch env: $HOME/.config/shared-hooks/claude-telemetry.sh is missing; the resume exports no telemetry"
   run tmux_calls
   assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude --model opus --resume sid-1"
 }

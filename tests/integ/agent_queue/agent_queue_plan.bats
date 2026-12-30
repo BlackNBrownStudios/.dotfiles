@@ -642,7 +642,7 @@ EOF
   assert_line --index 4 --regexp '^would queue timed-p3	phases 3	after -$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent
   assert_success
-  assert_equal "$("$AQ" show timed-p2 --json | jq -r '"\(.state)|\(.tags)|\(.priority)"')" "queued|at:2099-01-01T21:00|high"
+  assert_equal "$("$AQ" show timed-p2 --json | jq -r '"\(.state)|\(.tags)|\(.priority)"')" "queued|at/2099-01-01/2100|high"
   [ -n "$("$AQ" show timed-p2 --json | jq -r '.hold // empty')" ]
   assert_not_called '#at/'
   [ "$(field "$(item queued timed-p1)" priority)" = urgent ]
@@ -667,7 +667,7 @@ EOF
   assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
   assert_success
-  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at:2099-01-01T21:00"
+  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster size/s at/2099-01-01/2100"
   [ -n "$("$AQ" show tagged-p2 --json | jq -r '.hold // empty')" ]
   # NEGATIVE CONTROL: the untagged phase carries neither.
   [ "$(field "$(item queued tagged-p1)" tags)" = "" ]

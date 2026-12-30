@@ -33,6 +33,7 @@ pub mod capacity;
 pub mod cards;
 pub mod cases;
 pub mod chain;
+pub mod changes;
 pub mod ci;
 pub mod class_history;
 pub mod conversation;

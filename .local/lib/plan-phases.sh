@@ -43,14 +43,6 @@ plan_phases() {
   printf '%s\n' "$o"
 }
 
-# plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
-# "-" with no checklist: the one "all phases done" test, `[ "$(plan_left "$f")" = 0 ]`.
-plan_left() {
-  local d t
-  IFS=$'\t' read -r d t _ < <(plan_phases "$1")
-  if [ "$t" = - ]; then echo -; else echo $((t - d)); fi
-}
-
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (crate::plans pointer).

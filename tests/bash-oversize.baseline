@@ -3,7 +3,6 @@
 # deletes this file. It only shrinks: tests/integ/tree_scans.bats fails a listed file over its count, or one cut to 40
 # code lines or fewer (drop its line), and tests/lint-port-ratchet.py fails a path added here or a count raised. A port
 # that deletes a file may leave its line, as it leaves no verdict to edit.
-.claude/hooks/context-budget-guard.sh 64
 .claude/hooks/plan-approved.sh 82
 .claude/hooks/plan-standard.sh 301
 .claude/hooks/pre-stop-checks.sh 218
@@ -13,11 +12,7 @@
 .claude/hooks/stop-post.d/86-empty-wakes.sh 58
 .claude/hooks/stop-post.d/89-coord-watch.sh 41
 .claude/hooks/stop-post.d/94-self-close.sh 47
-.config/shared-hooks/archive-stale-plans.sh 125
-.config/shared-hooks/claude-telemetry.sh 65
-.config/shared-hooks/compact-prep.sh 55
 .config/shared-hooks/session-preflight.sh 384
-.local/bin/agent-codex 95
 .local/bin/agentctl 1040
 .local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
@@ -28,12 +23,10 @@
 .local/bin/agent-hold 696
 .local/bin/agent-mqtt-publish 392
 .local/bin/agent-propose 196
-.local/bin/agent-request 161
 .local/bin/agent-web-exit 91
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
-.local/bin/ci-lost-runner 70
 .local/bin/claude-cloud-run 47
 .local/bin/control-menu 195
 .local/bin/coord-watch 129
@@ -54,9 +47,6 @@
 .local/bin/gh 396
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
-.local/bin/git-store-fsck 71
-.local/bin/hub-figure 75
-.local/bin/knowledge-retired 61
 .local/bin/machine-mode 142
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
@@ -66,7 +56,6 @@
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
-.local/bin/repo-layout-check 77
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
 .local/bin/sessions 725
@@ -74,7 +63,7 @@
 .local/bin/settings 528
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
-.local/bin/store-sync 858
+.local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
@@ -101,13 +90,6 @@
 .local/lib/scratch.sh 48
 .local/src/agentctl/list.sh 100
 .local/src/agentctl/skips.sh 132
-.local/src/agent-run/agentctl-run 155
-.local/src/agent-run/lib/agent.sh 99
-.local/src/agent-run/lib/calls.sh 45
-.local/src/agent-run/lib/role.sh 116
-.local/src/agent-run/lib/route.sh 214
-.local/src/agent-web/deploy-check 42
-.local/src/agent-web/seat-check 56
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
 .local/src/fleet-bench/lib/scorecard.sh 219
@@ -128,7 +110,6 @@
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/judge-eval/judge-eval 151
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275

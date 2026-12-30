@@ -22,12 +22,12 @@
 .local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
 .local/src/fleet       .local/lib/cpu-temp.sh
 .local/src/fleet       .config/agent-ask/
+.local/src/fleet       docs/architecture.md
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
 .local/src/agent-core  .local/lib/judge.sh
-.local/src/agent-core  .local/src/agent-run/lib/budget.sh
-.local/src/agent-core  .local/src/agent-run/lib/calls.sh
+.local/src/agent-core  .local/lib/exit-codes.sh
 .local/src/agent-core  .local/src/tmux/panel-palette.sh
 .local/src/agent-core  .config/priority/priorities.json
 .local/src/agent-core  tests/fixtures/merge-proof-refs.tsv
@@ -63,7 +63,6 @@
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
-.local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       tests/fixtures/fix-human-stamp.tsv
 .local/src/fleet       tests/fixtures/human-merges-pr.tsv
@@ -81,10 +80,6 @@
 .local/src/fleet       tests/fixtures/requested-tags.tsv
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
-.local/src/fleet       tests/fixtures/project-names.json
-.local/src/fleet       tests/fixtures/project-names.tsv
-.local/src/fleet       tests/fixtures/project-visibility.json
-.local/src/fleet       tests/fixtures/project-visibility.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
@@ -108,6 +103,7 @@
 .local/src/fleet       .local/src/Cargo.lock
 .local/src/fleet       tests/fixtures/factory/
 .local/src/fleet       .claude/hooks/hooklib.py
+.local/src/fleet       .stow-local-ignore
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

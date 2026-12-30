@@ -186,7 +186,7 @@ LESSONS_STORE="$(store lessons)"
 PLAN_DIR="$(store plans)/$PROJECT_NAME"
 LESSONS_FILE="$LESSONS_STORE/${PROJECT_NAME}.md"
 ANCHOR_FILE="$(store anchors)/${PROJECT_NAME}.md"
-# Compaction marker — canonical path is defined in compact-prep.sh (kept in sync here).
+# Compaction marker — canonical path is defined in `agent-core compact` (core_cli/compact.rs, kept in sync here).
 # Read on a `source == compact` SessionStart to surface a "just compacted" banner.
 COMPACT_MARKER="$(store compact)/${PROJECT_NAME}.pending"
 
@@ -367,7 +367,7 @@ HEADER=$(
   # Post-compaction banner — after auto/manual compaction Claude Code fires a fresh
   # SessionStart with source=compact. The raw conversation was just summarized, so
   # re-surface the durable pointers (below) and flag that uncaptured in-flight work
-  # may have been dropped. The PreCompact hook (compact-prep.sh) archived the full
+  # may have been dropped. The PreCompact hook (agent-core compact precompact) recorded the full
   # transcript and left a marker; point at it. The marker is left in place for the
   # /compact-prep reconcile run to clear — it owns the pointer to the archive.
   if [ "$HOOK_SOURCE" = "compact" ]; then
