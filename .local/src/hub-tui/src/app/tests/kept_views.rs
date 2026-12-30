@@ -101,7 +101,7 @@ fn h_lists_the_days_in_numbers_and_enter_opens_one() {
     assert_eq!(lines[at + 2], "Mon 11-02 1 1 - 186.6 dotfiles 1");
     // Esc closes it on the same day; j, k and Enter open the one picked.
     a.handle(arrow(KeyCode::Esc));
-    assert!(!a.log_days && a.day.is_none());
+    assert!(!a.log.days && a.day.is_none());
     for k in [
         key('h'),
         key('j'),
@@ -111,6 +111,6 @@ fn h_lists_the_days_in_numbers_and_enter_opens_one() {
     ] {
         a.handle(k);
     }
-    assert!(!a.log_days);
+    assert!(!a.log.days);
     assert_eq!(a.day.as_deref(), Some("2026-11-02"));
 }

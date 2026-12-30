@@ -674,7 +674,7 @@ impl App {
             self.scroll = 0;
         }
         self.log_inner = id;
-        self.log_days = false;
+        self.log.days = false;
         self.log.work = false;
         self.log.actions = false;
         self.read_log_tab();

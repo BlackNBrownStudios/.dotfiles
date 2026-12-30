@@ -7,7 +7,7 @@ impl App {
         self.tab = t;
         self.scroll = 0;
         self.infra_open = None;
-        self.log_days = false;
+        self.log.days = false;
         self.log.actions = false;
         self.log.work = false;
         self.seek = None;
@@ -402,12 +402,12 @@ impl App {
     /// or h go back. Otherwise Left/Right step the inner tabs, h opens the day list, a `FOLDS`
     /// key opens the inner tab holding its section, and the day's keys.
     pub(super) fn log_key(&mut self, k: KeyEvent) -> bool {
-        if self.log_days {
+        if self.log.days {
             if matches!(
                 k.code,
                 KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('h')
             ) {
-                self.log_days = false;
+                self.log.days = false;
                 self.scroll = 0;
                 return true;
             }
@@ -442,7 +442,7 @@ impl App {
             KeyCode::Char('s') if self.log_shows("changes") => self.log.noisy = !self.log.noisy,
             KeyCode::Char('h') => {
                 self.log_go("day");
-                self.log_days = true;
+                self.log.days = true;
                 self.scroll = 0;
             }
             KeyCode::Char(c) if FOLDS.iter().any(|f| f.1 == c) => {
@@ -640,23 +640,27 @@ impl App {
         let last = n.saturating_sub(1);
         let page = self.page.max(1);
         match k.code {
-            KeyCode::Char('j') | KeyCode::Down => self.hist_sel = (self.hist_sel + 1).min(last),
-            KeyCode::Char('k') | KeyCode::Up => self.hist_sel = self.hist_sel.saturating_sub(1),
-            KeyCode::PageDown | KeyCode::Char(' ') => {
-                self.hist_sel = (self.hist_sel + page).min(last)
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.log.day_sel = (self.log.day_sel + 1).min(last)
             }
-            KeyCode::PageUp => self.hist_sel = self.hist_sel.saturating_sub(page),
-            KeyCode::Char('g') | KeyCode::Home => self.hist_sel = 0,
-            KeyCode::Char('G') | KeyCode::End => self.hist_sel = last,
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.log.day_sel = self.log.day_sel.saturating_sub(1)
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.log.day_sel = (self.log.day_sel + page).min(last)
+            }
+            KeyCode::PageUp => self.log.day_sel = self.log.day_sel.saturating_sub(page),
+            KeyCode::Char('g') | KeyCode::Home => self.log.day_sel = 0,
+            KeyCode::Char('G') | KeyCode::End => self.log.day_sel = last,
             KeyCode::Enter => {
                 let Some(b) = &self.boards else { return true };
                 // Rows are newest first; the newest is the live day.
-                let Some(row) = b.hist.iter().rev().nth(self.hist_sel) else {
+                let Some(row) = b.hist.iter().rev().nth(self.log.day_sel) else {
                     return true;
                 };
-                let d = (self.hist_sel > 0 || !row.live).then(|| row.date.clone());
+                let d = (self.log.day_sel > 0 || !row.live).then(|| row.date.clone());
                 self.open_day(d);
-                self.log_days = false;
+                self.log.days = false;
             }
             _ => return false,
         }
