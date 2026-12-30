@@ -18,7 +18,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::deploy::is_repo_root;
+use crate::deploy::{dirname, is_repo_root};
 use crate::ere::{self, Ere};
 use crate::out_line as out;
 use crate::read_text as read;
@@ -305,16 +305,6 @@ fn fm_value(text: &str, prefix: &str) -> Option<String> {
             .filter(|(a, _)| *a == 0)
             .map(|(_, b)| l[b..].to_string())
     })
-}
-
-/// A path's directory, as dirname prints it.
-fn dirname(p: &str) -> String {
-    let t = p.trim_end_matches('/');
-    match t.rfind('/') {
-        Some(0) => "/".into(),
-        Some(i) => t[..i].trim_end_matches('/').to_string(),
-        None => ".".into(),
-    }
 }
 
 /// A shell glob expanded as bash does with nullglob: each component with `*`, `?` or `[` matched

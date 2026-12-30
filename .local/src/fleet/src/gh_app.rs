@@ -11,6 +11,7 @@
 //! docs/operations/github-app.md. The JWT is signed by `openssl dgst`, and the JWT and tokens reach
 //! curl in its stdin config, never argv.
 
+use crate::deploy::home;
 use std::fs::DirBuilder;
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
@@ -51,10 +52,6 @@ struct App {
     api: String,
     id: String,
     key: String,
-}
-
-fn home() -> String {
-    crate::var("HOME")
 }
 
 /// `$NAME`, `${NAME}` and a leading `~` in a config value, as sourcing it expanded them.
