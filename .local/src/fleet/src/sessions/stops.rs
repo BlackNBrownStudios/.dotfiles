@@ -155,8 +155,6 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
         let checkout = Checkout {
             dir,
             edited: e.edited,
-            shell: "-",
-            chain: "",
             foreign: "1",
             own: "",
             tops: e.tops,

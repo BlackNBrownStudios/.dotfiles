@@ -58,7 +58,6 @@ pub const CELLS: &[&str] = &[
     "branch",
     "fork",
     "oid",
-    "land_wait",
     "irow",
     "gd",
     "islugs",
@@ -89,7 +88,6 @@ pub const CELLS: &[&str] = &[
     "inplan",
     "cwin",
     "qwait",
-    "qdepth",
     "prun",
     "pwq",
     "shown",
@@ -100,7 +98,6 @@ pub const CELLS: &[&str] = &[
     "mdl",
     "harn",
     "qdir",
-    "qslot",
     "iat",
     "age",
     "asked",
@@ -167,12 +164,6 @@ pub trait Reads {
     /// The close mark `$CLOSED/<sid>` exists.
     fn closed(&self, sid: &str) -> bool;
     fn labels(&self, sid: &str) -> String;
-    /// critical_of: "<rows>\t<place>", "-\t-" for none.
-    fn critical(&self, land: &str, irow: &str, gd: &str, pr: &str) -> String;
-    /// pr_item: the PR body's `Item:` slug, "-" for none.
-    fn pr_item(&self, gd: &str, pr: &str) -> String;
-    /// The pass's one queue read, `$CACHE/qall`.
-    fn queue(&self) -> String;
     /// `agent-core project for-path`: the project a path belongs to.
     fn project_of(&self, path: &str) -> String;
     /// `agent-core project lookup`: the key a name spells, None when none does.
@@ -470,7 +461,7 @@ fn pr_states(refs: &[String], r: &dyn Reads) -> Vec<(String, String)> {
 /// item_closed_pr: the comma list of the running item `slug`'s recorded PRs (item_prs) when the PR
 /// store lists every one and each is CLOSED; else None. A store that
 /// cannot answer or does not list a recorded PR yet, or a PR replaced by a merged one the item
-/// also records (a landing train's), names none.
+/// also records, names none.
 pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
     let refs = item_prs(qrow, slug);
     if refs.is_empty() {
@@ -577,26 +568,6 @@ pub fn wait_project(qdir: &str, cwd: &str, qrepo: &str, r: &dyn Reads) -> String
     }
 }
 
-/// item_priority: the queue priority of item `slug` (its newest line in the pass's queue read), or
-/// "-" when the read has no such item: the critical line offers the bump only to an item not
-/// already urgent (ar-10113).
-pub fn item_priority(queue: &str, slug: &str) -> String {
-    if slug == "-" || slug.is_empty() {
-        return "-".into();
-    }
-    queue
-        .lines()
-        .filter_map(json::parse)
-        .rfind(|v| v.at("slug").as_str() == Some(slug))
-        .map_or_else(
-            || "-".into(),
-            |v| match v.at("priority") {
-                p if p.truthy() => p.text(),
-                _ => "-".into(),
-            },
-        )
-}
-
 /// One column of the row's record: a cell as it is (`V`), a cell with its default when empty
 /// (`Or`, `${name:-<alt>}`), a literal, or a fact the tail computed.
 enum Col {
@@ -614,14 +585,11 @@ enum Col {
     PrsCell,
     Project,
     Wake,
-    Crit,
     Quiet,
-    Pit,
     WaitProject,
-    Cpri,
 }
 
-/// emit_line's columns in their order; `Crit` is two (rows, place). The json view
+/// emit_line's columns in their order. The json view
 /// (row.rs) reads them by index, so a column moves only with its readers.
 const COLS: &[Col] = {
     use Col::*;
@@ -684,11 +652,9 @@ const COLS: &[Col] = {
         V("cwin"),
         Or("ojob", "-"),
         V("qwait"),
-        V("qdepth"),
         V("prun"),
         V("pwq"),
         Wake,
-        Crit,
         Or("shown", "0"),
         Or("mman", "0"),
         Quiet,
@@ -697,26 +663,13 @@ const COLS: &[Col] = {
         Or("mdl", "-"),
         Or("harn", "-"),
         Or("parkn", "0"),
-        Pit,
         WaitProject,
-        Cpri,
-        Or("qslot", "-"),
         Or("iat", "-"),
     ]
 };
 
-/// The row's tab-separated record. A row with a critical path also carries the
-/// priority of the item its bump would raise: the PR body's Item: slug, else the session's own.
+/// The row's tab-separated record.
 pub fn emit_line(c: &Cells, v: &Verdict, f: &Fact, r: &dyn Reads) -> String {
-    let (gd, pr) = (c.v("gd"), c.v("pr"));
-    let crit = r.critical(c.v("land_wait"), c.v("irow"), gd, pr);
-    let pit = r.pr_item(gd, pr);
-    let cpri = if crit.split('\t').next() == Some("-") {
-        "-".to_string()
-    } else {
-        let own = c.v("islugs").split(',').next().unwrap_or("");
-        item_priority(&r.queue(), if pit != "-" { &pit } else { own })
-    };
     let bit = |b: bool| if b { "1" } else { "0" }.to_string();
     let col = |k: &Col| -> String {
         match k {
@@ -737,14 +690,11 @@ pub fn emit_line(c: &Cells, v: &Verdict, f: &Fact, r: &dyn Reads) -> String {
                 .join("\n"),
             Col::Project => r.project_of(c.v("cwd")),
             Col::Wake => v.wake.clone(),
-            Col::Crit => crit.clone(),
             Col::Quiet => {
                 let pane = format!("{}/{}", first_of(c.v("target"), '/'), c.v("pane"));
                 r.quiet_before(c.v("host"), &pane, c.v("since"))
             }
-            Col::Pit => pit.clone(),
             Col::WaitProject => wait_project(c.v("qdir"), c.v("cwd"), c.v("qrepo"), r),
-            Col::Cpri => cpri.clone(),
         }
     };
     COLS.iter().map(col).collect::<Vec<_>>().join("\t")

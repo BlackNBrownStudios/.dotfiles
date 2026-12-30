@@ -183,7 +183,7 @@ fn notices(tx: &str) -> Vec<Notice> {
 /// else None. Any later gate or test counts, not only the killed one's text: a session that went
 /// on to gate or land another way is past it (ar-1902 review). The notice wakes no turn: 2026-11-12
 /// a planned reboot took the lab tmux server down, restore reopened its conversations with no
-/// prompt, and four sessions that had each lost a gate-and-land sat idle until they read STALLED
+/// prompt, and four sessions that had each lost a landing gate sat idle until they read STALLED
 /// (ar-1902).
 pub fn resume_killed_gate(tx: &str, conf: &str) -> Option<(String, String)> {
     let all: Vec<&str> = records(tx).collect();
@@ -323,7 +323,7 @@ mod tests {
             resume_killed_gate(&run, &conf),
             at("test scripts/test/run.sh")
         );
-        // two shells in one notice: a dev server first, then a train wait
+        // two shells in one notice: a dev server first, then a run wait
         let two = concat!(
             r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_s","name":"Bash","input":{"command":"pnpm dev"}},{"type":"tool_use","id":"toolu_w","name":"Bash","input":{"command":"gh-run-wait 4321"}}]}}"#,
             "\n",
@@ -334,9 +334,7 @@ mod tests {
         assert_eq!(resume_killed_gate("", &conf), None);
         // any later gate or test clears it (the session landed another way), and a newer notice that
         // killed no gate leaves the older one standing (ar-1902 review)
-        let gate = killed_gate(
-            "scripts/test/gate-and-land.sh --item ucp-634 > Logs/gate-and-land.out 2>&1",
-        );
+        let gate = killed_gate("gh run watch 4321 --exit-status > Logs/gate.txt 2>&1");
         assert_eq!(
             resume_killed_gate(
                 &(gate.clone() + &call("toolu_l", "agent-land 12 --item ucp-634")),
@@ -348,9 +346,6 @@ mod tests {
             + &call("toolu_x", "sleep 600")
             + r#"{"type":"user","timestamp":"2026-11-13T09:00:00.000Z","message":{"content":"<task-notification>\n<tool-use-id>toolu_x</tool-use-id>\n<status>stopped</status>\n<summary>Background shell command didn't finish before the previous session ended</summary>\n</task-notification>"}}"#
             + "\n";
-        assert_eq!(
-            resume_killed_gate(&newer, &conf),
-            at("gate gate-and-land.sh")
-        );
+        assert_eq!(resume_killed_gate(&newer, &conf), at("gate gh run watch"));
     }
 }

@@ -178,9 +178,9 @@ Every fact above is filed under a project key, and each source spells the projec
 
 The index is lowercased and built in that order, trackers sorted by key and paths by path, and the first entry for a spelling wins; `default` and the `_comment` strings are not projects. A lookup tries the spelling's `/`-suffixes, longest first, each also without a leading dot. A spelling the index does not hold keeps its last path segment, leading dot stripped, case kept.
 
-The lookup is the `project-map` crate (`project_map::canonical`, `Registry`), which notes-cli, hub-core and through it hub-tui and agent-web use; a shell asks it through `agent-core project canonical` (and `lookup`, `of-repos-json`, `index-json`). `tests/fixtures/project-names.tsv` is read by `tests/unit/project_names.bats` and by the crate's cargo test, so the two cannot drift.
+The lookup is the `project-map` crate (`project_map::canonical`, `Registry`), which notes-cli, hub-core and through it hub-tui and agent-web use; shells call `agent-core project canonical` (and `lookup`, `of-repos-json`, `index-json`). `tests/fixtures/project-names.tsv` is read by `tests/unit/project_names.bats` and the crate's cargo test.
 
-`project-map doctor` check 4 fails on a `names` that is not a list of names, a slug that is not `owner/repo`, and a spelling two keys claim (the loser would silently lose its rows). Check 4d reads the spellings the runtime has already written (the queue's `project:`, CI's `runs.jsonl` `repo`, each outcome's PR `repo`) and names each one the index does not resolve, with where it was seen: add it to its project's `names`, or its forge slug to the tracker.
+`project-map doctor` check 4 fails on a `names` that is not a list of names, a slug that is not `owner/repo`, and a spelling two keys claim (the loser silently loses its rows). Check 4d reads the spellings the runtime has already written (the queue's `project:`, CI's `runs.jsonl` `repo`, each outcome's PR `repo`) and names each one the index does not resolve, with where it was seen: add it to its project's `names`, or its forge slug to the tracker.
 
 ## Store channels
 

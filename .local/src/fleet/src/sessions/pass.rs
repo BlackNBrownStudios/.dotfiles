@@ -1,15 +1,11 @@
-//! What a read takes from the pass (Conf::pass fills it): its caches, the row shard's mark, the PR store's and run ledger's reader, the landing
-//! and gate settings, and the shared bash lib a rule still lives in. `unreadable` and
+//! What a read takes from the pass (Conf::pass fills it): its caches, the row shard's mark, the PR store's and run ledger's reader, and the
+//! shared bash lib a rule still lives in. `unreadable` and
 //! `blind_row<shard>` are the pass's marks (collect/), which the driver and tick read.
 
 use super::git::Base;
-use super::prs_store::Labels;
 use std::io::Write;
 use std::path::Path;
 
-/// The label of a waiter seated ahead of claim order (gate-line.py URGENT), read for a held PR's
-/// place in the queue (prs_store queue_place).
-const URGENT_LABEL: &str = "landing-urgent"; // mechanism: gate-line.py's label name
 /// Seconds a repo's default branch is reused across passes. It was one `gh repo view` per repo per
 /// pass (287 of the 4,651 calls in the hour the budget ran out, 2026-11-13 05:35Z) for a name that
 /// changes about never; the canonical remote's HEAD symref is the offline fallback either way.
@@ -24,11 +20,6 @@ pub struct Pass<'a> {
     pub sync: &'a str,
     /// A close --self pass : the store catches up before each repo's read.
     pub close_self: bool,
-    pub gate_workflows: &'a str,
-    pub gate_steps: &'a str,
-    pub train_branch: &'a str,
-    pub slot_label: &'a str,
-    pub queue_label: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
     /// Where session worktrees live (`$HOME/.worktrees`): every dirty file there is the session's own
@@ -54,15 +45,6 @@ impl Pass<'_> {
             Path::new(self.cache).join(format!("blind_row{}", self.shard)),
             "",
         );
-    }
-
-    pub fn labels(&self) -> Labels<'_> {
-        Labels {
-            train: self.train_branch,
-            queue: self.queue_label,
-            urgent: URGENT_LABEL,
-            slot: self.slot_label,
-        }
     }
 
     pub fn base(&self) -> Base<'_> {

@@ -521,7 +521,7 @@ fn strict_no_wait(rc: i32, list: &str) {
 
 #[test]
 fn strict_base_with_no_landing_in_flight_waits_for_none_ar_7346_ar_9892() {
-    // pr-open-pending lists no row for this PR, a draft, an EXPECTED status or a queue-wait status (its own test:
+    // pr-open-pending lists no row for this PR, a draft or an EXPECTED status (its own test:
     // land::checks a_pr_is_in_flight_on_an_open_check_run_a_pending_status_or_no_check_yet)
     strict_no_wait(0, "");
 }
