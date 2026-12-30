@@ -7,9 +7,11 @@
 //! line is gone is dropped from the replay and asked again.
 
 use super::cache::key;
-use super::line::{is_session, DOOR_RC, GATE_RC};
+use super::line::{is_session, or, DOOR_RC, GATE_RC};
+use super::model::clean;
 use super::route::want_channel;
 use super::{field, Line, Pass, NAME};
+use crate::project_tasks::Cause;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -303,16 +305,27 @@ impl Pass {
         };
         args.extend(["--why".into(), "typed".into()]);
         match self.file_line(&l.from, &l.raw, &l.text, &args) {
-            GATE_RC => self.say(&format!(
-                "{}: left in place, the board's intake refused it: {}",
-                l.from, l.raw
-            )),
+            GATE_RC => self.typed_refused(l),
             DOOR_RC => {
                 let how = format!("the door: {}; typed", self.door_why);
                 self.leave_for_plan(l, &l.from, "agent", &how, false);
             }
             _ => {}
         }
+    }
+
+    /// A typed line the board's intake refused: a red waits in its inbox with the gate's words, since
+    /// its watch or alert is its record and never an improvement; any other goes where a routed
+    /// line does ([`Pass::gate_refused`]).
+    fn typed_refused(&mut self, l: &Line) {
+        if !Cause::of(&l.raw).is_some_and(|c| c.is_red()) {
+            self.gate_refused(&l.from, &l.raw, &l.text, &l.from);
+            return;
+        }
+        let last = or(&self.gate_why, "exit 6").lines().last().unwrap_or("");
+        let why = format!("the intake gate refused it: {}", clean(last, 160));
+        self.say(&format!("{}: left in its inbox, {why}: {}", l.from, l.raw));
+        self.left(&l.from, &l.text, &why);
     }
 
     /// The kept answers whose line is among `lines`, each `apply --only` hash's alone when given.

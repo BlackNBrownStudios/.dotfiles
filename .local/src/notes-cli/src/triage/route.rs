@@ -718,7 +718,7 @@ impl Pass {
     /// Exit 6 from file_line: the evidence gate's refusal keeps the line as an improvement (2),
     /// drops a session's line no one will ask about again (1), or fails (1); the board's own
     /// refusal (a pause) leaves it in its inbox (2).
-    fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
+    pub(super) fn gate_refused(&mut self, src: &str, raw: &str, text: &str, p: &str) -> i32 {
         // The gate's words are gate.rs `GATE_MARK`, pinned by its test. Any other exit 6 is the
         // board's own (a pause) and holds an admitted line in its inbox (ar-6777).
         if !self

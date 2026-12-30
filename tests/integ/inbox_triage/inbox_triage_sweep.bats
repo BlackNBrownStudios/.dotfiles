@@ -172,6 +172,20 @@ load 'common'
   assert_output 1
 }
 
+# fleet-bench sent 996 reds a day the gate refuses; each sweep read "refused 0, left 0" and the review gave no reason (2026-12-29).
+@test "a typed red the gate refuses is left with the gate's words and counted, never kept as an improvement; a line that only mentions a row files" {
+  sheet '- [ ] check(watch): settings-stale tripped since 2026-12-20 #size/s #normal #why/fault #from/fleet-bench #owner/agent <!-- cause:check.watch:settings-stale origin:fleet-bench -->\n- [ ] chore(build): drop the cache its row names (row sc-9), then go on #low\n' ''
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
+  assert_success
+  assert_output --partial 'filed 1, left 1, refused 0'
+  run inbox
+  assert_output --partial 'settings-stale tripped'
+  refute_output --partial 'drop the cache its row names'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || ! grep -q settings-stale "$PROJ/scratch/improvements.md" || fail "a red was kept as an improvement"
+  run jq -r 'select(.action == "left") | [.from, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --partial 'scratch | the intake gate refused it: '
+}
+
 @test "an unfiled row's typed (was <id>) line goes to the model, not the typed path, which files on the human lane" {
   sheet '- [ ] feat(ui): a team board #normal (was sc-7)\n- [ ] feat(ui): a score board #normal (was sc-6, shape it)\n- [ ] chore(build): drop the old cache #low\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a team board #high #size/s"], "lane": "agent", "plan": true}'

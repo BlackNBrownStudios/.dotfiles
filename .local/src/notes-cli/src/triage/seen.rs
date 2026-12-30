@@ -8,8 +8,9 @@
 //! (`plan: `) is the planner's until a `planned` record; one put to the human in a vague ask waits
 //! until it is dropped or left.
 //!
-//! `(row <id>)` is a row a session returned to the Inbox for the human (plan
-//! optimized-finding-falcon): it is left with the reopen that takes it back. `(was <id>)` is a row
+//! A line that ends in `(row <id>)` is a row a session returned to the Inbox for the human (plan
+//! optimized-finding-falcon): it is left with the reopen that takes it back; one that only mentions
+//! a row in its words goes on like any other. `(was <id>)` is a row
 //! `notes ptask unfile` sent back for the planner: never typed-and-filed, it goes to the model, and
 //! one of a project whose dispatch is off is left instead (plan show-me-all-347-keen-karp).
 //! A `check(validate): ...` line whose validate item is already live or done in agent-queue
@@ -21,7 +22,8 @@ use fleet::ere::Ere;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 
-const ROW_REF: &str = "[(]row ([a-z][a-z0-9]*-[0-9]+)[,)]";
+/// `(row <id>)` or `(row <id>, <words>)` at the end of a line, before its tags and marker only.
+const ROW_REF: &str = "[(]row ([a-z][a-z0-9]*-[0-9]+)(,[^)]*)?[)]([[:space:]]+#[^[:space:]]+)*[[:space:]]*(<!--.*-->)?[[:space:]]*$";
 const WAS: &str = "[(]was ([a-z][a-z0-9]*-[0-9]+)[,)]";
 const VALIDATE_LINE: &str = "^check\\(validate\\):([[:space:]]|$)";
 const SLUG_CHARS: &str = "abcdefghijklmnopqrstuvwxyz0123456789._-";
@@ -141,7 +143,7 @@ impl Pass {
         chrono::DateTime::parse_from_rfc3339(&e.ts).map_or(0, |t| t.timestamp()) >= since
     }
 
-    /// Leave each `(row <id>)` line, and each `(was <id>)` line of a held project, with the reopen
+    /// Leave each line that ends in `(row <id>)`, and each `(was <id>)` line of a held project, with the reopen
     /// that takes it back; mark every other `(was <id>)` line untyped. Returns the rest.
     pub(super) fn leave_row_refs(&mut self, lines: Vec<Line>) -> Vec<Line> {
         let (row, was) = (Ere::new(ROW_REF), Ere::new(WAS));
@@ -450,12 +452,26 @@ mod tests {
             l("b", "y (was ar-2)"),
             l("b", "z (row ar-3)"),
             l("outbox", "w (row ar-4)"),
+            l("b", "t (row ar-5, PR #12) #high #owner/agent"),
+            l(
+                "b",
+                "a phase whose row waits (row ar-6, #after/ar-7) was started #high",
+            ),
+            l("b", "waits on P2 (row ar-8), since it calls it"),
         ]);
         assert_eq!(
             rest.iter()
                 .map(|l| (l.text.as_str(), l.typed))
                 .collect::<Vec<_>>(),
-            [("y (was ar-2)", false), ("w (row ar-4)", true)]
+            [
+                ("y (was ar-2)", false),
+                ("w (row ar-4)", true),
+                (
+                    "a phase whose row waits (row ar-6, #after/ar-7) was started #high",
+                    true
+                ),
+                ("waits on P2 (row ar-8), since it calls it", true),
+            ]
         );
     }
 
