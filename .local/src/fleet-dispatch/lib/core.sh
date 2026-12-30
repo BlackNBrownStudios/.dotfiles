@@ -55,8 +55,7 @@ item_end() { end_store item-end <<<"$1"; }
 end_store() {
   dispatch_store "$@" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
     --codex-sessions "$CODEX_SESSIONS" --codex-jq "$CODEX_ROLLOUT_JQ" --oc-db "$OC_DB" --oc-jq "$OC_SESSION_JQ" \
-    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}"
-}
+    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}"; }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
