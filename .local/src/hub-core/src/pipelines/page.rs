@@ -191,13 +191,7 @@ pub fn detail(d: &Detail, view: &View, page: usize, now: i64) -> Section {
 }
 
 fn runs_table(d: &Detail, view: &View, page: usize, now: i64) -> Table {
-    let (mut rows, mut summary) = view.summary(&d.runs);
-    crate::table::page(
-        &mut rows,
-        &mut summary,
-        page,
-        crate::layout::page_rows("pipelines"),
-    );
+    let (rows, summary) = view.shown_page(&d.runs, page, crate::layout::page_rows("pipelines"));
     Table {
         pre: RUNS_PRE,
         id: "prun",

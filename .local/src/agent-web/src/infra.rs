@@ -12,7 +12,7 @@ use hub_core::infra::Infra;
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
 use hub_core::providers::Providers;
-use hub_core::table::{self, Keys, Row};
+use hub_core::table::{Keys, Row};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -74,9 +74,7 @@ impl Default for Cache {
 /// One list of a record page under the view its `pre` keys ask for, cut to their page of `per`
 /// rows: its rows and the controls that drew them.
 pub(crate) fn paged<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str, per: usize) -> Value {
-    let k = Keys::of(q, pre);
-    let (mut rows, mut t) = k.view::<R>().summary(rows);
-    table::page(&mut rows, &mut t, k.page(), per);
+    let (rows, t) = Keys::of(q, pre).shown_page(rows, per);
     json!({ "rows": rows, "table": t })
 }
 

@@ -56,15 +56,7 @@ pub fn cut<'r, R: table::Row>(
     q: &HashMap<String, String>,
     name: &str,
 ) -> (Vec<&'r R>, Summary) {
-    let k = Keys::of(q, pre(name));
-    let (mut kept, mut t) = k.view::<R>().summary(rows);
-    table::page(
-        &mut kept,
-        &mut t,
-        k.page(),
-        page_rows(&format!("releases/{name}")),
-    );
-    (kept, t)
+    Keys::of(q, pre(name)).shown_page(rows, page_rows(&format!("releases/{name}")))
 }
 
 /// The search box's hint.

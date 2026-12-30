@@ -8,6 +8,7 @@ What the hub boards read and the session actions they offer, as one Rust library
 
 Flow's waiting panel is described by `flow::inbox`: both hubs draw its columns, review lead and control markers. Its control list also supplies the TUI triage menu, including disabled reasons. The review remains `intake_review`; the task view selects the web's page.
 Flow's intake panel is described by `flow::gates`: the hours table and the Gates section (a `settings-group` control for the registry rows, then one table of boards whose intake and inbox cells carry `gate-intake` and `gate-inbox` switches). Both hubs draw it; the registry rows stay the Settings tab's own.
+Flow's dispatch panel is described by `flow::controls`: Dispatch now (the last pass, its hold, the queue's counts, a Limits table with the binding limit marked, and the projects dispatch leaves waiting, each with a `dispatch-find` control) and the Controls section (a `settings-group` control for the registry rows, then the projects table whose cells carry the `gate-dispatch` switch and the `project-focus` pick, its choices in `Ctl.opts`). Both hubs draw it.
 
 ## Writes
 
@@ -44,5 +45,5 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `main_green`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine`, `red_main` |
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `service_cpu`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
 | Scorecard | `scorecard` (its page module describes the tab once, its front page the `vitals` rows; the markdown drawer in `view` prints it for the briefing) |
-| Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `stage_switch`, `app_flags` |
+| Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `settings_view`, `stage_switch`, `app_flags` |
 | Shared by every part | `layout`, `view`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl`, `kept` |

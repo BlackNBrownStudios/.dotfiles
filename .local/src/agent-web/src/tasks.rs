@@ -71,13 +71,8 @@ fn row_json(r: &Read, t: &Row) -> Value {
 fn shown(r: &Read, q: &TasksQuery) -> Value {
     let rows = rows_of(r);
     let view = View::new::<Row>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut kept, mut table) = view.summary(&rows);
-    table::page(
-        &mut kept,
-        &mut table,
-        q.pg.parse().unwrap_or(1),
-        layout::page_rows("tasks"),
-    );
+    let (kept, mut table) =
+        view.shown_page(&rows, q.pg.parse().unwrap_or(1), layout::page_rows("tasks"));
     if let Some(first) = table.states.first_mut() {
         first.state = FIRST_CHIP.into();
         first.means = Some(hub_core::display::Shown::note(FIRST_MEANS));
@@ -699,7 +694,8 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        let sorted = json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+        let sorted =
+            json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
         assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
         assert_eq!(
             errors(json!({"sorted": {"working": 1}}))
