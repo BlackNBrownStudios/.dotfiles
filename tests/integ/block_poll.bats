@@ -157,7 +157,7 @@ mon() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c, descript
 
 @test "the settings.json command fails open when the hook file is missing" {
   # python3 exits 2 on a missing script, and exit 2 from a PreToolUse hook blocks every Bash call.
-  cmd=$(jq -r '.hooks.PreToolUse[].hooks[].command | select(test("block-poll"))' "$BATS_TEST_DIRNAME/../../.claude/settings.json")
+  cmd=$(jq -r '.hooks.PreToolUse[].hooks[].command | select(test("block-poll"))' "$BATS_TEST_DIRNAME/../../.claude/fleet/settings.json")
   [ -n "$cmd" ]
   run env HOME="$BATS_TEST_TMPDIR" bash -c "echo '{}' | $cmd"
   assert_success
@@ -206,7 +206,7 @@ rd() { jq -nc --arg f "$1" '{tool_name:"Read", tool_input:{file_path:$f}}' | pyt
 }
 
 @test "settings.json runs block-poll on Read; on Bash walker-guards runs it, with the same deny" {
-  run jq -r '.hooks.PreToolUse[] | select(.hooks[].command | test("block-poll")) | .matcher' "$BATS_TEST_DIRNAME/../../.claude/settings.json"
+  run jq -r '.hooks.PreToolUse[] | select(.hooks[].command | test("block-poll")) | .matcher' "$BATS_TEST_DIRNAME/../../.claude/fleet/settings.json"
   assert_output 'Read'
   W="${GUARD%/*}/walker-guards.py"
   GUARD=$W run fg 'until false; do sleep 5; done'

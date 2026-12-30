@@ -120,7 +120,7 @@ function viewTable(t) {
 }
 
 // A chart's axis figure by its unit (hub_core::view::Unit; absent is usd).
-const VIEW_UNIT = { usd: (v) => usd(v), ms: (v) => `${Math.round(v)} ms`, none: () => "" };
+const VIEW_UNIT = { usd: (v) => usd(v), ms: (v) => `${Math.round(v)} ms`, count: String, hours: (v) => (v < 10 ? v.toFixed(1) : Math.round(v)) + " h", none: () => "" };
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
 // its key (data-vk on the chart).
 function viewChart(c) {

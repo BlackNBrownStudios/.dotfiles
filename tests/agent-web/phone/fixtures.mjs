@@ -357,15 +357,22 @@ const jobs = {
 // Runners: hub_core::ci's glance and counts; the CI runners section itself is in infra.page.
 infra.ci = { glance: { busy: 73, queued: 145, up: 19, expected: 19, pending_line: null, units: null,
     head: shown("note", "73 jobs running, 15 runs (145 jobs) waiting (oldest 1h19m), drains in ~17m at 37 jobs/h (light last), CPU used 91/144 cores (63%), 19/19 runners up, 2053 done 1h (98% passed), 31185 done 24h, 98% passed") }, hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, cancelled_share: 0.05, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
-// Log: the day, and the actions table from hub_core::actions.
+// Log: Day as /api/log answers it (the page hub_core::day describes), and the actions table from hub_core::actions.
+const dayHead = (name, o = {}) => ({ name: shown("name", name), count: null, tone: "plain", says: null, fold: null, ...o });
+const dayTile = (label, value, hue, sub) => ({ label: shown("name", label), value: shown("chip", value), hue, sub: sub ? [{ text: shown("note", sub), tone: "dim" }] : [] });
+const dayChart = (id, go, name, unit, bars) => ({ kind: "chart", id, go, seek: null, name: shown("name", name), height: go ? 140 : 110, sel: go ? "2026-11-05" : null, every: go ? 5 : 3, unit, bars, legend: [{ name: shown("name", "agent-web"), hue: "c1" }, { name: shown("name", "hub"), hue: "c2" }] });
+const dayBar = (key, label, a, b) => ({ key, bar_label: label, tip: shown("note", `${key}: ${a + b}`), none: false, segs: [{ v: a, hue: "c1" }, { v: b, hue: "c2" }] });
 const log = {
-  date: "2026-11-05", live: true, gathered_at: iso(NOW),
-  merged: rows(6, (i) => ({ repo: pick(REPOS, i), project: pick(PROJECTS, i), number: 1580 + i, url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1", title: TEXT[i], merged_at: iso(ago(30 + i * 40)), area: pick(["agent-web", "hub", "ci"], i), group: pick(["agent-web", "hub", "ci"], i), scope: pick(["agent-web", "hub"], i), by: "agent" })),
-  open: rows(3, (i) => ({ repo: pick(REPOS, i), project: pick(PROJECTS, i), number: 1600 + i, url: "https://github.com/Kblack0610-lab/.dotfiles/pull/2", title: TEXT[i + 2], created_at: iso(ago(90)), draft: false, ci: "green", by: "agent" })),
-  projects: [], hours: { hours: [], rows: [] }, usage: [{ project: "TOTAL", sessions: 42 }], waiting: { main: [], needs: [], asks: [] },
-  counts: { merged: 6, repos: 4, open: 3, nightly: 0, asks: 0 },
-  bench: { headline: "212 merged this week, 52% first try" },
-  timeline: [], unreadable: [],
+  date: "2026-11-05", prev: "2026-11-04", next: null, latest: "2026-11-05",
+  page: [
+    { id: "day", head: dayHead("Day", { says: shown("note", "Thu 2026-11-05  live, gathered 12:00") }), parts: [
+      { kind: "tiles", tiles: [dayTile("MERGED", "6", "c1", "4 repo(s)"), dayTile("OPEN", "3", "b-working"), dayTile("WAITING", "0", "b-done", "0 nightly, 0 asks"), dayTile("SESSIONS", "42", "c3", "with token use that day")] },
+      { kind: "line", runs: [{ text: shown("note", "212 merged this week, 52% first try"), tone: "dim" }] },
+    ] },
+    { id: "sessions", head: dayHead("Sessions with a time record", { count: "3" }), parts: [{ kind: "table", pre: "b", id: "lb", hint: "", cols: [], rows: [] }] },
+    { id: "hours", head: null, parts: [dayChart("log-hours", "", "Merged by hour", "count", Array.from({ length: 24 }, (_, h) => dayBar(`h${h}`, String(h).padStart(2, "0"), h % 5, h % 3)))] },
+    { id: "history", head: dayHead("History"), parts: [dayChart("log-merged", "wday", "Merged per day", "count", rows(5, (i) => dayBar(`2026-11-0${i + 1}`, `0${i + 1}`, 9, 7)))] },
+  ],
 };
 // Log's sessions with a time record: hub_core::log_bench, the rows the day's record lists, served apart from it.
 const logBench = {
@@ -373,7 +380,6 @@ const logBench = {
   rows: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: shown("name", TEXT[i].slice(0, 48)), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })),
 };
 for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
-const logHistory = rows(5, (i) => ({ date: `2026-11-0${5 - i}`, merged: 40 - i * 3, repos: 4, areas: { "agent-web": 9, hub: 7 } }));
 
 // Flow's intake trace: hub_core::intake_trace, one row a line with its steps as chips under the
 // words: the longest trail a line takes (inbox to merge) down to a refusal's two steps.
@@ -831,6 +837,17 @@ const builds = {
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,
 };
+// hub_core::jobs::page::jobs_page: one Jobs section over those rows, each keyed source|name|started|finished|state.
+const JOB_COLS = [["state", "state"], ["source", "source"], ["name", "name"], ["runs", "runs", 1], ["started", "started", 1], ["took", "took", 1], ["result", "result"], ["host", "host"], ["detail", "detail"]];
+jobs.titles = jobs.jobs.map((j) => `${j.source} ${j.name}`);
+jobs.page = [{
+  id: "jobs", head: { name: shown("title", "Jobs"), count: "7", tone: "plain" },
+  parts: [{ kind: "line", runs: [{ text: shown("note", "CI:"), tone: "dim" }, { text: shown("note", "CI green"), tone: "ok", href: "#infra/runs" }] },
+    { kind: "line", runs: [{ text: shown("note", "Read 10:00, over the last 1d0h."), tone: "dim" }] },
+    { kind: "table", pre: "", id: "jobs", hint: "search, or source:unity result:fail host:workstation", view: jobs.table, empty: shown("note", "No job matches."),
+      cols: JOB_COLS.map(([key, name, num]) => ({ key, name, ...(num ? { num: true } : {}) })),
+      rows: jobs.jobs.map((j) => vrow([{ v: j.state, tone: j.state === "running" ? "ok" : "plain" }, { v: j.source, tone: "dim" }, { v: j.name, href: `#infra/jobs/${encodeURIComponent(j.name)}` }, { v: "1" }, { v: "10:00" }, { v: "4m" }, { v: j.result || "-", tone: j.ok === false ? "bad" : "plain" }, { v: j.host, tone: "dim", href: `#infra/machines/${j.host}` }, { v: j.detail || "", tone: "dim" }], { key: `${j.source}|${j.name}|${j.started}|${j.finished ?? ""}|${j.state}` })) }],
+}];
 // hub_core::builds::runs_page: one Runs section over those rows, each keyed forge|repo|id|attempt.
 const BLD_COLS = [["started", "started"], ["state", "state"], ["repo", "repo"], ["workflow", "workflow"], ["class", "class"], ["branch", "branch"], ["took", "took"], ["usual", "usual"], ["eta", "eta"], ["owner", "owner"], ["release", "release"], ["title", "change"]];
 builds.page = [{
@@ -977,7 +994,7 @@ export const FIXTURES = {
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
-  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions, "/api/log/changes": logChanges,
+  "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/actions": actions, "/api/log/changes": logChanges,
   "/api/fleet": { ...fleet, dispatch: { ...fleet.dispatch, recent: [] }, judge: { ...fleet.judge, verdicts: [] } }, "/api/schedules": schedules, "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports, "/api/reports/today": reportsToday, "/api/reports/archive": reportsArchiveList,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
