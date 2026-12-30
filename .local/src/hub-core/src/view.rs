@@ -190,9 +190,25 @@ pub struct Ctl {
     /// The board row a backlog row's verbs write (Start, Sooner, Later, Priority, Drop).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardAt>,
+    /// Drawn before the cell's value: a row's tick box, so the boxes line up.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
+    /// The inbox line's triage verbs, worded and enabled by its shared description.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub intake: Vec<IntakeVerb>,
     /// A flag's switch: the value a click commits, and whether it asks first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip: Option<Flip>,
+}
+
+/// A triage control; the hubs supply its form and action-table execution.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct IntakeVerb {
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Why it cannot run now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub off: Option<Shown>,
 }
 
 /// A flag switch's value to commit (`to`), and whether the flag guards auth or compliance, so the
@@ -233,6 +249,8 @@ impl Ctl {
             count: None,
             hold: None,
             board: None,
+            lead: false,
+            intake: vec![],
             flip: None,
         }
     }
