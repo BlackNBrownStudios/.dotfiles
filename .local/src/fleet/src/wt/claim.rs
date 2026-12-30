@@ -73,7 +73,10 @@ pub fn queue_claim(path: &str) -> Option<String> {
     }
     let name = super::state::session_name(path);
     if let Some(it) = items.iter().find(|i| i.session == name) {
-        return Some(format!("queue item {} (running) names its session", it.slug));
+        return Some(format!(
+            "queue item {} (running) names its session",
+            it.slug
+        ));
     }
     pr_claim(path, &items)
 }
@@ -139,7 +142,12 @@ fn open_prs(key: &str, head: &str, branch: &str, up: &str) -> Result<Option<Vec<
 }
 
 fn select_open(rows: &crate::json::Value, head: &str, branch: &str, up: &str) -> Vec<OpenPr> {
-    let s = |r: &crate::json::Value, k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let s = |r: &crate::json::Value, k: &str| {
+        r.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     rows.items()
         .iter()
         .filter(|r| s(r, "state") == "OPEN")
@@ -201,9 +209,15 @@ mod tests {
     fn an_item_owns_a_pr_by_its_body_or_its_ref() {
         let prs = [pr("7", &["by-body"]), pr("9", &[])];
         let items = [item("other", &["o/r#8"]), item("by-body", &[])];
-        assert_eq!(owner_of("o/r", &prs, &items), Some(("by-body".into(), "7".into())));
+        assert_eq!(
+            owner_of("o/r", &prs, &items),
+            Some(("by-body".into(), "7".into()))
+        );
         let items = [item("by-ref", &["O/R#9"])];
-        assert_eq!(owner_of("o/r", &prs, &items), Some(("by-ref".into(), "9".into())));
+        assert_eq!(
+            owner_of("o/r", &prs, &items),
+            Some(("by-ref".into(), "9".into()))
+        );
     }
 
     #[test]
@@ -223,7 +237,10 @@ mod tests {
         let prs = [pr("3", &[])];
         assert_eq!(owner_of("o/r", &prs, &[item("a", &["o/r#4"])]), None);
         assert_eq!(owner_of("o/r", &prs, &[item("a", &["o/x#3"])]), None);
-        assert_eq!(owner_of("o/r", &prs, &[item("a", &["o/r#3#1", "junk"])]), None);
+        assert_eq!(
+            owner_of("o/r", &prs, &[item("a", &["o/r#3#1", "junk"])]),
+            None
+        );
     }
 
     #[test]

@@ -185,7 +185,10 @@ pub fn end_orphans(path: &str) -> bool {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    crate::panel::warn(PANEL, &format!("kept {name}: an orphan daemon outlived SIGTERM"));
+    crate::panel::warn(
+        PANEL,
+        &format!("kept {name}: an orphan daemon outlived SIGTERM"),
+    );
     false
 }
 
@@ -264,7 +267,9 @@ pub fn work_reason(path: &str) -> Work {
     }
     match upstream(path) {
         Some(up) => Work::Held(format!("unpushed commits (ahead of {up})")),
-        None => Work::Held(format!("not merged into {base}, and no upstream to push to")),
+        None => Work::Held(format!(
+            "not merged into {base}, and no upstream to push to"
+        )),
     }
 }
 
@@ -272,7 +277,12 @@ pub fn work_reason(path: &str) -> Work {
 pub(crate) fn upstream(path: &str) -> Option<String> {
     super::git(
         path,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
     )
     .filter(|u| !u.is_empty())
 }
@@ -417,9 +427,7 @@ fn parked_here(root: &Path, name: &str, pane: &str) -> bool {
     let want = format!("pane={pane}");
     [name.to_string(), format!("{name}:{pane}")]
         .iter()
-        .any(|f| {
-            fs::read_to_string(root.join(f)).is_ok_and(|t| t.lines().any(|l| l == want))
-        })
+        .any(|f| fs::read_to_string(root.join(f)).is_ok_and(|t| t.lines().any(|l| l == want)))
 }
 
 /// `pid` has a child process (pgrep -P); a pgrep that cannot run counts as one, so the prompt stays.
