@@ -91,7 +91,7 @@ const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !impo
 // table on a tab is its own entry (`name`), scrolled to so its screenshot shows it.
 const DATA_ROW = "tr:has(> td):not(.tfilters)";
 const TABS = [
-  { tab: "home", row: `#home tr.jr`, cards: ["#home-night"] },
+  { tab: "home", row: `#home tr.click`, cards: ["#home-night"] },
   { tab: "reports", row: `#reports tr.wr` },
   { tab: "flow", row: `#flow tr[data-key]` },
   { tab: "tasks", row: `#tasks tr.jr` },
@@ -524,7 +524,7 @@ async function heightOf(browser, spec, page0) {
 // padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
 // which must be reported.
 const ROW_ROOM_PX = 1;
-const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", `#releases ${DATA_ROW}`]];
+const ROWS_CHECKED = [["home", "#home tr.click"], ["sessions", "#ov-sessions tr.click"], ["releases", `#releases ${DATA_ROW}`]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
 async function panelCheck(browser, page0, css) {
