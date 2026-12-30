@@ -29,7 +29,7 @@ fn landed_rows_keep_this_repos_merged_rows() {
         {"id":"b","state":"done","commit":"abc"},
         {"id":"c","state":"open","commit":"abcdef2"},
         {"id":"d","state":"done","commit":"abcdef3","pr_repo":"other/thing"},
-        {"id":"e","state":"done","commit":"abcdef4","pr_repo":"pr:Game"},
+        {"id":"e","state":"done","commit":"abcdef4","pr_repo":"x/Game"},
         {"state":"done","commit":"abcdef5","priority":"urgent"}]}"#);
     assert_eq!(
         landed_rows(&sp, "o/game", |_| true),
