@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use agent_core::fmt::dur_secs;
 use hub_core::app_status::AppStatus;
 use hub_core::builds::Builds;
 use hub_core::lanes::Flow;
@@ -17,7 +16,7 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
 use crate::fit::clip_line;
-use crate::fmt::{clock, Palette};
+use crate::fmt::Palette;
 use crate::innertabs;
 use crate::pagedraw::Draw;
 use crate::projtab::wrapped;
@@ -395,8 +394,23 @@ pub fn detail(
     let mut out = vec![];
     for s in page::app(a, &HashMap::new(), now) {
         d.section(&s, &mut out);
-        if s.id == "app" {
-            out.extend(status(st, p, now, w));
+        if s.id != "app" {
+            continue;
+        }
+        match st {
+            Some(Ok(st)) => {
+                for s in page::status(st, &HashMap::new(), now) {
+                    d.section(&s, &mut out);
+                }
+            }
+            Some(Err(e)) => out.push(clip_line(
+                Line::styled(
+                    format!("  Status {}: {e}", hub_core::reading::NOT_READ),
+                    p.warn(),
+                ),
+                w,
+            )),
+            None => out.push(Line::styled("  Status reading...", p.dim())),
         }
     }
     out.extend(changelog_lines(cl, p, w));
@@ -448,111 +462,6 @@ pub(crate) fn changelog_lines(
                 }
             }
         }
-    }
-    out
-}
-
-/// How many incidents the pane lists; the web lists `app_status::INCIDENTS_SHOWN`.
-const INCIDENT_LINES: usize = 5;
-
-/// The app's checks, as its web page says them: the banner, each check's uptime and latency over
-/// its last days (one mark a day: `|` all passed, `x` a failed result, `.` no result), then its
-/// recent incidents.
-fn status(
-    st: Option<&Result<AppStatus, String>>,
-    p: Palette,
-    now: i64,
-    w: usize,
-) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    let head = |text: String, style: Style| {
-        clip_line(
-            Line::from(vec![
-                Span::styled(format!("  {:<LABEL$} ", "Checks"), p.dim()),
-                Span::styled(text, style),
-            ]),
-            w,
-        )
-    };
-    let s = match st {
-        None => return vec![head("reading...".into(), p.dim())],
-        Some(Err(e)) => {
-            return vec![head(
-                format!("{}: {e}", hub_core::reading::NOT_READ),
-                p.warn(),
-            )]
-        }
-        Some(Ok(s)) => s,
-    };
-    let checked = s.newest.map_or("no result yet".into(), |t| {
-        format!(
-            "checked {} ({} ago)",
-            clock(t, now),
-            dur_secs((now - t) as f64)
-        )
-    });
-    out.push(head(format!("{}, {checked}", s.banner), level(s.level, p)));
-    for part in &s.context {
-        let style = if part.warn { p.warn() } else { p.dim() };
-        out.push(clip_line(
-            Line::styled(format!("    {}  {}", part.label, part.text.full()), style),
-            w,
-        ));
-    }
-    for e in &s.errors {
-        out.push(clip_line(Line::styled(format!("    {e}"), p.warn()), w));
-    }
-    for c in &s.checks {
-        out.extend(check_lines(c, p, w));
-    }
-    out.extend(incident_lines(s, p, w));
-    out
-}
-
-/// One check: its name, state, uptimes and latency, then a mark a day.
-fn check_lines(c: &hub_core::app_status::Check, p: Palette, w: usize) -> [Line<'static>; 2] {
-    let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    let row = clip_line(
-        Line::from(vec![
-            Span::styled(format!("    {}  ", c.check_name), Style::default()),
-            Span::styled(c.state.clone(), level(c.level, p)),
-            Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
-        ]),
-        w,
-    );
-    let room = w.saturating_sub(6).min(c.days.len());
-    let marks: Vec<Span> = c.days[c.days.len() - room..]
-        .iter()
-        .map(|d| match (d.ok, d.fail) {
-            (_, f) if f > 0 => Span::styled("x", p.warn()),
-            (0, _) => Span::styled(".", p.dim()),
-            _ => Span::styled("|", level(Level::Ok, p)),
-        })
-        .collect();
-    [row, Line::from([vec![Span::raw("    ")], marks].concat())]
-}
-
-/// The apps with no Gatus check yet, then the recent incidents (an open one amber).
-fn incident_lines(s: &AppStatus, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    if !s.unchecked.is_empty() {
-        out.push(clip_line(
-            Line::styled(
-                format!("    no Gatus check yet: {}", s.unchecked.join(", ")),
-                p.dim(),
-            ),
-            w,
-        ));
-    }
-    if s.incidents.is_empty() {
-        out.push(Line::styled("    no incidents in 7 days", p.dim()));
-    }
-    for i in s.incidents.iter().take(INCIDENT_LINES) {
-        let style = if i.to.is_none() { p.warn() } else { p.dim() };
-        out.push(clip_line(
-            Line::styled(format!("    {}  {}", i.check_name, i.text.full()), style),
-            w,
-        ));
     }
     out
 }

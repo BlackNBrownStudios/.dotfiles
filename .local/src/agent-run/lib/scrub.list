@@ -85,7 +85,7 @@ CLAUDE_CODE_EXTRA_BODY            # arbitrary JSON merged into every request; no
 # Kept deliberately. Each line says why, because an unexplained exclusion is how
 # a real redirect gets parked here later and nobody re-reads it.
 CLAUDE_CODE_SESSION_ID            # identity of the session, no routing effect
-CLAUDE_CODE_SESSION_KIND          # bg for a claude daemon session (wind-down.sh finds one by CLAUDE_JOB_DIR, not this), no routing effect
+CLAUDE_CODE_SESSION_KIND          # bg for a claude daemon session (wind-down finds one by CLAUDE_JOB_DIR, not this), no routing effect
 CLAUDE_CODE_SESSION_ATTENDED      # 1 when a human is attached; agent-ask reads it, no routing effect
 CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; the launch-line prefix (core_cli/telemetry.rs) drops it on launch, no routing effect
 CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; the launch-line prefix (core_cli/telemetry.rs) drops it on launch, no routing effect

@@ -1,0 +1,154 @@
+//! `agent-core wt <verb>`: `wt`'s repo plumbing for its bash ([`crate::wt`]). A yes-or-no verb answers
+//! by its exit code alone (0 yes, 1 no); a verb that names something prints it, one a line.
+//!
+//! - `ready`: exit 0, so `wt` can tell this group is in the agent-core it runs (a build behind its bash
+//!   would answer every yes-or-no verb no, and an editor or process check read no as nothing inside)
+//! - `trunk-remote <repo>`: the remote the repo lands on
+//! - `default-branch <repo>`, `base-ref <repo> <branch>`: the trunk's name and the ref to cut from (1: none)
+//! - `branch-name <repo> <n> [<stamp>]`: a fresh `agent-<n>-<stamp>` branch name (stamp: now, UTC)
+//! - `is-husk <path>`, `submodule-unfilled <dir>`, `submodule-pushed <dir> [<rev>]`, `editor-open <path>`
+//! - `dirty-count <path>`: the count of uncommitted work; 1 and git's first error line when status fails
+//! - `srt-masks`, `srt-unmask <path>`: srt's mask names; delete a tree's untracked placeholders
+//! - `landed <path> <base>`, `in-merged-pr <dir> <branch> <rev>`, `merged-pr-heads <dir> <branch>`
+//! - `scan-warm <file> [<main>...]`: read the PR store once into the scan file `WT_SCAN_FILE` names
+//! - `submodule-list <path>` (`<name> TAB <path>`), `empty-submodules <path>`,
+//!   `submodule-worktrees <path>` (the first; 1: none), `heal-submodule-urls <path>`
+//! - `pids-inside <path> [exe]`: pids whose cwd (or executable) is the path or below
+//! - `current-server`, `live-sessions`, `session-server <name>` (1: none), `pane-inside <path>`: tmux on
+//!   every server; wt's own calls go to `WT_SERVER`, else `$TMUX`'s
+//! - `orphans-inside <path>`, `end-orphans <path>`, `end-leftovers <path>`, `await-exit <pid>...`
+//! - `work-reason <path>` (0 safe, 1 held, 2 no worktree), `occupied-reason <path>`, `reap-reason <path>`
+//!   (1 with the reason), `foreign-lock <path>` (0 with its reason), `idle-prompt <path>` (`<server> <pid>...`)
+//! - `state <path>` (`<state> TAB <reason>`), `gc-states`: the gc state words
+
+use super::{print_lines, usage};
+use crate::wt::merged::{self, Scan};
+use crate::wt::repo::{self, Masks};
+use crate::wt::state::{self, Work};
+
+fn yes(b: bool) -> i32 {
+    i32::from(!b)
+}
+
+/// A reason when there is one, exit 1 with it; exit 0 when there is none.
+fn reason(v: Option<String>) -> i32 {
+    v.map_or(0, |r| {
+        print_lines([r]);
+        1
+    })
+}
+
+fn one(v: Option<String>) -> i32 {
+    match v {
+        Some(s) => print_lines([s]),
+        None => 1,
+    }
+}
+
+const USAGE: &str =
+    "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
+     submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
+     heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
+     current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
+     await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state or gc-states, \
+     with their arguments";
+
+pub fn run(args: &[String]) -> i32 {
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    match a.as_slice() {
+        ["trunk-remote", r] => print_lines([repo::trunk_remote(r)]),
+        ["default-branch", r] => one(repo::default_branch(r)),
+        ["base-ref", r, b] => one(repo::base_ref(r, b)),
+        ["branch-name", r, n] => print_lines([repo::branch_name(r, n, &repo::stamp_now())]),
+        ["branch-name", r, n, stamp] => print_lines([repo::branch_name(r, n, stamp)]),
+        ["is-husk", p] => yes(repo::is_husk(p)),
+        ["dirty-count", p] => match repo::dirty_count(p, &Masks::default()) {
+            Ok(n) => print_lines([n.to_string()]),
+            Err(e) => {
+                print_lines([e]);
+                1
+            }
+        },
+        ["srt-masks"] => print_lines(Masks::default().get().to_vec()),
+        ["srt-unmask", p] => {
+            repo::srt_unmask(p, &Masks::default());
+            0
+        }
+        ["submodule-pushed", d] => yes(repo::submodule_pushed(d, "HEAD")),
+        ["submodule-pushed", d, rev] => yes(repo::submodule_pushed(d, rev)),
+        ["submodule-unfilled", d] => yes(repo::submodule_unfilled(d)),
+        ["submodule-list", p] => print_lines(
+            repo::submodule_list(p)
+                .into_iter()
+                .map(|(n, s)| format!("{n}\t{s}")),
+        ),
+        ["empty-submodules", p] => print_lines(repo::empty_submodules(p)),
+        ["submodule-worktrees", p] => one(repo::submodule_worktrees(p)),
+        ["heal-submodule-urls", p] => {
+            repo::heal_submodule_urls(p);
+            0
+        }
+        ["editor-open", p] => yes(repo::editor_open(p)),
+        ["pids-inside", p] => print_lines(repo::pids_inside(p, "cwd")),
+        ["pids-inside", p, "exe"] => print_lines(repo::pids_inside(p, "exe")),
+        ["ready"] => 0,
+        ["landed", p, base] => yes(merged::landed(p, base, &Scan::from_env())),
+        ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &Scan::from_env())),
+        ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &Scan::from_env())),
+        ["scan-warm", file, mains @ ..] => {
+            let mains: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
+            match merged::warm(file, &mains) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("agent-core wt scan-warm: {file}: {e}");
+                    1
+                }
+            }
+        }
+        _ => state_verb(&a).unwrap_or_else(|| usage(USAGE)),
+    }
+}
+
+/// The `wt/state.rs` verbs (P7b): a tree's tmux state and the reasons it is held, occupied or
+/// reapable. None for any other verb, which `run` answers.
+fn state_verb(a: &[&str]) -> Option<i32> {
+    Some(match a {
+        ["current-server"] => print_lines([state::current_server()]),
+        ["live-sessions"] => print_lines(state::live_sessions()),
+        ["session-server", name] => one(state::session_server(name)),
+        ["pane-inside", p] => yes(state::pane_inside(p)),
+        ["orphans-inside", p] => print_lines(state::orphans_inside(p)),
+        ["end-orphans", p] => yes(state::end_orphans(p)),
+        ["end-leftovers", p] => yes(state::end_leftovers(p)),
+        ["await-exit", pids @ ..] => {
+            state::await_exit(&pids.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            0
+        }
+        ["work-reason", p] => match state::work_reason(p) {
+            Work::Safe => 0,
+            Work::Held(r) => {
+                print_lines([r]);
+                1
+            }
+            Work::NotATree(r) => {
+                print_lines([r]);
+                2
+            }
+        },
+        ["occupied-reason", p] => reason(state::occupied_reason(p)),
+        ["reap-reason", p] => reason(state::reap_reason(p)),
+        ["foreign-lock", p] => one(state::foreign_lock(p)),
+        ["idle-prompt", p] => one(state::idle_prompt(p).map(|(srv, pids)| {
+            std::iter::once(srv)
+                .chain(pids)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })),
+        ["state", p] => {
+            let (word, why) = state::state(p);
+            print_lines([format!("{word}\t{why}")])
+        }
+        ["gc-states"] => print_lines([state::GC_STATES.join(" ")]),
+        _ => return None,
+    })
+}
