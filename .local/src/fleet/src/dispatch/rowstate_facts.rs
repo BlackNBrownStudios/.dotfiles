@@ -32,7 +32,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     let begun = linked(r.items.iter().filter(|it| field(it, "state") != "queued"));
     let mut facts = Facts {
         queued: r.linked.difference(&begun).cloned().collect(),
-        gated: gated_rows(&r.board, &var("BOARD_GATED_RE")),
+        gated: gated_rows(&r.board, crate::planlinks::BOARD_GATED_RE),
         story: story(&r.items),
         linked: r.linked,
         items: r.items,

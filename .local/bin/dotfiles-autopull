@@ -110,7 +110,7 @@ PASS_MOVED=''
 BUILD_NAMES="${DOTFILES_AUTOPULL_BUILD_NAMES:-}"
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
-# each build root's target dir (the workspace's, timebox's), kept between passes so a build is incremental.
+# the workspace's target dir, kept between passes so a build is incremental.
 # Several GB, so in the cache.
 BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 # The pid of the after build compiling now (its timeout); the mark a staged build leaves when it stops that build
@@ -264,8 +264,8 @@ attach_bench() {
 
 # rust_targets <rev> [staged|after] -> the built binary path of each Rust tool at <rev>, once: each
 # crate link <rev> tracks (agent-queue) first, since it dangles until its crate is built and the build
-# budget is shared, then a link in ~/.local/bin into <public checkout>/.local/src/target/release/<bin>, or
-# timebox's own target (build_local_rust_tools writes them; one still into a workspace member's old
+# budget is shared, then a link in ~/.local/bin into <public checkout>/.local/src/target/release/<bin>
+# (build_local_rust_tools writes them; one still into a workspace member's old
 # target lists the workspace path, moved_target), then notes when notes_live finds its published copy.
 # With a class, only its tools. Staged: a tool bash is pinned to, so it is built before the
 # fast-forward and installed right after it, under the pass lock and its BUILD_SECS budget: one a link
@@ -305,17 +305,11 @@ rust_targets() {
 
 # moved_target <home link target> -> the path the tool builds at now: a binary in a workspace member's own
 # target (<checkout>/.local/src/hub-tui/target/release/hub, the layout before the one workspace, ar-10965)
-# builds at <checkout>/.local/src/target/release/<bin>; one in a crate outside the workspace (timebox's
-# own) stays; one in a member's target whose bin no member declares any more (agent-action, a bin
-# hub-core dropped) is nothing to build, so it prints nothing. `agent-core autopull relink` moves the home link once
-# that build is in place.
+# builds at <checkout>/.local/src/target/release/<bin>, timebox's too since it joined (ar-12375); one whose
+# bin no member declares any more (agent-action, a bin hub-core dropped) is nothing to build, so it prints
+# nothing. `agent-core autopull relink` moves the home link once that build is in place.
 moved_target() {
-  local bin=${1##*/} dir=${1%/target/release/*}
-  if bin_crate "${REPOS[0]}" "$bin" >/dev/null; then
-    printf '%s\n' "${REPOS[0]}/.local/src/target/release/$bin"
-  elif ! ws_member "${REPOS[0]}" "${dir##*/}"; then
-    printf '%s\n' "$1"
-  fi
+  ! bin_crate "${REPOS[0]}" "${1##*/}" >/dev/null || printf '%s\n' "${REPOS[0]}/.local/src/target/release/${1##*/}"
 }
 
 # unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" of installer_tools with
@@ -351,7 +345,7 @@ notes_live() {
 
 # rust_crates <rev> <class> -> "<build root in the checkout><TAB><its binaries, space-separated><TAB><member dir>" per build
 # of rust_targets <rev> <class>, in its order: one per workspace member (bin_crate, built in its dir: bin_build_dir's why), one per other
-# root (timebox), each a build of the named binaries (build_crate). Per member, so one member's broken
+# root (a tracked link of an older layout, crate_target), each a build of the named binaries (build_crate). Per member, so one member's broken
 # build (notes) never holds back another's binaries (the fleet fronts) in a staged build.
 rust_crates() {
   local t root key order=()
