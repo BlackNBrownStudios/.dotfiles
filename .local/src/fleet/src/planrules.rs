@@ -5,17 +5,13 @@
 
 use crate::ere::Ere;
 use crate::json::Value;
+use crate::store::text::cut;
 use crate::text::records;
 use std::collections::BTreeSet;
 
 /// `grep -oE` (`-oiE` with an icase `re`): each line's matches, left to right.
 fn grep_o(re: &Ere, text: &str) -> Vec<String> {
     records(text).flat_map(|l| re.each(l)).collect()
-}
-
-/// The first `n` characters, as `${s:0:n}` cuts.
-pub fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 /// The lines outside code fences, the fence lines dropped.

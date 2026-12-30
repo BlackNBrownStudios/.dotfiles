@@ -8,7 +8,8 @@
 
 use super::planrun;
 use crate::json::{self, Value};
-use crate::planrules::{self as rules, cut};
+use crate::planrules as rules;
+use crate::store::text::cut;
 use crate::plans;
 use project_map::Registry;
 use std::path::{Path, PathBuf};

@@ -193,7 +193,7 @@ impl Approval<'_> {
             _ => {
                 self.note("refused", count, ran);
                 let tail: Vec<&str> = out.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
-                let tail = crate::planrules::cut(&format!("{} ", tail.join(" ")), 400);
+                let tail = crate::store::text::cut(&format!("{} ", tail.join(" ")), 400);
                 said.push(format!("the chain of {base} was not queued (agent-queue exit {rc}): {tail}. File it with agent-queue add --plan {plan} --from auto:plans."));
             }
         }
