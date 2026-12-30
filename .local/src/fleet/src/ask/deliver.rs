@@ -434,7 +434,10 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         runs
     };
     let named = named::rows_to_reopen(env, &run.ask, &run.answer);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty();
+    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate), so it is the
+    // answer's carrier as a held item is: a second row would land its PR without the answer's terms.
+    let gated = agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id);
+    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
     finish(file, &stamp, &run);

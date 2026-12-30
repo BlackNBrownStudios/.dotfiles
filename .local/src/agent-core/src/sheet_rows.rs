@@ -100,6 +100,23 @@ pub fn answer_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(ANSWER_ROW_LEAD) && t.contains(&tag))
 }
 
+/// True while an open row carries the gate `#ask/<id>` (bare, or with `/<option>`) on its own line:
+/// the row waits on that ask and starts from its answer, so the answer needs no row of its own.
+pub fn ask_gate_open(notes: &Path, id: &str) -> bool {
+    let gate = format!("#ask/{id}");
+    find_open_row(notes, &|head, _| {
+        head.match_indices(&gate)
+            .any(|(i, _)| {
+                matches!(
+                    head[i + gate.len()..].chars().next(),
+                    None | Some('/') | Some(' ')
+                )
+            })
+            .then_some(())
+    })
+    .is_some()
+}
+
 /// The board id of the open row `ask_row_open` finds for the ask `id`: what an item held on that
 /// ask waits on, by the id the human sees. A row inbox-triage retitled keeps the ask only on its
 /// `was:` line, so the id is the row's own (ar-10523). None for no open row, or one with no id yet.
@@ -224,6 +241,27 @@ mod tests {
         assert!(!answer_row_open(&n, "Ab12"));
         std::fs::write(&sheet, "- [ ] fix(ask): it was asked twice (ask Ab12)\n").unwrap();
         assert!(!answer_row_open(&n, "Ab12"));
+        std::fs::remove_dir_all(&n).unwrap();
+    }
+
+    #[test]
+    fn a_row_gated_on_an_ask_is_open_by_its_own_gate_tag_only() {
+        let n = tree("gate");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let row = |mark: &str, tag: &str| {
+            format!("- [{mark}] fix(x): retry landing {tag} #size/s <!-- id:dm-1 -->\n")
+        };
+        std::fs::write(&sheet, row(" ", "#ask/Ab12")).unwrap();
+        assert!(ask_gate_open(&n, "Ab12"));
+        std::fs::write(&sheet, row(" ", "#ask/Ab12/yes")).unwrap();
+        assert!(ask_gate_open(&n, "Ab12"));
+        // Negative controls: a ticked row, a longer id, a row only quoting the ask.
+        std::fs::write(&sheet, row("x", "#ask/Ab12")).unwrap();
+        assert!(!ask_gate_open(&n, "Ab12"));
+        std::fs::write(&sheet, row(" ", "#ask/Ab123")).unwrap();
+        assert!(!ask_gate_open(&n, "Ab12"));
+        std::fs::write(&sheet, row(" ", "(ask Ab12)")).unwrap();
+        assert!(!ask_gate_open(&n, "Ab12"));
         std::fs::remove_dir_all(&n).unwrap();
     }
 
