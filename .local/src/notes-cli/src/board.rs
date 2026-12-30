@@ -30,6 +30,7 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
+use agent_core::board_feed::tiers;
 use agent_core::board_feed::{self, ProfileTotal, Totals};
 use agent_core::cli::Logger;
 use anyhow::{Context, Result};
@@ -144,27 +145,8 @@ fn counts(open: &[String], lane: Lane, name: &str, dir: &std::path::Path) -> Str
     }
 }
 
-/// `Sprint O/C | Open N | Release epics E | Epic backlog B`, as every surface shows it: the
-/// release windows' rows still open of the rows they hold ([`crate::window::Sprint`], left out
-/// when none counts: no window recorded, or in the totals no project that runs sprints), the agent board's rows
-/// ([`FeedRow::on_agent_board`]), and the human sheet's feature epics aimed at a release and not
-/// ([`crate::epics::strip_counts`]). The one formatter: the feed carries its words (`tiers`, on
-/// the feed and on each project), so hub-core and agent-web show them and format none.
-pub(crate) fn tiers(
-    sprint: crate::window::Sprint,
-    open: usize,
-    (epics, epic_backlog): (usize, usize),
-) -> String {
-    let head = if sprint.committed > 0 {
-        format!("Sprint {}/{} | ", sprint.open, sprint.committed)
-    } else {
-        String::new()
-    };
-    format!("{head}Open {open} | Release epics {epics} | Epic backlog {epic_backlog}")
-}
-
 /// The feed totals of `p`'s projects in [`tiers`]'s words: what `notes doctor` and each
-/// profile's heading on `agent-board.md` show.
+/// profile's heading on `agent-board.md` show. Counted by dispatch's groups, as the feed is, so Open is the bar's.
 pub(crate) fn agent_tiers(p: &config::Profile) -> String {
     let today = chrono::Local::now().date_naive();
     let (mut projects, mut rows) = (Vec::new(), Vec::new());
@@ -176,7 +158,7 @@ pub(crate) fn agent_tiers(p: &config::Profile) -> String {
         projects.push(proj);
         rows.extend(r);
     }
-    totals_tiers(&totals_of(&rows, &projects))
+    totals_tiers(&agent_board::totals(&mut rows, &mut projects))
 }
 
 /// More open `#urgent` rows than this on one agent board, and urgent says nothing about what
@@ -607,10 +589,10 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     let mut t = Totals {
         epic_open: projects.iter().map(|p| p.wire.epic_open).sum(),
         epic_backlog: projects.iter().map(|p| p.wire.epic_backlog).sum(),
-        agent: board().filter(|r| r.on_agent_board()).count(),
+        agent: board().filter(|r| r.unstarted()).count(),
         ..Totals::default()
     };
-    for r in board().filter(|r| r.on_agent_board()) {
+    for r in board().filter(|r| r.unstarted()) {
         profile_total(&mut t, &r.profile).agent += 1;
     }
     for s in projects
@@ -620,7 +602,7 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     {
         t.sprint += s;
     }
-    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a human row held to a
+    // `open` is every task, the agent rows started included ([`FeedRow::on_board`]): a human row held to a
     // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
     for r in board().filter(|r| r.on_board()) {
         if r.owner == Some("human") {
@@ -1176,7 +1158,7 @@ fn feed_for_dir(
     let sprint = window.as_ref().map(|w| crate::window::sprint_of(&w.tasks));
     let waiting = waiting_rows(profile, project, dir, today);
     let agent_open = (rows.iter().chain(&waiting))
-        .filter(|r| r.on_agent_board())
+        .filter(|r| r.unstarted())
         .count();
     let tiers_line = tiers(
         sprint.unwrap_or_default(),

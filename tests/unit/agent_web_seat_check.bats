@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-web's seat check (.local/src/agent-web/seat-check), the probe of the Sentinel watch
+# agent-web's seat check (agent-web-seat-check, fleet src/web_check.rs), the probe of the Sentinel watch
 # agent-web-seat: every tab timed against deploy-check.conf's WARM_MS, plus the web commands of the
 # last 24 h whose audit outcome is not ok. agent-web-shot is a stub: no server, no Firefox.
 
@@ -7,7 +7,7 @@ setup() {
   bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  CHECK="$BATS_TEST_DIRNAME/../../.local/src/agent-web/seat-check"
+  CHECK="$BATS_TEST_DIRNAME/../../.local/bin/agent-web-seat-check"
   S="$BATS_TEST_TMPDIR"
   printf 'COLD_MS=1000\nWARM_MS=300\n' >"$S/conf"
   # agent-web-shot: prints $S/shot.out, and exits $S/shot.rc with $S/shot.err on stderr when set.

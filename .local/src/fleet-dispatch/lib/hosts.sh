@@ -84,7 +84,7 @@ remote_open() { place_store remote-open; }
 host_lacks_clone() { place_store host-lacks-clone "$@"; }
 
 # slot_full_mark <host> <dir>, slot_full [<host> <dir>] -- a start this process found no free worktree slot of the repo at
-# <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (start_fresh's rc 8, start_item_done). For the rest of the
+# <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (startfresh.rs wt_failed's rc 8, start_item_done). For the rest of the
 # pass pick_item passes that worker over and holds a start here, and round_slot_hold the round's picks not yet launched, so a full slot pool costs the launches of the
 # launch wave that found it (start_round_run; start_item_done marks it once they report), not a failed round after round until fail_run ends the pass (ar-9531). A pass or kick is one process, so the next one tries again. With no
 # arguments slot_full says whether any start found a full pool, so a caller skips its lookups in the usual pass.

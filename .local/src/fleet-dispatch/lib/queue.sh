@@ -63,7 +63,7 @@ run_queue() {
 # taken at the pick and given back for a launch that did not start. A pass's main start loop (wake_loop) that
 # has used its room reads it again when a wake landed since it last did (pass_wake_room). Only a stop before
 # anything started is settled; a later one is said, so a pass that started a session still publishes WORKED.
-# A failed launch (any rc but 0, 3, 4, 5; cmd_start's rc 6, still live in a run of its own, rc 7, a hold of its own pending, and rc 8, no free worktree slot where it starts, read as 4) is that item's own: its slug joins START_FAILED, it is dropped for the
+# A failed launch (any rc but 0, 3, 4, 5; the start's rc 6, still live in a run of its own, rc 7, a hold of its own pending, and rc 8, no free worktree slot where it starts, read as 4) is that item's own: its slug joins START_FAILED, it is dropped for the
 # rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
 # makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
 # none started between end the pass after their wave (start_round_run), rc 1, so a fault every start hits stops at
@@ -458,6 +458,15 @@ round_next() {
   next=$(<"$d/next"); [ -n "$next" ]
 }
 
+# store_push -- this store's full sync to origin, bounded by WORKER_PULL_SECS; rc 0 when it confirmed (startfresh.rs).
+store_push() { dispatch_store store-push; }
+# worker_pull <host> <item>... -- <host>'s store pulls, then reads each <item> running, each miss said (startfresh.rs).
+worker_pull() { route_store worker-pull -- "$@"; }
+# lane_pick <slug> <harness> [ahead] -> model-lane's verdict for a queued Claude item started with no --model, or nothing (lanepick.rs); in a round of picks, the verdicts of the first [ahead] items on stdin are asked beside it and kept for their picks (PICK_SHARE).
+lane_pick() { PICK_SHARE=${PICK_SHARE:-} dispatch_store lane-pick --floor "$DISPATCH_LANE_FLOOR" ${2:+--harness "$2"} ${3:+--ahead "$3"} -- "$1"; }
+# cloud_routed <item> -- the item is one a Claude cloud session takes (routing.rs).
+cloud_routed() { dispatch_store cloud-routed "$1"; }
+
 # round_push <when> <slugs> <then> -- the one store_push of a round's worker starts on its side <when> of their
 # launches, saying its seconds, and when it did not confirm, that origin may not hold them and <then>. Each sync
 # waits up to WORKER_PULL_SECS on the lock, so a round with worker starts waits two at most, where one a start
@@ -549,12 +558,12 @@ pick_item() {
 # parked_by <why> -> "<parked epoch>\t<ledger path>" for each park ledger of that owner, oldest park first.
 parked_by() { dispatch_store parked-by --dir "$PARKED_DIR" "$1"; }
 
-# start_run <cmd_start args> -- cmd_start with its stderr kept: replayed when it returns (not live: a start is seconds), and its last three lines (the wrapper's and what a child printed before it) in START_CAUSE, so a pass that could not start an item names the cause in its FAILED reason (activity.log, the outcome) and not only in a journal line a silent return never wrote (ar-3995). Empty when it said nothing.
+# start_run <start args> -- start_session with its stderr kept: replayed when it returns (not live: a start is seconds), and its last three lines (the wrapper's and what a child printed before it) in START_CAUSE, so a pass that could not start an item names the cause in its FAILED reason (activity.log, the outcome) and not only in a journal line a silent return never wrote (ar-3995). Empty when it said nothing.
 start_run() {
   local errf rc
   START_CAUSE=''
-  errf=$(scratch_mktemp) || { START_CAUSE="no temp file for cmd_start's stderr"; say "start: $START_CAUSE"; return 1; }
-  cmd_start "$@" 2>"$errf"; rc=$?
+  errf=$(scratch_mktemp) || { START_CAUSE="no temp file for the start's stderr"; say "start: $START_CAUSE"; return 1; }
+  start_session "$@" 2>"$errf"; rc=$?
   cat "$errf" >&2
   START_CAUSE=$(grep -v '^[[:space:]]*$' "$errf" | tail -n 3 | sed 's/^fleet-dispatch: //' | paste -sd'|' | sed 's/|/ | /g' | cut -c1-400)
   rm -f "$errf"
@@ -593,7 +602,7 @@ start_item_prep() {
   fi
   # Today's verdict for an item no source could take, or no machine could place, skips it without asking model-lane
   # again; route_place moves it first when a worker now runs its harness, so a login this machine lacks never drops it
-  # (ar-11070). A start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
+  # (ar-11070). A start always classifies afresh, and the start logs that verdict, so model-lane is asked once.
   # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip); a verdict no source could take is cached for the day (held.rs lane_cached_put).
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
@@ -648,7 +657,7 @@ prep_floor() {
 # .err and .cause for start_items to replay in pick order; its exit is start_run's. A dry run launches nothing.
 # START_PULL leaves the worker's store pull to start_round_run, once a worker for the round.
 start_item_launch() {
-  # shellcheck disable=SC2034 # start_fresh reads it
+  # shellcheck disable=SC2034 # the start (startfresh.rs) reads it
   local i=$1 d=$2 rc=0 START_PULL=round t=$SECONDS
   {
     if [ "$DRY" = 1 ]; then :
@@ -666,14 +675,14 @@ start_item_launch() {
 
 # start_item_done <i> <rc> -- publish what round item <i>'s launch did (start_round_one sets PICKED and PLACE_HOST
 # to its own, and START_CAUSE to its launch's). rc 0 when it started (a dry run's would-start too). rc 4 when another start
-# (a hand start, say) took the item first, a run of its own went live after the pick (cmd_start's rc 6), or a hold of
+# (a hand start, say) took the item first, a run of its own went live after the pick (the start's rc 6), or a hold of
 # its own went pending after the pick (rc 7), or wt new found no free worktree slot of its repo where it starts (rc 8): that
 # is not a failed launch, and the pass goes on. rc 1 when the launch failed.
 start_item_done() {
   local i=$1 rc=$2 slug=${r_slug[$1]} harness=${r_harness[$1]} floor=${r_floor[$1]}
   [ "$DRY" = 0 ] || return 0
   if [ "$rc" -eq 0 ]; then
-    # The route is recorded beside the `agent:` cmd_start set, so a requeued item routes again.
+    # The route is recorded beside the `agent:` the start set, so a requeued item routes again.
     [ "$harness" = claude ] || item_pinned "$PICKED" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
       say "could not record routed=$harness on queue item $slug"
     # A floor start: the claude chain above reached a floor branch (floor is set only there), or a trainee floor pass.
@@ -683,22 +692,22 @@ start_item_done() {
   elif [ "$(item_state "$slug")" != queued ]; then
     say "queue item $slug was started by another start"; return 4
   elif [ "$rc" -eq 6 ]; then
-    # cmd_start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
+    # the start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
     item_skip "$PICKED" live "$slug"; return 4
   elif [ "$rc" -eq 7 ]; then
-    # cmd_start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
+    # the start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
     # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).
     late_held=$((late_held + 1)); say "queue item $slug waits on its hold, set after the pick; it stays queued until that clears"; return 4
   elif [ "$rc" -eq 8 ]; then
-    # cmd_start found every worktree slot of its repo taken where it starts (start_fresh, wt new's EX_TEMPFAIL): a wait for a
+    # the start found every worktree slot of its repo taken where it starts (startfresh.rs wt_failed, wt new's EX_TEMPFAIL): a wait for a
     # slot to free, not a failed launch. Counted as failures, 331 such starts 2026-12-11..13 ended rounds at fail_run (ar-9531).
     # The rest of the pass starts no more of that repo there (slot_full: pick_item, round_slot_hold).
     slot_full_mark "$PLACE_HOST" "$(project_repo_path "$(jq -r .project <<<"$PICKED")")"
     slot_held=$((slot_held + 1)); say "queue item $slug waits for a free worktree slot${PLACE_HOST:+ on $PLACE_HOST}; it stays queued, and this pass starts no more of its repo there"; return 4
   else
     PASS_GATE="a start failed"
-    START_FAILED_WHY="could not start queue item $slug (exit $rc): ${START_CAUSE:-cmd_start said nothing on stderr}"
+    START_FAILED_WHY="could not start queue item $slug (exit $rc): ${START_CAUSE:-the start said nothing on stderr}"
     settle FAILED "$START_FAILED_WHY"; return 1
   fi
 }

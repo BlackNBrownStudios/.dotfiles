@@ -626,7 +626,15 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        assert_eq!(errors(json!({"sorted": {}})), json!([]));
+        let sorted = json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+        assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
+        assert_eq!(
+            errors(json!({"sorted": {"working": 1}}))
+                .as_array()
+                .map(Vec::len),
+            Some(1),
+            "another build's groups are not counted"
+        );
     }
 
     #[test]
@@ -924,7 +932,7 @@ mod tests {
             parts.into_iter().find(|p| p["kind"] == "table").unwrap()
         };
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog owner:agent -state:working");
+        assert_eq!(b["preset"], "stage:backlog owner:agent -state:started");
         assert!(
             table(&b)["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent board"
