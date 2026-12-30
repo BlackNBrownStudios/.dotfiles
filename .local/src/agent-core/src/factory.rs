@@ -518,6 +518,7 @@ pub fn validate(f: &Factory, names: &Names) -> Result<(), String> {
         return Err(format!("worker {w} works no stage"));
     }
     reached(f)?;
+    executors(f)?;
     looped(f)?;
     landed(f).map_err(|e| format!("stage {LAND}: {e}"))?;
     gates(&f.gates).map_err(|e| format!("gates: {e}"))
@@ -656,6 +657,23 @@ fn worker(w: &Worker, names: &Names) -> Result<(), String> {
     }
 }
 
+fn executors(f: &Factory) -> Result<(), String> {
+    for (name, s) in &f.stages {
+        if name == REVIEW
+            && (s.prompt.as_deref() != Some("review")
+                || !["pass", "fail"]
+                    .iter()
+                    .all(|o| s.outputs.iter().any(|v| v == o)))
+        {
+            return Err("review needs its review prompt and pass/fail outputs".into());
+        }
+        if name != LAND && s.worker.is_none() {
+            return Err("only land has an inline executor; another stage needs a worker".into());
+        }
+    }
+    Ok(())
+}
+
 fn stage(f: &Factory, name: &str, s: &Stage) -> Result<(), String> {
     if name == DONE {
         return Err(format!("{DONE} is where work ends, not a stage"));
@@ -674,17 +692,6 @@ fn stage(f: &Factory, name: &str, s: &Stage) -> Result<(), String> {
             "the review prompt belongs to the review stage, whose commit status proves its verdict"
                 .into(),
         );
-    }
-    if name == REVIEW
-        && (s.prompt.as_deref() != Some("review")
-            || !["pass", "fail"]
-                .iter()
-                .all(|o| s.outputs.iter().any(|v| v == o)))
-    {
-        return Err("review needs its review prompt and pass/fail outputs".into());
-    }
-    if name != LAND && s.worker.is_none() {
-        return Err("only land has an inline executor; another stage needs a worker".into());
     }
     if s.outputs.is_empty() {
         return Err("it has no outputs".into());

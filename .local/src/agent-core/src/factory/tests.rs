@@ -559,7 +559,7 @@ fn a_review_prompt_needs_the_stage_that_can_post_its_proof() {
 #[test]
 fn a_workerless_stage_needs_an_inline_executor() {
     refused(
-        json!({"stages": {"plan": {"worker": null, "prompt": null}}}),
+        json!({"stages": {"plan": {"worker": null, "prompt": null}}, "workers": {"planner": null}}),
         "only land has an inline executor",
     );
 }
