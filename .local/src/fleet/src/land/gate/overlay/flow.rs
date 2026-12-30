@@ -2,8 +2,7 @@
 //! cases. The public repo's queue-doc.yml names one suite, ids.bats, a shell script that prints TAP (a fake bats runs it):
 //! every id the public code names is a row of the private repo, and with a `both` file every row an id (a fact checked
 //! both ways). Main names id a and private main has row a; the PR head names b too, and the private PR #7 adds row b.
-//! build-scope is a stub that logs its call and builds a fake agent-core; its own slot and room waits are
-//! tests/integ/build_run.bats'. The forge search and gh answer from the test.
+//! The forge search and gh answer from the test; the gate builds nothing, so no cargo or build-scope stands in.
 
 use super::*;
 use crate::land::gate::Stop;
@@ -22,9 +21,6 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         vendor: String::new(),
         fetch_timeout: FETCH_TIMEOUT.into(),
         suite_timeout: SUITE_TIMEOUT.into(),
-        build_timeout: BUILD_TIMEOUT.into(),
-        room: String::new(),
-        watch: Duration::from_secs(WATCH_SECS),
         search: Box::new(|_, _| Ok(None)),
         said: RefCell::default(),
     }
@@ -42,19 +38,6 @@ check 2 listed 'every private row is an id the code names'
 
 /// A bats that runs a suite as a shell script.
 const BATS: &str = "#!/bin/sh\n[ \"$1\" = --tap ] && shift\nexec sh \"$1\"\n";
-
-/// build-scope <room> <limit> <cmd...>, as the gate calls it: it logs the call, runs a `then` file once, and builds as
-/// the flag files beside it say: `noroom` refuses as build-scope does with no room, `fail` fails as cargo does, `hang`
-/// never ends within the limit, and none writes a dev agent-core into CARGO_TARGET_DIR.
-const BUILD_SCOPE: &str = r#"#!/bin/sh
-d=$(dirname "$0")
-echo "target=$CARGO_TARGET_DIR $*" >>"$d/build.log"
-[ ! -f "$d/then" ] || { sh "$d/then" && rm "$d/then"; }
-[ ! -f "$d/noroom" ] || { echo "the user slice had no room for a build past ${1}s"; exit 76; }
-[ ! -f "$d/fail" ] || { echo 'error: could not compile `fleet` (bin "agent-core")'; exit 101; }
-[ ! -f "$d/hang" ] || exec timeout "$2" tail -f /dev/null
-mkdir -p "$CARGO_TARGET_DIR/debug" && printf '#!/bin/sh\necho core "$@"\n' >"$CARGO_TARGET_DIR/debug/agent-core" && chmod +x "$CARGO_TARGET_DIR/debug/agent-core"
-"#;
 
 /// The private checkout's origin, which the forge search reads its owner from.
 const ORIGIN: &str = "https://forge.example/kblack0610/.dotfiles-private.git";
@@ -76,7 +59,7 @@ fn g(dir: &str, args: &[&str]) -> String {
 }
 
 /// A script for one case: a call through `crate::output` to the sandbox repos' git, the real forge-pr fetch, the
-/// agent-core the gate built or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
+/// CI agent-core the gate copied in or the suite under its `timeout` guard runs for real, as in the cases that hold no script.
 fn script() -> Script {
     let s = Script::new();
     s.real("git")
@@ -148,8 +131,7 @@ fn private_repo(top: &str) -> String {
     private
 }
 
-/// The vendored bats and the tools beside agent-land: the real forge-pr, its fetch lock under TOP, and the
-/// build-scope stub.
+/// The vendored bats and the tools beside agent-land: the real forge-pr and its fetch lock under TOP.
 fn tools(top: &str) {
     exe(&format!("{top}/vendor/bats-core/bin/bats"), BATS);
     for d in ["bats-support", "bats-assert"] {
@@ -160,7 +142,6 @@ fn tools(top: &str) {
         &format!("{top}/bin/forge-pr"),
         &format!("#!/bin/sh\nWT_LOCK_DIR={top}/locks exec {real} \"$@\"\n"),
     );
-    exe(&format!("{top}/bin/build-scope"), BUILD_SCOPE);
 }
 
 impl Fx {
@@ -806,59 +787,33 @@ if [ ! -L "$core" ] && [ "$("$top/.local/bin/agent-core" settings get x)" = "cor
     g(public, &["commit", "-qm", "the suite runs agent-core"]);
 }
 
-/// No tests.yml run on the head kept a fleet-bin artifact, so the gate builds here, the rust-builds hold free.
+/// No tests.yml run on the head kept a fleet-bin artifact.
 fn no_ci(s: &Script) {
     s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
-    builds_free(s);
 }
 
-/// The rust-builds hold is free for the item.
-fn builds_free(s: &Script) {
-    s.on("grant-names", 1, "", "").ok("check rust-builds", "");
-}
-
-impl Fx {
-    /// build-scope's calls, one a line.
-    fn builds(&self) -> Vec<String> {
-        std::fs::read_to_string(self.at("bin/build.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_string)
-            .collect()
-    }
-
-    /// A flag file beside the build-scope stub.
-    fn flag(&self, name: &str, body: &str) {
-        put(&self.at(&format!("bin/{name}")), body);
-    }
+/// The gate's fail for REV, whose agent-core no CI build fits for WHY: it names the remedy and built nothing.
+fn no_build(rev: &str, why: &str) -> String {
+    format!("agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here: re-run agent-land once tests.yml on the head has built it; a head behind origin/main merges it and pushes first, so CI builds the tree that lands", short(rev))
 }
 
 #[test]
-fn a_head_whose_suite_runs_the_checkouts_agent_core_gets_it_built_in_dev_under_build_scope_copied_in_and_lands(
+fn a_head_whose_suite_runs_agent_core_with_no_ci_build_of_it_fails_naming_the_remedy_and_builds_nothing(
 ) {
+    // ar-12458: the gate ran cargo on the landing host when CI had no build that fit.
     let mut f = Fx::new("ov-core");
     core_head(&f);
     let s = script();
     no_ci(&s);
-    let said = f.passed();
-    assert!(
-        said.contains("the queue doc suites pass with #42"),
-        "{said}"
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let (got, said) = f.land();
+    let why = format!(
+        "no tests.yml run on {}, the base tip or the PR's head kept a fleet-bin artifact",
+        short(&head)
     );
-    assert!(said.contains("builds here: no tests.yml run on "), "{said}");
-    // One build: the base has no fleet crate, and the head builds once across its runs. build-scope gets its own wait
-    // for room and the hung-build guard.
-    let builds = f.builds();
-    assert_eq!(builds.len(), 1, "{builds:?}");
-    // It builds the head's tree in the gate's own clone, whose target goes with it: no landing leaves a build behind
-    // (ar-10933).
-    let gate = format!("{}/overlay.{}", f.root().display(), std::process::id());
-    let manifest = format!("{gate}/pub/.local/src/fleet/Cargo.toml");
-    let want = format!(" {BUILD_TIMEOUT} sh -c exec \"$@\" 2>&1 sh cargo build --profile dev --locked --quiet --manifest-path {manifest} --bin agent-core");
-    assert!(builds[0].ends_with(&want), "{}", builds[0]);
-    let target = format!("target={gate}/target  ");
-    assert!(builds[0].starts_with(&target), "{}", builds[0]);
-    assert!(f.clones_gone());
+    assert_eq!(got, Err(Stop::Fail("overlay", no_build(&head, &why))));
+    assert!(!said.join("\n").contains("suites pass"));
+    assert!(!said.join("\n").contains("builds here"));
 }
 
 /// gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the inputs it
@@ -871,7 +826,6 @@ fn ci_build(f: &Fx, s: &Script, fleet: Option<&str>) {
     );
     ci_run_on(s, &head, "11", fleet);
     s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
-    builds_free(s);
 }
 
 /// tests.yml run ID on SHA kept a fleet-bin artifact built from FLEET, the git id of `.local/src/fleet`.
@@ -879,14 +833,18 @@ fn ci_run_on(s: &Script, sha: &str, id: &str, fleet: String) {
     s.ok(&format!("runs?head_sha={sha}"), id);
     s.ok(&format!("runs/{id}/artifacts"), "5");
     s.effect(&format!("run download {id} "), move |args| {
-        let d = args.last().unwrap();
-        exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
-        let ids = format!(
-            "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
-            std::env::consts::ARCH
-        );
-        put(&format!("{d}/fleet-bin.ids"), &ids);
+        artifact(args.last().unwrap(), &fleet);
     });
+}
+
+/// A fleet-bin artifact in D: an agent-core and the git ids it was built from, FLEET for `.local/src/fleet`.
+fn artifact(d: &str, fleet: &str) {
+    exe(&format!("{d}/agent-core"), "#!/bin/sh\necho core \"$@\"\n");
+    let ids = format!(
+        "{}\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet {fleet}\n",
+        std::env::consts::ARCH
+    );
+    put(&format!("{d}/fleet-bin.ids"), &ids);
 }
 
 #[test]
@@ -906,25 +864,22 @@ fn a_head_whose_ci_run_built_agent_core_from_its_inputs_takes_that_build_builds_
         said.contains("the queue doc suites pass with #42"),
         "{said}"
     );
-    assert!(f.builds().is_empty());
     assert_eq!(s.count("run download 11 -R o/r -n fleet-bin -D "), 1);
 }
 
 #[test]
-fn a_ci_build_of_other_inputs_is_never_taken_the_gate_builds_here_saying_why() {
-    // ar-11875
+fn a_ci_build_of_other_inputs_is_never_taken_the_gate_fails_saying_why() {
+    // ar-11875, ar-12458
     let mut f = Fx::new("ov-ci-other");
     core_head(&f);
     let s = script();
-    let zeros = "0000000000000000000000000000000000000000";
-    ci_build(&f, &s, Some(zeros));
-    let said = f.passed();
-    assert!(
-        said.contains("builds here: run 11: .local/src/fleet is "),
-        "{said}"
-    );
-    assert!(said.contains(&format!(", CI built {zeros}")), "{said}");
-    assert_eq!(f.builds().len(), 1);
+    let zeros = "0".repeat(40);
+    ci_build(&f, &s, Some(&zeros));
+    let head = g(&f.public, &["rev-parse", "HEAD"]);
+    let fleet = g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]);
+    let (got, _) = f.land();
+    let why = format!("run 11: .local/src/fleet is {fleet} here, CI built {zeros}");
+    assert_eq!(got, Err(Stop::Fail("overlay", no_build(&head, &why))));
 }
 
 #[test]
@@ -964,114 +919,33 @@ fn a_head_behind_main_lands_the_base_tips_ci_build_when_its_inputs_are_the_merge
         "{said}"
     );
     assert!(!said.contains("builds here"), "{said}");
-    assert!(f.builds().is_empty());
     assert_eq!(s.count("run download 11 "), 0);
 }
 
 #[test]
-fn with_no_ci_build_that_fits_under_the_rust_builds_hold_the_gate_is_refused_to_re_run_and_starts_no_build(
-) {
-    // ar-12467
-    let mut f = Fx::new("ov-ci-held");
-    core_head(&f);
-    let s = script();
-    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
-    s.on("grant-names", 1, "", "").on(
-        "check rust-builds",
-        1,
-        "",
-        "held: rust-builds since 2026-12-30T09:27:07-0800 by human",
-    );
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let why = f.refused();
-    assert!(
-        why.contains(&format!(
-            "overlay: agent-core at {} was not built here while rust-builds since 2026-12-30T09:27:07-0800 by human (no CI build fits: no tests.yml run on ",
-            short(&head)
-        )),
-        "{why}"
-    );
-    assert!(
-        why.contains("nothing touched: re-run once it is released, or put hc-x behind it (agent-queue requeue hc-x --hold rust-builds)"),
-        "{why}"
-    );
-    assert!(f.builds().is_empty());
-}
-
-#[test]
-fn an_agent_core_build_that_fails_fails_the_gate_naming_the_rev_and_cargos_last_line_never_a_pass()
+fn a_private_row_that_lands_while_the_gate_fetches_agent_core_counts_private_main_is_read_after_it()
 {
-    let mut f = Fx::new("ov-build-fails");
-    core_head(&f);
-    let s = script();
-    no_ci(&s);
-    f.flag("fail", "");
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let (got, said) = f.land();
-    let want = format!(
-        "building agent-core at {}: error: could not compile `fleet` (bin \"agent-core\")",
-        short(&head)
-    );
-    assert_eq!(got, Err(Stop::Fail("overlay", want)));
-    assert!(!said.join("\n").contains("suites pass"));
-}
-
-#[test]
-fn an_agent_core_build_with_no_room_in_time_is_refused_not_failed() {
-    // ar-11029: the wait for room is build-scope's, given here as conf.room.
-    let mut f = Fx::new("ov-no-room");
-    core_head(&f);
-    let s = script();
-    no_ci(&s);
-    f.flag("noroom", "");
-    f.tweak = |conf| conf.room = "0".into();
-    let why = f.refused();
-    assert!(
-        why.contains("the user slice had no room for a build past 0s"),
-        "{why}"
-    );
-    assert!(why.contains("nothing touched; re-run"), "{why}");
-    assert!(f.builds()[0].contains(&format!(" 0 {BUILD_TIMEOUT} sh -c ")));
-}
-
-#[test]
-fn a_build_that_hangs_is_cut_at_the_guard_and_fails_the_gate() {
-    // ar-11171: the guard counts from when the build holds the host's slot, which is build-scope's.
-    let mut f = Fx::new("ov-build-hangs");
-    core_head(&f);
-    let s = script();
-    no_ci(&s);
-    f.flag("hang", "");
-    f.tweak = |conf| conf.build_timeout = "1".into();
-    let head = g(&f.public, &["rev-parse", "HEAD"]);
-    let (got, said) = f.land();
-    let want = format!(
-        "building agent-core at {}: timed out after 1s",
-        short(&head)
-    );
-    assert_eq!(got, Err(Stop::Fail("overlay", want)));
-    assert!(!said.join("\n").contains("suites pass"));
-}
-
-#[test]
-fn a_private_row_that_lands_while_the_gate_builds_counts_private_main_is_read_after_the_builds() {
-    // ar-11171: the build may wait long for the host's slot.
+    // ar-11171: the cores are read before private main, so a row that lands meanwhile counts.
     let mut f = Fx::new("ov-row-lands");
     core_head(&f);
-    let s = script();
-    no_ci(&s);
     f.private_main("a\n");
     g(&f.private, &["checkout", "-q", "--detach"]);
     put(&format!("{}/rows", f.private), "a\nb\n");
     g(&f.private, &["commit", "-qam", "row b lands"]);
     let landed = g(&f.private, &["rev-parse", "HEAD"]);
-    f.flag(
-        "then",
-        &format!(
-            "git -C {} push -q origin {landed}:refs/heads/main",
-            f.private
-        ),
+    let s = script();
+    let (head, fleet) = (
+        g(&f.public, &["rev-parse", "HEAD"]),
+        g(&f.public, &["rev-parse", "HEAD:.local/src/fleet"]),
     );
+    s.ok(&format!("runs?head_sha={head}"), "11");
+    s.ok("runs/11/artifacts", "5");
+    let (private, push) = (f.private.clone(), format!("{landed}:refs/heads/main"));
+    s.effect("run download 11 ", move |args| {
+        artifact(args.last().unwrap(), &fleet);
+        g(&private, &["push", "-q", "origin", &push]);
+    });
+    s.on("actions/workflows/tests.yml", 1, "", "HTTP 404");
     let said = f.passed();
     let pass = format!(
         "the queue doc suites pass with #42 against private main {}",

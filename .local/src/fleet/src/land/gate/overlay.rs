@@ -7,12 +7,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::process::Command;
 
 use super::ctx::{cut, git, run, Ctx};
-use super::{die, fail, handoff, hold, split, Gate};
+use super::{die, fail, hold, split, Gate};
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 
@@ -23,21 +21,9 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// A guard on one agent-core build, counted from when build-scope starts it. The wait for a build job has no limit:
-/// it ends when a running build exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
-/// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
-/// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
-const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
-/// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
+/// A guard on one GitHub call for a CI build of agent-core: past it that build does not fit. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
-
-/// How often the PR is read for a conflict with the base while the build waits for its turn or runs.
-/// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
-const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, about the pace of build-scope's own waiting line
-
-/// The wait for a build's processes to exit after TERM, before KILL.
-const END_SECS: u64 = 10; // mechanism: a guard on a build that ignores TERM
 
 /// The public repo whose landings are checked, unless `AGENT_LAND_OVERLAY_REPO` names another.
 pub const REPO: &str = "BlackNBrownStudios/.dotfiles";
@@ -60,11 +46,6 @@ pub struct Conf {
     pub vendor: String,
     pub fetch_timeout: String,
     pub suite_timeout: String,
-    pub build_timeout: String,
-    /// build-scope's wait for room in the user slice, "" for its own.
-    pub room: String,
-    /// How often the PR is read for a conflict while a build runs.
-    pub watch: Duration,
     pub search: Search,
     /// Every line the gate printed, in order.
     said: RefCell<Vec<String>>,
@@ -81,9 +62,6 @@ impl Conf {
             vendor: crate::var("AGENT_LAND_OVERLAY_VENDOR"),
             fetch_timeout: FETCH_TIMEOUT.into(),
             suite_timeout: SUITE_TIMEOUT.into(),
-            build_timeout: BUILD_TIMEOUT.into(),
-            room: String::new(),
-            watch: watch_tick(),
             search: Box::new(split::item_pr),
             said: RefCell::default(),
         }
@@ -439,11 +417,11 @@ impl<'a> Trees<'a> {
         cases(suite, &format!("{out}{err}"))
     }
 
-    /// The public clone checked out at REV, with REV's agent-core where its .local/bin/agent-core link points, built in
-    /// the dev profile as queue-doc.yml builds it. Why: the tests' sandbox runs that link, the clone has no build, and
-    /// every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
-    /// Each REV builds once per gate, in the clones' own target: cargo hashes the clone's absolute path, so a target kept
-    /// across landings was never reused and left about 1G each, 80G on hp-victus in two days (ar-10933).
+    /// The public clone checked out at REV, with CI's agent-core for REV (`ci_core`) where its .local/bin/agent-core
+    /// link points. Why: the tests' sandbox runs that link, the clone has no build, and every `agent-core settings` call
+    /// there exited 127, so settings_registry.bats read red on both sides (ar-10754). No CI build that fits fails the
+    /// gate: it never compiles here, since a landing's cargo build held the host's build slot and CPU for what CI builds
+    /// anyway (ar-12458).
     fn core(&self, rev: &str) -> Gate {
         let public = self.path("pub");
         git(&["-C", &public, "checkout", "-qf", "--detach", rev])
@@ -464,29 +442,16 @@ impl<'a> Trees<'a> {
         }
         let kept = self.dir.join(format!("core.{rev}"));
         if !kept.is_file() {
-            match self.ci_core(rev) {
-                Ok(ci) => {
-                    std::fs::copy(&ci, &kept)
-                        // gate: none
-                        .or_else(|e| {
-                            fail(
-                                "overlay",
-                                format!("keeping CI's agent-core for {}: {e}", cut(rev)),
-                            )
-                        })?;
-                }
-                Err(why) => {
-                    self.build(rev, &manifest, &why)?;
-                    std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
-                        // gate: none
-                        .or_else(|e| {
-                            fail(
-                                "overlay",
-                                format!("building agent-core at {}: {e}", cut(rev)),
-                            )
-                        })?;
-                }
-            }
+            // gate: none
+            let ci = self.ci_core(rev).or_else(|why| fail("overlay", format!("agent-core at {} has no CI build of the same inputs ({why}), and the gate builds none here: re-run agent-land once tests.yml on the head has built it; a head behind {} merges it and pushes first, so CI builds the tree that lands", cut(rev), self.c.onto())))?;
+            std::fs::copy(&ci, &kept)
+                // gate: none
+                .or_else(|e| {
+                    fail(
+                        "overlay",
+                        format!("keeping CI's agent-core for {}: {e}", cut(rev)),
+                    )
+                })?;
         }
         std::fs::create_dir_all(into.parent().unwrap_or(&bin))
             .and_then(|()| std::fs::copy(&kept, &into).map(|_| ()))
@@ -505,9 +470,9 @@ impl<'a> Trees<'a> {
     /// and the first that fits is taken. Why: the overlay gate waited 5 to 34 minutes for the host's build slot after
     /// green checks (#6887, #7164) to build what CI had built (ar-11875); and the landed tree `merged` writes has no run
     /// of its own, the head's run built the head with an older base, so it missed on the first input the base had moved
-    /// since and was built here even under the rust-builds hold, while the base tip's merge-queue run fits it whenever
-    /// the PR changes no input (#7631, #7639, #7644, ar-12467). Err says why none fits. CI's is a release build and this
-    /// gate's a dev one: the suites read only what its verbs print, which the profile does not change.
+    /// since, while the base tip's merge-queue run fits it whenever the PR changes no input (#7631, #7639, #7644,
+    /// ar-12467). Err says why none fits. CI's is a release build: the suites read only what its verbs print, which the
+    /// profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
         let (mut shas, mut ids) = (Vec::new(), Vec::new());
         for sha in [rev, self.base.as_str(), self.c.head.as_str()] {
@@ -569,173 +534,6 @@ impl<'a> Trees<'a> {
             .map_err(|e| format!("its agent-core --version failed: {e}"))?;
         Ok(core)
     }
-
-    /// The build, in its turn and scope on the host (`build-scope`), whose waiting line shows as it waits; cargo's
-    /// own output is kept for the failure. WHY says why no CI build fits; while the rust-builds hold stands nothing
-    /// starts (`hold::builds_held`).
-    fn build(&self, rev: &str, manifest: &str, why: &str) -> Gate {
-        hold::builds_held(
-            self.c,
-            &format!("overlay: agent-core at {} was not built here", cut(rev)),
-            &format!("no CI build fits: {why}"),
-        )?;
-        self.conf.say(format!(
-            "overlay: agent-core at {} builds here: {why}",
-            cut(rev)
-        ));
-        let limit = &self.conf.build_timeout;
-        let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
-        cmd.args([
-            &self.conf.room,
-            limit,
-            "sh",
-            "-c",
-            "exec \"$@\" 2>&1",
-            "sh",
-            "cargo",
-            "build",
-            "--profile",
-            "dev",
-            "--locked",
-            "--quiet",
-        ]);
-        cmd.args(["--manifest-path", manifest, "--bin", "agent-core"]);
-        cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit());
-        let (rc, out) = match watched(self.c, &self.conf.dir, self.conf.watch, &mut cmd)? {
-            Ok(o) => (
-                crate::rc_of(o.status),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-            ),
-            Err(e) => (127, e.to_string()), // mechanism: the shell's exit for a command that did not start
-        };
-        crate::signals::stop_if_caught();
-        let why = match rc {
-            0 => return Ok(()),
-            // build-scope's two: a build job or the room never came, so cargo did not run.
-            // gate: al-overlay-gate
-            75 | 76 => {
-                return die(format!(
-                    "overlay: {}, so agent-core at {} was not built, nothing touched; re-run",
-                    lastline(&out),
-                    cut(rev)
-                ))
-            }
-            124 => format!("timed out after {limit}s"),
-            _ if out.trim().is_empty() => format!("exit {rc}"),
-            _ => lastline(&out).to_string(),
-        };
-        // gate: none
-        fail(
-            "overlay",
-            format!("building agent-core at {}: {why}", cut(rev)),
-        )
-    }
-}
-
-/// The processes under PID, found by walking `pgrep -P`: a `timeout` or a scope in the build's chain has a group of its
-/// own, so ending the build's group alone left cargo running (ar-11882 review).
-fn tree(pid: u32) -> Vec<String> {
-    let mut all = vec![pid.to_string()];
-    let mut at = 0;
-    while at < all.len() {
-        let (_, kids, _) = run(Command::new("pgrep").args(["-P", &all[at]]));
-        all.extend(kids.lines().map(str::to_string));
-        at += 1;
-    }
-    all
-}
-
-/// Ends the build under GROUP with TERM, then KILL when `ended` has no answer in `END_SECS`; said on stderr when `kill`
-/// itself fails. The wait is the reader thread's, whose pipe closes when the last process of the tree exits.
-fn end_tree(group: u32, ended: &mpsc::Receiver<std::io::Result<std::process::Output>>) {
-    let pids = tree(group);
-    for sig in ["-TERM", "-KILL"] {
-        let mut kill = Command::new("kill");
-        kill.arg(sig).arg("--").args(&pids).stderr(Stdio::null());
-        if !matches!(crate::status(&mut kill), Ok(s) if s.success()) {
-            eprintln!("overlay: kill {sig} of the build's processes failed");
-        }
-        if ended.recv_timeout(Duration::from_secs(END_SECS)).is_ok() {
-            return;
-        }
-    }
-}
-
-/// The seconds between reads of the PR for a conflict with the base, `AGENT_LAND_OVERLAY_WATCH` or `WATCH_SECS`.
-fn watch_tick() -> Duration {
-    Duration::from_secs(
-        crate::var("AGENT_LAND_OVERLAY_WATCH")
-            .parse()
-            .ok()
-            .filter(|s| *s > 0)
-            .unwrap_or(WATCH_SECS),
-    )
-}
-
-/// CMD to its end, in a process group of its own, while the PR (the checkout DIR) is read for a conflict with the base
-/// every TICK: a PR that conflicts meanwhile ends the command and the landing exits 3 at once, not after a wait for the
-/// build slot that ran 87 minutes behind other builds (#7182, ar-11882). The inner Err is a command that did not start.
-fn watched(
-    c: &Ctx,
-    dir: &str,
-    tick: Duration,
-    cmd: &mut Command,
-) -> Gate<std::io::Result<std::process::Output>> {
-    use std::os::unix::process::CommandExt;
-    cmd.stdout(Stdio::piped()).process_group(0);
-    let child = match crate::spawn(cmd) {
-        Ok(child) => child,
-        Err(e) => return Ok(Err(e)),
-    };
-    let group = child.id();
-    crate::signals::end_on_signal(group as i32);
-    let (done, ended) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = done.send(child.wait_with_output());
-    });
-    let out = loop {
-        match ended.recv_timeout(tick) {
-            Ok(out) => break out,
-            Err(RecvTimeoutError::Disconnected) => {
-                break Err(std::io::Error::other(
-                    "the build's wait ended without an answer",
-                ))
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let Some(why) = conflict(c, dir) else {
-                    continue;
-                };
-                end_tree(group, &ended);
-                crate::signals::release_group();
-                return handoff::conflicted(c, &why).map(|()| Err(std::io::Error::other(why)));
-            }
-        }
-    };
-    crate::signals::release_group();
-    Ok(out)
-}
-
-/// Why the head no longer merges with the base as it stands now, None while it does (or the base cannot be read: the
-/// checks after the build say so then).
-fn conflict(c: &Ctx, dir: &str) -> Option<String> {
-    let onto = c.onto();
-    c.fetch(dir, &[&c.remote, &c.base]).ok()?;
-    let tip = git(&[
-        "-C",
-        dir,
-        "rev-parse",
-        "--verify",
-        &format!("{onto}^{{commit}}"),
-    ])
-    .ok()?;
-    if git(&["-C", dir, "merge-base", "--is-ancestor", &tip, &c.head]).is_ok() {
-        return None;
-    }
-    let (rc, _, _) =
-        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", &c.head, &tip]));
-    (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate's build waited or ran, so the build was ended; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
 }
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
@@ -877,7 +675,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &base,
     )?;
     let mut t = Trees::new(c, conf, &base, suites, calls::changed(at, &base, &landed)?)?;
-    // Both builds, and any wait for their turn, come before private main is read, so a row that lands meanwhile counts.
+    // Both cores, and their downloads, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
@@ -1014,7 +812,6 @@ mod flow;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::land::gate::Stop;
 
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -1123,35 +920,6 @@ mod tests {
         std::fs::write(format!("{other}/f"), "x\n").unwrap();
         sh(&other, &["commit", "-qam", "main moves"]);
         sh(&other, &["push", "-q", "origin", "HEAD:main"]);
-    }
-
-    const TICK: Duration = Duration::from_millis(50); // mechanism: the test's own cadence, a few ticks inside the first one
-
-    #[test]
-    fn a_pr_that_conflicts_while_its_build_waits_ends_the_wait_with_exit_3() {
-        let (s, work, c) = waiting("overlay-watch-conflict");
-        main_moves(&s);
-        // A build that never gets its slot: the watch is the only thing that ends it.
-        let mut hang = Command::new("sh");
-        hang.args(["-c", "exec tail -f /dev/null"]);
-        let got = watched(&c, &work, TICK, &mut hang);
-        assert_eq!(got.err(), Some(Stop::Exit(3)));
-    }
-
-    #[test]
-    fn a_pr_whose_base_moved_clear_of_it_waits_on_and_gets_its_output() {
-        let (s, work, c) = waiting("overlay-watch-clear");
-        let other = format!("{}/other", s.0.display());
-        git(&["clone", "-q", &format!("{}/origin", s.0.display()), &other]).unwrap();
-        std::fs::write(format!("{other}/g"), "x\n").unwrap();
-        sh(&other, &["add", "g"]);
-        sh(&other, &["commit", "-qm", "an unrelated file"]);
-        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
-        assert_eq!(conflict(&c, &work), None);
-        let mut quick = Command::new("echo");
-        quick.arg("built");
-        let out = watched(&c, &work, TICK, &mut quick).unwrap().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "built\n");
     }
 
     #[test]
