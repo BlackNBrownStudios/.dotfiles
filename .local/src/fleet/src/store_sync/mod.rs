@@ -6,8 +6,14 @@
 //! and `lost/` live) and HOST_TAG (the log's host), plus STORE_SYNC_BIN (the engine itself, whose merge-item a
 //! requeue runs). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
 
+pub mod drivers;
+pub mod feed;
 pub mod merge_ask;
 pub mod merge_hold;
+pub mod merge_item;
+pub mod merge_plan;
+pub mod renumber;
+pub mod settle;
 pub mod twins;
 
 use std::io::Write;
@@ -20,6 +26,8 @@ pub struct Ctx {
     pub sync_dir: PathBuf,
     pub host: String,
     pub bin: PathBuf,
+    /// STORE_NAME: `agent` (the default) or `notes`.
+    pub name: String,
 }
 
 impl Ctx {
@@ -33,6 +41,7 @@ impl Ctx {
             sync_dir: need("SYNC_DIR")?.into(),
             host: crate::var("HOST_TAG"),
             bin: crate::var("STORE_SYNC_BIN").into(),
+            name: crate::env_set("STORE_NAME").unwrap_or_else(|| "agent".into()),
         })
     }
 

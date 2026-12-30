@@ -12,7 +12,10 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{print_lines, usage};
-use crate::store_sync::{keep_ours, merge_ask, merge_hold, twins, Ctx};
+use crate::store_sync::{
+    drivers, feed, keep_ours, merge_ask, merge_hold, merge_item, merge_plan, renumber, settle,
+    twins, Ctx,
+};
 
 /// The engine's die: exit 2 and why, under its name.
 const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its drivers' callers read
@@ -29,12 +32,23 @@ pub fn run(args: &[String]) -> i32 {
             return EX_DIE;
         }
     };
+    let mods = [
+        drivers::run,
+        merge_plan::run,
+        settle::run,
+        feed::run,
+        renumber::run,
+    ];
+    if let Some(rc) = mods.iter().find_map(|f| f(&ctx, verb, rest)) {
+        return rc;
+    }
     match (verb, rest) {
+        ("merge-item", [b, o, t, p]) => merge_item::merge(&ctx, Path::new(b), Path::new(o), Path::new(t), p),
         ("merge-ask" | "merge-hold", [b, o, t, p]) => {
             let f = if verb == "merge-ask" { merge_ask::merge } else { merge_hold::merge };
             f(&ctx, Path::new(b), Path::new(o), Path::new(t), p)
         }
-        ("merge-ask" | "merge-hold", _) => {
+        ("merge-item" | "merge-ask" | "merge-hold", _) => {
             eprintln!("store-sync: {verb} needs <base> <ours> <theirs> <path>");
             EX_DIE
         }
