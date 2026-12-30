@@ -673,8 +673,10 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
             rows: rows
                 .iter()
                 .map(|x| {
+                    let at =
+                        crate::fleet::ts(&x.at).map_or_else(|| x.at.clone(), |t| clock(t, o.now));
                     Row::of(vec![
-                        Cell::new(&x.at),
+                        Cell::new(&at),
                         dim(&x.priority),
                         Cell::new(x.title.full()),
                     ])

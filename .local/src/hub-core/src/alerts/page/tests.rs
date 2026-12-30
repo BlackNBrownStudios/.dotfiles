@@ -290,6 +290,11 @@ fn history_shows_the_spool_and_its_flush_only_where_the_spool_is_read() {
     assert_eq!((ctls(s)[0].ctl, ctls(s)[0].arg.as_str()), ("flush", "2"));
     let t = tables(s);
     assert_eq!((t[0].id, t[0].rows.len()), ("al-p", 2));
+    let clocks = [clock(NOW - 5 * 60, NOW), clock(NOW - 9 * 60, NOW)];
+    for row in 0..2 {
+        let raised = &col(t[0], row, "at").value;
+        assert!(clocks.contains(raised), "a clock, not RFC 3339: {raised}");
+    }
     // negative control: the terminal reads no spool, so it draws neither the line nor the flush.
     let p = page(&a, &opts(NOW));
     let s = section(&p, "history");
@@ -323,4 +328,105 @@ fn a_fix_prs_ref_is_found_past_a_suffix_query_or_fragment() {
         assert_eq!(pr_ref(url), "o/r#9", "{url}");
     }
     assert_eq!(pr_ref("https://github.com/o/r/issues/9"), "");
+}
+
+fn chips(cs: &[(&str, Level)]) -> Vec<crate::home::Chip> {
+    cs.iter()
+        .map(|&(d, level)| crate::home::Chip {
+            domain: d.into(),
+            level,
+        })
+        .collect()
+}
+
+fn health_of(a: &Alerts, o: &Opts) -> (Option<String>, Tone, Vec<String>) {
+    let p = page(a, o);
+    let s = section(&p, "health");
+    let h = s.head.as_ref().unwrap();
+    (h.count.clone(), h.tone, texts(s))
+}
+
+#[test]
+fn health_names_every_domain_the_red_first_and_ends_on_when_it_was_read() {
+    let mut a = sample();
+    a.health = chips(&[
+        ("k3s", Level::Ok),
+        ("mem", Level::Warn),
+        ("disk", Level::Red),
+        ("ci", Level::Ok),
+        ("agents", Level::Ok),
+    ]);
+    let (n, tone, said) = health_of(&a, &opts(NOW));
+    assert_eq!(
+        (n.as_deref(), tone),
+        (Some("5"), Tone::Bad),
+        "a red domain tones the head"
+    );
+    // The pulse lines (agents, ci; no ntfy where the spool is unread), then the other chips.
+    assert!(said[0].starts_with("agents ok "), "{said:?}");
+    assert!(said[1].starts_with("ci ok "), "{said:?}");
+    assert_eq!(
+        said[2], "disk red mem warn k3s ok",
+        "the not-green first, no pulse domain twice"
+    );
+    assert!(said[3].starts_with("read "), "{said:?}");
+    assert_eq!(said.len(), 4);
+    a.health = chips(&[("ci", Level::Ok), ("agents", Level::Ok)]);
+    assert_eq!(
+        health_of(&a, &opts(NOW)).1,
+        Tone::Plain,
+        "every chip green: no verdict"
+    );
+    a.health = chips(&[("ci", Level::Ok), ("agents", Level::Nodata)]);
+    assert_eq!(
+        health_of(&a, &opts(NOW)).1,
+        Tone::Warn,
+        "a chip short of green is amber"
+    );
+}
+
+#[test]
+fn health_with_no_prometheus_says_so_and_a_no_data_line_never_raises_the_head() {
+    let mut a = sample();
+    a.health = vec![];
+    let o = Opts {
+        pending: Some(Err("agent-notify pending: timed out")),
+        ..opts(NOW)
+    };
+    let (n, tone, said) = health_of(&a, &o);
+    assert_eq!(
+        (n, tone),
+        (None, Tone::Plain),
+        "no count and no verdict: {said:?}"
+    );
+    assert_eq!(said[0], "ntfy no data agent-notify pending: timed out");
+    assert!(said[1].starts_with("agents no data "), "{said:?}");
+    assert!(said[2].starts_with("ci no data "), "{said:?}");
+    assert_eq!(said[3], "No health: Prometheus did not answer.");
+    assert!(
+        said[4].starts_with("read "),
+        "the read time stays with no health: {said:?}"
+    );
+}
+
+#[test]
+fn a_red_ntfy_line_tones_health_though_every_chip_is_green() {
+    let mut a = sample();
+    a.health = chips(&[("ci", Level::Ok), ("agents", Level::Ok)]);
+    let old = [spooled(super::super::PENDING_RED_MIN + 5)];
+    let o = Opts {
+        pending: Some(Ok(&old)),
+        ..opts(NOW)
+    };
+    let (_, tone, said) = health_of(&a, &o);
+    assert!(said[0].starts_with("ntfy red 1 page waiting"), "{said:?}");
+    assert_eq!(tone, Tone::Bad);
+    let young = [spooled(3)];
+    let o = Opts {
+        pending: Some(Ok(&young)),
+        ..opts(NOW)
+    };
+    let (_, tone, said) = health_of(&a, &o);
+    assert!(said[0].starts_with("ntfy warn "), "{said:?}");
+    assert_eq!(tone, Tone::Warn, "a young page is amber");
 }

@@ -46,12 +46,12 @@ const alst = tblTab({
   // Each other table under its prefix, made the first time a page holds it.
   got: (t) => viewTables(t.data.page || []).forEach(alertsTable),
   // A PR being typed into Resolve, or a quarantine's reason, keeps its box: the next read after it
-  // loses focus draws. A search or dropdown in use in a table keeps its focus: only that table's
-  // rows repaint around it.
+  // loses focus draws. A search or dropdown in use in a table keeps its focus: that table's rows
+  // repaint around it and every other table, Firing's included, redraws (tblAround).
   draw: (html) => {
     const typing = document.activeElement;
     if (typing?.hasAttribute?.("data-al-pr") || typing?.dataset?.wf === "qWhy") return;
-    if ([...ALERT_TABLES.values()].some((t) => t.repaint())) return;
+    if (tblAround([alst, ...ALERT_TABLES.values()])) return;
     paint($("alerts"), html, alertsOpen);
   },
 });
@@ -103,16 +103,20 @@ function holdGo(btn) {
   });
 }
 // The answer with the hold on `r` taken off Firing (a copy, mutate's patch): its row, the opened
-// row's words under the table and one off Firing's count; undefined to leave it. A hold's row key
-// is "hold", "hold <resource>" and "" joined by \x1f (hub_core::alerts `hold_rows`, page::key).
+// row's words under the table, and one off Firing's head, its table's total and all tile, and the
+// strip; undefined to leave it. A hold's row key is "hold", "hold <resource>" and "" joined by \x1f
+// (hub_core::alerts `hold_rows`, page::key).
 function alDrop(d, r) {
   const f = (d?.page || []).find((s) => s.id === "firing"), t = f?.parts.find((p) => p.kind === "table" && !p.pre);
   if (!t) return undefined;
   const rows = t.rows.filter((x) => !x.go?.pick.startsWith(`hold\x1fhold ${r}\x1f`));
   if (rows.length === t.rows.length) return undefined;
-  const head = f.head && { ...f.head, count: String(Math.max(0, Number(f.head.count || 1) - 1)) };
-  const parts = [{ ...t, rows }, ...f.parts.filter((p) => p.kind === "keys")];
-  return { ...d, page: d.page.map((s) => (s === f ? { ...f, head, parts } : s)) };
+  const less = (n) => Math.max(0, Number(n || 1) - 1);
+  const head = f.head && { ...f.head, count: String(less(f.head.count)) };
+  const view = t.view && { ...t.view, total: less(t.view.total), shown: less(t.view.shown), states: (t.view.states || []).map((s) => (s.name === "all" ? { ...s, n: less(s.n) } : s)) };
+  const parts = [{ ...t, rows, view }, ...f.parts.filter((p) => p.kind === "keys")];
+  const strip = d.strip && { ...d.strip, firing: less(d.strip.firing) };
+  return { ...d, strip, page: d.page.map((s) => (s === f ? { ...f, head, parts } : s)) };
 }
 
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----

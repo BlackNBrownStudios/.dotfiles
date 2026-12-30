@@ -20,7 +20,9 @@ const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll:
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
 // `drawn` is the controls drawn with a pending id now (ui.js mutateMark finds them by data-pending).
 const drawn = [];
-const doc = { getElementById: (id) => (id === "alerts" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: (sel) => (sel === "[data-pending]" ? drawn : []), createElement: el, body: el(), activeElement: null };
+// Each other element by id, kept, so a test reads what a repaint put in it.
+const parts = {};
+const doc = { getElementById: (id) => (id === "alerts" ? box : (parts[id] ||= el())), addEventListener() {}, querySelector: el, querySelectorAll: (sel) => (sel === "[data-pending]" ? drawn : []), createElement: el, body: el(), activeElement: null };
 // A search waits for typing to pause (TBL_SEARCH_MS); `typed()` is that pause.
 const timers = [];
 const typed = () => { for (const f of timers.splice(0)) f?.(); };
@@ -211,6 +213,8 @@ test("a standing hold's opened row has Release, which runs hold-release after a 
   assert.ok(!box.innerHTML.includes("hold dispatch"));
   assert.match(box.innerHTML, /<h2 class="sec[^"]*">Firing <span class="n">0<\/span>/, "one off Firing's count");
   assert.equal(withHold.page[1].parts[0].rows.length, 1, "on a copy: the answer read keeps its row");
+  const cut = run("alDrop")(withHold, "dispatch"), cutView = cut.page[1].parts[0].view;
+  assert.deepEqual([cut.strip.firing, cutView.total, cutView.shown, cutView.states[0].n], [1, 0, 0, 0], "one off the strip, the total and the all tile too");
   assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
   assert.deepEqual(reads, [], "nothing is read before the write answers");
   server = data({ firing: [] });
@@ -246,6 +250,27 @@ test("a search in Watches or History asks the server with that table's own keys,
   assert.deepEqual(asked, ["/api/alerts?s=error&wq=dotfiles", "/api/alerts?s=error&wq=dotfiles&hq=tripped"]);
   assert.equal(run("st.views.alerts"), "s=error&wq=dotfiles&hq=tripped", "a filtered view is a link");
   run("st.views.alerts = ''");
+});
+
+test("a read while Watches' search has focus repaints that table around it and redraws every other, Firing's included", () => {
+  show(data(), "watches");
+  box.innerHTML = "whole tab";
+  const focus = { id: "al-w-q" };
+  parts["al-tail"] = Object.assign(el(), { innerHTML: "tail with the search box", contains: (n) => n === focus });
+  doc.activeElement = focus;
+  alst.take({ data: data({ firing: [frow("newly-red")], watches: [wrow("disk", "OK")] }), err: null, path: alst.path() });
+  run("alst.render()");
+  assert.equal(box.innerHTML, "whole tab", "the tab is not redrawn around the search box");
+  assert.equal(parts["al-tail"].innerHTML, "tail with the search box", "the part holding the box keeps it");
+  assert.match(parts["al-body"].innerHTML, /newly-red/, "Firing is redrawn, never left stale");
+  assert.match(parts["al-head"].innerHTML, /Health/, "the head above Firing is redrawn");
+  assert.match(parts["al-w-body"].innerHTML, /disk/, "the table in use repaints its rows");
+  assert.match(parts["al-h-body"].innerHTML, /tripped/, "History, beside it, redraws");
+  // negative control: with focus elsewhere the read draws the whole tab
+  doc.activeElement = null;
+  run("alst.render()");
+  assert.match(box.innerHTML, /newly-red/);
+  delete parts["al-tail"];
 });
 
 test("a page pick or a search in Fixes or the spooled pages asks the server by their own keys, beside the other keys", async () => {

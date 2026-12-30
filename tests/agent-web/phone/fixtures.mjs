@@ -513,9 +513,9 @@ const ALERT_COLS = ["sev", "what", "project", "system", "source", "since", "owne
 const alertRows = [...rows(6, (i) => {
   const source = pick(["sentinel", "red_now", "infra"], i), what = SLUGS[i], owner = i % 2 ? "-" : `${SLUGS[i]} fixing`;
   return vrow([{ v: pick(["high", "normal", "low"], i), tone: i % 3 ? "dim" : "bad" }, what, { v: pick(PROJECTS, i), tone: "dim" }, { v: "-", tone: "dim" }, { v: source, tone: "dim" }, `${20 + i * 45}m`,
-    i % 2 ? owner : { v: owner, href: `#queue/${SLUGS[i]}` }, { v: pick(["fixing", "no owner", "error"], i), tone: i % 3 ? "bad" : "warn" }], { go: { key: "sel", pick: `${source}|${what}|${TEXT[i + 1]}`, how: "flip" } });
+    i % 2 ? owner : { v: owner, href: `#queue/${SLUGS[i]}` }, { v: pick(["fixing", "no owner", "error"], i), tone: i % 3 ? "bad" : "warn" }], { go: { key: "sel", pick: `${source}\x1f${what}\x1f${TEXT[i + 1]}`, how: "flip" } });
 }), vrow([{ v: "normal", tone: "dim" }, "HomelabCriticalVulnerability (3 alerts)", { v: "-", tone: "dim" }, { v: "-", tone: "dim" }, { v: "alertmanager", tone: "dim" }, "1h30m", "-", { v: "firing", tone: "bad" }],
-  { go: { key: "sel", pick: "alertmanager|HomelabCriticalVulnerability|", how: "flip" } })];
+  { go: { key: "sel", pick: "alertmanager\x1fHomelabCriticalVulnerability\x1f", how: "flip" } })];
 const WATCH_COLS = ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"];
 const watchRows = rows(4, (i) => {
   const name = SLUGS[i], state = pick(["TRIP", "ERROR", "OK", "new"], i), flags = [i === 3 && "paused", i === 0 && "held", i === 1 && "can"].filter(Boolean).join(" ");

@@ -41,10 +41,10 @@ const cost = tblTab({
   },
   // Each section table under its prefix, made the first time a page holds it.
   got: (t) => viewTables(t.data.page || []).forEach(costTable),
-  // A poll repaints the whole tab, unless a section table's search or dropdown is in use: then only
-  // that table's rows repaint around it.
+  // A poll repaints the whole tab, unless a section table's search or dropdown is in use: then
+  // that table's rows repaint around it and every other table redraws (tblAround).
   draw: (html) => {
-    if ([...COST_TABLES.values()].some((t) => t.repaint())) return;
+    if (tblAround([cost, ...COST_TABLES.values()])) return;
     paint($("costs"), html, cost.open);
   },
 });
