@@ -25,11 +25,11 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 project-map = { path = "../project-map" }
+# The JSON model the scorecard reads fleet-bench's document with, and the bench page test parses with.
+fleet-base = { path = "../fleet-base" }
 regex = "1"
 toml = "0.8"
 
 [dev-dependencies]
 # The stage registry fixture (agent_core::stages::fixture) for the flow strip and Switches tests.
 agent-core = { path = "../agent-core", features = ["fixtures"] }
-# The JSON model the bench page test parses its document with (home/bench_tests.rs).
-fleet-base = { path = "../fleet-base" }
