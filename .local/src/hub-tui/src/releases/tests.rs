@@ -283,7 +283,15 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
         banner: hub_core::display::Shown::note("Partial outage: api"),
         level: Level::Bad,
         newest: Some(AT - 120),
-        context: vec![hub_core::session_page::Part::new("Firing", "alpha-spend").warn(true)],
+        context: hub_core::app_status::context(
+            "alpha",
+            &[hub_core::fleet::runner::Watch {
+                watch: "alpha-spend".into(),
+                project: "alpha".into(),
+                state: "TRIP".into(),
+                ..Default::default()
+            }],
+        ),
         checks: vec![Check {
             check_name: "api".into(),
             gatus_group: "alpha".into(),
@@ -320,6 +328,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     let all = lines.join("\n");
     for said in [
         "STATUS  Partial outage: api",
+        "  Watches        1 watch, 1 firing",
         "  Firing         alpha-spend",
         "CHECKS (1)\nNo Gatus check yet: alpha-beta\napi alpha Down",
         "  Uptime         24h 50%",

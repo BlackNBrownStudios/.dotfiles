@@ -352,12 +352,14 @@ impl Draw<'_> {
         }
     }
 
-    /// A label with its runs' words wrapped beside it. A link has no click target here: the tab's
-    /// own key opens it.
+    /// A label with its runs' words wrapped beside it. A link beside other words is an action
+    /// with no click target here (the tab's own key opens it), so it is left out; a field whose
+    /// every run links keeps their words, since they are its value.
     fn field(&self, label: &str, runs: &[hub_core::view::Run]) -> Vec<Line<'static>> {
+        let all_linked = runs.iter().all(|r| r.href.is_some());
         let text: Vec<&str> = runs
             .iter()
-            .filter(|r| r.href.is_none())
+            .filter(|r| all_linked || r.href.is_none())
             .map(|r| r.text.full())
             .collect();
         let width = self.w.saturating_sub(LABEL + 3).max(20);
@@ -646,5 +648,26 @@ mod tests {
         );
         assert_eq!(short("repo / a workflow far too long for it", 24).len(), 37);
         assert_eq!(short("ns/job-with-a-long-enough-name", 24).len(), 30);
+    }
+
+    #[test]
+    fn a_field_keeps_linked_words_that_are_its_value_and_drops_an_action_link() {
+        use super::{Draw, Palette};
+        use hub_core::view::{Part, Run, Tone};
+        let said = |runs: Vec<Run>| -> String {
+            let d = Draw::plain(Palette { no_color: true }, 80);
+            let lines = d.parts_lines(&[Part::Field { label: "Run", runs }]);
+            lines.iter().map(|l| l.to_string()).collect()
+        };
+        let action = said(vec![
+            Run::new("12:00 ok", Tone::Plain),
+            Run::link("Open run", "https://x".into()),
+        ]);
+        assert!(
+            action.contains("12:00 ok") && !action.contains("Open run"),
+            "{action}"
+        );
+        let value = said(vec![Run::link("alpha-spend", "/alerts".into())]);
+        assert!(value.contains("alpha-spend"), "{value}");
     }
 }
