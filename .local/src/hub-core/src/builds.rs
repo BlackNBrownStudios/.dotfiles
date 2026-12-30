@@ -150,8 +150,7 @@ pub struct Run {
     pub level: Level,
     /// The project the repo is ([`Run::project`]), set by `settle`: the REPO cell, which a phone
     /// card's one facts line cannot fit as `owner/repo`.
-    #[serde(rename = "project")]
-    pub project_name: String,
+    pub project: String,
     /// When it started (queued: when it was created), unix seconds.
     pub started: i64,
     /// How long it ran; a queued run's wait; a running one's time so far.
@@ -525,7 +524,7 @@ impl Run {
     /// (`created`, epoch seconds, when the ledger has no start) and how long it has taken.
     pub(crate) fn settle(&mut self, created: i64, now: i64) {
         self.state = state_of(&self.status, self.result.as_deref()).to_string();
-        self.project_name = self.project();
+        self.project = self.project();
         self.level = match self.state.as_str() {
             "red" => Level::Bad,
             "queued" => Level::Warn,
