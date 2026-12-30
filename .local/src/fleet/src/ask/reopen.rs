@@ -5,6 +5,8 @@
 //! and agent-core's `is_linked_checkout` says whether the directory is a linked worktree.
 
 use super::deliver::{answer_row, answer_said, live_row};
+use super::due::{project_codes, row_named};
+use super::named::board_of_row;
 use super::route::{add_reopen, reopen_sessions};
 use super::sys::{self, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
@@ -247,8 +249,10 @@ fn item_field(env: &Env, slug: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The board row the asking item works (`row:`, else its `from: board:`), as `<board>:<id>`; None for
-/// an ask with no task item, one with no row, or one whose item closed ok (its row is closed).
+/// The board row the answer's item takes, as `<board>:<id>`: a returned asking item's (`row:`, else its
+/// `from: board:`), or the task itself when it is a row id with no item. None for an asker still active
+/// (it works the row, so the owner check already sees it), one that closed ok (its row is closed), one
+/// with no row, and an ask with no task.
 fn asker_row(env: &Env, ask: &Ask) -> Option<String> {
     let task = ask.get("task");
     if task.is_empty() {
@@ -256,9 +260,12 @@ fn asker_row(env: &Env, ask: &Ask) -> Option<String> {
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let r = sys::run(&sys::with(q, &["show", task, "--json"]), &Opt::quiet());
-    let v = crate::json::parse(&r.out)?;
+    let Some(v) = crate::json::parse(&r.out).filter(|_| r.ok()) else {
+        let is_row = row_named(&project_codes(), task).as_deref() == Some(task);
+        return is_row.then(|| format!("{}:{task}", board_of_row(ask, task)));
+    };
     let f = |k: &str| v.at(k).as_str().unwrap_or_default().to_string();
-    if f("state") == "done" && f("status") == "ok" {
+    if f("state") != "done" || f("status") == "ok" {
         return None;
     }
     let row = match f("row") {
@@ -579,10 +586,13 @@ mod tests {
         };
         let returned = r#"{"state":"done","status":"cancelled","from":"board:demo:ar-77"}"#;
         assert_eq!(last("ar-77", returned), "link ask-A1 demo:ar-77 --free");
-        let linked = r#"{"state":"review","row":"demo:ar-78","from":"board:demo:ar-77"}"#;
-        assert_eq!(last("ar-77", linked), "link ask-A1 demo:ar-78 --free");
-        // NEGATIVE CONTROLS: an asker that closed ok (its row is closed), one from no board row, and an
-        // ask with no task item link nothing
+        let moved =
+            r#"{"state":"done","status":"failed","row":"demo:ar-78","from":"board:demo:ar-77"}"#;
+        assert_eq!(last("ar-77", moved), "link ask-A1 demo:ar-78 --free");
+        // NEGATIVE CONTROLS: an asker still active works the row itself, one that closed ok has a closed
+        // row, one came from no board row, an ask with no task item links nothing
+        let review = r#"{"state":"review","row":"demo:ar-78"}"#;
+        assert_eq!(last("ar-77", review), "show ar-77 --json");
         let ok = r#"{"state":"done","status":"ok","from":"board:demo:ar-77"}"#;
         assert_eq!(last("ar-77", ok), "show ar-77 --json");
         assert_eq!(
