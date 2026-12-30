@@ -10,59 +10,70 @@
 
 CI_BINS_WHY=''  # why the last ci_build failed
 CI_BINS_DIR=''  # where the last ci_build left it
-CI_BINS_MISS='' # the key this pass found no build of that loads here, so its other crates do not ask again
-CI_BINS_OK=''   # the key whose build this pass saw load here
+CI_BINS_MISS='' # the key this pass found no build of, so its other crates do not ask again
 
 # ci_build <rev> -> 0 with CI_BINS_DIR the kept copy of CI's deploy build of <rev>, fetched when there is none; else 1, and
-# CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust. One that does not
-# load here is kept too and each pass looks again, so none downloads it twice and installing what it lacks is enough.
+# CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust; the touch marks it
+# used, so a fetch beside this one prunes another.
 ci_build() {
   local key
   key=$(deploy_key "${REPOS[0]}" "$1") || { CI_BINS_WHY="${1:0:8} lists no Rust inputs"; return 1; }
   CI_BINS_DIR="$BUILD_DIR/ci/$key"
   [ "$key" != "$CI_BINS_MISS" ] || return 1
   [ -d "$CI_BINS_DIR" ] || ci_fetch "$key" "$1" || { CI_BINS_MISS=$key; return 1; }
-  [ "$key" = "$CI_BINS_OK" ] || ci_loads || { CI_BINS_MISS=$key; return 1; }
-  CI_BINS_OK=$key
+  touch "$CI_BINS_DIR"
 }
 
-# ci_loads -> 0 when every binary in CI_BINS_DIR finds its libraries here; else 1, and CI_BINS_WHY names the first miss: a
-# library to install (`libssl.so.3 => not found`), or a C library older than the build's (`GLIBC_2.99' not found`).
-ci_loads() {
-  local miss
-  miss=$(grep -om1 -E "[^ \`]+ (=> )?not found" <<<"$(ldd "$CI_BINS_DIR"/* 2>&1)") || return 0
+# ci_has <bin>... -> 0 when the build ci_build left holds each <bin> and each finds its libraries here; else 1, and
+# CI_BINS_WHY names the first miss: a library to install (`libssl.so.3 => not found`), or a C library older than the
+# build's (`GLIBC_2.99' not found`). Only these: a server lacks what a desktop's agent-panel loads. Asked anew by each
+# pass, so installing what is missing is enough.
+ci_has() {
+  local b miss
+  for b in "$@"; do
+    [ -f "$CI_BINS_DIR/$b" ] || { CI_BINS_WHY="CI's build has no $b"; return 1; }
+  done
+  [ $# -gt 0 ] && miss=$(grep -om1 -E "[^ \`]+ (=> )?not found" <<<"$(ldd "${@/#/$CI_BINS_DIR/}" 2>&1)") || return 0
   CI_BINS_WHY="CI's build does not load on this machine: $miss"
   return 1
 }
 
-# ci_has <bin>... -> 0 when the build ci_build left holds each <bin>; else 1, and CI_BINS_WHY.
-ci_has() {
-  local b
-  for b in "$@"; do
-    [ -f "$CI_BINS_DIR/$b" ] || { CI_BINS_WHY="CI's build has no $b"; return 1; }
-  done
-}
-
-# ci_fetch <key> <rev> -> 0 with CI's build of <key> in CI_BINS_DIR, and only the newest other build kept beside it. The
-# run's commit must be <rev> or behind it: a queue run of a pull request that was thrown out ran that request's own workflow.
+# ci_fetch <key> <rev> -> 0 with CI's build of <key> in CI_BINS_DIR. The run's commit must be <rev> or behind it: a queue
+# run of a pull request that was thrown out ran that request's own workflow.
 ci_fetch() {
-  local slug id sha run='' new="$CI_BINS_DIR.new.$$"
+  local slug id sha run=''
   slug=$(origin_repo "${REPOS[0]}") && [ -n "$slug" ] || { CI_BINS_WHY='the checkout has no GitHub origin'; return 1; }
   while read -r id sha; do
     [ -z "$run" ] && git -C "${REPOS[0]}" merge-base --is-ancestor "$sha" "$2" 2>/dev/null && run=$id
   done < <(deploy_runs "$slug" "$1")
   [ -n "$run" ] || { CI_BINS_WHY='CI has no build of it yet'; return 1; }
   mkdir -p "$BUILD_DIR/ci"
+  # The pass and the after round hold locks of their own, so both can be here. No flock (macOS): CI builds nothing for it.
+  # The wait outlasts the holder's download, which its own timeout ends.
+  {
+    if command -v flock >/dev/null 2>&1 && ! flock -w 330 8; then
+      CI_BINS_WHY="another download of CI's build did not end"
+      return 1
+    fi
+    [ -d "$CI_BINS_DIR" ] || ci_download "$slug" "$run" "deploy-bin-$1"
+  } 8>"$BUILD_DIR/ci.lock"
+}
+
+# ci_download <owner/repo> <run id> <artifact> -> ci_fetch's download, under its lock: the artifact in CI_BINS_DIR, and
+# only the build used last kept beside it. A `.new` found here is what a killed download left.
+ci_download() {
+  local new="$CI_BINS_DIR.new" old
+  rm -rf "$BUILD_DIR/ci"/*.new
   # A stalled download holds the pass lock. measured: 80 s for 157 MB on the workstation, 2026-12-30.
-  if ! timeout 300 gh run download "$run" -R "$slug" -n "deploy-bin-$1" -D "$new" >/dev/null 2>&1; then
+  if ! timeout 300 gh run download "$2" -R "$1" -n "$3" -D "$new" >/dev/null 2>&1; then
     rm -rf "$new"
-    CI_BINS_WHY="run $run's build did not download"
+    CI_BINS_WHY="run $2's build did not download"
     return 1
   fi
-  chmod +x "$new"/*
-  mv "$new" "$CI_BINS_DIR" || { rm -rf "$new"; CI_BINS_WHY="run $run's build could not be kept"; return 1; }
+  chmod +x "$new"/* && mv -T "$new" "$CI_BINS_DIR" || { rm -rf "$new"; CI_BINS_WHY="run $2's build could not be kept"; return 1; }
+  touch "$CI_BINS_DIR"
   # shellcheck disable=SC2012 # the names are hashes
-  ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r id; do rm -rf "$id"; done
+  ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r old; do rm -rf "$old"; done
 }
 
 # ci_bins <rev> <dir> <bin>... -> 0 with each <bin> of CI's deploy build of <rev> in <dir>; else 1, and CI_BINS_WHY.

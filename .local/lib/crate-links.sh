@@ -151,15 +151,21 @@ rust_paths() {
   awk '!/^#/ && NF > 1 && $2 !~ /^tests\// { sub(/\/$/, "", $2); print $2 }' <<<"$inputs"
 }
 
+# build_paths <checkout> <rev> -> the files that say how <rev>'s deploy build is made, one a line: the paths main-bins.yml
+# runs on in a pull request (none before that workflow).
+build_paths() {
+  git -C "$1" show "$2:.github/workflows/main-bins.yml" 2>/dev/null |
+    sed -n '/^  pull_request:/,/^[a-z]/ { s|/\*\*$||; s|^      - ||p; }' || :
+}
+
 # deploy_key <checkout> <rev> -> the name of the deploy build of <rev> for this kind of machine (main-bins.yml's
 # artifact is deploy-bin-<key>): a hash of the OS and architecture and the git id of every file the build reads, and of
 # those that say how it is built, so two commits with the same Rust share one build. Fails with rust_paths.
 deploy_key() {
   local p list paths=()
-  list=$(rust_paths "$1" "$2") || return 1
+  list=$(rust_paths "$1" "$2" && build_paths "$1" "$2") || return 1
   while IFS= read -r p; do [ -z "$p" ] || paths+=("$p"); done <<<"$list"
-  { uname -sm; git -C "$1" ls-tree -r "$2" -- "${paths[@]}" tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env tests/docker.sh \
-    tests/deploy-bins.sh .github/actions/test-image .github/workflows/main-bins.yml; } | git hash-object --stdin
+  { uname -sm; git -C "$1" ls-tree -r "$2" -- "${paths[@]}"; } | git hash-object --stdin
 }
 
 # deploy_runs <owner/repo> <key> -> "<run id> <commit>" of each run holding deploy-bin-<key>, newest first. Only a run of

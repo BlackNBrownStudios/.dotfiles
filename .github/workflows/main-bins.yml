@@ -3,13 +3,21 @@ name: deploy binaries
 # deploy-bin-<deploy_key>, which dotfiles-autopull installs, so no machine compiles after a merge. It starts with the
 # merge queue's own tests, so the build is there about when main moves; the queue waits only for tests.yml, never for
 # this. The run on main covers a merge around the queue, and finds the queue run's build otherwise: the two share a
-# commit, so the group makes it wait. A pull request runs it only when it changes how the build is made.
+# commit, so the group makes it wait. A pull request runs it only when it changes how the build is made: the paths below,
+# which deploy_key also reads from here for the key, so the two never differ.
 on:
   merge_group:
   push:
     branches: [main]
   pull_request:
-    paths: [.github/workflows/main-bins.yml, tests/deploy-bins.sh]
+    paths:
+      - .github/workflows/main-bins.yml
+      - .github/actions/test-image/**
+      - tests/Dockerfile
+      - tests/cargo-ci.env
+      - tests/deploy-bins.sh
+      - tests/docker.sh
+      - tests/rust-toolchain
 
 permissions:
   contents: read

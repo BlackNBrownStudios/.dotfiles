@@ -179,6 +179,53 @@ no_load() {
   assert_equal "$(cat "$PUB/f")" v1
 }
 
+# a bare ci_build of origin's main, with the script's globals and libs
+ci_build_alone() {
+  # shellcheck source=/dev/null
+  . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
+  # shellcheck source=/dev/null
+  . "$BATS_TEST_DIRNAME/../../.local/src/dotfiles-autopull/lib/ci-bins.sh"
+  origin_repo() { echo o/r; }
+  REPOS=("$SANDBOX/pub-up") BUILD_DIR="$SANDBOX/build"
+  ci_build HEAD
+}
+
+@test "a build another pass downloaded while this one waited is taken as it is, and a killed download is cleared" {
+  inputs
+  setup_gh
+  ci_built agent-queue
+  # the pass before this one leaves its build as the lock is let go
+  flock() { mkdir -p "$CI_BINS_DIR" && echo theirs >"$CI_BINS_DIR/agent-queue"; }
+  ci_build_alone
+  assert_equal "$(ls "$CI_BINS_DIR")" agent-queue
+  assert_equal "$(cat "$CI_BINS_DIR/agent-queue")" theirs
+  run ! grep -q '^gh run download ' "$NOTES_FIXTURE/calls.log"
+  unset -f flock
+  # with none there it downloads: what a killed download left goes, and of the kept builds the one used last stays
+  rm -rf "$CI_BINS_DIR" && mkdir -p "$BUILD_DIR/ci/"{used,unused,dead.new}
+  touch -d '1 hour ago' "$BUILD_DIR/ci/unused"
+  CI_BINS_MISS=''
+  ci_build HEAD
+  assert_equal "$(ls "$BUILD_DIR/ci" | sort)" "$(printf '%s\n' "${CI_BINS_DIR##*/}" used | sort)"
+}
+
+@test "the key covers each file a change to which runs the deploy build in a pull request" {
+  # shellcheck source=/dev/null
+  . "$BATS_TEST_DIRNAME/../../.local/lib/crate-links.sh"
+  local root="$BATS_TEST_DIRNAME/../.." p was
+  run build_paths "$root" HEAD
+  assert_line .github/workflows/main-bins.yml
+  assert_line tests/deploy-bins.sh
+  assert_line tests/Dockerfile
+  for p in $output; do [ -e "$root/$p" ] || fail "main-bins.yml names $p, which is not there"; done
+  add_upstream pub tests/rust-inputs.txt 'fleet f'
+  mkdir -p "$SANDBOX/pub-up/.github/workflows"
+  add_upstream pub .github/workflows/main-bins.yml "$(cat "$root/.github/workflows/main-bins.yml")"
+  was=$(deploy_key "$SANDBOX/pub-up" HEAD)
+  add_upstream pub tests/Dockerfile x
+  refute [ "$(deploy_key "$SANDBOX/pub-up" HEAD)" = "$was" ]
+}
+
 @test "with DOTFILES_COMPILE=no a local file a restore would clear does not let the checkout move without CI's build" {
   rust_tool fleet agent-queue 500 front
   inputs
