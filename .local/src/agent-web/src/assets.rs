@@ -695,7 +695,7 @@ mod tests {
             "the picked entry's panel is under the rail on Work"
         );
         assert!(
-            queue.contains("railFigures(e, p[1], qst.open, railSnap(r))"),
+            queue.contains("railFigures(qfl.data, e, qst.open)"),
             "the picked entry's figures are under the rail on Stats"
         );
         assert!(
@@ -729,7 +729,7 @@ mod tests {
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
         // and exits in its own figures on Stats (flow.js `railFigures`).
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
+        assert!(flow.contains("r.order.map") && flow.contains("viewParts(parts, {"));
         assert!(!flow.contains("pfold"));
     }
 

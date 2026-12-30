@@ -134,7 +134,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/bench/models.rs` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by the shared mode reader | harnesses | done |
 | `.local/src/fleet/src/bench/models.rs` | `table` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
 | `.local/src/fleet/src/bench/sources.rs` | `dirkey` | branch | attributes a run to a claude account by its config dir | default | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `sources_section` | name | the text names the claude-acct sources | default | open |
+| `.local/src/fleet/src/bench/native/kpi_run.rs` | `sources_part` | name | the text names the claude-acct sources | default | open |
 | `.local/src/fleet/src/bench/models.rs` | `trainee_pairs` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
 | `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/src/fleet/src/live_sessions.rs` | `eligible` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |

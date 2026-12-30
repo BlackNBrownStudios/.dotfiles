@@ -4,7 +4,7 @@
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
 //! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, runend, rollup_pass, direct).
-//! Reap's row closers are closers, its orphan sweep orphans and its asks' holds askhome; the gates that
+//! Reap's row closers are closers, its orphan sweep orphans, its asks' holds askhome and the items it cannot settle stuck; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
 //! Where an item runs: which repos the forge bot may push to (grants), the memory and thread room of a
 //! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
@@ -91,6 +91,7 @@ pub mod starved;
 pub mod stats;
 pub mod status;
 mod stranded;
+pub mod stuck;
 pub mod suggest;
 pub mod sys;
 mod take_epic;

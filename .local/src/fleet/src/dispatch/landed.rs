@@ -7,8 +7,8 @@
 //! queued-merged --jobs N --watch-wait S --fields F   close each queued item whose own PRs all merged; exit 3 when a close found a lock busy
 //! settle-after                    agent-queue phases-resolve and settle-after, each one's lines to the journal
 //!
-//! The first two print what the closer did with each row as `closers::tell` does, so the bash calls them
-//! through settle.sh `settled`.
+//! The first two print what the closer did with each row as `closers::tell` does, and a stuck row goes
+//! to stuck.rs reap_stuck.
 
 use super::closers::{close_row, item_pr_state, pr_line, tell};
 use super::key_text;

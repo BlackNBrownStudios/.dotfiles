@@ -622,14 +622,14 @@ while IFS=$'\037' read -r name lab type; do
   [ -n "$name" ] || continue
   n=$((n + 1))
   if [ -n "$type" ]; then
-    case " $PROJECT_TYPES " in
+    case " $(project_types) " in
       *" $type "*) ;;
-      *) fail "trackers.$name has type \"$type\" (one of: $PROJECT_TYPES)"; bad=$((bad + 1)) ;;
+      *) fail "trackers.$name has type \"$type\" (one of: $(project_types))"; bad=$((bad + 1)) ;;
     esac
   fi
   [ -n "$lab" ] || continue
   if [ -z "$type" ]; then
-    fail "trackers.$name has lab \"$lab\" but no type (one of: $PROJECT_TYPES)"
+    fail "trackers.$name has lab \"$lab\" but no type (one of: $(project_types))"
     bad=$((bad + 1))
   fi
   [ -n "$profiles" ] || continue
