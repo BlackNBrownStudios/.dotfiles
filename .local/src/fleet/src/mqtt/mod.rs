@@ -1406,4 +1406,47 @@ mod tests {
         assert_eq!(epoch_num("x").to_json(), "null");
         assert_eq!(iso("0").to_json(), "null");
     }
+
+    /// A Ctx whose watch state lives in `wstate`, the rest unused by watch_payload.
+    fn ctx_at(wstate: &Path) -> Ctx {
+        let e = String::new;
+        Ctx {
+            mode: Mode::Dry,
+            quiet: true,
+            runner: e(),
+            conf_dir: wstate.into(),
+            state_dir: wstate.into(),
+            watches: e(),
+            wstate: wstate.display().to_string(),
+            cache: wstate.into(),
+            manifest_reader: wstate.into(),
+            reader_timeout: 1,
+            host: e(),
+            port: e(),
+            pub_timeout: e(),
+            retries: 0,
+            backoff: 0,
+            host_name: e(),
+            host_id: e(),
+            web: e(),
+            web_auth: Vec::new(),
+            held: OnceCell::new(),
+        }
+    }
+
+    /// The bats cases ar-8863 had, which faked a failing store call in the bash lib: a tripped watch whose quarantine
+    /// store cannot be read publishes quarantined null, never false; a paused one with a leftover TRIP reads false.
+    #[test]
+    fn an_unreadable_quarantine_store_is_null_for_a_trip_and_false_when_paused() {
+        let d = std::env::temp_dir().join(format!("mqtt-quarantine-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("w.state"), "TRIP\n").unwrap();
+        let c = ctx_at(&d);
+        let f = d.join("w.yaml").display().to_string();
+        let trip = c.watch_payload(&f, "w", false, None, 0).to_json();
+        assert!(trip.contains("\"quarantined\":null"), "{trip}");
+        let paused = c.watch_payload(&f, "w", true, None, 0).to_json();
+        assert!(paused.contains("\"quarantined\":false"), "{paused}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }
