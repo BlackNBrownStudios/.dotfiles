@@ -15,9 +15,9 @@ use hub_core::app_status::AppStatus;
 use hub_core::queue::Item;
 use hub_core::releases::{self, page, App, Releases};
 use hub_core::session_actions::{Runner, System};
-use hub_core::table::{Row, View};
+use hub_core::table::View;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -542,7 +542,7 @@ mod tests {
             })
             .to_vec();
         let q = Query::from(view(&[("app", "game"), ("rcq", "channel:prod"), ("q", "")]));
-        let v: Value = serde_json::from_str(&render(&s, &q)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();
         assert_eq!(projects(&v).len(), 2, "the Apps table keeps its own view");
         let ch = &v["app"][1]["parts"][0];
         assert_eq!(ch["rows"].as_array().unwrap().len(), 1);
@@ -573,7 +573,8 @@ mod tests {
             errors: vec![],
             at: 0,
         };
-        let v: Value = serde_json::from_str(&app_page(&p, &view(&[("ris", "ongoing")]))).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&app_page(&p, &view(&[("ris", "ongoing")]))).unwrap();
         let ids: Vec<&str> = v["page"]
             .as_array()
             .unwrap()
