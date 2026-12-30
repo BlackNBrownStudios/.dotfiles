@@ -1,0 +1,35 @@
+skill-deploy - link every skill in both repos into ~/.claude/skills.
+
+The fixer for skill-drift's UNDEPLOYED finding. ~/.claude/skills is a plain
+untracked directory of hand-made symlinks pointing back into ~/.dotfiles and
+~/.dotfiles-private. Nothing ever created it from the repos, so "add a skill"
+silently had a second step: remember to symlink it. Forgetting is invisible -
+the SKILL.md is committed, merged, and bulleted in CLAUDE.md, but the agent
+never sees it, because a skill is only reachable if a link exists.
+
+That is exactly how `comms` and `meeting-ingest` sat undeployed: both written,
+both merged, both documented, neither reachable. skill-drift found them months
+later. This script closes the loop so the detector has a one-command answer
+instead of a manual `ln -s` that is itself easy to get wrong.
+
+Idempotent by construction: an already-correct link is left alone, so this is
+safe to run from provisioning on every boot and safe to run twice.
+
+It NEVER clobbers. A name that already exists as a real directory, or as a
+link pointing somewhere unexpected, is reported as CONFLICT and skipped -
+resolving it needs a human who knows which copy is the real one. Same for a
+name present in BOTH repos: silently preferring one would create the second
+source of truth this whole split exists to avoid.
+
+Layout-agnostic. A skill is "a directory containing SKILL.md", found at any
+depth under .claude/skills, so both the flat <name>/ and the categorised
+<category>/<name>/ layouts deploy to the same flat ~/.claude/skills/<name>.
+That flattening is required, not cosmetic: Claude Code reads personal skills
+from ~/.claude/skills/<skill-name>/SKILL.md, one level only. It does follow a
+symlink there to a directory anywhere on disk, which is what lets the REPO
+organise into categories the deployed tree cannot have.
+
+Usage:
+  skill-deploy              create missing links, report what changed
+  skill-deploy --dry-run    report only, touch nothing
+  skill-deploy --quiet      print only changes and conflicts (for provisioning)

@@ -238,7 +238,9 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
                 (e.key().to_string(), serde_json::json!(parts))
             })
             .collect();
-        serde_json::json!({ "line": line, "figures": figures, "grafana": hub_core::infra::grafana() })
+        // Stats' verdict lines with their Run now, described once (`flow::stats::verdict`).
+        let said = hub_core::flow::stats::verdict(&line);
+        serde_json::json!({ "line": line, "said": said, "figures": figures, "grafana": hub_core::infra::grafana() })
     })
     .await
     .map(Json)

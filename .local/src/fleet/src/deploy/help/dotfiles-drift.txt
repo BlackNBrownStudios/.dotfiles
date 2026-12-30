@@ -1,0 +1,38 @@
+dotfiles-drift - is what is MERGED actually what is RUNNING?
+
+`stow` links ~/ at a repo working tree, so a file only goes live when the tree
+is on a commit containing it AND stow has run. Nothing reports the gap. The
+repo already documents this ("the hook layer, and why merged is not deployed",
+.dotfiles#134) after a preflight hook silently produced no output for a whole
+session. This script is the detector that doc could not point at.
+
+It found a worse instance on 2026-07-27: the private overlay's
+watch-companion-loop had been merged since June but the DEPLOYED copy was a
+stale gitignored physical file left behind by the public/private split. The
+sentinel daemon had been executing June code for six weeks. A link that already
+resolves is never replaced unattended, so the newer version could not attach on
+its own.
+
+Three checks, each a distinct failure mode:
+
+  BEHIND  the repo is checked out below origin/main, so merged work is not in
+          the working tree that ~/ points at.
+  MIRROR  a private-overlay file also exists as a REAL FILE in the public tree
+          (a deployed mirror). This is the one that hid for six weeks. It fires
+          on the duplicate itself, not only on a difference: a copy that still
+          matches is drift that has not happened yet, and the fix for both is
+          the same one - own the file in one repo and LINK to it, never copy.
+  LINK    a tracked file under a stow root has no ~/ counterpart, has one that
+          dangles ("stow has not run"), or is served by a plain copy that
+          resolves fine and silently stops following merges.
+
+Symlinks are skipped throughout. git stores them as mode 120000 blobs holding
+the link TARGET, so diffing that against a resolved file always reports a
+difference - during the 07-27 investigation that produced 15 false positives
+from systemd .wants/ entries alone, which is exactly the kind of noise that
+makes a drift report get ignored.
+
+Usage:
+  dotfiles-drift            human-readable report
+  dotfiles-drift --quiet    print nothing; exit 1 if ANY drift (for a watch)
+  dotfiles-drift --json     machine-readable

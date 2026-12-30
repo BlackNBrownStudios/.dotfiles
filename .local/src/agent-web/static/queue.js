@@ -127,94 +127,53 @@ const qcd = tblTab({
   body: (t) => { const x = qCandTbl(t.data); return x ? viewRows(x) : ""; }, render: () => qCandPaint(),
 });
 
-// The stages table on Stats (/api/flow/stats, hub-core flow/strip.rs `stats`): one row per main
-// state, its 24h in and out, its wait p50 and p90, the work it held with its share of the in-flight
-// work, and the top reason work stops there, on the shared table under the `f` view keys. A blank
-// cell is a figure the snapshot lacks, never a 0. flowQ reads it only while Stats shows (dashboards
-// rule 10) and qStats paints it in #flow-stats, under the head and verdict lines.
+// The stages table on Stats (/api/flow/stats): one row per main state, described once in hub-core
+// (flow/stats.rs `stages`, the `f` table of the section it sends, or the line saying why the
+// snapshot was not read), its figures blank where the snapshot lacks them, never a 0. flowQ reads it
+// only while Stats shows (dashboards rule 10) and qStats paints it in #flow-stats, under the head
+// and verdict lines.
 const STATS_API = "/api/flow/stats";
-const statLabels = {
-  stage: ["stage"], in: ["in 24h", "n"], out: ["out 24h", "n"], p50: ["wait p50", "n"], p90: ["wait p90", "n"],
-  work: ["work held", "n"], share: ["share", "n"], reason: ["top reason"],
-};
-const statNum = (v, f = String) => `<td class="n">${v == null ? "" : esc(f(v))}</td>`;
-const statCells = {
-  stage: (x) => `<td>${esc(shownFull(x.label))}</td>`,
-  in: (x) => statNum(x.in_24h), out: (x) => statNum(x.out_24h),
-  p50: (x) => statNum(x.wait_p50_min, dur), p90: (x) => statNum(x.wait_p90_min, dur),
-  work: (x) => statNum(x.work_min, dur), share: (x) => statNum(x.work_pct, (n) => n + "%"),
-  reason: (x) => `<td>${x.reason ? esc(`${shownFull(x.reason)} ${x.reason_n}`) : ""}</td>`,
-};
+const qStatsTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "f");
 const stg = tblTab({
   tab: "flow", id: "flow-st", el: "flow-stats", on: "flow", pre: "f", api: STATS_API,
   hint: "search a stage or a reason",
   // Its own block, so a sort or search here is its view and not the stage table's (table.js tblOf).
   wrap: (h) => `<div data-tbl="f">${h}</div>`,
-  body: (t) => tableRows(t.data, statLabels, statCells, "No stage in the snapshot."),
-  render: () => statsPaint(),
+  table: (t) => qStatsTbl(t.data)?.view,
+  body: (t) => { const x = qStatsTbl(t.data); return x ? viewRows(x) : ""; },
+  render: () => qFlowPaint(stg, "flow-stats", "Stages"),
 });
 
-// The table once read, else why it was not (an unread snapshot is never a table of blanks).
-function statsHtml() {
-  const d = stg.data, why = stg.err || d?.error;
-  return why ? errPanel(`Stages ${NOT_READ}: ${why}`) : d ? stg.html() : `<div class="muted">reading</div>`;
-}
-
-// A view change on the stages repaints their table alone, around a search in use.
-function statsPaint() {
-  if (!$("flow-stats")) return;
-  if (!stg.repaint()) paint($("flow-stats"), statsHtml(), qst.open);
-}
-
-// The lanes table on Stats (/api/flow/lanes, hub-core flow/lanes.rs): each live item's time in
-// each in-flight step over the last 24h, longest in its current step first, a row's title opening
-// the item. The shared table under the `l` view keys, in a fold under the picked entry's figures;
-// flowQ reads it only while Stats shows (dashboards rule 10) and qStats paints it in #flow-lanes.
-const LANES_K = "lanes";
+// The lanes on Stats (/api/flow/lanes): a fold, described once in hub-core (flow/lanes.rs
+// `section`), counting the live items and holding the note on when the record was read over the
+// `l` table: each item's time in each in-flight step over the last 24h, longest in its current
+// step first, a row's title opening the item. flowQ reads it only while Stats shows (dashboards
+// rule 10) and qStats paints it in #flow-lanes.
 const LANES_API = "/api/flow/lanes";
-// The stage columns' labels come with the read (`cols`, in IN_FLIGHT order).
-const LANE_STEPS = ["queued", "running", "review"];
-const laneLabels = (d) => ({
-  title: ["item"], project: ["project"], step: ["now"], here: ["here", "n"],
-  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [shownFull(d?.cols?.[i]) || k, "n"]])),
-});
-const laneCells = {
-  title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}" title="${esc(shownFull(x.title))}">${esc(x.title?.text || x.slug)}</a></td>`,
-  project: (x) => `<td>${esc(x.project)}</td>`,
-  step: (x) => `<td>${esc(shownFull(x.label))}</td>`,
-  here: (x) => `<td class="n">${esc(dur(x.here_min))}</td>`,
-  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, (x) => `<td class="n">${x.min[i] ? esc(dur(x.min[i])) : ""}</td>`])),
-};
+const qLanesTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "l");
 const lnt = tblTab({
   tab: "flow", id: "flow-ln", el: "flow-lanes", on: "flow", pre: "l", api: LANES_API,
   hint: "search, or project:dotfiles step:running",
   wrap: (h) => `<div data-tbl="l">${h}</div>`,
-  head: (t) => lanesNote(t.data),
-  body: (t) => tableRows(t.data, () => laneLabels(t.data), laneCells, "No live item in the record."),
-  render: () => lanesPaint(),
+  table: (t) => qLanesTbl(t.data)?.view,
+  body: (t) => { const x = qLanesTbl(t.data); return x ? viewRows(x) : ""; },
+  render: () => qFlowPaint(lnt, "flow-lanes", "Lanes"),
 });
+// page.js viewTable draws each table of the two sections through its tblTab: its bar and repaint.
+VIEW_TABS.set(stg.id, stg);
+VIEW_TABS.set(lnt.id, lnt);
 
-// Over the bar: when the record was read (each row's step and minutes are as of then, `here` its
-// whole stay so far, the stage columns the last 24h), then the live items it does not hold yet.
-const plural = (n, w) => `${n} live item${n === 1 ? "" : "s"} ${w}`;
-function lanesNote(d) {
-  if (!d) return "";
-  const at = d.as_of ? `As of ${clock(d.as_of * 1000)}: here is the whole stay, each stage the last 24h.` : "";
-  const miss = [d.newer && plural(d.newer, "queued since then"), d.unrecorded && plural(d.unrecorded, "missing from the record")].filter(Boolean).join(", ");
-  return at || miss ? `<div class="cline muted">${esc([at, miss && miss + "."].filter(Boolean).join(" "))}</div>` : "";
+// One Stats section as hub-core describes it, else why it was not read (a failed read is never a
+// table of blanks), else that it is being read.
+function qFlowHtml(t, what) {
+  const sec = t.data?.page?.[0];
+  return sec ? viewParts(sec.parts, qst.open) : t.err ? errPanel(`${what} ${NOT_READ}: ${t.err}`) : `<div class="muted">reading</div>`;
 }
 
-// The fold: its table once read, else why it was not (an unread record is never an empty table).
-function lanesFold(open) {
-  const d = lnt.data, why = lnt.err || d?.error;
-  const body = why ? errPanel(`Lanes ${NOT_READ}: ${why}`) : d ? lnt.html() : `<div class="muted">reading</div>`;
-  return cfold(LANES_K, `Items by time in stage${d?.table ? ", " + d.table.total : ""}`, body, open);
-}
-
-// A view change on the lanes repaints their fold alone, around a search in use.
-function lanesPaint() {
-  if (!$("flow-lanes")) return;
-  if (!lnt.repaint()) paint($("flow-lanes"), lanesFold(qst.open), qst.open);
+// A view change on one section repaints it alone, around a search in use.
+function qFlowPaint(t, el, what) {
+  if (!$(el)) return;
+  if (!t.repaint()) paint($(el), qFlowHtml(t, what), qst.open);
 }
 
 // The rail (flow.js) above the table: /api/flow is hub-core's `flow::Rail` over the live
@@ -368,6 +327,10 @@ function qMin(m) {
   if (m < 1440) return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}`;
   return `${Math.floor(m / 1440)}d${Math.floor((m % 1440) / 60)}h`;
 }
+
+// A verdict line's Run now on Stats (hub-core flow/stats.rs `verdict` puts a `runner` control under each
+// line whose Do is a runner's pass): that runner's run, which refreshes the rail when it answers.
+VIEW_CTL.runner = (c) => actBar(`flow:${c.target}`, ["runner-run"], { target: c.target }, refreshQueue, { label: `Run ${c.target} now` });
 
 // A running row's phase beside its title (flow::items marks it `qphase`): its one pane's
 // count, read here because the panes are the page's (st.agents), not the queue read's.
@@ -570,7 +533,7 @@ function qStats(r) {
   if (!r) return "";
   const p = qPick(), e = p?.[0];
   const figs = e && !qIsChip(e.key) ? railFigures(qfl.data, e, qst.open) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
-  return `<div id="sec-stats">${railStats(r)}<div id="flow-stats">${statsHtml()}</div>${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
+  return `<div id="sec-stats">${railStats(r, qfl.data?.said)}<div id="flow-stats">${qFlowHtml(stg, "Stages")}</div>${figs}<div id="flow-lanes">${qFlowHtml(lnt, "Lanes")}</div></div>`;
 }
 
 function qPanelHead() {
