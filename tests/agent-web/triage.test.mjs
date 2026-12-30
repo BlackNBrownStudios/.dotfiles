@@ -233,8 +233,8 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await shown();
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
-  run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "agentctl-inbox-triage --report --json: no such command" }] }); tri.render();`);
-  assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "notes inbox-triage --report --json: no such command" }] }); tri.render();`);
+  assert.match(panel.innerHTML, /<div class="kb-card err">not read: notes inbox-triage --report --json: no such command<\/div>/);
 });
 
 
