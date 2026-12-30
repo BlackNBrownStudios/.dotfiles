@@ -5,8 +5,33 @@
 use super::{Bottlenecks, Queue, Scorecard};
 use crate::agent_lanes::Lanes;
 use crate::display::Shown;
-use crate::table::Row as _;
+use crate::table::{PhoneTable, Row as _};
 use crate::view::{Col, Head, Part, Row, Section, Table, Tone};
+
+/// Bottlenecks' phone card: the bottleneck titles it, its hours and its detail sit under it.
+pub(crate) const BOTTLENECKS: PhoneTable = PhoneTable {
+    columns: &["what", "h", "unit", "detail"],
+    lead: "what",
+    glance: &["h", "detail"],
+    status: "",
+};
+
+/// Queue's phone card: the project titles it, with its done and failed counts and its median wait.
+pub(crate) const QUEUE: PhoneTable = PhoneTable {
+    columns: &[
+        "project",
+        "done",
+        "ok",
+        "failed",
+        "cancelled",
+        "prs",
+        "wait",
+        "to_pr",
+    ],
+    lead: "project",
+    glance: &["done", "failed", "wait"],
+    status: "",
+};
 
 /// Every section in the layout's order.
 pub fn page(s: &Scorecard) -> Vec<Section> {
@@ -137,12 +162,12 @@ fn bottlenecks(s: &Scorecard) -> (Head, Vec<Part>) {
         .collect();
     let mut parts = vec![Part::table(Table {
         id: "scorecard-bottlenecks",
-        cols: vec![
+        cols: BOTTLENECKS.roled(vec![
             Col::new("what", "Bottleneck", false, 0).grows(26, 34),
-            Col::new("h", "Hours", true, 0),
+            Col::new("h", "Hours", true, 0).named(),
             Col::new("unit", "Unit", false, 2),
             Col::new("detail", "Detail", false, 1).flex(20),
-        ],
+        ]),
         rows,
         empty: Some(Shown::note("no hours lost")),
         ..Table::default()
@@ -205,16 +230,16 @@ fn queue(s: &Scorecard) -> (Head, Vec<Part>) {
         Part::labelled("Active now:", &active, Tone::Plain),
         Part::table(Table {
             id: "scorecard-queue",
-            cols: vec![
+            cols: QUEUE.roled(vec![
                 Col::new("project", "Project", false, 0).flex(14),
-                Col::new("done", "Done", true, 0),
+                Col::new("done", "Done", true, 0).named(),
                 Col::new("ok", "OK", true, 3),
-                Col::new("failed", "Failed", true, 2),
+                Col::new("failed", "Failed", true, 2).named(),
                 Col::new("cancelled", "Cancelled", true, 3),
                 Col::new("prs", "PRs", true, 1),
-                Col::new("wait", "Wait median", true, 4),
+                Col::new("wait", "Wait median", true, 4).named(),
                 Col::new("to_pr", "To PR median", true, 1),
-            ],
+            ]),
             rows,
             empty: Some(Shown::note("no project finished an item")),
             ..Table::default()
@@ -245,19 +270,22 @@ fn models(l: &Lanes) -> (Head, Vec<Part>) {
         ("redo", "Redo"),
         ("per_pr", "$/PR"),
     ];
+    let phone = crate::table::phone_table::<crate::agent_lanes::Lane>();
     let cols = crate::agent_lanes::Lane::COLUMNS
         .iter()
         .map(|k| {
             let name = names.iter().find(|(c, _)| c == k).map_or(*k, |(_, n)| *n);
             let num = !matches!(*k, "harness" | "model");
             let c = Col::new(k, name, num, 0);
-            if *k == "model" {
-                c.flex(16)
+            let c = if *k == "model" { c.flex(16) } else { c };
+            if num && phone.glance.contains(k) {
+                c.named()
             } else {
                 c
             }
         })
         .collect();
+    let cols = phone.roled(cols);
     let rows = l
         .rows
         .iter()

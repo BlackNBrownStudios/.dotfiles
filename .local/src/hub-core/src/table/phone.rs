@@ -17,6 +17,18 @@ pub struct PhoneTable {
     pub status: &'static str,
 }
 
+impl PhoneTable {
+    /// A page table's columns, each carrying the phone role this layout gives its key.
+    pub fn roled(&self, cols: Vec<crate::view::Col>) -> Vec<crate::view::Col> {
+        cols.into_iter()
+            .map(|c| crate::view::Col {
+                role: role_of(c.key, self.lead, self.status, self.glance),
+                ..c
+            })
+            .collect()
+    }
+}
+
 impl Summary {
     /// The table a page draws from only some of its rows' columns: those columns, with that page's own phone roles.
     pub fn drawn_as(&mut self, t: &PhoneTable) {
@@ -121,6 +133,8 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::departments::Product>(),
         phone_table::<crate::session_table::SessionRow>(),
         phone_table::<crate::agent_lanes::Lane>(),
+        crate::scorecard::BOTTLENECKS,
+        crate::scorecard::QUEUE,
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),

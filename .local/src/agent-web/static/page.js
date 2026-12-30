@@ -88,7 +88,7 @@ function viewRows(t, under = () => "") {
   if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
-  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.lead ? "lead" : "" })) };
+  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.role || (c.lead ? "lead" : "") })) };
   return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 

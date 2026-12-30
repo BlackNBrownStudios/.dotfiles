@@ -1061,8 +1061,23 @@ const vital = (question, tone, part) => ({ question: shown("title", question), t
 const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
 const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
+// Scorecard: /api/scorecard as scorecard.rs serves it, the page hub_core::scorecard::page describes. Its Bottlenecks, Queue and
+// Models are page tables with no view, so their phone roles come from hub-core (scorecard::BOTTLENECKS, QUEUE, agent_lanes::Lane).
+const scTable = (id, keys, nums, rs) => ({ kind: "table", pre: "", id, hint: "", cols: vcols(keys, nums), rows: rs, empty: shown("note", "none") });
+const scSection = (id, name, parts) => ({ id, head: { name: shown("title", name), count: "4", tone: "plain" }, parts });
+const scorecard = {
+  at: NOW,
+  page: [
+    scSection("bottlenecks", "Bottlenecks", [scTable("scorecard-bottlenecks", ["what", "h", "unit", "detail"], ["h"],
+      rows(4, (i) => vrow([`${pick(["CI wait", "Red reruns", "Queue wait", "Review"], i)} ${SLUGS[i]}`, `${(4.2 - i).toFixed(1)}`, pick(["runs", "items"], i), TEXT[i]])))]),
+    scSection("queue", "Queue", [scTable("scorecard-queue", ["project", "done", "ok", "failed", "cancelled", "prs", "wait", "to_pr"], ["done", "ok", "failed", "cancelled", "prs", "wait", "to_pr"],
+      rows(4, (i) => vrow([pick(PROJECTS, i), `${20 - i}`, `${18 - i}`, `${i}`, "0", `${15 - i}`, `${3 + i}m`, `${9 + i}m`])))]),
+    scSection("models", "Models", [scTable("scorecard-models", ["harness", "model", "items", "landed", "redo", "per_pr"], ["items", "landed", "redo", "per_pr"],
+      rows(4, (i) => vrow(["claude", `claude-opus-5-${i}`, `${30 - i}`, `${25 - i}`, `${i}`, `$${(1.5 + i).toFixed(2)}`])))]),
+  ],
+};
 export const FIXTURES = {
-  "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
+  "/api/scorecard": scorecard, "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
   "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),

@@ -23,6 +23,7 @@ use crate::vitals::{self, Vitals};
 
 mod page;
 pub use page::page;
+pub(crate) use page::{BOTTLENECKS, QUEUE};
 
 pub const BOTTLENECK_ARGV: [&str; 3] = ["fleet-bench", "bottleneck", "--json"];
 pub const QUEUE_ARGV: [&str; 3] = ["fleet-bench", "queue", "--json"];

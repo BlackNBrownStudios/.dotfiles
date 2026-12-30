@@ -542,6 +542,10 @@ pub struct Col {
     /// A table with no view's title column: the web stamps its rows as phone cards under it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
+    /// How a phone card draws the column (`lead`, `status`, `glance`; empty waits for a tap), from the table's one
+    /// `PhoneTable` (`PhoneTable::roled`), so the web's card renderer reads it as it does a Summary column's `role`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub role: &'static str,
 }
 
 impl Col {

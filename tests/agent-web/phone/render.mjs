@@ -111,6 +111,9 @@ const TABS = [
   { tab: "schedules", row: `#sched-body ${DATA_ROW}` },
   { tab: "costs", inner: "spend", row: `#costs-body ${DATA_ROW}` },
   { tab: "releases", row: `#releases ${DATA_ROW}` },
+  { tab: "scorecard", row: `#scorecard-bottlenecks ${DATA_ROW}` },
+  { tab: "scorecard", name: "scorecard-queue", row: `#scorecard-queue ${DATA_ROW}` },
+  { tab: "scorecard", name: "scorecard-models", row: `#scorecard-models ${DATA_ROW}` },
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
 ];
@@ -132,6 +135,8 @@ const TALL = [
 const args = process.argv.slice(2);
 const control = args.includes("--control");
 const noKit = args.includes("--no-kit");
+// --no-page-roles drops the roles hub-core gives a page table's columns and fails unless roledPage names each table.
+const noPageRoles = args.includes("--no-page-roles");
 const wide = args.includes("--wide");
 const dark = args.includes("--dark");
 const apiAt = args.indexOf("--api");
@@ -190,6 +195,7 @@ function withRoles(body, roles, drift) {
     if (Array.isArray(v)) return v.map(walk);
     if (!v || typeof v !== "object") return v;
     const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (!v.view && Array.isArray(v.cols) && v.cols.length && v.rows?.length) return roledPage(out, roles, drift);
     if (!Array.isArray(v.columns) || !v.columns[0]?.key) return out;
     const keys = v.columns.map((c) => c.key);
     const t = byColumns.get([...keys].sort().join());
@@ -198,6 +204,16 @@ function withRoles(body, roles, drift) {
     return out;
   };
   return walk(body);
+}
+// A page table with no view (its `cols` alone) draws as phone cards only from the roles hub-core gives its columns
+// (PhoneTable::roled), so one with no lead role, or none matching a hub-core table, fails by its id.
+function roledPage(t, roles, drift) {
+  const keys = t.cols.map((c) => c.key);
+  const m = roles.find((r) => [...r.columns].sort().join() === [...keys].sort().join());
+  if (noPageRoles) t.cols = t.cols.map((c) => ({ ...c, role: "", lead: false }));
+  else if (m) t.cols = t.cols.map((c) => ({ ...c, role: c.key === m.lead ? "lead" : c.key === m.status ? "status" : m.glance.includes(c.key) ? "glance" : "" }));
+  if (!t.cols.some((c) => c.role === "lead" || c.lead)) drift.add(`page table ${t.id || "(no id)"} has no lead role (columns [${keys}]): list it in hub-core phone_tables() and give its cols PhoneTable::roled`);
+  return t;
 }
 function driftLine(keys, roles) {
   const near = roles.map((t) => ({ t, shared: t.columns.filter((k) => keys.includes(k)).length })).sort((a, b) => b.shared - a.shared)[0]?.t;
