@@ -71,8 +71,8 @@ EOF
   echo '{}' >"$HOME/.config/agent-web/oauth.json"
   : >"$HOME/.config/agent-web/env"
   : >"$HOME/.config/systemd/user/agent-web.service"
-  lease_keys_all
   owners_all
+  lease_keys_all
 }
 
 # owners_all -> every need the owners name is met: each installer tool linked, a dead-man URL, no watch
