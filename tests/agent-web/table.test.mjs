@@ -142,7 +142,7 @@ test("a tab that sets its view keys itself opens page 1 too, and leaves another 
 
 const heads = (roles) => roles.map((role, i) => ({ dataset: { role, label: "col" + i } }));
 const cells = (n) => Array.from({ length: n }, (_, i) => ({ dataset: {}, textContent: "text" + i, querySelector: () => null }));
-const trOf = (c) => ({ cells: c, dataset: {}, textContent: c.map((x) => x.textContent).join(""), classList: { add(k) { this[k] = true; } } });
+const trOf = (c) => ({ cells: c, dataset: {}, textContent: c.map((x) => x.textContent).join(""), classList: { add(k) { this[k] = true; } }, style: { setProperty(k, v) { this[k] = v; } } });
 const tableOf = (roles, rows) => ({ rows: [trOf(heads(roles)), ...rows], classList: { add(k) { this[k] = true; } } });
 
 test("a table is stamped from its own headers, and a row of another shape is left alone", () => {
@@ -152,6 +152,7 @@ test("a table is stamped from its own headers, and a row of another shape is lef
   assert.equal(t.classList.tphone, true);
   assert.equal(t.rows[0].dataset.phone, "head");
   assert.equal(row.dataset.phone, "row");
+  assert.equal(row.classList["kb-rowcard"], true, "a phone row is web-kit's card");
   assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "glance", "rest"]);
   assert.deepEqual(row.cells.map((c) => c.dataset.label), ["col0", "col1", "col2"]);
   assert.equal(detail.dataset.phone, undefined);
@@ -163,7 +164,25 @@ test("a cell holding a control is never hidden, whatever its column", () => {
   row.cells[2].querySelector = () => ({});
   ctx.subject = t;
   run("tblStamp(subject)");
-  assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "glance"]);
+  assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "act"], "its buttons are the card's foot");
+  const held = trOf(cells(3));
+  held.cells.forEach((c) => { c.querySelector = () => ({}); });
+  ctx.subject = tableOf(["lead", "status", "glance"], [held]);
+  run("tblStamp(subject)");
+  assert.deepEqual(held.cells.map((c) => c.dataset.role), ["lead", "status", "act"], "a title or a state drawn as a button keeps its place");
+});
+
+test("a card's state is not one of its facts, and the last fact shown takes the rest of the line", () => {
+  const row = trOf(cells(5)), t = tableOf(["lead", "status", "glance", "glance", "glance"], [row]);
+  row.cells[4].textContent = "-";
+  ctx.subject = t;
+  run("tblStamp(subject)");
+  assert.equal(row.style["--facts"], 2);
+  assert.deepEqual(row.cells.map((c) => "last" in c.dataset), [false, false, false, true, false]);
+  row.cells[4].textContent = "now";
+  run("tblStamp(subject)");
+  assert.equal(row.style["--facts"], 3, "a redraw counts them again");
+  assert.deepEqual(row.cells.map((c) => "last" in c.dataset), [false, false, false, false, true]);
 });
 
 test("a glance with nothing in it is marked empty, so a phone row does not read the same \"-\" as every other", () => {
@@ -224,7 +243,7 @@ test("every literal hand-written table header names a lead, a glance once it has
       read++;
       if (KEEPS_COLUMNS(h)) continue;
       assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-      const glances = (h.match(/data-role="glance"/g) || []).length;
+      const glances = (h.match(/data-role="(?:glance|status)"/g) || []).length;
       assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
       // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
       assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);

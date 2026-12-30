@@ -50,11 +50,12 @@ with_roster() {
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the classifier its
 # harness map entry or run type names (fleet src/dispatch/runend.rs); nothing when there is none or no record is found.
 # The paths are passed, so a caller's (a test's) shell value is the one read.
-item_end() {
-  dispatch_store item-end --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
+item_end() { end_store item-end <<<"$1"; }
+# end_store <op> [args] -- a store op that reads runs' ends by item_end's classifiers, given the record paths item_end reads.
+end_store() {
+  dispatch_store "$@" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
     --codex-sessions "$CODEX_SESSIONS" --codex-jq "$CODEX_ROLLOUT_JQ" --oc-db "$OC_DB" --oc-jq "$OC_SESSION_JQ" \
-    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
-}
+    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}"; }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
@@ -102,9 +103,6 @@ pr_fj() {
   case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
 }
 
-# plan_land_args <item json> -> ` --plan <file> --phase '<line>'` for an item holding one open phase of a plan (agent-land
-# ticks that box when it lands), else nothing: the land brief and reap's landing name it (fleet src/dispatch/validate.rs).
-plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (the pipeline), promote's from promote.rs. An event naming a
@@ -333,7 +331,7 @@ resumes() { harness_flag "$1" resume; }
 # harness_flag <harness> <key> -- that key is true in the harness's map entry.
 harness_flag() { jq -e --arg h "$1" --arg k "$2" '.harnesses[$h][$k] == true' "$HARNESSES" >/dev/null 2>&1; }
 
-# is_canary <item json> -- the item is a fleet-bench canary (CANARY_JQ): it replays a merged PR and is scored fresh.
+# is_canary <item json> -- the item is a canary (CANARY_JQ): a replay of a merged PR, which the deleted canary command queued.
 is_canary() { jq -e "$CANARY_JQ"' canary_item' <<<"$1" >/dev/null 2>&1; }
 
 # harness_sandbox <harness> -> the lane sandbox profile its runs are held to (its `sandbox` in the map), or nothing.
@@ -531,8 +529,8 @@ main() {
       shift; local room_line='' room_picks=0 room_held='' room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
+      # After the pass, under its lock: what stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || "$SPLIT_BIN/fleet-dispatch" adopt-prs >/dev/null || true

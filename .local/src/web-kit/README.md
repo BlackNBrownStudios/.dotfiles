@@ -10,7 +10,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
 | `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
-| `components.css` | The primitives a page draws by class: `.kb-card`, `.kb-tiles` and `.kb-tile`, `.kb-badge`, `.kb-scroll`, with their tones and phone layout. Needs `tokens.css` |
+| `components.css` | The primitives a page draws by class: `.kb-card`, `.kb-tiles` and `.kb-tile`, `.kb-badge`, `.kb-scroll` and `.kb-rowcard`, with their tones and phone layout. Needs `tokens.css` |
 | `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `pageHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `dialog`, `sheet` and the dialog calls, `esc` |
 | `inter.woff2`, `jetbrains-mono.woff2` | Latin-subset fonts, with their OFL licences beside them |
 
@@ -105,6 +105,7 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 | `.kb-tiles` | A grid of KPI tiles, as many across as fit at 104px or more | `<div class="kb-tiles">tiles</div>` |
 | `.kb-tile` | One KPI: a label (`.tl`) over its value (`.tv`), with an optional unit or split (`.ts1`) right after the value, drawn inline beside it in muted text (ui.md rule 8). `--c` (inline style) or `data-tone` hues the value; `.on` marks the selected one. A `<button>` filters, an `<a>` links | `<button class="kb-tile on" data-tone="bad"><span class="tl">STUCK</span><span class="tv">3</span></button>` |
 | `.kb-badge` | A count on a tab or a button, in the broken hue unless `data-tone` says `ok` or `warn` | `<span class="kb-badge">2</span>` |
+| `.kb-rowcard` | One record of a list at phone width (ui.md rule 9); above 760px it styles nothing, so the dense table stands. The row carries the class and `--facts`, how many facts it shows; each child a `data-role`: `lead` (title), `status` (state, a pill), `glance` (a fact, the last with `data-last`), `act` (buttons) or `rest` (shown only opened). `.tx` opens it: each column a line, named by its `data-label` | `<tr class="kb-rowcard" style="--facts:1"><td data-role="lead">Name</td><td data-role="status">ok</td><td data-role="glance" data-last>2h</td></tr>` |
 | `.kb-scroll` | A box whose content can be wider than it (a table, a strip of tabs or tiles): it scrolls sideways and shades each edge with more beyond it, since a phone or an overlay scrollbar shows no bar until it moves. The covers that hide a shade at its end are drawn in `--kb-scroll-bg`, the colour under the box: `.kb-card` sets it, a site's own panel sets it too, and the page's `--bg` is the default. Fill the box with `background-color`, never the `background` shorthand, which drops the shades | `<div class="kb-card kb-scroll"><table>...</table></div>` |
 
 A tile's `.tl`, `.tv` and `.ts1` are defined only inside `.kb-tile`, so a site may use those names for something else elsewhere. `errPanel`'s `card` option draws `kb-card`, so a site that passes it serves `components.css`: a pinned site adds the name to its `kit.lock` `files` and bumps.

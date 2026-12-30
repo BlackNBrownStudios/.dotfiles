@@ -183,6 +183,7 @@ impl Row for Consumer {
     const FACETS: &'static [&'static str] = &["priority"];
     const LEAD: &'static str = "consumer";
     const GLANCE: &'static [&'static str] = &["priority", "status"];
+    const STATUS: &'static str = "status";
 
     fn val(&self, col: &str) -> Val {
         Val::Text(self.show(col).to_string())

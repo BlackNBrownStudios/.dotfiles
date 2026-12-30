@@ -1418,7 +1418,7 @@ pub fn board(
             .into_iter()
             .filter(|col| cols.contains(&&*col.key))
             .map(|col| table::Column {
-                role: table::role_of(&col.key, cols[0], CUT_GLANCE).into(),
+                role: table::role_of(&col.key, cols[0], "", CUT_GLANCE).into(),
                 ..col
             })
             .collect(),

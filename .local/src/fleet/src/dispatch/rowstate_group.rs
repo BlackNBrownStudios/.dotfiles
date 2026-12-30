@@ -12,6 +12,8 @@ pub(super) struct Facts<'a> {
     pub(super) coming: Option<&'a str>,
     /// The row that ranks ahead of it in its area.
     pub(super) ahead: Option<&'a str>,
+    /// The item that changes a file its work changes.
+    pub(super) file: Option<&'a str>,
     /// What a clear gate would leave in the way, as a reason key and what it names.
     pub(super) besides: Option<(&'static str, &'a str)>,
 }
@@ -97,6 +99,7 @@ pub(super) fn of(f: &Facts) -> Group {
     let besides = || f.besides.map(|(reason, on)| blocked(reason, on));
     open.or_else(|| gate(f.coming.into_iter()))
         .or_else(|| f.ahead.map(|id| blocked("area", id)))
+        .or_else(|| f.file.map(|by| blocked("file", by)))
         .or_else(besides)
         .unwrap_or_else(|| date(f))
 }
@@ -135,6 +138,7 @@ mod tests {
             open: open.iter().map(|t| (*t, false)).collect(),
             coming: None,
             ahead: None,
+            file: None,
             besides,
         });
         (g.group, g.reason, g.on)
@@ -169,6 +173,7 @@ mod tests {
             open: vec![("at/2026-13-01", true)],
             coming: None,
             ahead: None,
+            file: None,
             besides: None,
         });
         assert_eq!((g.group, g.reason), ("blocked", "gate"));

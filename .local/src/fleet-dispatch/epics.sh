@@ -15,8 +15,8 @@
 # The board's daily intake cap does hold that story row (agent-queue story_owed, #3975), and then nothing
 # is queued: the pass logs the held epics by reason once, and the next pass tries again. A gated board's
 # evidence gate admits the row from this runner alone (notes-gate-verify-check, ar-7586).
-# Its item carries needs:lease: the brief counts rows with `fleet-dispatch row-state --dry-run --json`, which
-# reads the fleet lease holder's live state, so placement (lease.rs) starts it only there (verify-ar-8419-4 on a worker, ar-9407).
+# Its item carries needs:fleet-ssh: the brief reads the fleet lease holder's live state over ssh, which only the
+# tools lease holder may do (verify-ar-8419-4 on a worker, ar-9407; lease.rs).
 reconcile_epics() {
   local board landed prof project id done_ title slug again out rc why r ev
   local -A held=() nheld=() seen=()
@@ -34,7 +34,7 @@ reconcile_epics() {
     epic_verify_slug "$prof" "$id" "$done_" || { epic_gaps_live "$prof" "$id" || agent-queue show "$slug" --json 2>/dev/null </dev/null | dispatch_store epic-spent-ask --project "$project" --profile "$prof" --id "$id" --done "$done_" --title "$title"; continue; }
     out=$({ epic_verify_task "$prof" "$project" "$id" "$title" "$ev"; epic_again_note "$again" "$prof" "$project" "$id"; } \
 | AGENT_QUEUE_START=0 agent-queue add --project "$project" --slug "$slug" --epic "$id" \
-      --title "check(epics): verify $id $title" --priority high --tags "verify needs:lease" --from auto:epics 2>&1); rc=$?
+      --title "check(epics): verify $id $title" --priority high --tags "verify needs:fleet-ssh" --from auto:epics 2>&1); rc=$?
     if [ "$rc" -eq 0 ]; then
       logline "queued $slug: every leaf of epic $id on $project has landed"
     elif [ "$rc" -eq "$AQ_EX_GATED" ]; then

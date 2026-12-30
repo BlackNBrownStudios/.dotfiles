@@ -334,7 +334,7 @@ test("from 900px an open session lists the table's rows beside it, the open one 
   await run(`openSession("hub/b:1-id")`);
   const html = boxes.side.innerHTML;
   assert.equal((html.match(/class="srow/g) || []).length, 3, "every row of the table's page");
-  assert.match(html, /<button class="srow on" data-key="hub\/b:1">/, "the open session is marked");
+  assert.match(html, /<button class="srow kb-rowcard on" data-key="hub\/b:1">/, "the open session is marked");
   assert.match(html, /data-ts=/, "the state chips filter it");
   assert.deepEqual(plain(run("__asked")), [], "a read table that holds the open session is not read again to draw it");
   await new Promise(setImmediate);
@@ -508,6 +508,7 @@ test("on a phone the Sessions tab draws the compact rows in place of the table, 
   const h = body();
   assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one compact row each");
   assert.doesNotMatch(h, /<table|<tr/, "phone: no wide table");
+  assert.doesNotMatch(h, /class="panel"/, "phone: no box round the cards");
   mqPhone.matches = false;
 });
 

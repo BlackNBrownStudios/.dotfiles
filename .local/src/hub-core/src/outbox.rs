@@ -77,6 +77,7 @@ impl Row for Step {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "line";
     const GLANCE: &'static [&'static str] = &["action", "when"];
+    const STATUS: &'static str = "action";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("filed", "the line became a row on a board"),
         ("dup", "the line matched a row already filed"),

@@ -1,16 +1,15 @@
 //! Whether a source, a model's own route or a ladder harness takes a start now: the one answer the
-//! route, the canary return, the trainee floor and a direct run read, so what would refuse a start
+//! route, the trainee floor and a direct run read, so what would refuse a start
 //! skips the pick instead of failing on every pass.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
-//! source-held H M SRC                    why SRC takes no start of harness H's model M now, exit 0, or nothing and exit 1 (canary-return.sh)
 //! ladder-open H                          why H takes no more ladder rows, exit 1, or nothing and exit 0 (trainee.sh)
 //! trainee-route-holds H...               a JSON object, source -> why, of each source one of whose trainee routes is refused (trainee.sh)
 //! direct-why --verdict V H M             why the pair cannot run the item on stdin directly, exit 1, or nothing and exit 0 (trainee.sh)
 
 use super::ladder;
-use super::op::{answer, item, text_out, Ops};
+use super::op::{answer, item, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
 use crate::ask::sys::Ran;
@@ -270,12 +269,6 @@ fn waiting(h: &str) -> Option<usize> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("source-held", &[], 3, |c| {
-        let s = Sources::load();
-        let (h, src) = (c.word(0, "a harness")?, c.word(2, "a source")?);
-        let why = s.held(h, c.words.get(1).map_or("", String::as_str), src);
-        Ok(why.map_or(1, |w| text_out(&w)))
-    }),
     ("ladder-open", &[], 1, |c| {
         let conf = Gate::load()?.conf;
         let h = c.word(0, "a harness")?;

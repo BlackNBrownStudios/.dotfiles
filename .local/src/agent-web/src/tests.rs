@@ -1462,5 +1462,6 @@ mod handoff;
 mod health;
 mod kept_probe;
 mod refusals;
+mod viewers;
 mod warm_list;
 mod widget_bar;

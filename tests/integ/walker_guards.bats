@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, unattended-rm, gh-login, host-power, remote-build, ansible-play,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build, ansible-play,
 # shared-state, block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -22,8 +22,7 @@ setup() {
   export PROJECT_MAP_FILE="$T/map.json"
   printf '{"paths": {"%s": "game"}}' "$T/game" >"$PROJECT_MAP_FILE"
   export HOME="$T/home" XDG_CACHE_HOME="$T/cache"
-  # AGENT_QUEUE_ITEM: a dispatched session running this file would add unattended-rm-guard denies.
-  unset XDG_CONFIG_HOME GH_CONFIG_DIR AGENT_QUEUE_ITEM
+  unset XDG_CONFIG_HOME GH_CONFIG_DIR
   mkdir -p "$HOME/.config/gh"
   echo 'github.com:' > "$HOME/.config/gh/hosts.yml"
   OTHER=0b7e5a00-0000-4000-8000-$(printf '%012x' "$BASHPID")

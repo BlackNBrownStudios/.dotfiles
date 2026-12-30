@@ -17,7 +17,7 @@ use super::ladder::harness_launcher;
 use super::op::{item, lines, text_out, verdict, Ops};
 use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
-use super::{canary, candidates, key_text, verbs};
+use super::{candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{need, say, Call};
 use crate::clock::{self, day_of, today_num};
@@ -456,7 +456,9 @@ fn counts_against_row(end: &str, line: &str) -> bool {
         return !Ere::new("(^|[[:space:]])#(at|after|ask|hold|pr|rbw|nightly|outbox)/")
             .is_match(words);
     }
-    !canary::ends().is_some_and(|e| e.unrated_end(end))
+    !sys::end_lists()
+        .map_err(|e| say(TOOL, &e))
+        .is_ok_and(|e| e.unrated_end(end))
 }
 
 /// The `failed` verdict the judge reads for the row.

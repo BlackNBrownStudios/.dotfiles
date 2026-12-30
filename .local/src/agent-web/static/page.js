@@ -26,7 +26,8 @@ const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.lab
 
 // A cell: its value in its tone, a meter before it, its full words on hover when cut.
 function viewCell(c, col) {
-  const cls = [col.num ? "n" : "", viewCls(c.tone)].filter(Boolean).join(" ");
+  // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
+  const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
   const t = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
