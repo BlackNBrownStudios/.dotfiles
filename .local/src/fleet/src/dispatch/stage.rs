@@ -75,7 +75,7 @@ pub fn parse(args: &[String]) -> Result<Ask, String> {
 }
 
 /// `^[0-9a-f]{8,40}$`
-fn is_head(h: &str) -> bool {
+pub(super) fn is_head(h: &str) -> bool {
     (8..=40).contains(&h.len()) && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

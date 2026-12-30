@@ -91,6 +91,12 @@ fn finish(args: &[String]) -> Result<String, String> {
     if worker.is_empty() {
         stage::record(root, &[&format!("factory_stage={source}")])?;
     }
+    if !a.pr.is_empty() && !key_text(&it, "pr").split_whitespace().any(|p| p == a.pr) {
+        let refs = format!("{} {}", key_text(&it, "pr"), a.pr)
+            .trim()
+            .to_string();
+        stage::record(root, &[&format!("pr={refs}")])?;
+    }
     let next = advance(&a, source, &facts, &def)?;
     finish_worker(&worker, verdict)?;
     apply_next(&a, source, verdict, &it, &def, next)
@@ -210,6 +216,12 @@ fn arguments(root: &str, args: &[String], it: &Value) -> Result<(Ask, Facts), St
     }
     if a.head.is_empty() {
         a.head = crate::sha1::hex(key_text(it, "task").as_bytes());
+    }
+    if !stage::is_head(&a.head) {
+        return Err("--head must be a commit SHA".into());
+    }
+    if !a.pr.is_empty() && !agent_core::forge::pr_ref(&a.pr) {
+        return Err("--pr needs one owner/repo#N reference".into());
     }
     if !explicit_facts {
         facts = stage::facts_for(it, &a.head)?;
