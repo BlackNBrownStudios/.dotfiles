@@ -450,7 +450,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 
 - `git lfs checkout` with no paths walks every file in the tree, even when nothing changed. Given paths, it touches only those. Which files to pass comes from `git diff --name-only <old> HEAD` in each submodule, with the HEADs snapshotted before `submodule update`.
 - `git submodule update` counts a commit as present only when a ref reaches it (`rev-list <commit> --not --all`); having the object in the store is not enough. A local fetch into `FETCH_HEAD` changes nothing; it has to land on a ref.
-- That ref is `refs/wt/main` and never `refs/remotes/*`, because `wt_submodule_pushed` reads "on a remote ref" as "pushed", and a commit borrowed from the main checkout is not known to be pushed.
+- That ref is `refs/wt/main` and never `refs/remotes/*`, because `agent-core wt submodule-pushed` reads "on a remote ref" as "pushed", and a commit borrowed from the main checkout is not known to be pushed.
 - Every worktree has its own submodule object store (agent-1: 88 MB unity-core, 48 MB asset-library). Sharing one through `objects/info/alternates` would be faster still, but a `gc` in the main checkout could then delete objects the worktrees depend on, so step 7 copies instead.
 - In step 3 a slot with a live tmux session is skipped by asking tmux (45ms) before the git work check (~1s a slot, `git status` across the 150k-file submodule). With agent-1 to 9 live, that ordering was the whole silent wait.
 
@@ -459,8 +459,8 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | symptom | cause | fix |
 |---|---|---|
 | Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `wt_next_slot` (below) |
-| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`wt_merged_heads_warm`), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `wt_next_slot` on the worker (below) |
-| A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `wt_walk_heads`, the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
+| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`agent-core wt scan-warm`, into the scan file `WT_SCAN_FILE` names), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `wt_next_slot` on the worker (below) |
+| A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `walk_heads` (`.local/src/fleet/src/wt/merged.rs`), the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
 | Pane sits on `fetching and checking out...` for 20s or more | bare `git lfs checkout` over asset-library | fixed in #456 and #460 |
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |
 | `Pseudo-terminal will not be allocated because stdin is not a terminal.` | `RequestTTY yes` under `Host *` in `~/.ssh/config`; printed once per git-over-ssh connection | harmless and adds no time; still open |
@@ -475,7 +475,7 @@ Run these from the repo's main checkout. The slot search is read-only:
 
 ```bash
 bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
-main=$(wt_main_repo .); repo=$(wt_repo_name "$main")
+main=$(main_checkout .); repo=$(panel_session_name "$main")
 s=$(date +%s%3N); c=$(wt_slot_candidates "$repo" "$main"); echo "scan $(( $(date +%s%3N)-s ))ms"
 s=$(date +%s%3N); wt_next_slot "$repo" "$main" "$c"; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
 ```

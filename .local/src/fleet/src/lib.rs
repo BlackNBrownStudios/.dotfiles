@@ -46,9 +46,11 @@ pub mod kept;
 pub mod kinds;
 pub mod land;
 pub mod lane_runs;
+pub mod layout_check;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_runner;
 pub mod machine;
 pub mod moved;
 pub mod node;
@@ -70,6 +72,7 @@ pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod request;
+pub mod retired;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;
@@ -88,6 +91,7 @@ pub mod sms;
 pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
+pub mod store_fsck;
 pub mod streaks;
 pub mod switches;
 pub mod termux_lease;
@@ -100,6 +104,7 @@ pub mod version_notes;
 pub mod voice;
 pub mod web_check;
 pub mod wind_down;
+pub mod wt;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
