@@ -778,7 +778,7 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
         "CI RUNNERS",
         "CI MACHINES  all",
         "RUNNERS  3 jobs running",
-        "WAITING  all",
+        "WAITING FOR A RUNNER (",
         "Local Unity: ",
         "PIPELINES",
         "Enter opens",
