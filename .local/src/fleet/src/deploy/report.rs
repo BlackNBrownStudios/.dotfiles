@@ -4,7 +4,7 @@
 use super::classify::State;
 use super::same_content;
 use agent_core::paths::tilde;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const HELP: &str = include_str!("help/dotfiles-deploy.txt");
 
@@ -133,8 +133,9 @@ fn apply(s: &mut State) -> i32 {
     println!("dotfiles-deploy: repairing {} path(s)", s.findings.len());
     print!("{}", diffs(s));
     println!();
-    if s.apply_all() {
+    if let Some(old) = s.apply_all() {
         s.failed += reshare(&s.pub_dir);
+        wake(&old);
     }
     s.classify();
     if s.findings.is_empty() && s.failed == 0 {
@@ -171,6 +172,18 @@ fn reshare(pub_dir: &str) -> usize {
         n => {
             eprintln!("  FAIL  {n} account home entr(ies) not re-shared with ~/.claude (claude-acct link)");
             n
+        }
+    }
+}
+
+/// After the links moved (main's and every account home's), each file they resolved to before is
+/// rewritten with its own bytes, so a running session that watches it re-reads its settings
+/// through the moved link (`acct::link::wake_watchers`, ar-12459). Never a failure: the links are
+/// right either way, and a session that stays on the old file is fixed by its next start.
+fn wake(old: &[PathBuf]) {
+    for f in old {
+        if crate::acct::link::wake_watchers(f) {
+            println!("  woke      the sessions watching {}", f.display());
         }
     }
 }

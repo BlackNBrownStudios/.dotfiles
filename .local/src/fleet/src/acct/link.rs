@@ -307,6 +307,26 @@ pub fn share_all(c: &Ctx) -> usize {
     failed
 }
 
+/// Rewrite `old`, the file a SHARED entry resolved to before a relink, with its own bytes and
+/// mode: a new inode, the same content. Claude Code watches the file its settings link resolved
+/// to at start, never the link, and a link swap sends that file no event, so each running session
+/// keeps what it last read there. On 2026-12-30 the pull turned the old target into the hook-less
+/// core before the relink, and every window outside a dotfiles worktree ran no Stop hook until
+/// restarted (ar-12459). The replaced inode makes each watcher re-read through its moved link.
+/// False when `old` is not a regular file (nothing to wake) or could not be rewritten.
+pub fn wake_watchers(old: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::symlink_metadata(old) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    fs::read(old)
+        .and_then(|b| agent_core::files::replace_mode(old, &b, meta.permissions().mode() & 0o7777))
+        .is_ok()
+}
+
 /// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
 pub fn shares(path: &str) -> bool {
     path.strip_prefix(".claude/")
@@ -583,6 +603,23 @@ mod tests {
         assert!(!shares(".claude/hooks/x.sh"));
         assert!(!shares(".claude/fleet/settings.json"));
         assert!(!shares(".config/settings.json"));
+    }
+
+    #[test]
+    fn wake_watchers_gives_the_old_file_a_new_inode_with_its_bytes_and_mode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let s = Scratch::new("wake");
+        let old = s.0.join("core.json");
+        write(&old, "core");
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o640)).unwrap();
+        let ino = fs::metadata(&old).unwrap().ino();
+        assert!(wake_watchers(&old));
+        let m = fs::metadata(&old).unwrap();
+        assert_ne!(m.ino(), ino, "a watcher on the old inode gets no event");
+        assert_eq!(m.permissions().mode() & 0o7777, 0o640);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "core");
+        assert!(!wake_watchers(&s.0), "a directory has nothing to wake");
+        assert!(!wake_watchers(&s.0.join("gone.json")));
     }
 
     #[test]

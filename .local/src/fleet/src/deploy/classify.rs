@@ -993,9 +993,11 @@ mod tests {
             .map(|f| (f.status, f.path.clone()))
             .collect();
         assert_eq!(found, vec![("MISLINKED", path.clone())]);
-        assert!(
+        let core = repo.join(".claude/settings.json").canonicalize().unwrap();
+        assert_eq!(
             s.apply_all(),
-            "a moved settings.json asks for the account homes to re-share"
+            Some(vec![core]),
+            "a moved settings.json asks for the account homes to re-share and names the file it left"
         );
         assert_eq!(std::fs::read_to_string(&at).unwrap(), "fleet");
         assert_eq!(
