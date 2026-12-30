@@ -660,8 +660,8 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     let pages: [(&str, &[&str], &str); 4] = [
         ("[Work]", &["WORK ("], "HISTORY ("),
         ("[Day]", &["HISTORY (0)  h lists the days"], "WORK ("),
-        ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES ("),
-        ("[Changes]", &["CHANGES ("], "ACTIONS"),
+        ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
+        ("[Changes]", &["CHANGES", "show: [stage changes]"], "ACTIONS"),
     ];
     for (open, heads, not) in pages {
         let s = screen(&mut a, 160, 200);
