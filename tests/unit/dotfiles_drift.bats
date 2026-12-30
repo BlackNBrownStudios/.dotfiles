@@ -59,10 +59,18 @@ setup() {
 }
 
 @test "a link through a folded parent directory is clean" {
+  rm -r "$HOME/.local/bin"
+  ln -s "$DOTFILES/.local/bin" "$HOME/.local/bin"
+  run "$DRIFT"
+  assert_success
+}
+
+@test "a folded .claude serves the repo's project file, not the link row's source, and is reported" {
   rm -r "$HOME/.claude"
   ln -s "$DOTFILES/.claude" "$HOME/.claude"
   run "$DRIFT"
-  assert_success
+  assert_failure
+  assert_output --partial '.claude/settings.json'
 }
 
 @test "LINK advice attaches a new script despite existing absolute links and lets stow run" {
