@@ -528,10 +528,6 @@ function route(hash) {
   // A section that left its tab keeps the query as written: it is that section's view, not the
   // retired tab's table (`#fleet/tokens?q=x` is Costs' q). Its chip or search is added under any
   // key the link does not set (`#flow/pr?q=x` is on a PR, searched).
-  // A row's page (hub_core::links Kind::Row, `#projects/rows/<id>`) is the Tasks table searched to
-  // that id until task.js draws the page (plan why-cant-i-cliiick-lucky-kurzweil P2 drops this).
-  const row = name === "projects" && /^rows\/./i.test(arg) ? arg.slice(5) : "";
-  if (row) return { name, tab: "tasks", arg: "", query: movedQuery(query, "q=id:=" + encodeURIComponent(row)), section: "table" };
   const moved = MOVED[name + "/" + arg.toLowerCase()];
   if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: movedQuery(query, moved[2]), section: moved[1] });
   const old = Object.hasOwn(RETIRED_TAB_PAGES, name) ? RETIRED_TAB_PAGES[name] : null;

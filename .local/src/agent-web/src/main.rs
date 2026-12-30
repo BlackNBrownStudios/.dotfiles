@@ -68,6 +68,7 @@ mod sprints;
 mod stages;
 mod suites;
 mod tab_hits;
+mod task_page;
 mod tasks;
 mod widget;
 mod worklog;
@@ -414,6 +415,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints", get(sprints::get))
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
+        .merge(task_page::routes())
         .route("/api/deliverables", get(deliverables::get))
         .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
@@ -616,6 +618,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         projects::written();
         board::clear();
         sprints::clear();
+        task_page::clear();
     }
     res
 }

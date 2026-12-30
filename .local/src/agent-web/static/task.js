@@ -1,0 +1,137 @@
+"use strict";
+// A task's page, `#projects/rows/<id>` (hub_core::links Kind::Row): a board row, or a queue item
+// with no row, and its whole life from one read, /api/task/page (hub_core::task_page). Line one
+// says what the task is, its state and since when, its ETA and its PR; line two what it needs
+// and the row's priority, owner, epic and size (docs/dashboards.md rule 7). Every section and
+// fact under them is hub-core's, drawn as a record page's parts (ui.js pagePart). The heavy parts
+// read only when the reader opens one (rule 10): a session's transcript and screen, and a PR's
+// newest CI run log, each through the route that already serves it. Projects' list inner tab
+// shows this page in place of the list while the URL names a row (projects.js renderProjects).
+
+// The row or slug the URL has open, "" on the list.
+const taskId = () => pageId("projects", "rows");
+const taskPath = () => (taskId() ? "/api/task/page?k=" + encodeURIComponent(taskId()) : null);
+// open: the page's folds by key (paint keeps it); heavy: each opened heavy part's read by key,
+// { html } once read, { err } when it failed, { wait: true } while it reads.
+const tkst = { open: {}, heavy: {} };
+// How many of a session's newest transcript events the page reads; the whole conversation is its session page's.
+const TASK_TRANSCRIPT_EVENTS = 60;
+
+// A state word's hue (hub_core tasks Row::state_word, else task_page's item words).
+const TASK_STATE_HUE = { doing: "--b-working", running: "--b-working", "on a PR": "--b-working", done: "--b-done", held: "--b-parked", parked: "--b-parked", dropped: "--muted" };
+const taskChip = (w) => `<span class="chip" style="--c:var(${TASK_STATE_HUE[w] || "--b-chat"})">${esc(w || "unknown")}</span>`;
+
+// The parts of section `title` with label `label`.
+const taskParts = (d, title, label) => ((d.sections || []).find((s) => s.title === title)?.parts || []).filter((p) => p.label === label);
+const taskLink = (p) => (p.link ? `<a href="${esc(p.link)}"${p.link.startsWith("#") ? "" : ' target="_blank" rel="noopener"'}>${esc(shownFull(p.text))}</a>` : esc(shownFull(p.text)));
+
+// Line one and line two, under the breadcrumb back to the list.
+function taskHead(d) {
+  const pr = taskParts(d, "PRs, CI", "PR").find((p) => p.link);
+  const one = [`<b>${esc(d.id)}</b>`, esc(shownFull(d.title)), taskChip(d.state)];
+  if (d.since) one.push(`<span class="muted">since</span> ${esc(d.since)}`);
+  if (d.eta) one.push(`<span class="muted">lands</span> ${esc(shownFull(d.eta))}`);
+  if (pr) one.push(taskLink(pr));
+  const two = [`needs: ${esc(shownFull(d.needs) || "nothing")}`];
+  for (const label of ["Priority", "Owner", "Epic", "Size"]) {
+    const p = taskParts(d, "Row", label)[0];
+    if (p) two.push(`${esc(label.toLowerCase())} ${taskLink(p)}`);
+  }
+  return `<div class="pghead">${one.join(" ")}</div><div class="cline">${two.join(" | ")}</div>`;
+}
+
+// A heavy part's fold: shut until opened, then what its read gave.
+function taskHeavy(k, summary) {
+  const h = tkst.heavy[k];
+  const body = !h ? "" : h.wait ? `<div class="muted">Reading...</div>` : h.err ? errPanel(h.err) : h.html;
+  return cfold(k, summary, `<div class="tkheavy">${body}</div>`, tkst.open);
+}
+
+// One part, with its heavy folds: a session's transcript and screen, a PR's newest CI run log.
+function taskPart(p) {
+  const row = pagePart(p), ref = shownFull(p.text);
+  if (p.label === "Session") return row + taskHeavy("tx:" + ref, "Transcript") + taskHeavy("sc:" + ref, "Screen");
+  if (p.label === "CI" && p.link) return row + taskHeavy("ci:" + p.link, "Newest run's log");
+  return row;
+}
+
+function taskSection(s) {
+  return secHead("", s.title, null, s.parts.some((p) => p.warn) ? "warn" : "", "h3") + `<div class="panel">${s.parts.map(taskPart).join("")}</div>`;
+}
+
+function taskHtml(d) {
+  return taskHead(d) + errPanels(d.errors) + (d.sections || []).map(taskSection).join("");
+}
+
+// The heavy reads, by a fold key's kind: each answers html for the fold or throws its why.
+const TASK_HEAVY = {
+  // The newest events of the session's conversation, drawn as its session page draws them.
+  async tx(sid) {
+    const page = await query(`/api/transcript?t=${encodeURIComponent(sid)}&limit=${TASK_TRANSCRIPT_EVENTS}`, { stale: 0 });
+    const more = page.start > 0 ? `<div class="muted">The newest ${page.events.length} events; <a href="${esc(hrefTo("session", sid))}">the whole conversation</a>.</div>` : "";
+    return more + `<div class="tkconvo">${convoHtml(page.events || [])}</div>`;
+  },
+  // The pane of a session still on one (the sidebar's sessions); an ended one has none.
+  async sc(sid) {
+    const a = (st.agents || []).find((x) => x.session === sid);
+    if (!a) return `<div class="muted">No pane: the session ended or runs where this page cannot reach.</div>`;
+    const text = await query(`/api/screen?t=${encodeURIComponent(a.target)}`, { stale: 0 });
+    return `<pre class="joblog">${esc(String(text || "").replace(/\s+$/, ""))}</pre>`;
+  },
+  // The PR's newest CI run (its link is Infra's runs searched to the PR) and that run's log.
+  async ci(link) {
+    const at = link.indexOf("?");
+    const runs = await query("/api/builds" + (at < 0 ? "" : link.slice(at)), { stale: 0 });
+    const r = runs?.rows?.[0];
+    if (!r) return `<div class="muted">No CI run of this PR in the ledger's 30 days.</div>`;
+    const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
+    const text = await query("/api/builds/log?" + q, { stale: 0 });
+    return `<div class="cline">${esc(shownFull(r.title) || r.workflow || "")} <span class="muted">${esc(r.state || "")}</span></div><pre class="joblog">${esc(text || "(empty)")}</pre>`;
+  },
+};
+
+// A heavy fold opened: read it once (a failed read reads again on the next open).
+async function taskOpen(k) {
+  const h = tkst.heavy[k];
+  if (h && !h.err) return;
+  const at = k.indexOf(":"), kind = k.slice(0, at), ref = k.slice(at + 1);
+  if (!TASK_HEAVY[kind]) return;
+  tkst.heavy[k] = { wait: true };
+  taskRender();
+  try { tkst.heavy[k] = { html: await TASK_HEAVY[kind](ref) }; } catch (e) { tkst.heavy[k] = { err: e.message }; }
+  taskRender();
+}
+
+// The page, kept or read; a failed re-read keeps the last page under why. Another task's page
+// drops what the last one opened.
+let taskShown = "";
+function taskRender() {
+  const id = taskId(), el = $("p-task");
+  if (!id || st.tab !== "projects") return;
+  if (id !== taskShown) {
+    Object.assign(tkst, { open: {}, heavy: {} });
+    taskShown = id;
+  }
+  const path = taskPath(), p = queryPeek(path);
+  const mine = p && p.path === path && p.data !== undefined, err = p && p.errPath === path ? p.err : null;
+  const crumb = `<nav class="crumb" aria-label="breadcrumb"><a href="${withQuery(hrefTo("tab", "projects"), st.views.projects)}">Projects</a> <span class="muted">&gt;</span> <b>${esc(id)}</b></nav>`;
+  paint(el, crumb + (mine ? stalePanel(err) + taskHtml(p.data) : readPanel(err, "Reading the task...")), tkst.open);
+}
+
+// Read while the list inner tab shows a task's page; a queue or outbox change reads it again.
+const taskQ = queryTab("projects", {
+  shown: () => st.tab === "projects" && !!taskId(),
+  reads: () => [taskPath()],
+  keys: ["/api/task/page"],
+  draw: taskRender,
+  kinds: { queue: ["/api/task/page"], outbox: ["/api/task/page"] },
+});
+
+$("p-task").addEventListener("toggle", (e) => {
+  const d = e.target, k = d.dataset?.k;
+  if (d.open && k && d.matches?.("details")) taskOpen(k);
+}, true);
+$("p-task").addEventListener("click", (e) => {
+  const step = e.target.closest?.("[data-step]");
+  if (step) convoStep(step);
+});

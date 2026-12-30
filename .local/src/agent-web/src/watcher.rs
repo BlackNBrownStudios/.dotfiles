@@ -434,8 +434,12 @@ fn outdate_for(msg: &str) {
         QUEUE_EVENT => {
             sprints::outdate();
             board::outdate();
+            task_page::outdate();
         }
-        OUTBOX_EVENT => board::outdate(),
+        OUTBOX_EVENT => {
+            board::outdate();
+            task_page::outdate();
+        }
         SETTINGS_EVENT => {
             settings::LAST.outdate();
             costs::LAST.outdate();
