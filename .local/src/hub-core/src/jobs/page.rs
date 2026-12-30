@@ -71,7 +71,13 @@ fn result(j: &Job) -> Cell {
 }
 
 fn row(j: &Job, now: i64) -> Row {
-    let or_dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
+    let or_dash = |s: &str| {
+        if s.is_empty() {
+            "-".to_string()
+        } else {
+            s.to_string()
+        }
+    };
     let state = match j.state {
         State::Running => Tone::Ok,
         State::Queued => Tone::Warn,
@@ -129,12 +135,7 @@ fn history(name: &str) -> [Part; 2] {
 
 /// The Jobs list: `rows` are what `table`'s view keeps of `js`, `name` the one job whose every
 /// run it lists. A source it could not read is said, never hidden.
-pub fn jobs_page(
-    js: &Jobs,
-    name: Option<&str>,
-    rows: &[&Job],
-    table: Summary,
-) -> Vec<Section> {
+pub fn jobs_page(js: &Jobs, name: Option<&str>, rows: &[&Job], table: Summary) -> Vec<Section> {
     let now = js.at;
     let mut parts: Vec<Part> = name.into_iter().flat_map(history).collect();
     if let Some(c) = &js.ci {
@@ -259,7 +260,10 @@ mod tests {
         assert_eq!((run[0], run[5], run[6]), ("running", "5m", "running"));
         assert_eq!(t.rows[0].cells[0].tone, Tone::Ok);
         let wait = texts(t, 1);
-        assert_eq!((wait[0], wait[5], wait[6]), ("waiting", "wait 1m", "waiting"));
+        assert_eq!(
+            (wait[0], wait[5], wait[6]),
+            ("waiting", "wait 1m", "waiting")
+        );
         assert_eq!(t.rows[1].cells[6].tone, Tone::Warn);
         let dream = texts(t, 2);
         assert_eq!((dream[3], dream[6]), ("3", "success"));

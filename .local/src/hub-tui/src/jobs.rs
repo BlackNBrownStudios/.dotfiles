@@ -224,7 +224,11 @@ mod tests {
         v.table.view.sort = "name".into();
         v.table.view.dir = Dir::Asc;
         let out = lines(&v, &j);
-        assert!(out[0].contains("name ^"), "the sorted header carries its mark: {}", out[0]);
+        assert!(
+            out[0].contains("name ^"),
+            "the sorted header carries its mark: {}",
+            out[0]
+        );
         assert!(out[1].contains("dream"), "{out:?}");
     }
 
@@ -268,15 +272,27 @@ mod tests {
             .map(plain)
             .collect();
         assert!(top[0].starts_with("JOBS (4)"), "{top:?}");
-        assert!(top.iter().any(|l| l == "Every run of dream All jobs"), "{top:?}");
-        assert!(top.iter().any(|l| l == "unread: k8s: prometheus down"), "{top:?}");
-        assert!(top.iter().any(|l| l.starts_with("Read ") && l.ends_with("over the last 1d0h.")), "{top:?}");
         assert!(
-            top.iter().any(|l| l.starts_with("all 4  running 1  waiting 1  done 2  failed 1")),
+            top.iter().any(|l| l == "Every run of dream All jobs"),
             "{top:?}"
         );
         assert!(
-            top.iter().any(|l| l.starts_with("waiting: the job has not started")),
+            top.iter().any(|l| l == "unread: k8s: prometheus down"),
+            "{top:?}"
+        );
+        assert!(
+            top.iter()
+                .any(|l| l.starts_with("Read ") && l.ends_with("over the last 1d0h.")),
+            "{top:?}"
+        );
+        assert!(
+            top.iter()
+                .any(|l| l.starts_with("all 4  running 1  waiting 1  done 2  failed 1")),
+            "{top:?}"
+        );
+        assert!(
+            top.iter()
+                .any(|l| l.starts_with("waiting: the job has not started")),
             "{top:?}"
         );
     }
