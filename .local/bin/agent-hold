@@ -318,7 +318,7 @@ set_word() {
   fi
   [ "$by" = human ] || return 0
   [ -n "$end" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
-  if [ -n "$ask" ]; then human_paused "$ask" "$now" || exit 1
+  if [ -n "$ask" ]; then human_paused "$ask" "$res" "$now" || exit 1
   else human_word set "$res" "$quote" "$now"
   fi
 }
@@ -397,6 +397,7 @@ cmd_set() {
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
   # atomically, so a reader never sees half a file.
   hold_locked mv "$tmp" "$f"
+  [ -z "$ask" ] || printf '%s\n' "$resource" > "$HOLD_ROOT/.ask-$ask"
   # Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the
   # fleet pacing itself, not something the human acts on. At high it was 10 of the phone's
   # 270 pages in 48h (2026-10-28). The hold still shows in the briefing and the preflight.
@@ -539,14 +540,18 @@ human_answer() {
   printf '%s\n' "$at"
 }
 
-# human_paused <id> <now>: exit 0 when ask <id> is the human's pause: answered by the human (directly or
-# relayed, answered_by: human) with one of HUMAN_PAUSE_ANSWERS, in the last HOLD_UNTIL_MAX_SECS; else say why on
-# stderr and fail. Unlike a grant's ask it need not name the resource: the human answers "pause", and the
-# hold's name is the session's, so a quote that had to name it never passed, and the jNNGA6 pause stood only
-# on 24h holds sessions set again in their own names (ar-12182). A hold only stops work, and the human's one
-# ends only by their release or the 7-day aged page, so the ask the human answered is enough.
+# human_paused <id> <resource> <now>: exit 0 when ask <id> is the human's pause on <resource>: answered by the
+# human (directly or relayed, answered_by: human) with one of HUMAN_PAUSE_ANSWERS, in the last
+# HOLD_UNTIL_MAX_SECS; else say why on stderr and fail. Unlike a grant's ask it need not name the resource: the
+# human answers "pause", and the hold's name is the session's, so a quote that had to name it never passed, and
+# the jNNGA6 pause stood only on 24h holds sessions set again in their own names (ar-12182). What binds the ask
+# to this hold instead: from a session, only the asker (claude_session, which the answer reopens) or the
+# session that relayed the answer (relayed_by) may use it; outside one, only the human's shell (human_word's
+# rule, ar-11252); and an ask is used on one resource, never again once that hold is released, so a stale run
+# cannot set a pause the human already lifted (ask_used).
 human_paused() {
-  local id="$1" now="$2" ask at t a
+  local id="$1" res="$2" now="$3" ask at t a
+  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "agent-hold set: bad ask id '$id'" >&2; return 1; }
   ask="$("${AGENT_ASK:-agent-ask}" show "$id" 2>/dev/null)" || { echo "agent-hold set: no ask $id" >&2; return 1; }
   askf() { sed -n "/^$1: /{s///p;q;}" <<<"$ask"; }
   a="$(askf answer)"
@@ -556,6 +561,23 @@ human_paused() {
   t=$(date -d "$at" +%s 2>/dev/null) && [ -n "$at" ] || { echo "agent-hold set: ask $id has no readable answered_at" >&2; return 1; }
   [ "$t" -ge $((now - HOLD_UNTIL_MAX_SECS)) ] \
     || { echo "agent-hold set: ask $id was answered over a day ago ($at); a pause is set when its answer comes back, so ask the human again" >&2; return 1; }
+  if caller_in_session; then
+    local sid="${CLAUDE_CODE_SESSION_ID:-}"
+    [ -n "$sid" ] && { [ "$sid" = "$(askf claude_session)" ] || [ "$sid" = "$(askf relayed_by)" ]; } \
+      || { echo "agent-hold set: ask $id is not this session's: only the session that asked it or relayed its answer sets its pause" >&2; return 1; }
+  else
+    caller_is human || { echo "agent-hold set: --by human is refused, since the caller is $(caller_kind) and not the human (agent-panel caller)" >&2; return 1; }
+  fi
+  ask_used "$id" "$res" || { echo "agent-hold set: ask $id already paused $(cat "$HOLD_ROOT/.ask-$id"), and that hold was released or is another; ask the human again" >&2; return 1; }
+}
+
+# ask_used <id> <resource>: exit 0 when ask <id> may set <resource>: it set no hold yet, or it set this one and
+# that hold still stands on it (a re-set). Its mark, $HOLD_ROOT/.ask-<id> holding the resource, is written by
+# cmd_set and outlives the release, which is what refuses a replay.
+ask_used() {
+  local m="$HOLD_ROOT/.ask-$1"
+  [ -e "$m" ] || return 0
+  [ "$(cat "$m")" = "$2" ] && [ -f "$HOLD_ROOT/$2" ] && [ "$(field "$HOLD_ROOT/$2" ask)" = "$1" ] && ! expired "$HOLD_ROOT/$2"
 }
 
 # unit_of <pid|self> -> the user unit a process runs in: the tmux pane scope, agent session scope
