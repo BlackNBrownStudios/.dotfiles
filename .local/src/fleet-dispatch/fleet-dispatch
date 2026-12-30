@@ -383,7 +383,7 @@ ASK_JQ="$HUMAN_ASK_JQ"'
 def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
 
 # lane_cached <slug> -> the verdict a pass recorded today for an item no source could take;
-# lane_cache <slug> <verdict> records it, so later passes do not ask model-lane again for every
+# the store op lane-cache records it, so later passes do not ask model-lane again for every
 # Opus item while only other sources have room. Only a skip reads it: a start classifies afresh.
 # A fallback verdict (model-lane could not reach its LLM) is an error, not a pick, so it is kept only
 # LANE_FALLBACK_TTL seconds (dispatch_constants.rs). A row with no cached_at (written before the TTL) is past it.

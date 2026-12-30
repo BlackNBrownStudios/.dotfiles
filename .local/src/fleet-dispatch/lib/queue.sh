@@ -34,16 +34,6 @@ runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgen
 
 lane_cached() { route_store lane-cached "$1"; }   # <slug> (held.rs lane_cached)
 
-# lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
-# the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
-# unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
-lane_cache() {
-  local d; d=$(date +%F); mkdir -p "$DIR"; route_store lane-cache-sync   # re-keys the cache to lanes.yaml and harnesses.json now, dropping verdicts made under others
-  # bounded: a 0 or 1 flag
-  { awk -F'\t' -v d="$d" -v s="$1" '$1 == "#key" || ($1 == d && $2 != s)' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
-    mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
-}
-
 # run_queue <item json lines> <room> -- start up to <room> queued items nothing holds. The machine-wide
 # gates are asked once: presence is none of them, and a board-filled item starts under them as the
 # human's own items do.
@@ -627,17 +617,17 @@ start_item_prep() {
   # Today's verdict for an item no source could take, or no machine could place, skips it without asking model-lane
   # again; route_place moves it first when a worker now runs its harness, so a login this machine lacks never drops it
   # (ar-11070). A start always classifies afresh, and the start logs that verdict, so model-lane is asked once.
-  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
+  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip); a verdict no source could take is cached for the day (held.rs lane_cached_put).
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
     # The trainee floor's route reads only the floor's harness, so it leaves the flag as it is.
-    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
+    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$cached"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
     # A broken router is not a fact about the item: the next pass asks again.
     PLACE_HOST=${r_host[i]} route_place "$it" "$verdict" || rrc=$?
-    [ "$rrc" = 0 ] || [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$(( rrc == 2 ))"
+    [ "$rrc" = 0 ] || [ -z "$verdict" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$verdict"   # held.rs lane_cached_put
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
