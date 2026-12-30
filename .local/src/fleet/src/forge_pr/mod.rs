@@ -189,7 +189,16 @@ fn verb(words: &[&str], sys: &Sys) -> Ran {
         }
         ("gh-files", _) if rest.len() == 4 + usize::from(lines_flag) => {
             let r = &rest[usize::from(lines_flag)..];
-            files::gh_files(sys, lines_flag, r[0], r[1], r[2], r[3])
+            files::gh_files(
+                sys,
+                files::Req {
+                    with: lines_flag,
+                    repo: r[0],
+                    n: r[1],
+                    checkout: r[2],
+                    remote: r[3],
+                },
+            )
         }
         ("branch-prs", [dir, branch, more @ ..]) if more.len() <= 2 => branch::branch_prs(
             sys,

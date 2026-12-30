@@ -26,7 +26,16 @@ pub(super) fn files(sys: &Sys, args: &[&str]) -> Ran {
     };
     match ref_forgejo(sys, &r, &checkout) {
         Ok(fj) if fj.split_once('/').map(|(_, p)| p) == Some(repo) => forgejo(&fj, n, with),
-        Ok(_) | Err(1) => gh_files(sys, with, repo, n, given, remote),
+        Ok(_) | Err(1) => gh_files(
+            sys,
+            Req {
+                with,
+                repo,
+                n,
+                checkout: given,
+                remote,
+            },
+        ),
         Err(rc) => failed(
             1,
             &format!("the forge of {r} could not be told (ref-forge rc {rc})"),
@@ -58,17 +67,22 @@ fn forgejo(fj: &str, n: &str, with: bool) -> Ran {
     }
 }
 
+/// One GitHub PR whose paths are read: REPO#N, WITH its line counts or not, and the CHECKOUT and
+/// REMOTE a diff too big for GitHub to list is read from.
+#[derive(Clone, Copy)]
+pub(super) struct Req<'a> {
+    pub with: bool,
+    pub repo: &'a str,
+    pub n: &'a str,
+    pub checkout: &'a str,
+    pub remote: &'a str,
+}
+
 /// gh-files: the paths of GitHub PR N of REPO, as [`files`] prints them. A diff too big for
 /// GitHub to list (its `not_available` error) is read from CHECKOUT's git between the PR's base and
 /// head, fetched from REMOTE (origin when empty). Every failure says why on stdout.
-pub(super) fn gh_files(
-    sys: &Sys,
-    with: bool,
-    repo: &str,
-    n: &str,
-    checkout: &str,
-    remote: &str,
-) -> Ran {
+pub(super) fn gh_files(sys: &Sys, req: Req) -> Ran {
+    let Req { with, repo, n, .. } = req;
     let pre = if with {
         "(.additions + .deletions | tostring) + \"\\t\""
     } else {
@@ -99,14 +113,12 @@ pub(super) fn gh_files(
     if !out.contains("not_available") {
         return said(1, format!("{out}\n"));
     }
-    match from_git(
-        sys,
-        with,
-        repo,
-        n,
-        checkout,
-        if remote.is_empty() { "origin" } else { remote },
-    ) {
+    let remote = if req.remote.is_empty() {
+        "origin"
+    } else {
+        req.remote
+    };
+    match from_git(sys, Req { remote, ..req }) {
         Ok(all) => said(0, lines(&all)),
         Err(why) => said(
             1,
@@ -116,14 +128,14 @@ pub(super) fn gh_files(
 }
 
 /// The paths of PR N from CHECKOUT's git, or the end of the sentence that says why not.
-fn from_git(
-    sys: &Sys,
-    with: bool,
-    repo: &str,
-    n: &str,
-    checkout: &str,
-    remote: &str,
-) -> Result<Vec<String>, String> {
+fn from_git(sys: &Sys, req: Req) -> Result<Vec<String>, String> {
+    let Req {
+        with,
+        repo,
+        n,
+        checkout,
+        remote,
+    } = req;
     if checkout.is_empty() {
         return Err(" and no checkout was given to read it from".into());
     }
