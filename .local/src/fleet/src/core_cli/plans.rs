@@ -403,9 +403,7 @@ impl Janitor {
             let Some(age) = self.mtime_age(&f).filter(|a| *a > live) else {
                 continue;
             };
-            let has_phases =
-                fs::read_to_string(&f).is_ok_and(|t| t.lines().any(|l| l.starts_with("## Phases")));
-            let Some(n) = left(&f).filter(|n| has_phases && n != "-" && n != "0") else {
+            let Some(n) = left(&f).filter(|n| n != "-" && n != "0") else {
                 continue;
             };
             idle += 1;

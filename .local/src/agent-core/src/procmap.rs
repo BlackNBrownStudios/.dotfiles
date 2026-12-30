@@ -10,9 +10,10 @@ use std::process::Command;
 use anyhow::{Context, Result};
 
 /// The process names of the harnesses a pane may run in place of a Claude: Codex, opencode,
-/// which every opencode source (opencode-go, nim, ocfree) runs inside its `srt` sandbox, and agy
-/// (Google's Antigravity CLI).
-pub const HARNESSES: [&str; 3] = ["codex", "opencode", "agy"];
+/// which every opencode source (opencode-go, nim, ocfree) runs inside its `srt` sandbox, agy
+/// (Google's Antigravity CLI) and Gemini. Gemini is a node script whose comm is `node`, so only
+/// `caller::agent_of`, which also reads a runtime's script, sees it by argv.
+pub const HARNESSES: [&str; 4] = ["codex", "opencode", "agy", "gemini"];
 
 /// Child pid to parent pid for every live process, and each one's command name.
 pub struct ProcMap {
