@@ -31,6 +31,7 @@ pub mod feed;
 pub mod fill;
 pub(crate) mod grants;
 pub(crate) mod greenreap;
+pub mod headroom;
 pub mod held;
 pub mod heldrows;
 pub mod holding;
