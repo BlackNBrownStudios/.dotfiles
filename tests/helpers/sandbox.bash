@@ -380,9 +380,9 @@ sandbox_stubs() {
   [ -d "$SANDBOX/src" ] || mkdir -p "$SANDBOX/src"
   ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
 
-  # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.
-  printf '#!/bin/sh\nexec "%s/.local/src/tmux/worlds.sh" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/tmux-world"
-  chmod +x "$SANDBOX/bin/tmux-world"
+  # The world resolver and the session closer are fleet fronts, found on PATH like agent-ask.
+  sandbox_split_tool tmux-world shared
+  sandbox_split_tool tmux-close shared
 }
 
 # stub_bin <name> <body> -> $SANDBOX/bin/<name>, a bash script that runs <body>. What stood there goes first: it may be a

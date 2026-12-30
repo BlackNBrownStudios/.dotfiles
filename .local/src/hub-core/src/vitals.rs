@@ -146,6 +146,12 @@ pub(crate) fn title(question: &str) -> String {
 /// The vitals alone, one query: for a surface that shows only their line (`hub vitals`), where a
 /// full `gather` would ask everything and drop all but this.
 pub fn fetch() -> Result<Vitals, String> {
+    read(&bench()?).ok_or_else(|| "did not answer".to_string())
+}
+
+/// fleet-bench's gauges alone (`infra::BENCH_QUERY`), as an `Infra` that answered: what `read`
+/// and `past` take, for a surface that asks for nothing else.
+pub fn bench() -> Result<Infra, String> {
     let base = crate::prom::base()?;
     let mut infra = Infra {
         ok: true,
@@ -153,7 +159,30 @@ pub fn fetch() -> Result<Vitals, String> {
     };
     let bench = crate::prom::instant(&base, crate::infra::BENCH_QUERY)?;
     infra.instant.insert("bench", bench);
-    read(&infra).ok_or_else(|| "did not answer".to_string())
+    Ok(infra)
+}
+
+/// Every KPI fleet-bench judged past its limit that no vital row carries (those say it in their
+/// own row), each as the clause a vital row would say: its reading, the row it names, its limit.
+/// In the gauges' order of KPI name.
+pub fn past(infra: &Infra) -> Vec<Shown> {
+    let series = infra.get("bench");
+    let vital = |k: &str| {
+        series
+            .iter()
+            .any(|s| s.label("__name__") == GAUGE && s.label("kpi") == k)
+    };
+    let mut keys: Vec<&str> = series
+        .iter()
+        .filter(|s| s.label("__name__") == "agent_bench_kpi_past" && s.value == Some(1.0))
+        .map(|s| s.label("kpi"))
+        .filter(|k| !vital(k))
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter()
+        .map(|k| Shown::note(&clause(infra, k, true)))
+        .collect()
 }
 
 /// The rows as fleet-bench last published them, in its order. None when Prometheus did not
@@ -386,6 +415,36 @@ mod tests {
             Some((72.0, 1.0)),
         ));
         assert_eq!(read(&infra(rows)).unwrap().rows[0].level, Level::Warn);
+    }
+
+    /// A KPI past its limit with no vital row of its own: what `past` lists, and only that.
+    fn loose(k: &str, v: f64, limit: f64, past: f64) -> Vec<Value> {
+        vec![
+            metric("agent_bench_kpi", json!({"kpi": k, "window": "7d"}), v),
+            metric("agent_bench_kpi_limit", json!({"kpi": k}), limit),
+            metric("agent_bench_kpi_past", json!({"kpi": k}), past),
+        ]
+    }
+
+    #[test]
+    fn past_lists_each_kpi_over_its_limit_that_no_vital_row_says() {
+        let mut rows = vital(
+            0.0,
+            "outcome",
+            "requested_unstarted_h",
+            Some(340.0),
+            Some((72.0, 1.0)),
+        );
+        rows.extend(loose("red_hours", 9.0, 2.0, 1.0));
+        rows.extend(loose("asks_open", 3.0, 5.0, 0.0));
+        rows.extend(loose("ci_minutes", 30.0, 20.0, 1.0));
+        let said: Vec<String> = past(&infra(rows))
+            .iter()
+            .map(|s| s.text().to_string())
+            .collect();
+        // The vital's own past KPI stays in its row; the one within its limit is not listed.
+        assert_eq!(said, ["ci minutes 30, limit 20", "red hours 9, limit 2"]);
+        assert!(past(&infra(vec![])).is_empty());
     }
 
     #[test]

@@ -121,7 +121,7 @@ panel_need() {
 }
 
 # panel_usage [file] -- print the header comment block, however long it grows.
-# tags.sh:498's awk. Replaces servers.sh:436's `sed -n '2,40p'`, whose hardcoded line range
+# tags.sh:498's awk. Replaces the old servers.sh `sed -n '2,40p'`, whose hardcoded line range
 # silently truncates the moment the header outgrows it.
 panel_usage() {
   awk 'NR==1 {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "${1:-$SELF}"

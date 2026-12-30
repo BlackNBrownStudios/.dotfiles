@@ -59,12 +59,12 @@ tree_note() {
 # running sessions or the spin-down store do not read: that record is not in RESTORE_WALKED, so it stays owed
 # (unwalked_lost) and the minute record walks it again.
 restore_world() {
-  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin rc unread=''
+  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin rc unread='' pane pane_file
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
-  walked=$(sha256sum < "$f")
-  srv=$(jq -r .server "$f")
+  walked=$(sha256sum < "$f") srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=
   [ "$dry" = 1 ] || tmx ensure "$srv" >/dev/null || say "restore: tmx ensure $srv failed"
+  pane_file=$(scratch_mktemp) || return 2   # the pane a start opened (START_PANE_FILE, startrun.rs resumed)
   while IFS=$'\037' read -r sess win cwd id; do
     if [ -z "$id" ]; then echo "$srv:$sess:$win: no conversation, not reopened ($cwd)"; continue; fi
     if wound_down "$id" "$spin"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
@@ -80,7 +80,7 @@ restore_world() {
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
     mode=$(dispatch_store resume-mode -- "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
-    it=$(dispatch_store newest-owner -- "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' START_PANE=''
+    it=$(dispatch_store newest-owner -- "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' pane=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
@@ -91,15 +91,15 @@ restore_world() {
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
     restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
     project=$(agent-core project for-path "$cwd")
-    if cmd_start --project "$project" --server "$srv" --session "$sess" --window "$win" \
+    if START_PANE_FILE=$pane_file start_session --project "$project" --server "$srv" --session "$sess" --window "$win" \
         --cwd "$cwd" --resume "$id" ${item:+--item "$item"} ${prompt:+--prompt "$prompt"} </dev/null >/dev/null; then
-      echo "$srv:$sess:$win: reopened in $mode${item:+ for queue item $item}$said"; opened=$((opened + 1))
+      pane=$(<"$pane_file"); echo "$srv:$sess:$win: reopened in $mode${item:+ for queue item $item}$said"; opened=$((opened + 1))
       # Its claude is new but its conversation is not: fleet-sessions adds the quiet it had when the
       # server was last seen to its age, so a window closed-now before the reboot closes now again, not
       # an hour after its reopen, and the outage itself is not quiet (ar-4141). The option dies with the pane.
-      if [ -z "$START_PANE" ] || [ -z "$alive" ]; then
+      if [ -z "$pane" ] || [ -z "$alive" ]; then
         say "restore: $srv:$sess:$win has no pane or record time to tag @fleet_restored; it closes an hour after its reopen"
-      elif ! tmux -L "$srv" set-option -pq -t "$START_PANE" @fleet_restored "$alive"; then
+      elif ! tmux -L "$srv" set-option -pq -t "$pane" @fleet_restored "$alive"; then
         say "restore: could not tag $srv:$sess:$win @fleet_restored; it closes an hour after its reopen"
       fi
     else
