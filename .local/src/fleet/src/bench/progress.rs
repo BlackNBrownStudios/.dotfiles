@@ -152,7 +152,10 @@ impl Log {
             seg = self.sealed.join(format!("{first}_{n}.jsonl"));
         }
         let moved = fs::create_dir_all(&self.sealed).and_then(|()| {
-            let lock = OpenOptions::new().append(true).create(true).open(&self.lock);
+            let lock = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&self.lock);
             // a lock that cannot be taken is a move with none, as `flock -x 7 || true`
             let _guard = lock.ok().filter(|f| f.lock().is_ok());
             fs::rename(&self.live, &seg)
@@ -267,13 +270,22 @@ mod tests {
         log.seal(1 << 20, 1).unwrap();
         assert!(d.join("progress.jsonl").exists(), "under the size it stays");
         log.seal(1, 1).unwrap();
-        assert_eq!(fs::read_to_string(d.join("progress.d/100.jsonl")).unwrap(), row(100));
+        assert_eq!(
+            fs::read_to_string(d.join("progress.d/100.jsonl")).unwrap(),
+            row(100)
+        );
         log.append(&row(100)).unwrap();
         log.seal(1, 1).unwrap();
-        assert!(d.join("progress.d/100_1.jsonl").exists(), "a name taken gets _1");
+        assert!(
+            d.join("progress.d/100_1.jsonl").exists(),
+            "a name taken gets _1"
+        );
         fs::write(d.join("progress.jsonl"), "not a row\n").unwrap();
         log.seal(1, 7).unwrap();
-        assert!(d.join("progress.d/7.jsonl").exists(), "no epoch: the clock names it");
+        assert!(
+            d.join("progress.d/7.jsonl").exists(),
+            "no epoch: the clock names it"
+        );
         log.append(&row(300)).unwrap();
         assert_eq!(log.cat(0), row(100) + &row(100) + "not a row\n" + &row(300));
         let _ = fs::remove_dir_all(&d);

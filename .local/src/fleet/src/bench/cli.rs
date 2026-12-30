@@ -705,7 +705,11 @@ mod tests {
         );
         assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
         assert_eq!(run_args(&["window-stats", "--now", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["window-stats", "--since", "1"]), EX_USAGE, "needs --now");
+        assert_eq!(
+            run_args(&["window-stats", "--since", "1"]),
+            EX_USAGE,
+            "needs --now"
+        );
         assert_eq!(run_args(&["has-progress", "x"]), EX_USAGE);
         assert_eq!(run_args(&["vitals"]), EX_USAGE);
         assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
