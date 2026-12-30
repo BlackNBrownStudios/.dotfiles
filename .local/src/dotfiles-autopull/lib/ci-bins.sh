@@ -54,6 +54,23 @@ ci_bins_match() {
   [ "$here" = "$(sed 's/^.* //' <<<"$want")" ]
 }
 
+# ci_or_kept staged|after -> true when build_at is done with its crate (its locals rev, rel, crate and bins): CI's build of
+# the same inputs is in place, or this machine compiles nothing and keeps the binary on disk. False: cargo builds it.
+# shellcheck disable=SC2154 # build_at's locals
+ci_or_kept() {
+  local b new=''
+  # shellcheck disable=SC2086 # bins is a list of names
+  if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
+    for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
+    [ "$1" != after ] || after_installed "$new"
+    BUILT+=$new
+  elif compiles_here; then
+    return 1
+  else
+    announce "~: $bins not updated to ${rev:0:8}, the binary on disk stays: $CI_BINS_WHY, and this machine compiles nothing"
+  fi
+}
+
 # compiles_here -> false on a machine whose machine.env says DOTFILES_COMPILE=no: a pass there installs CI's binaries
 # or keeps the ones on disk, and never runs cargo. --build, the installer's own request, still compiles.
 compiles_here() {
