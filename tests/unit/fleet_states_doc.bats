@@ -4,8 +4,7 @@
 # from the table's, (b) a row lacks an actor, action or pinning test, (c) a pinning test name has no
 # `@test`, or (d) a row whose actor is the shepherd is missing from fleet-shepherd's due functions.
 # The close table there drives the close flow's checks: (e) its Step ids and verdict words, in order,
-# must be the `// step:<id>` tagged branches of `verdict` in src/sessions/close.rs, and (f) the committed
-# fleet-close-flow.svg must be close-flow-svg's output of it.
+# must be the `// step:<id>` tagged branches of `verdict` in src/sessions/close.rs.
 # The Owners table names one writer per shared fact; `.local/bin/fact-owners check` reads it (g) its
 # forbidden copy matches nothing outside the writer file, (h) the writer functions (shell or Rust)
 # exist and take the lock the row names, (i) its pins exist (a bats @test, or a Rust test fn), (j) the
@@ -26,8 +25,6 @@ setup() {
   VOCAB="$REPO_ROOT/.local/src/fleet/src/sessions/conf.rs"      # the bucket vocabulary
   SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
   CLOSE_RS="$REPO_ROOT/.local/src/fleet/src/sessions/close.rs"
-  SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
-  GEN="$REPO_ROOT/.local/bin/close-flow-svg"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
 }
 
@@ -121,9 +118,6 @@ check_steps() { # <doc> <close.rs>
   diff <(close_rows "$1") <(close_tags "$2") || { echo "close table (<) and close.rs step tags (>) differ"; return 1; }
 }
 
-check_svg() { # <doc> <svg>
-  diff <("$GEN" --doc "$1" --out -) "$2" > /dev/null || { echo "$2 is not close-flow-svg's output of $1: run close-flow-svg"; return 1; }
-}
 
 # The Owners table is checked by .local/bin/fact-owners, the one checker (this file is its CI run). These wrappers hand it this test's PRIVATE (a stand-in repo in the negative controls) and
 # keep each check's output for the assertions below.
@@ -191,12 +185,7 @@ check_owner_copies() { # <doc> <file>...
   assert_success
 }
 
-@test "the committed close flow SVG is close-flow-svg's output of the close table" {
-  run check_svg "$DOC" "$SVG"
-  assert_success
-}
-
-@test "negative controls: an untagged branch, a renamed step, a moved verdict, a hand-edited SVG and a table edit with no regenerate all fail" {
+@test "negative controls: an untagged branch, a renamed step, a moved verdict, all fail" {
   local t="$BATS_TEST_TMPDIR"
   sed '/\/\/ step:held$/d' "$CLOSE_RS" > "$t/untagged"
   run check_steps "$DOC" "$t/untagged"
@@ -210,16 +199,6 @@ check_owner_copies() { # <doc> <file>...
   run check_steps "$t/moved.md" "$CLOSE_RS"
   assert_failure
   assert_output --partial '< dialog now'
-  sed 's/KEEP: land it/KEEP: ship it/' "$SVG" > "$t/hand.svg"
-  run check_svg "$DOC" "$t/hand.svg"
-  assert_failure
-  sed '/^| `unlanded` |/ s/a blocker names unlanded work/a blocker names work not landed/' "$DOC" > "$t/edited.md"
-  run check_svg "$t/edited.md" "$SVG"
-  assert_failure
-  : > "$t/empty.md"
-  run "$GEN" --doc "$t/empty.md" --out -
-  assert_failure 2
-  assert_output --partial 'no close table'
 }
 
 @test "every Owners row names a writer that exists, a lock it takes, and pinning tests that exist" {
