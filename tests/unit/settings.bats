@@ -820,7 +820,8 @@ ROWS
   ! grep -q "|nope|" "$SETTINGS_OVERRIDES" || fail "the malformed row stayed"
   grep -q "^$K|30|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|" "$SETTINGS_OVERRIDES" || fail "the window was dropped"
   : > "$SETTINGS_OVERRIDES"
-  # negative control: a who: any key sets from the agent session
+  # negative control: a who: any key sets from the agent session (a runner's switch, which needs its conf and no row)
+  printf 'NAME=ask-judge\n' > "$AGENTCTL_CONF_DIR/ask-judge.conf"
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
   assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
