@@ -439,7 +439,7 @@ function drawInfra() {
   if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
-  viewTables(d.page).forEach(infraPageTable);
+  viewTables(d.page).forEach((x) => infraPageTable(x));
   // Waiting follows the runners it waits for, in the Runners tab.
   html += viewPage("infra", d.page.filter((s) => s.id !== "waiting"), ist.open);
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + viewPage("infra", d.page.filter((s) => s.id === "waiting"), ist.open) +
