@@ -94,7 +94,7 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
         .stderr(std::fs::File::create(&err)?);
     let mut out = OpenOptions::new().append(true).open(log)?;
     let rc = wait_logged(&mut c, log, &mut out);
-    let text = std::fs::read_to_string(&err).unwrap_or_default();
+    let text = String::from_utf8_lossy(&std::fs::read(&err).unwrap_or_default()).into_owned();
     for l in text
         .strip_suffix('\n')
         .unwrap_or(&text)

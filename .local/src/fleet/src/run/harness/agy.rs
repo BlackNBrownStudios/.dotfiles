@@ -3,11 +3,13 @@
 //! runs only inside a lane sandbox, under srt with a cleared env. agy bills the AI Pro plan, so its
 //! calls.jsonl lines carry tokens and no cost_usd: MAX_CALLS_HOUR binds it.
 
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-use super::{explain, named, prompt, record, Held};
+use super::{explain, named, prompt, record, run_group, Held};
 use crate::json::{self, Value};
 use crate::run::Call;
 
@@ -115,7 +117,13 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
         })?;
     let nonce = crate::clock::nanos();
     let file = runs.join(format!("srt-run.{}.{nonce}", std::process::id()));
-    std::fs::write(&file, settings.to_json())
+    // 0600 as mktemp made it: the profile names the jail's paths and allow-lists.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .and_then(|mut f| f.write_all(settings.to_json().as_bytes()))
         .map_err(|_| format!("no settings file in {}", runs.display()))?;
     Ok(Held {
         agy: Some(Jail {
@@ -224,7 +232,7 @@ pub(super) fn exec(call: &Call, held: &Held) -> i32 {
         let has_schema = !schema.is_empty();
         return record("agy", cmd, Some(&|out: &str| fold(out, has_schema)));
     }
-    crate::status(&mut cmd).map_or(127, crate::rc_of)
+    run_group(&mut cmd, false).0
 }
 
 #[cfg(test)]

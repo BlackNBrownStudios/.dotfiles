@@ -391,8 +391,7 @@ fn launch(
         print!("{}", explain(&call, loaded, route, class, &run_model)?);
         println!("{}", crate::budget::explain(&env));
         println!("{}", excludes(&call.role));
-        harness::exec(harness, &call, held)?;
-        return Ok(0);
+        return harness::exec(harness, &call, held);
     }
     crate::budget::check(&env, &[]).map_err(|line| {
         eprintln!("{line}");

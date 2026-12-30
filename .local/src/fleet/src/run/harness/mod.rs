@@ -140,38 +140,48 @@ fn replace(mut cmd: Command) -> i32 {
 
 /// Run a named call's `cmd` with its stdout captured, then record it in calls.jsonl and print the
 /// reply: the exit it ends with. `fold` turns the CLI's own output into the reply calls.jsonl
-/// reads. TERM, INT or HUP ends the call's whole process group and records it as killed (143).
+/// reads.
 fn record(harness: &str, mut cmd: Command, fold: Option<&dyn Fn(&str) -> String>) -> i32 {
-    use crate::signals;
     recorded(harness, || {
-        signals::catch(&[signals::SIGTERM, signals::SIGINT, signals::SIGHUP]);
-        cmd.stdout(Stdio::piped()).process_group(0);
-        let mut out = Vec::new();
-        let mut rc = match crate::spawn(&mut cmd) {
-            Ok(mut child) => {
-                signals::end_on_signal(child.id() as i32);
-                if let Some(mut o) = child.stdout.take() {
-                    let _ = o.read_to_end(&mut out);
-                }
-                let rc = child.wait().map_or(1, crate::rc_of);
-                signals::release_group();
-                rc
-            }
-            Err(e) => {
-                eprintln!("agentctl-run: {}: {e}", cmd.get_program().to_string_lossy());
-                crate::exec_rc(&e)
-            }
-        };
-        if signals::caught().is_some() && rc <= 128 {
-            rc = 143;
-        }
-        signals::ending();
+        let (rc, out) = run_group(&mut cmd, true);
         let out = String::from_utf8_lossy(&out).into_owned();
         (rc, fold.map_or_else(|| out.clone(), |f| f(&out)))
     })
 }
 
-/// Time `run` (its exit and stdout), record it in calls.jsonl and print the reply.
+/// Run `cmd` in its own process group, its stdout captured when `capture`: its exit and that stdout.
+/// TERM, INT or HUP ends the whole group and reads as killed (143), and this process returns, so
+/// the caller's drops (a jail's settings file) still run.
+fn run_group(cmd: &mut Command, capture: bool) -> (i32, Vec<u8>) {
+    use crate::signals;
+    signals::catch(&[signals::SIGTERM, signals::SIGINT, signals::SIGHUP]);
+    if capture {
+        cmd.stdout(Stdio::piped());
+    }
+    cmd.process_group(0);
+    let mut out = Vec::new();
+    let mut rc = match crate::spawn(cmd) {
+        Ok(mut child) => {
+            signals::end_on_signal(child.id() as i32);
+            if let Some(mut o) = child.stdout.take() {
+                let _ = o.read_to_end(&mut out);
+            }
+            let rc = child.wait().map_or(1, crate::rc_of);
+            signals::release_group();
+            rc
+        }
+        Err(e) => {
+            eprintln!("agentctl-run: {}: {e}", cmd.get_program().to_string_lossy());
+            crate::exec_rc(&e)
+        }
+    };
+    if signals::caught().is_some() && rc <= 128 {
+        rc = 143;
+    }
+    signals::ending();
+    (rc, out)
+}
+
 fn recorded(harness: &str, run: impl FnOnce() -> (i32, String)) -> i32 {
     let t0 = std::time::Instant::now();
     let (rc, out) = run();
