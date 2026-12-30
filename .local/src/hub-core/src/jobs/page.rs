@@ -14,13 +14,13 @@ use crate::view::{clock, Cell, Col, Head, Part, Row, Run, Section, Table, Tone};
 pub const HINT: &str = "search, or source:unity result:fail host:workstation";
 pub const ID: &str = "jobs";
 
-/// A job's key in a table row (`data-key` on the web, the terminal's selection): its source,
-/// name, start, finish and state, so two runs of one job (a history lists every run) differ and a
-/// refresh keeps the same row picked.
+/// A job's key in a table row (`data-key` on the web, the terminal's selection): its source, name
+/// and start, or its finish when no start is known, so two runs of one job differ and a picked
+/// running job stays picked when it finishes.
 pub fn key(j: &Job) -> String {
-    let t = |at: Option<i64>| at.map_or(String::new(), |t| t.to_string());
-    let (s, f) = (t(j.started), t(j.finished));
-    format!("{}|{}|{s}|{f}|{}", j.source.name(), j.job, j.state.name())
+    let at = j.started.or(j.finished);
+    let at = at.map_or(String::new(), |t| t.to_string());
+    format!("{}|{}|{at}", j.source.name(), j.job)
 }
 
 /// The title of one row's log: its source, name and start.
@@ -273,7 +273,7 @@ mod tests {
             "a row of several runs links them"
         );
         assert_eq!(t.rows[3].cells[6].tone, Tone::Bad, "a failure is red");
-        assert_eq!(t.rows[3].key.as_deref(), Some("unity|editmode|1000||done"));
+        assert_eq!(t.rows[3].key.as_deref(), Some("unity|editmode|1000"));
     }
 
     #[test]
@@ -286,7 +286,16 @@ mod tests {
         done.started = None;
         done.finished = Some(2000);
         assert_ne!(key(&queued), key(&done));
-        assert_eq!(key(&done), "unity|gate||2000|done");
+        assert_eq!(key(&done), "unity|gate|2000");
+    }
+
+    #[test]
+    fn a_running_job_keeps_its_key_when_it_finishes() {
+        let run = job(Source::Unity, "gate", State::Running, None);
+        let mut done = job(Source::Unity, "gate", State::Done, Some(true));
+        done.started = run.started;
+        done.finished = run.started.map(|t| t + 60);
+        assert_eq!(key(&run), key(&done));
     }
 
     #[test]
