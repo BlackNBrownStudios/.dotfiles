@@ -295,7 +295,7 @@ check_fixture() {
   kpi_setup
   printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- %s -->\n' "$(caused 'check(watch): board-chain tripped since' hm-5)" > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; jq .added <<<"$UPSERT_STATE"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   assert_line --partial 'started on the human sheet, left there'
@@ -329,7 +329,7 @@ check_fixture() {
   assert_output 'full: board_days 10 past board_days_max 2, board_open 3'
   jq -c '.rows[1].weight = 1' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   rows=$(printf '%s\n' 'fix(x): one' 'fix(x): one #size/s' '#high' 'fix(x): asked' 'fix(x): asked #requested' '#low' | paste - - -)
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; jq .added <<<"$UPSERT_STATE"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_line --partial '2 added, 0 refreshed'
   refute_output --partial held
@@ -410,7 +410,7 @@ check_fixture() {
   kpi_setup
   board_row ' ' '#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
-  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; jq .added <<<"$UPSERT_STATE"' _ "$TRIAGE_SRC" "$rows" 2>&1; }
   run up
   assert_success
   assert_output --partial '0 added'

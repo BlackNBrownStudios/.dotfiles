@@ -2,236 +2,43 @@
 # fleet-triage lib/triage.sh: Acts on reds: routes each to a fix item, files board rows (board_upsert), promotes a cause that keeps failing to an ask, retires fixed rows; the triage subcommand and its coverage, causes, route and backs modes.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) of a triage row, by
-# its priority: a firing alert at #high is a firing-alert, which the board's daily cap never holds
-# (ar-4296); any other red at #high is a runtime fault, at #normal a fault, at #low a minor fault, and
-# a lesson at #low is upkeep. Every row it files carries one, since the nightly priority pass asks a
-# row with a priority but no reason only in its --reasons mode (a #normal watch row filed bare was a
-# prio_default, ar-6525). Any other priority files without one, and the pass judges it.
-upsert_why() {
-  case "$1:$2" in
-    'check(alert)'*:'#high') echo firing-alert ;;
-    'check(lesson)'*:'#low') echo upkeep ;;
-    *:'#high') echo runtime-fault ;;
-    *:'#normal') echo fault ;;
-    *:'#low') echo minor-fault ;;
-  esac
-}
+# The board upsert is Rust (fleet src/triage/upsert_run.rs, which says how it keeps one open row per
+# key; its store ops are listed in src/triage/mod.rs). These hand it the rows and keep what it did in
+# UPSERT_STATE, one JSON object, which upsert_report and say_rowless read.
 
-# upsert_split <key> <text> -> the row's title, a tab, and its detail line.
-# The agent board holds an open row's title to the grammar's 80 chars (notes-cli projects::TITLE_MAX)
-# and refuses a session's add of a longer one, so the whole finding as the title failed every row of
-# a triage run from a session (2026-12-01). The title is the text up to its first ", " (the key and
-# its state: `check(watch): links tripped since 2026-12-01`) and the detail the rest; a head over the
-# limit is cut at a word by `notes ptask propose`, the board's one cut, and the detail is then the
-# whole text, as propose's other filers keep it. Status 1 when notes proposes none, or one the key is
-# no longer a prefix of, since board_upsert finds a row by its key.
-upsert_split() {
-  local head=${2%%, *} title
-  title=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent propose -- "$head") && [ -n "$title" ] || return 1
-  [[ "${title,,}" == "${1,,}"* ]] || return 1
-  if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
-}
-
-# An exit-4 add: "inboxed earlier" means an open outbox line or a triage drop within a week already stands
-# for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
-say_outbox() {
-  local held
-  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '$held': it has no new row: a line for it waits in the outbox or was turned away"
-  else say "$1: sent to the outbox, where inbox-triage files it"; fi
-}
-
-# A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
-# said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
-# One in UPSERT_OWNED is held, which board_upsert said.
-say_rowless() {
-  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: $3 has no open board row, so no red item yet"
-}
-
-# board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line> keeps exactly one open agent-board row
-# per key, or per cause group when a line carries the members triage_group joined to it (upsert_lead picks the
-# key the row is filed under; each other member is one detail line, which notes writes once, and an open row
-# a member had of its own is dropped as a dup of the group's), found by the cause marker fleet-bench files it with (key_cause in lib/board-keys.sh), never
-# by its title, so a row a person or the inbox triager retitled is still its key's row and keeps that
-# title (ar-9808). Each row is its title, the rest of the finding on a detail line (upsert_split),
-# written by the add or the reopen that files the trip. A row whose title moved, or that takes its
-# reason, is edited in place, and one whose title matches writes nothing, so a change in the rest
-# alone is not written. The edit adds the rest as a detail line only when the row's old title held
-# it, a ", " that no title upsert_split gives has (a row filed before titles were cut), so refreshes
-# never pile up lines. An add runs only for a key with no open row, and passes its cause and key
-# (`ptask add --cause --key`), so the writer takes no other key's row for its near twin (ar-4296: two
-# alerts on one label, or one alert on two hosts, were twins, and the second had no row for days); an
-# exit 3 with the owning item's line on stdout is a live queue item that owns the red's cause
-# (`agent-queue owner-check`, ar-9810): said, kept in UPSERT_OWNED and no write. Any other exit 3
-# is a twin of an open row the board's list leaves out, as the key's own row parked in `## Waiting`: the row notes
-# names on stderr covers the red, so it is said by id and kept the same way (ar-11377: two parked rows failed
-# every pass of 2026-12-22). A refusal that names no row leaves a red with no row, and no item, since
-# triage_promote queues its cause's row: a failed write, never filed.
-# A key with no open row but one with its cause closed in the board feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
-# cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
-# 2026-11-18), less any #at/ hold it was closed with, which was set for the last trip; the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
-# of its own. A row whose condition cleared is triage_retire's. Every row is #size/s. A key
-# upsert_split finds no title for, or too long for a cause, is a failed write. A reopen that fails is
-# said and the key is filed as a new row, and a row whose add or edit fails is said and skipped, so
-# one stuck row never stops the pass (ar-4064: one failed add skipped every red fix promotion after
-# it). Every add is --board-only: a red the board's intake gate would keep as an improvement (below
-# high) is refused (exit 6) with nothing written, never sent to the outbox, where the gate turned away
-# about 996 lines a day (ar-12242); its watch or alert is its record. A refusal, by the gate or a
-# pause, is said, counted in UPSERT_CAPPED and asked again next pass.
-# Each write names its row by id (a caused row always has one): the key's row is its first open row
-# with its cause. A twin a race left open on the cause (ar-5690) is dropped as a dup of that row, its
-# children moving under it; a twin being done is left and said.
-# Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED, UPSERT_DROPPED and UPSERT_CAPPED, the
-# keys held by a live item or an open row in the array UPSERT_OWNED, and the failed keys in UPSERT_FAILED,
-# which upsert_report reports FAILED, so every caller ends with upsert_report;
-# status 1 only when the board cannot be read, 2 when the upsert lock stays held (nothing is written).
-# The read of the board and the writes after it are one section under BENCH_UPSERT_LOCK: the timed
-# runner and every dispatch pass run triage, and two of them reading before either added filed the
-# same key twice, then dropped one as a dup (2026-11-25: 45 same-day dup drops of check rows, ar-6078).
+# board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line>: files them under the
+# upsert lock. Status 1 when the board cannot be read, 2 when the lock stays held, which UPSERT_STATE then
+# holds as its one failed write, so every caller still ends with upsert_report.
 board_upsert() {
-  local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 owned=() failed=() twins=() detail=() split mem=() sym=() err=$BENCH_UPSERT_LOCK.err   # err: an add's stderr, one writer at a time under the lock
-  upsert_zero
-  upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
-  board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
-  closed=$(upsert_closed); bare=$(upsert_unreasoned)
-  human=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
-  while IFS=$'\t' read -r p text pri _ more; do
-    mapfile -t mem < <(upsert_lead "$board" "$closed" "$p" "$text" "$more")
-    p=${mem[0]%%$'\t'*} text=${mem[0]#*$'\t'} sym=(); for m in "${mem[@]:1}"; do sym+=(--detail "${m#*$'\t'}"); done
-    split=$(upsert_split "$p" "$text") || { say "$p: notes gave no title of the board's length that keeps its key, so it has no row"; failed+=("$p"); continue; }
-    text=${split%%$'\t'*} split=${split#*$'\t'}; detail=(${split:+--detail "$split"}); row_size_default text
-    c=$(key_cause "$p") || { say "$p: its key is longer than a cause notes takes, so it has no row"; failed+=("$p"); continue; }
-    mapfile -t twins < <(upsert_twins "$board" "${mem[@]%%$'\t'*}")
-    have=; hid=
-    [ ${#twins[@]} -eq 0 ] || { hid=${twins[0]%%$'\t'*}; have=${twins[0]#*$'\t'*$'\t'}; }
-    for twin in "${twins[@]:1}"; do
-      id=${twin%%$'\t'*}
-      if [[ "$twin" == *$'\t'doing$'\t'* ]]; then
-        say "$p: open twin $id of $hid left for triage"
-      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent drop "$id" --dup "$hid" >/dev/null; then
-        dropped=$((dropped + 1))
-      else
-        say "could not drop $id, a twin of $hid for $p"; failed+=("$p")
-      fi
-    done
-    # A key a person has started on the human sheet is theirs: an agent row filed here would make triage_twins
-    # drop the row they are working (an open sheet copy with no agent row is a stray it drops, ar-6265).
-    if [ -z "$have" ] && awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$4 ~ /^[ \t]*- \[\/\]/ && $5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$human"; then
-      say "$p: started on the human sheet, left there"; continue
-    fi
-    id=; [ -n "$have" ] || { [ "$pri" != '#high' ] && [ -n "$(triage_kind "$p")" ]; } || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")   # below #high an alarm is never reopened: reopen skips the intake gate (ar-10988)
-    if [ -n "$id" ]; then
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" --drop-hold >/dev/null; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
-          reopened=$((reopened + 1))
-        else
-          say "edit failed for reopened $p ($id)"; failed+=("$p")
-        fi
-        continue
-      fi
-      say "could not reopen $id for $p: filing a new row"
-    fi
-    if [ -z "$have" ]; then
-      rc=0 why=$(upsert_why "$p" "$pri")
-      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" --board-only 2>"$err") || rc=$?; cat "$err" >&2
-      case $rc in
-        0) added=$((added + 1)) ;;
-        3) if upsert_owned "$p" "$out" "$err" "$human"; then owned+=("${mem[@]%%$'\t'*}"); else failed+=("$p"); fi ;;
-        # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
-        6) say "$p: the board refused this row (its intake gate or a pause), so nothing was sent; the next pass asks again"; capped=$((capped + 1)) ;;
-        4) say_outbox "$p" "$out" ;;
-        *) say "add failed for $p"; failed+=("$p") ;;
-      esac
-    # a row someone retitled keeps their title: it is still this cause's row, and takes only new symptoms
-    elif [[ "$have" == "${p,,}"* ]] && { tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; }; then   # a kept row's reason is no change
-      [[ "$have" == *", "* ]] || detail=()   # a title upsert_split gave holds no ", ", so this row's rest is on its detail line
-      upsert_edit "$hid" "$p" --text "$text$tag" "${detail[@]}" "${sym[@]}"; case $? in 0) edited=$((edited + 1)) ;; 1) failed+=("$p") ;; esac
-    elif [ ${#sym[@]} -gt 0 ]; then
-      upsert_edit "$hid" "$p" "${sym[@]}"; case $? in 0) edited=$((edited + 1)) ;; 1) failed+=("$p") ;; esac
-    fi
-  done <<<"$1"
-  rm -f "$err"; upsert_lock_drop
-  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_OWNED=("${owned[@]}")
-  UPSERT_FAILED=$(IFS=';'; echo "${failed[*]}")
+  local rc=0
+  UPSERT_STATE=$(TRIAGE_MEMBERS="${TRIAGE_MEMBERS:-}" bench_store board-upsert <<<"$1") || rc=$?
+  return "$rc"
 }
 
-# upsert_lead <board> <closed> <key> <text> <members> -> a cause group's members (triage_group), one "key TAB
-# text" a line, its lead first: the first member whose cause has an open fleet-bench row, else the first an open
-# row records as a member (key_rows: its lead recovered, ar-9866), else the first with a
-# closed one upsert_closed lists, else <key>, the fault. The member that holds the row leads, so the group stays
-# on that row when a pass's first member changes (a unit that failed before its runner did).
-upsert_lead() {
-  local m c pick='' rest=() members=("$3"$'\t'"$4")
-  [ -n "$5" ] || { printf '%s\n' "${members[0]}"; return 0; }   # a row of no group leads itself
-  IFS=$'\037' read -ra rest <<<"$5"
-  for m in "${rest[@]}"; do members+=("${m/$'\036'/$'\t'}"); done
-  for m in "${members[@]}"; do
-    c=$(key_cause "${m%%$'\t'*}") || continue
-    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$1" && { pick=$m; break; }
-  done
-  [ -n "$pick" ] || for m in "${members[@]}"; do
-    [ -z "$(key_rows "$1" "${m%%$'\t'*}")" ] || { pick=$m; break; }
-  done
-  [ -n "$pick" ] || for m in "${members[@]}"; do
-    c=$(key_cause "${m%%$'\t'*}") || continue
-    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { f = 1 } END { exit !f }' <<<"$2" && { pick=$m; break; }
-  done
-  [ -n "$pick" ] || pick=${members[0]}
-  printf '%s\n' "$pick"
-  for m in "${members[@]}"; do [ "${m%%$'\t'*}" = "${pick%%$'\t'*}" ] || printf '%s\n' "$m"; done
-}
+# upsert_zero: a pass that writes nothing reports no writes.
+upsert_zero() { UPSERT_STATE=; }
 
-# upsert_twins <board> <key>... -> each open fleet-bench row with a key's cause, "id TAB doing TAB lowercased
-# text", board order within a cause: the lead's (the first key) first, then each other member's, its cause's
-# rows from before the group was one row. A row is listed once, so the lead's row is never its own twin.
-upsert_twins() {
-  local k
-  for k in "${@:2}"; do
-    key_rows "$1" "$k" | awk -F'\t' 'match($4, /<!-- id:[^ ]+/) {
-      print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }'
-  done | awk '!s[$0]++'
-}
+# upsert_report <rows> [more] [part]: the one line and the outcome after board_upsert; NOOP when it wrote
+# nothing, FAILED and status 1 when a row's write failed, said last, since fleet-dispatch's triage_pass
+# names a failed triage by its last line (ar-5583).
+upsert_report() { bench_store upsert-report --rows "$1" --more "${2:-}" --part "${3:-}" <<<"${UPSERT_STATE:-}"; }
 
-# key_rows <board> <key> -> the open fleet-bench rows of <board> (board_key_rows lines) that are <key>'s, board
-# order: the rows its cause marks, else (none marked) a row that records it as a member of the cause group it
-# holds (member_ids), so a key with a row of its own never resolves to an older group row. Why: a group's row is marked by the member that led it when filed; once that lead recovers,
-# the members still live find the row by its detail lines, not by a marker of their own (ar-9866).
-key_rows() {
-  local c
-  c=$(key_cause "$2") || return 0
-  awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" -v ids="$(member_ids "$2")" '$6 != w { next } $5 == c { own[++o] = $0; next }
-    match($4, /<!-- id:[^ ]+/) && index(ids, " " substr($4, RSTART + 8, RLENGTH - 8) " ") { mem[++m] = $0 }
-    END { if (o) for (i = 1; i <= o; i++) print own[i]; else for (i = 1; i <= m; i++) print mem[i] }' <<<"$1"
-}
+# upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) a triage row at that priority files with.
+upsert_why() { bench_store upsert-why -- "$1" "$2"; }
 
-# member_ids <key> -> " <id> ... ", the rows board_members read <key> off as a group member ("  " when none).
-member_ids() {
-  awk -F'\t' -v k="${1,,}" 'BEGIN { printf " " } $2 == k { printf "%s ", $1 } END { printf " " }' <<<"${TRIAGE_MEMBERS:-}"
-}
+# say_rowless <kind> <raw> <key>: says a tripped watch or firing alert with no open row that board_upsert left unowned (ar-8684).
+say_rowless() { bench_store upsert-rowless -- "$1" "$2" "$3" <<<"${UPSERT_STATE:-}"; }
 
-# board_members <board rows> -> "id TAB key" for each detail line of an open fleet-bench row that opens with a
-# key (BOARD_KEY_ERE, lowercased, its trailing space cut as the pass's keys have none): the other members of
-# the cause group the row holds, which board_upsert writes on it as detail lines. One `notes board --json --id`
-# read; fails when it does, so a caller keeps what it cannot read.
-board_members() {
-  local -a ids=()
-  mapfile -t ids < <(awk -F'\t' -v w="$TRIAGE_WRITER" '$6 == w && match($4, /<!-- id:[^ ]+/) { print "--id"; print substr($4, RSTART + 8, RLENGTH - 8) }' <<<"$1")
-  [ "${#ids[@]}" -gt 0 ] || return 0
-  $BENCH_NOTES_CMD board --json "${ids[@]}" 2>/dev/null </dev/null | jq -r --arg re "$BOARD_KEY_ERE" --arg tags "$BOARD_TAGS_ERE" \
-    '.rows[] | .id as $id | (.details // [])[] | select(type == "string") | ascii_downcase | sub($tags; "") | match($re) | [$id, (.captures[0].string | sub(" +$"; ""))] | @tsv'
-}
+# key_rows <board rows> <key> -> the open fleet-bench rows (board_key_rows lines) that are <key>'s: its cause's, else
+# the rows that record it as a group member (TRIAGE_MEMBERS, ar-9866).
+key_rows() { TRIAGE_MEMBERS="${TRIAGE_MEMBERS:-}" bench_store key-rows -- "$2" <<<"$1"; }
 
-# upsert_edit <id> <key> <edit arg>... -> rc 0 when notes edited row <id>, 2 when it wrote nothing (it writes
-# only a --detail the row does not hold yet, and says "already detailed" when it holds them all), 1 when the
-# edit failed, said.
-upsert_edit() {
-  local out
-  out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$1" "${@:3}") || { say "edit failed for $2"; return 1; }
-  [[ "$out" != 'already detailed'* ]] || return 2
-}
+# board_members <board rows> -> "id TAB key" for each member detail line of an open fleet-bench row; fails when the
+# board does not read, so a caller keeps what it cannot read.
+board_members() { bench_store board-members <<<"$1"; }
 
 # upsert_lock_take / upsert_lock_drop: the one process-wide lock on filing rows (BENCH_UPSERT_LOCK),
-# held by board_upsert and triage_human around their read-then-add, so two triage runs (the timed
+# held by triage_human around its read-then-add, as board_upsert holds it in Rust, so two triage runs (the timed
 # runner and a dispatch pass) never both find a key missing and both file it. rc 1 when the lock is
 # held past BENCH_UPSERT_LOCK_WAIT, 2 when it cannot be opened; UPSERT_LOCK_WHY says which. A caller
 # never takes it twice (flock on a second descriptor of one file would wait on itself).
@@ -245,44 +52,6 @@ upsert_lock_take() {
 }
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
-
-# upsert_owned <key> <stdout> <stderr file> <human sheet rows> of an add of <key> refused with exit 3: says what holds the red: the live
-# queue item that owns its cause (the door printed that item's line, ar-9810), else the open row notes named (its
-# line, marker and all, ends the refusal). The add passes its cause and key, so that row is this red's, never another
-# alert's (ar-4296). Fails when the refusal names neither: nothing then shows the red is held. Fails too when the row is an unstarted
-# copy on the human sheet: nobody works it, and triage_twins drops it only once an agent row exists (ar-6265).
-upsert_owned() {
-  [ -z "$2" ] || { say "$1: live item $(cut -f2 <<<"$2") owns its cause, so no new row"; return 0; }
-  local id; id=$(sed -nE '/^(already open|near-duplicate of an open row) on /s/.*<!-- ([^>]* )?id:([^ ]+).*/\2/p' "$3")
-  [ -n "$id" ] || { say "$1: the board took it for a twin of another open row and named none, so it has no row"; return 1; }
-  ! grep -qE "<!-- ([^>]* )?id:$id " <<<"$4" || { say "$1: refused as a twin of $id, an unstarted copy on the human sheet, so it has no agent row"; return 1; }
-  say "triage: open row $id covers $1, so no new row"
-}
-
-# upsert_zero: the counts board_upsert leaves, all zero: a pass that writes nothing reports them.
-upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=(); UPSERT_FAILED=; }
-
-# upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
-# nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
-# since fleet-dispatch's triage_pass names a failed triage by its last line (ar-5583).
-upsert_report() {
-  local did="$UPSERT_ADDED added, $UPSERT_EDITED refreshed"
-  [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
-  [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
-  [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED refused by the board's intake gate or pause"
-  [ ${#UPSERT_OWNED[@]} -eq 0 ] || did+=", ${#UPSERT_OWNED[@]} owned already"
-  did+="${2:+, $2}${3:+; $3}"
-  say "$(grep -c . <<<"$1") rows due: $did"
-  if [ -n "${UPSERT_FAILED:-}" ]; then
-    say "board write failed for $UPSERT_FAILED"
-    report_outcome FAILED "board write failed for $UPSERT_FAILED; $did"
-    return 1
-  elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
-    if [ $((${UPSERT_CAPPED:-0} + ${#UPSERT_OWNED[@]})) -eq 0 ]; then report_outcome NOOP "every row already current${3:+; $3}"; else report_outcome NOOP "$did"; fi
-  else
-    report_outcome WORKED "$did"
-  fi
-}
 
 # triage_reset_gone <dry> -> each failed user unit with nothing left to fix that it ran reset-failed
 # on, or would on a dry run, one a line: one whose unit file is gone (LoadState not-found: retired
@@ -679,7 +448,7 @@ triage_promote() {
 }
 
 # group_line <board> <rows> <cause> <key> -> the board line of the fleet-bench row <key>'s cause group is filed
-# on: board_upsert files a group (triage_group) under whichever member's key held a row (upsert_lead), so each
+# on: board_upsert files a group (triage_group) under whichever member's key held a row (fleet src/triage/upsert.rs lead), so each
 # routed row of <cause> is tried in pass order, by its marker or as a member the row records (key_rows); a key of no cause ("-") is its own group. Prints nothing when
 # no member has a row.
 group_line() {
@@ -1029,7 +798,7 @@ triage_act() {
   filed=$(triage_filed "$rows")
   # A held lock fails this pass's filing (upsert_report says so) but not the human sheet, twins or red fixes after it.
   if [ -n "$filed" ]; then
-    board_upsert "$(triage_group "$filed")" || { [ $? = 2 ] || return 1; UPSERT_FAILED="$UPSERT_LOCK_WHY"; }
+    board_upsert "$(triage_group "$filed")" || { [ $? = 2 ] || return 1; }
   else upsert_zero; fi
   h=$(triage_human "$rows")
   triage_twins "$rows" "$(cut -f1 <<<"$filed")"

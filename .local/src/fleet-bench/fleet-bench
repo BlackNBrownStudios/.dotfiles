@@ -474,9 +474,6 @@ def kind: sub("\\(.*"; "");
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is neither its tag nor a next version above it.
 
-# shellcheck source=../src/fleet-bench/upsert-rows.sh
-. "$BENCH_BIN/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
-
 # fleet-bench prs (src/bench/native/prs.rs) reads the open PRs, the Forgejo repos, the pushed branches and
 # each unread PR's mergeable natively; a test serves each through BENCH_PRS_CMD, BENCH_FORGEJO_CMD,
 # BENCH_BRANCHES_CMD and BENCH_MERGEABLE_CMD (unset or empty reads the real thing).

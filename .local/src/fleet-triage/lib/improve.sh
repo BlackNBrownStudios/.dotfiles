@@ -82,7 +82,7 @@ improve_check() {
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
 # Both kinds come from BENCH_LESSONS_CMD --seen, which exits non-zero when the lessons cannot be parsed.
-# The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
+# The text up to its first ", " is the row's title, the rest its detail line (fleet src/triage/upsert.rs split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 # rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {

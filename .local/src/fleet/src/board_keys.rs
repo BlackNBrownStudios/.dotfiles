@@ -35,3 +35,92 @@ pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {
 pub fn owned_route(route: &str) -> bool {
     route == "alert" || route.strip_prefix("owned:").is_some_and(|o| !o.is_empty())
 }
+
+/// board-keys.sh's CAUSE_MAX: the longest cause notes takes (notes-cli project_tasks/cause.rs MAX_LEN).
+pub const CAUSE_MAX: usize = 128; // limit(fact): notes refuses a longer cause (project_tasks/cause.rs MAX_LEN)
+
+/// board-keys.sh's cause_esc: each byte outside `ok`, a `-` after a `-`, and a space when `ok`
+/// keeps none, as =XX; a space as + when it does.
+fn cause_esc(s: &str, ok: &[u8], out: &mut String) {
+    let start = out.len();
+    for &c in s.as_bytes() {
+        if c == b' ' && ok.contains(&b' ') {
+            out.push('+');
+        } else if !c.is_ascii_whitespace()
+            && c != b'\x0b'
+            && ok.contains(&c)
+            && !(c == b'-' && out.len() > start && out.ends_with('-'))
+        {
+            out.push(c as char);
+        } else {
+            out.push_str(&format!("={c:02X}"));
+        }
+    }
+}
+
+/// board-keys.sh's key_cause: the cause marker a fleet-bench row of `key` is filed with,
+/// `<type>.<area>:<rest>` escaped in the C locale, None for a key of no `type(area): ` shape or one
+/// whose cause is past [`CAUSE_MAX`].
+pub fn key_cause(key: &str) -> Option<String> {
+    let k = key.to_ascii_lowercase();
+    // ^([^\(]+)\(([^\)]+)\): (.*)$, its bracket classes keeping out the backslash too
+    let open = k.find(['(', '\\'])?;
+    if open == 0 || k.as_bytes()[open] != b'(' {
+        return None;
+    }
+    let after = &k[open + 1..];
+    let close = after.find([')', '\\'])?;
+    if close == 0 || after.as_bytes()[close] != b')' {
+        return None;
+    }
+    let rest = after[close + 1..].strip_prefix(": ")?;
+    let ok = b"abcdefghijklmnopqrstuvwxyz0123456789-";
+    let mut c = String::new();
+    cause_esc(&k[..open], ok, &mut c);
+    c.push('.');
+    cause_esc(&after[..close], ok, &mut c);
+    c.push(':');
+    cause_esc(rest, b"abcdefghijklmnopqrstuvwxyz0123456789-._:/@ ", &mut c);
+    (c.len() <= CAUSE_MAX).then_some(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_cause_escapes_as_board_keys_sh_does() {
+        assert_eq!(
+            key_cause("check(watch): spend tripped since").as_deref(),
+            Some("check.watch:spend+tripped+since")
+        );
+        assert_eq!(
+            key_cause("Fix(Runner): gc is").as_deref(),
+            Some("fix.runner:gc+is")
+        );
+        // a doubled dash and a byte outside the class are escaped, a space in the type too
+        assert_eq!(
+            key_cause("a b(x--y): p#q").as_deref(),
+            Some("a=20b.x-=2Dy:p=23q")
+        );
+        // a tab is whitespace, never kept
+        assert_eq!(key_cause("a(b): x\ty").as_deref(), Some("a.b:x=09y"));
+        // negative controls: no shape, an empty type or area, a backslash in the type
+        assert_eq!(key_cause("no shape here"), None);
+        assert_eq!(key_cause("(b): x"), None);
+        assert_eq!(key_cause("a(): x"), None);
+        assert_eq!(key_cause("a\\b(c): x"), None);
+        assert_eq!(key_cause("a(b):x"), None);
+        assert_eq!(key_cause(&format!("a(b): {}", "x".repeat(CAUSE_MAX))), None);
+        assert!(key_cause(&format!("a(b): {}", "x".repeat(CAUSE_MAX - 4))).is_some());
+    }
+
+    #[test]
+    fn cause_max_is_board_keys_shs() {
+        let sh = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/board-keys.sh"),
+        )
+        .unwrap();
+        assert!(sh.contains(&format!("\nCAUSE_MAX={CAUSE_MAX}\n")));
+    }
+}
