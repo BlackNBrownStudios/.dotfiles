@@ -240,7 +240,7 @@ impl Route {
                 // mechanism: rbw blocks on a locked vault's pinentry; a key call must not hang
                 let (_, v) =
                     crate::code_and_out(Command::new("timeout").args(["5", "rbw", "get", n]));
-                let v = v.strip_suffix('\n').unwrap_or(&v);
+                let v = rbw_value(&v);
                 if !v.is_empty() {
                     return Ok(v.into());
                 }
@@ -442,6 +442,11 @@ impl Route {
     }
 }
 
+/// The key in `rbw get`'s output: every trailing newline goes, as bash's `$(rbw get)` dropped them.
+fn rbw_value(out: &str) -> &str {
+    out.trim_end_matches('\n')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +458,12 @@ mod tests {
         assert_eq!(resolve("", "", "codex"), "chatgpt");
         assert_eq!(resolve("", "", "agy"), "antigravity");
         assert_eq!(resolve("", "", "claude"), "subscription");
+    }
+
+    #[test]
+    fn an_rbw_key_loses_every_trailing_newline() {
+        assert_eq!(rbw_value("sk-1\n\n"), "sk-1");
+        assert_eq!(rbw_value("sk-1"), "sk-1");
+        assert_eq!(rbw_value("\n"), "");
     }
 }
