@@ -247,7 +247,11 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         let Some(l) = nr.checked_sub(1).and_then(|i| rows.get(i)) else {
             continue;
         };
-        let (mt, path, title) = (fleet_base::field(l, 0), fleet_base::field(l, 1), fleet_base::field(l, 2));
+        let (mt, path, title) = (
+            fleet_base::field(l, 0),
+            fleet_base::field(l, 1),
+            fleet_base::field(l, 2),
+        );
         if !Path::new(path).is_file() {
             continue;
         }

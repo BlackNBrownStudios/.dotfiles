@@ -112,7 +112,8 @@ fn state_file() -> PathBuf {
 
 /// This binary, as a shell word for an fzf action.
 fn me() -> String {
-    let p = fleet_base::checkout::own_exe().map_or_else(|_| PANEL.to_string(), |p| p.display().to_string());
+    let p = fleet_base::checkout::own_exe()
+        .map_or_else(|_| PANEL.to_string(), |p| p.display().to_string());
     shell_word(&p)
 }
 

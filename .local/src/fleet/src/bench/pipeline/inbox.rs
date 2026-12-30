@@ -4,8 +4,8 @@
 use super::steps::{Events, Reads, Step};
 use super::{min_since, num, st, tally};
 use crate::bench::native::conf;
-use fleet_base::json::{self, Value};
 use agent_core::lines::fold_line;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The minutes a line may wait before it is late (`BENCH_INBOX_LATE_MIN`); None when the setting is

@@ -125,8 +125,8 @@ fn rows(text: &str, harness: &[String]) -> Vec<Prompt> {
             let p = typed(&v, harness)?;
             let ts = v.str_at("timestamp");
             let head = ts.get(..19).unwrap_or(ts);
-            let when =
-                fleet_base::clock::iso_epoch(&format!("{head}Z")).map(fleet_base::clock::local_md_hm)?;
+            let when = fleet_base::clock::iso_epoch(&format!("{head}Z"))
+                .map(fleet_base::clock::local_md_hm)?;
             Some(Prompt {
                 utc: head.replacen('T', " ", 1),
                 row: format!("{when}  {}", reg::chars(&collapse(&p), 160)),

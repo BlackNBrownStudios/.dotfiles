@@ -610,8 +610,8 @@ fn tail_filter(plan: &Path, opts: &Opts) -> Result<i32, Fail> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    let mut tail =
-        fleet_base::spawn(&mut cmd).map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
+    let mut tail = fleet_base::spawn(&mut cmd)
+        .map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
     signals::end_on_signal(tail.id() as i32);
     let (tx, rx) = mpsc::channel();
     if let Some(out) = tail.stdout.take() {

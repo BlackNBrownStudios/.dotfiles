@@ -13,8 +13,8 @@
 //! the selected row still reads on fzf's selection bar.
 
 use super::{kblab, slug, who_of};
-use fleet_base::json::Value;
 use crate::panel::Palette;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 

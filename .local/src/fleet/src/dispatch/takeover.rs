@@ -15,10 +15,10 @@ use super::parked::fix_tries;
 use super::reapclose::{note_add, reap_move};
 use super::sys::{self, forge_pr, logline};
 use crate::ask::sys::{run, Opt};
-use fleet_base::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts};
 use agent_core::merge_proof::{env_branch, merge_proof_ref};
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("branch-pr", &[], 0, |c| match branch_pr(&item(c)?) {
