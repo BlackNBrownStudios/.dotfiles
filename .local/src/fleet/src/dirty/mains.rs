@@ -133,7 +133,14 @@ fn tracked_old(repo: &str, top: &str, cut: i64) -> (Vec<String>, Option<String>)
 
 /// The old non-ignored untracked files and directories.
 fn untracked_old(repo: &str, cut: i64) -> Vec<String> {
-    let args = ["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"];
+    let args = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--directory",
+        "--no-empty-directory",
+    ];
     let others = git_bytes(repo, &args, &[]).unwrap_or_default();
     old_entries(repo, &nul_split(&others), cut)
 }
@@ -154,13 +161,20 @@ fn report(repo: &str, now: i64) -> Option<(Vec<String>, Vec<String>)> {
     let (tracked, lock_info) = tracked_old(repo, &top, cut);
     info.extend(lock_info);
     if !tracked.is_empty() {
-        tree.push(format!("tracked changes older than {AGE_MIN}m: {}", sample(&tracked)));
+        tree.push(format!(
+            "tracked changes older than {AGE_MIN}m: {}",
+            sample(&tracked)
+        ));
     }
     let untracked = untracked_old(repo, cut);
     if !untracked.is_empty() {
-        tree.push(format!("untracked older than {AGE_MIN}m: {}", sample(&untracked)));
+        tree.push(format!(
+            "untracked older than {AGE_MIN}m: {}",
+            sample(&untracked)
+        ));
     }
-    if !tree.is_empty() && Path::new(&top).join("Temp/UnityLockfile").exists() && editor_open(&top) {
+    if !tree.is_empty() && Path::new(&top).join("Temp/UnityLockfile").exists() && editor_open(&top)
+    {
         info.insert(0, held_line(&tree));
     } else {
         trips.append(&mut tree);
@@ -174,7 +188,10 @@ fn report(repo: &str, now: i64) -> Option<(Vec<String>, Vec<String>)> {
 
 /// The info line for a tree a live Unity editor holds: its first two findings.
 fn held_line(tree: &[String]) -> String {
-    let held = format!("info: a live Unity editor holds it, not counted: {}", tree[0]);
+    let held = format!(
+        "info: a live Unity editor holds it, not counted: {}",
+        tree[0]
+    );
     match tree.get(1) {
         Some(second) => format!("{held}; {second}"),
         None => held,
