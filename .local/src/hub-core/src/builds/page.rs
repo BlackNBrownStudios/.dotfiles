@@ -225,16 +225,6 @@ pub fn runs_page(
     }]
 }
 
-fn head(name: &str, says: &str, tone: Tone) -> Head {
-    Head {
-        name: Shown::title(name),
-        count: None,
-        tone,
-        says: (!says.is_empty()).then(|| Shown::note_kept(says)),
-        fold: None,
-    }
-}
-
 /// A line of one note's words, none when it says nothing.
 fn note(text: &Shown, tone: Tone) -> Option<Part> {
     (!text.is_empty()).then(|| Part::line(text.full(), tone))
@@ -291,7 +281,7 @@ fn summary(r: &Ran, d: &RunDetail) -> Section {
     }
     Section {
         id: "summary",
-        head: Some(head("Summary", "", Tone::Plain)),
+        head: Some(Head::named("Summary", "", Tone::Plain)),
         parts,
     }
 }
@@ -341,7 +331,7 @@ fn changes(c: &Changes) -> Section {
     }
     Section {
         id: "changes",
-        head: Some(head("Changes", &since, Tone::Plain)),
+        head: Some(Head::named("Changes", &since, Tone::Plain)),
         parts,
     }
 }
@@ -377,7 +367,7 @@ fn tests(t: &TestsPart) -> Section {
     }
     Section {
         id: "tests",
-        head: Some(head("Tests", "", Tone::Plain)),
+        head: Some(Head::named("Tests", "", Tone::Plain)),
         parts,
     }
 }
@@ -542,7 +532,7 @@ fn jobs(
     });
     Section {
         id: "jobs",
-        head: Some(head("Jobs", source, Tone::Plain)),
+        head: Some(Head::named("Jobs", source, Tone::Plain)),
         parts,
     }
 }
@@ -572,7 +562,7 @@ fn artifacts(a: &Artifacts) -> Section {
     parts.extend(a.errors.iter().filter_map(|e| note(e, Tone::Warn)));
     Section {
         id: "artifacts",
-        head: Some(head("Artifacts", a.says.full(), Tone::Plain)),
+        head: Some(Head::named("Artifacts", a.says.full(), Tone::Plain)),
         parts,
     }
 }
@@ -607,7 +597,7 @@ fn chain(c: &Chain) -> Section {
     parts.push(Part::Line { runs: hop(&c.flow) });
     Section {
         id: "chain",
-        head: Some(head("Chain", "", Tone::Plain)),
+        head: Some(Head::named("Chain", "", Tone::Plain)),
         parts,
     }
 }

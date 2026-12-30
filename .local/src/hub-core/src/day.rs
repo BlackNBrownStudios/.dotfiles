@@ -26,7 +26,7 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
     let Some(rec) = rec else {
         return vec![Section {
             id: "day",
-            head: Some(head("Day", None, Tone::Warn)),
+            head: Some(Head::named("Day", "", Tone::Warn)),
             parts: vec![Part::line(NO_RECORD, Tone::Warn)],
         }];
     };
@@ -46,16 +46,6 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
     }));
     out.extend(timeline(rec));
     out
-}
-
-fn head(name: &str, says: Option<String>, tone: Tone) -> Head {
-    Head {
-        name: Shown::title(name),
-        count: None,
-        tone,
-        says: says.map(|s| Shown::note_lines(&s)),
-        fold: None,
-    }
 }
 
 /// The day's date, whether it is live and when it was gathered, and what could not be read.
@@ -84,9 +74,9 @@ fn day_head(rec: &Value, now: i64) -> Head {
         says += &format!("  {}: {}", crate::reading::NOT_READ, unread.join(", "));
     }
     let late = live && at.is_ok_and(|t| now - t > LATE_SECS);
-    head(
+    Head::named(
         "Day",
-        Some(says),
+        &says,
         Tone::warn_if(late || !unread.is_empty(), Tone::Plain),
     )
 }
@@ -99,6 +89,22 @@ fn weekday(date: &str) -> String {
 
 /// The tiles, the bench's headline, the fleet's counts and its holds.
 fn figures(rec: &Value) -> Vec<Part> {
+    let mut out = vec![tiles(rec)];
+    out.extend(Part::lines(
+        [rec["bench"]["headline"].as_str().unwrap_or("")],
+        Tone::Dim,
+    ));
+    if let Some(f) = rec["fleet"].as_object() {
+        out.extend(fleet_lines(f));
+    }
+    out.push(Part::Keys {
+        keys: "[ ] day   t today",
+    });
+    out
+}
+
+/// The day's four tiles: merged, open, waiting and sessions.
+fn tiles(rec: &Value) -> Part {
     let n = boards::day_counts(rec);
     let waiting = boards::waiting_total(rec);
     let tile = |key: &str, value: String, hue: &'static str, sub: String| Tile {
@@ -111,7 +117,7 @@ fn figures(rec: &Value) -> Vec<Part> {
             .collect(),
     };
     let sessions = boards::total_sessions(rec).map_or("-".into(), |s| s.to_string());
-    let mut out = vec![Part::Tiles {
+    Part::Tiles {
         tiles: vec![
             tile(
                 "merged",
@@ -128,39 +134,34 @@ fn figures(rec: &Value) -> Vec<Part> {
             ),
             tile("sessions", sessions, "c3", "with token use that day".into()),
         ],
-    }];
-    out.extend(Part::lines(
-        [rec["bench"]["headline"].as_str().unwrap_or("")],
-        Tone::Dim,
-    ));
-    if let Some(f) = rec["fleet"].as_object() {
-        let runs = f.get("unity_runs").and_then(Value::as_i64).unwrap_or(0);
-        let counts = fleet_counts(f).join(" ");
-        out.push(Part::line(
-            &format!("fleet {counts} unity runs {runs}"),
-            Tone::Dim,
-        ));
-        for h in f
-            .get("holds")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let since = h["since"]
-                .as_str()
-                .and_then(|t| DateTime::parse_from_rfc3339(t).ok());
-            let text = format!(
-                "HOLD {} since {} by {}",
-                h["resource"].as_str().unwrap_or(""),
-                since.map_or("?".into(), |t| t.format("%H:%M").to_string()),
-                h["by"].as_str().unwrap_or("")
-            );
-            out.push(Part::line(&text, Tone::Warn));
-        }
     }
-    out.push(Part::Keys {
-        keys: "[ ] day   t today",
-    });
+}
+
+/// The fleet's session counts and unity runs, then one warn line per resource hold.
+fn fleet_lines(f: &serde_json::Map<String, Value>) -> Vec<Part> {
+    let runs = f.get("unity_runs").and_then(Value::as_i64).unwrap_or(0);
+    let counts = fleet_counts(f).join(" ");
+    let mut out = vec![Part::line(
+        &format!("fleet {counts} unity runs {runs}"),
+        Tone::Dim,
+    )];
+    for h in f
+        .get("holds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let since = h["since"]
+            .as_str()
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok());
+        let text = format!(
+            "HOLD {} since {} by {}",
+            h["resource"].as_str().unwrap_or(""),
+            since.map_or("?".into(), |t| t.format("%H:%M").to_string()),
+            h["by"].as_str().unwrap_or("")
+        );
+        out.push(Part::line(&text, Tone::Warn));
+    }
     out
 }
 
@@ -224,7 +225,7 @@ fn bench(ss: &[BenchSession]) -> Section {
         id: "sessions",
         head: Some(Head {
             count: Some(ss.len().to_string()),
-            ..head("Sessions with a time record", None, Tone::Plain)
+            ..Head::named("Sessions with a time record", "", Tone::Plain)
         }),
         parts: vec![Part::table(Table {
             pre: "b",
@@ -256,46 +257,7 @@ pub fn by_hour(g: &HourGrid) -> Option<Chart> {
         .take(SLOTS.len())
         .map(|r| r.project.as_str())
         .collect();
-    let bars = (0..24u32)
-        .map(|h| {
-            let i = g.hours.iter().position(|x| *x == h);
-            let at: Vec<(&str, usize)> = g
-                .rows
-                .iter()
-                .map(|r| (r.project.as_str(), i.map_or(0, |i| r.counts[i])))
-                .filter(|(_, n)| *n > 0)
-                .collect();
-            let total: usize = at.iter().map(|(_, n)| n).sum();
-            let tip: String = at.iter().map(|(p, n)| format!("\n{p} {n}")).collect();
-            let mut segs: Vec<Seg> = top
-                .iter()
-                .zip(SLOTS)
-                .map(|(p, hue)| Seg {
-                    v: at
-                        .iter()
-                        .find(|(q, _)| q == p)
-                        .map_or(0.0, |(_, n)| *n as f64),
-                    hue,
-                })
-                .collect();
-            let other: usize = at
-                .iter()
-                .filter(|(p, _)| !top.contains(p))
-                .map(|(_, n)| n)
-                .sum();
-            segs.push(Seg {
-                v: other as f64,
-                hue: OTHER,
-            });
-            Bar {
-                key: format!("h{h}"),
-                bar_label: format!("{h:02}"),
-                tip: Shown::note_lines(&format!("{h:02}:00 {total} merged{tip}")),
-                none: false,
-                segs,
-            }
-        })
-        .collect();
+    let bars = (0..24u32).map(|h| hour_bar(g, &top, h)).collect();
     let mut legend = swatches(&top);
     if g.rows.len() > top.len() {
         legend.push(other_swatch());
@@ -312,6 +274,46 @@ pub fn by_hour(g: &HourGrid) -> Option<Chart> {
         legend,
         unit: Unit::Count,
     })
+}
+
+/// One hour's column: a segment per top project, the rest in Other, the tip naming each project.
+fn hour_bar(g: &HourGrid, top: &[&str], h: u32) -> Bar {
+    let i = g.hours.iter().position(|x| *x == h);
+    let at: Vec<(&str, usize)> = g
+        .rows
+        .iter()
+        .map(|r| (r.project.as_str(), i.map_or(0, |i| r.counts[i])))
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    let total: usize = at.iter().map(|(_, n)| n).sum();
+    let tip: String = at.iter().map(|(p, n)| format!("\n{p} {n}")).collect();
+    let mut segs: Vec<Seg> = top
+        .iter()
+        .zip(SLOTS)
+        .map(|(p, hue)| Seg {
+            v: at
+                .iter()
+                .find(|(q, _)| q == p)
+                .map_or(0.0, |(_, n)| *n as f64),
+            hue,
+        })
+        .collect();
+    let other: usize = at
+        .iter()
+        .filter(|(p, _)| !top.contains(p))
+        .map(|(_, n)| n)
+        .sum();
+    segs.push(Seg {
+        v: other as f64,
+        hue: OTHER,
+    });
+    Bar {
+        key: format!("h{h}"),
+        bar_label: format!("{h:02}"),
+        tip: Shown::note_lines(&format!("{h:02}:00 {total} merged{tip}")),
+        none: false,
+        segs,
+    }
 }
 
 fn swatches(names: &[&str]) -> Vec<Swatch> {
@@ -347,7 +349,7 @@ fn timeline(rec: &Value) -> Option<Section> {
         head: Some(Head {
             count: Some(tl.len().to_string()),
             fold: Some(Fold::web("timeline")),
-            ..head("Timeline", None, Tone::Plain)
+            ..Head::named("Timeline", "", Tone::Plain)
         }),
         parts: Part::lines(
             tl.iter().rev().map(|l| l.get(11..).unwrap_or(l)),
@@ -369,7 +371,7 @@ pub fn history(hist: &[DayRow], sel: &str) -> Section {
     }
     Section {
         id: "history",
-        head: Some(head("History", None, Tone::Plain)),
+        head: Some(Head::named("History", "", Tone::Plain)),
         parts,
     }
 }

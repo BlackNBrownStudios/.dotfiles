@@ -35,6 +35,19 @@ pub struct Head {
     pub fold: Option<Fold>,
 }
 
+impl Head {
+    /// A head by its name, its says line (none when empty) and tone, with no count or fold.
+    pub fn named(name: &str, says: &str, tone: Tone) -> Head {
+        Head {
+            name: Shown::title(name),
+            count: None,
+            tone,
+            says: (!says.is_empty()).then(|| Shown::note_kept(says)),
+            fold: None,
+        }
+    }
+}
+
 /// A fold's key (the web keeps its state under it), the terminal key that opens or shuts it (a
 /// fold with none draws open there), and whether a phone starts it shut.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
