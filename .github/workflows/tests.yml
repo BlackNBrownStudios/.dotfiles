@@ -34,7 +34,7 @@ name: shell tests
 #   image  first, before every job that loads the image: makes sure the registry holds the three
 #          stages the jobs load for the current tag, building and pushing them once when it does not. Without it
 #          every pod missed the registry at once when the tag changed (2026-11-25: 34 pods, 20
-#          pushes, the registry host's link full) and the notes job cold-built the rust stage
+#          pushes, the registry host's link full) and the queue-bin job cold-built the rust stage
 #          under its 10-minute guard, so the stage was never pushed (ar-5740).
 #   fail-before  a fix pull request's new or changed bats tests, on the merge base: one must fail
 #          there for the bug's reason (tests/fail-before.sh).

@@ -35,7 +35,7 @@
 # smallest stage that
 # has what it runs (TEST_IMAGE_KIND, tests/docker.sh): lean for most fast shards and lint, editors
 # for the fast shards whose files run bun or nvim (tests/editors.txt, 65 MB more), rust for the
-# notes job, full for the ui and rust jobs and a local run. A tool goes in the earliest stage whose
+# queue-bin job, full for the ui and rust jobs and a local run. A tool goes in the earliest stage whose
 # jobs need it.
 
 # shellcheck is pinned, and that is not fussiness: a new shellcheck release finds new
@@ -194,7 +194,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && rm -f /tmp/nvim.tar.gz \
     && nvim --version | head -1
 
-# --- rust: the toolchain, for the notes job and (through full) the rust and ui jobs; keeps bun and nvim from editors ---
+# --- rust: the toolchain, for the queue-bin job and (through full) the rust and ui jobs; keeps bun and nvim from editors ---
 FROM editors AS rust
 # tests/rust-toolchain, passed by tests/docker.sh, which hashes it into the tag. No default: the
 # build context cannot read the repo's pin.
@@ -206,7 +206,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       gcc libc6-dev libevent-dev libncurses-dev bison pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# Rust at tests/rust-toolchain, with clippy and rustfmt: the rust job, the notes job's notes build
+# Rust at tests/rust-toolchain, with clippy and rustfmt: the rust job, queue-bin's notes build
 # and the ui tier's agent-panel build. rustup-init is pinned by version and sha256. Before tmux, so
 # a TMUX_REF sweep reuses this layer. World-writable, like the official rust image, because the
 # container runs as the host's UID; tests/docker.sh points CARGO_HOME at /work/.cargo-ci, so the
