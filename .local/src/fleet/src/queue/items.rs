@@ -62,6 +62,7 @@ use std::path::{Path, PathBuf};
 use super::addops::map;
 use super::addsteps::weight_of;
 use super::cli::hold_world;
+use super::gatetag::Gate;
 use super::hold::{self, Eval};
 use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
@@ -269,18 +270,18 @@ fn lepoch(s: &str) -> Option<i64> {
     Some(l - clock::gmtoff(e))
 }
 
-/// The UTC times of an item's `at:` tags: `at:<YYYY-MM-DDTHH:MM>`, or `at:<HH:MM>` on its queued
+/// The UTC times of an item's at gates (either spelling): a dated one, or a clock one on its queued
 /// day, both local; one that does not read is none.
 pub(super) fn at_ready(tags: &str, queued: Option<&str>) -> Vec<String> {
     tags.split(' ')
-        .filter_map(|t| t.strip_prefix("at:"))
-        .filter_map(|v| {
-            let b = v.as_bytes();
-            let e = if b.len() > 4 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' {
-                lepoch(v)?
-            } else {
-                let q = clock::from_utc_iso(queued?).ok()?;
-                lepoch(&format!("{}T{v}", clock::local_day(q)))?
+        .filter_map(|t| {
+            let e = match Gate::parse(t)? {
+                Gate::Moment(m) => lepoch(&m)?,
+                Gate::Clock(hm) => {
+                    let q = clock::from_utc_iso(queued?).ok()?;
+                    lepoch(&format!("{}T{hm}", clock::local_day(q)))?
+                }
+                _ => return None,
             };
             Some(clock::utc_z(e))
         })
@@ -1048,6 +1049,12 @@ mod tests {
         assert_eq!(at_ready("at:12:30", Some(&q)), vec![clock::utc_z(t)]);
         assert!(at_ready("at:12:30", None).is_empty());
         assert!(at_ready("at:soon", Some(&q)).is_empty());
+        // The board spelling the queue writes reads the same.
+        assert_eq!(
+            at_ready("x at/2026-12-18/1230", None),
+            vec![clock::utc_z(t)]
+        );
+        assert_eq!(at_ready("at/1230", Some(&q)), vec![clock::utc_z(t)]);
     }
 
     #[test]

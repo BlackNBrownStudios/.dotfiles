@@ -334,7 +334,7 @@ fn session_holds(doc: &[Value], cache: &Cache) -> Value {
                     .map(str::to_string)
                     .collect::<Vec<_>>()
             });
-        for res in tags.filter_map(|t| t.strip_prefix("hold:").map(str::to_string)) {
+        for res in tags.filter_map(|t| crate::queue::gatetag::hold_res(&t)) {
             if held(&res, &slug) {
                 out.put(sid, Value::Str(res));
                 break;

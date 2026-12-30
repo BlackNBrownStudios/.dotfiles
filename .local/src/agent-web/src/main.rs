@@ -1156,7 +1156,7 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
-    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::MACHINE_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }

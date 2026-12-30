@@ -409,14 +409,18 @@ fn asked(items: &mut [Value]) {
     }
 }
 
-/// Marks each review item a hold:<resource> tag holds now as `held: <tag> (<why>)`, judged as dispatch's
+/// Marks each review item a hold/<resource> tag (or the older hold:<resource>) holds now as `held: <tag> (<why>)`, judged as dispatch's
 /// parked-PR owner judges it (queue::hold::resource_held): that owner leaves its PR parked with no lander
 /// until the hold frees, so the PR waits on the hold, not an agent (`prs::orphan`, ar-12197).
 fn held(items: &mut [Value]) {
     let bin = crate::dispatch::verbs::hold_bin();
     for i in items.iter_mut() {
         let tags = i.str_at("tags").to_string();
-        if i.at("state").as_str() != Some("review") || !tags.contains("hold:") {
+        if i.at("state").as_str() != Some("review")
+            || !tags
+                .split_whitespace()
+                .any(|t| crate::queue::gatetag::hold_res(t).is_some())
+        {
             continue;
         }
         if let Some(why) = crate::queue::hold::resource_held(&bin, &tags, i.str_at("file")) {

@@ -149,10 +149,10 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
     for item in owned(&items, &own) {
         let tags = item.at("tags").as_str().unwrap_or("");
         for tag in tags.split_whitespace() {
-            let Some(id) = tag.strip_prefix("ask:") else {
+            let Some(id) = crate::queue::gatetag::ask_id(tag) else {
                 continue;
             };
-            let id = id.split('=').next().unwrap_or("");
+            let id = id.as_str();
             if open.contains(id) {
                 out.insert(id.to_string());
             }

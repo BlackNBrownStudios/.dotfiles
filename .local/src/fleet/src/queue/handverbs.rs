@@ -23,13 +23,15 @@ const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
 const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
 
-/// requeue's tags: `hold:<res>` added once, and with a class, every desk: class replaced by that one (one
-/// class per item).
+/// requeue's tags: `hold/<res>` added once (a hold on `res` in either spelling counts), and with a class,
+/// every desk: class replaced by that one (one class per item).
 fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
-    let tag = format!("hold:{res}");
     let mut words: Vec<String> = tags.split_whitespace().map(String::from).collect();
-    if !words.contains(&tag) {
-        words.push(tag);
+    if !words
+        .iter()
+        .any(|w| super::gatetag::hold_res(w).as_deref() == Some(res))
+    {
+        words.push(super::gatetag::Gate::Hold(res.to_string()).board());
     }
     if !cls.is_empty() {
         words.retain(|w| !w.starts_with("desk:"));
@@ -225,7 +227,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,
-/// held on an agent-hold resource: the item gains `hold:<resource>` and waits in queued/ (hold_for), and
+/// held on an agent-hold resource: the item gains `hold/<resource>` and waits in queued/ (hold_for), and
 /// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
 /// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
 /// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
@@ -268,7 +270,7 @@ pub fn requeue(args: &[String]) -> i32 {
                 if let Some((m, mv)) = moved {
                     report(s, &m, &mv, &ends);
                 }
-                println!("{slug}: requeued behind hold:{res}: it waits in the queue, and dispatch starts it once that clears");
+                println!("{slug}: requeued behind hold/{res}: it waits in the queue, and dispatch starts it once that clears");
                 0
             }
             Err(rc) => rc,
@@ -588,11 +590,12 @@ mod tests {
 
     #[test]
     fn requeue_adds_its_hold_once_and_one_class() {
-        assert_eq!(requeue_tags("", "gpu", ""), "hold:gpu");
+        assert_eq!(requeue_tags("", "gpu", ""), "hold/gpu");
         assert_eq!(requeue_tags("a hold:gpu", "gpu", ""), "a hold:gpu");
+        assert_eq!(requeue_tags("a hold/gpu", "gpu", ""), "a hold/gpu");
         assert_eq!(
             requeue_tags("desk:cpu a", "gpu", "gpu"),
-            "a hold:gpu desk:gpu"
+            "a hold/gpu desk:gpu"
         );
     }
 

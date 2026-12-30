@@ -14,11 +14,12 @@ use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
-use super::{takes, writers};
+use super::{gatetag, takes, writers};
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
 use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::checkout;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -238,7 +239,7 @@ fn set(
         "--run" => a.run = crate::store::text::oneline(&val()?),
         "--priority" => (a.priority, a.priority_given) = (val()?, true),
         "--weight" => a.weight = val()?,
-        "--tags" => a.tags = takes::word_list(&val()?).join(" "),
+        "--tags" => a.tags = gatetag::item_form(&takes::word_list(&val()?).join(" ")),
         "--after" => a.after = format!("{} {}", a.after, val()?),
         "--from" => (a.from, a.from_given) = (val()?, true),
         "--agent" => a.agent = val()?,
@@ -343,16 +344,13 @@ fn drop_phase_env() {
 /// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
 /// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    entry_of(
-        &fleet_base::checkout::own_path()
-            .map_err(|e| format!("cannot resolve its own path: {e}"))?,
-    )
+    entry_of(&checkout::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
 }
 
 /// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long
 /// merge queue wait, and its stamp's in-process agent-queue could not find its checkout).
 fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let bin = fleet_base::checkout::local_of(exe)?.join("bin");
+    let bin = checkout::local_of(exe)?.join("bin");
     let name = super::TOOL.name;
     if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
         return Ok((exe.to_path_buf(), bin));
@@ -988,7 +986,7 @@ mod tests {
 
     /// ar-11429: a deploy removed the target folder under an hour-long merge queue wait, and the stall stamp's
     /// in-process agent-queue could not find its checkout, so the item was left without one. `/proc/self/exe`'s text for
-    /// a removed file is `fleet_base::checkout::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
+    /// a removed file is `front::exe_path`'s test; the timed-out wait's stamp is `land::queue::waits`'.
     #[test]
     fn a_binary_deleted_under_its_run_still_finds_its_checkouts_agent_queue_ar_11429() {
         let s = fleet_base::test_util::Scratch::new("own-entry");

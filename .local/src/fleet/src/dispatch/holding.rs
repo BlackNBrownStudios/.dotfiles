@@ -73,7 +73,9 @@ impl Marks {
         Self::partial(it)
             && match it.at("state").as_str() {
                 Some("review") => self.on(it, Mark::Land),
-                Some("queued") => words(it, "tags").iter().any(|t| t.starts_with("ask:")),
+                Some("queued") => words(it, "tags")
+                    .iter()
+                    .any(|t| crate::queue::gatetag::ask_id(t).is_some()),
                 _ => false,
             }
     }

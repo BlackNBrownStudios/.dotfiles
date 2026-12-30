@@ -1,6 +1,6 @@
 //! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
 //! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
-//! queued item a pending ask names as its task with no `ask:<id>` tag holding it, and `held`, a queued
+//! queued item a pending ask names as its task with no ask gate holding it, and `held`, a queued
 //! item with a hold (dispatch/heldrows.rs), whatever its kind (ar-12146).
 
 use crate::ask::list::COLUMNS;
@@ -35,7 +35,7 @@ pub fn held(items: Vec<Value>) -> Option<String> {
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by
-/// `ask::list::COLUMNS`) names as its task, with no `ask:<id>` or `ask:<id>=...` tag. A running or
+/// `ask::list::COLUMNS`) names as its task, with no ask gate (`ask/<id>[/...]`, or the older `ask:<id>[=...]`). A running or
 /// review item with a pending ask is a live session waiting, so only queued items count.
 pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
     let col = |name| {
@@ -58,10 +58,9 @@ pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
         }
         let (slug, tags) = (text(it, "slug")?, text(it, "tags")?);
         for (k, _) in pending.iter().filter(|(_, t)| *t == slug) {
-            let tag = format!("ask:{k}");
             let held = tags
                 .split(' ')
-                .any(|t| t == tag || t.starts_with(&format!("{tag}=")));
+                .any(|t| crate::queue::gatetag::ask_id(t).as_deref() == Some(*k));
             if !held {
                 hits.push(format!("{slug} (ask {k})"));
             }
@@ -69,7 +68,7 @@ pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
     }
     Ok(line(
         hits,
-        "queued that a pending ask names but no ask:<id> tag holds",
+        "queued that a pending ask names but no ask/<id> tag holds",
     ))
 }
 
@@ -111,7 +110,7 @@ mod tests {
         ]);
         assert_eq!(
             ask_unheld(&it, &asks).unwrap().as_deref(),
-            Some("2 queued that a pending ask names but no ask:<id> tag holds: a (ask k1), b (ask k2)")
+            Some("2 queued that a pending ask names but no ask/<id> tag holds: a (ask k1), b (ask k2)")
         );
         assert_eq!(ask_unheld(&it[2..], &asks).unwrap(), None);
         assert_eq!(ask_unheld(&it, "").unwrap(), None);

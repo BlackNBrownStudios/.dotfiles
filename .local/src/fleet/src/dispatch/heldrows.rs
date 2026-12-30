@@ -15,6 +15,7 @@ use super::locks::{hold_files, FILE_HOLD};
 use super::op::{int, lines, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::Ran;
+use crate::queue::gatetag::{self, Gate};
 use crate::queue::{hold, humanwork};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
@@ -22,16 +23,16 @@ use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
-pub(super) const PENDING_ASK: &str = "^ask:([^ ]+) \\(pending\\)";
+pub(super) const PENDING_ASK: &str = "^(ask[:/][^ ]+) \\(pending\\)";
 
 /// The hold of an item an agent-hold someone holds, as hold.rs resource_hold prints `agent-hold
 /// check`: a pause such as a human's, or a desk a session claimed. Not a desk turn ("behind <slug>"),
 /// which starts on the next release, nor a check that failed, which reads nothing.
-const PAUSE: &str = "^hold:[A-Za-z0-9._-]+ \\(since ";
+const PAUSE: &str = "^hold[:/][A-Za-z0-9._-]+ \\(since ";
 
-/// The hold of an item a `pr:` tag holds on a PR still open, as hold.rs tag_hold prints it: the row
-/// carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
-const OPEN_PR: &str = "^pr:[^ ]+#[0-9]+ not merged$";
+/// The hold of an item a pr gate holds on a PR still open, as hold.rs tag_hold prints it (in either
+/// spelling, `pr/o/r/N` or `pr:o/r#N`): the row carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
+const OPEN_PR: &str = "^pr(:[^ ]+#|/[^ ]+/)[0-9]+ not merged$";
 
 /// Whether the item's `after:` names the slug.
 pub(super) fn follows(it: &Value, slug: &str) -> bool {
@@ -69,7 +70,10 @@ fn has(it: &Value, keys: &[&str]) -> bool {
 /// Whether a `pr:` hold names one of the item's own PRs: the return drops that gate (writers.rs
 /// tag_gate, ar-4042), so its row would start at once and the item come straight back.
 fn own_pr_hold(it: &Value, hold: &str) -> bool {
-    let tag = hold.strip_prefix("pr:").and_then(|h| h.split(' ').next());
+    let tag = match hold.split(' ').next().and_then(Gate::parse) {
+        Some(Gate::Pr(r)) => Some(r),
+        _ => None,
+    };
     let own = |r: &str| {
         ["pr", "open_pr"].iter().any(|k| {
             key_text(it, k)
@@ -77,7 +81,7 @@ fn own_pr_hold(it: &Value, hold: &str) -> bool {
                 .any(|o| o.eq_ignore_ascii_case(r))
         })
     };
-    tag.is_some_and(own)
+    tag.is_some_and(|r| own(&r))
 }
 
 /// Whether the hold is a gate that never clears on the item's own row (`row`, empty for none).
@@ -157,7 +161,7 @@ impl<'a> Queue<'a> {
             after: Ere::new("^after ([A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$"),
             at: Ere::new("^at[: ]([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$"),
             takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: (.+)$"),
-            rbw: Ere::new("^rbw[: ][^ ]+ \\(not in rbw yet\\)$"),
+            rbw: Ere::new("^rbw[:/ ][^ ]+ \\(not in rbw yet\\)$"),
             pause: Ere::new(PAUSE),
             pr: Ere::new(OPEN_PR),
             file: Ere::new(FILE_HOLD),
@@ -201,7 +205,10 @@ impl<'a> Queue<'a> {
             let gated = deps.iter().all(|d| self.gates.contains(d));
             return gated.then(|| format!("waits after {}", deps.join(" ")));
         }
-        let at = self.at.group(&hold, 1);
+        let at = match Gate::parse(&hold) {
+            Some(Gate::Moment(m)) => m,
+            _ => self.at.group(&hold, 1),
+        };
         if !at.is_empty() {
             return Some(format!("held until {at}"));
         }
@@ -364,7 +371,7 @@ impl<'a> Queue<'a> {
         let held = |it: &&&Value| {
             let why = why(it);
             !why.is_empty()
-                && !(why.starts_with("hold:")
+                && !(gatetag::leads_with(&why, "hold")
                     && [" (behind ", " (desk:"].iter().any(|d| why.contains(d)))
         };
         self.queued.iter().filter(held).copied().collect()

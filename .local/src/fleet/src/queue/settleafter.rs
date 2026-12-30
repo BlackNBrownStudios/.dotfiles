@@ -736,7 +736,7 @@ impl Settle<'_> {
     /// recommended answer (an ask answered with another option, or a PR closed unmerged).
     fn dead_words(&self, d: &Dead) -> (&'static str, String, bool) {
         let da = &d.da;
-        match da.strip_prefix("ask:") {
+        match crate::queue::gatetag::ask_spec(da).as_deref() {
             _ if !d.pr.is_empty() => {
                 let review = da.strip_prefix("after/").unwrap_or(da);
                 let waits = format!(
@@ -887,8 +887,7 @@ impl Settle<'_> {
 fn own_dead(ev: &mut Eval, f: &Path) -> (String, String) {
     let tags = store::field(f, "tags");
     let ask = tags.split_whitespace().find(|t| {
-        t.strip_prefix("ask:")
-            .is_some_and(|spec| !spec.is_empty() && asks::dead(&ev.ask_pending(spec)))
+        crate::queue::gatetag::ask_spec(t).is_some_and(|spec| asks::dead(&ev.ask_pending(&spec)))
     });
     if let Some(t) = ask {
         return (t.to_string(), String::new());

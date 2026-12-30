@@ -91,6 +91,24 @@ fn prune_older(dir: &Path, hours: u64) {
     }
 }
 
+/// Remove each `srt-run.<pid>.<nonce>` in `runs` whose pid no longer runs. Jail's Drop removes a
+/// run's own file, but a SIGKILLed run never drops it (ar-12224). srt gives no signal once it has
+/// read the file, so it cannot go earlier; the next run sweeps it instead. A reused pid keeps a dead
+/// run's file until that process ends, which is safe: only a running owner's file is ever kept.
+fn settings_sweep(runs: &Path) {
+    for e in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let pid = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("srt-run."))
+            .and_then(|r| r.split_once('.'))
+            .and_then(|(pid, _)| pid.parse::<i32>().ok());
+        if pid.is_some_and(|p| !fleet_base::signals::running(p)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// Build the srt settings once, before the run: the profile's, plus agy's binary, its state dir
 /// (the login) and the jail's tmp. A missing srt tool or agy refuses.
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
@@ -115,6 +133,7 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
                 crate::sandbox::agy_bin()
             )
         })?;
+    settings_sweep(&runs);
     let nonce = fleet_base::clock::nanos();
     let file = runs.join(format!("srt-run.{}.{nonce}", std::process::id()));
     // 0600 as mktemp made it: the profile names the jail's paths and allow-lists.
@@ -295,6 +314,22 @@ not json
         assert!(!t.join(".hidden-old").exists());
         assert!(t.join("live/nested/f").is_file());
         assert!(t.is_dir());
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_dead_runs_settings_are_swept_and_a_live_ones_kept() {
+        let t = scratch("sweep");
+        // a pid past pid_max never runs; this test's own pid always does
+        let dead = t.join("srt-run.2147483646.1");
+        let live = t.join(format!("srt-run.{}.2", std::process::id()));
+        let other = t.join("srt-run.notapid");
+        for f in [&dead, &live, &other] {
+            std::fs::write(f, "{}").unwrap();
+        }
+        settings_sweep(&t);
+        assert!(!dead.exists());
+        assert!(live.is_file() && other.is_file());
         std::fs::remove_dir_all(&t).unwrap();
     }
 

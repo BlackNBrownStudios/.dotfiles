@@ -84,12 +84,10 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// The id of each ask: tag.
-fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
+/// The id of each ask gate, in either spelling.
+fn tag_asks(tags: &str) -> impl Iterator<Item = String> + '_ {
     tags.split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|t| t.split('=').next().unwrap_or(""))
-        .filter(|id| !id.is_empty())
+        .filter_map(crate::queue::gatetag::ask_id)
 }
 
 /// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
@@ -98,7 +96,7 @@ fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
 fn ask_decisions(tags: &str) -> Vec<String> {
     let root = agent_core::asks::root();
     tag_asks(tags)
-        .map(|id| cli::brief_decision(&root, id))
+        .map(|id| cli::brief_decision(&root, &id))
         .map(|line| line.trim_end_matches('\n').to_string())
         .filter(|line| !line.is_empty())
         .collect()
@@ -107,7 +105,7 @@ fn ask_decisions(tags: &str) -> Vec<String> {
 /// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
 fn human_decided(tags: &str) -> bool {
     let root = agent_core::asks::root();
-    tag_asks(tags).any(|id| !cli::human_decision(&root, id).is_empty())
+    tag_asks(tags).any(|id| !cli::human_decision(&root, &id).is_empty())
 }
 
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it

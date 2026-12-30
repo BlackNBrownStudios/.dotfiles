@@ -14,6 +14,7 @@ use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use crate::queue::close::note_over;
+use crate::queue::gatetag::{self, Gate};
 use fleet_base::call::{need, say};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -69,7 +70,7 @@ impl Wait<'_> {
 pub(super) fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
     let ask = wait.ask();
     if row_carries(it) {
-        let gate = format!("ask:{}", wait.tag);
+        let gate = Gate::Ask(wait.tag.to_string()).board();
         let back =
             format!("{why}: its board row waits on that ask, and the answer starts it again");
         // A queued item is returned only while still queued.
@@ -122,7 +123,7 @@ pub(super) fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
         sys::call_ran(sys::queue(&["set", slug, &tags])).ok()
     };
     let tagged = holds_ask(tags, wait.ask());
-    let tag = format!("ask:{}", wait.tag);
+    let tag = Gate::Ask(wait.tag.to_string()).board();
     if !tagged && !set(format!("{tags} {tag}").trim_start()) {
         return false;
     }
@@ -144,8 +145,8 @@ pub(super) fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
 
 fn holds_ask(tags: &str, ask: &str) -> bool {
     tags.split(' ')
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .any(|t| t.split('=').next() == Some(ask))
+        .filter_map(gatetag::ask_id)
+        .any(|id| id == ask)
 }
 
 /// reap_ask_held: a queued item a pending ask holds goes back to its row once the row can carry the wait
@@ -172,10 +173,12 @@ fn reap(hours: i64) {
     }
 }
 
-/// The items a pending ask holds, each with that ask's tag.
+/// The items a pending ask holds, each with that ask's spec (`<id>[=<option>...]`), its hold read in
+/// either gate spelling.
 fn pending(queued: &[Value]) -> Vec<(String, String)> {
     let hold = Ere::new(PENDING_ASK);
-    let tag = |it: &Value| hold.group(&key_text(it, "hold"), 1);
+    let tag =
+        |it: &Value| gatetag::ask_spec(&hold.group(&key_text(it, "hold"), 1)).unwrap_or_default();
     let held = queued.iter().map(|it| (key_text(it, "slug"), tag(it)));
     held.filter(|(_, tag)| !tag.is_empty()).collect()
 }
@@ -223,14 +226,22 @@ mod tests {
         assert!(holds_ask("ask:Ab1=yes+no x", "Ab1"));
         assert!(!holds_ask("ask:Ab12 task:Ab1", "Ab1"));
         assert!(!holds_ask("", "Ab1"));
+        assert!(holds_ask("x ask/Ab1/yes/no", "Ab1"));
     }
 
     #[test]
     fn only_a_pending_ask_holds_an_item_for_the_sweep() {
         let items = json::values(
             r#"{"slug":"a","hold":"ask:Ab1=yes (pending)"}{"slug":"b","hold":"ask:Ab1 (dead)"}
-               {"slug":"c","hold":"after:a (queued)"}{"slug":"d"}"#,
+               {"slug":"c","hold":"after:a (queued)"}{"slug":"d"}
+               {"slug":"e","hold":"ask/Cd2/go/later (pending)"}"#,
         );
-        assert_eq!(pending(&items), [("a".to_string(), "Ab1=yes".to_string())]);
+        assert_eq!(
+            pending(&items),
+            [
+                ("a".to_string(), "Ab1=yes".to_string()),
+                ("e".to_string(), "Cd2=go+later".to_string())
+            ]
+        );
     }
 }
