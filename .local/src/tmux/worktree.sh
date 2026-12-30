@@ -97,12 +97,10 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
-# shellcheck source=../../lib/main-state.sh
-. "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_occupied_reason
 # shellcheck source=../../lib/crate-links.sh
 . "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
-. "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, WT_QUEUE_DIR, the archive and spin-down stores
+. "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, the archive and spin-down stores
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
@@ -135,18 +133,16 @@ WT_LOG="${WT_LOG:-$(store_dir wt)/done.log}" || exit 2
 WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 # Where a new pane's command waits for the pane to read it (wt_pane_cmd).
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
-# agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
-WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
-WT_PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
+# What `agent-core wt` reads: the server wt's calls go to, the slot claims (a claim of this run,
+# WT_SELF_PID, is not another `wt new` preparing it) and the prefix that tells wt's own lock.
+export WT_SERVER WT_LOCK_DIR WT_HOLD_REASON WT_SELF_PID=$$
 
 # The functions live in parts by concern in .local/src/tmux/lib/worktree-*.sh; this file keeps the usage text, the globals, the picker and the verb dispatch.
 WT_LIB="${SELF%/*}/lib"
 # shellcheck source=lib/worktree-fetch.sh
-. "$WT_LIB/worktree-fetch.sh" || exit 1     # wt_fetch_pruned, wt_work_reason_fetched; the repo plumbing is `agent-core wt`
-# shellcheck source=lib/worktree-state.sh
-. "$WT_LIB/worktree-state.sh" || exit 1     # wt_current_server .. wt_orphans_inside, wt_work_reason .. wt_state: tmux state and eligibility
+. "$WT_LIB/worktree-fetch.sh" || exit 1     # wt_fetch_pruned, wt_work_reason_fetched; the repo plumbing, tmux state and eligibility are `agent-core wt`
 # shellcheck source=lib/worktree-rows.sh
 . "$WT_LIB/worktree-rows.sh" || exit 1      # wt_scan_repos, cmd_list, cmd_preview, wt_next_slot, wt_recycle, wt_lock, cmd_run
 # shellcheck source=lib/worktree-new.sh
