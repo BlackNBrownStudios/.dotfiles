@@ -320,7 +320,8 @@ $("ci-pipelines").addEventListener("click", (e) => {
 });
 
 // Infra's CI Tests: one block per declared test workflow (lane) of the picked repo, each with the
-// suites of its run (the latest nightly unless the human picked another).
+// suites of its run (the latest nightly unless the human picked another). Each lane's table is
+// hub-core's (infra::page::suites), drawn by page.js under this tab's bar, run picker and opened suite.
 const TESTS_PRE = "t";
 const TESTS_HINT = "search, or tier:unit state:failed suite:fleet, or a test's name";
 const tst = tblTab({
@@ -332,7 +333,7 @@ const tst = tblTab({
     for (const pre of [QTN_PRE, FLK_PRE]) for (const [k, v] of tblParams(st.views.infra, pre)) p.set(k, v);
   },
   head: (t) => testsHead(t.data), body: (t) => testsBody(t.data), tiles: (t) => testsTiles(t.data),
-  render: () => ciPaint("ci-tests", tst, qtn, flk, cas),
+  render: () => ciPaint("ci-tests", tst, ...[qtn].filter(Boolean), flk, cas),
   after: () => renderInfra(),
   // An opened suite belongs to the run it was read from: a run no lane shows any more has none open.
   got: (t) => { if (cas.run && !(t.data.lanes || []).some((l) => l.run && l.run.id === cas.run)) { t.sel = null; shutSuite(); } },
@@ -353,42 +354,19 @@ const cas = tblTab({
 });
 const shutSuite = () => Object.assign(cas, { run: null, tier: "", suite: "", key: null, data: null, err: null });
 
-const TST_COLS = { state: ["state"], tier: ["tier"], suite: ["suite"], tests: ["tests", "n"], failed: ["failed", "n", true], quarantined: ["quarantined", "n"], skipped: ["skipped", "n"], time: ["time", "n"] };
-// A suite is opened by its run, tier and file: two lanes can run a file of the same name.
-const tstKey = (run, r) => `${run.id}|${r.tier}|${r.suite}`;
-// A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed
-// the columns after it off a 1400px page: it may break after each dot.
-const dotted = (s) => esc(s).replace(/\./g, ".<wbr>");
+// A suite's key is its run, tier and file (hub-core suites::suite_key): two lanes can run a file of
+// the same name.
+const suiteOf = (key) => { const [run, tier, ...file] = key.split("|"); return { run: Number(run), tier, suite: file.join("|") }; };
 const testTime = (s) => (s >= 60 ? secs(s) : s > 0 ? `${s.toFixed(s < 10 ? 2 : 0)}s` : "-");
 // A test case's result (hub_core::junit: passed, failed, quarantined, skipped) as its pill's level.
 const testLevel = (result) => (result === "failed" ? "bad" : result === "quarantined" ? "warn" : result === "passed" ? "ok" : "neutral");
 
-// A class's recent results, oldest first, as one small block each (hub-core's `history` on the
-// suite row: passed, failed, skipped or quarantined), with its flake rate (`flake`, percent).
-// A lane draws the column only when one of its suites carries a history.
-const hasHistory = (rows) => rows.some((r) => (r.history || []).length);
-function histCell(r) {
-  const h = r.history || [];
-  if (!h.length) return `<td class="hist"></td>`;
-  const strip = `<span class="hstrip" title="${esc(`last ${h.length} runs, oldest first: ${h.join(", ")}`)}">${h.map((x) => `<i class="${esc(x)}"></i>`).join("")}</span>`;
-  const flake = r.flake > 0 ? ` <span class="warn" title="share of runs that failed then passed">${esc(r.flake)}% flaky</span>` : "";
-  return `<td class="hist">${strip}${flake}</td>`;
-}
-
-function suiteRow(r, run, hist) {
-  const key = tstKey(run, r), open = key === tst.sel;
-  const row = `<tr class="sr${open ? " sel" : ""}" data-skey="${esc(key)}">` +
-    `<td>${statePill(r.state, r.level)}</td><td>${esc(r.tier)}</td><td class="wrap">${dotted(r.suite)}</td>` +
-    `<td class="n">${r.tests}</td><td class="n ${r.failed ? "bad" : "muted"}">${r.failed}</td><td class="n ${r.quarantined ? "warn" : "muted"}">${r.quarantined || 0}</td><td class="n muted">${r.skipped}</td><td class="n">${testTime(r.time)}</td>` +
-    `${hist ? histCell(r) : ""}</tr>`;
-  return open ? row + suiteDetail(r, run, hist) : row;
-}
-
-// The opened suite's tests, failed first, under their result tiles and search.
-function suiteDetail(r, run, hist) {
-  const open = cas.data && cas.key === tstKey(run, r) && cas.run === run.id;
+// The opened suite's tests, failed first, under their result tiles and search, across the lane's
+// `n` columns.
+function suiteDetail(key, n) {
+  const s = suiteOf(key), open = cas.data && cas.key === key && cas.run === s.run;
   const inner = open ? cas.html() : cas.err ? `<span class="warn">${esc(cas.err)}</span>` : `<span class="muted">reading...</span>`;
-  return `<tr class="wdet"><td colspan="${hist ? 9 : 8}"><div class="sdet"><div class="muted">${esc(r.tier)} ${dotted(r.suite)}</div>${inner}</div></td></tr>`;
+  return `<tr class="wdet"><td colspan="${n}"><div class="sdet"><div class="muted">${esc(s.tier)} ${dotted(s.suite)}</div>${inner}</div></td></tr>`;
 }
 
 function casesBody(d) {
@@ -405,28 +383,22 @@ function laneRuns(d, l) {
   const dflt = `<option value="${others.join(",")}"${l.pinned ? "" : " selected"}>default (latest nightly)</option>`;
   const opts = dflt + l.runs.map((r) => `<option value="${[...others, r.id].join(",")}"${l.pinned && r.id === l.run.id ? " selected" : ""}>${esc(`${r.branch} ${r.sha} ${r.event === "schedule" ? "nightly " : ""}${r.state}, ${ago(r.started)} ago`)}</option>`).join("");
   const link = /^https:/.test(l.run.url || "") ? ` <a href="${esc(l.run.url)}" target="_blank" rel="noopener">Open run</a>` : "";
-  return `<div class="cline"><select data-twin="run" aria-label="CI run of ${esc(laneName(l))}">${opts}</select>${link}</div>`;
+  return `<div class="cline"><select data-twin="run" aria-label="CI run of ${esc(shownFull(l.table.head.name))}">${opts}</select>${link}</div>`;
 }
 
-// A lane's name: its workflow file without the `.github/workflows/` path or the extension.
-const laneName = (l) => l.workflow.replace(/^.*\//, "").replace(/\.ya?ml$/, "");
-
-// One lane: its workflow, its run and what it counted, then its suites. A lane with no run, or
-// none that left results, still shows its name and says why. A lone lane's counts are the TESTS
-// tile's, so only a lane among several says its own.
+// One lane: its table's head (its workflow, count and verdict), its run picker and what it counted,
+// then its suites, the opened one with its tests under it. A lane with no run, or none that left
+// results, still shows its name and says why.
 function laneBlock(d, l, i) {
-  const t = l.table, rows = l.rows || [];
-  let html = secHead(`tests-${i}`, laneName(l), l.run ? tblCount(t) : null, l.totals.failed_suites > 0 ? "bad" : "", "h3");
-  if (!l.run) return html + `<div class="panel muted">${esc(l.note)}</div>`;
-  html += laneRuns(d, l) + ((d.lanes || []).length > 1 ? `<div class="cline ${l.totals.failed ? "bad" : ""}">${esc(l.says)}</div>` : "");
-  html += errPanels(l.errors);
+  const t = l.table, h = t.head;
+  const html = secHead(`tests-${i}`, shownFull(h.name), h.count, viewLevel(h), "h3");
+  if (!l.run) return html + viewRows(t);
+  const top = html + laneRuns(d, l) + viewSays(h) + errPanels(l.errors);
+  if (l.fold) return top + `<div class="panel"><button class="btn sm" data-ts="passed" title="list the passing suites">${esc(l.fold)}</button></div>`;
   const note = l.note ? `<div class="panel muted">${esc(l.note)}</div>` : "";
-  if (l.fold) return html + `<div class="panel"><button class="btn sm" data-ts="passed" title="list the passing suites">${esc(l.fold)}</button></div>`;
-  if (!rows.length) return html + (note || `<div class="panel">${t && t.total ? "No suites match." : "No suites in this run."}</div>`);
-  const hist = hasHistory(rows);
-  // The history column is the page's own, after the served ones.
-  return html + note + tblPanel(tblHead(t, TST_COLS).replace("</tr>", hist ? `<th data-role="" data-label="history">history</th></tr>` : "</tr>"),
-    rows.map((r) => suiteRow(r, l.run, hist))) + tblPager(t);
+  if (!t.rows.length && note) return top + note;
+  const rows = t.rows.map((r) => (r.key === tst.sel ? { ...r, kind: "sel", opens: true } : r));
+  return top + note + viewRows({ ...t, rows }, (r, n) => (r.key === tst.sel ? suiteDetail(r.key, n) : "")) + tblPager(t.view);
 }
 
 // The lanes, each from the one read; none until a repo declares a test workflow that has run.
@@ -456,42 +428,29 @@ function testsHead(d) {
   return html + errPanels(d.errors);
 }
 
-// Tests' Quarantine: one row per quarantined test of every repo, under each lane's line, from the
-// same read as the suites (its keys ride tst's params), so the builds event refreshes both.
+// Tests' Quarantine: hub-core's section (infra::page::quarantine), drawn by page.js from the same
+// read as the suites (its keys ride tst's params), so the builds event refreshes both. Its table's
+// bar is a tblTab made the first time the section is drawn, which page.js draws through VIEW_TABS.
 const QTN_PRE = "q";
-const QTN_HINT = "search, or repo:unity-core-playground row:ucp-1450 nightly:failing";
-const QTN_COLS = { test: ["test"], repo: ["repo"], row: ["row"], ends: ["ends"], left: ["left", "n"], nightly: ["nightly"] };
-const qtn = tblTab({
-  tab: "infra", id: "qtn", pre: QTN_PRE, el: "ci-tests", hint: QTN_HINT,
-  refresh: () => tst.refresh(), render: () => tst.render(), table: () => tst.data?.quarantine?.table,
-  wrap: (h) => `<div data-tbl="${QTN_PRE}">${h}</div>`,
-  head: () => qtnHead(tst.data.quarantine), body: () => qtnBody(tst.data.quarantine),
-});
-
-// Each lane's line (entries, the nearest end, the last nightly's KNOWN and now-passing counts)
-// with its nightly's link.
-function qtnHead(q) {
-  const lane = (l) => `<div class="cline ${levelClass(l.level)}">${esc(l.says)}` +
-    (/^https:/.test(l.url || "") ? ` <a href="${esc(l.url)}" target="_blank" rel="noopener">nightly</a>` : "") + `</div>`;
-  return secHead("quarantine", "Quarantine") + errPanels([q.error]) +
-    q.lanes.map(lane).join("");
-}
-
-function qtnBody(q) {
-  const t = q.table, rows = q.rows || [];
-  if (!rows.length) return `<div class="panel">${t.total ? "No quarantined test matches." : "No quarantine lists its tests yet."}</div>`;
-  const row = (r, i) => {
-    const L = tblLinks(t, i);
-    return `<tr><td class="wrap">${dotted(r.test)}</td><td>${tblLink(L.repo, r.repo)}</td><td>${r.row ? tblLink(L.row, r.row) : "-"}</td>` +
-      `<td>${esc(r.ends)}</td><td class="n ${levelClass(r.level)}">${esc(shownFull(r.left))}</td><td class="${r.nightly === "now passing" ? "" : "muted"}">${esc(r.nightly)}</td></tr>`;
-  };
-  return tblPanel(tblHead(t, QTN_COLS), rows.map(row));
+const qtnTable = () => (tst.data?.quarantine?.parts || []).find((p) => p.kind === "table");
+let qtn = null;
+function qtnTab(x) {
+  if (qtn) return;
+  qtn = tblTab({
+    tab: "infra", id: x.id, pre: x.pre, el: "ci-tests", hint: x.hint,
+    refresh: () => tst.refresh(), render: () => tst.render(), table: () => { const f = qtnTable(); return f && viewSummary(f); },
+    wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
+    body: () => { const f = qtnTable(); return f ? viewRows(f) : ""; },
+  });
+  VIEW_TABS.set(x.id, qtn);
 }
 
 // The Quarantine block: none until a repo has a quarantine.
 const qtnBlock = (d) => {
-  const q = d.quarantine;
-  return q && q.table && (q.lanes.length || q.error) ? qtn.html() : "";
+  const x = qtnTable();
+  if (!x) return "";
+  qtnTab(x);
+  return viewSection(d.quarantine);
 };
 
 // Tests' Flake table: the picked repo's cases from flake.json (hub_core::flake_read), worst first, one
@@ -549,33 +508,23 @@ tst.block = () => {
 };
 
 // A suite's tests, read when its row opens, on all of them.
-function openSuite(key, r, run) {
+function openSuite(key) {
   tst.sel = key;
   shutSuite();
-  Object.assign(cas, { run: run.id, tier: r.tier, suite: r.suite });
+  Object.assign(cas, suiteOf(key));
   setQuery(tblSet(st.views.infra, { q: "", s: "", sort: "", dir: "" }, CASES_PRE));
   tst.render();
   cas.refresh();
 }
 
-// The suite row a click named, with the run of the lane it is in.
-function suiteOf(key) {
-  for (const l of tst.data.lanes || []) {
-    const r = l.run && (l.rows || []).find((x) => tstKey(l.run, x) === key);
-    if (r) return [r, l.run];
-  }
-  return null;
-}
-
 $("ci-tests").addEventListener("click", (e) => {
   const t = e.target;
   if (t.closest("a") || t.closest(".wdet") || t.closest("button")) return;
-  const tr = t.closest("tr.sr");
+  const tr = t.closest(`[data-tbl="${TESTS_PRE}"] tr[data-key]`);
   if (!tr) return;
-  const key = tr.dataset.skey;
+  const key = tr.dataset.key;
   if (tst.sel === key) { tst.sel = null; shutSuite(); tst.render(); return; }
-  const hit = suiteOf(key);
-  if (hit) openSuite(key, ...hit);
+  openSuite(key);
 });
 
 // TABS.infra (infra.js) reads the open one, again on a new ledger line, and Pipelines on a state.json write too.
