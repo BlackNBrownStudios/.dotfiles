@@ -301,13 +301,14 @@ load 'main'
 
 
 # ar-12201: agy-dispatch-live-check named a harness no file of it could be built for and was skipped no-route on every pass for three hours.
-@test "route answers rc 3 for an item its own harness refuses for what it is, and rc 1 for one that only waits" {
+@test "route answers rc 1 for a refused item it could not park, and for one that only waits" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json
   local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' rc=0
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
   route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' '' || rc=$?
-  assert_equal "$rc" 3
+  # No queue item x exists, so the lasting refusal (rc 3, routing.rs unit test) cannot park and reads as the plain skip.
+  assert_equal "$rc" 1
   # Negative control: unpinned, the same item waits on claude's account, which a later pass changes.
   rc=0; route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || rc=$?
   assert_equal "$rc" 1
