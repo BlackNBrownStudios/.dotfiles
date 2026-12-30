@@ -7,7 +7,7 @@ load 'common'
 # ── Squash merges, editors, submodule worktrees, and reaping with submodules ─
 
 # A worktree with one local commit and no upstream, its origin renamed to a GitHub URL so
-# wt_merged_pr_heads reads the store under me/repo. Pushes are done before the rename.
+# `agent-core wt merged-pr-heads` reads the store under me/repo. Pushes are done before the rename.
 make_squash_candidate() {
   make_repo
   git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-1" -b feat/x origin/main
@@ -119,11 +119,12 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
-@test "wt_nothing_only_here reads a diff-tree that fails as not clean" {
+@test "the head pass reads a diff-tree that fails as not clean" {
   make_squash_candidate
+  merged_in_store "$HEAD_OID"
   trunk_moves
   git -C "$WT_ROOT/repo-agent-1" merge --quiet --no-edit origin/main
-  run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  run agent-core wt landed "$WT_ROOT/repo-agent-1" origin/main
   assert_success
   # a git whose diff-tree fails is a stub ahead on PATH; rev-list and the rest pass through
   local real
@@ -131,14 +132,14 @@ held_slot() {
   mkdir -p "$SANDBOX/failbin"
   printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = diff-tree ] && exit 128; done\nexec %q "$@"\n' "$real" > "$SANDBOX/failbin/git"
   chmod +x "$SANDBOX/failbin/git"
-  PATH="$SANDBOX/failbin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  PATH="$SANDBOX/failbin:$PATH" run agent-core wt landed "$WT_ROOT/repo-agent-1" origin/main
   assert_failure
 }
 
 @test "a merged PR whose head is not an oid pins the worktree and reaches git as no rev" {
   make_squash_candidate
   merged_in_store --all
-  run wt_merged_pr_heads "$WT_ROOT/repo-agent-1" feat/x
+  run agent-core wt merged-pr-heads "$WT_ROOT/repo-agent-1" feat/x
   assert_output ''
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
@@ -256,24 +257,27 @@ held_slot() {
   assert_output --partial 'not merged'
   assert [ ! -e "$SANDBOX/fetched" ]
   # bundle-state's walk of a rev that is not HEAD
-  run wt_in_merged_pr "$MAIN" feat/x "$HEAD_OID"
+  run agent-core wt in-merged-pr "$MAIN" feat/x "$HEAD_OID"
   assert_failure
   assert [ ! -e "$SANDBOX/fetched" ]
   # a slot scan's one walk of every merged head (ar-9889: 2026-12-15, this walk lazy-fetched for 5h41m
   # inside a local `wt new`, so the dispatch kick waiting on it held the reap pass lock for 4h)
-  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
-  wt_merged_heads_warm "$MAIN"
-  assert_equal "$WT_MERGED_ONLY_MAINS" "$MAIN"$'\n'
+  run agent-core wt scan-warm "$SANDBOX/scan" "$MAIN"
+  assert_success
+  run grep -cxF "M	$MAIN" "$SANDBOX/scan"
+  assert_output 1
   assert [ ! -e "$SANDBOX/fetched" ]
 }
 
-@test "every rev-list over merged heads on stdin goes through wt_walk_heads (ar-9889)" {
+@test "every rev-list over merged heads on stdin goes through walk_heads (ar-9889)" {
   # #5883 added a walk while #5876 gave the walks then on main GIT_NO_LAZY_FETCH, and the new one
   # shipped without it. The one helper sets it, so a walk that bypasses it fails here.
   run grep -rnE --include='*.sh' '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
+  assert_failure
+  run grep -rnF -- '"--stdin"' "$REPO_ROOT/.local/src/fleet/src/wt"
   assert_success
   assert_equal "${#lines[@]}" 1
-  assert_output --partial 'GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"'
+  assert_output --partial 'vec!["rev-list", "--ignore-missing", "--stdin"]'
 }
 
 @test "a walk over merged heads hands rev-list only the heads the repo holds, and fails when it cannot list them (ar-9905)" {
@@ -287,21 +291,18 @@ held_slot() {
     "$SANDBOX/revs" "$real" "$real" > "$SANDBOX/spybin/git"
   printf '#!/usr/bin/env bash\ncase " $* " in *" cat-file "*) exit 128 ;; esac\nexec %q "$@"\n' "$real" > "$SANDBOX/failbin/git"
   chmod +x "$SANDBOX/spybin/git" "$SANDBOX/failbin/git"
-  # the work commit is a held head; the absent one never reaches git
-  PATH="$SANDBOX/spybin:$PATH" run wt_walk_heads "$MAIN" --not --remotes < <(printf '%s\n' "$absent" "$HEAD_OID")
-  assert_success
-  assert_output "$HEAD_OID"
-  assert_equal "$(cat "$SANDBOX/revs")" "$HEAD_OID"
-  # an exclusion keeps its ^, so the head pass still reads a tree in a merged head as landed
-  rm "$SANDBOX/revs"
-  PATH="$SANDBOX/spybin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$absent" "$HEAD_OID"
+  # every merged head, with no branch to narrow them: the work commit is held, the absent one is not
+  ss_answer prs.all.out "$(printf '[{"number":8,"state":"MERGED","head_sha":"%s"},{"number":9,"state":"MERGED","head_sha":"%s"}]' "$absent" "$HEAD_OID")"
+  # an exclusion keeps its ^, so the head pass still reads a rev in a merged head as landed; the
+  # absent head never reaches git
+  PATH="$SANDBOX/spybin:$PATH" run agent-core wt in-merged-pr "$MAIN" '' "$HEAD_OID"
   assert_success
   assert_equal "$(cat "$SANDBOX/revs")" "^$HEAD_OID"
   # a listing that fails is a failed walk, never an empty one that reads as landed
-  PATH="$SANDBOX/failbin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  PATH="$SANDBOX/failbin:$PATH" run agent-core wt in-merged-pr "$MAIN" '' "$HEAD_OID"
   assert_failure
-  # NEGATIVE CONTROL: with the listing working, that same tree reads landed
-  run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  # NEGATIVE CONTROL: with the listing working, that same rev reads landed
+  run agent-core wt in-merged-pr "$MAIN" '' "$HEAD_OID"
   assert_success
 }
 
@@ -484,7 +485,7 @@ held_slot() {
   make_drifted_submodule
   git -C "$WT/sub" worktree add --quiet "$SANDBOX/sub-wt" -b side
   rm -rf "$SANDBOX/sub-wt"
-  run wt_submodule_worktrees "$WT"
+  run agent-core wt submodule-worktrees "$WT"
   assert_failure
   run wt_reap_reason "$WT"
   assert_success

@@ -105,6 +105,7 @@ pub mod usage;
 pub mod version_notes;
 pub mod voice;
 pub mod web_check;
+pub mod wt;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
