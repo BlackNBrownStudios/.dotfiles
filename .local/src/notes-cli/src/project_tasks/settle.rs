@@ -12,7 +12,8 @@ use std::ops::ControlFlow;
 /// failure is printed with the command that frees each waiter by hand, never returned: the close
 /// stands and the caller's own follow-up (a parent's close) still runs. A dup needs none:
 /// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: naming the
-/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531).
+/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531). A row
+/// of `onto` itself only loses the gate ([`split_part`]).
 pub(super) fn free_waiters(p: &Profile, log: &Logger, name: &str, id: &str, onto: &[String]) {
     match regate_waiters(p, log, name, id, onto) {
         Ok(lines) => lines.iter().for_each(|l| eprintln!("{l}")),
@@ -43,6 +44,9 @@ fn regate_waiters(
             .into_iter()
             .filter(|t| t.to_lowercase() == gate)
             .fold(l.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")));
+        if split_part(l, onto) {
+            return off;
+        }
         add.iter().fold(off, |l, t| md::add_tag(&l, t))
     };
     let freed = rewrite_rows(p, log, name, "tagged", &change, waits, regate)?;
@@ -51,7 +55,9 @@ fn regate_waiters(
         .map(|l| {
             let wid = md::row_id(l).unwrap_or_else(|| md::task_text(l));
             let flag = crate::agent_sheet::owner(l).flag();
-            let now = if onto.is_empty() {
+            let now = if split_part(l, onto) {
+                "it came off: a part of a split waits on no other part".to_string()
+            } else if onto.is_empty() {
                 format!(
                     "it came off; if {wid}'s work went with {id}: notes ptask {name}{flag} drop --why \"went with {id}\" {wid}"
                 )
@@ -61,6 +67,14 @@ fn regate_waiters(
             format!("{wid} waited on {id} with #{gate}, which never clears now that {id} is dropped, so {now}")
         })
         .collect())
+}
+
+/// Whether `line` is one of `onto`, the rows a split put in its parent's place: its gate on the parent
+/// comes off and none is added, since moving it onto `onto` would gate the row on itself, and split
+/// siblings never wait on each other (fleet movedgates.rs `Copies::of`). Why: ar-12333 was split off
+/// ar-11652 with `#after/ar-11652` in its text, got `#after/ar-12333`, and never started (ar-12444).
+fn split_part(line: &str, onto: &[String]) -> bool {
+    md::row_id(line).is_some_and(|w| onto.iter().any(|c| c.eq_ignore_ascii_case(&w)))
 }
 
 /// Close the children `hit` picks with `close` ([`rewrite_rows`]); a child closed `dropped:` frees

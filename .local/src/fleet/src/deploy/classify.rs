@@ -993,7 +993,10 @@ mod tests {
             .map(|f| (f.status, f.path.clone()))
             .collect();
         assert_eq!(found, vec![("MISLINKED", path.clone())]);
-        s.apply_all();
+        assert!(
+            s.apply_all(),
+            "a moved settings.json asks for the account homes to re-share"
+        );
         assert_eq!(std::fs::read_to_string(&at).unwrap(), "fleet");
         assert_eq!(
             std::fs::read_link(&at).unwrap().to_string_lossy(),
