@@ -283,7 +283,7 @@ function runnerExtras(x) {
       // Alerts card's Watches tripped figure; a payload without it reads ?, never 0.
       const trip = x.tripped ?? "?";
       return secHead("", "Watches", x.watches.length, trip ? "warn" : "") +
-        (trip ? `<div class="kb-tiles">${tile("Tripped", trip, "", "", hrefTo("section", "alerts/watches"), "warn")}</div>` : "");
+        (trip ? `<div class="kb-tiles">${tile(TILE_WORD.tripped, trip, "", "", hrefTo("section", "alerts/watches"), "warn")}</div>` : "");
     }
     default:
       return "";
