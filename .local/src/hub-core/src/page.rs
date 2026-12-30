@@ -1269,7 +1269,7 @@ mod tests {
             ),
         );
         f.answers.push((
-            "notes board --json",
+            "notes board --json --waiting",
             0,
             r#"{"today":"2026-11-09","projects":[
                 {"profile":"lab","project":"game"}]}"#

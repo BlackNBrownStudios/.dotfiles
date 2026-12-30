@@ -213,16 +213,7 @@ fn detail(
     out: &mut Vec<Line<'static>>,
 ) {
     let parts = figures(*e, v.problem);
-    let open = |_: &str| true;
-    let draw = Draw {
-        p,
-        w,
-        open: &open,
-        typing: None,
-        fold: hub_core::layout::FOLD_ROWS,
-        cursor: None,
-        at: Default::default(),
-    };
+    let draw = Draw::plain(p, w);
     out.extend(draw.parts_lines(&parts));
     let Pick::Node(n) = e else { return };
     if n.table

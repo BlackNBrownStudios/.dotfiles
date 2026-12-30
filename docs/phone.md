@@ -20,6 +20,7 @@ git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles
 git -C ~/.dotfiles pull
 ~/.dotfiles/.local/bin/termux-style
 pkg upgrade
+~/.dotfiles/.local/bin/termux-bins
 ```
 
 `termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`. <!-- skill-drift: ignore -->
@@ -44,6 +45,12 @@ It writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, and asks for
 
 `lease-pin` lists the hosts from `fleet-lease homes`, plus `o` to type another name. After a y/N it runs `fleet-lease pin`, then shows the new status. `fleet-lease pin` applies its own refusals (a host with no lease-ready record, or one that never holds the lease) and says which one. The agent-session refusal does not apply here, because the phone is the human's.
 
+## Rust binaries on the phone
+
+The phone builds no Rust. `~/.dotfiles/.local/bin/termux-bins` asks a fleet machine to build each binary in `.config/termux-bins/bins` for it and installs it into `~/.local/bin` (run `~/.local/bin/notes`, or add that directory to PATH). The hosts are the ones `termux-lease install` wrote to `~/.config/termux-lease/hosts`, tried in order over ssh on the tailnet; the first that answers builds. Nothing is published and the work machine gets none (ask YkJmXd, 2026-12-29). `termux-bins notes` fetches one.
+
+The host builds a static `aarch64-unknown-linux-musl` binary in its own `~/.dotfiles` (main), linked by `rust-lld`, so it needs only rustup, which adds the target on first use. The phone runs the binary's `--version` before it replaces the old one, so a build that does not run on Android never lands. A cold build took 1m27s on the workstation (2026-12-29); an unchanged tree rebuilds nothing. To put another binary on the phone, add its `<crate dir> <bin>` line to `.config/termux-bins/bins`.
+
 ## Reach the phone from the workstation
 
 `ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/start-sshd.sh`) and hold the workstation key in `~/.ssh/authorized_keys`. <!-- skill-drift: ignore -->
@@ -62,3 +69,7 @@ It writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, and asks for
 | `lease-status` skips a host that is up | That host refuses the phone's key: the shortcut uses BatchMode, so it never asks for a password | Add the phone's `~/.ssh/id_ed25519.pub` to `~/.ssh/authorized_keys` on that host |
 | No `lease-status` in the Termux:Widget list | The shortcuts were never installed on this Termux, or the widget has not reloaded | `git -C ~/.dotfiles pull && ~/.dotfiles/.local/bin/termux-lease install`, then refresh the widget |
 | `lease-status` says `no host list` | `termux-lease install` never ran on this phone | `~/.dotfiles/.local/bin/termux-lease install` |
+| `termux-bins` says `no host list` | `termux-lease install` never ran on this phone; termux-bins asks the same hosts | `~/.dotfiles/.local/bin/termux-lease install`, then `termux-bins` again |
+| `termux-bins` says `building notes on <host> exited 1` | The host's build failed: no rustup there, or its `~/.dotfiles` does not build | On the host, run the command from the ssh log by hand: `cd ~/.dotfiles/.local/src/notes-cli && cargo build --release --target aarch64-unknown-linux-musl --bin notes` (with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`) |
+| `termux-bins` says `did not run here; the old one stays` | The binary built but Android would not run it | Report it with the host and the binary; the old `~/.local/bin/<bin>` is unchanged |
+| `notes: command not found` after `termux-bins` | Termux's PATH has no `~/.local/bin` | Run `~/.local/bin/notes`, or add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` |

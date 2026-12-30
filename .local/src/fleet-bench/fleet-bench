@@ -7,6 +7,7 @@
 #                                the window per project as fleet_bench.prom, and each project's
 #                                state and open release window as fleet_projects.prom, and the
 #                                hosts each after-merge apply item owns as fleet_after_merge.prom
+#                                (sample, eta, report and accuracy: src/bench/native/sample_run.rs)
 #   fleet-bench eta [--json]     the latest ETA per live session
 #   fleet-bench report           live table, ETA accuracy so far, when the sampler last ran
 #   fleet-bench accuracy --json  per basis: how far its raw ETAs ran, and the factor new ones get
@@ -236,8 +237,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/sample.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/scorecard.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/trainee.sh"
@@ -259,11 +258,6 @@ BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/fmt.sh
 . "$BENCH_BIN/../lib/fmt.sh"   # JQ_EPOCH, the epoch def JQ_LIB opens with
 
-# Each sample also publishes the window's numbers to Prometheus (fleet_bench.prom).
-# shellcheck source=/dev/null
-. "$BENCH_BIN/../lib/prom-textfile.sh"
-# shellcheck source=/dev/null
-. "$BENCH_BIN/../lib/prom.sh"
 # shellcheck source=../lib/stage-hold.sh
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry pipeline-read hands its stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -276,22 +270,13 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
 . "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
-# bench_state_rows <state file> <now>: the document's session rows, or status 1 and why it is stale or missing.
-bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 # shellcheck source=../lib/sentinel-watch.sh
 . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/sentinel-watch.sh" ||   # watch_is_stale, watch_quarantined: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
 
-BENCH_DEFAULT_PHASE_MIN=60   # before anything is measured: today's observed pace
-BENCH_CAL_MIN_N=5            # scored ETAs a basis needs before its median ratio scales new ones
-: "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
-BENCH_CAL_MIN=0.25           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
-BENCH_CAL_MAX=4              # nor stretch it to days
-: "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
 BENCH_WINDOW_H=24            # what a scorecard and the headline cover, and review's first window
-BENCH_GAP_CAP_MIN=20         # two sampler cadences: a longer gap is a sampler outage, not time spent
 : "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"
 BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 BENCH_TIME_DAYS=7
@@ -351,8 +336,6 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
 WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take: read the verdict, nothing else
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
-: "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
-: "${BENCH_HOLD_CHECK_CMD:=agent-hold check}"   # exit 1 while a hold in force holds the names given (session_holds)
 : "${BENCH_VITALS:=you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item}"   # the front page: question=kpi,kpi in order; every view reads this list. Only what the human acts on: flow lives in the FLOW strip, trust in kpi --check
 : "${BENCH_DONE_ITEMS_CMD:=queue_view --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
@@ -372,28 +355,17 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (room reads one profile)
 : "${BENCH_BOARD_IDS_CMD:=notes board --json}"     # + `--id <id>`...: those rows wherever each sits, a later release's open rows included
 : "${BENCH_PROJECTS_CMD:=notes projects --stats --json}"   # each project's open epics with their rollups
-: "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
-BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor, paced} (fleet src/dispatch/pass_lines.rs, pass-record)
 : "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # one JSON line per dispatch room read: {ts, runnable, room, live, free, wake} (fleet-dispatch room_record), which close_to_start_p90_s reads
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
-: "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
-: "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
 : "${BENCH_FLEET_COST_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json}"
-BENCH_FLEET_COST_EVERY_MIN=30
-BENCH_FLEET_COST_TIMEOUT=240
 : "${BENCH_HUB_FIGURE_CMD:=hub-figure}"   # the hub Costs card's figures (costs_headline, costs_api_cash, costs_sub_burn): the fleet's 24h dollars
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
-AFTER_MERGE_DAYS=2   # after_merge_prom: the closed apply items it lists; ConvergenceDrift reads only a dry run under 2 days old
 DIR="${FLEET_BENCH_DIR:-$(store_dir bench --write)}" || exit 2
-PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
-ESTIMATES="$DIR/estimates.jsonl"
-SCORES="$DIR/scores.jsonl"
-CI="$DIR/pr-ci.jsonl"
 FINDINGS="$DIR/findings.jsonl"
 EFFECT="$DIR/effect.jsonl"   # improve: claims (each with its baseline) and verdicts; append-only, fleet-bench the one writer
 RESPONSES="$DIR/responses.jsonl"   # what answered each finding: fleet-bench respond, and the shepherd's own (bench_store in the fleet crate)
@@ -401,10 +373,6 @@ SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
-# shellcheck source=../src/fleet-bench/progress.sh
-. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_append
-# the calibration settings of the store ops that calibrate an ETA (estimates, accuracy)
-CAL_FLAGS=(--cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$BENCH_CAL_MAX")
 
 # jq helpers shared by every verb. JQ_LIB opens with fmt.sh JQ_EPOCH, the epoch of an ISO time with any offset.
 JQ_LIB="$JQ_EPOCH"'
@@ -442,7 +410,7 @@ def oldest_request($t): [.[] | select(.owner == "agent" and .requested and .stat
 def claimed: (.session_id // "") != "";
 def kind: sub("\\(.*"; "");
 # the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
-# fleet/src/bench/sample.rs: store ops
+# fleet/src/bench/sample.rs
 '
 
 # The work chain, intake -> board row -> queue item -> session -> PR -> merge -> closed row, as

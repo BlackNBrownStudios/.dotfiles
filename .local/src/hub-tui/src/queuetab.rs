@@ -838,6 +838,7 @@ fn candidates(
         typing: None,
         fold: usize::MAX,
         cursor: cursor.map(|i| (backlog::ID, i)),
+        keyed: None,
         at: Default::default(),
     };
     let mut out = vec![];

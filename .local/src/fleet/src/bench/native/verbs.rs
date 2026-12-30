@@ -34,11 +34,19 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("prio-defaults", super::chain_verbs::prio_defaults),
     ("kpi", super::kpi_run::verb),
     ("kept-step", super::kept_run::step_verb),
+    ("sample", super::sample_run::sample_verb),
+    ("eta", super::sample_run::eta_verb),
+    ("report", super::sample_run::report_verb),
+    ("accuracy", super::sample_run::accuracy_verb),
+    ("headline", super::scorecard_run::headline_verb),
+    ("sessions", super::scorecard_run::sessions_verb),
+    ("stats", super::scorecard_run::stats_verb),
     ("ledger", super::ledger_run::verb),
     ("rules", super::rules_run::verb),
     ("asks", super::asks::verb),
     ("room", super::room::verb),
     ("gates", super::gate_rows::gates),
+    ("guards", super::guards::verb),
     ("board", super::board_run::verb),
     ("models", super::models_run::models_verb),
     ("effect", super::models_run::effect_verb),
@@ -164,10 +172,13 @@ fn requests_print(since: i64, json: bool, items: &str) -> i32 {
             return 1;
         }
     };
-    let (_, etas) = io::store(
-        &["eta".into(), "--cells".into()],
-        reads::live_now().as_bytes(),
-    );
+    let etas = match crate::bench::sample::eta_cells(&reads::live_now()) {
+        Ok(v) => v.to_json() + "\n",
+        Err(e) => {
+            io::say(&e);
+            String::new()
+        }
+    };
     let (Ok(all), Ok(etas)) = (Temp::new(items.as_bytes()), Temp::new(etas.as_bytes())) else {
         return 1;
     };

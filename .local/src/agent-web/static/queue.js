@@ -752,6 +752,14 @@ function qCandPaint() {
 // Each shown row's board address, from its start cell's control.
 const qCandBoards = (d) => (qCandTbl(d)?.rows || []).map((r) => r.cells.find((c) => c.ctl?.board)?.ctl.board).filter(Boolean);
 
+// The task column's text of the row at address `k`, which a done line names.
+function qCandTitle(d, k) {
+  const t = qCandTbl(d);
+  const i = (t?.cols || []).findIndex((c) => c.key === "title");
+  const r = (t?.rows || []).find((x) => x.cells.some((c) => c.ctl?.board && qCandId(c.ctl.board) === k));
+  return r?.cells[i]?.v;
+}
+
 // A row is found by its address (`qCandId`) in the panel's rows, as the board finds it. `body` is
 // the verb and its own fields; the row's address is added here, as board.js sends it. A priority
 // shows at once and holds over the re-read the board's cache answers from before the write; its
@@ -760,6 +768,7 @@ const qCandBoards = (d) => (qCandTbl(d)?.rows || []).map((r) => r.cells.find((c)
 async function qBoard(k, body, pending) {
   const c = qCandBoards(qcd.data).find((b) => qCandId(b) === k);
   if (!c) return;
+  const title = qCandTitle(qcd.data, k) || c.id;
   const at = (d, f) => { const x = qCandBoards(d).find((b) => qCandId(b) === k); return x ? (f(x), d) : undefined; };
   const prio = body.verb === "priority";
   const run = mutate({
@@ -771,7 +780,7 @@ async function qBoard(k, body, pending) {
   qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
   const r = await run;
-  if (r) qcd.msg = r.output || `${body.verb} ${c.id || c.raw}: done.`;
+  if (r) qcd.msg = r.output || `${body.verb} ${title}: done.`;
   qcd.render();
 }
 
