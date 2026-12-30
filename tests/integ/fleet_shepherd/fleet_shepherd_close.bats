@@ -146,7 +146,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
 @test "a fleet worker's window is closed by its own wind-down over ssh, and an ssh failure retries instead of failing the close (ar-3924)" {
   worker_ssh
   # The worker's stowed wind-down, at its path under the worker's HOME (this HOME here).
-  mkdir -p "$HOME/.local/src/tmux"
+  mkdir -p "$HOME/.local/bin"
   printf '#!/usr/bin/env bash\necho "worker $*" >> "$HOME/wind-down.calls"\n' > "$HOME/.local/bin/wind-down"
   chmod +x "$HOME/.local/bin/wind-down"
   nudged_ago 3 7
@@ -606,7 +606,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
 
 @test "takeover reaches a fleet worker's STALLED row over ssh, closing it with the worker's wind-down, and an ssh failure neither closes nor pages (ar-4973)" {
   worker_ssh
-  mkdir -p "$HOME/.local/src/tmux"
+  mkdir -p "$HOME/.local/bin"
   printf '#!/usr/bin/env bash\necho "worker $*" >> "$HOME/wind-down.calls"\n' > "$HOME/.local/bin/wind-down"
   chmod +x "$HOME/.local/bin/wind-down"
   takeover_checkout "$HOME/wt"; nudge_ago 120 7

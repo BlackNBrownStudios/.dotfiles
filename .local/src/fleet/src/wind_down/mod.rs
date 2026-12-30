@@ -139,14 +139,18 @@ fn write_sentinel(
         ("worktree", &worktree),
         ("sid", sid),
     ];
-    write_lines(path, &lines);
-    Some(t)
+    write_lines(path, &lines).then_some(t)
 }
 
-fn write_lines(path: &Path, lines: &[(&str, &str)]) {
+/// Write the sentinel; false, said on stderr, when it could not be written: armed means written.
+fn write_lines(path: &Path, lines: &[(&str, &str)]) -> bool {
     let mut body: String = lines.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
     body.push_str(&format!("ts={}\n", crate::clock::now()));
-    let _ = fs::write(path, body);
+    let r = fs::write(path, body);
+    if let Err(e) = &r {
+        eprintln!("wind-down: cannot write {}: {e}", path.display());
+    }
+    r.is_ok()
 }
 
 fn arm(args: &[String]) -> i32 {
@@ -247,7 +251,9 @@ fn arm_bg(spin: &Path, scope: &str, job: &str) -> i32 {
         ("worktree", &worktree),
         ("sid", &sid),
     ];
-    write_lines(&sentinel, &lines);
+    if !write_lines(&sentinel, &lines) {
+        return 1;
+    }
     println!("wind-down armed: background session '{job}' will stop at next Stop (claude stop {job}; sentinel: {})", sentinel.display());
     if scope == "session" {
         println!("wind-down: --session has nothing wider to close here: a background session has no tmux session, so only it stops.");
