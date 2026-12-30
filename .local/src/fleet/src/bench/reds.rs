@@ -4,11 +4,11 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
-use super::kpi::put;
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::ere::Ere;
+use crate::json::put_key as put;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 

@@ -9,6 +9,7 @@ setup() {
   sandbox_init basic
   ACCT="$REPO_ROOT/.local/bin/claude-acct"
   ALT="$HOME/.claude-alt"
+  HAND="$REPO_ROOT/.config/claude/hand-settings.json"   # what `run` hands a session the human opens
   mkdir -p "$HOME/.claude" "$ALT" "$XDG_CACHE_HOME/claude-acct" "$SANDBOX/proc"
   # The host's own claude processes count as live sessions, which now move the rank.
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"

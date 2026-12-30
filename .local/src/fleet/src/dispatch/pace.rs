@@ -337,18 +337,24 @@ mod tests {
 
     #[test]
     fn a_tag_is_a_whole_word_of_the_items_tags() {
-        let it = v(r#"{"tags":"sprint needs:lease #size/m"}"#);
-        assert!(has_tag(&it, "needs:lease"));
+        let it = v(r#"{"tags":"sprint needs:cluster #size/m"}"#);
+        assert!(has_tag(&it, "needs:cluster"));
         assert!(has_tag(&it, "sprint"));
         assert!(has_tag(&it, "#size/m"));
         // NEGATIVE CONTROL: a longer tag, a prefix, no tags and a tags that is no string name none
-        assert!(!has_tag(&it, "needs:lea"));
+        assert!(!has_tag(&it, "needs:clus"));
         assert!(!has_tag(&it, "needs:workflow-scope"));
         assert!(!has_tag(&it, ""));
-        assert!(!has_tag(&v(r#"{"tags":"needs:lease-2"}"#), "needs:lease"));
-        assert!(!has_tag(&v(r#"{"tags":null}"#), "needs:lease"));
-        assert!(!has_tag(&v(r#"{"tags":["needs:lease"]}"#), "needs:lease"));
-        assert!(!has_tag(&Value::Null, "needs:lease"));
+        assert!(!has_tag(
+            &v(r#"{"tags":"needs:cluster-2"}"#),
+            "needs:cluster"
+        ));
+        assert!(!has_tag(&v(r#"{"tags":null}"#), "needs:cluster"));
+        assert!(!has_tag(
+            &v(r#"{"tags":["needs:cluster"]}"#),
+            "needs:cluster"
+        ));
+        assert!(!has_tag(&Value::Null, "needs:cluster"));
     }
 
     #[test]
