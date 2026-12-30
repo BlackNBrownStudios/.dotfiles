@@ -1,24 +1,23 @@
-//! Infra's five tables (Machines: space, machines and pools; Runners: runners and queued), drawn
-//! from the rows `hub_core` builds once for both surfaces (`hub_core::workload`,
-//! `hub_core::machines`, `hub_core::ci`) on the
-//! shared data table. Each table keeps its own view; the tables of the inner tab shown take the
-//! table keys (`/ f s S x`) one at a time, and `c` passes them to the next. agent-web draws the
-//! same rows from the same summary.
+//! Infra's five tables' views (Machines: space, machines and pools; Runners: runners and queued)
+//! on the shared data table. Each table keeps its own view; the tables of the inner tab shown take
+//! the table keys (`/ f s S x`) one at a time, and `c` passes them to the next. The Machines tab's
+//! three are described by `hub_core::infra::page` and drawn by `pagedraw` (`board::infra`), as
+//! agent-web draws them; this file draws the Runners tab's two from `hub_core::ci`.
 
 use hub_core::ci::{Queued, Slot};
 use hub_core::infra::Infra;
 use hub_core::jobpods::Booked;
 use hub_core::links::Link;
 use hub_core::machines::{Machine, Pool, SlotUnits};
-use hub_core::table::Row;
-use hub_core::workload::{self, HostSpace};
+use hub_core::table::{Row, View};
+use hub_core::workload::HostSpace;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Cell, Table};
-use crate::fmt::{clock, dash, pct, Palette};
+use crate::fmt::{dash, pct, Palette};
 use agent_core::fmt::dur_secs;
 
 /// The tables, an index here being a table's view. Space came last, so the keys still open on
@@ -71,9 +70,19 @@ impl InfraTables {
         }
     }
 
+    /// Table `name`'s index in `TABLES`, its view's.
+    pub fn index(name: &str) -> Option<usize> {
+        TABLES.iter().position(|t| *t == name)
+    }
+
+    /// The element id of table `i` when `hub_core::infra::page` describes it (`table_id`).
+    pub fn id(i: usize) -> Option<&'static str> {
+        hub_core::infra::page::table_id(TABLES.get(i)?)
+    }
+
     /// The view of table `name`, for a link or alias that opens it under a chip.
     pub fn view(&mut self, name: &str) -> Option<&mut DataTable> {
-        let i = TABLES.iter().position(|t| *t == name)?;
+        let i = Self::index(name)?;
         self.at = i;
         Some(&mut self.views[i])
     }
@@ -190,10 +199,9 @@ impl InfraTables {
         name: &str,
         inner: &str,
         p: Palette,
-        now: i64,
         w: usize,
     ) -> Vec<Line<'static>> {
-        let Some(i) = TABLES.iter().position(|t| *t == name) else {
+        let Some(i) = Self::index(name) else {
             return vec![];
         };
         let d = Draw {
@@ -205,27 +213,15 @@ impl InfraTables {
             w,
         };
         match i {
-            0 => {
-                let mut out = machines(&d, &infra.machines, now);
-                out.extend(
-                    infra
-                        .ci
-                        .glance
-                        .pending_line
-                        .as_ref()
-                        .map(|l| Line::styled(l.text().to_string(), p.warn())),
-                );
-                out
-            }
-            1 => pools(&d, &infra.pools),
             2 if self.pods => {
                 let mut out = runners(&d, &infra.ci.rows);
                 out.push(Line::styled("e folds the pod rows", p.dim()));
                 out
             }
             2 => folded(&d, &infra.ci.rows),
-            4 => space(&d, &infra.space),
-            _ => queued(&d, &infra.ci.queue),
+            3 => queued(&d, &infra.ci.queue),
+            // Space, Machines and Job kinds are `hub_core::infra::page`'s, drawn by `pagedraw`.
+            _ => vec![],
         }
     }
 }
@@ -318,8 +314,8 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
     )
 }
 
-/// A pool page's machines, a blank line, and its waiting jobs (`pooltab`), drawn with the tab's
-/// own cells: hub-core's order, no view, no keys.
+/// A pool page's machines (`hub_core::infra::page::machines_table`, the Machines tab's table under
+/// no view, drawn by `pagedraw`), a blank line, and its waiting jobs (`pooltab`): no keys.
 pub fn page_tables(
     rows: &[Machine],
     waiting: &[Queued],
@@ -327,6 +323,11 @@ pub fn page_tables(
     now: i64,
     w: usize,
 ) -> Vec<Line<'static>> {
+    let draw = crate::pagedraw::Draw::plain(p, w);
+    let table =
+        hub_core::infra::page::machines_table(rows, &View::default(), now, Some("Machines"));
+    let mut out = draw.parts_lines(&[hub_core::view::Part::table(table)]);
+    out.push(Line::raw(""));
     let t = DataTable::default();
     let d = Draw {
         t: &t,
@@ -336,8 +337,6 @@ pub fn page_tables(
         p,
         w,
     };
-    let mut out = machines(&d, rows, now);
-    out.push(Line::raw(""));
     out.extend(queued(&d, waiting));
     out
 }
@@ -416,192 +415,6 @@ impl Draw<'_> {
         }
         out
     }
-}
-
-fn num(v: Option<f64>) -> Cell {
-    v.map_or("-".into(), |x| format!("{x:.0}").into())
-}
-
-/// One row per machine that reports its cores (`hub_core::workload::HostSpace`): its cores, what
-/// is free, a runaway owner (amber where hub-core marks it), a column per owner class headed by
-/// `Space::labels` (a slot no class fills is not drawn), then free memory and disk of the total.
-/// Narrowing keeps the machine, what is free, a runaway, memory and other longest, then the
-/// busiest classes: other is ahead of every class because it is the cores no owner claims and the
-/// only trace of the classes folded past the cap.
-fn space(d: &Draw, sp: &workload::Space) -> Vec<Line<'static>> {
-    let p = d.p;
-    let cols = HostSpace::COLUMNS;
-    let header: Vec<&'static str> = cols
-        .iter()
-        .map(|k| {
-            sp.labels
-                .get(k)
-                .map_or("", |l| workload::intern(&l.to_uppercase()))
-        })
-        .collect();
-    let at = |k: &str| cols.iter().position(|c| *c == k).unwrap_or(0);
-    let shown = |ks: &[&str]| -> Vec<usize> {
-        ks.iter()
-            .filter(|k| sp.labels.contains_key(*k))
-            .map(|k| at(k))
-            .collect()
-    };
-    let mut keep = shown(&["machine", "free", "runaway", "mem", "other"]);
-    keep.extend(
-        cols.iter()
-            .enumerate()
-            .filter(|(_, k)| k.starts_with('c') && k.len() == 2 && sp.labels.contains_key(*k))
-            .map(|(i, _)| i),
-    );
-    keep.extend(shown(&["cores", "disk"]));
-    d.table(
-        "BY MACHINE".into(),
-        &sp.rows(),
-        "no machine reports its cores",
-        None,
-        |h| {
-            cols.iter()
-                .map(|k| {
-                    let text = h.cells.get(k).cloned().unwrap_or_else(|| "-".into());
-                    match h.hot.contains(k) {
-                        true => cell(text, p.warn()),
-                        false => text.into(),
-                    }
-                })
-                .collect()
-        },
-        Table {
-            header,
-            keep,
-            right: (1..cols.len()).filter(|i| *i != at("runaway")).collect(),
-            cap: vec![(at("machine"), 20), (at("runaway"), 22)],
-            ..Default::default()
-        },
-    )
-}
-
-/// `Machine::COLUMNS` in capitals.
-const MACHINE_HEAD: [&str; 12] = [
-    "MACHINE", "STATE", "BOOKED", "CPU", "6H", "LOAD", "MEM", "TEMP", "DISK", "RUNNING", "NEXT",
-    "UP",
-];
-
-/// What its job pods book of its CPU and memory, as a bar of the fuller share and the counts:
-/// `[#...] 5.1/32 4.0G/92G`, `-` on no CI node, then its runners down. Amber once a resource
-/// is fully booked or a runner is down.
-fn booked(m: &Machine, p: crate::fmt::Palette) -> Cell {
-    const WIDTH: usize = 4;
-    let share = m.booked.map_or(0.0, |b| b.share());
-    let text = match m.booked {
-        Some(_) => {
-            let (on, off) = crate::fmt::bar(Some((share * 100.0).round() as u32), None, WIDTH);
-            format!("[{on}{off}] {}", m.booked_cell())
-        }
-        None => m.booked_cell(),
-    };
-    let style = p.hue(m.levels().booked);
-    match m.off {
-        0 => cell(text, style),
-        n => cell(format!("{text} +{n} off"), style),
-    }
-}
-
-/// One row per machine. Narrowing keeps the machine, what it takes, what it runs and cpu longest.
-fn machines(d: &Draw, rows: &[Machine], now: i64) -> Vec<Line<'static>> {
-    let p = d.p;
-    d.table(
-        "MACHINES".into(),
-        rows,
-        "no machine reports",
-        None,
-        |m| {
-            let state = match m.state.as_str() {
-                "up" => Style::default(),
-                hub_core::reading::NO_DATA => p.dim(),
-                _ => p.warn(),
-            };
-            let lv = m.levels();
-            let load = match (m.load, m.cores) {
-                (None, _) => "-".into(),
-                (Some(l), c) => cell(
-                    format!("{l:.1}/{}", c.map_or("?".into(), |c| format!("{c:.0}"))),
-                    p.hue(lv.load),
-                ),
-            };
-            let temp = match m.temp {
-                None => "-".into(),
-                Some(t) => cell(format!("{t:.0}C"), p.hue(lv.temp)),
-            };
-            vec![
-                m.host.clone().into(),
-                cell(&m.state, state),
-                booked(m, p),
-                cell(pct(m.cpu), p.hue(lv.cpu)),
-                pct(m.cpu6h).into(),
-                load,
-                cell(pct(m.mem), p.hue(lv.mem)),
-                temp,
-                cell(pct(m.disk), p.hue(lv.disk)),
-                dash(hub_core::display::Shown::joined(&m.running, ", ")).into(),
-                m.next
-                    .as_ref()
-                    .map_or("-".into(), |n| n.line(|s| dur_secs(s as f64)).into()),
-                m.boot.map_or("-".into(), |b| clock(b as i64, now).into()),
-            ]
-        },
-        Table {
-            header: MACHINE_HEAD.to_vec(),
-            keep: vec![0, 2, 9, 3, 1, 5, 10, 4, 6, 7, 8, 11],
-            right: vec![2, 3, 4, 5, 6, 7, 8],
-            cap: vec![(9, 56), (10, 44)],
-            flex: Some(9),
-            flexmin: 14,
-            flexkeep: true,
-            ..Default::default()
-        },
-    )
-}
-
-const POOL_HEAD: [&str; 10] = [
-    "KIND", "RUNNING", "WAITING", "OLDEST", "DONE 1H", "DONE 5H", "DONE 24H", "USUAL", "PASS",
-    "MACHINES",
-];
-
-/// One row per job kind, the longest queue first: its jobs running, waiting, how long one usually
-/// runs and the machines that take it (`Pool::machines_cell`).
-fn pools(d: &Draw, rows: &[Pool]) -> Vec<Line<'static>> {
-    let p = d.p;
-    let shown = |r: &Pool, col: &str| r.val(col).shown().unwrap_or_default();
-    d.table(
-        "JOB KINDS".into(),
-        rows,
-        "no job kind reports",
-        None,
-        |r| {
-            vec![
-                r.pool.clone().into(),
-                num(r.running),
-                match r.waiting {
-                    Some(x) if x > 0.0 => cell(format!("{x:.0}"), p.warn()),
-                    v => num(v),
-                },
-                r.oldest.map_or("-".into(), |s| dur_secs(s).into()),
-                num(r.done_1h),
-                num(r.done_5h),
-                num(r.done),
-                r.usual.map_or("-".into(), |s| dur_secs(s).into()),
-                cell(pct(r.pass), p.hue(r.pass_level)),
-                dash(shown(r, "machines")).into(),
-            ]
-        },
-        Table {
-            header: POOL_HEAD.to_vec(),
-            keep: vec![0, 2, 1, 3, 8, 9, 6, 7, 4, 5],
-            right: vec![1, 2, 3, 4, 5, 6, 7, 8],
-            cap: vec![(9, 100)],
-            ..Default::default()
-        },
-    )
 }
 
 /// The runners table folded: how many job rows it holds and what shows them.
@@ -728,7 +541,7 @@ mod tests {
     use crate::fit::plain;
 
     fn text(t: &InfraTables, i: &Infra, name: &str, inner: &str, w: usize) -> String {
-        t.draw(i, name, inner, Palette { no_color: true }, 0, w)
+        t.draw(i, name, inner, Palette { no_color: true }, w)
             .iter()
             .map(plain)
             .collect::<Vec<_>>()
@@ -737,6 +550,24 @@ mod tests {
 
     fn infra() -> Infra {
         crate::board::tests::built(&crate::board::tests::fixture())
+    }
+
+    /// Section `name` of the Machines tab as plain text, `t` holding its views.
+    fn page(t: &InfraTables, i: &Infra, name: &str, w: usize) -> String {
+        crate::board::infra(i, Palette { no_color: true }, 0, w, t, "machines", None)
+            .into_iter()
+            .find(|s| s.0 == name)
+            .map(|(_, ls)| ls.iter().map(plain).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default()
+    }
+
+    /// The hosts with a row in a drawn machines table (below Space's, which has one each too).
+    fn hosts<'a>(i: &'a Infra, m: &str) -> Vec<&'a str> {
+        let m = m.split_once("\nMACHINES (").map_or(m, |x| x.1);
+        (i.machines.iter())
+            .map(|h| h.host.as_str())
+            .filter(|h| m.lines().any(|l| l.starts_with(&format!("{h} "))))
+            .collect()
     }
 
     #[test]
@@ -810,25 +641,20 @@ mod tests {
     #[test]
     fn every_table_draws_its_rows_under_its_chips_from_the_shared_rows() {
         let (t, i) = (InfraTables::default(), infra());
-        let m = text(&t, &i, "machines", "machines", 200);
-        assert!(m.starts_with("MACHINES  all "), "{m}");
+        let m = page(&t, &i, "machines", 200);
+        assert!(m.contains("\nMACHINES ("), "{m}");
         assert!(
             m.contains("[/ f s S x, c next table]"),
             "the first table has the keys: {m}"
         );
-        for h in ["MACHINE", "BOOKED", "RUNNING", "NEXT", "UP"] {
+        for h in ["machine", "booked", "running", "next", "up since"] {
             assert!(m.contains(h), "{h}: {m}");
         }
-        assert!(!m.contains("GOVERNOR") && !m.contains("POWER"), "{m}");
-        for host in i.machines.iter().map(|m| m.host.as_str()) {
-            assert!(m.contains(host), "{host}: {m}");
-        }
-        let p = text(&t, &i, "pools", "machines", 200);
-        assert!(
-            p.starts_with("JOB KINDS  all ") && !p.contains("[/ f"),
-            "{p}"
-        );
-        assert!(p.contains("WAITING") && p.contains("unity"), "{p}");
+        assert!(!m.contains("governor") && !m.contains("power"), "{m}");
+        assert_eq!(hosts(&i, &m).len(), i.machines.len(), "{m}");
+        let p = page(&t, &i, "pools", 200);
+        assert!(p.starts_with("JOB KINDS (") && !p.contains("[/ f"), "{p}");
+        assert!(p.contains("waiting") && p.contains("unity"), "{p}");
         // The runners tab folds its pod rows into one line until `e` opens them.
         let folded = text(&t, &i, "runners", "runners", 200);
         assert!(
@@ -863,13 +689,11 @@ mod tests {
         assert_eq!(t.key(Some(&i), "machines", KeyCode::Char('f')), Took::View);
         assert_eq!(t.views[0].view.state, "busy");
         assert!(t.views[1].view.is_default());
-        let m = text(&t, &i, "machines", "machines", 200);
-        let busy = i.machines.iter().filter(|m| m.busy > 0).count();
-        assert_eq!(
-            m.lines().count(),
-            2 + busy,
-            "the head, the header and the busy machines: {m}"
-        );
+        let m = page(&t, &i, "machines", 200);
+        let busy: Vec<&str> = (i.machines.iter().filter(|m| m.busy > 0))
+            .map(|m| m.host.as_str())
+            .collect();
+        assert_eq!(hosts(&i, &m), busy, "the busy machines alone: {m}");
         t.cycle("machines");
         assert_eq!(t.focus("machines"), Some(1));
         t.cycle("machines");
@@ -890,9 +714,9 @@ mod tests {
         t.view("machines").unwrap().view.state = "cloud".into();
         assert_eq!(t.focus("machines"), Some(0));
         let i = infra();
-        let m = text(&t, &i, "machines", "machines", 200);
+        let m = page(&t, &i, "machines", 200);
         for h in i.machines.iter().filter(|m| m.site != "cloud") {
-            assert!(!m.contains(&format!("\n{} ", h.host)), "{}: {m}", h.host);
+            assert!(!hosts(&i, &m).contains(&h.host.as_str()), "{}: {m}", h.host);
         }
     }
 }

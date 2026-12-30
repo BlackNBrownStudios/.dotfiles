@@ -25,6 +25,9 @@ pub const HISTORY: &str = "h";
 pub const PENDING: &str = "p";
 /// The view key that names the opened firing row (`key`).
 pub const OPEN: &str = "sel";
+/// The least room a table's name gets on a narrow terminal: other columns drop until it has this.
+/// Of the names live on 2026-12-29 it holds 28 of Firing's 34 whole and all of Fixes'.
+const NAME: usize = 44; // mechanism: the page's shape on every terminal, not a per-host choice
 
 /// How the page is viewed: each table's view and page (no Fixes page: every fix, the terminal), the firing row opened (its `key`), the
 /// spool `agent-notify pending` listed (None where it is not read: the terminal), and now.
@@ -228,7 +231,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         view: Some(summary),
         cols: vec![
             Col::new("sev", "sev", false, 0),
-            Col::new("what", "what", false, 1),
+            Col::new("what", "what", false, 0).flex(NAME),
             Col::new("project", "project", false, 6).capped(16),
             Col::new("system", "system", false, 8).capped(16),
             Col::new("source", "source", false, 7),
@@ -238,7 +241,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         ],
         rows,
         empty: Some(Shown::note_kept(empty)),
-        more: None,
+        ..Table::default()
     })];
     if let Some(r) = open.and_then(|k| a.firing.iter().find(|r| key(r) == k)) {
         parts.extend(opened(r, o.now));
@@ -373,7 +376,7 @@ fn pages(r: &Alert, now: i64) -> Table {
         id: "al-pages",
         cols: vec![
             Col::new("sev", "sev", false, 0),
-            Col::new("alert", "alert", false, 1),
+            Col::new("alert", "alert", false, 0).flex(NAME),
             Col::new("place", "where", false, 3),
             Col::new("since", "since", true, 2),
         ],
@@ -413,12 +416,13 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
     let t = Table {
         pre: FIXES,
         id: "al-f",
+        head: None,
         hint: "search, or outcome:fixing project:dotfiles",
         view: Some(summary),
         cols: vec![
             Col::new("outcome", "outcome", false, 0),
             Col::new("row", "row", false, 2),
-            Col::new("red", "red", false, 1),
+            Col::new("red", "red", false, 0).flex(NAME),
             Col::new("project", "project", false, 3),
             Col::new("queued", "queued", true, 4),
         ],
@@ -503,6 +507,7 @@ fn watches(a: &Alerts, o: &Opts) -> Built {
     let t = Table {
         pre: WATCHES,
         id: "al-w",
+        head: None,
         hint: "search, or project:dotfiles system:fleet severity:high",
         view: Some(summary),
         cols: vec![
@@ -587,12 +592,13 @@ fn history(a: &Alerts, o: &Opts) -> Built {
     parts.push(Part::table(Table {
         pre: HISTORY,
         id: "al-h",
+        head: None,
         hint: "search, or verb:tripped",
         view: Some(summary),
         cols: vec![
             Col::new("when", "when", true, 1),
             Col::new("verb", "verb", false, 2),
-            Col::new("text", "text", false, 0),
+            Col::new("text", "text", false, 0).flex(NAME),
         ],
         rows: rows
             .iter()
@@ -657,12 +663,13 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
         parts.push(Part::table(Table {
             pre: PENDING,
             id: "al-p",
+            head: None,
             hint: "search, or priority:high",
             view: Some(summary),
             cols: vec![
                 Col::new("at", "raised", true, 1),
                 Col::new("priority", "priority", false, 2),
-                Col::new("title", "page", false, 0),
+                Col::new("title", "page", false, 0).flex(NAME),
             ],
             rows: rows
                 .iter()

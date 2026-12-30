@@ -67,10 +67,10 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 }
 
 @test "a worker's fleet_first is the item classes it takes ahead of the dispatcher; a single class is a one-item list" {
-  sed -i 's/^          fleet_place: true$/&\n          fleet_first: [canary]/' "$FLEET_INVENTORY"
-  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: canary/' "$FLEET_INVENTORY"
-  assert_equal "$(fleet_host hp-victus | jq -c .first)" '["canary"]'
-  assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["canary"]'
+  sed -i 's/^          fleet_place: true$/&\n          fleet_first: [trainee]/' "$FLEET_INVENTORY"
+  sed -i 's/^          fleet_max_live: 2 .*$/&\n          fleet_first: trainee/' "$FLEET_INVENTORY"
+  assert_equal "$(fleet_host hp-victus | jq -c .first)" '["trainee"]'
+  assert_equal "$(fleet_host razer-laptop | jq -c .first)" '["trainee"]'
 }
 
 @test "a worker's fleet_harnesses is the headless harnesses it runs besides claude; a single one is a one-item list" {
@@ -737,18 +737,6 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output hi
   assert_called "'agent-panel' 'send' '--pane' 'lab/%3' '--' 'a; b'"
   run "$REPO_ROOT/.local/bin/fleet-host-run" nobody true
-  assert_failure 255
-}
-
-@test "fleet-hosts.sh put runs fleet_put as a program: the document goes over stdin, a stale path along, and a short call is refused" {
-  run bash "$FLEET_HOSTS_LIB" put hp-victus
-  assert_failure 2
-  assert_output 'usage: fleet-hosts.sh put <name> <path> [<stale path>...]'
-  run bash "$FLEET_HOSTS_LIB" put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
-  assert_success
-  assert_called "'fleet-put' 'fleet/state.json' 'fleet/old.json'"
-  assert_called '<<{"a":1}'
-  run bash "$FLEET_HOSTS_LIB" put nobody fleet/state.json <<<'{}'
   assert_failure 255
 }
 

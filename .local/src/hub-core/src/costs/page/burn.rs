@@ -49,7 +49,7 @@ pub(super) fn burn(b: &Board) -> Built {
         cols: burn_cols(),
         rows,
         empty: Some(Shown::note_kept(u.no_data.full())),
-        more: None,
+        ..Default::default()
     }));
     out.extend(burn_lines(&top, u.keys.as_ref()));
     (h, out)

@@ -53,7 +53,7 @@ setup() {
 @test "an agent-store unit starts only on a store peer, and fleet-pulse only with its push token (ar-10533)" {
   # The stow arms every timer on every machine; on a CI-only host, which never joined the store, these failed
   # each run or wrote a stray ~/.agent. dotfiles-autopull's attach_wanted starts one once its condition holds.
-  for t in day-log.timer fleet-state.timer fleet-state.path runners-catch-up.path fleet-node-publish.timer fleet-local-gates.timer fleet-presence-publish.timer claude-acct-usage.timer; do
+  for t in day-log.timer fleet-state.timer fleet-state.path runners-catch-up.path fleet-node-publish.timer fleet-local-gates.timer fleet-presence-publish.timer claude-acct-usage.timer store-gc.timer; do
     run grep -cxF 'ConditionPathExists=%h/.agent/.sync/peer' "$ROOT/.config/systemd/user/$t"
     assert_output 1
   done

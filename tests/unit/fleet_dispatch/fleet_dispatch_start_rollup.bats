@@ -797,3 +797,19 @@ CALLERS
   assert_success
   assert_called 'AGENT_QUEUE_ITEM=both '
 }
+
+# ar-12195: origin hand makes an interactive session the human's (agent-core caller.rs), so a resume of a fleet item must
+# not record it, and a resume of the human's own item must keep it.
+@test "start --resume records origin resume on a dispatched item and keeps hand on the human's" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  local want
+  for want in run:resume hand:hand; do
+    agent-queue add --project game --running --slug "rs-${want%%:*}" "rs" >/dev/null
+    agent-queue set "rs-${want%%:*}" "origin=${want%%:*}" >/dev/null
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session "s-${want%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "conv-${want%%:*}" --item "rs-${want%%:*}"
+    assert_success
+    assert_equal "${want%%:*} $(qfield "$(qitem running "rs-${want%%:*}")" origin)" "${want%%:*} ${want##*:}"
+  done
+}

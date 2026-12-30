@@ -1,7 +1,9 @@
-//! The session sample log (progress.sh's reads): the sealed segments in `progress.d/`, then the live
+//! The session sample log: the sealed segments in `progress.d/`, then the live
 //! file the sampler appends to, all under the bench dir. A sealed segment never changes, and a seal
 //! takes the lock exclusive while a read takes it shared, so a read never sees a segment both moved
-//! and not. The sampler's append and seal stay progress.sh's until the sample verbs are native.
+//! and not. Every sync of ~/.agent hashed, committed and pushed the whole log under the store's sync
+//! lock: at 86 MB that was about 4 s of CPU a sync against 0.5 s with a 2 MB live tail (ar-6914). A
+//! sealed segment never changes, so git reuses its blob and a sync carries only the tail.
 
 use super::board;
 use crate::json::Value;
@@ -128,6 +130,56 @@ impl Log {
     pub fn all(&self) -> Result<Vec<Value>, String> {
         board::values_in(&self.cat(0), "progress")
     }
+
+    /// Seal the live file once it holds `bytes` or more: move it to `progress.d/<first epoch>.jsonl`
+    /// (`_<n>` after a name taken; `now` when its first row has no epoch) under the lock held
+    /// exclusive. Each segment's name is its first sample's epoch (ten digits until 2286, so C order
+    /// is time order). Err says why it could not, and the live file keeps growing.
+    pub fn seal(&self, bytes: u64, now: i64) -> Result<(), String> {
+        if fs::metadata(&self.live).map_or(0, |m| m.len()) < bytes {
+            return Ok(());
+        }
+        let first = fs::read_to_string(&self.live)
+            .ok()
+            .and_then(|t| crate::json::parse(t.lines().next()?))
+            .and_then(|v| v.at("epoch").as_f64())
+            .filter(|e| *e >= 0.0 && e.fract() == 0.0)
+            .map_or(now, |e| e as i64);
+        let mut seg = self.sealed.join(format!("{first}.jsonl"));
+        let mut n = 0;
+        while seg.exists() {
+            n += 1;
+            seg = self.sealed.join(format!("{first}_{n}.jsonl"));
+        }
+        let moved = fs::create_dir_all(&self.sealed).and_then(|()| {
+            let lock = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&self.lock);
+            // a lock that cannot be taken is a move with none, as `flock -x 7 || true`
+            let _guard = lock.ok().filter(|f| f.lock().is_ok());
+            fs::rename(&self.live, &seg)
+        });
+        moved.map_err(|e| {
+            format!(
+                "could not seal {} into {} ({e}); it keeps growing",
+                self.live.display(),
+                seg.display()
+            )
+        })
+    }
+
+    /// Append one sample's rows to the live file in one write, so they never span two files: the
+    /// newest sample is read from the newest file alone (reads.rs `progress_newest`).
+    pub fn append(&self, rows: &str) -> Result<(), String> {
+        use std::io::Write;
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.live)
+            .and_then(|mut f| f.write_all(rows.as_bytes()))
+            .map_err(|e| format!("{}: {e}", self.live.display()))
+    }
 }
 
 /// The text after the first `marker` in `row`, empty with none; with `field`, up to its first comma
@@ -207,6 +259,35 @@ mod tests {
         let rows = Log::at(&d).since(7600).unwrap();
         let epochs: Vec<f64> = rows.iter().filter_map(|r| r.at("epoch").as_f64()).collect();
         assert_eq!(epochs, vec![4000.0, 9000.0]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn seal_moves_the_live_file_past_its_size_by_first_epoch_and_append_starts_a_new_one() {
+        let d = bench("seal");
+        let log = Log::at(&d);
+        log.append(&row(100)).unwrap();
+        log.seal(1 << 20, 1).unwrap();
+        assert!(d.join("progress.jsonl").exists(), "under the size it stays");
+        log.seal(1, 1).unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("progress.d/100.jsonl")).unwrap(),
+            row(100)
+        );
+        log.append(&row(100)).unwrap();
+        log.seal(1, 1).unwrap();
+        assert!(
+            d.join("progress.d/100_1.jsonl").exists(),
+            "a name taken gets _1"
+        );
+        fs::write(d.join("progress.jsonl"), "not a row\n").unwrap();
+        log.seal(1, 7).unwrap();
+        assert!(
+            d.join("progress.d/7.jsonl").exists(),
+            "no epoch: the clock names it"
+        );
+        log.append(&row(300)).unwrap();
+        assert_eq!(log.cat(0), row(100) + &row(100) + "not a row\n" + &row(300));
         let _ = fs::remove_dir_all(&d);
     }
 

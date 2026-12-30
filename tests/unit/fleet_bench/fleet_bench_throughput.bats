@@ -454,9 +454,9 @@ epics_fixture() {
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
   run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$PLAN_PHASES_LIB" "$SANDBOX"
   assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
-  # each plan's line is the one the single-plan readers give: plan_epic, and plan_phase_list (its n numbering too)
+  # each plan's phases are the ones the single-plan reader gives: plan_phase_list (its n numbering too)
   run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
-      [ "$(jq -c "[.epic, .phases]" <<<"$l")" = "$(jq -cn --arg e "$(plan_epic "$f")" --argjson p "$(plan_phase_list "$f")" "[\$e, \$p]")" ] || echo "differs: $f"; done; echo checked' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+      [ "$(jq -c .phases <<<"$l")" = "$(plan_phase_list "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$PLAN_PHASES_LIB" "$SANDBOX"
   assert_output checked
 }
 
@@ -472,24 +472,8 @@ epics_fixture() {
   # an empty id list once hid every filed proposal
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
   assert_output $'a.md\tgm-5'
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic "$2/p/a.md"; plan_epic_verdict "$2/p/b.md"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
-  assert_output $'gm-5\ndropped not one'
-}
-
-@test "live_now is latest_live without the phase history, read from the newest sample's file alone, a sealed one included (ar-7871)" {
-  mkdir -p "$FLEET_BENCH_DIR/progress.d"
-  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" '{epoch: $e, session_id: $s, target: $s, project: "game", phases_done: $d, phases_total: 4, finished: false}'; }
-  { r a 1700000060 0; r b 1700000060 1; } > "$FLEET_BENCH_DIR/progress.d/1700000060.jsonl"
-  { r a 1700000120 1; r b 1700000120 1; } > "$FLEET_BENCH_DIR/progress.d/1700000120.jsonl"
-  { r a 1700000180 2; r b 1700000180 1; } > "$FLEET_BENCH_DIR/progress.jsonl"
-  jq -cn '{session_id: "a", made_epoch: 1700000100, eta_epoch: 1700000150, phases_done: 1, phases_total: 4}' > "$FLEET_BENCH_DIR/estimates.jsonl"
-  run bash -c '. "$1"; a=$(latest_live | jq -c "del(.phase_since_epoch, .phase_active_base)"); b=$(live_now)
-    [ -n "$b" ] && [ "$a" = "$b" ] && jq -r "[.session_id, .epoch, .late_min] | @tsv" <<<"$b" | tr "\t\n" " "' _ "$SUBJECT_SRC"
-  assert_output "a 1700000180 0 b 1700000180  "
-  # the live file just sealed and empty: the newest segment holds the newest sample
-  mv "$FLEET_BENCH_DIR/progress.jsonl" "$FLEET_BENCH_DIR/progress.d/1700000180.jsonl"; : > "$FLEET_BENCH_DIR/progress.jsonl"
-  run bash -c '. "$1"; live_now | jq -r ".epoch" | sort -u' _ "$SUBJECT_SRC"
-  assert_output 1700000180
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic_verdict "$2/p/b.md"' _ "$PLAN_PHASES_LIB" "$SANDBOX"
+  assert_output 'dropped not one'
 }
 
 @test "negative control: with no roadmap epics fails and says so, and the sample, which reads no epic, still writes its rows" {

@@ -6,14 +6,13 @@
 //! prints.
 
 use super::{
-    flags_only, need, print, print_lines, stdin_value, stdin_values, text_of, values_of, whole,
-    Call, Fail,
+    flags_only, need, print, stdin_value, stdin_values, text_of, values_of, whole, Call, Fail,
 };
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
 use crate::bench::waits;
-use crate::bench::{kpi, prio, prom, sample, scorecard};
-use crate::json::{self, Value};
+use crate::bench::{kpi, prio, prom};
+use crate::json::Value;
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
@@ -89,31 +88,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "prio-defaults" => prio_defaults(c)?,
         "local-figures" => local_figures(c)?,
-        "claimed" => {
-            flags_only(c, &[])?;
-            let rows = stdin_values()?;
-            print_lines(
-                &rows
-                    .into_iter()
-                    .filter(scorecard::claimed)
-                    .collect::<Vec<_>>(),
-            )?;
-        }
-        _ => return band2(c),
-    }
-    Ok(true)
-}
-
-/// P147's ops, each the jq, awk or sed of one band-2 or band-3 function whose reads stay bash.
-fn band2(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "sample-rows" => {
-            flags_only(c, &["--t", "--holds"])?;
-            let holds = json::parse(need(c, "--holds")?)
-                .ok_or_else(|| Fail::Usage("sample-rows: --holds is no JSON".into()))?;
-            let rows = sample::session_rows(whole(c, "--t")?, &holds, &stdin_values()?);
-            print_lines(&rows.map_err(Fail::Read)?)?;
-        }
         _ => return Ok(false),
     }
     Ok(true)
