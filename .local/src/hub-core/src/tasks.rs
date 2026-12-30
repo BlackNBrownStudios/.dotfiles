@@ -124,6 +124,14 @@ pub struct Row {
     pub closed: Option<String>,
     /// The PRs its marker names.
     pub prs: Vec<String>,
+    /// The id of the row a dup close folded it into, which owns the work now (`notes board
+    /// --json --id` and the feed send it on a closed row).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dup: Option<String>,
+    /// The detail lines under it as written (`was: <words>` the human's words before triage
+    /// reworded them), which only a row's page reads.
+    #[serde(skip_serializing)]
+    pub details: Vec<String>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -396,7 +404,7 @@ impl Row {
     }
 
     /// Why an agent row has not started, None on one that is worked or waits on nothing.
-    fn waits_on(&self) -> Option<String> {
+    pub fn waits_on(&self) -> Option<String> {
         self.in_group()?;
         self.group
             .as_ref()
@@ -980,6 +988,53 @@ fn row_title(home: &str, text: &str) -> (String, String) {
         false => head,
     };
     (title, rest)
+}
+
+/// The rows these ids name wherever they sit: open, waiting, closed (dropped and dup-closed too)
+/// or rolled into a version note, as `notes board --json --id` prints them (notes-cli
+/// `board::print_ids`), each titled as the feed's are. For a reader of a few rows: the whole
+/// feed costs seconds and leaves out a row rolled into `versions/`.
+pub fn rows_by_id(runner: &dyn Runner, ids: &[&str]) -> Result<Vec<Row>, String> {
+    #[derive(Deserialize)]
+    struct IdFeed {
+        #[serde(default)]
+        rows: Vec<Row>,
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut argv = vec!["notes", "board", "--json"];
+    argv.extend(ids.iter().flat_map(|id| ["--id", *id]));
+    let out = runner.run(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())?;
+    let f: IdFeed =
+        serde_json::from_str(&out).map_err(|e| format!("notes board --json --id: {e}"))?;
+    let home = crate::plans::home();
+    Ok(f.rows
+        .into_iter()
+        .map(|mut r| {
+            let (title, summary) = row_title(&home, &r.row_text);
+            (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
+            r
+        })
+        .collect())
+}
+
+/// The row `id` names ([`rows_by_id`]), in `project` (matched without case) when one is given;
+/// None when no row has the id.
+pub fn row_by_id(
+    runner: &dyn Runner,
+    project: Option<&str>,
+    id: &str,
+) -> Result<Option<Row>, String> {
+    let rows = rows_by_id(runner, &[id])?;
+    Ok(rows.into_iter().find(|r| {
+        r.id.as_deref() == Some(id)
+            && project.is_none_or(|p| {
+                r.project
+                    .as_deref()
+                    .is_some_and(|q| q.eq_ignore_ascii_case(p))
+            })
+    }))
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
