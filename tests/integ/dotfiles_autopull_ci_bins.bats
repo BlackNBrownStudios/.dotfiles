@@ -139,23 +139,44 @@ compile_no() {
   assert_line '~: rebuilt agent-queue (cargo build --release)'
 }
 
-@test "a build this machine's C library cannot load is not installed" {
+# no_load <ldd line>: ldd here answers it for CI's build
+no_load() {
+  printf '#!/bin/sh\ncat <<"E"\n%s\nE\n' "$1" >"$SANDBOX/bin/ldd"
+  chmod +x "$SANDBOX/bin/ldd"
+}
+
+@test "a build that does not load here is not installed or downloaded again, and is once what it lacks is there" {
   rust_tool fleet agent-queue 500 front
   inputs
   setup_gh
   compile_no
   merge pub v2
   ci_built agent-queue
-  printf '#!/bin/sh\necho "agent-queue: version GLIBC_2.99 not found"\n' >"$SANDBOX/bin/ldd"
-  chmod +x "$SANDBOX/bin/ldd"
+  no_load "agent-queue: /usr/lib/libc.so.6: version \`GLIBC_2.99' not found (required by agent-queue)"
   run "$PULL" --now "$PUB"
-  assert_line --partial "run 7's build needs a newer C library than this machine has"
+  assert_line --partial "CI's build does not load on this machine: GLIBC_2.99' not found"
   assert_equal "$(cat "$PUB/f")" v1
-  # and is not downloaded again
   : >"$NOTES_FIXTURE/calls.log"
+  no_load '        libssl.so.3 => not found'
   run "$PULL" --now "$PUB"
-  assert_line --partial "run 7's build needs a newer C library than this machine has"
+  assert_line --partial "CI's build does not load on this machine: libssl.so.3 => not found"
+  no_load '        libssl.so.3 => /usr/lib/libssl.so.3 (0x00007f)'
+  run "$PULL" --now "$PUB"
+  assert_line "~: installed agent-queue (CI's build)"
+  assert_equal "$(cat "$PUB/f")" v2
   run ! grep -q '^gh run download ' "$NOTES_FIXTURE/calls.log"
+}
+
+@test "with DOTFILES_COMPILE=no a build that lacks a staged tool holds the checkout and names the tool" {
+  rust_tool fleet agent-queue 500 front
+  inputs
+  setup_gh
+  compile_no
+  merge pub v2
+  ci_built other-tool
+  run "$PULL" --now "$PUB"
+  assert_line --regexp "main stays at .* \\(CI's build has no agent-queue\\)\$"
+  assert_equal "$(cat "$PUB/f")" v1
 }
 
 @test "with DOTFILES_COMPILE=no a local file a restore would clear does not let the checkout move without CI's build" {

@@ -10,18 +10,37 @@
 
 CI_BINS_WHY=''  # why the last ci_build failed
 CI_BINS_DIR=''  # where the last ci_build left it
-CI_BINS_MISS='' # the key this pass found no build of, so its other crates do not ask again
+CI_BINS_MISS='' # the key this pass found no build of that loads here, so its other crates do not ask again
+CI_BINS_OK=''   # the key whose build this pass saw load here
 
 # ci_build <rev> -> 0 with CI_BINS_DIR the kept copy of CI's deploy build of <rev>, fetched when there is none; else 1, and
-# CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust. One this
-# machine cannot run is kept as a `why` file alone, so no pass downloads it again.
+# CI_BINS_WHY. Kept in $BUILD_DIR/ci/<key>, for the after round and each later <rev> with the same Rust. One that does not
+# load here is kept too and each pass looks again, so none downloads it twice and installing what it lacks is enough.
 ci_build() {
   local key
   key=$(deploy_key "${REPOS[0]}" "$1") || { CI_BINS_WHY="${1:0:8} lists no Rust inputs"; return 1; }
   CI_BINS_DIR="$BUILD_DIR/ci/$key"
   [ "$key" != "$CI_BINS_MISS" ] || return 1
   [ -d "$CI_BINS_DIR" ] || ci_fetch "$key" "$1" || { CI_BINS_MISS=$key; return 1; }
-  [ ! -f "$CI_BINS_DIR/why" ] || { CI_BINS_WHY=$(cat "$CI_BINS_DIR/why"); return 1; }
+  [ "$key" = "$CI_BINS_OK" ] || ci_loads || { CI_BINS_MISS=$key; return 1; }
+  CI_BINS_OK=$key
+}
+
+# ci_loads -> 0 when every binary in CI_BINS_DIR finds its libraries here; else 1, and CI_BINS_WHY names the first miss: a
+# library to install (`libssl.so.3 => not found`), or a C library older than the build's (`GLIBC_2.99' not found`).
+ci_loads() {
+  local miss
+  miss=$(grep -om1 -E "[^ \`]+ (=> )?not found" <<<"$(ldd "$CI_BINS_DIR"/* 2>&1)") || return 0
+  CI_BINS_WHY="CI's build does not load on this machine: $miss"
+  return 1
+}
+
+# ci_has <bin>... -> 0 when the build ci_build left holds each <bin>; else 1, and CI_BINS_WHY.
+ci_has() {
+  local b
+  for b in "$@"; do
+    [ -f "$CI_BINS_DIR/$b" ] || { CI_BINS_WHY="CI's build has no $b"; return 1; }
+  done
 }
 
 # ci_fetch <key> <rev> -> 0 with CI's build of <key> in CI_BINS_DIR, and only the newest other build kept beside it. The
@@ -41,9 +60,6 @@ ci_fetch() {
     return 1
   fi
   chmod +x "$new"/*
-  if grep -q 'not found' <<<"$(ldd "$new"/* 2>&1)"; then
-    rm -rf "$new" && mkdir -p "$new" && echo "run $run's build needs a newer C library than this machine has" >"$new/why"
-  fi
   mv "$new" "$CI_BINS_DIR" || { rm -rf "$new"; CI_BINS_WHY="run $run's build could not be kept"; return 1; }
   # shellcheck disable=SC2012 # the names are hashes
   ls -1dt "$BUILD_DIR/ci"/* | tail -n +3 | while IFS= read -r id; do rm -rf "$id"; done
@@ -54,9 +70,7 @@ ci_bins() {
   local into=$2 b
   ci_build "$1" || return 1
   shift 2
-  for b in "$@"; do
-    [ -f "$CI_BINS_DIR/$b" ] || { CI_BINS_WHY="CI's build has no $b"; return 1; }
-  done
+  ci_has "$@" || return 1
   # cargo's stamp says these files are its own build of another key (build_crate): with CI's in their place it is not.
   mkdir -p "$into" && rm -f "$into"/../built-key.* || { CI_BINS_WHY="$into cannot be written"; return 1; }
   for b in "$@"; do
@@ -83,11 +97,15 @@ ci_or_kept() {
 }
 
 # ci_waits <name> <branch> <head> <up> ... -> stays' arguments: succeeds, saying so, when this machine compiles nothing and
-# CI's build of <up> is not here, so the checkout stays on its old head: moved without it, each front refuses the new
-# bash (exit 3). Asked of the build itself, since stage_build builds nothing when local files are in the way. No count of
+# CI's build of <up> is not here or lacks a staged tool, so the checkout stays on its old head: moved without it, that
+# front refuses the new bash (exit 3). Only a workspace member's tools: CI never builds a hand-made one. Asked of the build itself, since stage_build builds nothing when local files are in the way. No count of
 # passes gets past it; the next landing's or shell's pass asks again.
 ci_waits() {
-  ! compiles_here && ! ci_build "$4" || return 1
+  local bins
+  ! compiles_here || return 1
+  bins=$(rust_crates "$4" staged | awk -F'\t' '$3 != "" { print $2 }')
+  # shellcheck disable=SC2086 # bins is a list of names
+  ! { ci_build "$4" && ci_has $bins; } || return 1
   announce "$1: $2 stays at ${3:0:8} until CI's build of ${4:0:8} can be installed ($CI_BINS_WHY)"
 }
 
