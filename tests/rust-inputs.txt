@@ -113,3 +113,7 @@
 .local/src/notes-cli   .local/src/Cargo.lock
 .local/src/project-map .local/src/Cargo.toml
 .local/src/project-map .local/src/Cargo.lock
+.local/src/timebox     .local/src/Cargo.toml
+.local/src/timebox     .local/src/Cargo.lock
+.local/src/timebox-core .local/src/Cargo.toml
+.local/src/timebox-core .local/src/Cargo.lock
