@@ -142,11 +142,11 @@ probe_here() { probe_hosts || :; }
   run remote_open
   assert_failure
   assert_equal "$(host_sizes | jq -c .)" '{}'
-  run place_host '{"slug":"fix-menu","project":"game"}'
-  assert_output state
-  # Its own pace closes its row (machine_why, read by the caller as SELF_PACE).
-  SELF_PACE='load high' run place_host '{"slug":"fix-menu","project":"game"}'
-  assert_failure
+  DRY=0; pick_item '{"slug":"fix-menu","project":"game"}' || fail "no row took it: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-menu|'
+  # Its own pace closes its row (machine_why, read by the pick as SELF_PACE).
+  ( machine_why() { echo 'load high'; }; UNITS_FREE=4; pick_item '{"slug":"fix-menu","project":"game"}' && fail "it started past its pace"
+    assert_equal "${PICK_WHY%%:*}" 'machine pace' )
   # Negative control: the same figures on the worker are room, a size and an open fleet.
   HOST_PROBE[razer-laptop]=${HOST_PROBE[state]} HOST_ROOM[razer-laptop]=${HOST_ROOM[state]}
   assert_equal "$(workers_free)" 9

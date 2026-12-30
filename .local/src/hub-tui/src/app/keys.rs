@@ -760,7 +760,7 @@ impl App {
     /// side by side, so the printed page waits for the slowest read, not their sum.
     pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
-            self.controls.read(Some(&b.watch.state), None);
+            self.controls.read(&b.watch.state);
         }
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);

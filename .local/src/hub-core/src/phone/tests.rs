@@ -395,12 +395,18 @@ fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
         .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
 }
 
+/// Holds a queued item on an unanswered ask, as agent-queue lists it.
+fn on_ask(i: &mut Item) {
+    i.tags = "ask:a1".into();
+    i.extra.insert("hold".into(), "ask:a1 (pending)".into());
+}
+
 /// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and
 /// on deck is the runnable count, not every queued item.
 fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
     assert_eq!((figs["done_headline"], figs["done_prs_merged"]), (2, 3));
     assert_eq!(figs["done_checks"], 1);
-    assert_eq!(figs["queue_on_deck"], 1);
+    assert_eq!(figs["queue_on_deck"], 2);
     assert!(figs["needs_headline"] > 0);
 }
 
@@ -408,18 +414,6 @@ fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
 /// agent-web draw it as is), the widget document (`/widget.json`, Tilecast), `figures` (the
 /// publisher's summary/cards, so the waybar chips and Home Assistant) and the phone's heads
 /// (`hub phone --json`). The publisher sends the document unchanged (agent_mqtt_publish.bats).
-/// Queue stats with `queued` items sitting, `runnable` of them on deck.
-fn sitting(queued: u64, runnable: u64) -> Option<crate::queue::Stats> {
-    Some(crate::queue::Stats {
-        sitting: Some(crate::queue::Sitting {
-            queued,
-            runnable,
-            ..Default::default()
-        }),
-        ..Default::default()
-    })
-}
-
 #[test]
 fn every_card_figure_reads_the_same_on_every_surface() {
     let s = state();
@@ -430,8 +424,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         (State::Queued, "q2"),
     ]);
     // w1 is held on an ask: in flight on its project's card, no slot's work.
-    q.items[0].tags = "ask:a1".into();
-    q.stats = sitting(2, 1);
+    on_ask(&mut q.items[0]);
     q.items[1].project = "agent-runtime".into();
     let mut shipped = done_item("a", "agent-runtime", NOW);
     shipped.merged = Some("abc123".into());
@@ -510,7 +503,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     for i in &mut queue.items {
         if let crate::widget_doc::Item::Pill { label, value, .. } = i {
             if label == "On deck" {
-                *value = "2".into();
+                *value = "3".into();
             }
         }
     }
@@ -622,14 +615,10 @@ fn the_queue_line_is_the_chain_and_says_how_long_the_oldest_waited() {
     ]);
     q.stats = Some(crate::queue::Stats {
         sitting: Some(crate::queue::Sitting {
-            // Two queued, one of them held: the line counts what is on deck.
-            queued: 2,
-            runnable: 1,
             oldest_runnable: vec![crate::queue::Waiter {
                 minutes: 37 * 60,
                 ..Default::default()
             }],
-            ..Default::default()
         }),
         ..Default::default()
     });

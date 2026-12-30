@@ -699,7 +699,6 @@ fn the_fleet_keys_query_the_table_and_esc_clears_them() {
 fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     let mut a = app(Tab::Home);
     a.fleet_read.busy = true;
-    a.forecast_read.busy = true;
     let (t, q) = crate::tabreq::parse("fleet").unwrap();
     a.handle(Msg::Tab(t, q));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
@@ -737,7 +736,6 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
 fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
     let press = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(c))));
     let mut a = app(Tab::Sessions);
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
     a.polls.lanes.read.busy = true;
@@ -797,7 +795,6 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
 fn left_and_right_switch_inner_tabs_only_from_a_list() {
     let press = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(c))));
     let mut a = app(Tab::Sessions);
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
     // A session's detail open: the arrows stay on it.

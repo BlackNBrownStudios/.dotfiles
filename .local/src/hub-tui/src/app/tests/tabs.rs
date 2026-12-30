@@ -166,7 +166,7 @@ fn u_and_l_wait_for_a_snapshot_so_the_first_one_lands_folded() {
         (a.cv.tokens.open, a.cv.tokens.day, a.cv.langfuse),
         (None, false, None)
     );
-    assert!(screen(&mut a, 100, 60).contains(crate::tokens::no_snapshot().trim()));
+    assert!(screen(&mut a, 100, 60).contains("no snapshot in"));
 }
 
 #[test]
@@ -208,7 +208,6 @@ fn a_tab_request_switches_the_running_board() {
     // Entering Runners and Sessions read the fleet and fleet-bench; mark them already reading
     // so no test runs them.
     a.fleet_read.busy = true;
-    a.forecast_read.busy = true;
     a.handle(Msg::Tab(Tab::Sessions, Some("fleet".into())));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
     a.handle(key(Tab::Sessions.digit()));

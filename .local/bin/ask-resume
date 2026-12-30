@@ -191,8 +191,8 @@ live_start_item() { # $1=command
   case "$state" in queued | running | review | '') printf '%s\n' "$cmd"; return 0 ;; esac
   row="$(jq -r '.row // empty' <<<"$it")"
   # Only a queued item is started: a running one is already on its way.
-  [ -n "$row" ] && live="$(agent-queue list --json --state queued)" || return 3
-  live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
+  [ -n "$row" ] && live="$(agent-queue list --json --state active)" || return 3
+  live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.state == "queued" and .slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
   [ -n "$live" ] || return 3
   printf '%s\n' "${cmd/--item $slug/--item $live}"
 }

@@ -147,7 +147,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "mem "* | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "mem "* | "restore --here") DISPATCH_WORKER_VERB=1; dispatch_constants_load ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -156,22 +156,13 @@ esac
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs the CPU busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never the agent store, which syncs: the minute record's /proc/stat samples (record.rs)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
-: "${DISPATCH_GRANT_CACHE:=$HOME/.cache/fleet-dispatch/bot-grants}"   # the forge bot's grant on each checkout, as the last probe read them (grants.rs), this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
-. "$SPLIT_BIN/../lib/dotfiles-repos.sh"
-: "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (`store trainee-why`)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
 # item), so it carries on without a nudge: on 2026-11-16 restored sessions sat idle until the human
 # nudged each one.
 : "${RESTORE_PROMPT:=fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item %s from where you stopped; first check what changed while you were down (git status, your PR, agent-queue show %s).}"
-# Projects whose work runs on the home cluster: only their items wait while the cluster is red or
-# unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
-# twice for 15 minutes and the machine-wide gate held every start, Unity included.
-: "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
-: "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (one try); a forge that misses it skips the rest of the probe's reads
-: "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
-: "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)}"   # ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only where the login is) with no needs:cluster tag (store lease-why, fleet src/dispatch/lease.rs)
-: "${DISPATCH_FLEET_SSH_WORDS:=mac[- ]?mini|agent-machine|\b(on|an|use)( an| the)?( android)? emulator|emulator (run|screenshots?|bench)\b|device or emulator}"   # ERE, case-blind: an item whose title or task names one needs a host that trusts only fleet_clients (a run on the Android emulator too, not a CI row about its job: no fleet worker has the SDK, and pmp-528 filled razer-laptop's slice with its own, ar-11404), so it starts on the tools lease holder with no needs:fleet-ssh tag (store lease-why, fleet src/dispatch/lease.rs)
+# The start's settings (DISPATCH_CLUSTER_PROJECTS and its words, DISPATCH_FORGE_BOT, the grant read, the start and
+# sync bounds, LANE_FALLBACK_TTL) default in fleet src/dispatch_constants.rs, which dispatch_constants_load reads.
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
 : "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
@@ -187,8 +178,6 @@ HERE=$SPLIT_BIN
 # The fleet worker roster (home-config's `fleet_workers` group) and the one ssh path to a worker.
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
-# shellcheck source=../lib/cpu-temp.sh
-. "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark place.rs skips a worker at
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
@@ -380,7 +369,7 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
 . "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return
 
-# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what preempts and reserves
+# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what reserves
 # run units: urgent, or a fresh ask.
 # shellcheck disable=SC2016
 ASK_JQ="$HUMAN_ASK_JQ"'
@@ -390,10 +379,7 @@ def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
 # lane_cache <slug> <verdict> records it, so later passes do not ask model-lane again for every
 # Opus item while only other sources have room. Only a skip reads it: a start classifies afresh.
 # A fallback verdict (model-lane could not reach its LLM) is an error, not a pick, so it is kept only
-# LANE_FALLBACK_TTL seconds: a retry backoff, so an outage costs one classify per item per TTL, not
-# per pass, and the item routes on the real pick once the classifier answers. A row with no cached_at
-# (written before the TTL) is past it.
-LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
+# LANE_FALLBACK_TTL seconds (dispatch_constants.rs). A row with no cached_at (written before the TTL) is past it.
 
 # --- judgment ------------------------------------------------------------------------
 
@@ -408,29 +394,19 @@ LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
 # user unit: it gets the service manager's ssh agent, which an ssh exec lacks, and it waits on the
 # sync lock behind a run already under way, where `systemctl start` would join that run and its
 # older fetch. The check, not either exit code, is the verdict: store-sync exits 0 on a SKIP or a
-# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS,
-# its wait on the sync lock included (the pull on the worker, ssh's own ConnectTimeout the link), so
-# a slow remote holds a pass about two minutes at most; a full sync took 8 to 16s on the busy fleet
-# home (2026-12-02).
+# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS
+# (dispatch_constants.rs), its wait on the sync lock included (the pull on the worker, ssh's own
+# ConnectTimeout the link).
 # The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
 # its write to that one and exits at once, so the worker pulled before the running move reached
 # origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
-WORKER_PULL_SECS=60   # measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
 # A pass's worker calls are bounded on the worker by 60 s at most (WORKER_PULL_SECS, claude-acct trust's poll), so
 # a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound). A start's wt new is
 # not one of these calls: it carries DISPATCH_START_SSH_S.
 # measured: worker calls other than a start, a full sync 8 to 16 s, panel reads under 1 s (#5423), p99 16s
 SSH_DEADLINE=$((WORKER_PULL_SECS + 30))
-# A start's `wt new` runs under its own deadline, never SSH_DEADLINE: #5454 handed `--host` the 90 s above, which
-# no one had measured against wt new, and on 2026-12-11..13 it failed 264 starts that took 81 to 90 s (ar-9172), while
-# a local `wt new` had no bound and one wedged start held the kick and the pass lock for 4 h (2026-12-15, ar-9889,
-# ar-9900). Past `DISPATCH_START_SSH_S` the worker is wedged (an OOM host that keeps its ssh link, ar-646), skipped for
-# the rest of the run, and the item stays queued; past `DISPATCH_START_WT_S` a local `wt new` is killed and the item
-# stays queued.
-# measured: 452 starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation, razer-laptop and hp-victus, 2026-12-07..14: p50 5 s, p90 34 s, max 84 s (starts past 90 s were cut, so the tail is longer), p99 67s
-DISPATCH_START_SSH_S=300
-# measured: 558 local starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation through 2026-12-16: p50 5 s, max 316 s (a validate start that succeeded), p99 41s
-: "${DISPATCH_START_WT_S:=600}"
+# A start's `wt new` runs under its own deadline, never SSH_DEADLINE: DISPATCH_START_SSH_S on a worker and
+# DISPATCH_START_WT_S here (dispatch_constants.rs, each with its measure).
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 
@@ -459,8 +435,6 @@ FLOOR_SHUT=10
 # session runs. The start is `agentctl start <runner> --no-block -- <args>`; the runner's own ledger line
 # (agentctl's runs.jsonl, written when the run stops) closes the item, in reap_jobs: WORKED and NOOP close it
 # ok, any other word failed. No process watches the run, so a dispatch restart orphans nothing.
-
-# --- preempt: an urgent item or fresh ask waiting only on run units takes them from a runner session
 
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
@@ -557,12 +531,8 @@ KICK_WAIT_S=${KICK_WAIT_S:-120}
 # The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
 # is the guard against a wedged holder, not a timing.
 REAP_WAIT_S=${REAP_WAIT_S:-300}
-# The longest a reap's close of a red watch item waits for the Sentinel loop's lock (reap_close_ok). The
-# close waited out the loop's own 600 s, holding the reap and its lock: three closes behind an agent probe
-# held one reap 994 s and stood the next passes' reaps down (2026-11-29, ar-6530). A busy lock leaves the
-# item in review, and the next pass's close is the recheck; once one close found it busy, the rest of
-# the reap's closes take it only if it is free.
-REAP_WATCH_WAIT_S=30
+# REAP_WATCH_WAIT_S (dispatch_constants.rs) is the longest a reap's close of a red watch item waits for the
+# Sentinel loop's lock (reap_close_ok); once one close found it busy, the rest of the reap's closes take it only if it is free.
 # The oldest a holder of the pass lock may be before a pass that finds it taken reads dispatch as wedged
 # (pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
 # dispatch for hours (ar-10011). Over twice the p99 and above the longest kick seen, so a slow kick never reads wedged.

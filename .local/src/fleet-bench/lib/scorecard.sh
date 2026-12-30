@@ -103,8 +103,6 @@ cmd_scorecard() {
     echo
     kpi_table "$kpis"
     echo
-    forecast_section "$t"
-    echo
     wakes_lines
     report_line "$BENCH_TOKENS_CMD" tokens
     report_line "$BENCH_WEEK_CMD" week
@@ -115,8 +113,6 @@ cmd_scorecard() {
     time_section "$t"
     echo
     queue_section "$t"
-    echo
-    epics_section "$t"
     echo
     windows_section
     echo
@@ -159,31 +155,6 @@ cmd_scorecard() {
   echo "$out"
 }
 
-# forecast_section <now>: when the live work should be done and in what order, then the newest
-# baseline frozen at least an hour earlier (yesterday's daily one, at the 06:45 run) against what
-# happened since. Markdown bullets of the same lines forecast and vs print.
-forecast_section() {
-  local t="$1" f b label
-  echo "## Forecast"
-  echo
-  echo "Every open phase scheduled from its session's newest estimate, in plan order; the slow end is the last ${BENCH_WINDOW_H}h scored ratio. Inflow and the drain come from \`fleet-bench flow\`. Formulas: the fleet-bench skill."
-  echo
-  if f=$(BENCH_READ_CACHE="${BENCH_READ_CACHE:-}" BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" forecast 2>/dev/null); then
-    sed 's/^    /  - /; t; s/^  /- /' <<<"$f"
-  else
-    echo "- ? the forecast could not be made (fleet-bench forecast)"
-  fi
-  [ -s "$FORECASTS" ] || return 0
-  label=$(bench_store forecast-label --file "$FORECASTS" --now "$t")
-  [ -n "$label" ] || return 0
-  echo
-  if b=$(BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" vs "$label" 2>/dev/null); then
-    sed 's/^    /  - /; t; s/^  /- /' <<<"$b"
-  else
-    echo "- ? baseline $label could not be compared (fleet-bench vs $label)"
-  fi
-}
-
 # windows_section: per project its release window, scored against the rows it committed at
 # open (`notes projects --commit`, stages.md "Release windows"): the open window so far, and the
 # last cut's line from its frozen note. A project with neither is left out.
@@ -199,21 +170,6 @@ windows_section() {
   fi
   # $() took the final newline; the op always prints at least one line
   printf '%s\n' "$out"
-}
-
-# epics_section <now>: per project how its epic ETAs ran (each scored against its newest frozen
-# baseline), the epics scored in the window, and the open ones behind their baseline.
-epics_section() {
-  local t="$1" ej
-  echo "## Epic ETAs"
-  echo
-  echo "An open epic's ETA is when its last leaf row should land, frozen when the epic is first seen and again on each scope change, then scored once every leaf has landed. Ratio is actual over predicted duration. Formulas: the fleet-bench skill."
-  echo
-  if ! ej=$(epics_read "$t" 2>/dev/null); then
-    echo "- ? the epics could not be read (fleet-bench epics)"
-    return 0
-  fi
-  bench_store epics --data <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
 }
 
 # time_section <now>: where the window went per project and per plan, for reading against what the

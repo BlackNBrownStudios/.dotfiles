@@ -32,7 +32,7 @@ function facet(key, values) {
 // A hub_core::table Summary as it serializes; the first state chip keeps every row. A few words
 // carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues. A chip is
 // its name, or [name, count] where the count's width matters.
-const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
+const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", blocked: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
 function table(n, columns, states = ["all"], facets = {}) {
   return {
     q: "", state: [states[0]].flat()[0], sort: "", dir: "desc", total: n, shown: n,
@@ -102,7 +102,7 @@ const queue = (() => {
   const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qRow(qItem(i, "queued", { start: i + 1 }), "queued", { order: i + 1 })), table: QUEUE_BAR }, "flow/state");
   return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], table: p.table, rows: p.rows, all: QUEUE_BAR.total, stuck: 0, only: "", needs_you: 6, sel: null };
 })();
-// The agent backlog's panel: /api/tasks/backlog (preset `stage:backlog owner:agent -state:doing`), the agent
+// The agent board's panel: /api/tasks/backlog (preset `stage:backlog owner:agent -state:doing`), the agent
 // board's open rows with fleet-dispatch's ranking joined on, the first page of rows on the shared table.
 const candRow = (i) => ({ key: `ar-${1400 + i}`, stage: "backlog", profile: "personal", project: pick(PROJECTS, i), owner: "agent", id: `ar-${1400 + i}`, raw: `- [ ] ${TEXT[i % TEXT.length]} #id/ar-${1400 + i}`, text: TEXT[i % TEXT.length], title: shown("name", TEXT[i % TEXT.length]), priority: i % 7 ? pick(["high", "normal"], i) : "urgent", why: shown("note", `${pick(PROJECTS, i)} is behind its pace and this row unblocks ${TEXT[(i + 2) % TEXT.length]}`), verdict: i % 5 ? "start" : "hold", held: i % 5 === 0, area: "ui", blocked: i % 4 ? [] : [shown("note", "no worker covers the project"), shown("note", "size l over the slot")], start: pick(["oneshot", "plan"], i) });
 const CAND_TABLE = table(2612, TASK_COLS, [], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
@@ -111,7 +111,7 @@ CAND_TABLE.state = "";
 const candidates = { stage: "backlog", preset: "stage:backlog owner:agent -state:doing", today: "2026-11-21", errors: [], ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), all: CAND_TABLE.total, stuck: null, only: "", needs_you: 6, sel: null, auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
 // /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
 // entry open and the head naming it: up next past its bound, so the page opens on its table.
-const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent backlog", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
+const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent board", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
 const LINKS = [["intake", "want", "backlog"], ["promote", "backlog", "queued"], ["dispatch", "queued", "running"], ["land", "review", "done"]];
 const flow = {
   grafana: home.grafana,
@@ -148,10 +148,10 @@ const projects = {
 
 // Deliverables: hub_core::deliverables, one row per open feature epic.
 const deliverables = {
-  table: table(5, ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track"], ["all", "behind", "on track", "verify"], { project: PROJECTS.slice(0, 3), sys: ["gameplay", "ui", "save"] }),
-  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
-  verify: 2, on_track: 1, behind: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
-  says: "Deliverables (5 open, 2 ready to verify, 1 on track, 2 behind)",
+  table: table(5, ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "left"], ["all", "verify"], { project: PROJECTS.slice(0, 3), sys: ["gameplay", "ui", "save"] }),
+  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, left: 6 + i })),
+  verify: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
+  says: "Deliverables (5 open, 2 ready to verify)",
   coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%)"), no_epic_says: shown("note", "no feature epic: infra, demo-web"),
 };
 
@@ -207,14 +207,14 @@ const bigPage = {
   need_groups: [needs("verify", 600, "epics landed with no live proof"), needs("ask", 250, "asks waiting on you"), needs("red", 150, "red watches on this project")],
   next_rows: rows(29, (i) => ({ result: pick(["FAIL", "HUMAN", "PASS", "PASS", "PASS"], i), requirement: TEXT[i % TEXT.length], stage: "beta" })),
   systems_says: "16 systems, 30 open epics",
-  systems: SYSTEMS.map((id, i) => ({ id, percent: 5 + i * 6, features: 2 + i % 3, features_done: i % 2, standing: 1, open_rows: 40 + i * 7, behind: i % 3, criteria_met: i % 5, criteria_total: 5, wave: { title: shown("title", TEXT[i % TEXT.length]), percent: 30 + i, more: i % 4 } })),
+  systems: SYSTEMS.map((id, i) => ({ id, percent: 5 + i * 6, features: 2 + i % 3, features_done: i % 2, standing: 1, open_rows: 40 + i * 7, criteria_met: i % 5, criteria_total: 5, wave: { title: shown("title", TEXT[i % TEXT.length]), percent: 30 + i, more: i % 4 } })),
   shipped_says: "3 versions", shipped: ["0.4.0 (Nov 10)", "0.3.2 (Oct 28)", "0.3.1 (Oct 14)"],
   timeline: { says: "40 events in 14 days", notes: [], lines: rows(40, (i) => ({ line: shown("note", `11-${String(12 - (i % 12)).padStart(2, "0")} ${TEXT[i % TEXT.length]}`), url: "", level: pick(["ok", "ok", "warn"], i) })), older: 160 },
   release_tab: bigReleases,
 };
 
 // The Project page's lists (hub_core::project_lists): each answers its rows and a table summary under its own view prefix.
-const SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
+const SYS_COLS = ["system", "done", "features", "standard", "open", "criteria", "wave"];
 const VER_COLS = ["version", "status", "line", "rows", "cut"], APP_COLS = ["app", "status", "deployed", "released", "line", "flags"];
 const VER_STATES = ["all", "released", "cut", "unreleased", "legacy"];
 const listOf = (items, columns, states, facets) => ({ rows: items, table: table(items.length, columns, states, facets) });
@@ -228,7 +228,7 @@ const projectLists = {
 
 // Board: hub_core::tasks.
 const board = {
-  table: table(8, TASK_COLS, ["mine", "agents", "epics", "tree", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
+  table: table(8, TASK_COLS, ["mine", "agents", "ready", "blocked", "scheduled", "epics", "tree", "all", "in progress", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"] }),
   rows: rows(8, (i) => ({ sheet: `~/.notes/lab/projects/current/${pick(PROJECTS, i)}/tasks.md`, raw: `- [ ] ${TEXT[i]}`, label: pick(["Now", "Next", "Later"], i), when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), state: pick(["todo", "doing"], i), version: "0.2", game: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: ["requested"], worker: i % 3 ? "" : `agent-${i}`, ask: "" })),
   projects: PROJECTS.slice(0, 5).map((project) => ({ profile: "personal", project, inbox: 2 })),
   focus: [{ profile: "personal", open: 12 }],
@@ -240,7 +240,7 @@ const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"],
 const tasks = {
   today: "2026-11-21", errors: [],
   // The live counts of 2026-12-21, so the tiles are as wide as real ones (render.mjs's strip check).
-  table: table(8, TASK_COLS, [["every task", 652], ["agents", 245], ["epics", 267], ["tree", 575], ["all", 632], ["in progress", 180], ["held", 20], ["filed today", 52], ["urgent", 4], ["requested", 29], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
+  table: table(8, TASK_COLS, [["every task", 652], ["agents", 245], ["ready", 12], ["blocked", 79], ["scheduled", 18], ["epics", 267], ["tree", 575], ["in progress", 180], ["filed today", 52], ["requested", 29], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
   rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
 };
 
@@ -522,55 +522,77 @@ function paged(part, section, page = 1) {
   return { table: { ...part.table, pager: { page, pages, per } }, rows: part.rows.slice((page - 1) * per, page * per) };
 }
 
-// Costs: hub_core::costs, the shape costs.test.mjs pins; each section table carries its own summary (costs.rs).
-const LINE_COLS = ["session", "tool", "kind", "project", "harness", "model", "runner", "title", "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
-const line = (o) => ({ session: null, title: null, tool: null, kind: null, project: null, harness: null, model: null, runner: null, sessions: null, calls: null, tokens: null, cost: 0, share: 0, landed: null, redo: null, reverts: null, per_pr: null, src: null, ...o });
-const account = (name, live, used, gone, burn, sustain) => ({ name, kind: "claude", unpaced: false, reserve: null, parent: null, state: "ok", room: { ok: true, reasons: [], headroom: 4.2, text: shown("note", "room, 4 points spare") }, live, used, used_text: shown("note", `${used}%`), gone, burn, sustain, over: burn / sustain, idle_at: NOW + 3600, burn_at: null, run_out: null, resets: NOW + 200000, cost_24h: 80, note: shown("note", ""), note_level: "ok", is_over: burn > sustain, burn_back: { word: shown("chip", "after reset"), at: null }, idle_back: { word: null, at: NOW + 3600 } });
-// costs::columns("model"), which is also all the server keeps of the table's columns.
+// Costs: the page hub_core::costs::page describes (hub_core::view), as agent-web's costs.rs answers it;
+// costs.test.mjs pins how page.js draws each part.
+const run = (text, tone = "plain", href) => ({ text: shown("note", text), tone, ...(href ? { href } : {}) });
+const vcols = (keys, nums = []) => keys.map((key) => ({ key, name: key.replace(/_/g, " "), ...(nums.includes(key) ? { num: true } : {}) }));
+const vrow = (vs, o = {}) => ({ cells: vs.map((v) => (typeof v === "string" ? { v } : v)), ...o });
+const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey: "", opts: picks.map((p) => ({ pick: p, name: shown("name", p), on: p === on })) });
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
+const COST_TABLE = table(6, COST_CUT, ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] });
+const BURN_COLS = ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"];
+const PERIOD_COLS = ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"];
+const TOK_COLS = ["tool", "calls", "output", "share", "carried", "time", "avg"];
+const BILL_COLS = ["bill", "group", "kind", "cap", "spent", "month", "note"];
 const costs = {
-  at: NOW, by: "model", window: "7d", cuts: ["session", "model", "harness", "tool", "project", "runner", "kind"], windows: ["24h", "7d", "30d"],
-  totals: [{ window: "7d", usd: 2204, estimated: 0, sessions: 512, days: 7, through: "2026-11-14" }, { window: "30d", usd: 8120, estimated: 0, sessions: 2040, days: 30, through: "2026-11-14" }],
-  totals_note: "7d and 30d are whole nightly days to the newest snapshot; the cut table's 24h is the live file",
-  fleet_cost: {
-    why: null, usd: shown("chip", "$859"), cash: shown("chip", "$320"), burn: shown("chip", "$539"), as_of: NOW - 600, stale: false,
-    coverage: shown("note", "69% of tokens estimated, in 275 of 453 sessions"),
-    unpriced: [shown("note", "32M tokens of claude-sonnet-4-6 in 1 session not in the total, no billed sessions")],
-    foot: shown("note", "% is of the whole fleet's 24h cost. \"estimated\" is priced from tokens at rates fitted to measured sessions."),
-  },
-  direct: { usd: 1.25, unpriced: 1, note: "opencode lazer/*, nightly; other direct use unseen" },
-  // hub_core::spend_history: the 30-day chart, and the picked day's sessions (the spend table).
-  history: {
-    why: null, head: "Nov $1,579/day vs Oct $1,102/day (+43%); 11-12 $1,312 vs 7d median $1,120 (+17%)", older: 0, missing: 1, stale: false,
-    note: shown("note", "est. is the share priced from tokens"),
-    rows: [{ kind: "month", period: "2026-11", total: "$14,210", days: 12, per_day: shown("chip", "$1,579"), per_session: shown("chip", "$2.50"), vs_prev: shown("chip", "+43%"), est: shown("chip", "21%"), landed: shown("chip", "-"), per_pr: shown("chip", "-"), fleet: shown("chip", "-") }, { kind: "day", period: "11-12", total: "$1,312", days: 1, per_day: shown("chip", "$1,312"), per_session: shown("chip", "$2.50"), vs_prev: shown("chip", "+69%"), est: shown("chip", "21%"), landed: shown("chip", "8"), per_pr: shown("chip", "$164"), fleet: shown("chip", "35%") }],
-    table: table(2, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"], ["all", "month", "day"]),
-    chart: rows(7, (i) => {
-      const key = `2026-11-${String(6 + i).padStart(2, "0")}`, usd = i === 2 ? null : 900 + i * 70;
-      return { key, label: key.slice(5), usd, measured: usd && usd * 0.8, estimated: usd && usd * 0.2, tip: shown("note", usd == null ? `${key}: no figure` : `${key}: $${usd}`) };
-    }),
-    months: [{ key: "2026-10", label: "10", usd: 34200, measured: 27000, estimated: 7200, tip: shown("note", "2026-10: $34,200") }, { key: "2026-11", label: "11", usd: 14210, measured: 11200, estimated: 3010, tip: shown("note", "2026-11: $14,210") }],
-  },
-  // The spend table opens grouped by who, on the live day, with its total row on top.
-  day: {
-    day: "24h", head: shown("sub", "last 24h"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
-    in_group: "", open: null, outside: shown("note", "+$172 not in a session row"), more: 0, shown_usd: shown("chip", "$0.00"), rows: [], table: null, series: null,
-    total: { name: "total", sessions: 6, cost: 1140, share: 87, est: 40, per_session: 190 },
-    groups: [{ name: "queue items", sessions: 3, cost: 760, share: 58, est: 50, per_session: 253 }, { name: "shepherd", sessions: 2, cost: 280, share: 21, est: 0, per_session: 140 }, { name: "dream", sessions: 1, cost: 100, share: 8, est: 30, per_session: 100 }],
-    group_table: table(3, ["name", "sessions", "cost", "share", "per_session", "est"]),
-  },
-  sources: [{ name: "token snapshot", as_of: NOW - 600, stale: false }], errors: [], columns: COST_CUT, source: "fleet-cost session rows: the live file for 24h, the nightly snapshot days for 7d and 30d", eval_days: 7, unpriced: null,
-  rows: rows(6, (i) => line({ model: pick(["opus-5-5", "sonnet-4-5", "gpt-5-codex", "haiku-4-5", "lazer/qwen3-coder-next-long-model-name", "lazer/deepseek-v3-2-exp"], i), harness: pick(["claude", "codex", "opencode"], i), sessions: 120 - i * 15, tokens: 9e9 - i * 1e9, cost: 900 - i * 120, share: 0.4 - i * 0.05, landed: 0.8 - i * 0.05, redo: i, reverts: i % 2, per_pr: 5.14 + i, src: pick(["outcomes", "mixed"], i) })),
-  shown_usd: 300,
-  table: table(6, LINE_COLS.filter((k) => COST_CUT.includes(k)), ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] }),
-  grafana: home.grafana, tokens: null, sections: null,
-  burn: {
-    no_data: shown("note", "no data from claude-acct"), at: NOW, level: "bad", head: shown("note", "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11"), drip_line: shown("note", "15 started in 1h, 349 in 24h"), stale: null, keys: null,
-    accounts: [account("alt", 9, 55, 25, 1.04, 0.36), account("bnb", 17, 7, 1, 1.97, 0.56), account("main", 13, 33, 12, 1.51, 0.45)],
-    table: table(3, ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"], ["all", "over"], { kind: ["claude"] }),
-    fleet: { live: 39, burn: 4.52, sustain: 1.37, over: 3.3, rate: 0.116, carries: 11 }, drip: { hour: 15, day: 349, held: shown("note", "fleet-assess says HOLD") },
-    pace: { on_pace: false, at_burn: [["main", NOW + 600]], idle_all_by: NOW + 3600, idle_rest_after_reset: false },
-  },
+  at: NOW, errors: [], amber: ["burn"], table: COST_TABLE,
+  page: [
+    { id: "totals", parts: [
+      { kind: "tiles", tiles: [
+        { label: shown("name", "FLEET 24H"), value: shown("chip", "about $859"), hue: "c2", sub: [] },
+        { label: shown("name", "SPEND 7d"), value: shown("chip", "$2,204"), hue: "c1", sub: [] },
+        { label: shown("name", "SPEND 30d"), value: shown("chip", "$8,120"), hue: "c-other", sub: [] },
+        { label: shown("name", "LAZER DIRECT"), value: shown("chip", "$1.25"), hue: "c3", sub: [run("+1 unpriced", "warn")] },
+      ] },
+      { kind: "line", runs: [run("as of:", "dim"), run("token snapshot 10:50", "dim"), run("trends in Grafana", "plain", home.grafana)] },
+    ] },
+    { id: "sessions", head: { name: shown("title", "Spend table"), count: "3", tone: "plain", says: shown("note", "last 24h, +$172 not in a session row") }, parts: [
+      vswitch("group", "g", ["who", "project", "harness", "account", "sessions"], "who"),
+      { kind: "table", pre: "gr", id: "costs-grp", hint: "", view: table(4, ["name", "sessions", "cost", "share", "per_session", "est"]), cols: vcols(["name", "sessions", "cost", "share", "per_session", "est"], ["sessions", "cost", "share", "per_session", "est"]), rows: [
+        vrow(["total", "6", "$1,140", "87%", "$190", "40%"], { kind: "total", go: { key: "gv", pick: "", how: "set" } }),
+        ...[["queue items", "3", "$760", "58%", "$253", "50%"], ["shepherd", "2", "$280", "21%", "$140", "0%"], ["dream", "1", "$100", "8%", "$100", "30%"]].map((r) => vrow(r, { go: { key: "gv", pick: r[0], how: "flip" }, opens: false })),
+      ] },
+    ] },
+    { id: "spend", head: { name: shown("title", "Spend"), tone: "plain", says: shown("note", "Nov $1,579/day vs Oct $1,102/day (+43%)"), fold: { key: "spend" } }, parts: [
+      { kind: "chart", id: "costs-days", go: "day", seek: "sessions", name: shown("note", "$/day, last 30 days"), height: 160, sel: "", every: 7,
+        bars: rows(7, (i) => {
+          const key = `2026-11-${String(6 + i).padStart(2, "0")}`, usd = i === 2 ? null : 900 + i * 70;
+          return { key, bar_label: key.slice(5), tip: shown("note", usd == null ? `${key}: no figure` : `${key}: $${usd}`), ...(usd == null ? { none: true } : {}), segs: usd == null ? [] : [{ v: usd * 0.8, hue: "c1" }, { v: usd * 0.2, hue: "c4" }] };
+        }),
+        legend: [{ name: shown("note", "billed"), hue: "c1" }, { name: shown("note", "estimated from tokens"), hue: "c4" }] },
+      { kind: "fold", fold: { key: "costs-per" }, name: shown("note", "Year, month and day rows"), parts: [
+        { kind: "table", pre: "h", id: "costs-per", hint: "", view: table(2, PERIOD_COLS), cols: vcols(PERIOD_COLS, PERIOD_COLS.slice(1)), rows: [vrow(["2026", "$48,410", "42", "$1,153", "$9.40", "-", "40%", "310", "$156", "$1,020"], { kind: "total" }), vrow(["2026-11", "$14,210", "12", "$1,579", "$9.90", "+43%", "38%", "96", "$148", "$1,240"])] },
+      ] },
+    ] },
+    { id: "table", parts: [
+      vswitch("window", "w", ["24h", "7d", "30d"], "7d"),
+      vswitch("by", "by", ["session", "model", "harness", "tool", "project", "runner", "kind"], "model"),
+      { kind: "table", pre: "", id: "costs-table", hint: "search: harness:codex -model:opus", view: COST_TABLE, cols: vcols(COST_CUT, ["sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr"]),
+        rows: rows(6, (i) => vrow([pick(["opus-5-5", "sonnet-4-5", "gpt-5-codex", "haiku-4-5", "lazer/qwen3-coder-next-long-model-name", "lazer/deepseek-v3-2-exp"], i), pick(["claude", "codex", "opencode"], i), String(120 - i * 15), `${900 - i * 100}M`, `$${(300 - i * 40).toFixed(2)}`, `${30 - i * 4}%`, "0.80", "1", "0", "$4.10", "outcomes"])) },
+      { kind: "line", runs: [run("6 of 6 rows, $300", "dim")] },
+      { kind: "fold", fold: { key: "costs-notes" }, name: shown("title", "Notes"), parts: [
+        { kind: "line", runs: [run("rows: fleet-cost session rows: the live file for 24h, the nightly snapshot days for 7d and 30d", "dim")] },
+        { kind: "line", runs: [run("landed, redo, rev and $/PR are fleet-bench models over 14d, per family, queue items only", "dim")] },
+      ] },
+    ] },
+    { id: "burn", head: { name: shown("title", "Burn"), tone: "bad", says: shown("note", "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11"), fold: { key: "burn" } }, parts: [
+      { kind: "line", runs: [run("Drip", "dim"), run("15 started in 1h, 349 in 24h"), run("fleet-assess says HOLD", "warn")] },
+      { kind: "table", pre: "a", id: "costs-burn", hint: "", view: table(3, BURN_COLS, ["all", "over"], { kind: ["claude"] }), cols: vcols(BURN_COLS, ["live", "used", "gone", "reserve", "burn", "keeps", "at_burn", "if_idle", "five_hour", "cost_24h"]),
+        rows: [["alt", 9, 55, 25], ["bnb", 17, 7, 1], ["main", 13, 33, 12]].map(([n, live, used, gone]) => vrow([n, "claude", String(live), { v: `${used}%`, meter: { frac: used / 100, mark: gone / 100 } }, `${used}%`, `${gone}%`, "7%", "room, 4 points spare", "1.50", "0.45", "68%", "55%", "-", "11-15 09:00", "40%", "14:00", "$41"])) },
+    ] },
+    { id: "tokens", head: { name: shown("title", "Where the tokens go"), tone: "plain", says: shown("note", "7d 9.1B, tool output 31.0%"), fold: { key: "tokens", hotkey: "u" } }, parts: [
+      vswitch("window", "tw", ["day", ""], ""),
+      { kind: "line", runs: [run("7d to 11-14, 453 sessions", "dim")] },
+      { kind: "table", pre: "t", id: "costs-tok", hint: "", view: table(3, TOK_COLS), cols: vcols(TOK_COLS, ["calls", "output", "share", "carried", "avg"]),
+        rows: [["Bash", "41,200", "1.2B", "38.0%", "1.9B", "4h 10m", "360ms"], ["Read", "22,900", "610M", "19.0%", "1.1B", "40m", "105ms"], ["Other (12)", "9,300", "200M", "6.0%", "300M", "1h 2m", "400ms"]].map((r, i) => vrow(r, i === 2 ? { go: { key: "tok", pick: "Other", how: "join" }, opens: false } : {})) },
+    ] },
+    { id: "budget", head: { name: shown("title", "Budget"), tone: "plain", says: shown("note", "$1,210 so far, $1,690 by month end"), fold: { key: "budget" } }, parts: [
+      { kind: "line", runs: [run("month 2026-11, caps $2,000, as of 10:40", "dim")] },
+      { kind: "line", runs: [run("By group ", "dim"), run("ai $980 so far, $1,370 by month end; infra $230 so far, $320 by month end")] },
+      { kind: "table", pre: "b", id: "costs-bill", hint: "search bills", view: table(2, BILL_COLS), cols: vcols(BILL_COLS, ["cap", "spent", "month"]),
+        rows: [vrow(["Anthropic", "ai", "plan", "$1,500", "$900", "$1,260", ""]), vrow(["Hetzner", "infra", "metered", "$300", "$230", "$320", ""])] },
+    ] },
+  ],
 };
 
 // Settings: hub_core::settings_page::Page, what /api/settings answers (agent-web src/settings.rs).
@@ -628,8 +650,8 @@ const settingsLive = {
   stages: {
     error: null, states: [],
     rows: [
-      { stage: "intake", to: "backlog", path: "want -> agent backlog", hold: "", held: null },
-      { stage: "promote", to: "queued", path: "agent backlog -> up next", hold: "promote", held: null },
+      { stage: "intake", to: "backlog", path: "want -> agent board", hold: "", held: null },
+      { stage: "promote", to: "queued", path: "agent board -> up next", hold: "promote", held: null },
       { stage: "dispatch", to: "running", path: "up next -> running", hold: "dispatch", held: { resource: "dispatch", kind: "resource", by: "human", since: "Mon 30 Nov 08:00", until: "Mon 30 Nov 12:00", reason: shown("note", "deploy window for the agent-web release"), can_release: true, level: "ok" } },
       { stage: "land", to: "done", path: "on a PR -> done today", hold: "land", held: null },
     ],
