@@ -2,8 +2,8 @@
 # Sourced, never executed (SC2148).
 #
 # store-remote.sh - how a tool reaches the agent store's two remotes: their URLs (store.env), the
-# ssh each one takes, and a git call that cannot hang. store-sync (master) and fleet-lease (the
-# lease branch) share it, so both reach origin and backup the same way.
+# ssh each one takes, and a git call that cannot hang. store-sync (master) uses it; fleet-lease (the
+# lease branch) and fleet-node reach the remotes the same way through fleet/src/store_remote.rs.
 
 # The agent store's conf and key, unless the sourcing script set its own first (store-sync
 # --store notes sets CONF empty on purpose, so a set-but-empty value is kept too).

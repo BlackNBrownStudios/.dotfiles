@@ -114,20 +114,6 @@ pub(super) fn back_units(c: &Ctx) {
     }
 }
 
-/// Why a planner restarts a unit, left for the unit's own stop hook (agent-web-exit): one line in
-/// `$UNIT_STOP_REASON_DIR/<unit>`, default `<runtime dir>/unit-stop-reason`, the file
-/// `.local/lib/unit-stop-reason.sh` writes for its bash planners. Never fails the restart.
-fn note_stop_reason(unit: &str, reason: &str) {
-    let dir = crate::env_set("UNIT_STOP_REASON_DIR")
-        .map(PathBuf::from)
-        .or_else(|| Some(crate::runtime_dir().join("unit-stop-reason")));
-    if let Some(dir) = dir {
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let _ = std::fs::write(dir.join(unit), format!("{reason}\n"));
-        }
-    }
-}
-
 /// The wanted units never started since this user manager came up: loaded, inactive, never left
 /// inactive, and never tried or whose start condition failed.
 fn never_started(show: &str) -> Vec<String> {
@@ -233,7 +219,7 @@ pub(super) fn restart_stale(c: &Ctx, unit: &str, file: &Path, what: &str) -> boo
     if !built_after(file, started) {
         return false;
     }
-    note_stop_reason(unit, &format!("autopull: new {what}"));
+    crate::stop_reason::note(unit, &format!("autopull: new {what}"));
     let mut cmd = Command::new("systemctl");
     cmd.args(["--user", "restart", unit]);
     if quiet(&mut cmd).0 {

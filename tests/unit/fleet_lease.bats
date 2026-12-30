@@ -304,10 +304,6 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run -2 human b pin
   assert_output --partial "usage: fleet-lease pin <host>"
   run -2 human b pin 'b;rm'
-  # A verb that cannot answer (no agent-core on PATH) is no proof of a hand run: pin refuses and moves nothing.
-  mkdir -p "$SANDBOX/noagent"; printf '#!/bin/sh\nexit 127\n' >"$SANDBOX/noagent/agent-core"; chmod +x "$SANDBOX/noagent/agent-core"
-  PATH="$SANDBOX/noagent:$PATH" run -2 human b pin b
-  assert_output --partial "cannot tell whether this is an agent session"
   assert_equal "$(holder "$ORIGIN")" a
 }
 
@@ -736,7 +732,7 @@ EOS
 @test "every textfile a tool here publishes is a singleton's, which renew removes off the holder" {
   # A new writer left out of both would leave a frozen copy behind on each lease handover.
   local singletons f
-  singletons=" $(sed -n 's/^\(TOOLS_\)\{0,1\}TEXTFILES="${FLEET_LEASE_\(TOOLS_\)\{0,1\}TEXTFILES:-\(.*\)}"$/\3/p' "$BIN" | tr '\n' ' ') "
+  singletons=" $(sed -n 's/^const \(TOOLS_\)\{0,1\}TEXTFILES: &str = "\(.*\)";$/\2/p' "$REPO_ROOT/.local/src/fleet/src/lease/mod.rs" | tr '\n' ' ') "
   [ "$singletons" != "  " ] || fail "no TEXTFILES default in fleet-lease"
   for f in $(grep -ohE 'prom_textfile [a-z_]+\.prom' "$REPO_ROOT"/.local/bin/* | awk '{print $2}' | sort -u); do
     [[ "$singletons" == *" $f "* ]] || fail "$f is not in fleet-lease TEXTFILES or TOOLS_TEXTFILES"

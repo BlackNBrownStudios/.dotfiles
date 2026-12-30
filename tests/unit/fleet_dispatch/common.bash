@@ -1370,7 +1370,7 @@ EOF
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
-  # ssh.wedge, when present, is the ssh dest _fh_ssh marks wedged once the probe has answered: a later call that ran past the deadline.
+  # ssh.wedge, when present, is the ssh dest host_ssh.rs marks wedged once the probe has answered: a later call that ran past the deadline.
   [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
   # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
   # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.

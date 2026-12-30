@@ -68,14 +68,6 @@ fleet_hosts() {
   [ -z "${FLEET_HOSTS_JSON-}" ] || printf '%s\n' "$FLEET_HOSTS_JSON"
 }
 
-# fleet_cap_hosts -> one fleet_hosts-shaped line per inventory host, in any group, that sets
-# agent_cpus (the cpuset home-config's agent-host-budget role pins agent work to). Read fresh.
-fleet_cap_hosts() { _fh_core cap; }
-
-# fleet_ci_only_hosts -> the name of each FLEET_CI_HOSTS_GROUP host that sets no agent_cpus and is no
-# fleet worker, one a line: a host that runs CI and no agent work.
-fleet_ci_only_hosts() { _fh_core ci-only; }
-
 
 # fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
 # machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
@@ -170,10 +162,6 @@ fleet_panel_row() {
   _fh_panel_walk "$1" "${names[@]}"
   return 0
 }
-
-# _fh_ssh <dest> [ssh options...] -- <command> [args...] -- the one ssh call to a dest (host_ssh.rs `ssh`): fleet_host_run's
-# call, for a caller that has the dest and port (fleet-assess probes a host that is no worker).
-_fh_ssh() { _fh_core ssh "$@"; }
 
 # fleet_ssh_bound <secs> -- give this process and every child a FLEET_SSH_DEADLINE of <secs> and a wedged
 # dir of their own (host_ssh.rs), each unless the caller set it, as fleet-state.service does. The dir goes at

@@ -1,0 +1,18 @@
+fleet-assess - is this machine overloaded, by whom, and can each consumer hear a message?
+
+  fleet-assess                 headroom, GitHub API budget, holds, verdict, one row per heavy process
+  fleet-assess --watch-probe   one line; exit 1 on HOLD (fleet-dispatch's load gate)
+  fleet-assess --thermal-probe the same, and a tripped `fleet-thermal` counts as a hold (that watch's probe); a HOLD adds a
+                               `page:` line, urgent at FLEET_EXTREME_LOAD_X or at FLEET_CRIT_TCTL
+  fleet-assess --github        one line: the GitHub budget, with LOW when it is
+  fleet-assess --gh-callers [SINCE_EPOCH] gh call log: user:deferred rows by caller, reserve-granted reads by granting ancestor
+  fleet-assess --gate          one line: slots busy and queued, recent results, branches the gate keeps re-running unmerged
+  fleet-assess --fleet         every host's busy share and whether each agent host's CPU cap is live, over Prometheus and ssh
+                               (so only on this flag); exit 1 on OVER, NOT live or NOT deployed
+  fleet-assess --textfile [DIR] write DIR/fleet_local.prom for node_exporter (the local gates; default: the collector's dir)
+  fleet-assess --blocked       one tab-separated row per process stuck on I/O, nothing else
+
+Verdicts: HOLD (over the high mark, or between the marks while a hold is set), CLEAR (under the low mark while a hold
+is set: safe to send GO), OK (nothing to do). Load is the primary signal; Tctl holds alone only at FLEET_CRIT_TCTL.
+Thresholds (env overrides): FLEET_HOLD_LOAD_X FLEET_CLEAR_LOAD_X FLEET_HOLD_MEM_PCT FLEET_CLEAR_MEM_PCT
+FLEET_HOLD_STALL_PCT FLEET_CLEAR_STALL_PCT FLEET_EXTREME_LOAD_X; FLEET_HOT_TCTL and FLEET_CRIT_TCTL are cpu-temp.sh's.

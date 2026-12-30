@@ -213,7 +213,7 @@ load 'fleet_dispatch_run_harness_part2'
   # NEGATIVE CONTROL: the probe answers and nothing marks the worker, so it takes the start.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   refute_output --partial 'earlier in this run'
-  # The probe answers, then the run's marker for the worker's dest appears (_fh_ssh, a call past the deadline).
+  # The probe answers, then the run's marker for the worker's dest appears (host_ssh.rs, a call past the deadline).
   echo 'kb@192.0.2.26' > "$NOTES_FIXTURE/ssh.wedge"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop did not answer over ssh earlier in this run'

@@ -29,10 +29,8 @@
 .local/bin/dotfiles-autopull 957
 .local/bin/dotfiles-deploy 843
 .local/bin/dotfiles-drift 105
-.local/bin/fleet-assess 562
 .local/bin/fleet-close-diff 55
 .local/bin/fleet-failover-drill 86
-.local/bin/fleet-lease 485
 .local/bin/fleet-lease-page-drill 74
 .local/bin/fleet-node 647
 .local/bin/forge-failover 60

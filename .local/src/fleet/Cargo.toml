@@ -318,6 +318,16 @@ path = "src/bin/machine-mode.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-lease"
+path = "src/bin/fleet-lease.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-assess"
+path = "src/bin/fleet-assess.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "repo-layout-check"
 path = "src/bin/repo-layout-check.rs"
 required-features = ["front"]

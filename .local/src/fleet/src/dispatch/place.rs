@@ -255,7 +255,7 @@ impl Table {
         self.split.get_or_init(ask).as_deref()
     }
 
-    /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (_fh_ssh).
+    /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (host_ssh.rs).
     fn wedged(&self, name: &str) -> bool {
         let marks = var("FLEET_SSH_WEDGED_DIR");
         let dest = self.row(name).map_or("", |r| r.str_at("dest"));

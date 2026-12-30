@@ -100,7 +100,7 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
 }
 
 @test "with no agent-core on PATH a roster read says how to build it and returns 127" {
-  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_cap_hosts
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_inventory
   assert_failure 127
   [[ "$stderr" == "fleet-hosts: agent-core is not on PATH; build it: cargo build"* ]]
 }
@@ -770,45 +770,6 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus GREETING=hi sh -c 'echo "$GREETING"'
   assert_success
   assert_output 'hi'
-}
-
-@test "fleet_cap_hosts: every host that sets agent_cpus, in any group, worker or not" {
-  cat >> "$FLEET_INVENTORY" <<'YAML'
-          agent_cpus: 1-7,9-15
-    desktops2:
-      hosts:
-        state:
-          agent_cpus: 2-15,18-31
-YAML
-  run fleet_cap_hosts
-  assert_success
-  assert_equal "$(jq -r '"\(.name) \(.agent_cpus)"' <<<"$output" | sort | paste -sd, -)" 'hp-victus 1-7,9-15,state 2-15,18-31'
-  run fleet_hosts
-  assert_equal "$(jq -r 'select(.name == "hp-victus") | .agent_cpus' <<<"$output")" 1-7,9-15
-}
-
-@test "fleet_cap_hosts: an inventory with no agent_cpus lists nothing" {
-  run fleet_cap_hosts
-  assert_success
-  assert_output ''
-}
-
-@test "fleet_ci_only_hosts: each ci_hosts member that sets no agent_cpus and is no fleet worker, and nothing when the inventory does not read" {
-  cat >> "$FLEET_INVENTORY" <<'YAML'
-    ci_hosts:
-      hosts:
-        ms-a2:
-          book_cpus: 2-15,18-31
-        state:
-          agent_cpus: 2-11,18-27
-        razer-laptop: {}
-YAML
-  run fleet_ci_only_hosts
-  assert_success
-  assert_output ms-a2
-  FLEET_INVENTORY=/nonexistent run fleet_ci_only_hosts
-  assert_success
-  assert_output ''
 }
 
 @test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
