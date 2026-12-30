@@ -196,7 +196,8 @@ pub struct LanesQuery {
 }
 
 /// Releases > Timeline: one project's CI and release lanes (`hub_core::lanes::build`), over the
-/// builds read Release runs shares (`builds::current`) and a releases read of its own.
+/// builds read Release runs shares (`builds::current`) and a releases read of its own, served as
+/// its pickers' choices and the page `page::flow` describes.
 pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<String>)) -> String {
     let runs = crate::builds::current((items.clone(), None)).await;
     let read = move || {
@@ -209,22 +210,24 @@ pub async fn lanes(q: LanesQuery, (items, queue_error): (Vec<Item>, Option<Strin
                 ..Default::default()
             })
         });
-        let flow = hub_core::lanes::build(&b, &rel, &q.project, &q.window, hub_core::jobs::now());
-        serde_json::to_string(&flow).unwrap_or_else(|e| flow_failed(e.to_string()))
+        let now = hub_core::jobs::now();
+        let flow = hub_core::lanes::build(&b, &rel, &q.project, &q.window, now);
+        serde_json::to_string(&page::flow_read(flow, now))
+            .unwrap_or_else(|e| flow_failed(e.to_string()))
     };
     tokio::task::spawn_blocking(read)
         .await
         .unwrap_or_else(|e| flow_failed(e.to_string()))
 }
 
-/// A Flow read that failed: an empty `Flow` naming why, so the page draws its error, not a
-/// shape it cannot read.
+/// A Flow read that failed: the page of an empty `Flow` naming why, so the page draws its error,
+/// not a shape it cannot read.
 fn flow_failed(e: String) -> String {
     let flow = hub_core::lanes::Flow {
         errors: vec![hub_core::display::Shown::note(&e)],
         ..Default::default()
     };
-    serde_json::to_string(&flow).unwrap_or_default()
+    serde_json::to_string(&page::flow_read(flow, hub_core::jobs::now())).unwrap_or_default()
 }
 
 /// A page's reads: the releases snapshot, the build runs (an empty read naming why when they
@@ -396,11 +399,11 @@ mod tests {
     #[test]
     fn a_failed_flow_read_is_still_a_flow_that_names_the_error() {
         let v: serde_json::Value = serde_json::from_str(&flow_failed("boom".into())).unwrap();
-        for k in ["projects", "windows", "keys", "ci", "release"] {
+        for k in ["projects", "windows", "page"] {
             assert!(v[k].is_array(), "{k}: {v}");
         }
-        assert_eq!(v["errors"][0]["text"], "boom");
-        assert_eq!(v["errors"].as_array().unwrap().len(), 1);
+        assert_eq!(v["page"].as_array().unwrap().len(), 1);
+        assert_eq!(v.to_string().matches("boom").count(), 1, "{v}");
     }
 
     struct Says(Result<String, String>);

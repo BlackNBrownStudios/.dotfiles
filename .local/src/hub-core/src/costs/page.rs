@@ -72,21 +72,14 @@ pub(super) type Built = (Option<Head>, Vec<Part>);
 
 fn head(name: &str, tone: Tone, says: Option<&str>, fold: Option<Fold>) -> Option<Head> {
     Some(Head {
-        name: Shown::title(name),
-        count: None,
-        tone,
-        says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
         fold,
+        ..Head::new(name, tone, says)
     })
 }
 
 fn counted(mut h: Option<Head>, t: &Summary) -> Option<Head> {
     if let Some(h) = h.as_mut() {
-        h.count = Some(if t.shown == t.total {
-            t.total.to_string()
-        } else {
-            format!("{} of {}", t.shown, t.total)
-        });
+        h.count = Some(t.count());
     }
     h
 }
