@@ -776,7 +776,7 @@ mod tests {
         Fake(
             vec![
                 ("agent-queue show the-item --json", Ok(item.to_string())),
-                ("notes board --json", Ok(board.to_string())),
+                ("notes board --json --waiting", Ok(board.to_string())),
                 // Only the session it keeps has a card, as the tool answers.
                 (
                     "agentctl-session-outcomes card 6f296b73",

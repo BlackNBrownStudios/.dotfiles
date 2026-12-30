@@ -5,7 +5,7 @@
 //! lands on its page. A request is the tab's name, then an optional word: for Projects a project
 //! (`projects bnb/demo`, what the projects popup sends to land on one project's rows) or an inner
 //! tab, for Tasks a search of every project's rows (`tasks id:=ar-1`, a row's link) or a chip
-//! (`tasks agents`), and for Infra the section to open (`infra ci`, what `hub tab ci` sends).
+//! (`tasks open`), and for Infra the section to open (`infra ci`, what `hub tab ci` sends).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
