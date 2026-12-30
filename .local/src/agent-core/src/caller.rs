@@ -12,8 +12,8 @@
 //! The kinds, in the order they are decided:
 //! - a claude ancestor decides first. With a queue item (`AGENT_QUEUE_ITEM` in claude's own
 //!   environ) it is a `session`, unless the item's origin is `hand` (a session the human
-//!   opened; a resume of a fleet item records `resume` and stays a session) and claude is interactive, which is `human`. With no item it is `human` when
-//!   interactive and `machine` when headless (`CLAUDE_CODE_ENTRYPOINT` `sdk-*`: `claude -p`).
+//!   opened) and claude is interactive, which is `human`; `resume` (a fleet item resumed) stays a
+//!   session. With no item it is `human` when interactive and `machine` when headless (`CLAUDE_CODE_ENTRYPOINT` `sdk-*`: `claude -p`).
 //! - another agent CLI ([`HARNESSES`]: Codex, opencode, agy) decides the same way, and always as
 //!   headless: it keeps no record that a human sits at it, so it is never `human`.
 //! - an agent whose environ cannot be read (from inside a user namespace) is `unknown`: its item is.
