@@ -66,7 +66,7 @@ fn pid(word: &str) -> Result<i32, String> {
         .ok_or_else(|| format!("round-next: no pid {word}"))
 }
 
-fn next(shell: i32, pids: &[i32], wake: &Path, served: &str) -> io::Result<Vec<String>> {
+pub(super) fn next(shell: i32, pids: &[i32], wake: &Path, served: &str) -> io::Result<Vec<String>> {
     let Some(parent) = open(shell)? else {
         return Ok(Vec::new());
     };
@@ -179,7 +179,7 @@ fn written(watch: &mut File, wake: &Path) -> io::Result<bool> {
 }
 
 /// The file's mtime as `stat -c %y` prints it (dispatch-wake.sh dispatch_wake_mtime), empty for none.
-fn mtime(file: &Path) -> String {
+pub(super) fn mtime(file: &Path) -> String {
     let Ok(m) = file.metadata() else {
         return String::new();
     };

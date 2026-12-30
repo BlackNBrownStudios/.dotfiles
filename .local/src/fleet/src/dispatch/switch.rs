@@ -92,8 +92,6 @@ pub struct Pass {
     pub judge_why: String,
     /// FRESH_BOARD: the board read of origin, once a process (P235 fill_op).
     pub fresh_board: String,
-    /// STARTED: what this pass started, which promote_ready reads.
-    pub started: String,
     /// NEXT_QUEUED is unset when rows were queued: true once a fill moved the queue (P235 fill_op).
     pub queue_moved: bool,
     /// PROMOTED and EPIC_TOOK: the item the last promote queued and what an epic row took (P235 promote).

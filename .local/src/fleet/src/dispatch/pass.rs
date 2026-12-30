@@ -57,7 +57,9 @@ pub struct Run {
     pub room_line: String,
     pub room_picks: String,
     pub room_held: String,
-    /// pass_reset's per-pass state, a `run` pass's and a kick's.
+    /// pass_reset's per-pass state, a `run` pass's and a kick's. HUMAN_PASS: the start is the human
+    /// floor's; PLANS_STARTED: the plans it started a phase of, a line each; STARTED: this pass's starts
+    /// (a dry run's would-starts), which the load gate and promote_ready read.
     pub human_pass: bool,
     pub plans_started: String,
     pub queue_held: String,
@@ -334,6 +336,11 @@ stub! {
 stub! {
 /// lib/pass.sh:171 `pass_room`; called by P237 (kick_serve, kick_start, pass_wake_room).
 "P238" pass_room(_pass: &mut Pass) -> Result<i32, String> }
+
+stub! {
+/// lib/pass.sh:78 `room_pick_back`; called by P237 (round_slot_hold, start_round_one): a pick a hold kept from
+/// starting leaves room_picks, back to room_base at the most.
+"P238" room_pick_back(_pass: &mut Pass) -> Result<i32, String> }
 
 stub! {
 /// lib/pass.sh:668 `route_settle`; called by P239 (main).

@@ -58,8 +58,6 @@ pub struct Pace {
     pub kick: bool,
     /// ACTIVE_SNAP: a step's one read of the active items, None when it keeps none.
     pub active_snap: Option<String>,
-    /// NEXT_QUEUED: the pass's read of the runnable queue (pass_queue); a queue change drops it.
-    pub next_queued: Option<String>,
     /// ACCT_ROWS and PICK_ACCT_ROWS: the `claude-acct room --json` answer a step, and the one the round's
     /// pick read; empty for none.
     pub acct_rows: String,
@@ -68,13 +66,10 @@ pub struct Pace {
     pub acct_dir: String,
     pub acct_why: String,
     pub acct_past_pace: bool,
-    /// HUMAN_PASS, SHORT_PASS and TRAINEE_GATE: the start is the human floor's, the short floor's, or a
-    /// trainee's (gate reads neither the accounts nor this machine's load then).
-    pub human_pass: bool,
+    /// SHORT_PASS and TRAINEE_GATE: the start is the short floor's, or a trainee's (gate reads neither the
+    /// accounts nor this machine's load then). HUMAN_PASS, the human floor's, is `Run::human_pass`.
     pub short_pass: bool,
     pub trainee_gate: bool,
-    /// PLANS_STARTED: the plans the human floor started a phase of this pass, a line each.
-    pub plans_started: String,
     /// TOTAL_LIVE, NEEDS_LIVE and WORKING_LIVE: live_total's counts, empty when unreadable.
     pub total_live: String,
     pub needs_live: String,
@@ -89,11 +84,10 @@ pub struct Pace {
     pub floor_why: String,
     /// PICK_SHARE: the reads of the round of picks open now (shared_read), None outside one.
     pub pick_share: Option<HashMap<String, Result<String, String>>>,
-    /// START_PENDING, LAUNCHING_N and STARTED: the picks of a round not launched yet, a kick serve's
-    /// launches still running, and this pass's starts (a dry run's would-starts).
+    /// START_PENDING and LAUNCHING_N: the picks of a round not launched yet, and a kick serve's launches
+    /// still running. STARTED, this pass's starts, is `Run::started`.
     pub start_pending: i64,
     pub launching_n: i64,
-    pub started: i64,
     /// LAND_STARTED: this reap's land units, unit to its start.
     pub land_started: BTreeMap<String, String>,
     /// PLACE_ITEM: the item place_store's item ops read (workflow_scope_why).
@@ -419,7 +413,7 @@ pub fn human_urgent(pass: &Pass, items: &str) -> Result<String, String> {
         &items,
         now,
         fresh_h,
-        &pass.pace.plans_started,
+        &pass.run.plans_started,
         crate::plans::superseded,
     )?;
     Ok(urgent
@@ -444,17 +438,17 @@ pub(crate) fn sync_sprint_tags(pass: &mut Pass) {
     };
     for line in marks::sprint_changes(&board) {
         say("fleet-dispatch", &line);
-        pass.pace.next_queued = None;
+        pass.run.next_queued = None;
     }
 }
 
 /// gate, with the floor `set` turns on, as the bash's `HUMAN_PASS=1 gate` in `$(...)`: the floor flag is
 /// put back after (gate puts back the account state itself).
-fn gate_with(pass: &mut Pass, set: fn(&mut Pace)) -> Result<String, String> {
-    let kept = (pass.pace.human_pass, pass.pace.short_pass);
-    set(&mut pass.pace);
+fn gate_with(pass: &mut Pass, set: fn(&mut Pass)) -> Result<String, String> {
+    let kept = (pass.run.human_pass, pass.pace.short_pass);
+    set(pass);
     let why = gate(pass);
-    (pass.pace.human_pass, pass.pace.short_pass) = kept;
+    (pass.run.human_pass, pass.pace.short_pass) = kept;
     why
 }
 
@@ -473,16 +467,16 @@ pub(crate) fn human_floor_start(
     why: &str,
 ) -> Result<i32, String> {
     let urgent = human_urgent(pass, items).unwrap_or_default();
-    if urgent.is_empty() || !gate_with(pass, |p| p.human_pass = true)?.is_empty() {
+    if urgent.is_empty() || !gate_with(pass, |p| p.run.human_pass = true)?.is_empty() {
         return Ok(FLOOR_SHUT);
     }
     say(
         "fleet-dispatch",
         &format!("{why}; the human's urgent items and asks start past the weekly pace"),
     );
-    pass.pace.human_pass = true;
+    pass.run.human_pass = true;
     let rc = start_items(pass, &urgent, room);
-    pass.pace.human_pass = false;
+    pass.run.human_pass = false;
     rc
 }
 
@@ -508,7 +502,7 @@ pub(crate) fn short_floor_start(
         .filter(|it| *it.at("short") == Value::Bool(true))
         .map(|it| it.to_json())
         .collect();
-    if short.is_empty() || !gate_with(pass, |p| p.short_pass = true)?.is_empty() {
+    if short.is_empty() || !gate_with(pass, |p| p.pace.short_pass = true)?.is_empty() {
         return Ok(FLOOR_SHUT);
     }
     say("fleet-dispatch", &format!("{why}; the items of a class under its classes.json min_live start past the weekly pace"));
@@ -572,7 +566,7 @@ pub fn acct_room(pass: &mut Pass) -> i32 {
     let p = &mut pass.pace;
     (p.acct_dir, p.acct_why, p.acct_past_pace) = (String::new(), String::new(), false);
     p.acct_rows = rows;
-    let floor = if p.human_pass {
+    let floor = if pass.run.human_pass {
         "human"
     } else if p.short_pass {
         "class"
@@ -620,7 +614,7 @@ fn load_read(pass: &Pass, op: &str) -> Result<String, String> {
     let (rc, log) = snap::record(&p.scratch, &p.notes_ingest);
     let record = (rc == 0).then_some(log.as_str());
     // --fresh: the starts no event records yet, a dry run's would-starts and the round's and serve's pending ones.
-    let fresh = if pass.dry { p.started } else { 0 } + p.start_pending + p.launching_n;
+    let fresh = if pass.dry { pass.run.started } else { 0 } + p.start_pending + p.launching_n;
     let lands: String = p
         .land_started
         .iter()

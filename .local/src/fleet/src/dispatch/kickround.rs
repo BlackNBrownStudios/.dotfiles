@@ -1,8 +1,8 @@
 //! The round state of the fleet-dispatch switch-over (P237b, branch `port/dispatch-switch`): lib/queue.sh's
 //! round of picks (start_round_pick, round_picks, pick_item, pick_stop, held_settle, claude_only_skip,
 //! start_units) and lib/hosts.sh's place_store, over one `Round` the bash kept in start_items' locals and
-//! the pass's globals. The launch half (start_round_run, start_items) is P237c, which reads and writes
-//! the same `Round`; start_item_prep (P237e) fills each pick's slot.
+//! the pass's globals. The launch half (start_items, start_round_run) is kicklaunch.rs (P237c), over the
+//! same `Round`; start_item_prep (P237e) fills each pick's slot.
 //!
 //! A store op runs in this process, its stdin the machine table and its environment the pass's state
 //! (`route_env`), as route_store handed both to a child: the op's own function, never a second copy.
@@ -62,6 +62,8 @@ pub struct RoundPick {
     pub acct: String,
     pub model: String,
     pub paced: bool,
+    /// The pick left its round unlaunched (round_slot_hold, a stop between waves): the bash's `unset` of its index.
+    pub gone: bool,
 }
 
 /// What a round of picks holds between its steps: start_items' locals and the pass's globals that
@@ -107,8 +109,18 @@ pub struct Round {
     pub floor_quiet: bool,
     /// KICK_SERVING: this round is a kick's serve beside another round's launches.
     pub kick_serving: bool,
-    /// START_FAILED: the slugs whose launch failed this process, a space between.
+    /// START_FAILED: the slugs whose launch failed this process, a space between; START_FAILED_WHY the last one's reason.
     pub start_failed: String,
+    pub start_failed_why: String,
+    /// start_items' `fails` (launches failed in a row with none started between) and `rd_pick` (the seconds of
+    /// the round's picks, which its steps line says).
+    pub fails: i64,
+    pub rd_pick: u64,
+    /// round_wait's `serve_started`: the slugs a serve beside its launches started, which its round skips.
+    pub serve_started: String,
+    /// The wake file's mtime as the kick's queue read found it (kick_start's queue_seen, else KICK_SEEN): a
+    /// round serves only a wake after it. P237d sets it.
+    pub wake_seen: String,
 }
 
 /// One `.join("\n")` of an item list, the form the ops read their items in.
@@ -207,6 +219,17 @@ fn print_err(err: &str) {
 
 /// The call place_store runs: the op with the table on stdin and the pass's state in its environment.
 fn place_call(pass: &Pass, args: &[&str]) -> crate::kept::Call {
+    let (table, env) = place_input(pass);
+    let mut call = STORE.call(args).stdin(&table);
+    for (k, v) in env {
+        call = call.env(k, &v);
+    }
+    call
+}
+
+/// What place_store hands an op: the machine table (place.rs) for its stdin, and the pass's state for its
+/// environment (route_env). A round's launch (kicklaunch.rs) hands `store start` the same.
+pub(super) fn place_input(pass: &Pass) -> (String, Vec<(&'static str, String)>) {
     let pl = &pass.place;
     let pairs = |m: &HashMap<String, String>| -> BTreeMap<String, String> {
         m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
@@ -246,11 +269,7 @@ fn place_call(pass: &Pass, args: &[&str]) -> crate::kept::Call {
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
     let names: Vec<&str> = maps.keys().map(String::as_str).collect();
-    let mut call = STORE.call(args).stdin(&place::maps_text(&maps, &names));
-    for (k, v) in route_env(pass) {
-        call = call.env(k, &v);
-    }
-    call
+    (place::maps_text(&maps, &names), route_env(pass))
 }
 
 /// lib/queue.sh:161 `start_units` <item json> <host> <sign> -- take (-1) or give back (1) the run units an
@@ -324,10 +343,6 @@ pub fn pick_stop(pass: &mut Pass) -> Result<(), String> {
 /// for them all. Routed, each was refused the same way, about 3 s an item through pick_item and
 /// start_item_prep, so a kick round over about 100 ran 47 min (ar-8640). Read once a call. Not in a dry run,
 /// which routes nothing, nor on the trainee floor.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
     if pass.dry || pass.round.trainee_pass || pass.round.items.is_empty() {
         return Ok(());
@@ -660,10 +675,6 @@ fn start_picked(pass: &mut Pass, picked: &str) -> Result<Option<i32>, String> {
 /// read ends the round, `yielded` when a kick stops for a waiting pass; rc 1 when a pick ended the pass.
 /// The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): a directory
 /// the route ops read, and `Pace::pick_share` for the reads in this process.
-#[expect(
-    dead_code,
-    reason = "lib/pass.sh calls its bash twin until P239 ports the entry"
-)]
 pub(crate) fn start_round_pick(pass: &mut Pass) -> Result<i32, String> {
     let base = if pass.pace.scratch.is_empty() {
         std::env::temp_dir()

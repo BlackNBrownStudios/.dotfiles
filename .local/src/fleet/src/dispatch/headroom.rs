@@ -495,7 +495,7 @@ fn headroom_op(c: &Call) -> Result<i32, String> {
 /// `file` holds `body` whole or is left as it was: the body is read in full before any write, and the temp
 /// beside it is renamed into place or removed, so a pass killed in its read leaves no temp in the synced
 /// store (ar-10960).
-fn write_file(file: &str, body: &str) -> bool {
+pub(super) fn write_file(file: &str, body: &str) -> bool {
     let tmp = format!("{file}.{}", std::process::id());
     let ok = std::fs::write(&tmp, body)
         .and_then(|()| std::fs::rename(&tmp, file))

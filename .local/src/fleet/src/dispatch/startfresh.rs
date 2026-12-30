@@ -571,7 +571,7 @@ impl St {
 
 /// This store's full sync to origin, bounded by WORKER_PULL_SECS; true when it confirmed. A full sync,
 /// never `--now`, holding store-sync's one lock, so a round pushes once for all its worker starts.
-fn store_push() -> bool {
+pub(super) fn store_push() -> bool {
     run(
         &["timeout", &WORKER_PULL_SECS.to_string(), "store-sync"],
         &Opt::silent(),
@@ -598,7 +598,7 @@ fn worker_sync(host: &str) -> Ran {
 /// The worker's store pulls, then reads each item running, each miss said: a close there before its
 /// next sync conflicts. A hand start pulls once for its item, a pass's round once a worker for all of
 /// its starts there (queue.sh round_pull).
-fn worker_pull(host: &str, items: &[&str]) {
+pub(super) fn worker_pull(host: &str, items: &[&str]) {
     if !worker_sync(host).ok() {
         let all = items.join(" ");
         say(TOOL, &format!("start: {host} could not run its store sync, so its store may not hold {all} as running; a close there before its next sync conflicts"));

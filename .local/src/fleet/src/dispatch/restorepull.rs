@@ -294,7 +294,7 @@ pub fn fill_day(pass: &mut Pass) -> Result<i32, String> {
 pub fn promote_ready(pass: &mut Pass) -> Result<i32, String> {
     let flags = [
         ("--drained", pass.fill_drained.clone()),
-        ("--started", pass.started.clone()),
+        ("--started", pass.run.started.to_string()),
     ];
     fill_op(pass, "promote-ready", &flags, &[])
 }
@@ -323,7 +323,7 @@ pub fn start_session(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
 }
 
 /// The `store start` words: `--dry` is one of the start's own arguments, so it comes after the `--`.
-fn start_words<'a>(dry: bool, rest: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn start_words<'a>(dry: bool, rest: &[&'a str]) -> Vec<&'a str> {
     let mut args = vec!["start", "--"];
     if dry {
         args.push("--dry");
