@@ -189,7 +189,11 @@ pub fn held(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
     } else {
         Vec::new()
     };
-    let names = [names, &read].concat();
+    check(c, res, &[names, &read].concat())
+}
+
+/// RES's hold line while it stands for NAMES (`agent-hold check --no-caller`); None when it is free or the read fails.
+fn check(c: &Ctx, res: &str, names: &[String]) -> Option<String> {
     let mut cmd = Command::new(&c.hold_bin);
     cmd.args(["check", res, "--no-caller"]).args(granted(names));
     let (rc, out, err) = run(cmd.stdin(Stdio::null()));
@@ -228,13 +232,24 @@ pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
     let Some(line) = c.nwo().filter(|r| ours(r)).and_then(|_| held(c, &res, &[])) else {
         return Ok(());
     };
+    stands(c, &res, &line, &format!("{what} failed"), why)
+}
+
+/// LINE says hold RES stands, so WHAT (WHY in parentheses) cannot pass on a re-run: the item's own session goes behind
+/// it (exit 6), any other landing, or one whose requeue failed, is refused with the re-run and requeue lines: Ok would
+/// read as no hold.
+fn stands(c: &Ctx, res: &str, line: &str, what: &str, why: &str) -> Gate {
     let why = crate::text::paren(why);
     if c.own_run() {
-        return requeue(c, &res, &line, &format!("{what} failed{why}"));
+        requeue(c, res, line, &format!("{what}{why}"))?;
     }
-    let item = &c.item;
+    let item = if c.item.is_empty() {
+        "<item>"
+    } else {
+        c.item.as_str()
+    };
     // gate: al-hold-gate
-    die(format!("{what} failed while {}{why}, nothing touched: re-run once it is released, or put {item} behind it (agent-queue requeue {item} --hold {res}) and end the session", since(&line)))
+    die(format!("{what} while {}{why}, nothing touched: re-run once it is released, or put {item} behind it (agent-queue requeue {item} --hold {res}) and end the session", since(line)))
 }
 
 #[cfg(test)]
