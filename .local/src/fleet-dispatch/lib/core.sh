@@ -477,14 +477,14 @@ main() {
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
-    pull-after) shift; cmd_pull_after "$@" ;;
+    pull-after) shift; dispatch_store pull-after -- "$@" ;;   # restorepull.rs
     route-settle) shift; route_settle " $*" ;;   # routerows.rs's settle move, until reap is native
     reap) cmd_reap ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     start) shift; start_session "$@" ;;
-    restore) shift; cmd_restore "$@" ;;
+    restore) shift; dispatch_store restore -- "$@" ;;   # restorepull.rs
     headroom) shift; headroom_store headroom --kept-min "$DISPATCH_KEPT_MIN" -- "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;

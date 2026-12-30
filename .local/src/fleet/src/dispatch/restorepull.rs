@@ -8,6 +8,7 @@
 //! the bash. Two seams wait on other parts: `load_gates` (P231) fills `Pass::gates_out` and `gate_st`, and the machine
 //! table a start places on (`place_frame`, P237's host maps) is empty here, so a resume starts on this machine.
 
+use super::op::Ops;
 use super::restore::{newest_owner, panes_dir, restore_defer_op, restore_page_op};
 use super::switch::{load_gates, Pass};
 use super::sys::{last_line, logline, queue_read, show, TOOL};
@@ -36,6 +37,21 @@ const MUTE: Opt = Opt {
     cwd: None,
     env: &[],
 };
+
+/// `fleet-dispatch pull-after` and `restore` run as store ops until the entry (P239) calls them in process: their words
+/// follow a `--`, and the pass state they read is a fresh one.
+pub(crate) const OPS: &Ops = &[
+    ("pull-after", &[], usize::MAX, |c| {
+        cmd_pull_after(&mut Pass::default(), &words(c))
+    }),
+    ("restore", &[], usize::MAX, |c| {
+        cmd_restore(&mut Pass::default(), &words(c))
+    }),
+];
+
+fn words(c: &Call) -> Vec<&str> {
+    c.words.iter().map(String::as_str).collect()
+}
 
 // --- the store ops the fill and the promote run, over the frame the bash built -------------------------------------
 
