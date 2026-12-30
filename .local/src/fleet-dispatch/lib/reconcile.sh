@@ -142,7 +142,7 @@ sheet_pick() {
 # settle_sheet_line <profile> <project> <row id> <gate> <sheet id> <ask file> <row tags> <board json> -- do what the
 # answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
 # there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
-# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names); leave retags it
+# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names; one notes refuses goes on the next sheet); leave retags it
 # #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
 # inbox, on a project line (#ask/<sheet>/project) alone, unfiles it to its project's Inbox, "reopen <id>" in its
 # drop; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
@@ -161,7 +161,7 @@ settle_sheet_line() {
         { say "settle_answered_gates: could not retag $p row $id from #$g to #$g2"; return 0; } ;;
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
-      sheet_row "$prof" "$p" "$id" " #${t// / #}" ${cap:+"$cap"} || { say "settle_answered_gates: notes would not move $p $id to the human lane"; return 0; }
+      sheet_row "$prof" "$p" "$id" " #${t// / #}" ${cap:+"$cap"} || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to your sheet (a capability key, capabilities.md)" "$8"; return 0; }
       np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
