@@ -216,6 +216,8 @@ pub fn stamp_epoch(s: &str) -> Option<i64> {
 /// - `@N`: the epoch itself;
 /// - `YYYY-MM-DD`, alone (its midnight) or with a clock after a `T` or a space;
 /// - `now`, `today`, `yesterday` or `tomorrow`, alone (this moment, a day back or on) or with a clock;
+/// - a weekday in any case, three letters or more of its name, alone (its midnight) or with a clock: today when
+///   today is that day, else the next one;
 /// - a clock alone, today's: `HH:MM[:SS[.digits]]`, then `Z`, `UTC`, `+HH`, `+HHMM` or `+HH:MM`, or no zone;
 /// - `[+-]N <unit> [ago]`, a unit of `sec`, `second`, `min`, `minute`, `hour`, `day` (24 hours) or `week`, or
 ///   its plural.
@@ -240,6 +242,13 @@ fn epoch_from(s: &str, now: i64) -> Option<i64> {
         };
     }
     let (word, clock) = s.split_once(' ').unwrap_or((s, ""));
+    if let Some(on) = days_to_weekday(word, now) {
+        let [y, m, d] = local_ymd(now);
+        return match clock {
+            "" => civil_epoch([y, m, d + on], [0; 3]),
+            clock => clock_on([y, m, d + on], clock),
+        };
+    }
     let days = match word {
         "now" | "today" => 0,
         "yesterday" => -1,
@@ -302,6 +311,24 @@ fn zone_secs(zone: &str) -> Option<i64> {
     let hour: i64 = digits[..2].parse().ok()?;
     let min: i64 = digits.get(2..4).map_or(Some(0), |m| m.parse().ok())?;
     (hour < 24 && min < 60).then_some(sign * (hour * 3600 + min * 60))
+}
+
+/// The days from `now`'s local day to the weekday `word` names, 0 when it is that day.
+fn days_to_weekday(word: &str, now: i64) -> Option<i64> {
+    const DAYS: [&str; 7] = [
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+    ];
+    let word = word.to_ascii_lowercase();
+    let day = DAYS
+        .iter()
+        .position(|d| word.len() >= 3 && d.starts_with(&word))?;
+    Some((day as i64 - i64::from(broken_down(now, true).wday)).rem_euclid(7))
 }
 
 /// The seconds of `[+-]N <unit> [ago]`, below 0 for a time gone.
@@ -746,8 +773,28 @@ mod tests {
     }
 
     #[test]
+    fn epoch_of_reads_a_weekday_as_today_or_the_next_one() {
+        let now = 1_733_605_205;
+        for on in 0..7 {
+            let t = now + on * 86_400;
+            let (name, day) = (weekday(broken_down(t, true).wday), local_day(t));
+            let at = |clock: &str| local_epoch(&format!("{day}T{clock}"));
+            assert_eq!(epoch_from(name, now), at("00:00"), "{name}");
+            let late = format!("{} 22:00", name.to_lowercase());
+            assert_eq!(epoch_from(&late, now), at("22:00"), "{late}");
+        }
+        for (short, full) in [("tues", "Tuesday"), ("THU", "thursday")] {
+            assert_eq!(epoch_from(short, now), epoch_from(full, now), "{short}");
+        }
+    }
+
+    #[test]
     fn epoch_of_refuses_what_is_no_time() {
         for s in [
+            "tu 22:00",
+            "month",
+            "tue noon",
+            "Tue Dec 7 13:00",
             "",
             "@",
             "@soon",
