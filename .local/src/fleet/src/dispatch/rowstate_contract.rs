@@ -50,6 +50,8 @@ impl Skip {
 pub(super) struct Facts {
     /// The rows a live queue item names in `row:` or `takes:`.
     pub(super) linked: HashSet<Id>,
+    /// Those of them no item has started, or put on a PR, yet.
+    pub(super) queued: HashSet<Id>,
     /// The queue's items, and the gated phase rows of plans as items.
     pub(super) items: Vec<Value>,
     pub(super) gated: Vec<Value>,
@@ -217,8 +219,9 @@ impl<'a> Contract<'a> {
         }
     }
 
-    /// `{board_unowned_rows, counts, rows}`: how many rows have no live owner, the count per state
-    /// and owner, and every row, those with no live owner first.
+    /// `{board_unowned_rows, counts, rows, waiting}`: how many rows have no live owner, the count per
+    /// state and owner, every row, those with no live owner first, and the group of each row its
+    /// sheet holds in `## Waiting`, which the first three leave out, since dispatch takes none.
     pub(super) fn report(&self) -> Value {
         let rows = self.board.at("rows").items().iter();
         let rows = rows.filter(|r| self.reads(r)).map(|r| {
@@ -246,7 +249,26 @@ impl<'a> Contract<'a> {
                 "rows",
                 Value::Arr(rows.iter().map(|(r, s)| shown(r, s)).collect()),
             ),
+            ("waiting", self.waiting()),
         ])
+    }
+
+    /// Its gates are all that hold a row in Waiting. With none open it is next: release-waiting puts
+    /// it back on its Tasks.
+    fn waiting(&self) -> Value {
+        let rows = self.board.at("waiting").items().iter();
+        let held = rows.filter(|r| self.reads(r)).map(|r| {
+            let id = json::field(r, "id");
+            let open = open_gates(&self.facts.gates, &tags_of(r), id);
+            let gates = open.iter().map(|g| (g.tag, g.dead)).collect();
+            let mut out = vec![
+                ("project", r.at("project").clone()),
+                ("key", r.at("id").clone()),
+            ];
+            out.extend(grouped(&group::held(gates)));
+            Value::obj(out)
+        });
+        Value::Arr(held.collect())
     }
 
     fn reads(&self, row: &Value) -> bool {
@@ -299,6 +321,16 @@ struct Row<'a> {
     skip: Option<&'a Skip>,
 }
 
+/// Those of `tags` that are gates not clear for the row `id`.
+fn open_gates<'a>(gates: &'a Gates, tags: &[&'a str], id: &str) -> Vec<Open<'a>> {
+    let open = tags.iter().filter_map(|&tag| {
+        let (state, why) = gates.of(tag, id).filter(|(state, _)| *state != "clear")?;
+        let dead = state == "dead";
+        Some(Open { tag, dead, why })
+    });
+    open.collect()
+}
+
 fn tags_of(row: &Value) -> Vec<&str> {
     let tags = row.or("tags_cased", row.at("tags"));
     tags.items().iter().filter_map(Value::as_str).collect()
@@ -328,11 +360,7 @@ impl<'a> Row<'a> {
         let field = |k: &str| listed.map_or("", |r| json::field(r, k));
         let tags = tags_of(row);
         let gate = |t: &str| f.gates.of(t, &id.1);
-        let open = tags.iter().filter_map(|&tag| {
-            let (state, why) = gate(tag).filter(|(state, _)| *state != "clear")?;
-            let dead = state == "dead";
-            Some(Open { tag, dead, why })
-        });
+        let open = open_gates(&f.gates, &tags, &id.1);
         let asked = tags.iter().any(|t| {
             ask_gate(t).is_some_and(|(_, left)| left || gate(t).is_some_and(|g| g.0 == "clear"))
         });
@@ -340,7 +368,7 @@ impl<'a> Row<'a> {
         let raw = row.or("raw", row.at("text")).as_str().unwrap_or("");
         let keyed = on.keys.keyed(raw);
         let mut out = Row {
-            open: open.collect(),
+            open,
             movable: json::field(row, "type") != "epic" && !keyed && area != "check(epics)",
             shape: shape_needs(row, listed, &tags),
             off: field("off"),
@@ -783,7 +811,10 @@ impl<'a> Row<'a> {
     fn group(&self, s: &State) -> Group {
         group::of(&group::Facts {
             state: s.state,
-            open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
+            queued: self.on.facts.queued.contains(&self.id),
+            open: (self.open.iter())
+                .map(|g| (g.tag, g.dead && !g.lifts()))
+                .collect(),
             coming: s.said("gate"),
             ahead: s.said("ahead"),
             file: s.said("file"),
@@ -938,6 +969,12 @@ fn counts(rows: &[(&Value, State)]) -> Value {
     Value::Arr(by.into_iter().map(count).collect())
 }
 
+/// A group as the record holds it.
+fn grouped(g: &Group) -> [(&'static str, Value); 3] {
+    let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
+    said.map(|(k, v)| (k, Value::Str(v.to_string())))
+}
+
 /// The row as the record holds it.
 fn shown(row: &Value, s: &State) -> Value {
     let text = row.or("text", row.at("raw")).as_str().unwrap_or("");
@@ -955,8 +992,7 @@ fn shown(row: &Value, s: &State) -> Value {
         ("why", str(&s.why)),
     ];
     if let Some(g) = &s.group {
-        let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
-        out.extend(said.map(|(k, v)| (k, str(v))));
+        out.extend(grouped(g));
     }
     out.extend(s.more.iter().map(|(k, v)| (*k, str(v))));
     Value::obj(out)
@@ -1032,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn each_row_carries_its_group_and_a_date_is_scheduled_only_when_it_is_all_that_is_left() {
+    fn each_row_carries_its_group_and_a_date_is_it_only_when_nothing_else_is_left() {
         let at = ["at/2026-12-31/0900", "pending", "waits"];
         let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7"], &[at]);
         f.linked.insert(("game".into(), "gm-2".into()));
@@ -1081,21 +1117,21 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-1 ready  ",
-                "gm-2 started  ",
-                "gm-3 scheduled date 2026-12-31/0900",
-                "gm-4 blocked plan ",
-                "gm-5 blocked area gm-1",
-                "gm-6 blocked unlisted ",
-                "gm-7 blocked judge ",
-                "of-1 blocked project ",
+                "gm-1 next  ",
+                "gm-2 working  ",
+                "gm-3 on a date date 2026-12-31/0900",
+                "gm-4 on other work plan ",
+                "gm-5 on other work area gm-1",
+                "gm-6 on other work unlisted ",
+                "gm-7 on other work judge ",
+                "of-1 on other work project ",
             ]
         );
     }
 
     /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
     #[test]
-    fn a_row_whose_file_another_item_changes_is_blocked_on_that_item_and_not_ready() {
+    fn a_row_whose_file_another_item_changes_waits_on_that_item_and_is_not_next() {
         let mut f = facts(&["gm-1", "gm-2"], &[]);
         let wait = "waits on file a/b.rs, which gm-9 changes";
         let listed = Value::obj(vec![("gate_wait", Value::Str(wait.into()))]);
@@ -1109,7 +1145,52 @@ mod tests {
             .map(|r| said(r).join(" "))
             .collect();
         read.sort();
-        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
+        assert_eq!(
+            read,
+            ["gm-1 waits on other work file gm-9", "gm-2 ready next  "]
+        );
+    }
+
+    /// Uncounted, 127 rows sat in Waiting that no surface showed, 23 of them never to start.
+    #[test]
+    fn a_row_held_in_waiting_has_its_group_and_is_in_no_other_part_of_the_report() {
+        let f = facts(
+            &["gm-1"],
+            &[
+                ["ask/k1", "dead", "that ask was cancelled"],
+                ["ask/k2", "pending", "waits"],
+                ["ask/k3", "clear", ""],
+                ["after/gm-8", "dead", "after gm-8: no board row has that id"],
+            ],
+        );
+        let held = |id: &str, tag: &str| row(id, &format!(r#","tags":["{tag}"]"#));
+        let waiting = [
+            held("gm-2", "ask/k1"),
+            held("gm-3", "ask/k2"),
+            held("gm-4", "ask/k3"),
+            // on the board route takes this gate off; nothing does in Waiting
+            held("gm-5", "after/gm-8"),
+            held("gm-6", "ask/k2").replace(r#""agent""#, r#""me""#),
+        ];
+        let board = json::parse(&format!(
+            r#"{{"rows":[{}],"waiting":[{}]}}"#,
+            row("gm-1", ""),
+            waiting.join(",")
+        ));
+        let report = Contract::new(&f, &board.unwrap()).report();
+        let said = |r: &Value| ["key", "group", "on"].map(|k| field(r, k)).join(" ");
+        let read: Vec<String> = report.at("waiting").items().iter().map(said).collect();
+        assert_eq!(
+            read,
+            [
+                "gm-2 stuck ask/k1",
+                "gm-3 on you k2",
+                "gm-4 next ",
+                "gm-5 stuck after/gm-8",
+            ]
+        );
+        assert_eq!(report.at("rows").items().len(), 1);
+        assert_eq!(report.at("board_unowned_rows").f(), 0.0);
     }
 
     #[test]

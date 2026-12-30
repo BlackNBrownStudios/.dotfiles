@@ -1,12 +1,12 @@
 //! The hub TUI's Board heading count (agent-web's state tiles carry theirs): the rows under the
-//! chip in force, named by it, and on a chip of open tasks (`mine`, `agents`, `in progress`, ...)
+//! chip in force, named by it, and on a chip of open tasks (`mine`, `open`, `working`, ...)
 //! the rows the same search holds on `done`, so a finished row a search names is never lost
 //! without a word. `X of Y rows` counted closed rows and epics in Y.
 
 use crate::table::Chip;
 use agent_core::fmt::counted;
 
-/// `89 rows on agents, 31 on done`, `5 rows on epics`, `1 row on done`. `state` is the view's
+/// `89 rows on open, 31 on done`, `5 rows on epics`, `1 row on done`. `state` is the view's
 /// (empty is the default chip), `chips` its counts under the same search, `shown` the rows matched.
 pub fn words(state: &str, chips: &[Chip], shown: usize) -> String {
     let on = if state.is_empty() {
@@ -16,8 +16,8 @@ pub fn words(state: &str, chips: &[Chip], shown: usize) -> String {
     };
     let mut out = format!("{} on {on}", counted(shown, "row"));
     let done = chips.iter().find(|c| c.state == "done").map_or(0, |c| c.n);
-    // `all` lists the closed rows itself and `epics` lists no task, so neither points at `done`.
-    if done > 0 && !matches!(on, "done" | "all" | "epics") {
+    // `epics` lists no task, so it does not point at `done`.
+    if done > 0 && !matches!(on, "done" | "epics") {
         out.push_str(&format!(", {done} on done"));
     }
     out
@@ -40,15 +40,13 @@ mod tests {
     fn a_chip_of_open_tasks_says_what_waits_on_done_and_any_other_chip_names_itself() {
         let chips = [
             chip("mine", 12),
-            chip("agents", 89),
+            chip("open", 89),
             chip("epics", 5),
-            chip("all", 132),
             chip("done", 31),
         ];
         assert_eq!(words("", &chips, 12), "12 rows on mine, 31 on done");
-        assert_eq!(words("agents", &chips, 89), "89 rows on agents, 31 on done");
+        assert_eq!(words("open", &chips, 89), "89 rows on open, 31 on done");
         assert_eq!(words("epics", &chips, 5), "5 rows on epics");
-        assert_eq!(words("all", &chips, 132), "132 rows on all");
         assert_eq!(words("done", &chips, 1), "1 row on done");
         let none_done = [chip("mine", 0), chip("done", 0)];
         assert_eq!(words("", &none_done, 0), "0 rows on mine", "no `0 on done`");

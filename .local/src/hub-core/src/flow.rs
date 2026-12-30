@@ -36,7 +36,7 @@ use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::tasks::SOURCED;
 use crate::vocab::Level;
-use agent_core::board_count::BoardCount;
+use agent_core::board_count::{BoardCount, NEXT};
 use agent_core::stages::{MoveDef, StateDef};
 
 /// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent board on Tasks),
@@ -632,11 +632,11 @@ fn sourced(
             target(QUEUE, "", INBOX_TABLE),
             target(QUEUE, "", INBOX_TABLE),
         ),
-        // Agent rows not started (the board feed's `Totals::board`): the Tasks table on its
-        // `agents` chip.
+        // The open agent rows (the board feed's `Totals::board`): the Tasks table on its `open`
+        // chip.
         "backlog" => (
-            board.agents.as_ref().map(|b| b.not_started.to_string()),
-            target("tasks", "agents", ""),
+            board.agents.as_ref().map(|b| b.open.to_string()),
+            target("tasks", crate::tasks::OPEN, ""),
             target(QUEUE, "", "candidates"),
         ),
         // The items that can start now, the rows its click lists; a held one is the subline's.
@@ -665,7 +665,7 @@ fn sourced(
 
 /// The two counts notes-cli owns that the rail draws: `inbox` is what waits on the human (the
 /// board feed's `inbox.total`, the outbox plus every sheet's `## Inbox`, the inbox page's `N
-/// waiting`) and `agents` the agent board's one count (`Totals::board`), whose rows not started are
+/// waiting`) and `agents` the agent board's one count (`Totals::board`), whose open rows are
 /// the Board count. The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip
 /// all draw these, read from the feed when they draw, so no surface recounts them or shows
 /// fleet-bench's older copy. Each is None when the feed is unread or carries no `inbox` or
@@ -745,15 +745,15 @@ fn state_facts(
     facts
 }
 
-/// The rows not started by group (`0 ready, 79 blocked, 18 scheduled`) and why the blocked ones
-/// are, or why the groups are not known.
+/// The open rows by group ([`BoardCount::words`]) and why those that wait do, or why the groups
+/// are not known.
 fn board_facts(b: &BoardCount) -> Vec<Fact> {
     let Some(words) = b.words() else {
         let why = b.why.as_deref().unwrap_or("dispatch's row record");
         return vec![fact("Groups", format!("{NOT_READ} ({why})"))];
     };
     let mut facts = vec![fact("Groups", words)];
-    facts.extend(b.reasons().map(|r| fact("Blocked", r)));
+    facts.extend(b.reasons().map(|r| fact("Waits", r)));
     facts
 }
 
@@ -1109,8 +1109,8 @@ impl Ctx<'_> {
         }
         if let Some(b) = self.board.agents.as_ref().filter(|_| n.key == "backlog") {
             n.subs.push(match &b.sorted {
-                Some(s) => Sub::note(&format!("{} ready", s.ready), false),
-                None => Sub::note("? ready", true),
+                Some(s) => Sub::note(&format!("{} {NEXT}", s.next), false),
+                None => Sub::note(&format!("? {NEXT}"), true),
             });
         }
         let Some(q) = self.listed() else { return };

@@ -124,10 +124,11 @@ contract_board() {
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
     '[13,25,25,["cap","group","key","live","move","on","owner","profile","project","reason","rec","rule","state","text","why"]]'
-  # Every row is in one group, and only a started or ready one has no reason: the board and the bar count from these.
-  assert_equal "$(jq -c '[.rows[] | select((.group | IN("started", "ready", "blocked", "scheduled") | not)
-    or ((.reason == "") != (.group | IN("started", "ready")))) | .key]' <<<"$output")" '[]'
-  assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["ready"]'
+  # Every row is in one of the six groups, and one with nothing in its way has no reason but its place in the queue: the
+  # board and the bar count from these.
+  assert_equal "$(jq -c '[.rows[] | select((.group | IN("working", "next", "on you", "on other work", "on a date", "stuck") | not)
+    or ((.reason | IN("", "queued")) != (.group | IN("working", "next")))) | .key]' <<<"$output")" '[]'
+  assert_equal "$(jq -c '[.rows[] | select(.state == "ready") | .group] | unique' <<<"$output")" '["next"]'
 }
 
 # 2026-12-06 (ar-8230): with no item on their area, two rows of it both read ready while fill, which starts one row an
