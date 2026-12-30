@@ -28,49 +28,69 @@ pub fn section(
     cands: Result<&Candidates, &str>,
     now: chrono::DateTime<chrono::Local>,
 ) -> Section {
-    let mut parts = vec![];
-    let (count, says, tone) = match cands {
-        Ok(c) => {
-            if c.urgent_blocked > 0 {
-                parts.push(Part::line(
-                    &format!("{} urgent blocked", c.urgent_blocked),
-                    Tone::Warn,
-                ));
-            }
-            let reasons: Vec<String> = c
-                .reasons()
-                .iter()
-                .map(|(r, n)| format!("{r} {n}"))
-                .collect();
-            if !reasons.is_empty() {
-                parts.push(Part::line(
-                    &format!("blocked: {}", reasons.join(", ")),
-                    Tone::Dim,
-                ));
-            }
-            if !c.uncovered.is_empty() {
-                let gap = c.uncovered.join(", ");
-                parts.push(Part::line(
-                    &format!("Worked on today, and no worker covers a row: {gap}"),
-                    Tone::Warn,
-                ));
-            }
-            let at = c.as_of(now);
-            let says = (!at.is_empty()).then(|| Shown::note(&format!("as of {at}")));
-            (
-                Some(format!("{} auto", c.auto)),
-                says,
-                Tone::warn_if(c.urgent_blocked > 0, Tone::Plain),
-            )
-        }
-        Err(e) => {
-            parts.push(Part::line(&format!("No candidates: {e}"), Tone::Warn));
-            (None, None, Tone::Warn)
-        }
-    };
+    let (head, mut parts) = facts(cands, now);
     parts.push(Part::Keys {
         keys: "p promotes the selected row",
     });
+    parts.push(Part::table(table(rows, view, cands)));
+    Section {
+        id: "candidates",
+        head: Some(head),
+        parts,
+    }
+}
+
+/// The head (the auto count, as of the snapshot's time, warn on an urgent row blocked) and the
+/// lines over the table: urgent rows blocked, each reason rows are, the projects worked on today
+/// that no worker covers; or the read's error.
+fn facts(
+    cands: Result<&Candidates, &str>,
+    now: chrono::DateTime<chrono::Local>,
+) -> (Head, Vec<Part>) {
+    let head = |count, tone, says| Head {
+        name: Shown::note("Candidates"),
+        count,
+        tone,
+        says,
+        fold: Some(Fold::keyed("candidates", 'C')),
+    };
+    let c = match cands {
+        Ok(c) => c,
+        Err(e) => {
+            let line = Part::line(&format!("No candidates: {e}"), Tone::Warn);
+            return (head(None, Tone::Warn, None), vec![line]);
+        }
+    };
+    let reasons: Vec<String> = c
+        .reasons()
+        .iter()
+        .map(|(r, n)| format!("{r} {n}"))
+        .collect();
+    let lines = [
+        (c.urgent_blocked > 0)
+            .then(|| (format!("{} urgent blocked", c.urgent_blocked), Tone::Warn)),
+        (!reasons.is_empty()).then(|| (format!("blocked: {}", reasons.join(", ")), Tone::Dim)),
+        (!c.uncovered.is_empty()).then(|| {
+            let gap = c.uncovered.join(", ");
+            (
+                format!("Worked on today, and no worker covers a row: {gap}"),
+                Tone::Warn,
+            )
+        }),
+    ];
+    let at = c.as_of(now);
+    let says = (!at.is_empty()).then(|| Shown::note(&format!("as of {at}")));
+    let tone = Tone::warn_if(c.urgent_blocked > 0, Tone::Plain);
+    let parts = lines
+        .into_iter()
+        .flatten()
+        .map(|(t, tone)| Part::line(&t, tone))
+        .collect();
+    (head(Some(format!("{} auto", c.auto)), tone, says), parts)
+}
+
+/// The rows' table; with no view (the terminal) it says how many rows the snapshot leaves out.
+fn table(rows: &[&Row], view: Option<Summary>, cands: Result<&Candidates, &str>) -> Table {
     let more = match (&view, cands) {
         (None, Ok(c)) if c.more() > 0 => Some(Shown::note(&format!("+{} more", c.more()))),
         _ => None,
@@ -79,7 +99,7 @@ pub fn section(
         Some(v) if v.total > 0 => "No candidate matches.",
         _ => "No open board row to start.",
     };
-    parts.push(Part::table(Table {
+    Table {
         pre: PRE,
         id: ID,
         hint: "search, or project:dotfiles",
@@ -96,17 +116,6 @@ pub fn section(
         rows: rows.iter().map(|r| ViewRow::of(cells(r))).collect(),
         empty: Some(Shown::note_kept(empty)),
         more,
-    }));
-    Section {
-        id: "candidates",
-        head: Some(Head {
-            name: Shown::note("Candidates"),
-            count,
-            tone,
-            says,
-            fold: Some(Fold::keyed("candidates", 'C')),
-        }),
-        parts,
     }
 }
 
