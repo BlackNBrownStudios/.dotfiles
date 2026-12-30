@@ -134,6 +134,20 @@ fn line<'a>(s: &'a str, what: &str) -> &'a str {
         .unwrap_or_else(|| panic!("{what} missing from\n{s}"))
 }
 
+/// A stuck row says so before its title, which a narrow terminal cuts.
+#[test]
+fn a_stuck_row_with_a_long_title_still_says_so() {
+    let mut q = fixture();
+    // Read, with no session for the running rows.
+    q.sessions = Some(Default::default());
+    let fix = q.items.iter_mut().find(|i| i.slug == "fix-menu").unwrap();
+    fix.title = hub_core::display::Shown::title(&"Fix the menu ".repeat(20));
+    for w in [80, 160] {
+        let s = text(&q, &all(), w);
+        assert!(s.contains("no session: Fix"), "{w}: {s}");
+    }
+}
+
 #[test]
 fn the_table_opens_exceptions_first_with_its_states_columns() {
     let q = fixture();
