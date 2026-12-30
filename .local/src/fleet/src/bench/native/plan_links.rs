@@ -62,10 +62,7 @@ fn loose(cache: &Cache) -> Option<Vec<Value>> {
         cache,
         board: strs(&planlinks::BOARD_ARGV),
     };
-    let recent = planlinks::recent_transcripts(
-        &agent_core::session::home().display().to_string(),
-        planlinks::QUIET_MIN,
-    );
+    let recent = planlinks::recent_transcripts(&conf::home(), planlinks::QUIET_MIN);
     let unheld = planlinks::unheld(&ledger, &reads, &recent)?;
     let rows = planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &conf::home())?;
     Some(of_unheld(rows, &unheld))
