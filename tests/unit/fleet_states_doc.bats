@@ -306,10 +306,10 @@ check_owner_copies() { # <doc> <file>...
   run check_owner_cells "$t/no-lock.md"
   assert_failure
   assert_output --partial 'its lock release takes no flock'
-  sed '/^| Who parked/ s/unpark.rs:cmd_unpark`/unpark.rs:base_name`/' "$DOC" > "$t/skips.md"
+  sed '/^| Who parked/ s/unpark.rs:cmd_unpark`/unpark.rs:ledger_session`/' "$DOC" > "$t/skips.md"
   run check_owner_cells "$t/skips.md"
   assert_failure
-  assert_output --partial 'base_name does not take its lock take'
+  assert_output --partial 'ledger_session does not take its lock take'
   sed '/^| One shepherd pass/ s/cmd_run\\(ctx`/cmd_run(ctx`/' "$DOC" > "$t/bad-re.md"
   run check_owner_copies "$t/bad-re.md" "${files[@]}"
   assert_failure
