@@ -540,7 +540,7 @@ infra.page = [
   { id: "ci", head: { name: shown("title", "CI runners"), tone: "warn", says: infra.ci.glance.head }, parts: [
     { kind: "line", runs: [{ text: shown("note", "4 failed in 24h"), tone: "warn", href: "#infra/runs?bs=red" }] },
     { kind: "table", pre: "", id: "", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
-      cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
+      cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]).map((c) => (c.key === "taken" ? { ...c, named: true } : c)), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
     { kind: "fold", fold: { key: "ci-pods", hotkey: "e" }, name: shown("note", "4 jobs running, one per pod"), parts: [
       { kind: "table", pre: "r", id: "infra-r", hint: "search, or host:razer-laptop pool:unity", head: { name: shown("title", "Runners"), count: "4", tone: "plain" },
         view: table(4, RUN_PAGE_COLS), cols: vcols(RUN_PAGE_COLS, ["ran", "usual"]),
@@ -1063,17 +1063,17 @@ const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
 // Scorecard: /api/scorecard as scorecard.rs serves it, the page hub_core::scorecard::page describes. Its Bottlenecks, Queue and
 // Models are page tables with no view, so their phone roles come from hub-core (scorecard::BOTTLENECKS, QUEUE, agent_lanes::Lane).
-const scTable = (id, keys, nums, rs) => ({ kind: "table", pre: "", id, hint: "", cols: vcols(keys, nums), rows: rs, empty: shown("note", "none") });
+const scTable = (id, keys, nums, rs, named = []) => ({ kind: "table", pre: "", id, hint: "", cols: vcols(keys, nums).map((c) => (named.includes(c.key) ? { ...c, named: true } : c)), rows: rs, empty: shown("note", "none") });
 const scSection = (id, name, parts) => ({ id, head: { name: shown("title", name), count: "4", tone: "plain" }, parts });
 const scorecard = {
   at: NOW,
   page: [
     scSection("bottlenecks", "Bottlenecks", [scTable("scorecard-bottlenecks", ["what", "h", "unit", "detail"], ["h"],
-      rows(4, (i) => vrow([`${pick(["CI wait", "Red reruns", "Queue wait", "Review"], i)} ${SLUGS[i]}`, `${(4.2 - i).toFixed(1)}`, pick(["runs", "items"], i), TEXT[i]])))]),
+      rows(4, (i) => vrow([`${pick(["CI wait", "Red reruns", "Queue wait", "Review"], i)} ${SLUGS[i]}`, `${(4.2 - i).toFixed(1)}`, pick(["runs", "items"], i), TEXT[i]])), ["h"])]),
     scSection("queue", "Queue", [scTable("scorecard-queue", ["project", "done", "ok", "failed", "cancelled", "prs", "wait", "to_pr"], ["done", "ok", "failed", "cancelled", "prs", "wait", "to_pr"],
-      rows(4, (i) => vrow([pick(PROJECTS, i), `${20 - i}`, `${18 - i}`, `${i}`, "0", `${15 - i}`, `${3 + i}m`, `${9 + i}m`])))]),
+      rows(4, (i) => vrow([pick(PROJECTS, i), `${20 - i}`, `${18 - i}`, `${i}`, "0", `${15 - i}`, `${3 + i}m`, `${9 + i}m`])), ["done", "failed", "wait"])]),
     scSection("models", "Models", [scTable("scorecard-models", ["harness", "model", "items", "landed", "redo", "per_pr"], ["items", "landed", "redo", "per_pr"],
-      rows(4, (i) => vrow(["claude", `claude-opus-5-${i}`, `${30 - i}`, `${25 - i}`, `${i}`, `$${(1.5 + i).toFixed(2)}`])))]),
+      rows(4, (i) => vrow(["claude", `claude-opus-5-${i}`, `${30 - i}`, `${25 - i}`, `${i}`, `$${(1.5 + i).toFixed(2)}`])), ["landed"])]),
   ],
 };
 export const FIXTURES = {

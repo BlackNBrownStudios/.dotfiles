@@ -12,8 +12,18 @@ use crate::display::Shown;
 use crate::jobpods::{Units, TAKEN_BY};
 use crate::links::{Kind, Link};
 use crate::machines::Machine;
-use crate::table::{Row as _, Summary, View};
+use crate::table::{PhoneTable, Row as _, Summary, View};
 use crate::view::{Cell, Col, Fold, Head, Meter, Part, Row, Run, Table, Tone};
+
+/// The CI machines table's phone card: the machine titles it, with its state, what it takes and what runs on it.
+pub const MACHINES: PhoneTable = PhoneTable {
+    columns: &[
+        "machine", "state", "units", "taken", "real", "mem", "jobs", "running",
+    ],
+    lead: "machine",
+    glance: &["state", "taken", "running"],
+    status: "state",
+};
 
 /// The runners fold's key: the web keeps its state under it, the terminal opens it with `e`.
 pub const PODS: &str = "ci-pods";
@@ -120,16 +130,16 @@ fn machines_table(all: &[Machine]) -> Table {
             .total_cmp(&a.ci_share())
             .then_with(|| a.host.cmp(&b.host))
     });
-    let cols = vec![
+    let cols = MACHINES.roled(vec![
         Col::new("machine", "machine", false, 0),
         Col::new("state", "state", false, 7),
         Col::new("units", "units", true, 4),
-        Col::new("taken", "taken", true, 1),
+        Col::new("taken", "taken", true, 1).named(),
         Col::new("real", "real", true, 3),
         Col::new("mem", "mem", true, 6),
         Col::new("jobs", "jobs", true, 5),
         Col::new("running", "running", false, 2).flex(14).capped(80),
-    ];
+    ]);
     let rows = ms.iter().map(|m| machine_row(m)).collect::<Vec<_>>();
     Table {
         head: Some(Head {

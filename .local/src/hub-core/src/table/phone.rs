@@ -135,6 +135,8 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::agent_lanes::Lane>(),
         crate::scorecard::BOTTLENECKS,
         crate::scorecard::QUEUE,
+        crate::infra::page::MACHINES,
+        crate::changes::CHANGES,
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),

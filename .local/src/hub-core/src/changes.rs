@@ -4,6 +4,7 @@
 use crate::boards::Transition;
 use crate::display::Shown;
 use crate::layout::FOLD_ROWS;
+use crate::table::PhoneTable;
 use crate::view::{Cell, Col, Opt, Part, Row, Section, Switch, Table, Tone};
 use crate::vocab::Vocab;
 use chrono::NaiveDateTime;
@@ -56,11 +57,11 @@ pub fn feed(kept: &[&Transition], noisy: bool, today: &str, vocab: &Vocab) -> Se
             Part::table(Table {
                 id: "changes",
                 empty: Some(Shown::note("No changes in the last day.")),
-                cols: vec![
+                cols: CHANGES.roled(vec![
                     Col::new("when", "when", false, 1),
                     Col::new("session", "session", false, 2).capped(28),
                     Col::new("what", "what", false, 0).flex(20),
-                ],
+                ]),
                 rows: kept
                     .iter()
                     .take(FOLD_ROWS)
@@ -72,6 +73,14 @@ pub fn feed(kept: &[&Transition], noisy: bool, today: &str, vocab: &Vocab) -> Se
         ],
     }
 }
+
+/// Log's Changes table: what changed titles the card, with when and which session.
+pub(crate) const CHANGES: PhoneTable = PhoneTable {
+    columns: &["when", "session", "what"],
+    lead: "what",
+    glance: &["when", "session"],
+    status: "",
+};
 
 fn row(t: &Transition, today: &str, vocab: &Vocab) -> Row {
     let when = match t.ts.split_once(' ') {
