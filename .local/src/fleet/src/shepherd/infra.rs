@@ -138,6 +138,10 @@ pub fn infra_due(ctx: &Ctx) -> Vec<String> {
 
 /// This pass's `fleet-assess --blocked` rows in `.blocked`, the last pass's in `.blocked.prev` (a
 /// rename keeps the older mtime, which blocked_due reads as the gap).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves the sample aside as .prev, keeping its mtime"
+)]
 pub fn blocked_sample(ctx: &Ctx) -> i32 {
     let (now, prev) = (
         ctx.ledger.join(".blocked"),

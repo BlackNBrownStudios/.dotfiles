@@ -296,8 +296,7 @@ impl<'a> Checks<'a> {
         !self.checks.is_empty() && self.reds().next().is_none()
     }
 
-    /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job
-    /// (fleet-sessions' gate_ci reads their steps for a gate-line-only red); `-` for no red.
+    /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job; `-` for no red.
     pub fn red(&self) -> String {
         dash(self.reds().map(|c| url_id(c, "/job/").unwrap_or("-")))
     }

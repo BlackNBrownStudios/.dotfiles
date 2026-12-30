@@ -997,10 +997,10 @@ ci pass --since $since --until $until --branch trunk"
   ci_clone
   local origin="$SANDBOX/origin"
   mkdir -p "$origin/scripts/test"
-  echo 'POOL = 3.5' > "$origin/scripts/test/train.py"
+  echo 'POOL = 3.5' > "$origin/scripts/test/gh_client.py"
   cat > "$origin/scripts/ci/ci-cost.py" <<'EOF'
 import os
-exec(open(os.path.join(os.path.dirname(__file__), "..", "test", "train.py")).read())
+exec(open(os.path.join(os.path.dirname(__file__), "..", "test", "gh_client.py")).read())
 print('{"hours":{"pool":%s}}' % POOL)
 EOF
   git -C "$origin" add -A

@@ -481,6 +481,20 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
 }
 
+@test "jobs --since picks by the run's created_at before parsing a line: a job's later time never keeps an old run, a run with none is kept" {
+  mkdir -p "$(dirname "$JOBS")"
+  rec() { printf '{"forge":"github","repo":"o/game","run_id":%s,"attempt":1,"created_at":%s,"source":"exporter","complete":true,"jobs":[{"id":1,"created_at":"2025-11-06T09:00:00Z"}]}\n' "$@"; }
+  # the last line is outside the window and stops a parse of it (its repo is no string): picked out, it is never parsed
+  { rec 50 '"2025-11-06T01:00:00Z"'; rec 51 null; rec 52 '"2025-11-06T05:00:00Z"'; echo '{"repo":"o/game", torn'
+    echo '{"forge":"github","repo":7,"run_id":53,"attempt":1,"created_at":"2025-11-06T02:00:00Z","jobs":[{"repo":"o/game"}]}'; } > "$JOBS"
+  run "$SUBJECT" jobs o/game --since 2025-11-06T03:00:00Z
+  assert_success
+  run jq -c 'map(.run_id)' <<<"$output"
+  assert_output '[51,52]'
+  run "$SUBJECT" jobs o/game --run 5 --since 2025-11-06T00:00:00Z
+  assert_output '[]'
+}
+
 @test "a moved repo: its rows under the old slug, in any case, are refiled under the new one, which the ledger lists one of its run ids under" {
   mkdir -p "$(dirname "$JOBS")"
   run_row() { printf '{"forge":"github","repo":"%s","id":%s,"attempt":1,"status":"completed","conclusion":"success","created_at":"2025-11-06T0%s:00:00Z"}\n' "$@"; }

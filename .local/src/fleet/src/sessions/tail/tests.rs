@@ -12,9 +12,6 @@ struct Fake {
     nudged: bool,
     escalated: bool,
     closed: bool,
-    critical: Option<String>,
-    pr_item: Option<String>,
-    queue: String,
     projects: Vec<(&'static str, &'static str)>,
     named: Vec<(&'static str, &'static str)>,
     calls: RefCell<Vec<String>>,
@@ -57,15 +54,6 @@ impl Reads for Fake {
     fn labels(&self, _: &str) -> String {
         "-".into()
     }
-    fn critical(&self, _: &str, _: &str, _: &str, _: &str) -> String {
-        self.critical.clone().unwrap_or_else(|| "-\t-".into())
-    }
-    fn pr_item(&self, _: &str, _: &str) -> String {
-        self.pr_item.clone().unwrap_or_else(|| "-".into())
-    }
-    fn queue(&self) -> String {
-        self.queue.clone()
-    }
     fn project_of(&self, path: &str) -> String {
         self.projects
             .iter()
@@ -97,7 +85,7 @@ fn rule() -> Rule {
 const BASE: &str = "host=- idle=60 sid=sid-1 transcript=- started=- now=0 phases=1/1 pdone=1 ptotal=1
     pq=- status=idle plan=1 asks=0 hv=0 bidle=60 g=1 dirty=0 ahead=0 pr=- state=- ci=- inpr=0 red=-
     conflicts=0 ojob= names= landed=- bitem=- wait_on= carried=- dlive= landers=- parkn=0 wend= askids= askfor=
-    prs=[] cwd=/w/dot-wt edited= xr=- branch=main fork=- oid=- land_wait= irow=- gd=/w/dot-wt islugs=-
+    prs=[] cwd=/w/dot-wt edited= xr=- branch=main fork=- oid=- irow=- gd=/w/dot-wt islugs=-
     target=main/dot:1 pane=%1 dsp=-";
 
 /// Every cell set from `BASE`, `over` changed.
@@ -364,7 +352,7 @@ fn item_failed_text_names_an_own_item_whose_recorded_pr_closed_unmerged() {
     let s = "ask-ktwlyo-2026-12-08-answered-take-all";
     let q = [
         format!(r#"{{"slug":"{s}","state":"running","pr":"o/r#5233"}}"#),
-        r#"{"slug":"train","state":"running","pr":"o/r#5233 o/r#5100"}"#.into(),
+        r#"{"slug":"replaced","state":"running","pr":"o/r#5233 o/r#5100"}"#.into(),
         r#"{"slug":"open","state":"running","open_pr":"o/r#5300"}"#.into(),
         r#"{"slug":"nopr","state":"running"}"#.into(),
         r#"{"slug":"fresh","state":"running","pr":"o/r#5233","open_pr":"o/r#5400"}"#.into(),
@@ -385,9 +373,9 @@ fn item_failed_text_names_an_own_item_whose_recorded_pr_closed_unmerged() {
         item_failed_text(&format!("own:{s}"), &q, &text, &f),
         format!("STALLED clean, nothing on the branch, all 1 phases done, its item {s} failed: its PR o/r#5233 closed without merging")
     );
-    // negative controls: replaced by a merged PR (a train), an open PR, no PR, a recorded PR the
+    // negative controls: replaced by a merged PR, an open PR, no PR, a recorded PR the
     // store does not list yet, a done item, an item not the row's own, and a store that cannot answer
-    for x in ["train", "open", "nopr", "fresh", "gone"] {
+    for x in ["replaced", "open", "nopr", "fresh", "gone"] {
         assert_eq!(
             item_failed_text(&format!("own:{x}"), &q, &held(x), &f),
             held(x),
@@ -577,8 +565,7 @@ fn wait_project_names_the_gate_dirs_project_only_when_it_is_not_the_sessions_own
 }
 
 /// 2026-12-16 unity-core sessions ran agent-land on unity-core-playground PRs from their
-/// unity-core worktrees, and the landing: line read 'unity-core, 0 PRs in the landing queue'
-/// (ar-10111).
+/// unity-core worktrees, and the landing: line read as a unity-core wait (ar-10111).
 #[test]
 fn wait_project_names_the_repo_a_gate_lands_in_before_its_dir() {
     let f = Fake {
@@ -614,43 +601,21 @@ fn wait_project_names_the_repo_a_gate_lands_in_before_its_dir() {
 }
 
 #[test]
-fn item_priority_is_the_newest_line_of_the_slug() {
-    let q = "{\"slug\":\"a\",\"priority\":\"normal\"}\nnot json\n{\"slug\":\"b\"}\n{\"slug\":\"a\",\"priority\":\"urgent\"}";
-    assert_eq!(item_priority(q, "a"), "urgent");
-    // negative controls: no priority, no such item, no slug
-    assert_eq!(item_priority(q, "b"), "-");
-    assert_eq!(item_priority(q, "zz"), "-");
-    assert_eq!(item_priority(q, "-"), "-");
-}
-
-#[test]
 fn the_record_has_every_field_in_its_place() {
     let r = rule();
     let f = Fake {
-        critical: Some("ar-1\t2".into()),
-        pr_item: Some("-".into()),
-        queue: "{\"slug\":\"own-1\",\"priority\":\"urgent\"}".into(),
         projects: vec![("/dot-wt", "dotfiles")],
         ..Fake::default()
     };
-    let w = words(&[("islugs", "own-1,own-2"), ("qslot", ""), ("iat", "t")]);
+    let w = words(&[("islugs", "own-1,own-2"), ("iat", "t")]);
     let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     let cols: Vec<&str> = line.split('\t').collect();
-    // 76 cells and the literal - of field 14; the critical path fills two.
-    assert_eq!(cols.len(), 77, "{line}");
+    // 70 cells and the literal - of field 14.
+    assert_eq!(cols.len(), 71, "{line}");
     assert_eq!(cols[0], "DONE");
     assert_eq!((cols[1], cols[2], cols[13]), ("main/dot:1", "sid-1", "-"));
     assert_eq!(cols[18], "1", "fin");
     assert_eq!(cols[50], "dotfiles", "project");
-    assert_eq!((cols[62], cols[63]), ("ar-1", "2"), "critical");
-    // pit, wait_project, cpri: the critical row's bump is the session's own item's, its priority read from the queue
-    assert_eq!((cols[72], cols[73], cols[74]), ("-", "-", "urgent"));
-    assert_eq!((cols[75], cols[76]), ("-", "t"));
-    // negative control: no critical path, no priority read
-    let f = Fake {
-        queue: "{\"slug\":\"own-1\",\"priority\":\"urgent\"}".into(),
-        ..Fake::default()
-    };
-    let line = row_tail(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
-    assert_eq!(line.split('\t').nth(75), Some("-"));
+    // wait_project, then the item's start
+    assert_eq!((cols[69], cols[70]), ("-", "t"));
 }

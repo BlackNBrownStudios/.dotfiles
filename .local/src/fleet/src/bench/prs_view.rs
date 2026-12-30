@@ -61,10 +61,6 @@ fn why(p: &Value) -> String {
     }
     match checks {
         "FAILURE" | "ERROR" => w.push("checks red".into()),
-        "LANE" => w.push(format!(
-            "waiting on the Landing lane (#{})",
-            p.at("lane_holder").text()
-        )),
         "PENDING" | "EXPECTED" => w.push("checks pending".into()),
         _ => {}
     }
@@ -249,12 +245,6 @@ mod tests {
             "1 queued PR\nRED o/r#4 idle 7h, no item, in the merge queue 6h, checks pending: four\n"
         );
         assert_eq!(check_text(&doc(), "aged").unwrap(), "");
-    }
-
-    #[test]
-    fn why_names_the_landing_lane_holder() {
-        let p = json::parse(r#"{"checks":"LANE","lane_holder":4012}"#).unwrap();
-        assert_eq!(why(&p), "waiting on the Landing lane (#4012)");
     }
 
     #[test]

@@ -374,10 +374,8 @@ pub(super) fn run(day: &str, dir: &Path) -> i32 {
     let (s, e) = (clock::local_is(start), clock::local_is(end));
     let out = assemble(day, &s, &e, &read_sources(&s, &e, end - start));
     let path = dir.join(format!("{day}.json"));
-    let tmp = path.with_extension("json.tmp");
     let wrote = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(&tmp, format!("{}\n", out.to_pretty())))
-        .and_then(|()| std::fs::rename(&tmp, &path));
+        .and_then(|()| agent_core::files::replace(&path, format!("{}\n", out.to_pretty())));
     if let Err(e) = wrote {
         eprintln!("agent-usage tokens: {}: {e}", path.display());
         return 1;

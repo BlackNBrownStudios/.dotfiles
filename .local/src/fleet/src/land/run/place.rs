@@ -543,12 +543,12 @@ mod tests {
             "worktree",
             "lock",
             "--reason",
-            "the train reuses it",
+            "another tool reuses it",
             &wt,
         ])
         .unwrap();
         assert_eq!(lock(&wt, "42"), None);
         let list = git(&["-C", &main, "worktree", "list", "--porcelain"]).unwrap();
-        assert!(list.contains("locked the train reuses it"), "{list}");
+        assert!(list.contains("locked another tool reuses it"), "{list}");
     }
 }
