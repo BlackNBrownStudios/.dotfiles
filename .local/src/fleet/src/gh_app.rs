@@ -80,8 +80,10 @@ fn expand(v: &str) -> String {
                 continue;
             }
         }
-        out.push(b[i] as char);
-        i += 1;
+        // Up to the next `$`, as a slice: `$` is ASCII, so it is a char boundary.
+        let next = v[i + 1..].find('$').map_or(b.len(), |n| i + 1 + n);
+        out.push_str(&v[i..next]);
+        i = next;
     }
     out
 }
@@ -376,5 +378,23 @@ pub fn main(args: &[String]) -> i32 {
             eprintln!("usage: gh-app token <owner> | gh-app status");
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::conf_value;
+
+    #[test]
+    fn a_non_ascii_value_keeps_its_chars() {
+        let text = "GH_APP_KEY_FILE=\"/k/cl\u{e9}s/app.pem\"\nGH_APP_ID=a$-\u{e9}\u{4e2d}";
+        assert_eq!(
+            conf_value(text, "GH_APP_KEY_FILE").as_deref(),
+            Some("/k/cl\u{e9}s/app.pem")
+        );
+        assert_eq!(
+            conf_value(text, "GH_APP_ID").as_deref(),
+            Some("a$-\u{e9}\u{4e2d}")
+        );
     }
 }
