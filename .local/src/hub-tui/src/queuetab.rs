@@ -634,25 +634,37 @@ fn detail(
     out
 }
 
-/// The table's lines (header first), one per drawn row: `flow::items`' description of the picked
-/// chip's columns over the rows as task rows, fitted by the page drawer.
+/// The table's lines (header first), one per drawn row: every column `flow::items` describes, those
+/// the picked chip needs least dropped first, fitted by the page drawer.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let rows: Vec<tasks::Row> = rows.iter().map(tasks::queue_row).collect();
-    let rows: Vec<&tasks::Row> = rows.iter().collect();
-    let t = items::table(&rows, &v.table.view.state, None, "");
-    Draw::plain(p, w).own_grid(&t)
+    let view = v.table.view.summary(rows).1;
+    Draw::plain(p, w).own_grid(&items::whole(rows, &v.table.view.state, view))
 }
 
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
 /// merges by hour for done's detail (None when the kept day record is not today's).
 pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
 
-/// The rail, and under it the picked link's panel (intake or dispatch).
-fn rail(flow: Flow, v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The rail, and under it the picked link's panel (intake or dispatch); `q` gives Dispatch now its counts.
+fn rail(
+    flow: Flow,
+    q: &Queue,
+    v: &QueueView,
+    p: Palette,
+    now: i64,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out = flowline::lines(flow.0, &v.line, flow.1, flow.2, p, w);
     if let Some(link) = v.gates_open {
         out.push(Line::raw(""));
-        out.extend(crate::flowgates::lines(link, v.gates.as_ref(), p, w));
+        out.extend(crate::flowgates::lines(
+            link,
+            v.gates.as_ref(),
+            Some(q),
+            now,
+            p,
+            w,
+        ));
     }
     out
 }
@@ -673,7 +685,7 @@ pub fn page(
     w: usize,
     win: Option<(usize, usize)>,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut out = rail(flow, v, p, w);
+    let mut out = rail(flow, q, v, p, now, w);
     for e in &q.errors {
         out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }

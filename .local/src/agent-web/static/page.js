@@ -136,6 +136,98 @@ function viewChart(c) {
   return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: VIEW_UNIT[c.unit || "usd"] })}</div></div>`;
 }
 
+// A form part (hub_core::view::Form): its dialog, mounted once and drawn from the description, its
+// fields posting the action-table row it names, which says why one is wrong. What was typed is kept
+// per form, so a close and reopen keeps it; the fields are drawn again when the description
+// changes, never while the dialog is open. The tab puts the head's button (viewFormButton), calls
+// viewFormSync on each read, and says where the answer goes (`o.invalidates`, `o.render`).
+const VIEW_FORMS = new Map();
+const viewFormOf = (id) => { if (!VIEW_FORMS.has(id)) VIEW_FORMS.set(id, { f: null, o: {}, vals: {}, done: "", key: null }); return VIEW_FORMS.get(id); };
+const viewFormIn = (f, key) => f.rows.flat().find((i) => i.key === key);
+const viewFormVal = (s, i) => s.vals[i.key] ?? (i.entry.kind === "pick" ? (i.entry.opts[0]?.value ?? "") : i.entry.kind === "checks" ? [] : "");
+// Whether a field or note is drawn: it names no field, or the field it names holds its value.
+const viewFormOn = (s, f, x) => { const k = x.shows && viewFormIn(f, x.shows.key); return !x.shows || (!!k && viewFormVal(s, k) === x.shows.is); };
+const viewFormButton = (f) => dialogButton(f.id, f.name);
+const viewFormDone = (f) => viewFormOf(f.id).done;
+
+function viewFormField(f, s, i) {
+  const v = viewFormVal(s, i), e = i.entry, k = esc(i.key), label = esc(i.label);
+  if (e.kind === "pick") return `<label>${label}<select data-bf="${k}">${e.opts.map((o) => `<option value="${esc(o.value)}"${o.value === v ? " selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`;
+  if (e.kind === "time") return `<label>${label}<input data-bf="${k}" type="time" value="${esc(v)}"></label>`;
+  if (e.kind === "checks") return `<fieldset class="kb-dlg-checks"><legend>${label}</legend>${e.opts.map((o) => `<label><input type="checkbox" data-bf="${k}" value="${esc(o)}"${v.includes(o) ? " checked" : ""}> ${esc(o)}</label>`).join("")}</fieldset>`;
+  const list = e.list.length ? ` list="${esc(f.id)}-${k}"` : "";
+  return `<label>${label}<input data-bf="${k}" placeholder="${esc(e.ph)}" value="${esc(v)}" autocomplete="off"${list}${i.focus ? " autofocus" : ""}></label>` +
+    (list ? `<datalist id="${esc(f.id)}-${k}">${e.list.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` : "");
+}
+// The fields of the rows that show, a row of more than one in a line, then the notes that show.
+function viewFormBody(f, s) {
+  const rows = f.rows.map((r) => r.filter((i) => viewFormOn(s, f, i))).filter((r) => r.length).map((r) => {
+    const h = r.map((i) => viewFormField(f, s, i)).join("");
+    return r.length > 1 ? `<div class="kb-dlg-row">${h}</div>` : h;
+  });
+  return rows.join("") + f.notes.filter((n) => viewFormOn(s, f, n)).map((n) => `<div class="muted">${esc(n.text)}</div>`).join("");
+}
+const viewFormDraw = (s) => { $(s.f.id + "-body").innerHTML = viewFormBody(s.f, s); };
+
+function viewFormSync(f, o) {
+  const s = viewFormOf(f.id);
+  Object.assign(s, { f, o });
+  const dlg = dialogMount(f.id, f.name, "", { submit: f.submit });
+  if (!dlg.dataset.wired) {
+    dlg.dataset.wired = "1";
+    $(f.id + "-form").addEventListener("submit", (e) => { e.preventDefault(); viewFormQueue(s); });
+    dlg.addEventListener("input", (e) => viewFormInput(s, e));
+    dlg.addEventListener("change", (e) => viewFormChange(s, e));
+    dlg.addEventListener("close", () => viewFormSync(s.f, s.o));
+  }
+  const key = JSON.stringify([f.rows, f.notes, f.name, f.submit]);
+  if ((key === s.key && $(f.id + "-body").innerHTML) || dlg.open) return;
+  s.key = key;
+  viewFormDraw(s);
+}
+// A typed line is kept as typed; a select that changes which fields show draws them again in the
+// open dialog, with focus back on it.
+function viewFormInput(s, e) {
+  const k = e.target.dataset?.bf;
+  if (k && e.target.tagName === "INPUT" && e.target.type !== "checkbox") { s.vals[k] = e.target.value.trim(); s.done = ""; }
+}
+function viewFormChange(s, e) {
+  const k = e.target.dataset?.bf;
+  if (!k) return;
+  if (e.target.type === "checkbox") {
+    s.vals[k] = viewFormIn(s.f, k).entry.opts.filter((o) => document.querySelector(`#${s.f.id} [data-bf="${k}"][value="${o}"]`)?.checked);
+  } else if (e.target.tagName === "SELECT") {
+    s.vals[k] = e.target.value;
+    dialogSay(s.f.id, "");
+    viewFormDraw(s);
+    document.querySelector(`#${s.f.id} [data-bf="${k}"]`)?.focus();
+  }
+}
+// Post the fields that show and have a value: a refusal stays in the dialog in the row's words, a
+// success closes it and says so under the head, and the typed lines start over so a reopen cannot
+// queue the same thing twice.
+async function viewFormQueue(s) {
+  const f = s.f;
+  if (mutating(f.id)) return;
+  const params = {};
+  for (const i of f.rows.flat()) {
+    const v = viewFormVal(s, i), w = Array.isArray(v) ? v.join(" ") : v;
+    if (viewFormOn(s, f, i) && w) params[i.key] = w;
+  }
+  s.done = ""; dialogSay(f.id, "");
+  try {
+    const out = await mutate({ action: f.action, pending: f.id, params, invalidates: s.o.invalidates, throws: true });
+    const said = ((out && out.output) || "").split(" -> ")[0];
+    s.done = said ? `${f.done}: ${said}` : f.done;
+    for (const i of f.rows.flat()) if (i.entry.kind === "text" || i.entry.kind === "checks") delete s.vals[i.key];
+    viewFormDraw(s);
+    dialogClose(f.id);
+  } catch (e) {
+    dialogSay(f.id, e.message);
+  }
+  s.o.render?.();
+}
+
 // A part's drawer, by its kind. Keys are the TUI's alone; a control is the tab's (VIEW_CTL).
 const VIEW_PART = {
   // A line of dim runs is a caption (one row at phone width); one that carries a plain figure
@@ -149,6 +241,8 @@ const VIEW_PART = {
   field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
   ctl: (p) => viewCtl(p),
+  // The head's button and the dialog are the tab's (viewFormButton, viewFormSync).
+  form: () => "",
   // What each mark's hue stands for, the key to a lanes part.
   legend: (p) => `<div class="cline">${legend(p.marks.map((m) => [m.name, viewHue(m.hue)]))}</div>`,
   // Runs over a window as swimlanes, each segment in its mark's hue and opening its link.

@@ -1,12 +1,11 @@
-//! fleet-bench queue (native/verbs.rs queue, native/kpi_run.rs queue_part): `agent-queue stats`' answer for the last
-//! BENCH_QUEUE_DAYS days as the one line the briefing prints and as the scorecard's queue section.
+//! fleet-bench queue (native/verbs.rs queue): `agent-queue stats`' answer for the last
+//! BENCH_QUEUE_DAYS days as the one line the briefing prints.
 //! kpi.sh runs `agent-queue stats`; agent-queue owns the store and the formulas, this only reads
 //! them. Each prints what the jq it replaced printed, byte for byte, and an answer jq could not
 //! read (a count that is no number, a table that is no object) fails with nothing printed.
 
 use super::vals::each;
 use crate::json::{self, Value};
-use std::cmp::Ordering;
 
 /// Whether the stats are the answer `agent-queue stats` gives: `.done and .by_project`.
 pub fn is_stats(v: &Value) -> bool {
@@ -80,79 +79,6 @@ pub fn line(s: &Value, days: &Value) -> Result<String, String> {
     Ok(out)
 }
 
-/// `l` of the active and per-day lines: `key value` pairs in the object's order, `none` for none.
-fn entries(v: &Value) -> Result<String, String> {
-    let Value::Obj(kv) = v else {
-        return Err(format!("{} has no keys", v.to_json()));
-    };
-    let pairs: Vec<String> = kv
-        .iter()
-        .map(|(k, v)| format!("{k} {}", v.text()))
-        .collect();
-    Ok(if pairs.is_empty() {
-        "none".into()
-    } else {
-        pairs.join(", ")
-    })
-}
-
-/// A table cell's minutes: `-` for none, else the number and an m.
-fn cell(v: &Value) -> String {
-    if matches!(v, Value::Null) {
-        "-".into()
-    } else {
-        format!("{}m", v.text())
-    }
-}
-
-/// queue_section after its heading and its note: what is active now, the line and the outcomes by
-/// project and by source.
-pub fn section(s: &Value, days: &Value) -> Result<String, String> {
-    let mut out = format!(
-        "- active now: {}\n- per day: {}\n- {}\n",
-        entries(s.at("active"))?,
-        entries(s.at("per_day"))?,
-        line(s, days)?
-    );
-    for by in ["project", "source"] {
-        let (head, rest) = by.split_at(1);
-        out += &format!(
-            "\n| {}{rest} | Done | OK | Failed | Cancelled | PRs | Wait median | To PR median |\n|---|---|---|---|---|---|---|---|\n",
-            head.to_uppercase()
-        );
-        let Value::Obj(kv) = s.at(&format!("by_{by}")) else {
-            return Err(format!("by_{by} has no keys"));
-        };
-        // sort_by(-.value.done, .key): most done first, then by name
-        let mut rows = Vec::new();
-        for (k, v) in kv {
-            let done = v
-                .at("done")
-                .as_f64()
-                .ok_or_else(|| format!("{k}: done is no number"))?;
-            rows.push((-done, k, v));
-        }
-        rows.sort_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| a.1.as_bytes().cmp(b.1.as_bytes()))
-        });
-        for (_, k, v) in rows {
-            let cols: Vec<String> = ["done", "ok", "failed", "cancelled", "prs"]
-                .iter()
-                .map(|c| v.at(c).text())
-                .collect();
-            out += &format!(
-                "| {k} | {} | {} | {} |\n",
-                cols.join(" | "),
-                cell(v.at("wait_minutes_median")),
-                cell(v.at("to_pr_minutes_median")),
-            );
-        }
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,53 +148,6 @@ mod tests {
         for (d, want) in [("7", "1.4/day"), ("3", "3.3/day"), ("14", "0.7/day")] {
             assert!(line(&s, &days(d)).unwrap().contains(want), "{d}");
         }
-    }
-
-    #[test]
-    fn the_section_tables_the_outcomes_most_done_first() {
-        assert_eq!(
-            section(&stats(), &days("7")).unwrap(),
-            "- active now: queued 4, running 1, review 1
-- per day: 2026-10-26 2, 2026-10-27 3
-- queue 7d: 5 done (3 ok, 1 failed, 1 cancelled), 2 with a PR, 0.7/day, wait median 12m p90 2h (3 started at once), to PR median 95m; sitting: 2 can start, oldest 13h
-
-| Project | Done | OK | Failed | Cancelled | PRs | Wait median | To PR median |
-|---|---|---|---|---|---|---|---|
-| game | 3 | 2 | 1 | 0 | 2 | 10m | 95m |
-| app | 2 | 1 | 0 | 1 | 0 | 30m | - |
-
-| Source | Done | OK | Failed | Cancelled | PRs | Wait median | To PR median |
-|---|---|---|---|---|---|---|---|
-| human | 4 | 3 | 1 | 0 | 2 | 12m | 95m |
-| shepherd | 1 | 0 | 0 | 1 | 0 | - | - |
-"
-        );
-    }
-
-    #[test]
-    fn a_tie_sorts_by_name_and_empty_tables_say_none() {
-        let s = json::parse(
-            r#"{"done": {}, "by_project": {"b": {"done": 1}, "a": {"done": 1}}, "by_source": {}, "active": {}, "per_day": {}}"#,
-        )
-        .unwrap();
-        let out = section(&s, &days("7")).unwrap();
-        assert!(
-            out.starts_with("- active now: none\n- per day: none\n"),
-            "{out}"
-        );
-        assert!(
-            out.contains("| a | 1 | null | null | null | null | - | - |\n| b |"),
-            "{out}"
-        );
-    }
-
-    #[test]
-    fn a_table_that_is_no_object_fails_the_section() {
-        let mut s = stats();
-        if let Value::Obj(kv) = &mut s {
-            kv.retain(|(k, _)| k != "by_source");
-        }
-        assert!(section(&s, &days("7")).is_err());
     }
 
     #[test]
