@@ -456,6 +456,8 @@ SH
   for f in watches/w.yaml; do
     assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- "$f")" "$f: merge: text"
   done
+  # The fleet's orders, a line each: any session on any host appends one (ar-12387).
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- shepherd/orders.md)" "shepherd/orders.md: merge: lesson"
   # A catalogue file one build deleted against the holder's rewrite reaches no driver; the lease rule settles it.
   on a >/dev/null
   echo a2 > "$SANDBOX/a/event-catalogue/p.json"; rm "$SANDBOX/b/event-catalogue/p.json"

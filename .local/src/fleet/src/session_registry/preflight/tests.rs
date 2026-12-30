@@ -348,11 +348,15 @@ fn an_end_read_against_the_clock_is_unreadable_and_a_long_order_says_it_was_cut(
     let long = "b".repeat(400);
     write(
         &fx.p("orders.md"),
-        &format!("- until 12 hours | x\n- until 20:00 | y\n- until {end} | {whole}\n- until {end} | {long}\n"),
+        &format!("- until 12 hours | x\n- until 20:00 | y\n- until 2099-01-01T20:00:00 | z\n- until {end} | {whole}\n- until {end} | {long}\n"),
     );
     let ctx = fx.start();
     assert!(ctx.contains("(unreadable end time '12 hours') x"), "{ctx}");
     assert!(ctx.contains("(unreadable end time '20:00') y"), "{ctx}");
+    assert!(
+        ctx.contains("(unreadable end time '2099-01-01T20:00:00') z"),
+        "{ctx}"
+    );
     assert!(ctx.contains(&whole), "{ctx}");
     assert!(
         ctx.contains("b... (cut: read the rest in the file)"),
