@@ -655,6 +655,15 @@ pub(super) fn written(old: &str, new: String) -> String {
     projects::unrank_epic(old, md::one_priority(&new))
 }
 
+/// What a new row's text is refused for wherever it is filed, before it is routed: a row sent to
+/// the outbox is refused here, since the outbox's sweep runs after the writer left.
+pub(crate) fn refuse_new_row(typed: &str) -> Result<()> {
+    refuse_carried_origin(typed)?;
+    refuse_carried_cause(typed)?;
+    crate::at_gate::refuse_unread("", typed)?;
+    projects::refuse_retired("", typed)
+}
+
 /// What every row edit refuses: a priority word or tag no reader knows (`tag --add p1`,
 /// `edit --text "... #p1"`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on.
 pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
