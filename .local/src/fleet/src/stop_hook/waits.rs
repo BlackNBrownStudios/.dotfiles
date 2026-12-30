@@ -126,8 +126,7 @@ fn own_window() -> (String, String) {
     if name.is_empty() {
         return Default::default();
     }
-    let server =
-        agent_core::paths::base_name(Path::new(tmux.split(',').next().unwrap_or("")));
+    let server = agent_core::paths::base_name(Path::new(tmux.split(',').next().unwrap_or("")));
     (format!("{server}:{name}"), win.to_string())
 }
 
