@@ -35,7 +35,6 @@ use crate::reading::NOT_READ;
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::tasks::SOURCED;
-use crate::view::Tone;
 use crate::vocab::Level;
 use agent_core::board_count::BoardCount;
 use agent_core::stages::{MoveDef, StateDef};
@@ -374,11 +373,11 @@ pub struct Head {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Rail {
-    /// The main states in flow order, each sent with its tone and state word (`marked`).
-    #[serde(serialize_with = "marked_nodes")]
+    /// The main states in flow order, each sent with its tone and state word (`mark`).
+    #[serde(serialize_with = "mark::nodes")]
     pub nodes: Vec<Node>,
     /// The stages in registry order; each is drawn before the node its `to` names.
-    #[serde(serialize_with = "marked_links")]
+    #[serde(serialize_with = "mark::links")]
     pub links: Vec<Link>,
     /// Every node's and link's key in drawing order (`walk`), so a surface that draws from the
     /// JSON (agent-web) does not work the order out again.
@@ -423,63 +422,6 @@ impl Pick<'_> {
             Pick::Link(l) => &l.key,
         }
     }
-
-    /// Its tone: red for a stopped state or a link a hold stops (a deliberate hold, `calm`, is
-    /// plain), amber for one past its bound or a link a gate paused.
-    pub fn tone(&self) -> Tone {
-        match self {
-            Pick::Node(n) if n.stopped => Tone::Bad,
-            Pick::Node(n) if n.hot => Tone::Warn,
-            Pick::Link(l) if l.state == LinkState::Held && !l.calm => Tone::Bad,
-            Pick::Link(l) if l.hot || l.state == LinkState::Paused => Tone::Warn,
-            _ => Tone::Plain,
-        }
-    }
-
-    /// Its state word: a link's own, a state's stopped, past bound, held on purpose or ok.
-    pub fn word(&self) -> &'static str {
-        match self {
-            Pick::Link(l) if l.state == LinkState::On && l.hot => "past bound",
-            Pick::Link(l) => l.state.as_str(),
-            Pick::Node(n) if n.stopped => "stopped",
-            Pick::Node(n) if n.hot => "past bound",
-            Pick::Node(n) if n.calm => "held",
-            Pick::Node(_) => "ok",
-        }
-    }
-}
-
-/// A rail entry as it is sent: its own fields with its tone and state word, so a drawer that
-/// reads the JSON (agent-web `flow.js`) never works them out again.
-#[derive(Serialize)]
-struct Marked<'a, T: Serialize> {
-    #[serde(flatten)]
-    entry: &'a T,
-    tone: Tone,
-    word: &'static str,
-}
-
-fn marked<'a, T: Serialize, S: serde::Serializer>(
-    v: &'a [T],
-    pick: fn(&'a T) -> Pick<'a>,
-    s: S,
-) -> Result<S::Ok, S::Error> {
-    s.collect_seq(v.iter().map(|entry| {
-        let p = pick(entry);
-        Marked {
-            entry,
-            tone: p.tone(),
-            word: p.word(),
-        }
-    }))
-}
-
-fn marked_nodes<S: serde::Serializer>(v: &[Node], s: S) -> Result<S::Ok, S::Error> {
-    marked(v, Pick::Node, s)
-}
-
-fn marked_links<S: serde::Serializer>(v: &[Link], s: S) -> Result<S::Ok, S::Error> {
-    marked(v, Pick::Link, s)
 }
 
 /// The main states: those with a chip; with none marked, every state, and the rail says why.
@@ -1498,6 +1440,7 @@ mod action_tests;
 mod age_tests;
 pub mod figures;
 pub mod lanes;
+mod mark;
 mod strip;
 pub use strip::{stats, StageRow};
 #[cfg(test)]
