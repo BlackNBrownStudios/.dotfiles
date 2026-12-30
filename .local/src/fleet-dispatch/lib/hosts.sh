@@ -235,4 +235,35 @@ peer_ahead() {
   reap_stuck "$1" "$4" "reap: queue item $1 left for a later pass: $why" \
     "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay
 }
+
+# suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
+# of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in rank order. Each
+# carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
+# `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (the walk's nobody,
+# a gate not yet clear (gate_wait), triage's (the ask that holds a cause it spent: TRIAGE_SPENT_FILE, a row of any key
+# of the cause, none once the file is older than SPENT_STALE_MIN, triage_files.rs), size, the judge's skip; a row whose gates cleared
+# reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
+# in the last day. Display only: it never judges, claims or queues (`store suggest`, suggest.rs).
+cmd_suggest() {
+  load_gates; load_pool_idle
+  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
+}
+
+# candidates_write -- `suggest --write`: the `suggest --json` lines in CANDIDATES, in place of the last
+# whole snapshot, for the hub's Candidates fold (hub-core Snapshot::Candidates). A failed read, or an
+# empty one while notes does not answer, leaves the last one
+# standing, and the fold's `as of` shows its age. An empty read with notes up is an empty list.
+candidates_write() { cmd_suggest --write "$CANDIDATES"; }
+
+# candidates_end_write -- the pass's tail write of the candidates snapshot (main). cmd_run wrote it right after its probe,
+# ahead of its asks, starts and judge: written only at the tail, a pass the unit killed at its RuntimeMaxSec or stalled in
+# a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
+# reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
+# than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
+# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
+candidates_end_write() {
+  local now; now=$(date +%s)
+  [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
+  candidates_write
+}
 # Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

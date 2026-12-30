@@ -88,6 +88,7 @@ impl Row for Past {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "version";
     const GLANCE: &'static [&'static str] = &["delivered", "timing"];
+    const STATUS: &'static str = "timing";
 
     fn val(&self, col: &str) -> Val {
         let w = &self.window;

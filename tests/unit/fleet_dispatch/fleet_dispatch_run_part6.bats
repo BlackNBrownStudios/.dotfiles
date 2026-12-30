@@ -31,10 +31,14 @@ load 'run'
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
   stub judge-stub 'echo "agentctl-run: dispatch-judge over its daily budget" >&2; exit 75'
+  # an old cache, so the stop's touch shows in its mtime (the pass tail rewrites candidates on a newer one)
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"; touch -d '2020-01-01' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  touch -d '2020-01-02' "$SANDBOX/before"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'judge stopped at its budget'
   assert_equal "$(outcome)" BLOCKED
+  [ "$FLEET_DISPATCH_DIR/verdicts.jsonl" -nt "$SANDBOX/before" ] || fail "the budget stop did not touch the cache"
   grep -q 'outcome=BLOCKED why: budget: could not judge the new rows (stopped at its budget)' \
     "$HOME/.local/state/agentctl/fleet-dispatch/activity.log" || fail "$(cat "$HOME/.local/state/agentctl/fleet-dispatch/activity.log")"
   # touched, not written: board_starved reads the mtime, and this stop is already published

@@ -441,6 +441,30 @@ fn a_held_reason_in_the_bucket_is_reworded_there_and_in_the_blockers() {
 }
 
 #[test]
+fn an_ask_beside_a_conflict_keys_its_fact_on_the_merge_base() {
+    let w = words(&[
+        ("pr", "9"),
+        ("state", "OPEN"),
+        ("branch", "b"),
+        ("oid", "0123456789abcdef"),
+        ("fork", "fedcba9876543210"),
+    ]);
+    let v = Verdict {
+        bucket: "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch".into(),
+        fin: false,
+        blk: String::new(),
+        stopat: String::new(),
+        wake: "-".into(),
+        cron: "-".into(),
+    };
+    let c = Cells::parse(&w).unwrap();
+    assert_eq!(
+        fact_step(&c, &v, &Fake::default()).fact,
+        "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch @b base fedcba987654"
+    );
+}
+
+#[test]
 fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_repo() {
     let r = rule();
     let f = Fake::default();

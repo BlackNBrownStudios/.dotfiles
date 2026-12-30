@@ -11,16 +11,6 @@ row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US${3:-1}$ROW_US$RO
 # row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on (walk.rs sig_text).
 row_sig() { row_fact 8 "$1"; }
 
-# policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
-# Unreadable (a stale binary prints nothing) it fails, and the judge refuses (judge, verdicts.sh), so no verdict is written with an empty sig.
-policy_sig() {
-  local s; s=$(dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC") && [ -n "$s" ] ||
-    { warn "policy_sig: fleet-dispatch store policy-sig printed nothing (a stale fleet binary?)"; return 1; }
-  echo "$s"
-}
-
-# policy_rules -> the policy's rule ids as a JSON array, for the judge's candidate list (judge)
-policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
 
 # load_gates -- GATE_ST and GATE_WHY by board gate tag: its state (clear, pending or dead) and
 # hold_for's words, for every gate an open row carries, from one `store gates`
@@ -58,7 +48,7 @@ walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \
     DISPATCH_DETAIL_CHARS DISPATCH_KINDS LAB_STAGES DISPATCH_PROFILES DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS \
     DISPATCH_T3_SKIP DISPATCH_CLEANUP_NOT DISPATCH_POLICY \
-    DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS SAY_QUIET
+    DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES SAY_QUIET
   export DISPATCH_TODAY="${DISPATCH_TODAY:-$(date +%F)}"
 }
 
@@ -118,7 +108,7 @@ cmd_row_state() { row_state_read row-state -- "$@"; }
 # without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
 row_state_write() { row_state_read row-state-write -- "$@"; }
 
-# routed_record -- the KPI line of a pass that routed (exits_pass), read after route_rows.
+# routed_record -- the KPI line of a pass that routed (exits_pass), read after its route-rows.
 routed_record() { row_state_read routed-record; }
 
 # starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel
