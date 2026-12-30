@@ -1023,11 +1023,11 @@ fn sentinel_rows(watches: Option<&[Watch]>, open: Option<&[Red]>, now: i64) -> V
     firing
 }
 
-/// The red-now rows and the machinery rows, appended to `firing`.
+/// The red-now rows and the machinery rows, appended to `firing`, which must already hold the
+/// sentinel rows: a watch red in Prometheus is the same red as its own state file's row.
 fn red_rows(infra: &Infra, firing: &mut Vec<Alert>, open: Option<&[Red]>, now: i64) {
     let items = red_now(infra);
     for item in &items {
-        // A watch red in Prometheus is the same red as its own state file's row above.
         let watch = item
             .strip_prefix("watch ")
             .map(|n| n.replace('_', "-"))

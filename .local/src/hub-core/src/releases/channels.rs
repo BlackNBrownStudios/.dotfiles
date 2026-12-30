@@ -25,8 +25,6 @@ pub(super) fn live_text(channels: &[Release], head: Option<&Release>) -> String 
             .into()
         },
         |h| {
-            // Every distinct version read in the headline env, so a web and an api that differ
-            // both show.
             let mut vs: Vec<String> = vec![];
             for v in channels
                 .iter()
