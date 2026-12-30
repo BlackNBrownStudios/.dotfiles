@@ -130,9 +130,9 @@ fn the_backlog_says_its_groups_and_why_its_rows_wait() {
     };
     let (count, subs, facts) = of(live());
     assert_eq!(count.as_deref(), Some("156"));
-    assert_eq!(subs, [("5 ready".to_string(), false)]);
+    assert_eq!(subs, [("5 next".to_string(), false)]);
     assert!(
-        facts.contains("5 ready, 151 blocked, 0 scheduled, 70 started"),
+        facts.contains("5 next, 151 planned, 0 scheduled, 0 human, 70 started"),
         "{facts}"
     );
     assert!(facts.contains("151 under a hold"), "{facts}");
@@ -146,6 +146,6 @@ fn the_backlog_says_its_groups_and_why_its_rows_wait() {
         ..live()
     });
     assert_eq!(count.as_deref(), Some("156"));
-    assert_eq!(subs, [("? ready".to_string(), true)]);
+    assert_eq!(subs, [("? next".to_string(), true)]);
     assert!(facts.contains("dispatch's row record is 2h old"), "{facts}");
 }

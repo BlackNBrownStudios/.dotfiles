@@ -1091,14 +1091,14 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-1 ready  ",
+                "gm-1 next  ",
                 "gm-2 started  ",
                 "gm-3 scheduled date 2026-12-31/0900",
-                "gm-4 blocked plan ",
-                "gm-5 blocked area gm-1",
-                "gm-6 blocked unlisted ",
-                "gm-7 blocked judge ",
-                "of-1 blocked project ",
+                "gm-4 planned plan ",
+                "gm-5 planned area gm-1",
+                "gm-6 stuck unlisted ",
+                "gm-7 stuck judge ",
+                "of-1 human project ",
             ]
         );
     }
@@ -1119,7 +1119,7 @@ mod tests {
             .map(|r| said(r).join(" "))
             .collect();
         read.sort();
-        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
+        assert_eq!(read, ["gm-1 waits planned file gm-9", "gm-2 ready next  "]);
     }
 
     /// Uncounted, 127 rows sat in Waiting that no surface showed, 23 of them never to start.
@@ -1154,10 +1154,10 @@ mod tests {
         assert_eq!(
             read,
             [
-                "gm-2 blocked ask/k1",
-                "gm-3 blocked k2",
-                "gm-4 ready ",
-                "gm-5 blocked after/gm-8",
+                "gm-2 stuck ask/k1",
+                "gm-3 human k2",
+                "gm-4 next ",
+                "gm-5 stuck after/gm-8",
             ]
         );
         assert_eq!(report.at("rows").items().len(), 1);
