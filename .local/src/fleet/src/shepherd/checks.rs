@@ -25,11 +25,6 @@ fn alt<'a>(vals: &[&'a Value]) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
-/// `v >= min` in jq's order.
-fn at_least(v: &Value, min: i64) -> bool {
-    cmp(v, &Value::Num(min as f64)) != Ordering::Less
-}
-
 /// `max_by(.k)`: the last of the greatest, as jq picks.
 fn max_by<'a>(rows: &[&'a Value], k: &str) -> Option<&'a Value> {
     rows.iter().copied().reduce(|m, r| {
@@ -218,8 +213,8 @@ pub fn landing_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     };
     let mut out = Vec::new();
     for g in group_by(rows, project) {
-        let Some(l) =
-            max_by(&g, "wait_min").filter(|l| at_least(l.at("wait_min"), ctx.landing_wait_min))
+        let Some(l) = max_by(&g, "wait_min")
+            .filter(|l| crate::json::at_least(l.at("wait_min"), ctx.landing_wait_min))
         else {
             continue;
         };
@@ -284,7 +279,7 @@ pub fn critical_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     }) {
         let zero = Value::Num(0.0);
         let w = alt(&[r.at("wait_min"), r.at("idle_min"), &zero]);
-        if !at_least(w, ctx.critical_min) {
+        if !crate::json::at_least(w, ctx.critical_min) {
             continue;
         }
         let c = r.at("critical");

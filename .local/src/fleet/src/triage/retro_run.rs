@@ -11,19 +11,6 @@ use crate::json::{self, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-fn say(msg: &str) {
-    crate::call::say(WRITER, msg);
-}
-
-/// The proof record of the pass, under the runner's own name.
-fn outcome(verdict: &str, words: &str) {
-    let name = std::env::var("AGENTCTL_NAME")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| WRITER.into());
-    crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
-}
-
 fn effect() -> Result<Effect, String> {
     let flat = conf::get("BENCH_EFFECT_FLAT");
     Ok(Effect {
@@ -50,7 +37,7 @@ fn done_items(from: i64) -> Vec<Value> {
             })
             .collect(),
         _ => {
-            say("retro: the queue's done items are unreadable, so a row close's PR keeps its bare number");
+            crate::call::say(WRITER, "retro: the queue's done items are unreadable, so a row close's PR keeps its bare number");
             Vec::new()
         }
     }
@@ -65,14 +52,14 @@ fn check(e: &Effect) -> Result<Result<String, String>, String> {
         return Ok(Err("no live improvement claim".into()));
     }
     let log = closes(&claims).map_err(|why| {
-        say(&format!("retro: {why}"));
+        crate::call::say(WRITER, &format!("retro: {why}"));
         "notes log unreadable"
     })?;
     let k = native::kpi_now(e.now).ok_or("kpi unreadable")?;
     let items = done_items(retro::items_from(&claims, e.now));
     let days = conf::get("BENCH_EFFECT_DAYS");
     let verdicts = retro::verdicts(&claims, &log, &items, &k, e).map_err(|why| {
-        say(&format!("retro: {why}"));
+        crate::call::say(WRITER, &format!("retro: {why}"));
         "notes log unreadable"
     })?;
     for v in &verdicts {
@@ -100,7 +87,7 @@ fn check(e: &Effect) -> Result<Result<String, String>, String> {
         ledger::append(v)?;
         if let Some(id) = id {
             if let Err(why) = claim_write(&id, &retro::cause_claim(v)) {
-                say(&format!("retro: {why}"));
+                crate::call::say(WRITER, &format!("retro: {why}"));
             }
         }
     }
@@ -154,11 +141,17 @@ fn retire(guards: &[Guard], part: bool, e: &Effect) {
             .filter_map(|g| crate::board_keys::key_cause(&g.key))
             .collect();
         if !retire_within("check.lesson:", &keep) {
-            say("retro: the cleared lesson rows were not all retired");
+            crate::call::say(
+                WRITER,
+                "retro: the cleared lesson rows were not all retired",
+            );
         }
     }
     let (Some(k), Ok(lines)) = (native::kpi_now(e.now), ledger::read()) else {
-        say("retro: kpi or the effect ledger unreadable, so no kpi row retires");
+        crate::call::say(
+            WRITER,
+            "retro: kpi or the effect ledger unreadable, so no kpi row retires",
+        );
         return;
     };
     let regressed: Vec<Value> = lines
@@ -166,7 +159,7 @@ fn retire(guards: &[Guard], part: bool, e: &Effect) {
         .filter(|v| v.str_at("type") == "verdict" && v.str_at("verdict") == "regressed")
         .collect();
     if !retire_within("kpi:", &retro::kpi_keep(&regressed, &k, e.flat)) {
-        say("retro: the cleared kpi rows were not all retired");
+        crate::call::say(WRITER, "retro: the cleared kpi rows were not all retired");
     }
 }
 
@@ -189,7 +182,10 @@ fn upsert(guards: &[Guard], line: &str, part: &str) -> i32 {
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
-            say(&format!("retro: the board upsert did not start: {e}"));
+            crate::call::say(
+                WRITER,
+                &format!("retro: the board upsert did not start: {e}"),
+            );
             return UPSERT_FAILED;
         }
     };
@@ -204,26 +200,26 @@ pub fn verb(_args: &[String]) -> i32 {
     let e = match effect() {
         Ok(e) => e,
         Err(why) => {
-            say(&format!("retro: {why}"));
-            outcome("FAILED", &why);
+            crate::call::say(WRITER, &format!("retro: {why}"));
+            native::outcome("FAILED", &why);
             return 1;
         }
     };
     let (line, mut why) = match check(&e) {
         Ok(Ok(line)) => {
-            say(&line);
+            crate::call::say(WRITER, &line);
             (line, Vec::new())
         }
         Ok(Err(why)) => (String::new(), vec![why]),
         Err(fail) => {
-            outcome("FAILED", &fail);
+            native::outcome("FAILED", &fail);
             return 1;
         }
     };
     let (guards, unread) = match guards() {
         Ok(g) => g,
         Err(why) => {
-            outcome("FAILED", &why);
+            native::outcome("FAILED", &why);
             return 1;
         }
     };
@@ -244,11 +240,11 @@ pub fn verb(_args: &[String]) -> i32 {
             } else {
                 line
             };
-            outcome("WORKED", &words);
+            native::outcome("WORKED", &words);
             return 0;
         }
-        say(&why.join(" "));
-        outcome("NOOP", &why.join(";"));
+        crate::call::say(WRITER, &why.join(" "));
+        native::outcome("NOOP", &why.join(";"));
         return 0;
     }
     match upsert(&guards, &line, part) {

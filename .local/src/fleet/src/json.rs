@@ -301,6 +301,11 @@ pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
     out
 }
 
+/// `v >= min` in jq's order.
+pub fn at_least(v: &Value, min: i64) -> bool {
+    cmp(v, &Value::Num(min as f64)) != std::cmp::Ordering::Less
+}
+
 /// jq's order of values: null, false, true, numbers, strings (by bytes), arrays (element by
 /// element), objects (by their sorted keys, then those keys' values).
 pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {

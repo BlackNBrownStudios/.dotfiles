@@ -92,9 +92,16 @@ fn last_close(
     let bare = pr
         .as_str()
         .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    let (Some(n), None) = (bare, slug) else {
-        return Ok(Some((at, pr)));
+    let named = match (bare, slug) {
+        (Some(n), None) => named_pr(n, subject, items),
+        _ => None,
     };
+    Ok(Some((at, named.map_or(pr, Value::Str))))
+}
+
+/// A row close's bare PR number as the `<owner/repo>#N` of each done item that worked `subject` and
+/// names it, sorted and joined by " or "; None when no item names it.
+fn named_pr(n: &str, subject: &str, items: &[Value]) -> Option<String> {
     let tail = format!("#{n}");
     let mut named: Vec<String> = items
         .iter()
@@ -109,11 +116,7 @@ fn last_close(
         .collect();
     named.sort();
     named.dedup();
-    Ok(Some(if named.is_empty() {
-        (at, pr)
-    } else {
-        (at, Value::Str(named.join(" or ")))
-    }))
+    (!named.is_empty()).then(|| named.join(" or "))
 }
 
 /// improve_check's verdicts, one per live claim that is due, in the claims' order: a close with no PR
@@ -231,10 +234,6 @@ fn cell(v: &Value) -> String {
 }
 
 /// Whether `v` is at least `min` in jq's order (a string is above every number).
-fn at_least(v: &Value, min: i64) -> bool {
-    json::cmp(v, &Value::Num(min as f64)) != std::cmp::Ordering::Less
-}
-
 /// The first 8 hex digits of the text's sha1, the hash a guard key carries.
 fn hash8(text: &str) -> String {
     crate::sha1::hex(text.as_bytes())[..8].to_string()
@@ -242,7 +241,7 @@ fn hash8(text: &str) -> String {
 
 /// `#high` at twice the floor (jq's order, so a string count is past any floor), else `#low`.
 fn priority(n: &Value, min: i64) -> &'static str {
-    if at_least(n, min * 2) {
+    if json::at_least(n, min * 2) {
         "#high"
     } else {
         "#low"
@@ -267,7 +266,8 @@ pub fn guard_rows(
     let sigs = doc.at("lessons").items();
     let mut rows = Vec::new();
     for s in doc.at("seen").items() {
-        if !at_least(s.at("seen"), seen_min) || sigs.iter().any(|g| g.at("claim") == s.at("claim"))
+        if !json::at_least(s.at("seen"), seen_min)
+            || sigs.iter().any(|g| g.at("claim") == s.at("claim"))
         {
             continue;
         }
