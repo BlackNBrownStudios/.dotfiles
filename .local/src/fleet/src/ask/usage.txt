@@ -86,6 +86,10 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       exit 0 when the human typed those words in this attended
                                       session since <time> (the relay's transcript check, for
                                       agent-hold set --by human), else say what is missing, exit 1
+  agent-ask paused <id> <resource>   exit 0 and stamp paused: <resource> on the ask when the human
+                                      answered it pause, hold or stop in the last day and the caller
+                                      asked it, relayed it or is the human's shell, once per ask (for
+                                      agent-hold set --by human --pause-ask), else say why, exit 1
   agent-ask deliver <id> | --all      deliver a recorded answer: typed into its live session,
                                       else a board row, then its `resume` (via ask-resume).
                                       agent-ask-deliver.path runs --all on each answer
@@ -101,9 +105,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
   agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed
   agent-ask recommend <id> <option> [why...]
                                       set/replace the recommended option and its why
-  agent-ask line [--options 'slug=meaning|...'] <id> <text...>
+  agent-ask line <id> <text...>
                                       append " - <text>" to a pending ask's context, so a later item
-                                      joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending
+                                      joins it (fleet-dispatch's decision sheet); rc 1 when not pending
   agent-ask typed [--fleet|--harness] <text...>
                                       rc 0 when the text is not the human typing (a prompt the fleet types, or a
                                       notice the harness submits; --fleet or --harness asks one table only), 1 when it is, 2 when a table asked has no entries

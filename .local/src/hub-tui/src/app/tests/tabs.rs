@@ -298,7 +298,7 @@ fn entering_alerts_reads_the_reds_then_draws_the_join() {
     let s = screen(&mut a, 160, 80);
     let at = |w: &str| s.find(w).unwrap_or_else(|| panic!("no {w} in {s}"));
     assert!(
-        at("HEALTH") < at("FIRING  3") && at("FIRING  3") < at("watch gateway-errors"),
+        at("HEALTH") < at("FIRING (3)") && at("FIRING (3)") < at("watch gateway-errors"),
         "{s}"
     );
     assert!(!s.contains("FIXES"), "Fixes is its own inner tab: {s}");
@@ -494,27 +494,14 @@ fn the_alerts_keys_switch_inner_tabs_move_open_filter_and_follow_a_fix_to_its_qu
     assert!(a.av.table.is_default());
     assert!(!a.alerts_key(KeyEvent::from(KeyCode::Esc)));
     // Right shows Watches in place of the firing table, whose keys rest there; Left is back.
-    assert!(!screen(&mut a, 160, 80).contains("LAST RUN"));
+    assert!(!screen(&mut a, 160, 80).contains("last run"));
     a.scroll = 5;
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
     assert_eq!((a.av.on(), a.scroll), ("watches", 0));
     let s = screen(&mut a, 160, 80);
-    assert!(s.contains("LAST RUN") && !s.contains("SOURCE"), "{s}");
-    assert!(
-        s.contains("+1 ok (w shows them)") && !s.contains("disk"),
-        "{s}"
-    );
-    a.handle(key('w'));
-    assert!(
-        screen(&mut a, 160, 80).contains("disk"),
-        "w shows the ok watches"
-    );
-    a.handle(key('w'));
-    assert!(
-        !screen(&mut a, 160, 80).contains("disk"),
-        "and folds them again"
-    );
+    assert!(s.contains("last run") && !s.contains("source"), "{s}");
+    assert!(s.contains("disk"), "every watch, the ok ones too: {s}");
     assert!(
         !a.alerts_key(KeyEvent::from(KeyCode::Char('f'))),
         "no table here"

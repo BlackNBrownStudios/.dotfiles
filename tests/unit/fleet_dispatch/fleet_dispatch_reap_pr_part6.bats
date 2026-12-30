@@ -333,3 +333,34 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
   grep -qx 'status: cancelled' <<<"$(agent-ask show "$id3")" || fail "ask $id3 still asks about a merged PR"
 }
+
+# ar-12197: a land try on an item paused by a hold:<resource> tag (#7178, hold ar-8003-rewrites) spent its tries and
+# moved it to queued/, and a green PR would land headless past the pause. Held, its PR stays parked whole.
+@test "reap: a parked PR whose item a hold tag holds gets no lander, no headless land and no land try until the hold frees" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash tags=hold:rewrites >/dev/null
+  stub agent-hold 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/hold.calls"; [ "$2" = rewrites ] && { echo "held: rewrites since 2026-12-28T15:54 by human: paused"; exit 1; }; exit 0'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  fix_ended "$h1" "NONE CONFLICTING"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .pr_owner // ""] | join("|")')" "review||"
+  run grep -c "queue item fix-crash: held on hold:rewrites (since 2026-12-28T15:54 by human: paused): its PR stays parked" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # The check passes the item's grant names, as a queued item's hold reads them.
+  grep -q '^check rewrites --no-caller --for ' "$NOTES_FIXTURE/hold.calls" || fail "no grant names: $(cat "$NOTES_FIXTURE/hold.calls")"
+  fix_ended "$h1" PASS
+  run cmd_reap
+  refute_output --partial 'fix-crash'
+  assert_not_called '--unit fleet-land-fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
+  # NEGATIVE CONTROL: the hold freed, the same conflict gets its lander.
+  stub agent-hold 'exit 0'
+  fix_ended "$h1" "NONE CONFLICTING"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries] | join("|")')" "queued|1 $h1 conflict"
+}

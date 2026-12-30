@@ -329,8 +329,10 @@ pub fn page_tables(
         w,
         open: &open,
         typing: None,
+        fold: hub_core::layout::FOLD_ROWS,
         cursor: None,
         keyed: None,
+        at: Default::default(),
     };
     let table =
         hub_core::infra::page::machines_table(rows, &View::default(), now, Some("Machines"));

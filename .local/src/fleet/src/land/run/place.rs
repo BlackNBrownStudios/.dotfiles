@@ -29,16 +29,6 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The project registry, None when it cannot be read.
-pub(super) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&map_path())
-}
-
-/// The project map's path, its variables read through `crate::var`.
-fn map_path() -> std::path::PathBuf {
-    project_map::map_path_by(crate::var)
-}
-
 /// `HOST/O/R` when a tracker of MAP has REPO as its `forgejo` slug and that forge is a listed host. Exact: case is the
 /// forge's mark.
 fn on_forgejo(map: &Value, repo: &str, hosts: &Hosts) -> Option<String> {
@@ -242,7 +232,7 @@ impl Land {
             .forge_pr(&["dir", &format!("{repo}#{pr}")])
             .unwrap_or_default();
         if dir.is_empty() {
-            let map = std::fs::read_to_string(map_path())
+            let map = std::fs::read_to_string(crate::map_path())
                 .ok()
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null);

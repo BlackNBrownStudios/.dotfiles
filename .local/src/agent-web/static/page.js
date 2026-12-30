@@ -24,15 +24,22 @@ const viewRuns = (runs) => runs.map(viewRun).join(" ");
 const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.label)}</span>` + s.opts.map((o) =>
   `<button class="${o.on ? "on" : ""}" data-vk="${esc(s.key)}" data-vv="${esc(o.pick)}">${esc(shownFull(o.name))}</button>`).join("") + `</div>`;
 
-// A cell: its value in its tone, a meter before it, its full words on hover when cut.
+// The tab's own controls by kind (hub_core::view::Ctl): a tab registers each one it wires
+// (alerts.js), and a control no tab registered draws nothing. `cell` says it sits in a table cell.
+const VIEW_CTL = {};
+const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
+
+// A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
+// hover when cut, then the runs and the control after it.
 function viewCell(c, col) {
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
   const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
-  const t = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
-  const v = c.href ? `<a href="${esc(c.href)}">${t}</a>` : t;
-  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}</td>`;
+  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : esc(c.v);
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
+  const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
+  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}${more}${c.ctl ? viewCtl(c.ctl, true) : ""}</td>`;
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
@@ -74,10 +81,6 @@ const viewSays = (h) => (h.says ? `<div class="cline ${h.tone === "ok" || viewLe
 // table's bar with its state chips, its legend and its repaint. A table with none is drawn here.
 const VIEW_TABS = new Map();
 
-// A table under its own head when it has one: a tab's tblTab for it draws the rest; else, with a
-// view and a search, its own bar and pager (its prefix routes their events); with a view and no
-// search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
-// the tab's tblTab, so its rows alone are drawn here.
 // A table's view as its sort menu reads it (tblSort): only the columns it draws, each worded by
 // its header, so the menu never offers a column no one can see or names one by its key.
 function viewSummary(t) {
@@ -86,8 +89,11 @@ function viewSummary(t) {
   const columns = (t.view.columns || []).filter((c) => name.has(c.key)).map((c) => ({ ...c, label: name.get(c.key) }));
   return { ...t.view, columns };
 }
+// A table under its own head when it has one: a tab's tblTab for it draws the rest; else, with a
+// view and a search, its own bar and pager (its prefix routes their events); with a view and no
+// search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
+// the tab's tblTab, drawn by viewPart's `own`.
 function viewTable(t) {
-  if (!t.pre && t.hint) return "";
   const head = t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "";
   const own = VIEW_TABS.get(t.id);
   if (own) return head + own.html();
@@ -108,7 +114,7 @@ function viewChart(c) {
   return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: usd })}</div></div>`;
 }
 
-// A part's drawer, by its kind. Keys are the TUI's alone.
+// A part's drawer, by its kind. Keys are the TUI's alone; a control is the tab's (VIEW_CTL).
 const VIEW_PART = {
   // A line of dim runs is a caption (one row at phone width); one that carries a plain figure
   // is body text and may wrap.
@@ -120,14 +126,18 @@ const VIEW_PART = {
   chart: viewChart,
   field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
+  ctl: (p) => viewCtl(p),
 };
-const viewPart = (p, open) => (Object.hasOwn(VIEW_PART, p.kind) ? VIEW_PART[p.kind](p, open) : "");
-const viewParts = (parts, open) => parts.map((p) => viewPart(p, open)).join("");
+// `own` is drawn where the tab's own table sits (its tblTab's bar and rows).
+const viewPart = (p, open, own = "") => (p.kind === "table" && !p.pre && p.hint ? own
+  : Object.hasOwn(VIEW_PART, p.kind) ? VIEW_PART[p.kind](p, open) : "");
+const viewParts = (parts, open, own = "") => parts.map((p) => viewPart(p, open, own)).join("");
 
 // A section: its head (folded when it folds: open until the reader shuts it, a phone fold shut
-// until tapped, under its own key so a desk's state never sticks there), its says line, its parts.
-function viewSection(s, open) {
-  const h = s.head, parts = viewParts(s.parts, open);
+// until tapped, under its own key so a desk's state never sticks there), its says line, its parts,
+// `own` where the tab's own table sits.
+function viewSection(s, open, own = "") {
+  const h = s.head, parts = viewParts(s.parts, open, own);
   if (!h) return `<div id="sec-${esc(s.id)}">${parts}</div>`;
   const level = viewLevel(h), says = viewSays(h);
   if (!h.fold) return secHead(s.id, shownFull(h.name), h.count, level) + says + parts;

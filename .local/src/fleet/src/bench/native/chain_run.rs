@@ -10,7 +10,7 @@
 use super::conf;
 use super::io::{self, Cache, Temp};
 use super::reads;
-use crate::bench::{routes, sources_read};
+use crate::bench::{chain_local, routes, sources_read};
 use crate::call::strs;
 use crate::call::Call;
 use crate::clock;
@@ -153,9 +153,9 @@ fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
 }
 
 /// The count's sections in the order the bash printed them.
-const ORDER: [&str; 12] = [
+const ORDER: [&str; 13] = [
     "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes", "reds",
-    "pipeline", "ready",
+    "pipeline", "ready", "bash",
 ];
 
 /// The sections that read the fix watermark.
@@ -181,6 +181,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
                 let wait = conf::get("CHAIN_LOCK_WAIT_S");
                 ready_unstarted(r.t, &["--wait", &wait, "--count"]).1
             }),
+            sec("bash", bash_left),
         ]);
     }
     let done = run_all(sections);
@@ -519,6 +520,13 @@ fn local(r: &Run) -> String {
         b"",
     )
     .1
+}
+
+/// bash_left, the port's one progress figure: agent-system bash code lines left on origin/main, counted
+/// by BENCH_BASH_LEFT_CMD (`lint-port-ratchet.py --bash-left`); measured, never a bar.
+fn bash_left() -> String {
+    let cmd = conf::get("BENCH_BASH_LEFT_CMD");
+    chain_local::bash_left_lines(chain_local::command_text(&cmd).as_deref())
 }
 
 /// `date +%z`: the local zone's offset now.

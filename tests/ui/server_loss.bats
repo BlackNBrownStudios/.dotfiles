@@ -93,8 +93,8 @@ kill_server() {
   wait_until 'test -s "$HOME/argv.conv-plan" && test -s "$HOME/argv.conv-work"'
   [[ "$(windows)" == *plan* && "$(windows)" == *work* ]] || fail "windows are: $(windows)"
   [[ "$(windows)" != *closed* ]] || fail "a wound-down conversation came back: $(windows)"
-  assert_equal "$(cat "$HOME/argv.conv-plan")" '--permission-mode plan --allow-dangerously-skip-permissions --resume conv-plan'
-  assert_equal "$(cat "$HOME/argv.conv-work")" '--permission-mode bypassPermissions --resume conv-work'
+  assert_equal "$(cat "$HOME/argv.conv-plan")" "--permission-mode plan --allow-dangerously-skip-permissions --resume conv-plan --settings $REPO_ROOT/.config/claude/hand-settings.json"
+  assert_equal "$(cat "$HOME/argv.conv-work")" "--permission-mode bypassPermissions --resume conv-work --settings $REPO_ROOT/.config/claude/hand-settings.json"
   assert_equal "$(tmux -L "$SRV" display-message -p -t '=desk:plan' '#{pane_current_path}')" "$MDIR/plan"
   [ ! -e "$HOME/argv.conv-closed" ] || fail "resumed a wound-down conversation"
 }

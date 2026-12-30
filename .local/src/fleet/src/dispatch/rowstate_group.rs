@@ -48,8 +48,7 @@ fn blocked(reason: &'static str, on: impl Into<String>) -> Group {
     }
 }
 
-/// What a gate names once its kind is off: an ask by its id alone, without its `/line`, `/project` or
-/// `/left`.
+/// What a gate names once its kind is off: an ask by its id alone, without its `/line`.
 fn named<'a>(prefix: &str, tag: &'a str) -> Option<&'a str> {
     let rest = tag.strip_prefix(prefix)?;
     match prefix {
@@ -66,11 +65,6 @@ fn gate<'a>(tags: impl Iterator<Item = &'a str> + Clone) -> Option<Group> {
     })
 }
 
-/// The row was left on the board by the human's own answer, so its ask is not a question any more.
-fn left(tag: &str) -> bool {
-    tag.starts_with("ask/") && tag.ends_with("/left")
-}
-
 pub(super) fn of(f: &Facts) -> Group {
     let plain = |group| Group {
         group,
@@ -85,19 +79,9 @@ pub(super) fn of(f: &Facts) -> Group {
         _ => {}
     }
     let tags = f.open.iter().map(|(t, _)| *t);
-    let asked = gate(tags.clone().filter(|t| !left(t)));
-    let answered = || {
-        let tags = tags.clone().filter(|t| left(t));
-        let on: Vec<&str> = tags.filter_map(|t| named("ask/", t)).collect();
-        (!on.is_empty()).then(|| blocked("left", on.join(", ")))
-    };
-    // a question still open comes before the answer, and the answer before what clears by itself
-    let open = match asked {
-        Some(g) if matches!(g.reason, "ask" | "secret") => Some(g),
-        other => answered().or(other),
-    };
     let besides = || f.besides.map(|(reason, on)| blocked(reason, on));
-    open.or_else(|| gate(f.coming.into_iter()))
+    gate(tags)
+        .or_else(|| gate(f.coming.into_iter()))
         .or_else(|| f.ahead.map(|id| blocked("area", id)))
         .or_else(|| f.file.map(|by| blocked("file", by)))
         .or_else(besides)
@@ -177,17 +161,6 @@ mod tests {
             besides: None,
         });
         assert_eq!((g.group, g.reason), ("blocked", "gate"));
-    }
-
-    #[test]
-    fn an_answered_leave_is_told_from_a_question_still_open() {
-        let reason = |open: &[&str]| read("human", open).1;
-        assert_eq!(
-            read("human", &["ask/a1/left"]),
-            ("blocked", "left", "a1".to_string())
-        );
-        assert_eq!(reason(&["ask/a1/left", "after/gm-1"]), "left");
-        assert_eq!(reason(&["ask/a1/left", "ask/a2"]), "ask");
     }
 
     #[test]

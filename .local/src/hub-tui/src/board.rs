@@ -179,6 +179,7 @@ fn machines(
         w,
         open: &open,
         typing: None,
+        fold: hub_core::layout::FOLD_ROWS,
         cursor: keyed
             .filter(|_| InfraTables::picks(inner))
             .map(|(id, i, _)| (id, tables.views[i].sel)),
@@ -187,6 +188,7 @@ fn machines(
             typing: tables.views[i].typing.as_deref(),
             keys,
         }),
+        at: Default::default(),
     };
     page::page_of(infra, &o, now, &page::SECTIONS)
         .iter()

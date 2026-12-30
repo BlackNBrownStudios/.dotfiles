@@ -60,8 +60,10 @@ impl SchedulesView {
             w,
             open: &|_| true,
             typing: None,
+            fold: hub_core::layout::FOLD_ROWS,
             cursor: None,
             keyed: None,
+            at: Default::default(),
         };
         let mut out = Drawn {
             top: vec![],

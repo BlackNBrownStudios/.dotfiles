@@ -23,11 +23,6 @@ use crate::cache::{off, within, ReadCache};
 /// this is its cadence too.
 const CACHE_SECS: u64 = 30;
 
-/// The tables on the tab and the prefix of each one's view keys in the URL (hub-core's, which the
-/// Machines tab's description routes by); infra.js `INFRA_TABLES` is written from it (assets.rs
-/// `generated`). Jobs keeps the plain keys.
-pub use hub_core::infra::page::TABLES;
-
 /// The machine page's tables (`#infra/machines/<host>`) and the prefix of each one's view keys in
 /// the URL, beside the tab's own; infra.js `MACHINE_TABLES` is written from it.
 pub const MACHINE_TABLES: [(&str, &str); 10] = [
@@ -172,13 +167,7 @@ pub fn render(
     providers: &Providers,
     q: &ViewQuery,
 ) -> String {
-    use hub_core::infra::page::{self, Opts};
-    let pre = |name: &str| {
-        TABLES
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map_or("", |(_, p)| *p)
-    };
+    use hub_core::infra::page::{self, pre, Opts};
     let opts = Opts {
         space: Keys::of(q, pre("space")).view::<hub_core::workload::HostSpace>(),
         machines: Keys::of(q, pre("machines")).view::<hub_core::machines::Machine>(),

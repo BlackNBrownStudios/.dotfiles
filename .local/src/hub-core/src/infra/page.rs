@@ -71,7 +71,7 @@ pub fn table_id(name: &str) -> Option<&'static str> {
 }
 
 /// The view-key prefix of table `name` (`TABLES`).
-fn pre(name: &str) -> &'static str {
+pub fn pre(name: &str) -> &'static str {
     TABLES
         .iter()
         .find(|(n, _)| *n == name)

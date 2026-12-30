@@ -32,8 +32,6 @@ src/
 .local/share/applications/mimeinfo.cache
 .local/share/applications/intent.cache
 
-.fonts/.uuid
-
 
 Media/Pictures
 Media/Videos
