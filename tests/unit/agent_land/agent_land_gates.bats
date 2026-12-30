@@ -1471,7 +1471,7 @@ EOF
   assert_output --partial 'ship is requeued behind hold land with o/r#42 in open_pr:'
   assert_output --partial '(/wind-down, not auto)'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:land'
+  assert_line 'tags: hold/land'
   assert_line 'open_pr: o/r#42'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
@@ -1494,7 +1494,7 @@ EOF
   assert_failure 6
   assert_output --partial 'ship is requeued behind hold lock with o/r#42 in open_pr:'
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
-  assert_line 'tags: hold:lock'
+  assert_line 'tags: hold/lock'
 }
 
 @test "a scoped hold granted to the item lets it land in its own session (ar-9776)" {
