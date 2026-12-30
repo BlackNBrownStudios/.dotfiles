@@ -470,16 +470,14 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
     write("r", &r)?;
     write("b", &b)?;
     write("out", &q)?;
-    // merge-item's answer is the engine's to log, not this verb's stdout.
-    let mut c = Command::new(&ctx.bin);
-    c.arg("merge-item")
-        .arg(f("b"))
-        .arg(f("out"))
-        .arg(f("r"))
-        .arg(format!("queue/queued/{n}"));
-    c.stdin(Stdio::null())
-        .stdout(Stdio::from(std::io::stderr()));
-    if !crate::status(&mut c).ok()?.success() {
+    if super::merge_item::merge(
+        ctx,
+        &f("b"),
+        &f("out"),
+        &f("r"),
+        &format!("queue/queued/{n}"),
+    ) != 0
+    {
         return None;
     }
     let out = std::fs::read(f("out")).ok()?;

@@ -6,17 +6,9 @@
 #   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
 #   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
 #   store-sync gc                                    turn git's auto gc off in this clone, then run its gc --auto in the foreground (store-gc.timer)
-#   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
-#   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
-#   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
-#   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
-#   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
-#   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
-#   store-sync merge-mode <base> <ours> <theirs> <path>      git's `mode` merge driver for the machine mode (below)
-#   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask, `hold` for a hold (agent-core store-sync)
-#   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
-#   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
-#   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
+#   store-sync [--store notes] merge-<driver> <base> <ours> <theirs> <path>   git's merge driver of that name (apply_merge_drivers):
+#       derived, item, note, lesson, plan, lease, mode, ask, hold, overrides, board, ids; each rule and its why is in
+#       agent-core store-sync (the fleet crate's store_sync)
 #   store-sync --store notes follow-renumbered <merge>...  point each queue item on a row the merge renumbered at its new id (a sync does it)
 #
 # Two stores ride this one engine. agent (the default) is ~/.agent: agent-queue, agent-ask and agent-hold run
@@ -102,7 +94,7 @@ BRANCH=master
 # shellcheck source=../lib/scratch.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace turn renumber merge-item settle; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in backup-pace turn settle; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A push refused because origin moved during the round lost a race to another peer, not a fault, so it
 # costs none of TRIES; this bounds those rounds. measured: a round is about 5 s (hp-victus 2026-12-28:
@@ -131,8 +123,6 @@ CONFLICT="$SYNC_DIR/conflict"
 BACKUP_FAILS="$SYNC_DIR/backup-failures"
 # The short HEAD whose missing trees a refetch that reached a remote could not restore (heal_head).
 REFETCHED="$SYNC_DIR/refetched"
-# The notes HEAD follow_merges read last: merges after it get their renumbered rows followed into the queue.
-RENUMBER_SEEN="$SYNC_DIR/renumber-seen"
 
 log() {
   mkdir -p "$SYNC_DIR"
@@ -187,12 +177,15 @@ usage() { awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' 
 # every later sync and notes writer for its run, minutes on a big store (ar-10933). net closes the same ones.
 # NO_DETACHED_EXPIRE (store-remote.sh): that maintenance expires no reflog outside the sync lock.
 g() { git -C "$STORE" "${NO_DETACHED_EXPIRE[@]}" "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-; }
-# rs <verb> ARGS...: this engine's rules in Rust (`agent-core store-sync`, the fleet crate's store_sync): the ask and hold
-# drivers, keep-ours, and the queue twins and requeues of a merge. The build beside this file, so a worktree runs its
-# own; it gets this run's store and log, and none of the lock fds, as g.
+# rs <verb> ARGS...: this engine's rules in Rust (`agent-core store-sync`, the fleet crate's store_sync): every merge driver,
+# the lease and close settles, the queue twins and requeues of a merge, the pull feed and the renumber follow. The build
+# beside this file, so a worktree runs its own; on the phone, which builds no Rust, the one termux-bins put in
+# ~/.local/bin (docs/phone.md). It gets this run's store and log, and none of the lock fds, as g.
 rs() {
-  STORE="$STORE" SYNC_DIR="$SYNC_DIR" HOST_TAG="$HOST_TAG" STORE_SYNC_BIN="$(realpath "$0")" \
-    "$(dirname "$(realpath "$0")")/agent-core" store-sync "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
+  local b; b="$(dirname "$(realpath "$0")")/agent-core"
+  [ -x "$b" ] || [ ! -d /data/data/com.termux ] || b="$HOME/.local/bin/agent-core"
+  STORE="$STORE" STORE_NAME="$STORE_NAME" SYNC_DIR="$SYNC_DIR" HOST_TAG="$HOST_TAG" \
+    "$b" store-sync "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
 }
 # Point origin and backup at the conf's URLs; a URL the conf leaves empty keeps the clone's own.
 apply_remotes() {
@@ -263,568 +256,7 @@ apply_merge_drivers() {
   done
 }
 
-# cmd_merge_derived <base> <ours> <theirs> <path>: the driver, leaving the result in <ours>. A JSON
-# snapshot, or a markdown file whose frontmatter on either side says `generated: true` (the notes board
-# feeds, a refs `_index.md`), keeps the local copy whole, never a mix of two passes (an etag from one and the
-# body from the other). Any other file keeps the local copy of each AUTO:START..AUTO:END block (and
-# STATUS:START..STATUS:END, a lab summary's agent note, ar-6890) and merges the lines around them as text, so a hand edit beside an anchor's auto block survives and two clashing
-# hand edits still conflict (exit 1). The next regen rewrites whatever the local side held.
-cmd_merge_derived() {
-  [ $# -eq 4 ] || die "merge-derived needs <base> <ours> <theirs> <path>"
-  case "$4" in *.json) return 0 ;; esac
-  local tmp f
-  for f in "$2" "$3"; do
-    awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^generated: true[ \t\r]*$/ { g = 1; exit }
-      END { exit !g }' "$f" && return 0
-  done
-  tmp=$(scratch_mktemp -d) || return 1
-  # Each block collapses to one fixed line of its kind, so blocks that differ merge as unchanged text.
-  for f in base:"$1" ours:"$2" theirs:"$3"; do
-    awk 'match($0, /^<!-- (AUTO|STATUS):START/) { print "<!-- " substr($0, 6, RLENGTH - 11) ":BLOCK -->"; skip = 1; next }
-         skip && /^<!-- (AUTO|STATUS):END/ { skip = 0; next } !skip' "${f#*:}" > "$tmp/${f%%:*}"
-  done
-  if ! git merge-file -q -p "$tmp/ours" "$tmp/base" "$tmp/theirs" > "$tmp/merged"; then
-    rm -rf "$tmp"; return 1
-  fi
-  # Put the blocks back, in order: each kind's n-th block from this side, or from the other side when only
-  # it holds one (the first STATUS note written there); a placeholder neither side fills is a conflict.
-  awk '{ fi = FILENAME == ARGV[1] ? 1 : FILENAME == ARGV[2] ? 2 : 3 }
-       fi <= 2 { if (match($0, /^<!-- (AUTO|STATUS):START/)) { k = substr($0, 6, RLENGTH - 11); id = fi SUBSEP k SUBSEP (++c[fi, k]); inb = 1 }
-                 if (inb) blk[id] = blk[id] $0 "\n"
-                 if (inb && /^<!-- (AUTO|STATUS):END/) inb = 0; next }
-       match($0, /^<!-- (AUTO|STATUS):BLOCK -->$/) { k = substr($0, 6, RLENGTH - 15); j = ++u[k]
-         if ((1, k, j) in blk) printf "%s", blk[1, k, j]; else if ((2, k, j) in blk) printf "%s", blk[2, k, j]; else bad = 1
-         next }
-       { print }
-       END { exit bad }' "$2" "$3" "$tmp/merged" > "$tmp/out" && cat "$tmp/out" > "$2"
-  local rc=$?
-  rm -rf "$tmp"
-  return "$rc"
-}
-
-# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, bin/settings)
-# merged by row, never as text, leaving the result in <ours>. A row is a key's standing override (one a
-# key) or one of its windows (by its start). A row on one side only stays unless the base holds it as it
-# is (the other side ended it); a row both sides hold differently is the side that changed it from the
-# base, else the newer start, else this side's. A line that is no row is kept as it is unless one side
-# removed it (settings end drops a malformed row). Sorted by key, then start, so two hosts' merges match.
-# Why: two hosts each setting a key between syncs added one line each at the end, a text conflict.
-# The row test is `agent-core settings row-ok`'s shape, less the type, which needs the registry.
-cmd_merge_overrides() {
-  [ $# -eq 4 ] || die "merge-overrides needs <base> <ours> <theirs> <path>"
-  local out
-  out=$(awk -F'|' 'function id() { return $4 == "" ? $1 "|" : $1 "|" $3 }
-    { row = NF == 5 && $1 ~ /^[a-z][a-z0-9_-]*\.[A-Za-z0-9_.-]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]*$/ }
-    !NF { next }
-    !row { raw[f, $0] = 1; if (f > 1 && !(($0) in rawseen)) { rawseen[$0]; rawl[++nr] = $0 }; next }
-    f == 1 { b[id()] = $0; next }
-    f == 2 { o[id()] = $0; ids[id()]; next }
-    { t[id()] = $0; ids[id()] }
-    END {
-      for (k in ids) {
-        if (!(k in t)) { if ((k in b) && b[k] == o[k]) continue; print o[k] }
-        else if (!(k in o)) { if ((k in b) && b[k] == t[k]) continue; print t[k] }
-        else if (o[k] == t[k] || ((k in b) && b[k] == t[k])) print o[k]
-        else if ((k in b) && b[k] == o[k]) print t[k]
-        else { split(o[k], x, "|"); split(t[k], y, "|"); print (y[3] + 0 > x[3] + 0 ? t[k] : o[k]) }
-      }
-      for (i = 1; i <= nr; i++)
-        if (((2, rawl[i]) in raw && (3, rawl[i]) in raw) || !((1, rawl[i]) in raw)) print rawl[i]
-    }' f=1 "$1" f=2 "$2" f=3 "$3") || return 1
-  printf '%s\n' "$out" | LC_ALL=C sort -t'|' -k1,1 -k3,3n | awk NF > "$2"
-}
-
-# cmd_merge_note <base> <ours> <theirs> <path>: the driver for a day's wind-down note, leaving the
-# result in <ours>. A clean text merge stands. Otherwise the local note stays whole and each
-# `# Session wrap-up` block the other side added follows, a blank line apart, so it never conflicts:
-# a block counts as added when the other side holds more copies of it than both the base and this
-# side do, so a base block is never re-added and a block this side already took from a third peer
-# is not doubled (two byte-identical blocks added on both sides keep one copy; a block names its session). A base block
-# the other side edited in place while this side appended comes back as its edited copy after this
-# side's blocks, beside the old one: a duplicate, never a loss. Every session appends a block to the
-# day's note, and two machines' blocks appended at once always clash at the end of the file; the
-# union merge this replaces kept the lines the two blocks share (`## Done`, `- Nothing.`) once and
-# folded both under one header (70c4594d1 in the store, 2026-11-24, and most two-sided merges since;
-# ar-4023). The notes store's continuous log merges the same way, its block a `### <YYYY-MM-DD>` day that
-# `notes summarize` appends: two hosts that each summarized before a sync clashed at its end (ar-6890).
-cmd_merge_note() {
-  [ $# -eq 4 ] || die "merge-note needs <base> <ours> <theirs> <path>"
-  local tmp hdr='^# Session wrap-up'
-  case "$4" in journal/summaries/continuous/*) hdr='^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ;; esac
-  tmp=$(scratch_mktemp) || return 1
-  if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
-    local lead='\n'
-    [ -n "$(tail -n1 -- "$2" | tr -d '[:space:]')" ] || lead=''
-    { cat -- "$2"
-      [ -z "$(tail -c1 -- "$2")" ] || echo
-      awk -v lead="$lead" -v hdr="$hdr" 'function flush(  k) {
-             k = b; sub(/\n+$/, "\n", k)
-             if (k ~ /[^[:space:]]/) {
-               if (bf == 1) inbase[k]++
-               else if (bf == 2) inours[k]++
-               else if (++seen[k] > (inours[k] > inbase[k] ? inours[k] : inbase[k])) { printf "%s%s", lead, k; lead = "\n" }
-             }
-             b = ""
-           }
-           f != bf || $0 ~ hdr { flush(); bf = f }
-           { b = b $0 "\n" }
-           END { flush() }' f=1 "$1" f=2 "$2" f=3 "$3"
-    } > "$tmp.out" && mv -f "$tmp.out" "$tmp" || { rm -f "$tmp" "$tmp.out"; return 1; }
-  fi
-  cat "$tmp" > "$2"
-  local rc=$?
-  rm -f "$tmp"
-  return "$rc"
-}
-
-# cmd_merge_lesson <base> <ours> <theirs> <path>: the driver for a lessons file, leaving the result in
-# <ours>. A clean text merge stands. Otherwise, by line: this side's file, less each line the other side
-# removed from the base (a bullet `lessons supersede`, `archive` or `compact` moved out), then each line
-# the other side added, in its order, that neither the base nor this side already holds as many copies
-# of (a heading or an `<!-- archived` mark gets a blank line before it). Two hosts' appended bullets both
-# stay, a removed bullet stays removed from either side, and a bullet both sides edited in place stays as
-# two copies: a duplicate, never a loss. Blank lines are not counted. Hosts append bullets all day, and
-# two appends at the end of one file always clash; the union merge keeps a removed bullet that the
-# other side touched beside (ar-6684).
-cmd_merge_lesson() {
-  [ $# -eq 4 ] || die "merge-lesson needs <base> <ours> <theirs> <path>"
-  local tmp
-  tmp=$(scratch_mktemp) || return 1
-  if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
-    { awk 'function live(l) { return l ~ /[^[:space:]]/ }
-           f == 1 { if (live($0)) cb[$0]++; next }
-           f == 2 { o[++no] = $0; if (live($0)) co[$0]++; next }
-           { t[++nt] = $0; if (live($0)) ct[$0]++ }
-           END {
-             for (k in cb) { d = cb[k] - ct[k]; if (d > co[k]) d = co[k]; if (d > 0) del[k] = d }
-             for (i = 1; i <= no; i++) {
-               k = o[i]
-               if (live(k) && del[k] > 0) { del[k]--; continue }
-               print k
-             }
-             for (k in ct) { m = cb[k] > co[k] ? cb[k] : co[k]; if (ct[k] > m) add[k] = ct[k] - m }
-             for (i = 1; i <= nt; i++) {
-               k = t[i]
-               if (live(k) && add[k] > 0) { add[k]--; if (k ~ /^(<!--|#)/) print ""; print k }
-             }
-           }' f=1 "$1" f=2 "$2" f=3 "$3"
-    } > "$tmp.out" && mv -f "$tmp.out" "$tmp" || { rm -f "$tmp" "$tmp.out"; return 1; }
-  fi
-  cat "$tmp" > "$2"
-  local rc=$?
-  rm -f "$tmp"
-  return "$rc"
-}
-
-# cmd_merge_plan <base> <ours> <theirs> <path>: the driver for a plan (`plans/**/*.md`), leaving the
-# result in <ours>. A clean text merge stands; otherwise .local/src/store-sync/merge-plan.awk settles each
-# conflicted hunk, keeping the furthest tick of each phase line once and both sides' appended lines.
-# Why: two hosts ticked one phase with their own proof, or appended Results, in one sync window, and the
-# text merge stopped the store three times on 2026-11-30, holding every reap until merged by hand; a
-# plain union keeps both ticked copies of the phase line (ar-7188).
-cmd_merge_plan() {
-  [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
-  local tmp rc
-  tmp=$(scratch_mktemp) || return 1
-  settle_merge "$1" "$2" "$3" "$tmp" && cat "$tmp" > "$2"
-  rc=$?
-  rm -f "$tmp"
-  return "$rc"
-}
-
-# settle_merge <base> <ours> <theirs> <out> [awk -v args]: the text merge into <out>; each conflicted hunk settles by
-# merge-plan.awk (cmd_merge_plan, cmd_merge_board). A count of conflicts is 1..127; an error (a binary side) is 255.
-settle_merge() {
-  local rc=0
-  git merge-file -q -p "$2" "$1" "$3" > "$4" || rc=$?
-  [ "$rc" != 0 ] || return 0
-  [ "$rc" -lt 128 ] || return 1
-  rc=0; git merge-file -q -p --diff3 --marker-size=40 "$2" "$1" "$3" > "$4.d3" || rc=$?
-  [ "$rc" -lt 128 ] && awk "${@:5}" -f "$(dirname "$(realpath "$0")")/../src/store-sync/merge-plan.awk" "$4.d3" > "$4"
-  rc=$?
-  rm -f "$4.d3"
-  return "$rc"
-}
-
-# cmd_merge_ids <base> <ours> <theirs> <path>: the driver for a project's `.ids` (`id:<code>-<n>`, one
-# line per code), leaving the result in <ours>: the higher n of each code, as `notes ptask` raises it.
-# Two hosts that each minted ids moved it on both sides, and a text merge stopped on the clash.
-cmd_merge_ids() {
-  [ $# -eq 4 ] || die "merge-ids needs <base> <ours> <theirs> <path>"
-  local tmp
-  tmp=$(scratch_mktemp) || return 1
-  cat -- "$2" "$3" | awk '
-    /^id:.+-[0-9]+[[:space:]]*$/ {
-      s = $0; sub(/^id:/, "", s); sub(/[[:space:]]+$/, "", s)
-      match(s, /-[0-9]+$/); c = substr(s, 1, RSTART - 1); n = substr(s, RSTART + 1) + 0
-      if (!(c in top) || n > top[c]) top[c] = n
-    }
-    END { for (c in top) printf "id:%s-%d\n", c, top[c] }' | sort > "$tmp" && cat "$tmp" > "$2"
-  local rc=$?
-  rm -f "$tmp"
-  return "$rc"
-}
-
-# rename_ids <pairs> <kept lines> <file>: <file> with each `<old>\t<new>` id of <pairs> renamed on every line
-# that is not a line of <kept lines> (the base's, and any the other host wrote), as a whole id only.
-rename_ids() {
-  awk -F'\t' 'function rep(s, a, b,   out, i, pre, post) {
-      out = ""
-      while ((i = index(s, a)) > 0) {
-        pre = (i > 1) ? substr(s, i - 1, 1) : ""; post = substr(s, i + length(a), 1)
-        if (pre !~ /[A-Za-z0-9-]/ && post !~ /[0-9]/) { out = out substr(s, 1, i - 1) b } else { out = out substr(s, 1, i + length(a) - 1) }
-        s = substr(s, i + length(a))
-      }
-      return out s
-    }
-    FILENAME == p { from[++n] = $1; to[n] = $2; next }
-    FILENAME == base { inb[$0] = 1; next }
-    { if (!($0 in inb)) for (i = 1; i <= n; i++) $0 = rep($0, from[i], to[i]); print }' \
-    p="$1" base="$2" "$1" "$2" "$3"
-}
-
-# proj_hi <code> <project dir> <rev>...: the highest `id:<code>-<n>` under the project dir at those revs, 0 if none.
-proj_hi() {
-  local code="$1" dir="$2" r hi
-  shift 2
-  hi=$(for r in "$@"; do g grep -h -o -E "id:$code-[0-9]+" "$r" -- "$dir" 2>/dev/null; done | sed 's/.*-//' | sort -n | tail -n 1)
-  echo "${hi:-0}"
-}
-
-# cmd_merge_board <base> <ours> <theirs> <path>: the driver for a project's sheet (`lab/projects/*/*/README.md`,
-# in a profile's `lab/*/projects` tree too), its version sheets (`versions/*.md`, which skip
-# step 1: a row there was moved from a sheet, so an id both sides added is one row) and `outbox.md`, leaving
-# the result in <ours>. A row is its first line, which ends in
-# `<!-- id:<code>-<n> ... -->`, and the indented lines after it. Three steps (ar-6829):
-#  1. An id both sides took for a different row (neither the base has it) is a collision: the notes store has
-#     no one writer for ids, and two hosts minting inside one sync window take the same numbers. This
-#     side's row, the local one, takes the next id past every id of its code in either file and in the
-#     project at HEAD and each remote tip (the other host's row is already published), and every other
-#     mention of the old id on a line this side added (`#after/`, `#of/`, `#from/`) follows it.
-#  2. The text merge, each conflicted hunk settled by merge-plan.awk's `board` rule (settle_merge). The union it
-#     replaced put back outbox lines one host consumed beside the other's append: filed twice (ar-8531).
-#  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's;
-#     when both do, the one whose checkbox moved off the base's, and of two moves the close (ar-6521: a
-#     host's start beat the other host's merged close, and the row stood open with its work landed), else
-#     the first. A reopen of a closed row beats an edit of it. The losing copy's text edit is dropped, logged
-#     as below.
-# So two hosts' rows both stay and the sync goes on. The old id is logged, and once the merge is committed
-# follow_merges points the queue item that worked this side's row at the new id (ar-6517).
-cmd_merge_board() {
-  [ $# -eq 4 ] || die "merge-board needs <base> <ours> <theirs> <path>"
-  local tmp rowid='<!-- id:[a-z][a-z0-9]*-[0-9]+' x y code hi base_hi mb proj
-  tmp=$(scratch_mktemp -d) || return 1
-  local f
-  for f in 1 2 3; do
-    awk -v re="$rowid" 'match($0, re) { print substr($0, RSTART + 8, RLENGTH - 8) "\t" $0 }' "${!f}" > "$tmp/ids.$f"
-  done
-  # Collisions, in this side's order: an id in both files, not in the base, with first lines that differ.
-  : > "$tmp/clash"
-  case "$4" in */versions/*) ;; *)
-    awk -F'\t' 'FILENAME == b { inb[$1] = 1; next } FILENAME == t { th[$1] = $2; next }
-      ($1 in th) && !($1 in inb) && th[$1] != $2 { print $1 }' b="$tmp/ids.1" t="$tmp/ids.3" "$tmp/ids.1" "$tmp/ids.3" "$tmp/ids.2" > "$tmp/clash" ;;
-  esac
-  : > "$tmp/pairs"
-  # The project's folder, `<root>/projects/<lane>/<name>`, under any profile's root.
-  local r=${4#*/projects/}
-  local n=${r#*/}
-  proj=$4
-  case "$4" in */projects/*/*/*) proj=${4%%/projects/*}/projects/${r%%/*}/${n%%/*} ;; esac
-  while read -r x; do
-    [ -n "$x" ] || continue
-    code=${x%-*}
-    # Each file's driver runs on its own, so the new id is a function of the old one and of git's two tips,
-    # never of what a sibling file's run picked: hi (the project's highest id of the code at HEAD and the tip
-    # being merged) plus how far the old id sits past the merge base's highest. Two files of one project
-    # that each held a collision get different new ids that way.
-    hi=$(proj_hi "$code" "$proj" HEAD ${STORE_SYNC_MERGE_REF:-$(g for-each-ref --format='%(refname)' "refs/remotes/*/$BRANCH")})
-    base_hi=0
-    [ -z "${STORE_SYNC_MERGE_REF:-}" ] || {
-      mb=$(g merge-base HEAD "$STORE_SYNC_MERGE_REF" 2>/dev/null) && base_hi=$(proj_hi "$code" "$proj" "$mb"); }
-    if [ "${base_hi:-0}" -gt 0 ] && [ "${x##*-}" -gt "$base_hi" ]; then
-      y="$code-$(( hi + ${x##*-} - base_hi ))"
-    else
-      y="$code-$(( hi + 1 + $(wc -l < "$tmp/pairs") ))"
-    fi
-    printf '%s\t%s\n' "$x" "$y" >> "$tmp/pairs"
-    QUIET=1 log "merge-board: $4: $x was taken on both hosts; this side's row is now $y (its queue item follows once the merge lands)"
-  done < "$tmp/clash"
-  if [ -s "$tmp/pairs" ]; then
-    rename_ids "$tmp/pairs" "$1" "$2" > "$tmp/ours" && cat "$tmp/ours" > "$2" || { rm -rf "$tmp"; return 1; }
-  fi
-  settle_merge "$1" "$2" "$3" "$tmp/out" -v board=1 || { rm -rf "$tmp"; return 1; }
-  awk -v re="$rowid" -F'\t' '
-    # box <line>: its checkbox character, "x" for a closed row
-    function box(s) { return match(s, /^[ \t]*- \[.\]/) ? tolower(substr(s, RSTART + RLENGTH - 2, 1)) : "" }
-    FILENAME == bf { basefirst[$1] = $2; bc[$1]++; next }
-    { L[++n] = $0
-      if (match($0, re)) {
-        cur = substr($0, RSTART + 8, RLENGTH - 8); k[cur]++; curk = k[cur]
-        if (!(cur in basefirst) || basefirst[cur] != $0) changed[cur, curk] = 1
-        rowbox[cur, curk] = box($0)
-        who[n] = cur; ord[n] = curk
-        isrow[n] = 1
-      } else if ($0 ~ /^[ \t]/ || $0 == "") { who[n] = cur; ord[n] = curk; if ($0 != "" && cur != "") hascont[cur, curk] = 1 }
-      else cur = "" }
-    END {
-      for (id in k) if (k[id] > 1 && bc[id] <= 1) {
-        keep[id] = 1; best = -1; bb = (id in basefirst) ? box(basefirst[id]) : ""
-        for (j = 1; j <= k[id]; j++) if ((id, j) in changed) {
-          sc = (rowbox[id, j] != bb) + (rowbox[id, j] == "x" && bb != "x")
-          if (sc > best) { best = sc; keep[id] = j }
-        }
-      }
-      for (i = 1; i <= n; i++) {
-        id = who[i]
-        if (id == "" || !(id in keep)) { print L[i]; continue }
-        if (ord[i] != keep[id]) { if (isrow[i] && !(id in said)) { said[id] = 1; print id > "/dev/stderr" } continue }
-        print L[i]
-        # A settled hunk of two edits of one row puts its note after the last copy, which may be the dropped one.
-        if (isrow[i] && !((id, keep[id]) in hascont))
-          for (j = 1; j <= k[id]; j++) if (j != keep[id] && ((id, j) in hascont)) {
-            for (m = 1; m <= n; m++) if (who[m] == id && ord[m] == j && !isrow[m]) print L[m]
-            break
-          }
-      }
-    }' bf="$tmp/ids.1" "$tmp/ids.1" "$tmp/out" > "$tmp/final" 2> "$tmp/dups" || { rm -rf "$tmp"; return 1; }
-  while read -r x; do QUIET=1 log "merge-board: $4: $x stood twice after the merge; kept one copy"; done < "$tmp/dups"
-  cat "$tmp/final" > "$2"
-  local rc=$?
-  rm -rf "$tmp"
-  return "$rc"
-}
-
-# cmd_merge_lease <base> <ours> <theirs> <path>: the driver for singleton state, leaving the result in
-# <ours>. The lease holder regenerates it every pass, so its copy wins whole: on the holder this side's
-# stands, on a machine another holds it on the other side's does (the holder's, or on its way back from
-# it), and one that cannot tell (no fleet-lease, no live holder known) keeps its own, as `derived` does.
-# Only an edit on both sides reaches a driver; an edit against a delete is settle_lease's, by the same rule.
-cmd_merge_lease() {
-  [ $# -eq 4 ] || die "merge-lease needs <base> <ours> <theirs> <path>"
-  lease_theirs || return 0
-  cat -- "$3" > "$2"
-}
-
-# cmd_merge_mode <base> <ours> <theirs> <path>: the driver for machine-mode.env (bin/machine-mode), leaving the result
-# in <ours>. A mode the human set (no `MODE_BY=clock` line) stands over a clock's write from another machine, which
-# read the mode before that switch reached it (ar-11122). Two clocks, or two hand switches, go by the lease rule.
-cmd_merge_mode() {
-  [ $# -eq 4 ] || die "merge-mode needs <base> <ours> <theirs> <path>"
-  local ours=hand theirs=hand
-  grep -qx 'MODE_BY=clock' "$2" && ours=clock
-  grep -qx 'MODE_BY=clock' "$3" && theirs=clock
-  if [ "$ours" = "$theirs" ]; then cmd_merge_lease "$@"
-  elif [ "$theirs" = hand ]; then cat -- "$3" > "$2"
-  fi
-}
-
-# lease_theirs: exit 0 when another machine holds the fleet lease, so the other side of a merge of singleton state
-# wins; 1 when this machine holds it or cannot tell (no fleet-lease, no live holder known). `fleet-lease held`
-# reads the lease this machine last saw, with no network, as wake_on_pull does; renew refreshes it every minute,
-# so a holder that lost the lease can win for at most that long.
-lease_theirs() {
-  local l rc=0
-  # Under systemd the login PATH is absent, as for notify.
-  l=$(command -v fleet-lease 2>/dev/null) || l="$HOME/.local/bin/fleet-lease"
-  [ -x "$l" ] || return 1
-  "$l" held >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ]
-}
-
-# settle_lease <ref> <merge-tree output>: the merge-tree output again, its tree with each conflict on a `merge=lease`
-# path settled by the lease rule (lease_theirs) and those paths gone from its list: the winning side's copy stands
-# whole, or stays deleted when that side deleted it. A delete against an edit never reaches a merge driver, so the
-# holder's delete of a stale bench/chain.<epoch>.counts against a worker's edit stopped ctl-hel1's sync, and with it
-# every dispatch start, until a hand merge (2026-12-17 13:00, ar-10158). rc 1, nothing printed, when no conflict is
-# on a lease path, or one is a directory on a side (a file/directory clash is a person's call).
-settle_lease() {
-  local ref="$1" tree p win idx t rc=0 leased paths=() lease=() rest=()
-  tree=$(head -n 1 <<<"$2")
-  mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d' | sort -u)
-  [ "${#paths[@]}" -gt 0 ] || return 1
-  mapfile -t lease < <(printf '%s\n' "${paths[@]}" | g check-attr --stdin merge | awk -F': merge: ' '$2 == "lease" { print $1 }')
-  [ "${#lease[@]}" -gt 0 ] || return 1
-  leased=$(printf '%s\n' "${lease[@]}")
-  for p in "${paths[@]}"; do grep -qxF -- "$p" <<<"$leased" || rest+=("$p"); done
-  for p in "${lease[@]}"; do
-    for t in HEAD "$ref"; do
-      [ "$(g cat-file -t "$t:$p" 2>/dev/null || echo blob)" = blob ] || return 1
-    done
-  done
-  win=HEAD; lease_theirs && win=$ref
-  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
-  GIT_INDEX_FILE=$idx g read-tree "$tree" && GIT_INDEX_FILE=$idx g update-index --force-remove -- "${lease[@]}" || rc=1
-  [ "$rc" = 0 ] && { g ls-tree "$win" -- "${lease[@]}" | GIT_INDEX_FILE=$idx g update-index --index-info; } || rc=1
-  [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
-  rm -f "$idx"
-  [ "$rc" = 0 ] || return 1
-  QUIET=1 log "merge: settled ${lease[*]} by the lease rule, keeping $win's side"
-  printf '%s\n' "$t" "${rest[@]}"
-}
-
 remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 ] || ! g remote get-url "$r" >/dev/null 2>&1 || echo "$r"; done; }
-
-# settle_closes <ref> <merge-tree output> <message>: a merge of HEAD and <ref> whose every conflict is
-# either:
-# - a queue item one side closed (queue/done/) and the other moved to another open state, as a rename/
-#   rename no merge driver sees: a worker's session closed its item before the dispatcher's running move
-#   reached it (razer-laptop, 2026-11-21, canary-flee-3be2; ar-268 and ar-1801 on 11-20, ar-3439). The
-#   close wins whole, the rule merge-item applies to two closes.
-# - a queue item one side moved to another state (open or closed) and the other edited in place when
-#   git's rename detector missed the move (short body, <50% similarity), leaving a modify/delete
-#   conflict on the old path (ar-4101). The two copies go through merge-item with the moved one as
-#   ours, so what no rule settles keeps the header that matches the new path.
-# - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
-#   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
-#   furthest state wins (done > review > running > queued): a close whole, as above; an open copy through
-#   merge-item as ours, so the header keys only the nearer move set (dispatch's session:, sessions:) stay.
-#   A move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
-#   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
-#   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
-# - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side then started or closed
-#   (rs conflict-twins): the twin goes and the moved copy stays whole (ar-11323).
-# Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
-# content, so a retry finds it), when any conflict is another kind.
-settle_closes() {
-  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how tmp blob mode twins=()
-  declare -A done_at=() move_from=() twin_of=()
-  tree=$(head -n 1 <<<"$2")
-  mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
-  [ "${#paths[@]}" -gt 0 ] || return 1
-  for p in "${paths[@]}"; do
-    [[ "$p" =~ ^queue/(queued|running|review|done/[^/]+)/[^/]+\.md$ ]] || return 1
-    [[ "$p" = queue/done/* ]] || continue
-    for side in HEAD "$ref"; do
-      g cat-file -e "$side:$p" 2>/dev/null || continue
-      # Two closes of one item are merge-item's call, made already: one it refused stays a conflict.
-      [ -z "${done_at[${p##*/}]:-}" ] || return 1
-      done_at[${p##*/}]="$side $p"
-    done
-  done
-  while read -r p side at; do twin_of[${p##*/}]=1 twins+=("${p##*/}") done_at[${at##*/}]=${done_at[${at##*/}]:-"$side $at"}; done < <(rs conflict-twins "$ref" "$tree" "${paths[@]}")
-  for p in "${paths[@]}"; do
-    base=${p##*/}
-    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] && [ -z "${twin_of[$base]:-}" ] || continue
-    # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
-    [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
-    move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
-  done
-  # A name only: read-tree writes the index, and an empty file is not one.
-  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
-  # Every copy of the item goes, then the closed or merged-moved one comes back.
-  GIT_INDEX_FILE=$idx g read-tree "$tree" &&
-    GIT_INDEX_FILE=$idx g update-index --force-remove -- "${paths[@]}" || rc=1
-  for base in "${!done_at[@]}"; do
-    [ "$rc" = 0 ] || break
-    at=${done_at[$base]}; side=${at%% *}; p=${at#* }
-    keep+=("$base")
-    g ls-tree "$side" -- "$p" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
-  done
-  for base in "${!move_from[@]}"; do
-    [ "$rc" = 0 ] || break
-    # <merge|whole> <winning side> <its path> <losing side> <its path> <base path>
-    read -r how side win other lose bp <<<"${move_from[$base]}"
-    # A clean side of the merge put the winner's or loser's path in the tree: neither may stay as it is.
-    GIT_INDEX_FILE=$idx g update-index --force-remove -- "$win" "$lose" "$bp" || { rc=1; break; }
-    keep+=("$base")
-    if [ "$how" = whole ]; then
-      g ls-tree "$side" -- "$win" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
-      continue
-    fi
-    tmp=$(scratch_mktemp -d) || { rc=1; break; }
-    g cat-file -p "$mb:$bp" > "$tmp/base" 2>/dev/null || : > "$tmp/base"
-    g cat-file -p "$side:$win" > "$tmp/ours" 2>/dev/null || rc=1
-    g cat-file -p "$other:$lose" > "$tmp/theirs" 2>/dev/null || rc=1
-    [ "$rc" = 0 ] && cmd_merge_item "$tmp/base" "$tmp/ours" "$tmp/theirs" "$win" >/dev/null || rc=1
-    [ "$rc" = 0 ] && blob=$(g hash-object -w -- "$tmp/ours") || rc=1
-    rm -rf "$tmp"
-    [ "$rc" = 0 ] || break
-    mode=$(g ls-tree "$side" -- "$win" | awk '{print $1; exit}')
-    printf '%s blob %s\t%s\n' "${mode:-100644}" "$blob" "$win" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
-  done
-  [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
-  rm -f "$idx"
-  [ "$rc" = 0 ] || return 1
-  how="the close kept for"
-  [ "${#move_from[@]}" -eq 0 ] && [ "${#twins[@]}" -eq 0 ] || how=settled
-  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}${twins[*]:+, a twin dropped: ${twins[*]}}"
-}
-
-# move_winner <ref> <merge base> <file name> <conflict path>... -> `<merge|whole> <winning side> <its
-# path> <losing side> <its path> <base path>` for the queue item <file name> that HEAD and <ref> each
-# hold once, at two paths, with every conflict path of it among those and the base's; rc 1 otherwise.
-# A side that left it where the base had it loses to the move, merged (ar-4101); two moves settle to
-# the furthest state (ar-7188), whole when it is a close, merged when both are open (ar-9075).
-move_winner() {
-  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q how
-  shift 3
-  hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
-  [ "$hp" != "$rp" ] || return 1
-  for q in "$@"; do
-    [ "${q##*/}" != "$base" ] || [ "$q" = "$hp" ] || [ "$q" = "$rp" ] || [ "$q" = "$bp" ] || return 1
-  done
-  if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
-  elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
-  else
-    # Both moves go forward from the base (queued < running < review < done); a move back is a decision.
-    rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
-    [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
-    how=merge; [ "$rh" != 3 ] && [ "$rr" != 3 ] || how=whole
-    if [ "$rh" -gt "$rr" ]; then echo "$how HEAD $hp $ref $rp $bp"; else echo "$how $ref $rp HEAD $hp $bp"; fi
-  fi
-}
-
-# item_path <rev> <file name> -> the one path under queue/ (open or closed) that holds <file name> at
-# <rev>; rc 1 when none or more than one does.
-item_path() {
-  local hits
-  hits=$(g ls-tree -r --name-only "$1" -- queue/ |
-    awk -F/ -v b="$2" '$NF == b && /^queue\/(queued|running|review|done\/[^\/]+)\/[^\/]+\.md$/')
-  [ -n "$hits" ] && [ "$(wc -l <<<"$hits")" = 1 ] && printf '%s\n' "$hits"
-}
-
-# state_rank <queue path> -> queued 0, running 1, review 2 (the worker's move past dispatch's, ar-3439),
-# done 3; rc 1 for any other path.
-state_rank() {
-  case "$1" in
-    queue/queued/*) echo 0 ;;
-    queue/running/*) echo 1 ;;
-    queue/review/*) echo 2 ;;
-    queue/done/*) echo 3 ;;
-    *) return 1 ;;
-  esac
-}
-
-# record_kept_closes <ref> <paths>: one chain record line (item-moved to done, chain-event.sh) for each
-# item whose open copy at <paths> (one a line) the merge of HEAD and <ref> dropped beside its close
-# (settle_closes, drop_twins), read from the newest close HEAD now holds. The dropped move was written
-# to the record when it was made, often after the close it lost to, so without this line the record
-# holds the item open while the queue holds it done: fleet-bench pipeline drift. The record keys an
-# item-moved on --item and reads the step it left from `why`; a move to the step an item is at is no
-# step (notes-cli steps.rs), so a close the record already holds is not counted twice.
-# Why: razer-laptop closed after-deploy-3792-ce29a78-dotfiles at 19:53, and the fleet home's reap read
-# its stale copy and requeued it at 19:55; the merge kept the close, and the record kept it queued (ar-6542).
-record_kept_closes() {
-  local p n st f slug
-  local -A closes=() seen=()
-  [ -n "$2" ] || return 0
-  while IFS= read -r p; do closes[${p##*/}]=$p; done < <(g ls-tree -r --name-only HEAD -- queue/done | sort)
-  f=$(scratch_mktemp) || return 0
-  while IFS= read -r p; do
-    [[ "$p" =~ ^queue/(queued|running|review)/([^/]+\.md)$ ]] || continue
-    st=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
-    # A rename/rename lists the base path too, which neither side holds: no copy was dropped there.
-    g cat-file -e "HEAD^1:$p" 2>/dev/null || g cat-file -e "$1:$p" 2>/dev/null || continue
-    [ -n "${closes[$n]:-}" ] && [ -z "${seen[$n]:-}" ] || continue
-    g show "HEAD:${closes[$n]}" > "$f" 2>/dev/null || continue
-    slug=$(fm_get "$f" slug)
-    [ -n "$slug" ] || continue
-    seen[$n]=1
-    chain_event queue item-moved "$(fm_get "$f" project)" "$(fm_get "$f" title)" --item "$slug" --pr "$(fm_get "$f" pr)" \
-      --sha "$(fm_get "$f" merged)" --to "done" --why "$st -> done ($(fm_get "$f" status)): store-sync kept the close over this stale copy"
-  done <<<"$2"
-  rm -f "$f"
-}
 
 # commit_paths <message> <path>...: stage and commit those paths (those that exist), nothing else.
 commit_paths() {
@@ -1052,7 +484,7 @@ merge_ref() {
       MERGE_ERR=$(printf '%s' "$err" | grep -m1 -E '^(error|fatal)' | cut -c1-200)
       return 3
     fi
-    record_kept_closes "$ref" "$DROPPED"
+    rs record-kept-closes "$ref" <<<"$DROPPED"
   elif [ "$trc" = 0 ]; then
     MERGE_ERR="git commit-tree of the merged tree failed"
     return 3
@@ -1226,7 +658,7 @@ cmd_sync() {
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   bulk_done
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
-  exit_trap_add 'write_unlock; wake_on_pull; feed_pulled; follow_merges; reload_on_pull'
+  exit_trap_add 'write_unlock; wake_on_pull; SYNC_BASE=$SYNC_BASE rs feed-pulled; rs follow-merges; reload_on_pull'
 
   local round=0 stuck=0 raced deadline=$((SECONDS + PUSH_RACE_S)) again r rc rs=() head bk
   declare -A down=() why=()
@@ -1272,11 +704,8 @@ cmd_sync() {
 case "${1:-}" in -h | --help) usage; exit 0 ;; esac   # help needs no scratch dir
 scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}, so nothing was synced" >&2; exit 1; }
 case "${1:-}" in
-  merge-ask | merge-hold) rs "$@" ;;
+  merge-* | follow-renumbered) rs "$@" ;;
   join | fresh | gc) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
-  merge-derived | merge-item | merge-note | merge-lesson | merge-plan | merge-overrides | merge-board | merge-ids | merge-lease | merge-mode)
-    v="cmd_${1//-/_}"; shift; "$v" "$@" ;;
-  follow-renumbered) shift; follow_renumbered "$@" ;;
   *) cmd_sync "$@" ;;
 esac
 # Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch

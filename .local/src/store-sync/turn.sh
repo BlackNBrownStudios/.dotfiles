@@ -65,7 +65,7 @@ write_lock() {
   done
 }
 
-# write_unlock: let notes writers go again. Also on exit, before follow_merges' agent-queue rehome,
+# write_unlock: let notes writers go again. Also on exit, before follow-merges' agent-queue rehome,
 # which runs `notes ptask` and would wait on the ptask lock this run holds.
 write_unlock() {
   local i

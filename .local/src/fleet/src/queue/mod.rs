@@ -60,7 +60,7 @@ pub mod planadd;
 mod planafter;
 pub mod planepic;
 pub mod planfile;
-mod planfollow;
+pub(crate) mod planfollow;
 pub mod planhold;
 pub mod planlinkops;
 pub mod planrun;

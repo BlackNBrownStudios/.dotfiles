@@ -25,7 +25,7 @@ const MARK_END: &str = " -->";
 
 /// A phase line's text around its row mark, and the mark's id: `(before, id, after)`, the spaces
 /// before the mark in neither part. A landed tick writes its proof after the mark. The last mark on
-/// the line is the one; a mark in a code span is words about marks. merge-plan.awk's `mark` reads it so.
+/// the line is the one; a mark in a code span is words about marks. store_sync::merge_plan's `mark` reads it so.
 fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
     l.rmatch_indices(ROW_MARK).find_map(|(i, _)| {
         let before = &l[..i];

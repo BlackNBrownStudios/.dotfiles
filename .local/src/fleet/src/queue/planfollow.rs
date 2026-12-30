@@ -1,5 +1,5 @@
 //! `plan-row-follow`: two hosts took one board id, the merge gave this side's row a new one, and the
-//! plan lines that stand for this side's row name it (store-sync's renumber.sh runs it). A line marked with
+//! plan lines that stand for this side's row name it (store-sync follow-merges, store_sync::renumber, runs it). A line marked with
 //! the old id may stand for either row, in one plan or in two, so each is placed by the two rows' briefs,
 //! then by their words. A line neither settles is left and said, never guessed.
 
@@ -141,7 +141,7 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
 }
 
 /// The names of the plans whose `epic:` line follows, and the two rows (`Row::read`).
-pub(super) struct Rows<'a> {
+pub(crate) struct Rows<'a> {
     pub epics: &'a str,
     pub ours: &'a str,
     pub theirs: &'a str,
@@ -158,7 +158,7 @@ const LASTING: [ErrorKind; 3] = [
 /// plan written, `unsure\t<plan>` for each with a line that could be either row's, `unread\t<plan> <why>` for one
 /// no retry mends (gone, no permission, not UTF-8). 1 when a plan could not be written else, so the caller runs
 /// it again. A plan with nothing to change is not opened.
-pub(super) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i32, Vec<String>) {
+pub(crate) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i32, Vec<String>) {
     let (ours, theirs) = (Row::read(rows.ours), Row::read(rows.theirs));
     let placed = place(old, new, &ours, &theirs, files);
     let (mut rc, mut said) = (0, Vec::new());

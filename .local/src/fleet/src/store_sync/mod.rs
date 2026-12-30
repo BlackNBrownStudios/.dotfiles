@@ -3,8 +3,7 @@
 //! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
 //!
 //! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
-//! and `lost/` live) and HOST_TAG (the log's host), plus STORE_SYNC_BIN (the engine itself, whose merge-item a
-//! requeue runs). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
+//! and `lost/` live), HOST_TAG (the log's host) and STORE_NAME (`agent` or `notes`). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
 
 pub mod drivers;
 pub mod feed;
@@ -25,7 +24,6 @@ pub struct Ctx {
     pub store: PathBuf,
     pub sync_dir: PathBuf,
     pub host: String,
-    pub bin: PathBuf,
     /// STORE_NAME: `agent` (the default) or `notes`.
     pub name: String,
 }
@@ -40,7 +38,6 @@ impl Ctx {
             store: need("STORE")?.into(),
             sync_dir: need("SYNC_DIR")?.into(),
             host: crate::var("HOST_TAG"),
-            bin: crate::var("STORE_SYNC_BIN").into(),
             name: crate::env_set("STORE_NAME").unwrap_or_else(|| "agent".into()),
         })
     }

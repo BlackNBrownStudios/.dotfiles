@@ -100,10 +100,8 @@
 .local/src/skill-drift/lib/static.sh 201
 .local/src/skill-drift/lib/usage.sh 143
 .local/src/store-sync/backup-pace.sh 104
-.local/src/store-sync/feed-pulled.sh 59
 .local/src/store-sync/fresh.sh 56
 .local/src/store-sync/join.sh 133
-.local/src/store-sync/renumber.sh 104
 .local/src/tmux/lib/worktree-archive.sh 190
 .local/src/tmux/lib/worktree-done.sh 192
 .local/src/tmux/lib/worktree-new.sh 160

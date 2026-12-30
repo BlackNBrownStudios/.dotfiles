@@ -1,5 +1,5 @@
 //! `agent-core store-sync <verb>`: store-sync's git-object rules ([`crate::store_sync`]) for the bash engine, which
-//! calls them through its `rs` with STORE, SYNC_DIR, HOST_TAG and STORE_SYNC_BIN set.
+//! calls them through its `rs` with STORE, SYNC_DIR, HOST_TAG and STORE_NAME set.
 //!
 //! - `merge-ask B O T P`, `merge-hold B O T P`: git's `ask` and `hold` merge drivers; 0 with the merge in O, 1 a
 //!   conflict
