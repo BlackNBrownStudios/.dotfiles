@@ -267,6 +267,17 @@ fn pane(a: &App, others: bool, cl: Option<&Result<Changelog, String>>, w: usize)
         .collect()
 }
 
+/// The app's context lines as `app_status` builds them, each a link, for one tripped watch.
+fn firing_context() -> Vec<hub_core::session_page::Part> {
+    let w = hub_core::fleet::runner::Watch {
+        watch: "alpha-spend".into(),
+        project: "alpha".into(),
+        state: "TRIP".into(),
+        ..Default::default()
+    };
+    hub_core::app_status::context("alpha", &[w])
+}
+
 #[test]
 fn the_pane_says_the_apps_checks_as_its_web_page_does() {
     use hub_core::app_status::{AppStatus, Check, Day, Incident};
@@ -283,15 +294,7 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
         banner: hub_core::display::Shown::note("Partial outage: api"),
         level: Level::Bad,
         newest: Some(AT - 120),
-        context: hub_core::app_status::context(
-            "alpha",
-            &[hub_core::fleet::runner::Watch {
-                watch: "alpha-spend".into(),
-                project: "alpha".into(),
-                state: "TRIP".into(),
-                ..Default::default()
-            }],
-        ),
+        context: firing_context(),
         checks: vec![Check {
             check_name: "api".into(),
             gatus_group: "alpha".into(),
