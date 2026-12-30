@@ -39,6 +39,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("asks", super::asks::verb),
     ("room", super::room::verb),
     ("gates", super::gate_rows::gates),
+    ("guards", super::guards::verb),
     ("board", super::board_run::verb),
     ("models", super::models_run::models_verb),
     ("effect", super::models_run::effect_verb),

@@ -158,6 +158,11 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
+    // the one denial record every hook appends to (.claude/hooks/hooklib.py record); `guards` reads it
+    (
+        "BENCH_DENIALS",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/guards/denials.jsonl",
+    ),
     ("PRIO_SAMPLE", "3"),
     ("CHAIN_DAYS", "7"),
     ("CHAIN_LOCK_WAIT_S", "600"),

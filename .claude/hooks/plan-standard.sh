@@ -25,6 +25,8 @@ deny() {
   # gate: hook-plan-standard
   jq -nc --arg r "$1" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+  # the one denial record (hooklib.py record), fail-open
+  python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hooklib.py" record "$1" <<<"$INPUT" 2>/dev/null || true
   exit 0
 }
 

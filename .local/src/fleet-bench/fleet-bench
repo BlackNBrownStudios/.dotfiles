@@ -55,6 +55,9 @@
 #                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
 #                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
 #                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
+#   fleet-bench guards [--days N] [--json]
+#                                each guard's denials over N days (30) from the one denial record the hooks append to
+#                                (BENCH_DENIALS, .claude/hooks/hooklib.py record): denials, sessions, last, and when the record starts
 #   fleet-bench kept-step        refresh the one kept read most due, as each sample does (kept_run.rs); off the lease
 #                                holder kpi is skipped, its read being the holder's. dotfiles-autopull runs it on every machine
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
