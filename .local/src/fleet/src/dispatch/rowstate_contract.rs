@@ -31,6 +31,7 @@ pub(super) struct Skip {
     pub(super) rule: String,
     /// The capability it names, empty on an agent-only verdict.
     pub(super) capability: String,
+    pub(super) agent_only: bool,
     /// The rest of it reads as one the judge would start: S or M, clear, agent-only, one area.
     pub(super) fits: bool,
     pub(super) reason: Option<String>,
@@ -139,17 +140,18 @@ fn human(live: bool, why: impl Into<String>) -> State {
 }
 
 /// A line on the decision sheet recommends the human sheet only when the act names a capabilities.md
-/// key (ar-7830); `board owner` refuses the move without one, so a row with no key stays on the agent
-/// board as a shaping item whose reason names what is missing (ar-12265).
+/// key (ar-7830): `board owner` refuses that move without one (ar-12185), so a line with no key
+/// recommends start, the move that is allowed (ar-12265).
 fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
-    if capability.is_empty() {
-        return shape(format!("{}, and it names no capability key", why.into())).with("rule", rule);
-    }
+    let rec = match capability {
+        "" => "start".to_string(),
+        c => format!("sheet, capability: {c}"),
+    };
     st("human", "the decision sheet, by route", false, why)
         .with("move", "sheet")
         .with("rule", rule)
         .with("cap", capability)
-        .with("rec", format!("sheet, capability: {capability}"))
+        .with("rec", rec)
 }
 
 fn shape(why: impl Into<String>) -> State {
@@ -648,6 +650,8 @@ impl<'a> Row<'a> {
                 shape(format!("{why}, and its human step is {ask}"))
                     .with("rec", "ask")
                     .with("cap", cap)
+            } else if skip.rule == "compliance" && !skip.agent_only {
+                sheet(why, &skip.rule, "")
             } else {
                 shape(format!("{why}, and it names no person"))
             }
@@ -699,9 +703,8 @@ impl<'a> Row<'a> {
         s.after(self.after())
     }
 
-    /// A row whose only fault is a secret nobody asked for stays on the agent board with no move: no
-    /// capabilities.md key covers it, so it is no sheet line, and its reason names the secret and
-    /// recommends an ask (mighty-dawn P12, ar-12265).
+    /// A row whose only fault is a secret nobody asked for joins the decision sheet, its line naming
+    /// the secret (mighty-dawn P12).
     fn secret_sheet(&self) -> State {
         let entry = |t: &&str| t["rbw/".len()..].trim_start_matches('/').to_string();
         let entries: Vec<String> = self.unasked.iter().map(entry).collect();
@@ -713,9 +716,7 @@ impl<'a> Row<'a> {
         if self.off.starts_with("kind ") {
             why += &format!("; {}", self.off);
         }
-        st("waits", "an ask for its secret, by a session", false, why)
-            .with("rule", "rbw")
-            .with("rec", "ask")
+        sheet(why, "rbw", "")
     }
 
     /// A row its project, its kind or the worker list holds: it waits on nothing but that, or on a gate
@@ -1024,6 +1025,7 @@ mod tests {
         let skip = Skip {
             rule: "compliance".into(),
             capability: String::new(),
+            agent_only: false,
             fits: true,
             reason: None,
             call: "c1".into(),
@@ -1193,6 +1195,7 @@ mod tests {
             skip: Some(Skip {
                 rule: rule.into(),
                 capability: capability.into(),
+                agent_only: false,
                 fits: true,
                 reason: Some("after gm-1".into()),
                 call: "c1".into(),
@@ -1225,8 +1228,15 @@ mod tests {
                 "gm-4 human false sheet",
                 "gm-5 shaping false shape",
                 "gm-6 skipped false ",
-                "gm-7 shaping false shape",
+                "gm-7 human false sheet",
             ]
         );
+    }
+
+    #[test]
+    fn a_sheet_line_recommends_the_human_sheet_only_with_a_capability_key() {
+        assert_eq!(sheet("w", "auth", "").said("rec"), Some("start"));
+        let keyed = sheet("w", "auth", "physical");
+        assert_eq!(keyed.said("rec"), Some("sheet, capability: physical"));
     }
 }
