@@ -6,8 +6,8 @@
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
 use super::{
-    answer, check, delay, deliver, judge, learn, post, relay, reopen, settle, state, trace, view,
-    EX_BAD_CALL,
+    answer, check, delay, deliver, judge, learn, pause, post, relay, reopen, settle, state, trace,
+    view, EX_BAD_CALL,
 };
 
 fn env() -> Result<Env, String> {
@@ -78,6 +78,7 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "answer" => Ok((String::new(), relay::cli(&env()?, &rest(c)))),
         "said" => Ok((String::new(), relay::said(&rest(c)))),
+        "paused" => Ok(told(pause::paused(&env()?.root, &rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),
         "drop" => Ok(told(settle::drop(&env()?, &rest(c)))),
         "restore" => Ok(told(state::restore_ask(&env()?.root, w(0)))),
