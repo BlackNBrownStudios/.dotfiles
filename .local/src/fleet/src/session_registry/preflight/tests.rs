@@ -356,7 +356,7 @@ fn only_other_projects_holds_give_the_count_line_alone_and_no_holds_no_block() {
 
 #[test]
 fn a_dotfile_in_the_holds_dir_is_not_a_hold() {
-    let mut fx = Fx::new("pf-dotlock");
+    let fx = Fx::new("pf-dotlock");
     fx.hold(".lock", "");
     let none = fx.start();
     assert!(
