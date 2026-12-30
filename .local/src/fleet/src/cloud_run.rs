@@ -140,7 +140,7 @@ fn await_pr(
     slug: &str,
     repo: &str,
     started: &str,
-    url: &str,
+    url: Option<&str>,
     timeout_min: u64,
     poll: u64,
 ) -> Option<String> {
@@ -157,7 +157,7 @@ fn await_pr(
             eprintln!("{TOOL}: the PR store cannot answer for {repo}: {said}");
         }
         if crate::clock::now() >= deadline {
-            let shown = if url.is_empty() { "unknown" } else { &url };
+            let shown = url.unwrap_or("unknown");
             note(
                 slug,
                 &format!("cloud session {shown} opened no PR in {timeout_min} min"),
@@ -199,15 +199,10 @@ pub fn main(args: &[String]) -> i32 {
     if let Some(u) = &url {
         note(slug, &format!("cloud session {u}"));
     }
-    let url = url.unwrap_or_default();
-    let shown = if url.is_empty() {
-        "no session URL"
-    } else {
-        &url
-    };
+    let shown = url.as_deref().unwrap_or("no session URL");
     println!("{TOOL}: {shown}; waiting for the PR with the line \"Item: {slug}\" in {repo}");
 
-    let Some(pr) = await_pr(slug, repo, &started, &url, timeout_min, poll) else {
+    let Some(pr) = await_pr(slug, repo, &started, url.as_deref(), timeout_min, poll) else {
         return 1;
     };
     // AQ_PR_PROVEN: the PR store is the forge's own list, and the PR was picked by its Item: line (agent-queue set's
