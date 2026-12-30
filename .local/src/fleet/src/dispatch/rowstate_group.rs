@@ -3,7 +3,7 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
-use agent_core::board_count::{BLOCKED, DEAD_GATE, QUEUED, READY, SCHEDULED, STARTED};
+use agent_core::board_count::{group_of, DEAD_GATE, NEXT, QUEUED, STARTED};
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -35,9 +35,12 @@ pub(super) struct Group {
 
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
-const KINDS: [(&str, &str); 6] = [
+const KINDS: [(&str, &str); 8] = [
     ("ask/", "ask"),
     ("rbw/", "secret"),
+    // the two holds only the human lifts (Contract::gated)
+    ("hold/row-", "held"),
+    ("hold/human-", "held"),
     ("hold/", "hold"),
     ("after/", "row"),
     ("pr/", "pr"),
@@ -45,12 +48,11 @@ const KINDS: [(&str, &str); 6] = [
 ];
 
 fn waits(reason: &'static str, on: impl Into<String>) -> Group {
-    let group = match reason {
-        "date" => SCHEDULED,
-        _ => BLOCKED,
-    };
-    let on = on.into();
-    Group { group, reason, on }
+    Group {
+        group: group_of(reason),
+        reason,
+        on: on.into(),
+    }
 }
 
 /// What a gate names once its kind is off: an ask by its id alone, without its `/line`.
@@ -77,10 +79,10 @@ pub(super) fn of(f: &Facts) -> Group {
         on: String::new(),
     };
     match f.state {
-        "started" if f.queued => return plain(READY, QUEUED),
+        "started" if f.queued => return plain(NEXT, QUEUED),
         // a story row's work is an item in the queue already
         "started" | "story" => return plain(STARTED, ""),
-        "ready" => return plain(READY, ""),
+        "ready" => return plain(NEXT, ""),
         "parent" => return waits("child", ""),
         _ => {}
     }
@@ -117,6 +119,7 @@ pub(super) fn held(open: Vec<(&str, bool)>) -> Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_count::{ON_HUMAN, PLANNED, SCHEDULED, STUCK};
 
     type Said = (&'static str, &'static str, String);
 
@@ -146,7 +149,7 @@ mod tests {
         );
         assert_eq!(
             read("waits", &[at, "after/gm-1", "after/gm-2"]),
-            is(BLOCKED, "row", "gm-1, gm-2")
+            is(PLANNED, "row", "gm-1, gm-2")
         );
         let planned = Facts {
             state: "waits",
@@ -154,10 +157,23 @@ mod tests {
             besides: Some(("plan", "")),
             ..Facts::default()
         };
-        assert_eq!(said(&planned), is(BLOCKED, "plan", ""));
+        assert_eq!(said(&planned), is(PLANNED, "plan", ""));
         assert_eq!(
             read("human", &["ask/a1/line", at]),
-            is(BLOCKED, "ask", "a1")
+            is(ON_HUMAN, "ask", "a1")
+        );
+    }
+
+    #[test]
+    fn a_hold_only_the_human_lifts_is_theirs_and_any_other_is_planned() {
+        assert_eq!(
+            read("human", &["hold/row-gm-1"]),
+            is(ON_HUMAN, "held", "gm-1")
+        );
+        assert_eq!(read("human", &["hold/human-x"]), is(ON_HUMAN, "held", "x"));
+        assert_eq!(
+            read("waits", &["hold/deploy"]),
+            is(PLANNED, "hold", "deploy")
         );
     }
 
@@ -174,17 +190,17 @@ mod tests {
         };
         assert_eq!(
             dead("at/2026-13-01", &[]),
-            is(BLOCKED, "gate", "at/2026-13-01")
+            is(STUCK, "gate", "at/2026-13-01")
         );
         assert_eq!(
             dead("ask/a1/yes", &["ask/a2", "after/gm-1"]),
-            is(BLOCKED, "gate", "ask/a1/yes")
+            is(STUCK, "gate", "ask/a1/yes")
         );
     }
 
     #[test]
     fn a_row_worked_or_ready_waits_on_nothing_whatever_its_gates() {
-        for (state, group) in [("started", STARTED), ("story", STARTED), ("ready", READY)] {
+        for (state, group) in [("started", STARTED), ("story", STARTED), ("ready", NEXT)] {
             assert_eq!(read(state, &["after/gm-1"]), is(group, "", ""));
         }
         assert_eq!(read("parent", &[]).1, "child");
@@ -193,6 +209,6 @@ mod tests {
             queued: true,
             ..Facts::default()
         };
-        assert_eq!(said(&queued), is(READY, QUEUED, ""));
+        assert_eq!(said(&queued), is(NEXT, QUEUED, ""));
     }
 }

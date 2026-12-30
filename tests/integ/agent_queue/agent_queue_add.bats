@@ -110,7 +110,7 @@ load 'common'
   c="$("$AQ" show c --json)"
   [ "$(jq -r '.hold // "none"' <<<"$c")" = none ]
   [ "$(jq -r .ready <<<"$c")" = 2026-11-07T02:00:00Z ]
-  [ "$(jq -r .hold <<<"$("$AQ" show n --json)")" = at:23:59 ]
+  [ "$(jq -r .hold <<<"$("$AQ" show n --json)")" = at/2359 ]
   [ "$(jq -r .weight <<<"$("$AQ" show p --json)")" = heavy ]
   [ "$(jq -r .weight <<<"$("$AQ" show q --json)")" = heavy ]
 }

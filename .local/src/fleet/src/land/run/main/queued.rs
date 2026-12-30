@@ -78,7 +78,7 @@ fn validated(s: &Script, author: &str, rc: i32, why: &str) -> Result<(), Stop> {
     l.merge()
 }
 
-const HELD_ON_ASK: &str = r#"{"state":"queued","hold":"ask:a-1","project":"dotfiles"}"#;
+const HELD_ON_ASK: &str = r#"{"state":"queued","hold":"ask/a-1","project":"dotfiles"}"#;
 
 /// ar-10109, ar-10131: #5930 idled 24h, its author item held on an unrelated ask and nobody re-landing the PR.
 #[test]

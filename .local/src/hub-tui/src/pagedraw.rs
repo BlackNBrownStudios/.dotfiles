@@ -2,6 +2,7 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
+use hub_core::boards::HourGrid;
 use hub_core::view::{Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tone, Unit};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -13,6 +14,11 @@ use crate::machinetab::BLOCKS;
 /// The width of a field's label column, as the longest label.
 // mechanism: a display width the field labels line up on, not an operator choice.
 const LABEL: usize = 14;
+
+/// The hour grid's project column: its floor, and the width it never passes.
+// mechanism: a display width, the names cut before the hours, not an operator choice.
+const GRID_NAME: (usize, usize) = (8, 24);
+
 /// The terminal width a column's cap is set for; a wider one grows a growing cap by half of each
 /// column it adds.
 // mechanism: the narrowest terminal the hub is laid out for.
@@ -547,10 +553,56 @@ impl Draw<'_> {
             .collect()
     }
 
+    /// A chart's numbers under its name: a row per project, busiest first, an hour with none as
+    /// `.`, and the `merged` total last. The name and then the totals give up their
+    /// room before an hour does.
+    fn hour_grid(&self, name: &str, g: &HourGrid, out: &mut Vec<Line<'static>>) {
+        // A width of 0 is no limit, as in `fit::Table::fit`.
+        let w = if self.w == 0 { usize::MAX } else { self.w };
+        let hours = 3 * g.hours.len() + 5;
+        let name_w = g
+            .rows
+            .iter()
+            .map(|r| fit::len(&r.project))
+            .fold("merged".len(), usize::max)
+            .min(GRID_NAME.1)
+            .min(w.saturating_sub(hours).max(GRID_NAME.0));
+        let fits = name_w + hours <= w;
+        let row = |name: &str, counts: &[usize]| {
+            let cells: String = counts
+                .iter()
+                .map(|n| match n {
+                    0 => "  .".to_string(),
+                    n => format!("{n:>3}"),
+                })
+                .collect();
+            let name: String = name.chars().take(name_w).collect();
+            let all: usize = counts.iter().sum();
+            let all = if fits {
+                format!("{all:>5}")
+            } else {
+                String::new()
+            };
+            format!("{name:<name_w$}{cells}{all}")
+        };
+        let head: String = g.hours.iter().map(|h| format!(" {h:02}")).collect();
+        let mut push = |t: String, s: Style| out.push(self.line(vec![Span::styled(t, s)]));
+        push(name.to_string(), self.p.head());
+        let all = if fits { "  all" } else { "" };
+        push(format!("{:<name_w$}{head}{all}", "hour"), self.p.dim());
+        for r in &g.rows {
+            push(row(&r.project, &r.counts), Style::new());
+        }
+        push(row("merged", &g.total), self.p.head());
+    }
+
     /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour
     /// (a toned bar in its tone), the rest dim, a day with no figure as a gap mark, and the picked
     /// bar highlighted with its words under the axis. Too narrow for every bar, it keeps the newest.
     fn chart(&self, c: &Chart, out: &mut Vec<Line<'static>>) {
+        if let Some(g) = &c.numbers {
+            return self.hour_grid(c.name.full(), g, out);
+        }
         let room = self.w.saturating_sub(9).max(1);
         let bars = &c.bars[c.bars.len().saturating_sub(room)..];
         if bars.iter().all(|b| b.none) {

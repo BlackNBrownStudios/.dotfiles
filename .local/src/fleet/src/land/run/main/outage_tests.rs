@@ -170,7 +170,7 @@ fn a_rerun_on_a_merged_pr_recalls_the_line_and_files_the_tests_run_from_it() {
     s.ok("outage-recall", &format!("{LINE}\n"));
     s.ok(
         "outage-record",
-        "outage-ci-42-r\nat:2026-12-29T10:00\ntests.yml on main\ncheck(ci): run tests.yml on main for o/r#42\no/r#42 merged.",
+        "outage-ci-42-r\nat/2026-12-29/1000\ntests.yml on main\ncheck(ci): run tests.yml on main for o/r#42\no/r#42 merged.",
     );
     s.ok("agent-queue add", "outage-ci-42-r");
     let mut l = outage(&s);

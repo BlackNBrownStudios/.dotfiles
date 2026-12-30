@@ -711,7 +711,7 @@ tags: validate" --project game --from shepherd "validate a"
   assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
   assert_called "ptask game --owner agent tag --add ask/o1/go gm-4"
   # A gate on an ask that does not exist goes nowhere: the row goes back with no gate.
-  assert_not_called "ask/m1"
+  assert_not_called "tag --add ask/m1"
   # A gated row goes back into its sheet's Waiting; the row with no gate goes back on the board.
   for r in gm-1 gm-2 gm-4; do assert_called "ptask game --owner agent wait --unstart $r"; done
   assert_called "ptask game --owner agent unstart gm-3"
