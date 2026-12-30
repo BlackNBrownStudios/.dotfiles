@@ -728,24 +728,42 @@ mod tests {
     fn the_grid_is_two_across_at_eighty_and_four_from_one_sixty() {
         let all = hub_core::cards::grid(&Default::default());
         let at80 = grid_text(&all, 80);
-        // Fourteen cards, two across: seven rows of four lines and a blank.
-        assert_eq!(at80.len(), 7 * 5, "{at80:#?}");
-        assert!(at80[0].starts_with("HEALTH  - reading") && at80[0].contains("FLOW  - reading"));
-        assert_eq!(at80[0].find("FLOW"), Some(39 + 2), "{:?}", at80[0]);
-        assert!(at80[5].starts_with("INBOX") && at80[5].contains("TASKS"));
-        assert!(at80[20].starts_with("ALERTS") && at80[20].contains("COSTS"));
-        assert!(at80[25].starts_with("TRADER") && at80[25].contains("RELEASES"));
-        assert!(at80[30].starts_with("SCHEDULES") && at80[30].contains("PROJECTS"));
+        // Fifteen cards, including Providers, two across in eight rows.
+        assert_eq!(at80.len(), 8 * 5, "{at80:#?}");
+        assert!(
+            at80[0].starts_with("HEALTH  - reading") && at80[0].contains("PROVIDERS  - reading")
+        );
+        assert_eq!(at80[0].find("PROVIDERS"), Some(39 + 2), "{:?}", at80[0]);
+        for (i, first, second) in [
+            (5, "FLOW", "INBOX"),
+            (10, "TASKS", "QUEUE"),
+            (15, "SESSIONS", "CI"),
+            (20, "DONE TODAY", "ALERTS"),
+            (25, "COSTS", "TRADER"),
+            (30, "RELEASES", "SCHEDULES"),
+        ] {
+            assert!(
+                at80[i].starts_with(first) && at80[i].contains(second),
+                "{}",
+                at80[i]
+            );
+        }
+        assert!(at80[35].starts_with("PROJECTS"));
         assert!(at80.iter().all(|l| l.chars().count() <= 80));
         let at160 = grid_text(&all, 160);
         assert_eq!(at160.len(), 4 * 5);
+        assert!(at160[0].contains("PROVIDERS") && at160[0].contains("INBOX"));
         assert!(
-            at160[0].contains("TASKS")
+            at160[5].starts_with("TASKS")
                 && at160[5].contains("SESSIONS")
-                && at160[5].contains("DONE")
+                && at160[5].contains("CI")
         );
-        assert!(at160[10].starts_with("ALERTS") && at160[10].contains("RELEASES"));
-        assert!(at160[15].starts_with("SCHEDULES") && at160[15].contains("PROJECTS"));
+        assert!(at160[10].starts_with("DONE TODAY") && at160[10].contains("TRADER"));
+        assert!(
+            at160[15].starts_with("RELEASES")
+                && at160[15].contains("SCHEDULES")
+                && at160[15].contains("PROJECTS")
+        );
         assert!(at160.iter().all(|l| l.chars().count() <= 160));
     }
 

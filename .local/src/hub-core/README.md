@@ -27,12 +27,12 @@ Ask answer, park and unpark, and proposal accept and reject are action rows too.
 
 ## Module map
 
-Each module's first `//!` line says what it reads and for which part; this map only groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.
+Each module's first `//!` line says what it reads and for which part; this map groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.
 
 | Part | Modules |
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
-| Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
+| Home | `home`, `opening`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `holder`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `changes`, `day`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `fleet_switch`, `flow`, `pipeline`, `dispatch_now`, `pass_health` |
