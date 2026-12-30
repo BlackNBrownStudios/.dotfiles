@@ -109,14 +109,20 @@ pub fn blank(cell: &str) -> bool {
     cell.is_empty() || cell == "-" || BLANKS.contains(&cell)
 }
 
-/// A version read as a whole commit hash is said as its 7-char short form, as a tag is said whole.
+/// A version read as a whole 40-char commit hash is said as its 7-char short form, as a tag is said whole.
 fn short_version(v: &str) -> String {
-    let hash = matches!(v.len(), 40 | 64) && v.bytes().all(|b| b.is_ascii_hexdigit());
+    let hash = v.len() == 40 && v.bytes().all(|b| b.is_ascii_hexdigit());
     if hash {
         crate::run_detail::short_sha(v).to_string()
     } else {
         v.to_string()
     }
+}
+
+/// Versions as one cell: each said short, comma-joined.
+fn said(vs: &[String]) -> String {
+    let v: Vec<String> = vs.iter().map(|v| short_version(v)).collect();
+    v.join(", ")
 }
 
 impl Side {
@@ -192,7 +198,7 @@ impl Deploys {
     fn prev_text(&self, none: &str) -> String {
         match (&self.error, &self.prev) {
             (Some(_), _) => NOT_READ.into(),
-            (None, Some(v)) => v.clone(),
+            (None, Some(v)) => short_version(v),
             (None, None) => none.into(),
         }
     }
@@ -322,10 +328,10 @@ impl Release {
         }
     }
 
-    /// The version live here, else the one pinned, said short (`short_version`).
+    /// The version live here, else the one pinned, as the collector read it.
     fn version(&self) -> Option<String> {
         let v = self.live.version.as_ref().or(self.pinned.version.as_ref());
-        v.map(|v| short_version(v))
+        v.cloned()
     }
 
     /// Nothing about this channel asks for attention.
@@ -1065,7 +1071,7 @@ fn app(
                     vs.push(v);
                 }
             }
-            let vs = vs.join(", ");
+            let vs = said(&vs);
             if h.implicit {
                 vs
             } else {

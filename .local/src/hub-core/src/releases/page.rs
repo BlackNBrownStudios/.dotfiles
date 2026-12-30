@@ -515,7 +515,12 @@ fn channel(r: &Release, now: i64) -> Vec<Part> {
         out.extend(field("Deploys", &text, Tone::Warn));
     }
     for d in &r.deploys.history {
-        let text = format!("{} {} {}", clock(d.at, now), d.version, d.state);
+        let text = format!(
+            "{} {} {}",
+            clock(d.at, now),
+            super::short_version(&d.version),
+            d.state
+        );
         let mut runs = vec![Run::new(&text, Tone::warn_if(d.failed(), Tone::Plain))];
         let url = https(d.url.as_deref().unwrap_or(""));
         runs.extend((!url.is_empty()).then(|| run_to("run", url, Tone::Plain)));
