@@ -64,7 +64,7 @@ function viewRow(r, cols, order) {
 
 // A table's labels for tblHead. Its columns are drawn in the description's order (a cut puts its
 // key column first), each one the view's summary carries.
-const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : ""]]));
+const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : "", !!c.named]]));
 
 // A table's rows under its head, or its empty words, then what it leaves out. `under(r, n)` is
 // what the tab draws below a row across its n columns (an opened row's detail).

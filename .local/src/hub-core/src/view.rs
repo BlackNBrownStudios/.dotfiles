@@ -301,7 +301,9 @@ pub struct Table {
 /// (0: none) and the cap it grows to by half of each column a wider terminal adds (0: fixed),
 /// the least width it keeps when it takes the room the others leave (0: it does not), and when it
 /// drops as the terminal narrows (lower stays longer; 0 never drops). The web wraps a column that
-/// takes the room left, so it is sent; the widths are the terminal's alone.
+/// takes the room left, so it is sent; the widths are the terminal's alone. A named column is
+/// worded with its header on a phone card ("failed 2"), where a bare count would not say what it
+/// counts.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
 pub struct Col {
     pub key: &'static str,
@@ -316,6 +318,8 @@ pub struct Col {
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
 }
 
 impl Col {
@@ -336,6 +340,14 @@ impl Col {
     /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
     pub fn grows(self, cap: usize, grow: usize) -> Col {
         Col { cap, grow, ..self }
+    }
+
+    /// Worded with its header on a phone card.
+    pub fn named(self) -> Col {
+        Col {
+            named: true,
+            ..self
+        }
     }
 
     /// Takes the room the other columns leave, never under `least`.
