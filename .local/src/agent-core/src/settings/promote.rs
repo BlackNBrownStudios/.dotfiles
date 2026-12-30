@@ -34,19 +34,6 @@ pub fn edited(
     }
 }
 
-/// Make that edit of FILE, which is left as it was on Err.
-pub fn edit(
-    file: &Path,
-    op: &str,
-    arg: &str,
-    key: &str,
-    val: &str,
-    ty: &str,
-) -> Result<(), String> {
-    let out = edited(file, op, arg, key, val, ty)?;
-    crate::files::replace(file, out).map_err(|e| format!("cannot write it: {e}"))
-}
-
 /// The `default` and `conf` edits of a JSON file's TEXT (DOC its value).
 fn json_edit(
     text: &str,
@@ -239,23 +226,19 @@ pub fn conf_line_edit(text: &str, name: &str, val: &str, add: bool) -> Result<St
 mod tests {
     use super::*;
 
-    /// `edited` writes nothing, and `edit`'s temp follows no link planted beside the file.
+    /// The edit is text only: the file it reads stays as it was, and nothing is left beside it.
     #[test]
-    fn an_edit_never_writes_through_a_link_beside_the_file() {
-        let d = std::env::temp_dir().join(format!("promote-link.{}", std::process::id()));
+    fn an_edit_writes_nothing() {
+        let d = std::env::temp_dir().join(format!("promote-edited.{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let (f, victim) = (d.join("c.conf"), d.join("victim"));
+        let f = d.join("c.conf");
         std::fs::write(&f, "PACE=3\n").unwrap();
-        std::fs::write(&victim, "mine\n").unwrap();
-        std::os::unix::fs::symlink(&victim, d.join("c.conf.new")).unwrap();
         assert_eq!(
             edited(&f, "line", "PACE", "pace", "5", "int").unwrap(),
             "PACE=5\n"
         );
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "PACE=3\n");
-        edit(&f, "line", "PACE", "pace", "5", "int").unwrap();
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "PACE=5\n");
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine\n");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

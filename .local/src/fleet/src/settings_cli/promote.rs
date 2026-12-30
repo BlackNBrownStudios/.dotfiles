@@ -7,10 +7,7 @@ use super::{die, Cx, Done, Stop};
 use crate::checkout_work::git;
 use crate::json::{self, Value};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
-use agent_core::settings::{
-    promote::{edit, edited},
-    Settings,
-};
+use agent_core::settings::{promote::edited, Settings};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -326,7 +323,11 @@ impl<'a> Promote<'a> {
             return self.fail(format!("cannot cut {branch} from {base} in {} (a branch of that name is left from an earlier promote: delete it)", r.top));
         }
         for e in edits.iter().filter(|e| e.top == r.top) {
-            if let Err(why) = edit(&wt.join(&e.rel), &e.op, &e.arg, key, &self.val, &self.ty) {
+            let file = wt.join(&e.rel);
+            let wrote = edited(&file, &e.op, &e.arg, key, &self.val, &self.ty).and_then(|text| {
+                agent_core::files::replace(&file, text).map_err(|e| format!("cannot write it: {e}"))
+            });
+            if let Err(why) = wrote {
                 return self.undo(
                     top,
                     &wt,
