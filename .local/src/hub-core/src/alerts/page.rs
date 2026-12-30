@@ -650,9 +650,8 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
     );
     let n = spooled.len();
     if n > 0 {
-        let s = if n == 1 { "" } else { "s" };
         parts.push(Part::line(
-            &format!("{n} page{s} waiting for ntfy"),
+            &format!("{} waiting for ntfy", agent_core::fmt::counted(n, "page")),
             Tone::Warn,
         ));
     }
