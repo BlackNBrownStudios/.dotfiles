@@ -344,7 +344,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm"
+            "command": "~/.dotfiles/.local/bin/wind-down disarm"
           },
           {
             "type": "command",

@@ -561,3 +561,165 @@ fn an_app_page_says_its_channels_sides_deploys_watches_releases_and_builds() {
     let head = builds.head.as_ref().unwrap();
     assert_eq!(head.says.as_ref().map(Shown::full), Some("1 in progress"));
 }
+
+fn day(at: i64, ok: u64, fail: u64) -> Day {
+    Day {
+        at,
+        ok,
+        fail,
+        text: Shown::note_kept(&crate::app_status::uptime(ok, fail)),
+    }
+}
+
+fn app_status(checks: Vec<Check>, incidents: Vec<Incident>) -> AppStatus {
+    AppStatus {
+        app: "pmp".into(),
+        groups: vec!["pmp".into(), "pmp-beta".into()],
+        unchecked: vec!["pmp-beta".into()],
+        banner: Shown::note_kept("Partial outage: api"),
+        level: Level::Bad,
+        newest: Some(FRESH - 30),
+        context: vec![],
+        checks,
+        incidents,
+        monitor: None,
+        errors: vec![],
+        at: FRESH,
+    }
+}
+
+fn charts(s: &Section) -> Vec<&Chart> {
+    s.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Chart(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_status_page_says_its_banner_then_its_checks_then_its_incidents() {
+    let p = status(&app_status(vec![], vec![]), &HashMap::new(), FRESH);
+    let ids: Vec<_> = p.iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["app-status", "app-checks", "incidents"]);
+    let head = p[0].head.as_ref().unwrap();
+    assert_eq!(head.tone, Tone::Bad);
+    assert_eq!(
+        head.says.as_ref().map(Shown::full),
+        Some("Partial outage: api")
+    );
+    assert_eq!(texts(&p[1]), ["No check reports for pmp or pmp-beta yet."]);
+    assert_eq!(table(&p[2]).pre, "ri");
+}
+
+#[test]
+fn a_day_bar_is_grey_with_no_result_green_with_no_failure_and_amber_or_red_by_how_many_failed() {
+    let tones: Vec<_> = [day(0, 0, 0), day(0, 288, 0), day(0, 287, 1), day(0, 90, 10)]
+        .iter()
+        .map(|d| (day_bar(d).tone, day_bar(d).segs[0].hue))
+        .collect();
+    let want = [
+        (Tone::Dim, "c-other"),
+        (Tone::Ok, "idle"),
+        (Tone::Warn, "busy"),
+        (Tone::Bad, "wait"),
+    ];
+    assert_eq!(tones, want);
+    assert!(day_bar(&day(0, 287, 1))
+        .tip
+        .full()
+        .ends_with(": 99.65%, 1 failed of 288"));
+}
+
+#[test]
+fn a_checks_latency_is_24_hourly_bars_with_an_hour_of_no_result_marked_none() {
+    let at = 100 * 3600 + 120;
+    let c = Check {
+        check_name: "api".into(),
+        gatus_group: "pmp".into(),
+        state: "Operational".into(),
+        days: vec![day(at, 288, 0); 90],
+        latency: vec![(at - 3 * 3600, 180.0)],
+        ..Default::default()
+    };
+    let mut s = app_status(vec![c.clone()], vec![]);
+    s.at = at;
+    let p = status(&s, &HashMap::new(), at);
+    assert_eq!(p[1].head.as_ref().unwrap().count.as_deref(), Some("1"));
+    assert_eq!(texts(&p[1])[0], "No Gatus check yet: pmp-beta");
+    let cs = charts(&p[1]);
+    assert_eq!(
+        (cs[0].bars.len(), cs[0].unit, cs[0].phone),
+        (90, Unit::None, 30)
+    );
+    let hours = &cs[1].bars;
+    assert_eq!((hours.len(), cs[1].unit), (24, Unit::Ms));
+    let had: Vec<_> = hours
+        .iter()
+        .filter(|b| !b.none)
+        .map(|b| b.segs[0].v)
+        .collect();
+    assert_eq!(had, [180.0], "only the hour with a result has a bar");
+    assert!(
+        !hours[21].none,
+        "the last bar is the hour before the read, so 3 hours back is 2 before it"
+    );
+    assert_eq!(
+        hours[21].bar_label.len(),
+        5,
+        "an hour's label is its time, no date"
+    );
+    let quiet = Check {
+        latency: vec![],
+        ..c
+    };
+    let p = status(&app_status(vec![quiet], vec![]), &HashMap::new(), at);
+    assert_eq!(charts(&p[1]).len(), 1);
+    assert!(texts(&p[1]).contains(&"No response times in 24 hours.".to_string()));
+}
+
+#[test]
+fn one_check_name_in_two_groups_draws_two_charts_each() {
+    let c = Check {
+        check_name: "api".into(),
+        gatus_group: "pmp".into(),
+        latency: vec![(0, 180.0)],
+        ..Default::default()
+    };
+    let beta = Check {
+        gatus_group: "pmp-beta".into(),
+        ..c.clone()
+    };
+    let p = status(
+        &app_status(vec![c.clone(), beta], vec![]),
+        &HashMap::new(),
+        FRESH,
+    );
+    let ids: Vec<_> = charts(&p[1]).iter().map(|c| c.id.clone()).collect();
+    let want = [
+        "rel-days-pmp-api",
+        "rel-latency-pmp-api",
+        "rel-days-pmp-beta-api",
+        "rel-latency-pmp-beta-api",
+    ];
+    assert_eq!(ids, want, "one name in two groups is two charts");
+}
+
+#[test]
+fn an_ongoing_incident_says_so_in_red() {
+    let i = Incident {
+        check_name: "api".into(),
+        from: FRESH - 600,
+        to: None,
+        fails: 3,
+    };
+    let p = status(&app_status(vec![], vec![i]), &HashMap::new(), FRESH);
+    let t = table(&p[2]);
+    assert_eq!(cells(t, 0)[0], "api");
+    assert_eq!(
+        (t.rows[0].cells[2].value.as_str(), t.rows[0].cells[2].tone),
+        ("ongoing", Tone::Bad)
+    );
+    assert_eq!(cells(t, 0)[3], "3");
+}

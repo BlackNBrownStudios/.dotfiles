@@ -54,7 +54,7 @@ esac'
   stub_bin agent-panel '[ "$1" = list ] && { printf "%s" "${STUB_PANEL_LIST:-}"; exit "${STUB_PANEL_LIST_RC:-0}"; }
 echo "$*" >> "$HOME/panel.calls"; exit "${STUB_PANEL_RC:-0}"'
   stub_bin systemd-run 'echo "$*" >> "$HOME/systemd-run.calls"'
-  # The window close close_sample runs last: wind-down.sh close is tested in tests/unit/wind_down.bats.
+  # The window close close_sample runs last: wind-down close is tested in tests/unit/wind_down.bats.
   stub_bin wind-down 'echo "$*" >> "$HOME/wind-down.calls"; [ -z "${STUB_WD_FAIL:-}" ]'
   export FLEET_WIND_DOWN="$SANDBOX/bin/wind-down"
   stub_bin tmx 'echo "$*" >> "$HOME/tmx.calls"'
