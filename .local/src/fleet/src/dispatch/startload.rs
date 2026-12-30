@@ -748,7 +748,9 @@ mod tests {
 
     #[test]
     fn merge_unrecorded_is_the_title_settle_sh_matches() {
-        let settle = include_str!("../../../fleet-dispatch/lib/settle.sh");
+        // Read at run time, not embedded: an include would put settle.sh in the binary's cache key (ci_bin_keys.bats).
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fleet-dispatch/lib/settle.sh");
+        let settle = std::fs::read_to_string(path).unwrap();
         assert!(settle.contains(&format!("MERGE_UNRECORDED='{MERGE_UNRECORDED}'")));
     }
 
