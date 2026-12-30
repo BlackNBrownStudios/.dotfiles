@@ -535,7 +535,7 @@ mod tests {
             (
                 m.mv.as_str(),
                 m.id.as_str(),
-                m.gate.as_str(),
+                m.dead.as_str(),
                 m.raw.as_str()
             ),
             ("sheet", "w-1", "ask/k1 after/x", "old")
