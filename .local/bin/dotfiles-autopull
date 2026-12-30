@@ -71,6 +71,8 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
 # shellcheck source=../lib/git-locks.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
+# shellcheck source=../lib/tmux-servers.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh"   # tmux_servers_all, for served.sh's pane_bins
 # The stowed checkouts, whatever $DOTFILES and $DOTFILES_PRIVATE say: those point a script at a
 # worktree, and a session that set one and landed ran skill-deploy against its worktree, every skill
 # link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.

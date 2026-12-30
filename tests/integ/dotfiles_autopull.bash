@@ -110,13 +110,28 @@ unit() {
   printf '@%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveEnterTimestamp"
 }
 
-# runs <bin> -> a live process runs the checkout's build of <bin>: a pid in the /proc fixture whose exe is that binary
-runs() {
+# proc_runs <bin> -> a process runs the checkout's build of <bin>: a pid in the /proc fixture whose exe is that binary, printed
+proc_runs() {
   local pid
   mkdir -p "$DOTFILES_AUTOPULL_PROC"
   pid=$((4000 + $(find "$DOTFILES_AUTOPULL_PROC" -mindepth 1 -maxdepth 1 | wc -l)))
   mkdir -p "$DOTFILES_AUTOPULL_PROC/$pid"
   ln -s "$(cd "$PUB" && pwd -P)/.local/src/target/release/$1" "$DOTFILES_AUTOPULL_PROC/$pid/exe"
+  printf '%s\n' "$pid"
+}
+
+# runs <bin> -> a tmux pane's root process runs the checkout's build of <bin> (proc_runs): the server's socket, and a tmux
+# stub whose pane-pid list names it
+runs() {
+  local sock="$TMUX_TMPDIR/tmux-$(id -u)/hub"
+  mkdir -p "${sock%/*}"
+  [ -S "$sock" ] || unix_sock "$sock"
+  proc_runs "$1" >>"$NOTES_FIXTURE/pane.pids"
+  tmux_script <<'BODY'
+#!/usr/bin/env bash
+case "$*" in *'list-panes -a -F #{pane_pid}') cat "$NOTES_FIXTURE/pane.pids" ;; esac
+exit 0
+BODY
 }
 
 # hold_lock [file]: another process's lock, the pass lock with no file, on fd $held until the test closes it

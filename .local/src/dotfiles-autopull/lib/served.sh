@@ -1,34 +1,42 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# served.sh - dotfiles-autopull's order for an after round: the crates a live process runs (agent-web, hub) build first,
+# served.sh - dotfiles-autopull's order for an after round: the crates a unit or a tmux pane runs (agent-web, hub) build first,
 # and again before the next crate when a pass moves the head during the round (ar-12448). Why: razer-laptop's agent-web,
 # built at 08:52 at the head of 08:46, ran it for 2h while #7623 to #7651 landed, as the round's five other crates waited
 # about 20 min each for room and agent-web's next build waited for the round's end (2026-12-30). It reads build_at's
 # locals (todo, i, key, again, once, moved) and after_head, so only dotfiles-autopull sources it.
 
-# running_bins -> the name of each binary in a target/release of the public checkout's .local/src that a live process runs,
-# that build or one a build since replaced (" (deleted)"), one a line. A user unit (agent-web.service) and a tmux pane
-# (hub:board) both count: the hub a pane ran stayed old for 16 min after #7623 while only units counted (2026-12-30,
-# ar-12390). DOTFILES_AUTOPULL_PROC stands in for /proc, as for `agent-core autopull restart`. No /proc (macOS): none.
-running_bins() {
-  local co e
+# pane_bins -> the name of each binary in a target/release of the public checkout's .local/src that the root process of a
+# tmux pane runs (hub:board), that build or one a build since replaced (" (deleted)"), one a line. Only a pane's root
+# counts: a one-shot run (kblab inside a landing) is no long-lived server (code review, ar-12390). DOTFILES_AUTOPULL_PROC
+# stands in for /proc, as for `agent-core autopull restart`, which respawns those panes. No tmux: none.
+pane_bins() {
+  local co srv pid e
+  command -v tmux >/dev/null 2>&1 || return 0
   co=$(phys "${REPOS[0]}") || return 0
-  for e in "${DOTFILES_AUTOPULL_PROC:-/proc}"/[0-9]*/exe; do
-    e=$(readlink "$e" 2>/dev/null) || continue
+  while IFS= read -r srv; do
+    capped "$TMUX_SECS" tmux -L "$srv" list-panes -a -F '#{pane_pid}' </dev/null 2>/dev/null
+  done < <(tmux_servers_all) | while IFS= read -r pid; do
+    e=$(readlink "${DOTFILES_AUTOPULL_PROC:-/proc}/$pid/exe" 2>/dev/null) || continue
     e=${e% (deleted)}
     case $e in "$co"/.local/src/*target/release/*) printf '%s\n' "${e##*/}" ;; esac
   done | sort -u
 }
+TMUX_SECS=10 # mechanism: a guard on a wedged tmux server, as restart's
 
-# served_crates -> the crate lines on stdin (rust_crates') with a binary a live process runs (running_bins), each once,
-# in their order.
+# served_crates -> the crate lines on stdin (rust_crates') with a binary a long-lived process runs: a running user unit of
+# its name (`<bin>.service` active, agent-web) or a tmux pane's root (pane_bins, hub), each once, in their order.
 served_crates() {
-  local line b run
-  run=$(running_bins)
+  local line b panes
+  panes=$(pane_bins)
   while IFS= read -r line; do
     for b in $(cut -f2 <<<"$line"); do
-      ! grep -qxF -- "$b" <<<"$run" || { printf '%s\n' "$line" && break; }
+      grep -qxF -- "$b" <<<"$panes" ||
+        [ "$(systemctl --user show "$b.service" -p ActiveState --value 2>/dev/null </dev/null)" = active ] ||
+        continue
+      printf '%s\n' "$line"
+      break
     done
   done | awk '!seen[$0]++'
 }
@@ -86,4 +94,4 @@ served_preempt() {
   done < <(rust_crates HEAD after | served_crates)
   [ -z "$stale" ] || stop_after "$pid" 'the served crates at a newer head'
 }
-# Rust or bash: Bash: glue, reads /proc and runs ps to order and stop autopull's after builds, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: glue, runs systemctl, tmux and ps and reads /proc to order and stop autopull's after builds, with no store logic | carried by: stays | system: dispatch
