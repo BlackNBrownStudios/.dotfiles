@@ -202,15 +202,17 @@ impl Approval<'_> {
 
     /// A plan with more than one open phase is a chain (planning.md, Chain:): its phases go to the queue
     /// now, at the event that makes them work, so no later scan has to find the plan (ar-8289). A human's
-    /// own session with no queue item keeps the first open phase, filed running under that session.
+    /// own session with no queue item keeps the first open phase, filed running under that session, unless
+    /// `whole`: a plan whose epic was just proposed keeps none, as reconcile_plans files it.
     /// Every outcome is one line in the chain log, the started line first, so a hook killed past its
     /// timeout still leaves one.
-    fn chain(&self, said: &mut Vec<String>) {
+    fn chain(&self, whole: bool, said: &mut Vec<String>) {
         let (count, first) = self.open();
         if count <= 1 {
             return self.note("not a chain", count, None);
         }
-        let keep = (self.caller.human_session() && self.caller.item.is_empty()).then_some(first);
+        let keep =
+            (!whole && self.caller.human_session() && self.caller.item.is_empty()).then_some(first);
         self.note("started", count, None);
         let mut words = vec![
             "--plan",
@@ -284,12 +286,13 @@ impl Approval<'_> {
 }
 
 /// The approval's notices. An `epic: new` line is proposed once through notes' one intake path
-/// (ar-7422), its tag how the verdict finds it later, and the chain waits behind that proposal (add
-/// --plan holds it); a plan with no `epic: new` line files its chain at once.
+/// (ar-7422), its tag how the verdict finds it later, and the chain is added right after it: queued when
+/// the epic was filed, held by add --plan while it waits in the outbox, so the chain log has a line
+/// either way (ar-12400). A refused proposal adds nothing. A plan with no `epic: new` line files at once.
 pub fn approve(a: &Approval) -> Vec<String> {
     let mut said = Vec::new();
     let Some(title) = plans::read(&a.plan).and_then(|t| plans::epic_new(&t)) else {
-        a.chain(&mut said);
+        a.chain(false, &mut said);
         return said;
     };
     let line = planfile::verdicts(a.notes, None, None, std::slice::from_ref(&a.plan));
@@ -302,8 +305,12 @@ pub fn approve(a: &Approval) -> Vec<String> {
             if crate::env_set("CLAUDE_CODE_SESSION_ID").is_none() {
                 std::env::set_var("CLAUDE_CODE_SESSION_ID", &a.session);
             }
-            // a failed proposal is told too
-            said.push(planfile::propose(a.notes, &a.plan, &a.board, &title).1);
+            // a failed proposal is told too, and queues nothing: its epic is not there
+            let (rc, told) = planfile::propose(a.notes, &a.plan, &a.board, &title);
+            said.push(told);
+            if rc == 0 {
+                a.chain(true, &mut said);
+            }
         }
         "unknown" => {
             let (count, _) = a.open();

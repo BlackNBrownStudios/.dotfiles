@@ -328,13 +328,55 @@ fn a_signal_during_the_add_logs_interrupted_or_the_adds_own_outcome_when_it_fini
 }
 
 #[test]
-fn an_epic_new_plan_is_proposed_and_its_chain_waits_behind_the_proposal() {
+fn an_epic_new_filed_in_the_approval_queues_its_whole_chain_in_the_same_call() {
     let t = T::new(&format!(
         "{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"
     ));
     let add = Add::new(0, "");
-    said(&t, HUMAN, &Fake::new(&[("ptask", 0, FILED)]), &add);
-    assert!(add.words().is_empty());
+    let out = said(&t, HUMAN, &Fake::new(&[("ptask", 0, FILED)]), &add);
+    // no --keep: this session does not start phase 1 of a plan whose epic it just proposed
+    assert_eq!(
+        add.words(),
+        [format!(
+            "--plan {} --project agame --from auto:plans",
+            t.path()
+        )]
+    );
+    assert!(
+        out.contains("filed as ag-9") && out.contains("is in the queue."),
+        "{out}"
+    );
+    assert_eq!(t.log(), ["started 2 null", "filed 2 0"]);
+}
+
+#[test]
+fn an_epic_new_sent_to_the_outbox_logs_its_chain_as_held() {
+    let t = T::new(&format!(
+        "{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"
+    ));
+    let add = Add::new(5, "held: epic waits");
+    let notes = Fake::new(&[(
+        "ptask",
+        4,
+        "inboxed: - [ ] #p:agame epic(ui): a lobby #plan/p",
+    )]);
+    let out = said(&t, HUMAN, &notes, &add);
+    assert!(
+        out.contains("went to the outbox") && !out.contains("is in the queue"),
+        "{out}"
+    );
+    assert_eq!(t.log(), ["started 2 null", "held 2 5"]);
+}
+
+#[test]
+fn a_refused_epic_new_queues_no_chain() {
+    let t = T::new(&format!(
+        "{PROPOSAL}\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n"
+    ));
+    let add = Add::new(0, "");
+    let notes = Fake::new(&[("ptask", 1, "names no system of agame")]);
+    assert!(said(&t, HUMAN, &notes, &add).contains("notes exit 1"));
+    assert!(add.words().is_empty() && t.log().is_empty());
 }
 
 #[test]
