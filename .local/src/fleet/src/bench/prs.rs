@@ -183,13 +183,7 @@ fn owners(
         if returned(i) {
             who.put("returned", i.at("row").clone());
         }
-        // the human merges it: stamped pr_owner human, a PR held on the human's no (held_prs, which a fix-ci
-        // restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
-        // human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if crate::json::field(i, "pr_owner") == "human"
-            || !crate::json::field(i, "held_prs").trim().is_empty()
-            || crate::row_tags::human_approves(crate::json::field(i, "tags"))
-        {
+        if human_merges(i) {
             who.put("human_merges", Value::Bool(true));
         }
         // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
@@ -207,6 +201,15 @@ fn owners(
         }
     }
     Ok(own)
+}
+
+/// The human merges it: stamped pr_owner human, a PR held on the human's no (held_prs, which a fix-ci
+/// restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
+/// human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it.
+fn human_merges(i: &Value) -> bool {
+    crate::json::field(i, "pr_owner") == "human"
+        || !crate::json::field(i, "held_prs").trim().is_empty()
+        || crate::row_tags::human_approves(crate::json::field(i, "tags"))
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {

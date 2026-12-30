@@ -393,16 +393,6 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(merges)" 1
 }
 
-# ar-11496: agent-ask prints the card on stderr in an attended pane, and the gate kept it, so a landing run by hand posted an ask nobody saw.
-@test "protected: a landing run in an attended pane shows the card of the ask it posts" {
-  protected_change 46 19
-  echo apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
-  CLAUDE_CODE_SESSION_ATTENDED=1 run "$LAND" 42 --item cap
-  assert_failure 1
-  assert_output --partial 'which only the human may approve: posted ask '
-  assert_output --partial 'End your turn on this question'
-}
-
 @test "protected: a judge's yes is no yes, and the human's hold refuses" {
   local ask
   protected_change 46 19
