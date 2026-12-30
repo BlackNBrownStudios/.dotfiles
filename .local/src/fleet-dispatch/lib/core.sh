@@ -203,7 +203,6 @@ session_live() {
 # held it until it died, and every later start and kick waited DISPATCH_START_WAIT (razer-laptop, 2026-12-05). START_PULL is
 # a round's local, and REAP_WATCH_BUSY (0 once a reap's close found a lock busy) the reap's, both exported here.
 start_session() {
-  trainee_load
   ( walk_env; export START_PULL="${START_PULL:-}" _FH_PANEL_SECS REAP_WATCH_BUSY
     for f in /dev/fd/*; do f=${f##*/}; [[ $f =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
     place_store start -- "$@" )

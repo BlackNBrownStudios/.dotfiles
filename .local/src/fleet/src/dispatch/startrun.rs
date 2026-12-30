@@ -903,6 +903,79 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_exactly_a_day_old_or_younger_is_kept() {
+        let s = Scratch::new("start-locks-edge");
+        let now = SystemTime::now();
+        for (f, age) in [
+            ("day.lock", LOCK_PRUNE),
+            ("hours.lock", Duration::from_secs(23 * 3600)),
+        ] {
+            let file = File::create(s.0.join(f)).unwrap();
+            file.set_modified(now - age).unwrap();
+        }
+        prune_locks(&s.0, now);
+        assert!(
+            s.0.join("day.lock").exists(),
+            "a lock a day old to the second is not yet past the prune"
+        );
+        assert!(
+            s.0.join("hours.lock").exists(),
+            "a lock 23 hours old is kept"
+        );
+    }
+
+    #[test]
+    fn env_is_the_set_value_or_empty() {
+        std::env::set_var("FLEET_TEST_START_ENV", "v1");
+        assert_eq!(env("FLEET_TEST_START_ENV"), "v1");
+        assert_eq!(env("FLEET_TEST_START_ENV_UNSET"), "");
+    }
+
+    #[test]
+    fn a_brief_start_needs_its_project_row_and_a_readable_brief_and_nothing_else() {
+        let s = Scratch::new("start-brief-text");
+        let file = s.0.join("brief.md");
+        fs::write(&file, "do the thing\n\n").unwrap();
+        let ok = Args {
+            brief_file: file.to_string_lossy().into_owned(),
+            project: "p".into(),
+            key: "ar-1".into(),
+            ..Args::default()
+        };
+        assert_eq!(brief_text(&ok), Ok("do the thing".to_string()));
+        for bad in [
+            Args {
+                resume: "sid".into(),
+                ..ok.clone()
+            },
+            Args {
+                item: "ar-2".into(),
+                ..ok.clone()
+            },
+            Args {
+                project: String::new(),
+                ..ok.clone()
+            },
+            Args {
+                key: String::new(),
+                ..ok.clone()
+            },
+            Args {
+                session: "s".into(),
+                ..ok.clone()
+            },
+            Args {
+                brief_file: s.0.join("none").to_string_lossy().into_owned(),
+                ..ok.clone()
+            },
+        ] {
+            assert_eq!(brief_text(&bad), Err(2), "{bad:?}");
+        }
+        fs::write(&file, "\n").unwrap();
+        assert_eq!(brief_text(&ok), Err(2), "an empty brief");
+    }
+
+    #[test]
     fn a_launch_call_carries_cwd_host_and_a_set_account() {
         let c = launch_call("claude-start", &[("--model", "opus")], "/w", "h1");
         assert_eq!(c.flag("--model"), Some("opus"));

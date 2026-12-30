@@ -68,6 +68,19 @@ pub(super) fn lock_wait(left: i64) -> i64 {
     }
 }
 
+/// TRAINEE_CONF, the trainee block of lanes.yaml (`model-lane trainee`), read once a process and only
+/// for a sandboxed harness, whose brief and direct check read it (trainee_gate.rs `Gate::load`). An
+/// unreadable one stays unset, so the gate reads no trainee lane. Every start ran it before (#7465 CI).
+fn trainee_conf_load() {
+    if crate::env_set("TRAINEE_CONF").is_some() {
+        return;
+    }
+    let r = sys::read(&["model-lane", "trainee"], None);
+    if r.code == 0 && crate::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_))) {
+        std::env::set_var("TRAINEE_CONF", &r.out);
+    }
+}
+
 /// A plan the worker's store can carry: one under this machine's plans store and under home, by its
 /// home-relative path (the worker's user and home differ), or None for one the check skips.
 pub(super) fn plan_rel(plan: &str, plans: &Path, home: &Path) -> Option<String> {
@@ -322,9 +335,13 @@ impl St {
             self.a.model = "cloud".into();
         }
         let src = super::source_gate::Sources::load();
+        let sandboxed = !src.text(&h, "sandbox").is_empty();
+        if sandboxed {
+            trainee_conf_load();
+        }
         // A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its
         // tail lands it.
-        let direct = !src.text(&h, "sandbox").is_empty()
+        let direct = sandboxed
             && !super::routing::is_canary(&self.it)
             && super::trainee_gate::Gate::load().is_ok_and(|g| {
                 src.direct_why(&g, &self.it, &h, &self.a.model, &self.verdict)
