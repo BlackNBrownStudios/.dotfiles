@@ -167,16 +167,13 @@ ask LEASE_ANS
 case "${LEASE_ANS:-N}" in
     [yY]*)
         # termux-bins asks for the ssh hosts only when stdin is a terminal, and puts termux-lease in its bin dir.
-        bins="$HOME/.dotfiles/.local/bin/termux-bins" lease="${TERMUX_BINS_DIR:-$HOME/.local/bin}/termux-lease"
+        bins="$HOME/.dotfiles/.local/bin/termux-bins" tty=/dev/stdin
+        has_tty && tty=/dev/tty
         # shellcheck disable=SC2088 # a command for the human to type, ~ and all
         again='~/.dotfiles/.local/bin/termux-bins termux-lease && ~/.local/bin/termux-lease install'
-        if [ ! -x "$bins" ]; then
-            say "needs the dotfiles clone: git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles && $again"
-        elif has_tty; then
-            { "$bins" termux-lease < /dev/tty && "$lease" install; } || say "no lease shortcuts yet - re-run $again"
-        else
-            { "$bins" termux-lease && "$lease" install; } || say "no lease shortcuts yet - re-run $again"
-        fi
+        # shellcheck disable=SC2015 # say runs when any step fails, the clone missing included
+        [ -x "$bins" ] && "$bins" termux-lease < "$tty" && "${TERMUX_BINS_DIR:-$HOME/.local/bin}/termux-lease" install \
+            || say "no lease shortcuts yet - run $again (it needs the clone: git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles)"
         ;;
     *) say "skipping lease shortcuts" ;;
 esac

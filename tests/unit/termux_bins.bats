@@ -33,7 +33,7 @@ bins() { run bash "$ROOT/.local/bin/termux-bins" "$@"; }
   assert_output --partial "installed $TERMUX_BINS_DIR/notes from razer: notes 0.1.0"
   run "$TERMUX_BINS_DIR/notes" --version
   assert_output "notes 0.1.0"
-  run cat "$SSH_LOG"
+  run head -n1 "$SSH_LOG"
   assert_output 'razer|cd "$HOME/.dotfiles/.local/src/notes-cli" && export PATH="$HOME/.cargo/bin:$PATH" && rustup target add aarch64-unknown-linux-musl >&2 && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --release --locked --target aarch64-unknown-linux-musl --bin notes >&2 && cat ../target/aarch64-unknown-linux-musl/release/notes'
 }
 

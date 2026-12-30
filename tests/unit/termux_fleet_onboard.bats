@@ -52,7 +52,7 @@ onboard() {
   printf '#!/bin/sh\necho "termux-bins $*" >> "$CALLS"\nexit 1\n' > "$HOME/.dotfiles/.local/bin/termux-bins"
   onboard y
   assert_success
-  assert_output --partial "no lease shortcuts yet - re-run ~/.dotfiles/.local/bin/termux-bins termux-lease"
+  assert_output --partial "no lease shortcuts yet - run ~/.dotfiles/.local/bin/termux-bins termux-lease"
   run cat "$CALLS"
   assert_output "termux-bins termux-lease"
 }
