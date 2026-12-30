@@ -649,8 +649,6 @@ impl<'a> Row<'a> {
                 shape(format!("{why}, and its human step is {ask}"))
                     .with("rec", "ask")
                     .with("cap", cap)
-            } else if skip.rule == "compliance" && !skip.agent_only {
-                sheet(why, &skip.rule, "")
             } else {
                 shape(format!("{why}, and it names no person"))
             }
@@ -702,8 +700,9 @@ impl<'a> Row<'a> {
         s.after(self.after())
     }
 
-    /// A row whose only fault is a secret nobody asked for joins the decision sheet, its line naming
-    /// the secret (mighty-dawn P12).
+    /// A row whose only fault is a secret nobody asked for stays on the agent board with no move: no
+    /// capabilities.md key covers it, so it is no sheet line, and its reason names the secret and
+    /// recommends an ask (mighty-dawn P12, ar-12265).
     fn secret_sheet(&self) -> State {
         let entry = |t: &&str| t["rbw/".len()..].trim_start_matches('/').to_string();
         let entries: Vec<String> = self.unasked.iter().map(entry).collect();
@@ -715,7 +714,9 @@ impl<'a> Row<'a> {
         if self.off.starts_with("kind ") {
             why += &format!("; {}", self.off);
         }
-        sheet(why, "rbw", "")
+        st("waits", "an ask for its secret, by a session", false, why)
+            .with("rule", "rbw")
+            .with("rec", "ask")
     }
 
     /// A row its project, its kind or the worker list holds: it waits on nothing but that, or on a gate
