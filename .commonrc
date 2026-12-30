@@ -175,7 +175,7 @@ alias nvr="nvr . -s"
 #
 # `tmx root hub` ensures the hub world, then attaches to its landing session, whose
 # startup command is `ensure_daily_note && nvim "$(notes path)"` — always today.
-alias t="tmx root hub"
+command -v tmx >/dev/null 2>&1 && alias t="tmx root hub"
 # alias z="zellij --layout hub"
 alias n="nvim ."
 alias g="git"
@@ -230,7 +230,7 @@ refnote() {
 # Aliases for specific tools and scripts
 alias f=". $HOME/.local/src/fzf/dev.sh"
 alias h=". $HOME/.local/src/fzf/history.sh"
-alias db="dbconnect"
+command -v dbconnect >/dev/null 2>&1 && alias db="dbconnect"
 alias killUnity="kill -9 $(pgrep Unity)"
 
 # Aliases for system commands

@@ -95,6 +95,7 @@ impl Row for Pipeline {
     const FACETS: &'static [&'static str] = &["repo", "trigger", "nightly"];
     const LEAD: &'static str = "pipeline";
     const GLANCE: &'static [&'static str] = &["state", "next", "pass"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("red", "its last run on the base failed"),
         (
@@ -239,6 +240,7 @@ impl Row for DetailRun {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["started", "result"];
+    const STATUS: &'static str = "result";
 
     fn val(&self, col: &str) -> Val {
         match col {

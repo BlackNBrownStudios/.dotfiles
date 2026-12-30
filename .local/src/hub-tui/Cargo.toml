@@ -12,7 +12,8 @@ path = "src/main.rs"
 agent-core = { path = "../agent-core" }
 hub-core = { path = "../hub-core" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-notify = { version = "8", default-features = false }
+# Default features: on macOS notify compiles its fsevent backend, whose crates only the macos_fsevent feature pulls in.
+notify = "8"
 ratatui = "0.30"
 serde_json = "1"
 unicode-width = "0.2"

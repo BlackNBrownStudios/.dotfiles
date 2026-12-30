@@ -32,9 +32,11 @@ load 'run'
   assert_equal "$(outcome)" WORKED
   [ -n "$(qitem queued fix-game)" ] || fail "the live item left the queue"
   # Live only after the pick: the model-lane stub runs just before the launch, and writes the conversation's record then.
+  # It renames the record into place: a round's launches run side by side, and a `>` from fix-app-2's start truncated
+  # the file while fix-game's start read it, which live.rs skips as a file being rewritten (run 52648846944, ar-12183).
   rm "$HOME/.claude/sessions/$$.json"
   agent-queue add --project app --slug fix-app-2 --priority low "fix the app again" >/dev/null
-  stub model-lane '[ "$1" = trainee ] || printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/'"$$"'.json"; echo "{}"'
+  stub model-lane '[ "$1" = trainee ] || { printf "{\"pid\":%s,\"sessionId\":\"conv-idle\"}" "'"$$"'" > "$HOME/.claude/sessions/tmp.$$" && mv "$HOME/.claude/sessions/tmp.$$" "$HOME/.claude/sessions/'"$$"'.json"; }; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'start: fix-game is still live in Claude conversation conv-idle'

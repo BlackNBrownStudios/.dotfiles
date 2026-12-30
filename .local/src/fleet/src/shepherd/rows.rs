@@ -360,6 +360,12 @@ mod tests {
                 "{extra}"
             );
         }
+        // A conflicting own PR beside the ask is a fresh fact (not nudged yet): the row is due its nudge.
+        let conflict = format!(
+            r#"{{{base},"reason":"NEEDS 1 pending ask(s), PR #9 conflicts with the default branch","pr_state":"OPEN","conflicts":true}}"#
+        );
+        assert!(d.needs_nudge(&row(&conflict), 120));
+        assert!(ask_wait(&row(&conflict)));
         assert!(ask_wait(&row(
             r#"{"bucket":"NEEDS","reason":"2 pending asks"}"#
         )));

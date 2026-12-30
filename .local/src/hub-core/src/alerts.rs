@@ -160,6 +160,7 @@ impl Row for Alert {
     const FACETS: &'static [&'static str] = &["sev", "project", "system", "source", "state"];
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["sev", "since", "state"];
+    const STATUS: &'static str = "state";
     const TONES: &'static [(&'static str, Tone)] = Alert::TONES;
 
     fn val(&self, col: &str) -> Val {
@@ -246,6 +247,7 @@ impl Row for Watch {
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| match s {

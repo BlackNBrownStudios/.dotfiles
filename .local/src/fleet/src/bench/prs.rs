@@ -186,14 +186,7 @@ fn owners(
         if human_merges(i) {
             who.put("human_merges", Value::Bool(true));
         }
-        // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
-        if !crate::json::field(i, "merge_ask").is_empty() {
-            who.put("merge_ask", i.at("merge_ask").clone());
-        }
-        // the pending approval ask filed for a review item (native/prs.rs asked)
-        if let Value::Str(_) = i.at("asked") {
-            who.put("asked", i.at("asked").clone());
-        }
+        waits_on(i, &mut who);
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -205,11 +198,25 @@ fn owners(
 
 /// The human merges it: stamped pr_owner human, a PR held on the human's no (held_prs, which a fix-ci
 /// restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
-/// human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it.
+/// human_merges_pr (dispatch/mergeask.rs) reads it, so no watch asks an agent to land it.
 fn human_merges(i: &Value) -> bool {
     crate::json::field(i, "pr_owner") == "human"
         || !crate::json::field(i, "held_prs").trim().is_empty()
         || crate::row_tags::human_approves(crate::json::field(i, "tags"))
+}
+
+/// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
+/// (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`), the pending approval ask filed for a review
+/// item (native/prs.rs asked), and the agent-hold in force a hold: tag of one names (native/prs.rs held).
+fn waits_on(i: &Value, who: &mut Value) {
+    if !crate::json::field(i, "merge_ask").is_empty() {
+        who.put("merge_ask", i.at("merge_ask").clone());
+    }
+    for k in ["asked", "held"] {
+        if let Value::Str(_) = i.at(k) {
+            who.put(k, i.at(k).clone());
+        }
+    }
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
@@ -238,11 +245,12 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
 /// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
-/// home-config#2736 waiting on ask HXlnO2).
+/// home-config#2736 waiting on ask HXlnO2). So does a review item a hold: tag holds (`held`): dispatch
+/// leaves its PR parked until the hold frees (ar-12197).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
     let merges = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
-    let asked = merges || *o.at("asked") != Value::Null;
+    let asked = merges || *o.at("asked") != Value::Null || *o.at("held") != Value::Null;
     *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
 }
 
@@ -632,6 +640,13 @@ mod tests {
         // a review item a pending approval ask was filed for (agent-land's protected-file gate) waits on its answer
         assert_eq!(
             class(r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"HXlnO2"}"#),
+            Value::Str("none".into())
+        );
+        // a review item a hold tag holds waits on that hold, which dispatch's parked-PR owner honours (ar-12197)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","held":"hold:rewrites (since x by human: paused)"}"#
+            ),
             Value::Str("none".into())
         );
     }
