@@ -99,15 +99,11 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/queue.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/fill.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/hosts.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/trainee.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/adopt.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/restore.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/sheet.sh"
 # shellcheck source=/dev/null

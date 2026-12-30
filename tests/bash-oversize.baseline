@@ -103,13 +103,11 @@
 .local/src/fleet-dispatch/fleet-dispatch 220
 .local/src/fleet-dispatch/lib/adopt.sh 128
 .local/src/fleet-dispatch/lib/core.sh 296
-.local/src/fleet-dispatch/lib/fill.sh 81
 .local/src/fleet-dispatch/lib/hosts.sh 153
 .local/src/fleet-dispatch/lib/pace.sh 160
 .local/src/fleet-dispatch/lib/pass.sh 432
 .local/src/fleet-dispatch/lib/queue.sh 593
 .local/src/fleet-dispatch/lib/reconcile.sh 451
-.local/src/fleet-dispatch/lib/restore.sh 152
 .local/src/fleet-dispatch/lib/row-facts.sh 70
 .local/src/fleet-dispatch/lib/settle.sh 583
 .local/src/fleet-dispatch/lib/trainee.sh 311

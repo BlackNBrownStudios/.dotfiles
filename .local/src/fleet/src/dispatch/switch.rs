@@ -72,6 +72,39 @@ pub struct Pass {
     pub pace: super::kickcycle::Pace,
     /// lib/pass.sh's pass state: its outcome, step marks and room line (P238, `pass::Run`).
     pub run: super::pass::Run,
+    /// GATES_OUT: the gates answer as `store gates` gave it, the frame's first part for a walk or a fill (load_gates).
+    pub gates_out: String,
+    /// POOL_IDLE: `repo TAB pool` per repo whose CI runs on an idle pool, read once a pass (P235 pool_idle).
+    pub pool_idle: Option<String>,
+    /// RESTORE_OWED: the conversations a walk left for a wake batch (P235 restore_world).
+    pub restore_owed: Vec<String>,
+    /// RESTORE_WALKED: each lost record this walk read (P235 restore_world).
+    pub restore_walked: Vec<PathBuf>,
+    /// WAKE_REFUSED: why the wake budget refused once; every take after it in this process is refused too (lib/core.sh wake_take).
+    pub wake_refused: String,
+    /// FILLED, FILL_HELD, FLOOR_SHORT and FILL_DRAINED: what the last fill that ran left (P235 fill_op).
+    pub filled: String,
+    pub fill_held: String,
+    pub floor_short: String,
+    pub fill_drained: String,
+    /// JUDGE_RC and JUDGE_WHY: the last judge that ran (P235 fill_op).
+    pub judge_rc: String,
+    pub judge_why: String,
+    /// FRESH_BOARD: the board read of origin, once a process (P235 fill_op).
+    pub fresh_board: String,
+    /// STARTED: what this pass started, which promote_ready reads.
+    pub started: String,
+    /// NEXT_QUEUED is unset when rows were queued: true once a fill moved the queue (P235 fill_op).
+    pub queue_moved: bool,
+    /// PROMOTED and EPIC_TOOK: the item the last promote queued and what an epic row took (P235 promote).
+    pub promoted: String,
+    pub epic_took: String,
+    /// The callers' locals promote reads as flags: START_NOW, PROMOTE_RESTART, PROMOTE_HAND, PROMOTE_TYPE, GATE_CLEAR.
+    pub start_now: bool,
+    pub promote_restart: bool,
+    pub promote_hand: bool,
+    pub promote_type: String,
+    pub gate_clear: String,
 }
 
 stub! {

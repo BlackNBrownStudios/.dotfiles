@@ -226,7 +226,7 @@ fn mode_in(text: &str) -> Option<String> {
 
 /// The mode a resume reopens in: the transcript's last one, else plan for a plan item (a resume must
 /// not skip its approval), else bypassPermissions.
-fn resume_mode(sid: &str, own: &str) -> String {
+pub(super) fn resume_mode(sid: &str, own: &str) -> String {
     let last = last_mode(sid).filter(|m| !m.is_empty());
     last.unwrap_or_else(|| open_mode(own))
 }

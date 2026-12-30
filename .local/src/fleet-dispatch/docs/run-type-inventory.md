@@ -80,7 +80,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_launch` | branch | a claude start runs on its account, another harness with its model | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_prep` | branch | starts on claude by default and on a gateway harness when routed; a trainee pass reads an account refusal as its rows | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_items` | branch | a pass with no route retries through the SPRINT, TRAINEE, BATCH and OTHER floor flags | item_match | keep |
-| `.local/src/fleet-dispatch/lib/restore.sh` | `restore_world` | branch | restores only a running claude item | liveness | keep |
+| `.local/src/fleet/src/dispatch/restorepull.rs` | `restore_world` | branch | restores only a running claude item | liveness | keep |
 | `.local/src/fleet/src/dispatch/settle.rs` | `claude_rows` | branch | reap reads the panel rows whose harness is claude | liveness | ar-3981 |
 | `.local/src/fleet/src/dispatch/settle.rs` | `process_gone` | branch | the reap witness for a run type whose liveness is `process`: past the grace, no process_match process holds the item | liveness | done |
 | `.local/src/fleet/src/dispatch/closers.rs` | `process_holds` | owner | reads /proc for the run type's process_match process of one item | liveness | done |

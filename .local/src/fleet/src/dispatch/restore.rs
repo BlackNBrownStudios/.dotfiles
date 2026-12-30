@@ -36,7 +36,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 /// This machine's pane records.
-fn panes_dir() -> PathBuf {
+pub(super) fn panes_dir() -> PathBuf {
     agent_core::store::dispatch_dir().join("panes")
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn start_walk() -> i32 {
 /// inside up's unit reopened 12 of 23 conversations in its 600s start, was killed and left dispatch
 /// held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate reads closed
 /// (store hold-why), so no pass starts new work beside what it reopens.
-fn restore_defer_op(_: &Call) -> Result<i32, String> {
+pub(super) fn restore_defer_op(_: &Call) -> Result<i32, String> {
     let counts = lost_counts(&panes_dir());
     if counts.is_empty() {
         emit("restore: no lost server on record");
@@ -109,7 +109,7 @@ fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
 }
 
 /// One page per kind named; a page that does not go is said, and fails nothing.
-fn restore_page_op(c: &Call) -> Result<i32, String> {
+pub(super) fn restore_page_op(c: &Call) -> Result<i32, String> {
     let host = crate::hosts::this_host();
     for kind in &c.words {
         let [title, key, body] = restore_page(&panes_dir(), kind, &host)
