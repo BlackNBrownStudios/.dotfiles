@@ -23,6 +23,7 @@ pub mod list;
 pub mod named;
 pub mod ops;
 pub mod options;
+pub mod pause;
 pub mod post;
 pub mod relay;
 pub mod reopen;

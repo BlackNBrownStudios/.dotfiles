@@ -287,7 +287,7 @@ approved_fixture() {
   run cmd_route
   assert_success
   grep -q '#ask/sheet1/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
-  grep -q ' - gm-1 (leave): ' "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  grep -q ' - gm-1 (sheet): ' "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   run qitem queued gm-1
   assert_failure
   # a second route pass does not shape it either
