@@ -1040,8 +1040,8 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
 
 /// The pages as plain text, for tests, capture-pane and a quick look over ssh.
 fn print_once(req: Option<tabreq::Req>) -> i32 {
-    // The Queue tab draws a `pts` column; none of the verbs in main shows points (ar-7707).
-    hub_core::queue::join_points();
+    // The Queue tab draws a `size` column; none of the verbs in main shows it (ar-7707).
+    hub_core::queue::join_sizes();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -1065,12 +1065,12 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
-/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707),
+/// The interactive hub: its Queue tab draws a `size` column, so its lists join sizes (ar-7707),
 /// and every queue write wakes it, so its memo holds a list for its TTL (ar-9437).
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
     // Before any thread: every read runs on a thread of its own (app/read.rs).
     agent_core::heap::cap_arenas_or_say("hub");
-    hub_core::queue::join_points();
+    hub_core::queue::join_sizes();
     hub_core::queue::Memo::system().hold();
     run(start, popup)
 }

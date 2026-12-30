@@ -102,7 +102,7 @@ hex id H and each number N (src/bench/routes.rs watch_red_sig), else on its name
 list what one ask decides sets a fixed group, chain-epic_idle_h `'^RED (epic) '`, so they keep one cause (ar-10498). `validate --strict` checks
 it compiles, has a group and reads the same to fleet-triage as to YAML.
 
-`bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
+`bookkeeping: true` marks a watch that tracks work posture (release links, deploy drift),
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
 

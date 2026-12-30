@@ -265,7 +265,7 @@ enum Cmd {
         /// and print one JSON object per agent task row with an id (its `#owner/`, else agent for a
         /// row of an `agent/README.md` from before the one-sheet move): project, id, state (open, done, dropped) and weight by the rule every rollup
         /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
-        /// points rule has one home
+        /// weight rule has one home
         #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
         weigh: bool,
     },
@@ -975,7 +975,7 @@ enum PtaskCmd {
         query: Vec<String>,
     },
     /// Change the first matching open task's text in place: its place on the sheet,
-    /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size, #pts)
+    /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size)
     /// stay as they were, and so does its reason (#why/) unless --text types a reason or a
     /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
     /// --text is dropped when the row has one; any other tag is what --text types

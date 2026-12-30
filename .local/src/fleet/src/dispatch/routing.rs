@@ -549,8 +549,7 @@ mod tests {
         }
     }
 
-    const ITEM: &str =
-        r#"{"slug":"x","project":"game","type":"fix","points":1,"title":"fix the menu"}"#;
+    const ITEM: &str = r#"{"slug":"x","project":"game","type":"fix","title":"fix the menu"}"#;
 
     /// The candidates allowed and the reasons, for a verdict that lists each harness at its fit.
     fn routed(r: &Router, it: &str, cands: &[(&str, u8)], p: &Pass) -> (Vec<String>, String) {
@@ -668,7 +667,7 @@ mod tests {
     #[test]
     fn a_max_tier_holds_every_row_past_it_but_a_canary() {
         let r = router();
-        let t2 = v(r##"{"slug":"x","type":"fix","title":"t","tags":"tier2","points":1}"##);
+        let t2 = v(r##"{"slug":"x","type":"fix","title":"t","tags":"tier2"}"##);
         assert!(r
             .tier_why("low", &t2)
             .unwrap()
