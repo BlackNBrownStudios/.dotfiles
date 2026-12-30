@@ -94,7 +94,8 @@ const TASK_COLS = ["section", "type", "area", "title", "epic", "priority", "stat
 const QUEUE_BAR = table(582, TASK_COLS, [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], source: ["human", "board"], type: ["fix", "feat"], account: ["main", "bnb"] });
 QUEUE_BAR.states = [];
 QUEUE_BAR.state = "";
-const qTitle = (i) => (i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`);
+// Past the 24 titles the cycle makes, each item says which round it is, so no two cards read the same.
+const qTitle = (i) => `${i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`}${i >= 24 ? `, round ${Math.floor(i / 24) + 1}` : ""}`;
 const qItem = (i, state, o = {}) => ({ slug: `${pick(SLUGS, i)}-${i}`, title: shown("name", qTitle(i)), project: pick(PROJECTS, i), state, status: "ok", priority: pick(["urgent", "high", "normal"], i), start: null, hold: "", waits_for: "", source: pick(["human", "board"], i), row_id: i % 2 ? `ar-${1100 + i}` : "", mode: "oneshot", plan_label: "", type: pick(["fix", "feat", "chore"], i), size: pick(["s", "m", "l"], i), account: pick(["main", "bnb", "alt"], i), pr: i > 3 ? `#${1590 + i}` : "", pr_label: i > 3 ? `#${1590 + i}` : "", pr_url: i > 3 ? `https://github.com/Kblack0610-lab/.dotfiles/pull/${1590 + i}` : "", pr_merged: false, note: i % 4 ? "" : TEXT[(i + 3) % TEXT.length], unproven: false, timing: { in_state: 14 + i * 9, wait: 3 + i, run: 22 + i * 6 }, ...o });
 // A tasks row for a queue item: the row's own cells, and the item's view as its `detail`.
 const qRow = (it, stage, o = {}) => ({ key: it.slug, stage, title: it.title, project: it.project, priority: it.priority, source: it.source, account: it.account, pr: it.pr, in: it.timing.in_state, run: it.timing.run, detail: it, ...o });
@@ -108,7 +109,23 @@ const candRow = (i) => ({ key: `ar-${1400 + i}`, stage: "backlog", profile: "per
 const CAND_TABLE = table(2612, TASK_COLS, [], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
 CAND_TABLE.states = [];
 CAND_TABLE.state = "";
-const candidates = { stage: "backlog", preset: "stage:backlog owner:agent -state:doing", today: "2026-11-21", errors: [], ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), all: CAND_TABLE.total, stuck: null, only: "", needs_you: 6, sel: null, auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
+// The page hub_core::flow::backlog::section describes over those rows (agent-web tasks.rs `staged`).
+const candCells = (c) => [
+  { v: String(c.order) }, { v: c.project, href: `#projects/${c.project}` }, { v: c.id }, { v: c.title.text },
+  { v: c.start, tone: c.held ? "warn" : "plain", ctl: { ctl: "cand", target: "", board: { profile: c.profile, project: c.project, owner: c.owner, raw: c.raw, id: c.id, priority: c.priority, held: c.held } } },
+  { v: c.why.text, tone: "dim" },
+  { v: c.blocked.length ? "" : "-", more: c.blocked.map((b) => ({ text: b, tone: c.priority === "urgent" ? "bad" : "warn" })) },
+];
+const CAND_COLS = [["order", "#", true], ["project", "project"], ["id", "key"], ["title", "task", false, 30], ["start", "start"], ["why", "why"], ["blocked", "blocked"]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+const candidates = (() => {
+  const p = paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates");
+  const line = (text, tone) => ({ kind: "line", runs: [{ text: shown("note", text), tone }] });
+  const parts = [line("3 urgent blocked", "warn"), line(`Worked on today, and no worker covers a row: ${PROJECTS.slice(2, 4).join(", ")}`, "warn"), { kind: "keys", keys: "p promotes the selected row" },
+    { kind: "table", pre: "c", id: "qc", hint: "search, or project:dotfiles", view: p.table, cols: CAND_COLS, rows: p.rows.map((r) => ({ cells: candCells(r) })), empty: shown("note", "No open board row to start.") }];
+  const head = { name: shown("note", "Candidates"), count: "412 auto", tone: "warn", says: shown("note", "as of 13:10"), fold: { key: "candidates", hotkey: "C" } };
+  return { stage: "backlog", preset: "stage:backlog owner:agent -state:doing", today: "2026-11-21", errors: [], page: [{ id: "candidates", head, parts }] };
+})();
 // /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
 // entry open and the head naming it: up next past its bound, so the page opens on its table.
 const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent board", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
@@ -679,7 +696,7 @@ const SETTING_STATES = ["all", "changed", "window", "stale", "human", "locked"];
 const FLEET_SETTINGS = [
   setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: shown("sub", "0 to 50"), stale: true, section: shown("title", "Pace") }),
   setItem("pace.RESERVE_PCT", "Pace reserve", "int", 10, 7, "window", { min: 0, max: 50, range: shown("sub", "0 to 50"), section: shown("title", "Pace") }),
-  ...rows(10, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
+  ...rows(SLUGS.length, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
   setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
 ];
 const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
@@ -733,27 +750,32 @@ const settingsLive = {
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
 };
 
-// Releases: agent-web's releases::Shown, one row per hub_core::releases::App whose cells are
-// worded from its channels (hub_core::releases), each channel keyed `project|id` uniquely.
+// Releases: the Apps page hub_core::releases::page describes (hub_core::view), as agent-web's releases.rs
+// answers it; releases.test.mjs pins how releases.js wires it. One row per app, its cells worded in hub-core.
 const REL_STATUS = [["ok", "ok"], ["drift", "bad"], ["released", "warn"]];
-const channel = (project, app, c) => {
-  const [status, level] = pick(REL_STATUS, app + c);
-  return { project, id: `rel-${app}-${c}`, channel: pick(["prod", "beta", "internal"], c), where: "cluster", implicit: false, tag: `v1.${app}.0`, label: pick(["prod", "beta", "Steam beta"], c), pinned_text: shown("sub", `v1.${app}.0`), live_text: shown("sub", `v1.${app}.0`), status, status_text: shown("chip", status), level, status_level: level, prev_text: shown("sub", `v1.${Math.max(app - 1, 0)}.9`), last_deploy_text: shown("note", "2h ago by agent"), deploy_level: "ok", telemetry_text: shown("note", "2/2"), watch_level: "ok", deps_text: shown("note", ""), deps: [], pinned: { value: `v1.${app}.0`, source: "tag", error: null, image: null }, live: { value: `v1.${app}.0`, source: "cluster", error: null, image: null }, deploys: { source: REPOS[0], error: null, history: [], prev: null, last: null }, telemetry: [], drift_since: null, probed_at: NOW - 600 };
+const relRow = (i) => {
+  const project = pick(PROJECTS, i), [status, tone] = pick(REL_STATUS, i);
+  return vrow([{ v: project, href: `#projects/${project}` }, { v: pick(["draft", "alpha", "beta", "prod"], i), tone: pick(["ok", "warn"], i), tip: shown("note", "alpha: no alpha target deployed") },
+    `v1.${i}.0 prod`, { v: status, tone }, { v: pick(["Operational", "Partial outage: api", "no check"], i), tone: pick(["ok", "bad", "dim"], i) },
+    { v: `2 ok, 1 ${status}`, tone: status === "ok" ? "plain" : "warn" }, `v1.${i}.0 3h ago`, "2h ago by agent"], { go: { key: "app", pick: project, how: "set" } });
 };
-const LEVEL_RANK = ["ok", "warn", "bad"];
-function app(i) {
-  const project = pick(PROJECTS, i), channels = rows(2 + i % 2, (c) => channel(project, i, c));
-  const worst = channels.reduce((w, c) => (LEVEL_RANK.indexOf(c.level) > LEVEL_RANK.indexOf(w.level) ? c : w));
-  const counts = REL_STATUS.map(([s]) => [s, channels.filter((c) => c.status === s).length]).filter(([, n]) => n);
-  return { project, stage: pick(["draft", "alpha", "beta", "prod"], i), stage_text: shown("note", "alpha: no alpha target deployed"), stage_level: pick(["ok", "warn"], i), status: worst.status, status_text: worst.status_text, level: worst.level, checks: pick([{ says: shown("note", "Operational"), level: "ok" }, { says: shown("note", "Partial outage: api"), level: "bad" }, { says: shown("note", "no check"), level: "ok" }], i), live_text: shown("sub", `v1.${i}.0 prod`), channels_text: shown("note", counts.map(([s, n]) => `${n} ${s}`).join(", ")), unread: 0, released_text: shown("note", `v1.${i}.0 3h ago`), last_deploy_text: shown("note", "2h ago by agent"), deploy_level: "ok", channels, lead: 1, others_text: shown("note", channels.slice(1).map((c) => `${c.channel} 1 ${c.status}`).join("; ")) };
-}
+const relCols = [["project", "app"], ["stage", "stage"], ["live", "deployed"], ["status", "status"], ["checks", "checks"], ["channels", "channels"], ["released", "released"], ["last_deploy", "last deploy"]].map(([key, name]) => ({ key, name }));
 const releases = {
-  table: table(6, ["project", "stage", "live", "status", "checks", "channels", "released", "last_deploy", "channel", "id"], ["all", "attention", "ok"], { project: PROJECTS.slice(0, 3), stage: ["draft", "alpha"], status: ["ok", "drift"] }),
-  rows: rows(6, app), blanks: ["not recorded", "none declared", "no check"],
-  question: shown("sub", ""), summary: shown("note", `6 apps: ${REL_STATUS.map(([s]) => [s, rows(6, app).filter((a) => a.status === s).length]).filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(", ")}`), gaps: shown("note", ""), look: true, at: NOW, reading: { state: "live" }, errors: [],
+  page: [{
+    id: "table", head: { name: shown("title", "Apps"), count: "6", tone: "warn", says: shown("note", "What is deployed where, and which builds made it?") },
+    parts: [
+      { kind: "line", runs: [run("6 apps: 2 ok, 2 drift, 2 released", "head"), run("refreshed 10:58 (2m ago)", "dim")] },
+      { kind: "table", pre: "", id: "rel", hint: "search, or stage:alpha channel:prod status:drift",
+        view: table(6, ["project", "stage", "live", "status", "checks", "channels", "released", "last_deploy", "channel", "id"], ["all", "attention", "ok"], { project: PROJECTS.slice(0, 3), stage: ["draft", "alpha"], status: ["ok", "drift"] }),
+        cols: relCols, rows: rows(6, relRow), empty: shown("note", "No app matches.") },
+      { kind: "fold", fold: { key: "rel-coverage" }, name: shown("title", "Coverage"), parts: [{ kind: "line", runs: [run("prev 6/6, deployed 5/6")] }] },
+      { kind: "line", runs: [run("Release runs: 3 in 30d, 1 failed", "bad", "#infra/runs?bq=release:*")] },
+    ],
+  }],
+  tags: ["v1.2.0", "v1.1.0"], look: true, errors: [],
 };
 const builds = {
-  table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "forge", "event", "title", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),
+  table: table(6, ["started", "state", "repo", "workflow", "class", "branch", "took", "usual", "eta", "owner", "release", "title", "forge", "event", "id", "pr", "cost"], ["all", "running", "queued", "red", "green"], { repo: REPOS.slice(0, 2), forge: ["github"], event: ["push", "pull_request"], state: ["green", "red"] }),
   rows: rows(6, (i) => ({ forge: "github", repo: pick(REPOS, i), id: 9000 + i, attempt: 1, started: ago(20 + i * 30), state: pick(["running", "green", "red"], i), level: pick(["warn", "ok", "bad"], i), workflow: "ci", name: "ci", class: "gate", cost_usd: null, branch: `feat/${SLUGS[i]}`, took: 300 + i * 60, usual: { median: 280 + i * 30, p90: 520 + i * 40 }, eta: pick([NOW + 240, null, null], i), owner: "agent", release: i === 1 ? { project: PROJECTS[1], tag: "v1.1.0" } : null, event: pick(["push", "pull_request"], i), title: shown("name", TEXT[i]), url: "https://github.com/Kblack0610-lab/.dotfiles/actions/runs/1", prs: [] })),
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,

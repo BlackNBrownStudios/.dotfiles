@@ -25,7 +25,7 @@ const METER_CELLS: usize = 10;
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
 /// typed into the tab's own table (pre ""), the rows a table draws before its `+N older` line
 /// (`fold`), the row a cursor sits on (a table id and the index among its rows that click, or
-/// among all its rows when the keyed table has none that clicks), and the table that holds the
+/// among all its rows when its table has none that clicks), and the table that holds the
 /// table keys on a page of several. The cursor's table draws every row, since the cursor reaches
 /// each, and `at` says which output line the cursor's row is on once drawn.
 pub struct Draw<'a> {
@@ -354,20 +354,31 @@ impl Draw<'_> {
         fit::labelled(label, &text.join(" "), LABEL, width, self.p.dim())
     }
 
-    /// A section drawn as `section` does, less the tab's own table (pre "", with a search), which
-    /// it returns for the tab to window under its cursor and its own chips (`own_grid`).
+    /// A section's head and the parts before the tab's own table (pre "", with a search), drawn
+    /// as `section` does; it returns that table for the tab to window under its cursor and its own
+    /// chips (`own_grid`), and the parts after it are `under`'s. With no own table every part is
+    /// drawn here.
     pub fn around<'s>(&self, s: &'s Section, out: &mut Vec<Line<'static>>) -> Option<&'s Table> {
-        let mut own = None;
         if let Some(h) = &s.head {
             out.extend(self.head(h));
         }
         for part in &s.parts {
             match part {
-                Part::Table(t) if t.pre.is_empty() && !t.hint.is_empty() => own = Some(&**t),
+                Part::Table(t) if is_own(t) => return Some(&**t),
                 p => self.part(p, out),
             }
         }
-        own
+        None
+    }
+
+    /// The parts after the tab's own table, drawn as `section` does: what `around` leaves.
+    pub fn under(&self, s: &Section) -> Vec<Line<'static>> {
+        let after = s
+            .parts
+            .iter()
+            .position(|p| matches!(p, Part::Table(t) if is_own(t)))
+            .map_or(&[][..], |i| &s.parts[i + 1..]);
+        self.parts_lines(after)
     }
 
     /// The tab's own table, every row: its header line, then one line per row; with no row, the
@@ -449,11 +460,10 @@ impl Draw<'_> {
             .collect()
     }
 
-    /// Which rows a cursor steps through: those that click, or every row of the keyed table when
-    /// none of its rows clicks (Enter opens the row's record there).
+    /// Which rows a cursor steps through: those that click, or every row of a table none of whose
+    /// rows clicks (Enter opens the row's record there, or the tab's own key acts on it).
     fn pickable(&self, t: &Table) -> impl Fn(&hub_core::view::Row) -> bool {
-        let every =
-            self.keyed.is_some_and(|k| k.id == t.id) && t.rows.iter().all(|r| r.go.is_none());
+        let every = t.rows.iter().all(|r| r.go.is_none());
         move |r| every || r.go.is_some()
     }
 
@@ -577,6 +587,11 @@ impl Draw<'_> {
         }
         self.line(spans)
     }
+}
+
+/// The tab's own table: no prefix, and a search box.
+fn is_own(t: &Table) -> bool {
+    t.pre.is_empty() && !t.hint.is_empty()
 }
 
 /// `text` in `w` columns. A name with a `/` part gives up the part before it first: every workflow
