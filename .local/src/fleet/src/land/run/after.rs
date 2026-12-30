@@ -122,6 +122,13 @@ fn at_gate(at: &str) -> Option<String> {
     })
 }
 
+/// What the steps below a step that already ran wait on, from the add's refusal OUT (exit 4): the -fix session of one
+/// that failed, which owns its work (settleafter.rs job_fix), else nothing, as a step that passed holds none up.
+fn ran_wait(out: &str, slug: &str) -> Option<String> {
+    out.contains(&format!("{slug} already ran (failed "))
+        .then(|| crate::queue::settleafter::job_fix(slug))
+}
+
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
 /// landing adds none twice, even after the body was edited.
 fn deploy_slug(pr: &str, key: &str, repo: &str) -> String {
@@ -688,8 +695,7 @@ impl Land {
             5 => println!("{label}: {slug} filed on the {project} board, the queue takes it from there: {step}"),
             4 => {
                 println!("{label}: {slug} already ran: {step}");
-                let failed = format!("{}{}", r.out, r.err).contains(" already ran (failed ");
-                return failed.then(|| crate::queue::settleafter::job_fix(&slug));
+                return ran_wait(&format!("{}{}", r.out, r.err), &slug);
             }
             _ if format!("{}{}", r.out, r.err).contains("already in the queue") => {
                 println!("{label}: {slug} already queued: {step}");
@@ -780,6 +786,25 @@ mod tests {
         // NEGATIVE CONTROL: no hold, no gate
         assert_eq!(at_gate("at:18:30").as_deref(), Some("#at/1830"));
         assert_eq!(at_gate(""), None);
+    }
+
+    #[test]
+    fn a_step_that_ran_and_failed_holds_the_steps_below_on_its_fix_session() {
+        // ar-12442: #7619's landing re-ran after its step failed and filed it again beside its -fix session.
+        let s = "after-deploy-7619-102672d-dotfiles";
+        let said = |status: &str| {
+            format!("agent-queue: {s} already ran ({status} 2026-12-30T15:57:45Z): an After deploy: step runs once a merge")
+        };
+        assert_eq!(
+            ran_wait(&said("failed"), s).as_deref(),
+            Some("after-deploy-7619-102672d-dotfiles-fix")
+        );
+        assert_eq!(
+            ran_wait(&said("ok"), s),
+            None,
+            "a step that passed holds none up"
+        );
+        assert_eq!(ran_wait("agent-queue: store locked", s), None);
     }
 
     #[test]
