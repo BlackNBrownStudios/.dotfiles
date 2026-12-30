@@ -217,7 +217,7 @@ impl Run {
         };
         let target = tree.join(".local/src/target");
         let cargo = crate::var_or("CARGO", "cargo");
-        // in the host's one build slot and a memory-capped scope, as every build on a shared host runs
+        // in its turn and a memory-capped scope, as every build on a shared host runs
         let built = fleet_base::status(
             Command::new(local.join("bin/build-run"))
                 .arg(&cargo)

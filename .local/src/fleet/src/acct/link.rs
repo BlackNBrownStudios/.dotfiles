@@ -2,6 +2,7 @@
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
 use super::accounts::{write_new, Ctx};
+use crate::deploy::is_link;
 use fleet_base::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -33,10 +34,6 @@ const SHARED: [&str; 16] = [
 /// Shared dirs keyed by pid: an account's own copy is merged into main, not parked, since its files
 /// belong to sessions running right now and pids cannot collide.
 const MERGE: [&str; 1] = ["sessions"];
-
-fn is_link(p: &Path) -> bool {
-    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
-}
 
 /// `-e`, following links, or a dangling link (`-e || -L`).
 fn present(p: &Path) -> bool {
@@ -414,7 +411,7 @@ mod tests {
         fs::create_dir_all(&c.home).unwrap();
         symlink(&real, c.home.join(".claude.json")).unwrap();
         first_run_done(&c, "main", "");
-        assert!(is_link(&c.home.join(".claude.json")));
+        assert!(is_link(c.home.join(".claude.json")));
         let v = fleet_base::json::parse(&fs::read_to_string(&real).unwrap()).unwrap();
         assert_eq!(
             v.get("hasCompletedOnboarding"),
@@ -619,8 +616,8 @@ mod tests {
             Path::new("../_live/d.md"),
             "a reserved project key is a project (ar-3294)"
         );
-        assert!(!is_link(&root.join("p/c.md")));
-        assert!(!is_link(&root.join("_archive/a.md")));
+        assert!(!is_link(root.join("p/c.md")));
+        assert!(!is_link(root.join("_archive/a.md")));
     }
 
     #[test]

@@ -26,8 +26,7 @@
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
 .local/src/agent-core  .local/lib/judge.sh
-.local/src/agent-core  .local/src/agent-run/lib/budget.sh
-.local/src/agent-core  .local/src/agent-run/lib/calls.sh
+.local/src/agent-core  .local/lib/exit-codes.sh
 .local/src/agent-core  .local/src/tmux/panel-palette.sh
 .local/src/agent-core  .config/priority/priorities.json
 .local/src/agent-core  tests/fixtures/merge-proof-refs.tsv
@@ -108,6 +107,7 @@
 .local/src/fleet-base  .local/src/Cargo.toml
 .local/src/fleet-base  .local/src/Cargo.lock
 .local/src/fleet-base  .config/agent-panel/time-use.conf
+.local/src/fleet       .stow-local-ignore
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

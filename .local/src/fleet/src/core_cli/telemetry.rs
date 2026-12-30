@@ -46,7 +46,7 @@ const TELEMETRY_VARS: &[&str] = &[
 
 /// `attrs` with `key` set to `value`, or dropped when `value` is empty; every other attribute kept
 /// in order, empty ones dropped, so a value someone else set survives and a second source stacks nothing.
-fn set_attr(attrs: &str, key: &str, value: &str) -> String {
+pub(crate) fn set_attr(attrs: &str, key: &str, value: &str) -> String {
     let mut kept: Vec<String> = attrs
         .split(',')
         .filter(|a| !a.is_empty() && a.split('=').next() != Some(key))

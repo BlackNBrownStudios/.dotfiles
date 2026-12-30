@@ -5,6 +5,8 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod agent_agy;
+pub mod agent_codex;
 pub mod agent_web;
 pub mod ancestry;
 pub mod ask;
@@ -23,6 +25,7 @@ pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
+pub mod deploy;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
@@ -42,6 +45,7 @@ pub mod links_rules;
 pub mod live_sessions;
 pub mod machine;
 pub mod moved;
+pub mod node;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod pane_guard;
@@ -57,7 +61,9 @@ pub mod quarantine_expiry;
 pub mod questions;
 pub mod queue;
 pub mod release_state;
+pub mod request;
 pub mod row_tags;
+pub mod run;
 pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;
@@ -115,6 +121,15 @@ pub(crate) fn stdin() -> String {
 pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// The exit a command that could not start takes, as bash's: 127 not found, else 126.
+pub(crate) fn exec_rc(e: &std::io::Error) -> i32 {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    }
 }
 
 /// `${K:-default}`.

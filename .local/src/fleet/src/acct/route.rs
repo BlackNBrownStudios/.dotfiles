@@ -300,7 +300,7 @@ fn unit_secs(u: &str) -> Option<i64> {
 }
 
 /// `s` as a count when it is all ASCII digits, none when empty or anything else.
-fn digits(s: &str) -> Option<i64> {
+pub(crate) fn digits(s: &str) -> Option<i64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
