@@ -149,11 +149,21 @@ SH
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | [.wip, .oldest_min]' <<<"$output")" '[2001,120]'
+  # --check inbox-age: both lines are young; a day in, the ## Inbox line is late and named
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_success
+  assert_output ''
+  ev 90000 '{action: "moved", stage: "intake", text: "a project inbox line"}' > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 1
+  assert_output '1 inbox line(s) waiting over 24h on intake: 25h a project inbox line'
   # NEGATIVE CONTROL: a feed with no .inbox is no count, never the rows alone
   jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | .wip' <<<"$output")" null
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 2
 }
 
 @test "pipeline: backlog is the board feed's one count of open agent rows nobody works on, never counted again here (ar-4991, ar-7720)" {
@@ -675,7 +685,7 @@ $(item p2 queued high plan:x '{"hold":"after p1"}')"
   json=$output
   run jq -c '(.steps[] | select(.step == "done" or .step == "inbox") | [.step, .measure, .measure_bound, .score, .verdict]),
     (.stages[] | [.stage, .from, .to, .measure, .measure_bound, .score, .verdict])' <<<"$json"
-  assert_output "$(printf '%s\n' '["inbox",null,null,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,360,null,"-"]' \
+  assert_output "$(printf '%s\n' '["inbox",null,1440,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,360,null,"-"]' \
     '["promote","backlog","queued",null,null,null,"-"]' '["dispatch","queued","running",null,null,null,"-"]' '["land","review","done",null,null,null,"-"]')"
   run jq -c '.stages[] | select(.stage == "promote") | .why' <<<"$json"
   assert_output '[]'
