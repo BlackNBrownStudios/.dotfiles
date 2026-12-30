@@ -256,6 +256,7 @@ fn add_row(add: &PtaskCmd, owner: Option<Lane>) -> Result<Option<AddRow>> {
         origin,
         why,
         key,
+        board_only,
         cause,
         pr,
         text,
@@ -270,6 +271,7 @@ fn add_row(add: &PtaskCmd, owner: Option<Lane>) -> Result<Option<AddRow>> {
         want: want.clone(),
         writer: project_tasks::Writer::from_env(origin.as_deref())
             .keyed(key.clone())
+            .board_only(*board_only)
             .caused(cause.as_deref())?
             .cause_door(origin.as_deref())?
             .for_pr(pr.as_deref())?,
