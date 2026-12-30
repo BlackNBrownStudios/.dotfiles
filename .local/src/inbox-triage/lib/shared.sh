@@ -48,3 +48,4 @@ answers_kept() {
 # The rows board automation may touch: none of a profile with `automation = false`.
 managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))
   | (.later, .waiting) |= ((. // []) | map(select(.automation != false)))'; }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes
