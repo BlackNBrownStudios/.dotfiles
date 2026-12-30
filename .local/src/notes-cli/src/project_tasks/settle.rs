@@ -1,6 +1,7 @@
 //! epic proof, settling children, rewriting and re-briefing rows
 
 use super::*;
+use std::ops::ControlFlow;
 
 /// Move the `#after/<id>` gate of every open row on the project's live sheets off `id`, a row that
 /// just closed undelivered (a `--why` drop, a split): a dropped row never closes done, so the gate
@@ -11,7 +12,8 @@ use super::*;
 /// failure is printed with the command that frees each waiter by hand, never returned: the close
 /// stands and the caller's own follow-up (a parent's close) still runs. A dup needs none:
 /// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: naming the
-/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531).
+/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531). A row
+/// of `onto` itself only loses the gate ([`split_part`]).
 pub(super) fn free_waiters(p: &Profile, log: &Logger, name: &str, id: &str, onto: &[String]) {
     match regate_waiters(p, log, name, id, onto) {
         Ok(lines) => lines.iter().for_each(|l| eprintln!("{l}")),
@@ -42,6 +44,9 @@ fn regate_waiters(
             .into_iter()
             .filter(|t| t.to_lowercase() == gate)
             .fold(l.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")));
+        if split_part(l, onto) {
+            return off;
+        }
         add.iter().fold(off, |l, t| md::add_tag(&l, t))
     };
     let freed = rewrite_rows(p, log, name, "tagged", &change, waits, regate)?;
@@ -50,7 +55,9 @@ fn regate_waiters(
         .map(|l| {
             let wid = md::row_id(l).unwrap_or_else(|| md::task_text(l));
             let flag = crate::agent_sheet::owner(l).flag();
-            let now = if onto.is_empty() {
+            let now = if split_part(l, onto) {
+                "it came off: a part of a split waits on no other part".to_string()
+            } else if onto.is_empty() {
                 format!(
                     "it came off; if {wid}'s work went with {id}: notes ptask {name}{flag} drop --why \"went with {id}\" {wid}"
                 )
@@ -60,6 +67,14 @@ fn regate_waiters(
             format!("{wid} waited on {id} with #{gate}, which never clears now that {id} is dropped, so {now}")
         })
         .collect())
+}
+
+/// Whether `line` is one of `onto`, the rows a split put in its parent's place: its gate on the parent
+/// comes off and none is added, since moving it onto `onto` would gate the row on itself, and split
+/// siblings never wait on each other (fleet movedgates.rs `Copies::of`). Why: ar-12333 was split off
+/// ar-11652 with `#after/ar-11652` in its text, got `#after/ar-12333`, and never started (ar-12444).
+fn split_part(line: &str, onto: &[String]) -> bool {
+    md::row_id(line).is_some_and(|w| onto.iter().any(|c| c.eq_ignore_ascii_case(&w)))
 }
 
 /// Close the children `hit` picks with `close` ([`rewrite_rows`]); a child closed `dropped:` frees
@@ -735,105 +750,35 @@ pub fn retext(
 ) -> Result<i32> {
     let (text, append) = (text.map(str::trim), append.map(str::trim));
     let rewrite;
-    let mut with_was = Vec::new();
-    let (text, details) = if was {
-        let Some(t) = text.filter(|t| !t.is_empty()) else {
-            bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
-        };
-        if !projects::is_typed(t) {
-            bail!(
-                "'{t}' is not `type(area): title` (README \"The task row\"), so nothing was edited"
-            );
+    let (text, details): (Option<&str>, &[String]) = if was {
+        match was_rewrite(p, name, pick, text, details)? {
+            ControlFlow::Break(rc) => return Ok(rc),
+            ControlFlow::Continue(r) => {
+                rewrite = r;
+                (Some(rewrite.0.as_str()), &rewrite.1[..])
+            }
         }
-        let (t, full) = fit_title(t);
-        let t = t.as_str();
-        let Some((_, content)) = sheet_and_content(p, name)? else {
-            bail!("'{name}' has no task sheet yet");
-        };
-        let Some(line) = find_open(&content, pick) else {
-            eprintln!("no open task matches '{pick}' in {name}");
-            return Ok(1);
-        };
-        let old = md::task_text(&line);
-        let words = |s: &str| -> Vec<String> {
-            s.split_whitespace()
-                .filter(|w| !w.starts_with('#'))
-                .map(str::to_string)
-                .collect()
-        };
-        if words(&old) == words(t) {
-            eprintln!("unchanged: '{t}' has the row's own words, so nothing was edited");
-            return Ok(0);
-        }
-        rewrite = carry_tags(&old, t);
-        with_was.push(format!("was: {old}"));
-        with_was.extend(full.map(|f| format!("full: {f}")));
-        with_was.extend(details.iter().cloned());
-        (Some(rewrite.as_str()), &with_was[..])
     } else {
         (text, details)
     };
     let linked;
-    let text = match (text, systems) {
-        (Some(t), Some(bin)) if !t.is_empty() => {
-            // The row is found first: filing a standing epic for an edit that then matches
-            // nothing would leave the epic behind with no row under it.
-            let found = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
-            let Some(row) = found else {
-                eprintln!("no open task matches '{pick}' in {name}");
-                return Ok(1);
-            };
-            // Refused here too, before the epic is filed, for the same reason.
-            projects::refuse_retired(&row, t)?;
-            crate::reasons::refuse_bad(&row, t)?;
-            // A row that has its parent keeps it ([`md::retext_task`]), so a standing epic
-            // filed for it would have no child.
-            if md::split_parent(&row).1.is_some() {
-                Some(t)
-            } else {
-                let proj_dir = projects::project_dir(p, name)?;
-                linked = link_standing(p, log, name, &proj_dir, &[t.to_string()], bin)?;
-                match &linked {
-                    Some(l) => Some(l[0].as_str()),
-                    None if crate::standing::wants_link(t).is_some() => {
-                        eprintln!(
-                        "--link: '{t}' names no system of {name} (or {name} has no systems list), so nothing was edited"
-                    );
-                        return Ok(1);
-                    }
-                    None => Some(t),
-                }
-            }
+    let text = match link_text(p, log, name, pick, text, systems)? {
+        ControlFlow::Break(rc) => return Ok(rc),
+        ControlFlow::Continue(l) => {
+            linked = l;
+            linked.as_deref().or(text)
         }
-        _ => text,
     };
     let has_details = details.iter().any(|d| !d.trim().is_empty());
-    if text.or(append).is_none_or(str::is_empty) && !has_details {
+    let no_words = text.or(append).is_none_or(str::is_empty);
+    if no_words && !has_details {
         bail!("edit needs the new words: --text \"<new text>\", --append \"<more>\" or --detail \"<line>\"");
     }
     if let Some(t) = text {
-        let row = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
-        refuse_reparent(row.as_deref(), name, t)?;
-    }
-    if let Some(t) = text.filter(|t| crate::epics::is_epic(t)) {
-        refuse_epic_on_board(lane, &[t])?;
-        let was_epic = sheet_and_content(p, name)?
-            .and_then(|(_, c)| find_open(&c, pick))
-            .is_some_and(|row| crate::epics::is_epic(&row));
-        if !was_epic {
-            bail!("edit does not turn a row into an epic: a new epic is an add (`notes ptask {name} add \"epic(<system>): <outcome>\"`), which a session's goes through intake, so nothing was edited");
-        }
+        refuse_text_change(p, name, pick, lane, t)?;
     }
     if has_details {
-        if let Some(rc) = write_details(
-            p,
-            log,
-            name,
-            pick,
-            lane,
-            details,
-            text.or(append).is_none_or(str::is_empty),
-        )? {
+        if let Some(rc) = write_details(p, log, name, pick, lane, details, no_words)? {
             return Ok(rc);
         }
     }
@@ -847,6 +792,108 @@ pub fn retext(
     };
     refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
     Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
+}
+
+/// `--was`: the new text checked and fitted, with the row's old tags carried, and the detail
+/// lines led by `was: <old words>` (and `full: <title>` when the title was cut). Breaks with
+/// the exit code when no open row matches (1) or the words did not change (0).
+fn was_rewrite(
+    p: &Profile,
+    name: &str,
+    pick: &Pick,
+    text: Option<&str>,
+    details: &[String],
+) -> Result<ControlFlow<i32, (String, Vec<String>)>> {
+    let Some(t) = text.filter(|t| !t.is_empty()) else {
+        bail!("--was rewrites a row, so it needs --text \"<type(area): title>\"");
+    };
+    if !projects::is_typed(t) {
+        bail!("'{t}' is not `type(area): title` (README \"The task row\"), so nothing was edited");
+    }
+    let (t, full) = fit_title(t);
+    let t = t.as_str();
+    let Some((_, content)) = sheet_and_content(p, name)? else {
+        bail!("'{name}' has no task sheet yet");
+    };
+    let Some(line) = find_open(&content, pick) else {
+        eprintln!("no open task matches '{pick}' in {name}");
+        return Ok(ControlFlow::Break(1));
+    };
+    let old = md::task_text(&line);
+    let words = |s: &str| -> Vec<String> {
+        s.split_whitespace()
+            .filter(|w| !w.starts_with('#'))
+            .map(str::to_string)
+            .collect()
+    };
+    if words(&old) == words(t) {
+        eprintln!("unchanged: '{t}' has the row's own words, so nothing was edited");
+        return Ok(ControlFlow::Break(0));
+    }
+    let mut with_was = vec![format!("was: {old}")];
+    with_was.extend(full.map(|f| format!("full: {f}")));
+    with_was.extend(details.iter().cloned());
+    Ok(ControlFlow::Continue((carry_tags(&old, t), with_was)))
+}
+
+/// `--link`: the new text with the standing-epic default link `add` gives a row, or as typed
+/// when the row already has its parent; None with no `--link` or no new text. Breaks with
+/// exit 1 when no open row matches, or when the text wants a link and names no system of the
+/// project.
+fn link_text(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    text: Option<&str>,
+    systems: Option<&str>,
+) -> Result<ControlFlow<i32, Option<String>>> {
+    let (Some(t), Some(bin)) = (text.filter(|t| !t.is_empty()), systems) else {
+        return Ok(ControlFlow::Continue(None));
+    };
+    // The row is found first: filing a standing epic for an edit that then matches
+    // nothing would leave the epic behind with no row under it.
+    let found = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
+    let Some(row) = found else {
+        eprintln!("no open task matches '{pick}' in {name}");
+        return Ok(ControlFlow::Break(1));
+    };
+    // Refused here too, before the epic is filed, for the same reason.
+    projects::refuse_retired(&row, t)?;
+    crate::reasons::refuse_bad(&row, t)?;
+    // A row that has its parent keeps it ([`md::retext_task`]), so a standing epic
+    // filed for it would have no child.
+    if md::split_parent(&row).1.is_some() {
+        return Ok(ControlFlow::Continue(Some(t.to_string())));
+    }
+    let proj_dir = projects::project_dir(p, name)?;
+    match link_standing(p, log, name, &proj_dir, &[t.to_string()], bin)? {
+        Some(l) => Ok(ControlFlow::Continue(Some(l[0].clone()))),
+        None if crate::standing::wants_link(t).is_some() => {
+            eprintln!(
+                "--link: '{t}' names no system of {name} (or {name} has no systems list), so nothing was edited"
+            );
+            Ok(ControlFlow::Break(1))
+        }
+        None => Ok(ControlFlow::Continue(Some(t.to_string()))),
+    }
+}
+
+/// The new text may not move the row to another parent, and may not make a row an epic
+/// (nor put an epic on the board).
+fn refuse_text_change(p: &Profile, name: &str, pick: &Pick, lane: Lane, t: &str) -> Result<()> {
+    let row = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
+    refuse_reparent(row.as_deref(), name, t)?;
+    if crate::epics::is_epic(t) {
+        refuse_epic_on_board(lane, &[t])?;
+        let was_epic = sheet_and_content(p, name)?
+            .and_then(|(_, c)| find_open(&c, pick))
+            .is_some_and(|row| crate::epics::is_epic(&row));
+        if !was_epic {
+            bail!("edit does not turn a row into an epic: a new epic is an add (`notes ptask {name} add \"epic(<system>): <outcome>\"`), which a session's goes through intake, so nothing was edited");
+        }
+    }
+    Ok(())
 }
 
 /// `edit` keeps a row's `#of/` ([`md::retext_task`]), so a `--text` naming another parent would

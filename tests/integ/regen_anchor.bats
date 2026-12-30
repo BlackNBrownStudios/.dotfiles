@@ -19,10 +19,12 @@ setup() {
   sandbox_init basic
 
   REGEN="$REPO_ROOT/.claude/skills/memory/project-index/regen-anchor.sh"
+  # Active plans asks `agent-queue store plan-open` by name: the build under test, not whatever is on PATH.
+  sandbox_split_tool agent-queue
 
   # The script reads its libs from the STOWED path, which sandbox_init has rewritten.
-  # md-splice.sh is already linked in there by sandbox_init; only project-name.sh needs
-  # placing.
+  # md-splice.sh and agent-store.sh are already linked in there by sandbox_init; only
+  # project-name.sh needs placing.
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/.agent/anchors" \
            "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj" "$HOME/.agent/lessons"
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"

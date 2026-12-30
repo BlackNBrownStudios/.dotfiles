@@ -52,7 +52,7 @@ fn granted(names: &[String]) -> Vec<&str> {
 pub fn gate(c: &Ctx) -> Gate {
     let names = grant_names(c);
     let for_names = granted(&names);
-    if let Some(out) = crate::dispatch::verbs::stage_line(&c.hold_bin, "land", &for_names) {
+    if let Some(out) = crate::stage_hold::stage_line(&c.hold_bin, "land", &for_names) {
         park(c, &out, &names)?;
         let why = since(&out);
         // gate: al-hold-gate
