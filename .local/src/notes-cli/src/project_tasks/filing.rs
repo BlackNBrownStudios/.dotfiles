@@ -109,6 +109,8 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
+    /// `--board-only`: a row the intake gate refuses writes nothing, not even an outbox line (ar-12242).
+    pub(crate) board_only: bool,
     /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
     pub(crate) cause: Option<Cause>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
@@ -249,6 +251,7 @@ impl Writer {
             ingest: false,
             runner: runner_name.is_some(),
             key: None,
+            board_only: false,
             cause: None,
             person: !automated && origin.is_none(),
             session: session.is_some(),
@@ -269,6 +272,11 @@ impl Writer {
             key: key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
             ..self
         }
+    }
+
+    /// This writer, filing its row on the board or not at all (`ptask add --board-only`).
+    pub fn board_only(self, board_only: bool) -> Writer {
+        Writer { board_only, ..self }
     }
 
     /// This writer, filing a row about `pr` (`ptask add --pr`), held to `<owner>/<repo>#<N>`.
@@ -295,6 +303,7 @@ impl Writer {
             ingest: false,
             runner: false,
             key: None,
+            board_only: false,
             cause: None,
             person: false,
             session: false,

@@ -532,7 +532,7 @@ load 'common'
 
 @test "a line the model calls a dup of the row its own #after/ waits on is not joined to it (negative control: a gate on another row joins)" {
   # ar-11238: ucp-4757's follow-up, gated on ucp-4757, was joined to it and went when it closed.
-  sheet '- [ ] chore(ci): lift the story load quarantine #after/sc-3 #size/s #normal #agent #from/sc-3\n- [ ] chore(ci): lift the boot quarantine #after/sc-4 #size/s #normal #agent #from/sc-3\n' \
+  sheet '- [ ] chore(ci): lift the story load quarantine #after/sc-3 #size/s #normal #agent #from/sc-5\n- [ ] chore(ci): lift the boot quarantine #after/sc-4 #size/s #normal #agent #from/sc-5\n' \
     '- [ ] fix(ci): pin the budgets job to one host #size/s #high <!-- id:sc-3 -->\n- [ ] fix(ci): a boot fix #size/s #high <!-- id:sc-4 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "sc-3 already covers lifting it"}' \
     '{"n": 2, "action": "dup", "id": "sc-3", "why": "same"}'

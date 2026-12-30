@@ -20,7 +20,7 @@ const USAGE: &str = "agent-codex - run a queue item on the Codex CLI.
                                          the same for `codex exec resume`: that thread goes on,
                                          here, once --salvage's branch is checked out at its SHA
 
-A run that ends with its item still open and no PR on it (a canary excepted) saves its work, also
+A run that ends with its item still open and no PR on it saves its work, also
 when its timeout or a closed pane signals it: uncommitted changes are committed (the repo's hooks
 run) and HEAD, unless a branch on origin already holds it, goes to salvage/<slug>; the item records
 `salvage: <branch>@<sha>`, so a resume in another worktree starts from it (fleet-dispatch
@@ -186,10 +186,9 @@ fn record_thread(item: &str, run: &Run) {
     }
 }
 
-/// Whether a run's item is worth salvaging for: open, no PR, and no canary (replayed and scored on
-/// its tree, never resumed).
+/// Whether a run's item is worth salvaging for: open, with no PR.
 fn salvageable(row: &Value) -> bool {
-    row.str_at("state") != "done" && row.str_at("pr").is_empty() && row.str_at("from") != "canary"
+    row.str_at("state") != "done" && row.str_at("pr").is_empty()
 }
 
 /// The run ended: when its item is still open with no PR and this checkout holds work the trunk
@@ -351,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_open_item_with_no_pr_that_is_no_canary_is_salvaged() {
+    fn only_an_open_item_with_no_pr_is_salvaged() {
         let row = |s: &str| json::parse(s).unwrap();
         assert!(salvageable(&row(r#"{"state":"running"}"#)));
         assert!(salvageable(&row(
@@ -359,7 +358,6 @@ mod tests {
         )));
         assert!(!salvageable(&row(r#"{"state":"done"}"#)));
         assert!(!salvageable(&row(r#"{"state":"running","pr":"a/b#4"}"#)));
-        assert!(!salvageable(&row(r#"{"state":"running","from":"canary"}"#)));
     }
 
     #[test]

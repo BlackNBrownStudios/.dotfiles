@@ -2,8 +2,7 @@
 //! (`usage.txt`, printed by `--help`). This is the only writer of the repo's draft,
 //! `~/.agent/requests/<project>/<repo>.md`; nvim and the hunk extension call it.
 //! `send --queue` pipes the brief to `agent-queue add`; `send --session` types one `@<archive>` line
-//! through `agent-panel send`, behind the one-pane guard `one_pane` (agent-voice's bash copy is
-//! `.local/lib/agent-pane.sh`).
+//! through `agent-panel send`, behind agent-voice's one-pane guard (`pane_guard.rs`).
 
 mod draft;
 
@@ -241,39 +240,6 @@ fn cmd_list(args: &[String]) -> R {
     Ok(0)
 }
 
-/// The one-pane guard: the `agent-panel list --json` rows (one JSON object a line) that sit in `where_`
-/// name the one pane to type into. Errs with the exit and what to print: stderr says why, stdout lists
-/// `pane<TAB>target<TAB>doing` when there are several. A session in a dialog is refused too, since a
-/// line typed there answers the dialog.
-fn one_pane(where_: &str, rows: &[Value]) -> Result<String, (String, String)> {
-    let no = |why: String, list: String| Err((format!("agent-request: {why}\n"), list));
-    match rows {
-        [] => no(format!("no live Claude session in {where_}"), String::new()),
-        [r] if r.str_at("status") == "waiting" => no(
-            format!("the session in {where_} is in a dialog; answer it, then send again"),
-            String::new(),
-        ),
-        [r] => Ok(r.str_at("pane").to_string()),
-        _ => {
-            let list = rows
-                .iter()
-                .map(|r| {
-                    format!(
-                        "{}\t{}\t{}\n",
-                        json::tsv_escape(r.str_at("pane")),
-                        json::tsv_escape(r.str_at("target")),
-                        json::tsv_escape(r.str_at("doing"))
-                    )
-                })
-                .collect();
-            no(
-                format!("{} Claude sessions in {where_}; pick one", rows.len()),
-                list,
-            )
-        }
-    }
-}
-
 /// Live sessions whose cwd is `root` or under it.
 fn panes_in(root: &str) -> Vec<Value> {
     let (rc, out) = crate::code_and_out(Command::new("agent-panel").args(["list", "--json"]));
@@ -369,10 +335,10 @@ fn send_queue(o: &Pairs, repo: &Repo, n: usize) -> R {
 fn send_pane(o: &Pairs, repo: &Repo, n: usize) -> R {
     let pane = match get(o, "--pane").filter(|p| !p.is_empty()) {
         Some(p) => p.to_string(),
-        None => match one_pane(&repo.root, &panes_in(&repo.root)) {
+        None => match crate::pane_guard::one_pane(&repo.root, &panes_in(&repo.root)) {
             Ok(p) => p,
             Err((why, list)) => {
-                eprint!("{why}");
+                eprintln!("agent-request: {why}");
                 print!("{list}");
                 return Ok(2);
             }
@@ -438,37 +404,6 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn row(cwd: &str, pane: &str, status: &str) -> Value {
-        json::parse(&format!(
-            r#"{{"cwd":"{cwd}","pane":"{pane}","target":"hub/x:1","doing":"","status":"{status}"}}"#
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn one_pane_wants_exactly_one_idle_session() {
-        assert_eq!(
-            one_pane("/r", &[row("/r", "hub/%7", "idle")]),
-            Ok("hub/%7".into())
-        );
-        let (why, list) = one_pane("/r", &[]).unwrap_err();
-        assert_eq!(
-            (why.as_str(), list.as_str()),
-            ("agent-request: no live Claude session in /r\n", "")
-        );
-        let (why, list) = one_pane(
-            "/r",
-            &[row("/r", "hub/%7", "idle"), row("/r/c", "hub/%8", "idle")],
-        )
-        .unwrap_err();
-        assert!(why.contains("2 Claude sessions in /r; pick one"));
-        assert_eq!(list, "hub/%7\thub/x:1\t\nhub/%8\thub/x:1\t\n");
-        assert!(one_pane("/r", &[row("/r", "hub/%7", "waiting")])
-            .unwrap_err()
-            .0
-            .contains("is in a dialog"));
-    }
 
     #[test]
     fn opts_split_flags_from_the_note_words() {

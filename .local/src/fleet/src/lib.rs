@@ -16,10 +16,13 @@ pub mod board_keys;
 pub mod budget;
 pub mod call;
 pub mod calls;
+pub mod checkout_work;
 pub mod claude_end;
 pub mod claude_status;
 pub mod clock;
+pub mod close_diff;
 pub mod columns;
+pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
@@ -46,6 +49,7 @@ pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
+pub mod pane_guard;
 pub mod panel;
 pub mod planlinks;
 pub mod plans;
@@ -65,21 +69,25 @@ pub mod runtypes;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
+pub mod session_registry;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod sms;
 pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
+pub mod termux_lease;
 pub mod text;
 pub mod timeline;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
+pub mod voice;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
@@ -154,6 +162,11 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
         ),
         Err(_) => (127, String::new()),
     }
+}
+
+/// When `p` last changed, None when it cannot be read.
+pub fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`

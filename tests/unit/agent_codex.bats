@@ -53,7 +53,7 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   assert_equal "$(remote_sha salvage/cx)" "$(git rev-parse HEAD)"
 }
 
-@test "nothing is salvaged for a closed item, one with a PR, a canary, or a checkout with nothing past the trunk" {
+@test "nothing is salvaged for a closed item, one with a PR, or a checkout with nothing past the trunk" {
   # a checkout at the trunk: nothing to keep
   run "$SUBJECT" run "x"
   assert_success
@@ -62,10 +62,7 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   AQ_PR_PROVEN=1 agent-queue set cx pr=acme/game#4 >/dev/null   # arranges an item with a PR, as agent-land records one
   run "$SUBJECT" run "x"
   [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged an item with a PR"
-  AGENT_QUEUE_ITEM= AQ_PR_PROVEN=1 agent-queue set cx pr= from=canary tags=canary >/dev/null   # as the human: a session takes no from: human off
-  run "$SUBJECT" run "x"
-  [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged a canary"
-  agent-queue set cx from= tags= >/dev/null
+  AGENT_QUEUE_ITEM= AQ_PR_PROVEN=1 agent-queue set cx pr= >/dev/null   # as the human, so the closed item below has no PR
   agent-queue move cx done --status failed >/dev/null
   run "$SUBJECT" run "x"
   [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged a closed item"
