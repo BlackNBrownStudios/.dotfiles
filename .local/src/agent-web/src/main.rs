@@ -361,6 +361,7 @@ fn log_routes() -> Router<Shared> {
         .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
+        .route("/api/log/changes", get(log_changes))
         .route("/api/outbox/handled", get(outbox::handled))
 }
 
@@ -381,7 +382,6 @@ fn router(state: Shared) -> Router {
         .route("/api/watch", get(watch_board))
         .route("/api/log", get(log_day))
         .route("/api/log/history", get(log_history))
-        .route("/api/log/changes", get(log_changes))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))

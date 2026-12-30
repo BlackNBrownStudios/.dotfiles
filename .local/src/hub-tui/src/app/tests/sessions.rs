@@ -740,7 +740,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     a.runner = Arc::new(Fake::default());
     a.handle(key('A'));
     assert!(
-        a.log_inner == "actions" && a.log_actions,
+        a.log_inner == "actions" && a.log.actions,
         "A opens Actions and gives it the keys"
     );
     a.handle(key('f'));
@@ -759,7 +759,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     assert_eq!(a.log_inner, "changes", "the keys went back to Log");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert!(
-        a.log_inner == "changes" && !a.log_actions && !a.log_work,
+        a.log_inner == "changes" && !a.log.actions && !a.log.work,
         "Enter on Changes is no table's"
     );
     a.handle(key('A'));
@@ -784,16 +784,16 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     assert_eq!(a.log_inner, "changes", "leaving the tab left the table");
     a.handle(key('a'));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
-    assert!(a.log_actions, "Enter on Actions gives its table the keys");
+    assert!(a.log.actions, "Enter on Actions gives its table the keys");
 }
 
 #[test]
 fn work_keeps_its_keys_and_d_leaves_a_past_day() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
-    a.log_work = true;
+    a.log.work = true;
     a.log_key(KeyEvent::from(KeyCode::Enter));
-    assert!(a.log_work && !a.log_actions, "Enter stays in Work");
+    assert!(a.log.work && !a.log.actions, "Enter stays in Work");
     a.day = Some("2026-11-01".into());
     a.log_key(KeyEvent::from(KeyCode::Char('d')));
     assert_eq!((a.day.as_deref(), a.work_window), (None, 0));

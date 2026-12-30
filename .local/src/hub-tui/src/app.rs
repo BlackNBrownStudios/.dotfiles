@@ -532,6 +532,17 @@ pub enum Msg {
     ProjPage(Box<hub_core::page::Page>),
 }
 
+/// Log's own view state.
+#[derive(Default)]
+pub(crate) struct LogView {
+    /// The Work table has the keys.
+    work: bool,
+    /// The Actions table has the keys: its own letters are not Log's.
+    actions: bool,
+    /// Changes lists sync- and tree-only changes too (`s`).
+    noisy: bool,
+}
+
 /// One background read: never two at once, and a request during one runs once after it.
 #[derive(Default)]
 pub(crate) struct Read {
@@ -744,16 +755,12 @@ pub struct App {
     pub work_table: DataTable,
     /// Which of `logtab::WORK_WINDOWS` the Work table keeps, when no past day is open.
     work_window: usize,
-    /// The Work table has the keys.
-    log_work: bool,
     /// Log's Actions section; None until it is first opened.
     pub actions: Option<hub_core::actions::Gathered>,
     /// The view of Log's Actions table.
     pub actions_table: DataTable,
-    /// The Actions table has the keys: its own letters are not Log's.
-    log_actions: bool,
-    /// Log's Changes lists sync- and tree-only changes too (`s`).
-    changes_noisy: bool,
+    /// Which Log table has the keys, and Changes' switch.
+    log: LogView,
     /// Where the page's sections start, from the last draw (n/N jump between them on Log and
     /// Infra), with the `hub_core::layout` section names.
     sections: Vec<(&'static str, usize)>,
@@ -975,9 +982,7 @@ impl App {
             work: None,
             work_table: DataTable::default(),
             work_window: 0,
-            log_work: false,
-            log_actions: false,
-            changes_noisy: false,
+            log: LogView::default(),
             sections: vec![],
             seek: None,
             infra_open: None,

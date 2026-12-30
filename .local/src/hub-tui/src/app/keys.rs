@@ -8,8 +8,8 @@ impl App {
         self.scroll = 0;
         self.infra_open = None;
         self.log_days = false;
-        self.log_actions = false;
-        self.log_work = false;
+        self.log.actions = false;
+        self.log.work = false;
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
@@ -413,10 +413,10 @@ impl App {
             }
             return self.history_key(k);
         }
-        if self.log_work && self.work_key(k) {
+        if self.log.work && self.work_key(k) {
             return true;
         }
-        if self.log_actions && self.actions_key(k) {
+        if self.log.actions && self.actions_key(k) {
             return true;
         }
         match k.code {
@@ -427,29 +427,20 @@ impl App {
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
             KeyCode::Char('W') => {
                 self.log_go("work");
-                self.log_work = true;
+                self.log.work = true;
             }
             KeyCode::Char('A') => {
                 self.log_go("actions");
-                self.log_actions = true;
+                self.log.actions = true;
             }
-            // Enter and `/` are the table of the inner tab shown, Work's or Actions'.
-            KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("work") =>
-            {
-                self.log_work = true;
-                return k.code == KeyCode::Enter || self.work_key(k);
+            KeyCode::Enter | KeyCode::Char('/') if self.log_shows("work") => {
+                return self.log_enter(k)
             }
-            KeyCode::Enter | KeyCode::Char('/')
-                if !self.log_actions && !self.log_work && self.log_shows("actions") =>
-            {
-                self.log_actions = true;
-                return k.code == KeyCode::Enter || self.actions_key(k);
+            KeyCode::Enter | KeyCode::Char('/') if self.log_shows("actions") => {
+                return self.log_enter(k)
             }
             // `s` is the Changes switch: sync- and tree-only changes shown or hidden.
-            KeyCode::Char('s') if self.log_shows("changes") => {
-                self.changes_noisy = !self.changes_noisy;
-            }
+            KeyCode::Char('s') if self.log_shows("changes") => self.log.noisy = !self.log.noisy,
             KeyCode::Char('h') => {
                 self.log_go("day");
                 self.log_days = true;
@@ -471,10 +462,24 @@ impl App {
         true
     }
 
+    /// Enter and `/` are the table of the inner tab shown, Work's or Actions' (a table that has
+    /// the keys passed them on, so they are the day's).
+    fn log_enter(&mut self, k: KeyEvent) -> bool {
+        if self.log.work || self.log.actions {
+            return self.today_key(k);
+        }
+        if self.log_shows("work") {
+            self.log.work = true;
+            return k.code == KeyCode::Enter || self.work_key(k);
+        }
+        self.log.actions = true;
+        k.code == KeyCode::Enter || self.actions_key(k)
+    }
+
     pub(super) fn actions_key(&mut self, k: KeyEvent) -> bool {
         log_table_key::<hub_core::actions::Action>(
             &mut self.actions_table,
-            &mut self.log_actions,
+            &mut self.log.actions,
             k,
         )
     }
@@ -494,7 +499,7 @@ impl App {
             }
             return true;
         }
-        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log_work, k)
+        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log.work, k)
     }
 
     /// The day's keys on Log: `[` and `]` step a day, n and N jump between sections.
