@@ -30,8 +30,10 @@ setup() {
   t start-server \; set-option -g exit-empty off
   t source-file "$SANDBOX/hop.conf"
   t set-option -g mode-keys vi
-  t new-session -d -x 80 -y 12 -s one "exec '$SANDBOX/bin/claude' '$SANDBOX/talk' -"
+  # Relative paths: tmux cuts a command's name at a space, and the sandbox path has one.
+  t new-session -d -x 80 -y 12 -s one -c "$SANDBOX" 'exec bin/claude talk -'
   wait_until 'shows "input box"'
+  assert_equal "$(t display-message -p -t '=one:' '#{pane_current_command}')" claude
 }
 
 teardown() {
@@ -42,9 +44,10 @@ teardown() {
 t() { "$REAL_TMUX" -L default -f /dev/null "$@"; }
 shows() { grep -q "$1" <<<"$(t capture-pane -p -t '=one:')"; }
 mode() { t display-message -p -t '=one:' '#{pane_in_mode}'; }
-# press <key>: run what the root table binds to it, on the pane, as a press would.
+# press <key>: run what the root table binds to it, on the pane, as a press would. The whole table is
+# listed: tmux 3.7b prints a listing of one key as a status message, not on stdout.
 press() {
-  t list-keys -T root "$1" | sed -E 's/^bind-key +-T root +[^ ]+ +//' > "$SANDBOX/press.conf"
+  t list-keys -T root | sed -nE "s/^bind-key +-T root +$1 +//p" > "$SANDBOX/press.conf"
   [ -s "$SANDBOX/press.conf" ] || fail "$1 is not bound"
   t source-file "$SANDBOX/press.conf"
 }
