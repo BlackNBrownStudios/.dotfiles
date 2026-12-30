@@ -129,9 +129,10 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dup: Option<String>,
     /// The detail lines under it as written (`was: <words>` the human's words before triage
-    /// reworded them), which only a row's page reads.
-    #[serde(skip_serializing)]
-    pub details: Vec<String>,
+    /// reworded them), which only a row's page reads, through [`Row::details`]: raw sheet text,
+    /// so private (display.rs `no_prose_field_is_a_string`).
+    #[serde(default, skip_serializing)]
+    details: Vec<String>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
     /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
@@ -410,6 +411,11 @@ impl Row {
             .as_ref()
             .map(RowGroup::words)
             .filter(|w| !w.is_empty())
+    }
+
+    /// The detail lines under it as the sheet holds them (`was: <words>`, `goal: <words>`).
+    pub fn details(&self) -> &[String] {
+        &self.details
     }
 
     /// The STATE cell: an agent row's group, `held` or `parked` for an open row in none, else the

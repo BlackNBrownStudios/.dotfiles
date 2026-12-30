@@ -23,9 +23,8 @@ use crate::session_actions::Runner;
 use crate::session_page::Part;
 use crate::tasks::{self, Row};
 
-/// How far back the item list reaches for an old row. mechanism: one `agent-queue list` over a
-/// quarter of done items stays a read of a second or two; an older row's page says where it cut.
-pub const ITEMS_DAYS_MAX: i64 = 90;
+/// How far back the item list reaches for an old row; an older row's page says where it cut.
+pub const ITEMS_DAYS_MAX: i64 = 90; // limit(load): one `agent-queue list` read per page open
 
 /// The page: line one (what the task is, its state and since when, what it needs, its ETA,
 /// docs/dashboards.md rule 7), then its sections in the order of a task's life.
@@ -43,9 +42,9 @@ pub struct TaskPage {
     /// The day it closed, else the day it was filed or opened.
     pub since: Option<String>,
     /// What it waits on in words, `nothing` when it waits on nothing.
-    pub needs: String,
+    pub needs: Shown,
     /// When the item working it should land (`Item::lands_word`).
-    pub eta: Option<String>,
+    pub eta: Option<Shown>,
     pub sections: Vec<Section>,
     /// Each record that could not be read, in words; the rest of the page still draws.
     pub errors: Vec<Shown>,
@@ -85,7 +84,7 @@ fn missing(key: &str, errors: Vec<Shown>) -> TaskPage {
     TaskPage {
         id: key.to_string(),
         title: Shown::name(&format!("no row or item {key}")),
-        needs: "nothing".into(),
+        needs: Shown::name("nothing"),
         errors,
         ..TaskPage::default()
     }
@@ -187,8 +186,10 @@ fn row_head(row: &Row, id: &str, items: &[Item], now: i64) -> TaskPage {
             .held_words()
             .or_else(|| row.waits_on())
             .or_else(|| live.and_then(Item::waits_for))
-            .unwrap_or_else(|| "nothing".into()),
-        eta: live.and_then(|i| i.lands_word(now)),
+            .map_or_else(|| Shown::name("nothing"), |w| Shown::name(&w)),
+        eta: live
+            .and_then(|i| i.lands_word(now))
+            .map(|w| Shown::name(&w)),
         ..TaskPage::default()
     }
 }
@@ -208,8 +209,8 @@ fn item_page(item: Item, now: i64) -> TaskPage {
         title: Shown::name(&item.title()),
         state: state_word(item.state).to_string(),
         since: item.finished.clone().or_else(|| item.filed.clone()),
-        needs: item.waits_for().unwrap_or_else(|| "nothing".into()),
-        eta: item.lands_word(now),
+        needs: Shown::name(&item.waits_for().unwrap_or_else(|| "nothing".into())),
+        eta: item.lands_word(now).map(|w| Shown::name(&w)),
         sections: vec![
             section(
                 "Origin",
@@ -275,7 +276,7 @@ fn works(item: &Item, project: Option<&str>, id: &str) -> bool {
 /// The human's words before triage reworded them, the day it was filed, and its intake trace.
 fn origin<'a>(row: &Row, steps: impl Iterator<Item = &'a intake_trace::Step>) -> Vec<Part> {
     let mut parts = vec![];
-    for was in row.details.iter().filter_map(|d| d.strip_prefix("was:")) {
+    for was in row.details().iter().filter_map(|d| d.strip_prefix("was:")) {
         parts.push(Part::new("Was", was.trim()));
     }
     if let Some(day) = &row.filed {
@@ -346,7 +347,7 @@ fn row_parts(row: &Row) -> Vec<Part> {
         },
     ));
     let details: Vec<&str> = row
-        .details
+        .details()
         .iter()
         .map(String::as_str)
         .filter(|d| !d.starts_with("was:"))

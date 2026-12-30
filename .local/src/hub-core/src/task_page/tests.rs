@@ -94,7 +94,7 @@ fn an_open_row_reads_its_head_and_origin() {
         Some("#projects/rows/ar-7")
     );
     assert_eq!(
-        (p.state.as_str(), p.since.as_deref(), p.needs.as_str()),
+        (p.state.as_str(), p.since.as_deref(), p.needs.full()),
         ("doing", Some("2026-12-29"), "nothing")
     );
     let origin = lines(&p, "Origin");
