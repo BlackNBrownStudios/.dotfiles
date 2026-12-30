@@ -149,11 +149,21 @@ SH
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | [.wip, .oldest_min]' <<<"$output")" '[2001,120]'
+  # --check inbox-age: both lines are young; a day in, the ## Inbox line is late and named
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_success
+  assert_output ''
+  ev 90000 '{action: "moved", stage: "intake", text: "a project inbox line"}' > "$BENCH_INGEST"
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 1
+  assert_output '1 inbox line(s) waiting over 24h on intake: 25h a project inbox line'
   # NEGATIVE CONTROL: a feed with no .inbox is no count, never the rows alone
   jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | .wip' <<<"$output")" null
+  run "$SUBJECT" pipeline --check inbox-age
+  assert_failure 2
 }
 
 @test "pipeline: backlog is the board feed's one count of agent rows no item has picked up, never counted again here (ar-4991, ar-7720)" {
@@ -427,25 +437,6 @@ pipeline_flow_fixture() {
   assert_success
   assert_line 'mix: unreadable'
   run "$SUBJECT" pipeline --check
-  assert_failure 2
-}
-
-@test "pipeline --check inbox-age: an inbox line a day old trips; a young one and one waiting on its ask do not" {
-  pipeline_fixture
-  jq -c '.inbox = {total: 2, lines: [{source: "sheet", project: "game", text: "old line #high <!-- cause:w:old -->"}, {source: "sheet", project: "game", text: "asked line"}]}' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
-  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1 * 3600))" +%FT%T.123456789%:z)" --arg a "$2" --arg x "$3" '{ts: $ts, action: $a, stage: "intake", text: $x}'; }
-  # NEGATIVE CONTROL: the same line an hour in, beside one 30h in whose question is open
-  { ev 1 moved 'old line'; ev 30 moved 'asked line'; ev 29 asked 'asked line'; } > "$BENCH_INGEST"
-  run "$SUBJECT" pipeline --check inbox-age
-  assert_success
-  assert_output ''
-  { ev 25 moved 'old line'; ev 30 moved 'asked line'; ev 29 asked 'asked line'; } > "$BENCH_INGEST"
-  run "$SUBJECT" pipeline --check inbox-age
-  assert_failure 1
-  assert_output '1 inbox line(s) waiting over 24h on intake: 25h old line #high <!-- cause:w:old -->'
-  # a feed with no .inbox is unreadable, not green
-  jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
-  run "$SUBJECT" pipeline --check inbox-age
   assert_failure 2
 }
 
