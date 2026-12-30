@@ -1,10 +1,11 @@
-//! judge-eval's reads, ported from its bash entry (`.local/src/judge-eval/judge-eval`): the runner
-//! confs a lane is read from, where a lane's calls are made (its lease) and this machine's calls of
-//! some lanes, and each lane's prompt files with their includes in place and their sha. `prompts`
-//! prints what each lane is told and held to; the scoring (collect.rs reads the truth sources,
-//! score.rs scores them, text.rs and kpi.rs print them) is native, and log, cells and promote stay bash.
+//! judge-eval, every verb in process (cli.rs): the runner confs a lane is read from, where a lane's
+//! calls are made (its lease) and this machine's calls of some lanes, and each lane's prompt files
+//! with their includes in place and their sha. `prompts` prints what each lane is told and held to;
+//! the scoring (collect.rs reads the truth sources, score.rs scores them, text.rs and kpi.rs print
+//! them), and the answer judge's log, cells and promote (ask.rs) over the same report.
 //! The standard, each lane's truth and the formulas: ~/.local/src/docs/judges.md.
 
+mod ask;
 pub mod cli;
 mod collect;
 mod kpi;
@@ -30,8 +31,13 @@ pub(crate) struct Confs {
 
 impl Confs {
     pub fn from_env() -> Confs {
+        Confs::at(&agent_core::conf::runner_dir())
+    }
+
+    /// The confs in `dir`: hub-core's own runner dir, so its page and the scoring read one set.
+    pub fn at(dir: &Path) -> Confs {
         Confs {
-            dir: agent_core::conf::runner_dir(),
+            dir: dir.to_path_buf(),
             home: agent_core::session::home().to_string_lossy().into_owned(),
         }
     }
