@@ -250,6 +250,7 @@ const QUERY_READY = {
   "/api/tasks/work": ["queue-ever", "board"],
   "/api/log/intake": ["intake"],
   "/api/log/bench": ["log-bench"],
+  "/api/log/changes": ["watch"],
   "/api/outbox/handled": ["outbox-steps"],
   "/api/intake/dropped": ["intake-dropped"],
   "/api/releases": ["builds", "queue", "releases-checks"],
