@@ -313,7 +313,7 @@ jobs:
       # checkout may leave no file to run. Every probe is capped and the step cannot fail the job.
       - &checkout-said
         name: Say the first checkout failed
-        if: always()
+        if: steps.checkout.outcome != 'success'
         continue-on-error: true
         run: |
           echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
