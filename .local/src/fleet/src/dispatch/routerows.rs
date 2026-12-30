@@ -8,6 +8,7 @@
 //!          the board, started, and the item's session splits it into rows S or M with a brief, or rewrites it
 //!          in place when an open row gates #after/ on it, since a split drops the id that gate reads (ar-1380)
 //! sheet    the row on its board's one open decision sheet (sheet.rs), recommended as row-state's `rec` says
+//!          (a row in `## Waiting` whose gate can never clear too, its dead gates coming off in the same write)
 //! gate     the row tagged with the gate its waits skip named
 //! ungate   each #after/ on a row dropped or never filed comes off, or, where the dropped row's work moved to
 //!          open rows, the row is gated on those instead (movedgates.rs); each dead #outbox/<slug> is swapped for
@@ -78,6 +79,8 @@ struct Move {
     project: String,
     id: String,
     gate: String,
+    /// The dead gates of a stuck Waiting row, to come off as it joins the sheet.
+    dead: String,
     rec: String,
     item: String,
     gated: bool,
@@ -185,6 +188,7 @@ fn moves(board: &Value, report: &Value) -> Vec<Move> {
         out.push(Move {
             prof: key_text(row, "profile"),
             gate: dash(rec.at("gate")),
+            dead: String::new(),
             rec: dash(rec.at("rec")),
             gated: gated.contains(&key),
             why: why.replace(['\t', '\n', '\x1f'], " "),
@@ -195,7 +199,29 @@ fn moves(board: &Value, report: &Value) -> Vec<Move> {
             item,
         });
     }
+    out.extend(report.at("waiting").items().iter().filter_map(stuck));
     out
+}
+
+/// The sheet move row-state gave a row in `## Waiting` whose gate can never clear (a Waiting row has
+/// no other move). It carries its own profile and text, since route's board read leaves Waiting out.
+fn stuck(rec: &Value) -> Option<Move> {
+    if key_text(rec, "move") != "sheet" || key_text(rec, "key").is_empty() {
+        return None;
+    }
+    Some(Move {
+        mv: "sheet".into(),
+        prof: key_text(rec, "profile"),
+        project: key_text(rec, "project"),
+        id: key_text(rec, "key"),
+        gate: "-".into(),
+        dead: key_text(rec, "gate"),
+        rec: key_text(rec, "rec"),
+        item: "-".into(),
+        gated: false,
+        why: key_text(rec, "why").replace(['\t', '\n', '\x1f'], " "),
+        raw: bare(&key_text(rec, "raw")),
+    })
 }
 
 /// A row's text with no checkbox, no trailing comment and no trailing space.
@@ -280,7 +306,7 @@ impl Run {
                     project: p,
                 };
                 self.sheets
-                    .join(at, id, &m.rec, &text, &self.board, "")
+                    .join(at, id, &m.rec, &text, &self.board, &m.dead)
                     .then_some(())
                     .ok_or(format!("{p} {id} did not join its board's decision sheet"))
             }
@@ -495,6 +521,29 @@ mod tests {
     }
 
     #[test]
+    fn a_stuck_waiting_row_is_a_sheet_move_with_its_own_text_and_gates() {
+        let report = json::parse(
+            r#"{"rows":[],"waiting":[
+            {"project":"p","key":"w-1","group":"stuck","move":"sheet","rec":"sheet","gate":"ask/k1 after/x","why":"dead","profile":"bnb","raw":"- [ ] old <!-- id:w-1 -->"},
+            {"project":"p","key":"w-2","group":"next"}]}"#,
+        )
+        .unwrap();
+        let m = moves(&board(), &report);
+        assert_eq!(m.len(), 1);
+        let m = &m[0];
+        assert_eq!(
+            (
+                m.mv.as_str(),
+                m.id.as_str(),
+                m.dead.as_str(),
+                m.raw.as_str()
+            ),
+            ("sheet", "w-1", "ask/k1 after/x", "old")
+        );
+        assert_eq!((m.prof.as_str(), m.rec.as_str()), ("bnb", "sheet"));
+    }
+
+    #[test]
     fn an_outbox_copy_is_an_open_row_of_the_profile_filed_from_the_slug() {
         assert_eq!(outbox_copy(&board(), "AR-9", "a-1", ""), vec!["h-1"]);
         assert!(outbox_copy(&board(), "ar-9", "h-1", "").is_empty());
@@ -508,6 +557,7 @@ mod tests {
             project: "p".into(),
             id: "a-1".into(),
             gate: "-".into(),
+            dead: String::new(),
             rec: rec.into(),
             item: "-".into(),
             gated,

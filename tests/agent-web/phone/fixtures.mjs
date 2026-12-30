@@ -108,7 +108,23 @@ const candRow = (i) => ({ key: `ar-${1400 + i}`, stage: "backlog", profile: "per
 const CAND_TABLE = table(2612, TASK_COLS, [], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
 CAND_TABLE.states = [];
 CAND_TABLE.state = "";
-const candidates = { stage: "backlog", preset: "stage:backlog owner:agent -state:doing", today: "2026-11-21", errors: [], ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), all: CAND_TABLE.total, stuck: null, only: "", needs_you: 6, sel: null, auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
+// The page hub_core::flow::backlog::section describes over those rows (agent-web tasks.rs `staged`).
+const candCells = (c) => [
+  { v: String(c.order) }, { v: c.project, href: `#projects/${c.project}` }, { v: c.id }, { v: c.title.text },
+  { v: c.start, tone: c.held ? "warn" : "plain", ctl: { ctl: "cand", target: "", board: { profile: c.profile, project: c.project, owner: c.owner, raw: c.raw, id: c.id, priority: c.priority, held: c.held } } },
+  { v: c.why.text, tone: "dim" },
+  { v: c.blocked.length ? "" : "-", more: c.blocked.map((b) => ({ text: b, tone: c.priority === "urgent" ? "bad" : "warn" })) },
+];
+const CAND_COLS = [["order", "#", true], ["project", "project"], ["id", "key"], ["title", "task", false, 30], ["start", "start"], ["why", "why"], ["blocked", "blocked"]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+const candidates = (() => {
+  const p = paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates");
+  const line = (text, tone) => ({ kind: "line", runs: [{ text: shown("note", text), tone }] });
+  const parts = [line("3 urgent blocked", "warn"), line(`Worked on today, and no worker covers a row: ${PROJECTS.slice(2, 4).join(", ")}`, "warn"), { kind: "keys", keys: "p promotes the selected row" },
+    { kind: "table", pre: "c", id: "qc", hint: "search, or project:dotfiles", view: p.table, cols: CAND_COLS, rows: p.rows.map((r) => ({ cells: candCells(r) })), empty: shown("note", "No open board row to start.") }];
+  const head = { name: shown("note", "Candidates"), count: "412 auto", tone: "warn", says: shown("note", "as of 13:10"), fold: { key: "candidates", hotkey: "C" } };
+  return { stage: "backlog", preset: "stage:backlog owner:agent -state:doing", today: "2026-11-21", errors: [], page: [{ id: "candidates", head, parts }] };
+})();
 // /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
 // entry open and the head naming it: up next past its bound, so the page opens on its table.
 const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent board", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];

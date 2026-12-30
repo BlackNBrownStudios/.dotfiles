@@ -13,7 +13,7 @@ use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn base_name(file: &Path) -> String {
+pub(crate) fn base_name(file: &Path) -> String {
     file.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
