@@ -31,7 +31,7 @@ function viewCell(c, col) {
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
   const t = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
-  const v = c.href ? `<a href="${esc(c.href)}">${t}</a>` : t;
+  const v = c.href ? `<a href="${esc(c.href)}"${/^https?:/.test(c.href) ? ' target="_blank" rel="noopener"' : ""}>${t}</a>` : t;
   return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}</td>`;
 }
 
