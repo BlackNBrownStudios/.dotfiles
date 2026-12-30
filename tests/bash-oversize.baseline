@@ -8,7 +8,6 @@
 .claude/hooks/stop-post.d/85-sync-plans.sh 54
 .claude/hooks/stop-post.d/89-coord-watch.sh 41
 .claude/hooks/stop-post.d/94-self-close.sh 47
-.local/bin/agentctl 1040
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 451
 .local/bin/agentctl-release-cut 539
