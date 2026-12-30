@@ -92,18 +92,6 @@ pub fn prompts(answered: &str) -> Vec<Prompt> {
     out
 }
 
-/// `<d>` seconds as the age column reads it: minutes, hours, then days.
-pub fn span(d: i64) -> String {
-    let d = d.max(0);
-    if d < 3600 {
-        format!("{}m", d / 60)
-    } else if d < 86_400 {
-        format!("{}h", d / 3600)
-    } else {
-        format!("{}d", d / 86_400)
-    }
-}
-
 /// What the row builder reads besides the lists: the clock, this tmux session, the live sessions
 /// (none when `kblab ask live` cannot read them) and the session titles.
 pub struct Ctx {
@@ -158,7 +146,7 @@ fn prompt_row(p: &Prompt, cx: &Ctx) -> Row {
         id: format!("@{}", p.target),
         who,
         mode: 2,
-        age: span(cx.now - e),
+        age: agent_core::fmt::age(cx.now - e),
         question,
         under: p.topic.clone(),
     }
@@ -192,7 +180,7 @@ fn ask_row(line: &str, cx: &Ctx) -> Row {
         id: f(1).to_string(),
         who: who_of(f(2), session),
         mode,
-        age: created.map_or(String::new(), |e| span(cx.now - e)),
+        age: created.map_or(String::new(), |e| agent_core::fmt::age(cx.now - e)),
         question: f(6).to_string(),
         under: String::new(),
     };
@@ -200,7 +188,7 @@ fn ask_row(line: &str, cx: &Ctx) -> Row {
         mode = 3;
         row.group = 5;
         row.key = back;
-        row.age = span(back - cx.now);
+        row.age = agent_core::fmt::age(back - cx.now);
     }
     // What the judge would do rather than defer ($17 judge, $25 the armed deadline), then the
     // session title: a deferral and an unjudged ask carry no mark, the card says which.
@@ -520,11 +508,12 @@ mod tests {
     }
 
     #[test]
-    fn span_reads_minutes_hours_days() {
-        assert_eq!(span(-5), "0m");
-        assert_eq!(span(59 * 60), "59m");
-        assert_eq!(span(2 * 3600), "2h");
-        assert_eq!(span(3 * 86_400), "3d");
+    fn the_age_column_reads_minutes_hours_days() {
+        assert_eq!(agent_core::fmt::age(-5), "0m");
+        assert_eq!(agent_core::fmt::age(59 * 60), "59m");
+        assert_eq!(agent_core::fmt::age(2 * 3600), "2h");
+        assert_eq!(agent_core::fmt::age(30 * 3600), "30h");
+        assert_eq!(agent_core::fmt::age(3 * 86_400), "3d");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use super::epoch;
 use agent_core::fmt;
 use agent_core::forge::OPEN_DAYS;
+use agent_core::lines::clip;
 use fleet_base::json::{self, Value};
 
 /// `"\(.)"`: a string as itself, anything else as JSON.
@@ -31,13 +32,6 @@ fn hm(v: &Value) -> String {
         Some(e) => fleet_base::clock::local_clock(e as i64),
         None => t.chars().skip(11).take(5).collect(),
     }
-}
-
-fn clip(text: &str, n: usize) -> String {
-    if text.chars().count() <= n {
-        return text.to_string();
-    }
-    format!("{}...", json::head(text, n - 3))
 }
 
 fn cap(text: &str) -> String {
