@@ -53,7 +53,7 @@ button.kb-rowcard { cursor: pointer; }
 /* The line breaks: the title line, then the facts, then (only with one) the buttons. */
 .kb-rowcard::after { content: ""; order: 0; flex: 0 0 100%; height: 0; }
 .kb-rowcard:has(> [data-role=act])::before { content: ""; order: 2; flex: 0 0 100%; height: 0; }
-.kb-rowcard > [data-role=lead] { order: -2; flex: 1 1 0; min-width: 0; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.kb-rowcard > [data-role=lead] { order: -2; flex: 1 1 0; min-width: 0; font-weight: 600; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .kb-rowcard.tx > [data-role=lead] { display: block; }
 .kb-rowcard > [data-role=status] { order: -1; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-rowcard > [data-role=status]:not(:has(.cchip, .chip, .pill)) { padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--fill); color: var(--muted); font-size: var(--fs-xs); }

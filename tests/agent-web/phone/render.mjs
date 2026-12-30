@@ -253,6 +253,7 @@ function measure({ width, row: selector, tapPx, cards, strip }) {
       if (next && next.getBoundingClientRect().top - r.getBoundingClientRect().bottom < 4) errs.push(`row ${i + 1} has no gap to the next`);
       const lead = r.querySelector(':scope > [data-role="lead"]');
       if (lead && !r.classList.contains("tx") && lines(lead) > 2) errs.push(`row ${i + 1}'s title takes ${lines(lead)} lines`);
+      if (lead && getComputedStyle(lead).whiteSpace === "nowrap") errs.push(`row ${i + 1}'s title cannot wrap to a second line`);
       const facts = [...r.querySelectorAll(':scope > [data-role="glance"]')].filter(shown);
       if (new Set(facts.map((f) => Math.round(f.getBoundingClientRect().top))).size > 1 || facts.some((f) => lines(f) > 1)) errs.push(`row ${i + 1}'s facts take more than one line`);
     });
