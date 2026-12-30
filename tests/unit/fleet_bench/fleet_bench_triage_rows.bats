@@ -809,7 +809,7 @@ key_of() {
   watch spend TRIP -25200 high
   board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
   # every watch-keys call fails, as with a stale or missing build
-  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$SUBJECT_TRIAGE"
+  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$TRIAGE_SRC"
   assert_output --partial 'retire: cannot read the watch keys'
   refute_output --partial 'retire: check(watch): spend'
 }
