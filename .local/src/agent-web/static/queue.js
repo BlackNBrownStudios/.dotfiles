@@ -15,7 +15,7 @@
 // The done chip lists what finished today, and Log what came before. The page never writes the
 // store itself; every change goes through agent-queue, and the SSE `queue` event re-reads it.
 // Design: ~/.config/agentctl/QUEUE.md.
-// The agent backlog's panel is its own table (/api/tasks/backlog: the agent board's open rows with
+// The agent board's panel is its own table (/api/tasks/backlog: the agent board's open rows with
 // fleet-dispatch's ranking, `as of` its snapshot's time) under its own view keys (cq, cs, csort,
 // cdir, cpg), each row with the board verbs the pipeline's backlog names (Start, Sooner, Later,
 // Priority, Drop). Its rows are read only while that panel is picked (dashboards rule 10). The
@@ -369,12 +369,12 @@ function qMin(m) {
 // items (`QueueRow::start`), so sorting on it reads what starts next; `in` is the time in the
 // state: waited, or age; `status` is how a done one closed.
 const Q_COLS = {
-  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"] },
-  held: { title: ["title"], project: ["project"], priority: ["priority"], hold: ["waiting on"], in: ["waited", "n"] },
-  running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
-  "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
+  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"], lands: ["lands"] },
+  held: { title: ["title"], project: ["project"], priority: ["priority"], hold: ["waiting on"], in: ["waited", "n"], lands: ["lands"] },
+  running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
+  "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
   done: { title: ["title"], project: ["project"], status: ["closed"], pr: ["pr"], run: ["run", "n"] },
-  active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
+  active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
 };
 // The stage cell's words: the rail node's label (the pipeline's), a stage with no node by its id.
 const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
@@ -415,6 +415,9 @@ function qTitleCell(i) {
 // A done item's status (agent-queue: ok, failed, or how it ended) as its pill's level.
 const qDoneLevel = (s) => (s === "failed" ? "bad" : !s || s === "ok" ? "ok" : "neutral");
 
+// When it should land, hub-core's word (fleet-bench landing): amber once late, muted with no estimate.
+const qLandsCell = (l) => `<td class="${l === "late" ? "warn" : !l || l === "no estimate" ? "muted" : ""}">${esc(l || "-")}</td>`;
+
 // One cell of a row, by the column's key.
 function qCell(key, i, links) {
   const t = i.timing || {};
@@ -430,6 +433,7 @@ function qCell(key, i, links) {
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);
     case "ci": return qCiCell(i);
+    case "lands": return qLandsCell(i._row.lands);
     default: return `<td></td>`;
   }
 }
@@ -498,7 +502,7 @@ function qDetail(i) {
     (active ? qNeeds(i) : "") + (active && p && shownFull(p.next) ? `<div class="qnext">${clamp1(`Next: ${esc(p.next.text)}`, `Next: ${shownFull(p.next)}`)}</div>` : "") +
     cfold(`task:${i.slug}`, "Full task and details", facts([
       ["state", i.state === "done" ? `done, ${i.status || "ok"}` : i.state], ["in state", qMin(t.in_state)], ["wait", qMin(t.wait)], ["run", qMin(t.run)],
-      ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["points", i.points], ["acct", i.account], ["pr", i.pr_label || i.pr],
+      ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["acct", i.account], ["pr", i.pr_label || i.pr],
       ["cancelled by", i.cancelled_by], ["cancel reason", shownFull(i.cancel_why)], ["slug", i.slug], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
       ["session", i.session], ["plan", i.plan], ["phases", i.phases],
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
@@ -631,11 +635,11 @@ function qFlow() {
 
 // Stats under the rail: the one worst thing in its tone (hub-core `Rail::head`), every verdict
 // line with its Run now, the moves note and what was not read (flow.js `railStats`), the stages
-// table, then the picked entry's figures (`railFigures`, the snapshot's age on top) and the lanes fold.
+// table, then the picked entry's figures (`railFigures`) and the lanes fold.
 function qStats(r) {
   if (!r) return "";
   const p = qPick(), e = p?.[0];
-  const figs = e && !qIsChip(e.key) ? railFigures(e, p[1], qst.open, railSnap(r)) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
+  const figs = e && !qIsChip(e.key) ? railFigures(qfl.data, e, qst.open) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
   return `<div id="sec-stats">${railStats(r)}<div id="flow-stats">${statsHtml()}</div>${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
 }
 

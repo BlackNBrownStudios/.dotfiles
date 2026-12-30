@@ -73,7 +73,6 @@ struct Answer {
     quote: String,
     tier: u8,
     size: char,
-    done_is_stated: bool,
     human_only: bool,
 }
 
@@ -840,7 +839,6 @@ fn answer(line: &str) -> Option<Answer> {
         quote: ascii(quote, QUOTE_CHARS),
         tier,
         size,
-        done_is_stated: yes("done_is_stated"),
         human_only: yes("human_only"),
     })
 }
@@ -861,10 +859,7 @@ fn row_text(a: &Answer, msgs: &[Msg]) -> (bool, String) {
             format!("{}; asked {asked} \"{}\" #low", a.row, a.quote),
         );
     }
-    let mut tags = format!("#tier/{} #size/{}", a.tier, a.size.to_ascii_lowercase());
-    if a.tier <= 2 && a.size == 'S' && a.done_is_stated {
-        tags.push_str(" #worker/requested");
-    }
+    let tags = format!("#tier/{} #size/{}", a.tier, a.size.to_ascii_lowercase());
     (
         false,
         format!("{}; asked {asked} \"{}\" {tags}", a.row, a.quote),
@@ -912,14 +907,11 @@ mod tests {
 
     #[test]
     fn the_answer_block_is_the_lines_between_its_marks() {
-        let out = "chat\nASK-SWEEP-START\n{\"row\":\"add a #slide\",\"quote\":\"a slide\",\"tier\":1.7,\"size\":\"S\",\"done_is_stated\":true}\nnot json\n{\"row\":\"\",\"quote\":\"x\"}\n{\"row\":\"r\"}\nASK-SWEEP-END\n{\"row\":\"after\",\"quote\":\"q\"}\n";
+        let out = "chat\nASK-SWEEP-START\n{\"row\":\"add a #slide\",\"quote\":\"a slide\",\"tier\":1.7,\"size\":\"S\"}\nnot json\n{\"row\":\"\",\"quote\":\"x\"}\n{\"row\":\"r\"}\nASK-SWEEP-END\n{\"row\":\"after\",\"quote\":\"q\"}\n";
         let a = answers(out);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].row, "add a slide");
-        assert_eq!(
-            (a[0].tier, a[0].size, a[0].done_is_stated, a[0].human_only),
-            (1, 'S', true, false)
-        );
+        assert_eq!((a[0].tier, a[0].size, a[0].human_only), (1, 'S', false));
     }
 
     #[test]
@@ -945,26 +937,19 @@ mod tests {
     }
 
     #[test]
-    fn tags_name_tier_size_and_a_worker_only_for_a_small_stated_job() {
+    fn tags_name_tier_and_size_and_a_human_job_goes_to_the_sheet() {
         let msgs = [
             msg("f", "2026-12-27T10:00:00Z", "please add A Slide"),
             msg("f", "2026-12-28T10:00:00Z", "other"),
         ];
-        let mut a = answer(
-            r#"{"row":"add a slide","quote":"a slide","tier":2,"size":"S","done_is_stated":true}"#,
-        )
-        .unwrap();
+        let mut a =
+            answer(r#"{"row":"add a slide","quote":"a slide","tier":2,"size":"S"}"#).unwrap();
         assert_eq!(
             row_text(&a, &msgs),
             (
                 false,
-                "add a slide; asked 12-27 \"a slide\" #tier/2 #size/s #worker/requested".into()
+                "add a slide; asked 12-27 \"a slide\" #tier/2 #size/s".into()
             )
-        );
-        a.done_is_stated = false;
-        assert_eq!(
-            row_text(&a, &msgs).1,
-            "add a slide; asked 12-27 \"a slide\" #tier/2 #size/s"
         );
         a.quote = "nowhere".into();
         a.human_only = true;

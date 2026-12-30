@@ -71,8 +71,6 @@ pub struct Row {
     pub worker: Option<String>,
     /// The row's `#size/<s|m|l>`, without the prefix.
     pub size: Option<String>,
-    /// The row's `#pts/<n>` estimate, None when unscored.
-    pub points: Option<u32>,
     pub requested: bool,
     /// The row's `<code>-<n>` id, when its project has a code.
     pub id: Option<String>,
@@ -129,6 +127,9 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
+    /// When its open queue item should land, worded at the read (`queue::Item::lands_word`):
+    /// `lands ~14:20`, `late`, `no estimate`. `when` draws it over `forecast` (`lands_or`).
+    pub lands: Option<String>,
     /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
@@ -286,7 +287,8 @@ impl Row {
 
     /// What a board draws beside the row, the same words on every surface: a closed row's day
     /// and PRs (`11-07 pr 63`), else what it waits on (`waiting on another row: ar-12`), its queue
-    /// item's state and its forecast day (`queued ~11-12`).
+    /// item's state and when it should land, else its forecast day (`queued  lands ~14:20`,
+    /// `queued ~11-12`).
     pub fn when(&self) -> String {
         self.when_with(self.forecast.as_deref())
     }
@@ -308,10 +310,21 @@ impl Row {
             let at = forecast.map(|f| format!("~{}", short_day(f)));
             why.into_iter()
                 .chain(self.queue.clone())
-                .chain(at)
+                .chain(self.lands_or(at))
                 .collect()
         };
         words.join("  ")
+    }
+
+    /// What WHEN says of when it closes: its item's landing time (or `late`) over the forecast
+    /// day, the forecast over its item's `no estimate`, which shows only with no forecast.
+    fn lands_or(&self, forecast: Option<String>) -> Option<String> {
+        let no = fleet_tools::queue::landing::NO_ESTIMATE;
+        let lands = self.lands.clone();
+        match lands.as_deref() {
+            Some(l) if l != no => lands,
+            _ => forecast.or(lands),
+        }
     }
 
     /// Its place on the sheet: the section, then the feed's rank within it.
@@ -436,12 +449,24 @@ impl Row {
 
 /// The rows table on both surfaces: agent-web's Projects rows and the hub's. `profile` and `tag`
 /// are query keys, not drawn; `tag:` takes any of a row's tags.
+/// Log's Work table: the columns of `Row` a finished task is drawn with, and its phone card. Its outcome is its
+/// state (every row's `state` is done), and a list across projects tells its rows apart by project and time.
+pub const WORK: crate::table::PhoneTable = crate::table::PhoneTable {
+    columns: &[
+        "type", "title", "project", "pr", "status", "plan", "cost", "finished",
+    ],
+    lead: "title",
+    glance: &["status", "project", "finished"],
+    status: "status",
+};
+
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
-        "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "owner", "id", "version", "size", "tier", "since", "text", "profile", "tag", "rows",
         "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck",
         "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
+        "lands",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
@@ -469,6 +494,7 @@ impl crate::table::Row for Row {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["epic", "priority", "state"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
@@ -482,7 +508,6 @@ impl crate::table::Row for Row {
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
             "size" => some(self.size.as_deref()),
-            "pts" => self.points.map_or(Val::None, |n| Val::Num(f64::from(n))),
             "tier" => self.tier.map_or(Val::None, |t| Val::Num(f64::from(t))),
             "since" => some(self.since.as_deref()),
             "when" => Val::word(&self.when()),
@@ -517,6 +542,7 @@ impl crate::table::Row for Row {
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
             "finished" => some(self.finished.as_deref()),
+            "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }
     }
@@ -839,9 +865,11 @@ impl Feed {
         rows
     }
 
-    /// Put each active queue item's state on the rows its `row:` (`<project>:<id>`) names.
+    /// Put each active queue item's state, and when it should land, on the rows its `row:`
+    /// (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
-        let mut by: std::collections::HashMap<(&str, &str), &'static str> =
+        let now = chrono::Utc::now().timestamp();
+        let mut by: std::collections::HashMap<(&str, &str), (&'static str, Option<String>)> =
             std::collections::HashMap::new();
         for i in items {
             let word = match i.state {
@@ -851,12 +879,14 @@ impl Feed {
                 crate::queue::State::Done => continue,
             };
             if let Some((p, id)) = i.board_row() {
-                by.insert((p, id), word);
+                by.insert((p, id), (word, i.lands_word(now)));
             }
         }
         for r in &mut self.rows {
             if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
-                r.queue = by.get(&(p, id)).map(|w| (*w).to_string());
+                let got = by.get(&(p, id));
+                r.queue = got.map(|(w, _)| (*w).to_string());
+                r.lands = got.and_then(|(_, l)| l.clone());
             }
         }
     }

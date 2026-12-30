@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_settle.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 161 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_settle.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
@@ -171,9 +170,9 @@ load 'common'
 
 # ar-10196: 49 of 194 queued items were later plan phases held after the phase before, work nothing could start.
 # The first phase runs on a live session, as it does in the fleet. An item with no plan goes too (ar-10197). NEGATIVE
-# CONTROLS: an after: item with no row, one that records a PR, a shaping item and a phase a queued item outside the chain
+# CONTROLS: an after: item with no row, a shaping item and a phase a queued item outside the chain
 # waits after stay queued.
-@test "reap: a queued item held after an item with a row goes back to its row gated #after/, the ones after it too; no row, a PR, shaping or an outside follower keeps it (ar-10196)" {
+@test "reap: a queued item held after an item with a row goes back to its row gated #after/, the ones after it too; an item with a PR goes too; no row, shaping or an outside follower keeps it (ar-10196, ar-12145)" {
   project game beta "$SANDBOX/repos/game"
   plan="$SANDBOX/chain-plan.md"
   # One phase per item: a phase another live item holds is refused (addcheck.rs, the plan phase check).
@@ -210,12 +209,12 @@ load 'common'
   assert_called 'tag --add after/gm-2 gm-3'
   assert_called 'tag --add after/gm-1 gm-8'
   [ -n "$(qitem running gp-p1)" ] || fail "the running phase moved"
-  for s in gp-p2 gp-p3 np; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in nr-p1 nr-p2 pr-p1 pr-p2 of-p1 of-p2 of-x sh-p1 sh-p2; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  for s in gp-p2 gp-p3 np pr-p2; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in nr-p1 nr-p2 pr-p1 of-p1 of-p2 of-x sh-p1 sh-p2; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
   # Nothing left to return: the next pass gates no row.
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_equal "$(grep -c 'returned to its board row' "$FLEET_DISPATCH_JOURNAL")" 2
+  assert_equal "$(grep -c 'returned to its board row' "$FLEET_DISPATCH_JOURNAL")" 3
   ! grep -q 'tag --add after/' "$NOTES_FIXTURE/calls.log" || fail "a second pass gated a row again"
 }

@@ -219,6 +219,29 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_line 'status: answered'
 }
 
+@test "an answer whose ask gates an open board row files no second row" {
+  local a sheet="$HOME/.notes/lab/projects/current/demo/README.md"
+  a="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship it?')"
+  mkdir -p "$(dirname "$sheet")"
+  printf -- '- [ ] fix(x): retry landing #size/s #ask/%s <!-- id:dm-1 -->\n' "$a" > "$sheet"
+  "$AGENT_ASK" answer "$a" now 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_not_called 'chore(ask)'
+  # negative control: a gate on another option never starts, so the answer is still filed
+  local c; c="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'third?')"
+  printf -- '- [ ] fix(x): retry landing #size/s #ask/%s/yes <!-- id:dm-3 -->\n' "$c" > "$sheet"
+  "$AGENT_ASK" answer "$c" no 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "(ask $c) #size/s"
+  # negative control: the row is closed, so the answer is filed as work again
+  printf -- '- [x] fix(x): retry landing #size/s #ask/%s <!-- id:dm-1 -->\n' "$a" > "$sheet"
+  local b; b="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'again?')"
+  printf -- '- [x] fix(x): retry landing #size/s #ask/%s <!-- id:dm-2 -->\n' "$b" >> "$sheet"
+  "$AGENT_ASK" answer "$b" now 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "ptask demo --owner agent add chore(ask): again? -> answered: now (ask $b) #size/s"
+}
+
 @test "an answer no live session takes and nothing resumes becomes one typed board row" {
   local a
   a="$(CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project demo 'ship #it?')"

@@ -389,13 +389,13 @@ fn an_open_pr_its_returned_items_gated_board_row_names_was_handed_back_to_that_r
     assert_eq!(wb(&r, &format!("'' {pass}")), "");
 }
 
-/// The canary brief a running canary item's dirty tree reads.
+/// The step a running canary item's dirty tree reads.
 fn step(slug: &str) -> String {
-    format!("canary {slug} still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close {slug}; a canary opens no PR")
+    format!("canary {slug} still open: the canary command is gone (ar-12044), so its run is not scored; drop it with kblab item drop {slug} --as moot; a canary opens no PR")
 }
 
 #[test]
-fn a_running_canary_with_a_dirty_tree_names_its_score_and_close_never_a_pr() {
+fn a_running_canary_with_a_dirty_tree_names_its_drop_never_a_pr() {
     // ar-5878, 2026-11-30: lab agent-9 and razer agent-8 read "dirty file(s), no PR", took the shepherd's
     // open-the-PR nudge as against their canary brief, and sat STALLED 9h.
     let r = conf();
@@ -426,7 +426,7 @@ fn a_running_canary_with_a_dirty_tree_names_its_score_and_close_never_a_pr() {
 }
 
 #[test]
-fn a_running_canary_with_a_dirty_tree_names_its_score_and_close_never_a_pr_on_every_lane() {
+fn a_running_canary_with_a_dirty_tree_names_its_drop_never_a_pr_on_every_lane() {
     let r = conf();
     // every lane's canary runs that brief: a claude lane with a model, a harness lane, and one beside a side item
     for (it, slug) in [

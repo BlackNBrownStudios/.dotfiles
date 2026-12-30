@@ -439,22 +439,10 @@ mod tests {
             col_keys(jobs, "const JOB_COLS = {"),
             hub_core::jobs::Job::COLUMNS
         );
-        let actions = include_str!("../static/actions.js");
         assert_eq!(
-            col_keys(actions, "const ACTION_COLS = {"),
-            hub_core::actions::Action::COLUMNS
+            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
+            hub_core::tasks::WORK.columns
         );
-        // Work draws the done rows of /api/tasks/work: each key is a `tasks::Row` column, in its order.
-        let work = col_keys(include_str!("../static/work.js"), "const WORK_COLS = {");
-        let at: Vec<usize> = (work.iter())
-            .map(|k| {
-                hub_core::tasks::Row::COLUMNS
-                    .iter()
-                    .position(|c| c == k)
-                    .unwrap()
-            })
-            .collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{work:?}");
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
@@ -463,24 +451,6 @@ mod tests {
             col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
             hub_core::machines::Pool::COLUMNS
         );
-    }
-
-    #[test]
-    fn the_schedules_headers_are_hub_cores_columns() {
-        // Rule 8, less `result` and `repo`: the state and the name say them, and they still sort
-        // and filter.
-        use hub_core::table::Row;
-        let js = include_str!("../static/schedules.js");
-        let at = js.find("const SCHED_COLS = {").expect("no SCHED_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::schedules::Schedule::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["result", "repo"]);
     }
 
     #[test]
@@ -695,7 +665,7 @@ mod tests {
             "the picked entry's panel is under the rail on Work"
         );
         assert!(
-            queue.contains("railFigures(e, p[1], qst.open, railSnap(r))"),
+            queue.contains("railFigures(qfl.data, e, qst.open)"),
             "the picked entry's figures are under the rail on Stats"
         );
         assert!(
@@ -729,7 +699,7 @@ mod tests {
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
         // and exits in its own figures on Stats (flow.js `railFigures`).
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
+        assert!(flow.contains("r.order.map") && flow.contains("viewParts(parts, {"));
         assert!(!flow.contains("pfold"));
     }
 
@@ -1391,6 +1361,27 @@ mod tests {
         };
         assert!(at("settings.js") < at("flow-intake.js"));
         assert!(at("settings.js") < at("flow-dispatch.js"));
+    }
+
+    #[test]
+    fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
+        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
+        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        let srcs: Vec<&str> = INDEX
+            .split("<script src=\"")
+            .skip(1)
+            .filter_map(|s| s.split('?').next())
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for s in &srcs {
+            assert!(seen.insert(*s), "{s} is loaded twice");
+        }
+        let at = |s: &str| {
+            srcs.iter()
+                .position(|x| x.ends_with(s))
+                .unwrap_or_else(|| panic!("{s} not loaded"))
+        };
+        assert!(at("/page.js") < at("/alerts.js"));
     }
 
     #[test]

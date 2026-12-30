@@ -139,7 +139,7 @@ sandbox_tool_files() {
   # publish there as a side effect, and on the workstation it exists. A test that wants the
   # files makes this directory itself.
   export PROM_TEXTFILE_DIR="$SANDBOX/textfile"
-  # fleet-bench answers kpi, rules and ledger from its last run (kept.sh), while a test changes the fixtures between two
+  # fleet-bench answers kpi, rules and ledger from its last run (src/bench/native/kept_run.rs), while a test changes the fixtures between two
   # reads: every read runs now, and a test of a kept read turns it on for its own case.
   export BENCH_KEPT_MAX_S=0
   # fleet-dispatch reads its tuning from DISPATCH_CONF and exits 78 on a missing key, holding no

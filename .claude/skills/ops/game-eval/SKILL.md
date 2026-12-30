@@ -39,7 +39,7 @@ Not for server capacity or network feel under load (the repo's multiplayer doc),
 5. **Localize.** Use the lane's instruments to name the top 1 to 3 owners, with ms, bytes or the layer that draws it.
 6. **Generalize, not patch.** Name the pattern behind each owner (from the lane's list or a new one) and grep every instance across the game and the shared engine code. A pattern with siblings or no owning system is structural: hand it to `stack-review` / `kb-architect` for the shared fix and file one migration row listing every instance. A missing marker, switch or view that made this hard to find is itself a finding.
 7. **Repeatable probe.** Add the lane's probe for the spot (a perf test case, a named view) so the fix can be A/B'd and the next regression is caught.
-8. **File.** Grep both boards for the same thing first and fold into an existing row. Use the lane's row title, add `#tier/N`, never `#worker/*`. Agent board for agent work; the human sheet only for what only a human can do (playing with capture on, device runs, taste calls).
+8. **File.** Grep both boards for the same thing first and fold into an existing row. Use the lane's row title, add `#tier/N`. Agent board for agent work; the human sheet only for what only a human can do (playing with capture on, device runs, taste calls).
 9. **Fix and prove.** Fix the shared thing first, write the pattern's rule in the repo's standards in the same PR, prove with the lane's before/after, close rows with `--proof pr:N`.
 
 ## review <lane>

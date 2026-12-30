@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_start_brief.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 158 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_start_brief.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 
@@ -197,7 +196,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game \
     --server default --session fix-crash --cwd "$SANDBOX/repos/game" --resume abc-123
   assert_success
-  assert_called "tmux -L default new-session -d -P -F #{pane_id} -s fix-crash -c $SANDBOX/repos/game ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --permission-mode bypassPermissions --resume abc-123"
+  assert_called "tmux -L default new-session -d -P -F #{pane_id} -s fix-crash -c $SANDBOX/repos/game ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --permission-mode bypassPermissions --resume abc-123 --settings $REPO_ROOT/.config/claude/hand-settings.json"
   # No item from a start: the human's own conversation (a scratch send, a restore of their session).
   assert_not_called '@dispatch'
   assert_not_called 'start fix crash'
@@ -238,7 +237,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session fix-crash \
     --cwd "$SANDBOX/repos/game" --resume abc-123 --prompt "Answer to ask Ab12: b"
   assert_success
-  assert_called "--resume abc-123 Answer\\ to\\ ask\\ Ab12:\\ b"
+  assert_called "--resume abc-123 --settings $REPO_ROOT/.config/claude/hand-settings.json Answer\\ to\\ ask\\ Ab12:\\ b"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --item x --prompt hi
   assert_failure 2
   assert_output --partial 'first message of a --resume'
@@ -371,7 +370,7 @@ load 'common'
   row game human 'add a new map' "- [ ] add a new map $T"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_success
-  assert_line --index 0 'ready     game (beta) human, fleet, fix crash on load, high: fix crash on load [fleet, #high, beta]'
+  assert_line --index 0 'ready     game (beta) human, board, fix crash on load, high: fix crash on load [board, #high, beta]'
   assert_line --index 1 'unjudged  game (beta) human: add a new map'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run --json
   assert_equal "$(jq -r '"\(.state) \(.key)"' <<<"$output" | paste -sd, -)" 'ready fix crash on load,unjudged add a new map'
@@ -561,6 +560,7 @@ load 'common'
   assert_success
   assert_called 'claude --model haiku --effort high'
   assert_called '--resume abc-123'
+  assert_not_called '--settings'   # a fleet item stays on the shared compaction window
 }
 
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_pr.bats (see its header), split so CI shards can spread them (ar-8405).
 # The setup and fixtures all use are in fleet_dispatch_reap_pr.bash beside it.
-# shard-seconds: 175 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_reap_pr'
 
@@ -30,14 +29,16 @@ load 'fleet_dispatch_reap_pr'
   # a second item on that cause, stuck past its hours, joins the standing ask rather than posting or filing another
   started_item fix-crash-p2 lab:game-agent-2 run '' 'board:game:fix crash p2'
   sed -i 's/^---$/tags: red cause:ab12cd34\n---/' "$AGENT_QUEUE_DIR"/running/*-fix-crash-p2.md
-  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" 0 "queue item fix-crash-p2: probe" "chore(review): probe"
+  mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/fix-crash-p2"   # stuck since the epoch: past its hours
+  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" "queue item fix-crash-p2: probe" "chore(review): probe"
   assert_output "queue item fix-crash-p2 (ask $id, returned to its board row behind ask $id)"
   assert_equal "$(agent-queue show fix-crash-p2 --json | jq -r '.ask // ""')" "$id"
   assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
   assert_not_called 'ptask game --owner agent add'
   # NEGATIVE CONTROL: an item with no cause keys the ask on itself, so it posts its own
   started_item lone lab:game-agent-3 run '' 'board:game:lone'
-  run reap_stuck lone "$(agent-queue show lone --json)" 0 "queue item lone: probe" "chore(review): probe"
+  printf '0 0\nchore(review): probe\n' > "$FLEET_DISPATCH_DIR/stuck/lone"
+  run reap_stuck lone "$(agent-queue show lone --json)" "queue item lone: probe" "chore(review): probe"
   refute_output "queue item lone (ask $id)"
   assert_output --regexp '^queue item lone \(ask ([A-Za-z0-9_-]+), returned to its board row behind ask \1\)$'
 }
@@ -145,23 +146,6 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix land"
 }
 
-
-# One case table for the rule, read by hub-core's queue::fix_human_escalated test too, so the hub cannot diverge from dispatch.
-@test "fix_human_escalated: every row of tests/fixtures/fix-human-stamp.tsv" {
-  local n=0 bad='' stamp owner head want case got out
-  while IFS=$'\t' read -r stamp owner head want case; do
-    [ "$stamp" != - ] || stamp=''
-    if out=$(fix_human_escalated "$stamp" "$owner" "$head"); then got=yes; else got=no; fi
-    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head -> $got (want $want): $case"$'\n'
-    # own_parked_pr keeps a stamp for this head by its printed owners, and clears one for another head
-    if [ "${stamp%% *}" = "$head" ]; then want=owners; else want=none; fi
-    [ -n "$out" ] && got=owners || got=none
-    [ "$got" = "$want" ] || bad="$bad'$stamp' $owner at $head printed $got (want $want): $case"$'\n'
-    n=$((n + 1))
-  done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/fix-human-stamp.tsv" | grep -v '^$')
-  [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
-  [ -z "$bad" ] || fail "$bad"
-}
 
 
 # 2026-11-12: 26 items sat in review, 11 of them on green PRs nobody was asked to merge.

@@ -89,6 +89,26 @@ pub(super) fn human_word(
     quote_is_human(verb, res, &ctx.group, quote, now)
 }
 
+/// --pause-ask: `agent-ask paused <id> <res>` judges the ask (an answer of pause, hold or stop in the
+/// last day, used once by its asker or relayer) and stamps it before the hold is written, so a write
+/// that fails after it leaves the ask spent (ar-12182). Its refusal reaches stderr; exit 1.
+pub(super) fn pause_ask(id: &str, res: &str) -> Result<(), i32> {
+    let st = crate::status(
+        Command::new(agent_ask())
+            .args(["paused", id, res])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null()),
+    );
+    match st {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Err(1),
+        Err(e) => Err(die(
+            1,
+            format!("agent-hold set: cannot run {}: {e}", agent_ask()),
+        )),
+    }
+}
+
 /// Ask `id`'s answered_at when the human answered it `verb` after the hold's since and it names
 /// the resource and each name as a word in its question or context; else why on stderr, exit 1.
 /// The ask is the proof, not the caller's word: an empty answered_by is refused, and the names are

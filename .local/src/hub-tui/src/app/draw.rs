@@ -264,10 +264,10 @@ impl App {
         match self.tab {
             Tab::Alerts if self.av.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Alerts if self.av.on() == "firing" => format!(
-                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w ok watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
+                "<-/-> view  j/k move  Enter open  o fix PR  i its item  w watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Alerts => format!(
-                "<-/-> view  j/k PgUp/PgDn scroll  w ok watches  r refresh  {tabs} tabs  q quit"
+                "<-/-> view  j/k PgUp/PgDn scroll  w watches  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Infra if self.infra_page.is_some() && self.infra_open != Some(Opened::Jobs) => format!(
                 "Esc {}  o Grafana  <-/-> view  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
@@ -1054,21 +1054,18 @@ impl App {
         } else {
             (area, None)
         };
-        let status = self.sv.status(s, self.p);
-        let table = self.sv.table(s, self.p, list.width as usize, true);
+        let drawn = self.sv.drawn(s, self.p, list.width as usize, true);
         let h = (list.height as usize)
-            .saturating_sub(status.len() + 1)
+            .saturating_sub(drawn.top.len() + 1)
             .max(1);
         self.page = h;
-        let mut lines = status;
-        lines.extend(self.sv.table.window(table, h));
+        let mut lines = drawn.top;
+        lines.extend(self.sv.table.window(drawn.list, h));
         f.render_widget(Paragraph::new(lines), list);
-        let row = self.sv.shown(s).get(self.sv.table.sel).copied();
-        if let (Some(area), Some(r)) = (pane, row) {
-            let lines = schedules::detail(r, self.p, s.at, area.width as usize);
-            let max = lines.len().saturating_sub(area.height as usize);
+        if let Some(area) = pane.filter(|_| !drawn.detail.is_empty()) {
+            let max = drawn.detail.len().saturating_sub(area.height as usize);
             self.sv.down = self.sv.down.min(max);
-            let shown: Vec<Line> = lines.into_iter().skip(self.sv.down).collect();
+            let shown: Vec<Line> = drawn.detail.into_iter().skip(self.sv.down).collect();
             f.render_widget(Paragraph::new(shown), area);
         }
     }

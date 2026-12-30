@@ -3,10 +3,11 @@
 //! native/reds/hold.rs makes the reads: the run ledger, the run logs, a merge's files and the
 //! liveness probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
 
-use super::kpi::{put, split};
+use super::kpi::split;
 use super::reds::{each, ep, key, tagged};
 use super::vals::s;
 use super::R;
+use crate::json::put_key as put;
 use crate::json::{head, Value};
 use agent_core::forge::pr_ref;
 

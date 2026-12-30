@@ -306,6 +306,7 @@ impl Row for Verdict {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "row";
     const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];
+    const STATUS: &'static str = "verdict";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("dispatch", "the row was started"),
         ("skip", "the row was left for a later pass"),
@@ -496,6 +497,7 @@ impl Row for AskVerdict {
     const FACETS: &'static [&'static str] = &[];
     const LEAD: &'static str = "question";
     const GLANCE: &'static [&'static str] = &["said", "why", "you"];
+    const STATUS: &'static str = "said";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("answered", "the judge answered the ask"),
         ("would answer", "it would have answered, had it been live"),

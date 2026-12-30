@@ -289,14 +289,6 @@ systemd_show() {
 unit_state() { systemd_show "agentctl@${1}.service" ActiveState; }
 unit_substate() { systemd_show "agentctl@${1}.service" SubState; }
 unit_result() { systemd_show "agentctl@${1}.service" Result; }
-unit_restarts() { systemd_show "agentctl@${1}.service" NRestarts; }
-unit_exitstatus() { systemd_show "agentctl@${1}.service" ExecMainStatus; }
-
-unit_pid() {
-    local pid
-    pid=$(systemd_show "agentctl@${1}.service" MainPID)
-    [ "$pid" = "0" ] && echo "" || echo "$pid"
-}
 
 unit_uptime() {
     local started
@@ -530,12 +522,11 @@ _report_stop() {
     _outcome_promote "$name"
     # A skipped start is not a run, so it gets no ledger line.
     [ "${SERVICE_RESULT:-}" = exec-condition ] || _ledger_stop "$name"
-    # This run's arguments (cmd_start --): the next start writes its own, and a skipped one's must not linger.
-    rm -f "$STATE_DIR/$name/args"
+    _stop_args "$name"   # this run's arguments go, and its stop is marked (run.sh)
 }
 
 cmd_report() {
-    local name="${AGENTCTL_NAME:-}" lifecycle=""
+    local name="${AGENTCTL_NAME:-}" lifecycle="" job_freed=""
     # Set by the lifecycles only, never read from the environment (see status_write).
     STATUS_PUBLISH_ASYNC=0
     local -a kvs=()
@@ -581,6 +572,8 @@ cmd_report() {
 
     [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] && return 0; die "report: nothing to report (pass key=value or --lifecycle)"; }
     status_write "$name" "${kvs[@]}"
+    # Last, after the arguments are gone and the status is written: the kick it wakes (fleet-dispatch kick_start) starts the next job.
+    [ -z "$job_freed" ] || bash "$(dirname "$SETTINGS_BIN")/../lib/dispatch-wake.sh" wake "$name stopped: its runner is free for the next queued job"
 }
 
 # ----------------------------------------------------------------------
@@ -784,11 +777,11 @@ cmd_status() {
     inbox=$(agent_field "$name" INBOX)
     state=$(unit_state "$name")
     substate=$(unit_substate "$name")
-    pid=$(unit_pid "$name")
+    pid=$(systemd_show "agentctl@${name}.service" MainPID); [ "$pid" != 0 ] || pid=""
     uptime=$(unit_uptime "$name")
-    restarts=$(unit_restarts "$name")
+    restarts=$(systemd_show "agentctl@${name}.service" NRestarts)
     result=$(unit_result "$name")
-    lastexit=$(unit_exitstatus "$name")
+    lastexit=$(systemd_show "agentctl@${name}.service" ExecMainStatus)
     nextrun=$(unit_next_run "$name")
 
     printf '%s [%s]\n' "$name" "$kind"
@@ -873,7 +866,7 @@ cmd_start() {
     if [ "${#args[@]}" -gt 0 ]; then
         local f="$STATE_DIR/$name/args" a
         for a in "${args[@]}"; do case "$a" in *$'\n'*) die "an argument holds a line break: $a" ;; esac; done
-        case "$(unit_state "$name")" in active | activating | reloading | deactivating) die "$name is running: a start with arguments waits for its run to end" ;; esac
+        ! runner_busy "$name" || die "$name is running: a start with arguments waits for its run to end"
         if [ -e "$f" ] && [ $(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )) -lt "$ARGS_PENDING_S" ]; then
             die "$name has a start's arguments not yet read (under ${ARGS_PENDING_S}s old): a start with arguments waits for it"
         fi
@@ -957,7 +950,7 @@ cmd_enabled() {
 
 # _stage_held <name>: exit 0, the stage's `held: ...` line on stdout, while the flow stage its conf names
 # (STAGE=) is held and the runner is a oneshot. A persistent runner passes: a start the unit skips is
-# never retried, so it reads its stage's hold itself, as agentctl-inbox-triage --watch does.
+# never retried, so it reads its stage's hold itself, as notes inbox-triage --watch does.
 # Read raw, as the unit's other checks read the conf.
 _stage_held() {
     local conf="$CONFIG_DIR/$1.conf" stage kind
@@ -1397,6 +1390,7 @@ Usage:
   agentctl budget <n> raise <usd> [calls]  Lift <n>'s day cap (and hour cap) for the rest of today
   agentctl report [k=v ...]      Publish this runner's status (runner-side; see below)
   agentctl start <name> [--no-block] [-- args...]  Start agent (oneshot: run now; persistent: spawn; call: refused, its caller starts it); args are this run's, read by the runner (proof_start_args)
+  agentctl busy <name>           Exit 0 while a run of <name> is in flight, its stop report not yet run (what a start with arguments waits on)
   agentctl stop <name>           Stop a running agent
   agentctl restart <name>        Restart agent
   agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer)
@@ -1478,6 +1472,7 @@ case "${1:-}" in
     report)            shift; cmd_report "$@" ;;
     skill)             shift; cmd_skill "$@" ;;
     start)             shift; cmd_start "$@" ;;
+    busy)              shift; [ -n "${1:-}" ] || die "usage: agentctl busy <name>"; runner_busy "$1" ;;
     stop)              shift; cmd_stop "$@" ;;
     restart)           shift; cmd_restart "$@" ;;
     enable)            shift; cmd_enable "$@" ;;

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/row-facts.sh: Reads the facts of each board row (stage, kind, tier, worker, size, sprint, priority, gates, signatures, scope and holds) and emits the eligible rows (candidates).
+# fleet-dispatch lib/row-facts.sh: Reads the facts of each board row (stage, kind, tier, worker, size, sprint, priority, gates, signatures, scope and holds) and emits the eligible rows (candidates); the stalled, row-state, unowned and starved reads.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
@@ -11,16 +11,6 @@ row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US${3:-1}$ROW_US$RO
 # row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on (walk.rs sig_text).
 row_sig() { row_fact 8 "$1"; }
 
-# policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
-# Unreadable (a stale binary prints nothing) it fails, and the judge refuses (judge, verdicts.sh), so no verdict is written with an empty sig.
-policy_sig() {
-  local s; s=$(dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC") && [ -n "$s" ] ||
-    { warn "policy_sig: fleet-dispatch store policy-sig printed nothing (a stale fleet binary?)"; return 1; }
-  echo "$s"
-}
-
-# policy_rules -> the policy's rule ids as a JSON array, for the judge's candidate list (judge)
-policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
 
 # load_gates -- GATE_ST and GATE_WHY by board gate tag: its state (clear, pending or dead) and
 # hold_for's words, for every gate an open row carries, from one `store gates`
@@ -53,14 +43,6 @@ load_pool_idle() {
   POOL_IDLE=$(PROM_TIMEOUT=5 dispatch_store idle-repos "$DISPATCH_CLASSES") || POOL_IDLE=''
 }
 
-# load_focus -- FOCUS_PROJECTS: the projects the human put on `#prio/focus` (`notes projects --prio <p> --set focus`),
-# space-separated, read once per process. Only what stats and headroom report: a focus turns a project's
-# release windows into sprints (window::runs_sprints), it ranks nothing, and nothing is held or skipped for it.
-load_focus() {
-  [ -n "${FOCUS_PROJECTS+x}" ] && return 0
-  FOCUS_PROJECTS=$(dispatch_store focus)
-}
-
 # row_lane <profile> <project> <lane> <key> -> the lane the row is on: the one given, else the other
 # board's, said on stderr; exit 1 when it is on neither. A hand start typed without --agent found
 # nothing and was told its open agent row was "no longer open" (2026-11-19).
@@ -78,7 +60,7 @@ walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \
     DISPATCH_DETAIL_CHARS DISPATCH_KINDS LAB_STAGES DISPATCH_PROFILES DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS \
     DISPATCH_T3_SKIP DISPATCH_CLEANUP_NOT DISPATCH_POLICY \
-    DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS SAY_QUIET
+    DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES SAY_QUIET
   export DISPATCH_TODAY="${DISPATCH_TODAY:-$(date +%F)}"
 }
 
@@ -109,5 +91,57 @@ walk_frame() { printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$1" "${POOL_IDLE:-}"; }
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 # Status 1 with no row when the verdicts, the board or the kind registry could not be read, which is never "no open row".
 cmd_candidates() { local judged; judged=$(judged_keys) && walk_store open "$judged"; }
+
+# unowned_last, the stalled and row-state reads and starved_run (the row-state and starved records are Rust: rowstate.rs, starved.rs).
+
+# unowned_last -> one line: the newest usable record of UNOWNED_LOG (of its last 20 lines, so a torn last append still
+# leaves one), its count, time and age ("stale" past DISPATCH_STARVED_MIN, "age unknown" on an unparsed ts), or that there is
+# none. row-state off the lease holder prints it when the hop cannot reach the holder (holder_hop): the passes that write the
+# log run on the holder and it syncs to every machine, so a worker with no ssh to the holder still has a count
+# (verify-ar-4364 on hp-victus, ar-9268).
+unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
+
+# sprint-stalled and requested-stalled -- rc 1 naming each open sprint row, or each old #requested row, that nothing
+# holds and no queue item has started (stalled.rs, `store sprint-stalled`, `store requested-stalled`; the Sentinel watches
+# of the same names sample them). stalled_read <op> [args] sends the walk's env and stdin, the pass's gates and idle pools.
+stalled_read() { load_gates; (walk_env; walk_frame '' | dispatch_store "$@"); }
+cmd_sprint_stalled() { stalled_read sprint-stalled; }
+cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST"; }
+
+# row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
+# Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
+row_state_read() { load_gates; (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG; stalled_read "$@"); }
+
+# row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
+# above 0, 2 with an `unreadable:` line when a read fails.
+cmd_row_state() { row_state_read row-state -- "$@"; }
+
+# row_state_write [--no-record] -- the pass's row-state record in $ROW_STATE, the skipped events of its changes and,
+# without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
+row_state_write() { row_state_read row-state-write -- "$@"; }
+
+# routed_record -- the KPI line of a pass that routed (exits_pass), read after its route-rows.
+routed_record() { row_state_read routed-record; }
+
+# starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel
+# watch queue-starved puts in its page; every run rewrites STARVED_REC (the hub's starve line). The whole probe is Rust (starved.rs,
+# `store starved`): it reads the row-state records, the unowned log, the fill and trainee records, the item holds (ITEM_SKIPS), the pass record and the
+# board itself. This function gathers only what is still bash: the runnable queue and its rc, the hold, the gate text, the
+# account room, the live counts, the run units free at the last pass's end, the last run start, and the pass's gates on stdin.
+starved_run() {
+  load_gates
+  local queue qrc=0 room=0 why ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE held=0 promote=0
+  queue=$(runnable) || qrc=$?
+  ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  acct_room || room=$?
+  why=$(gate)
+  ! stage_held dispatch >/dev/null || held=1
+  ! stage_held promote >/dev/null || promote=1
+  (walk_env; export ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG FILL_HELD_REC TRAINEE_DRY STARVED_REC ITEM_SKIPS
+    walk_frame '' | dispatch_store starved --min "$DISPATCH_STARVED_MIN" --fresh-h "$DISPATCH_ASK_FRESH_H" \
+      --queue-file <(printf '%s' "$queue") --queue-rc "$qrc" --gate "$why" --room "$room" \
+      --live-counts "$(live_counts)" --free "$(kept_read "$HEADROOM" "$DISPATCH_KEPT_MIN" '([.slots_free, 0] | max) + .workers_free')" --started "$(record_read | dispatch_store last-run-start)" --promote-held "$promote" --held "$held" \
+      --store-root "$(store_root)" --queue-dir "${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}")
+}
 
 # Rust or bash: Rust, `src/dispatch/` | carried by: ar-8099 (P25) | system: dispatch

@@ -8,7 +8,6 @@
 //! Its `fleet-dispatch store` ops, each with the table on stdin (place_store in hosts.sh writes it):
 //! holder-room                      this machine's row's room, from its own memory now
 //! host-start-why NAME ITEM HARNESS why `start --host` cannot open the item there, exit 1; nothing, exit 0, when it can
-//! own-runs HARNESS                 exit 0 when this machine runs the harness
 //! workers-free                     the run units free on the workers that take a session now
 //! remote-open                      exit 0 when some worker takes a session now
 //! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now (the table's maps are not read)
@@ -90,6 +89,11 @@ impl Table {
             maps: maps(&c.stdin_text()?),
             split: OnceCell::new(),
         })
+    }
+
+    pub(crate) fn set(&mut self, map: &str, name: &str, value: &str) {
+        let m = self.maps.entry(map.into()).or_default();
+        m.insert(name.into(), value.into());
     }
 
     pub fn get(&self, map: &str, name: &str) -> Option<&str> {
@@ -516,9 +520,6 @@ pub(crate) const OPS: &Ops = &[
         let why = t.start_why(c.word(0, "a machine")?, item, c.word(2, "a harness")?);
         Ok(verdict(why.is_none()).max(line(why)))
     }),
-    ("own-runs", &[], 1, |c| {
-        Ok(verdict(Table::load(c)?.own_runs(c.word(0, "a harness")?)))
-    }),
     ("workers-free", &[], 0, |c| {
         emit(Table::load(c)?.workers_free().to_string());
         Ok(0)
@@ -567,13 +568,6 @@ pub(crate) mod tests {
         t.set("room", "here", "3 0 40 1 its memory");
         t.set("kit", "here", "claude srt claude-lazer");
         t
-    }
-
-    impl Table {
-        pub(crate) fn set(&mut self, map: &str, name: &str, value: &str) {
-            let m = self.maps.entry(map.into()).or_default();
-            m.insert(name.into(), value.into());
-        }
     }
 
     #[test]

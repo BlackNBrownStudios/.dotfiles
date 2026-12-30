@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # project-stage-check, --file and the shipped stages.md: the rollup row, its gaps and the stage rows it ships.
 # One of the tests/integ/project_stage_check/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 61 (estimated by test share of the old project_stage_check.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -99,7 +98,7 @@ rs_stub() {
   assert_not_called 'drop'
   # A sheet notes cannot parse fails the run rather than filing a twin of every row on it.
   board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
-  mkdir -p "$HOME/bin"; printf '#!/usr/bin/env bash\n[ "$1" != row ] || exit 1\n' > "$HOME/bin/notes"; chmod +x "$HOME/bin/notes"
+  wrap_notes '"row "*' 1
   : > "$NOTES_FIXTURE/calls.log"
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 2

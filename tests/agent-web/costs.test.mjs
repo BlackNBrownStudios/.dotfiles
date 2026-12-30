@@ -126,8 +126,8 @@ test("each part kind draws: tiles with their warning, a line with a link, a swit
   assert.match(tot, /<a href="https:\/\/grafana.example\/d\/kb-agents-overview" target="_blank" rel="noopener">trends in Grafana<\/a>/);
   const s = sec(h, "sessions");
   assert.match(s, /<button class="on" data-vk="g" data-vv="who">who<\/button><button class="" data-vk="g" data-vv="project">project<\/button>/);
-  assert.match(s, /<tr data-vk="gv" data-vv="" data-vhow="set" class="allrow">/, "the total row is bold and goes back");
-  assert.match(s, /<tr data-vk="gv" data-vv="runner" data-vhow="flip" class="sel"><td[^>]*><span class="muted">-<\/span> runner/, "the open group is marked open");
+  assert.match(s, /<tr data-vk="gv" data-vv="" data-vhow="set" class="allrow click">/, "the total row is bold and goes back");
+  assert.match(s, /<tr data-vk="gv" data-vv="runner" data-vhow="flip" class="sel click"><td[^>]*><span class="muted">-<\/span> runner/, "the open group is marked open");
   assert.match(s, /padding-left:1.5em/, "a session sits under its group");
   const sp = sec(h, "spend");
   assert.match(sp, /<h3>\$\/day, last 30 days /);

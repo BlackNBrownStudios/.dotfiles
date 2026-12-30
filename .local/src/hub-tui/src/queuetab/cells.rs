@@ -32,7 +32,7 @@ fn state(r: &QueueRow, p: Palette) -> Cell {
 /// into that list. The title leads; `#` is the start order of the ready items.
 pub(super) const HEADER: [&str; 20] = [
     "#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "FROM", "IN", "WAIT", "RUN", "PR", "ROW",
-    "KIND", "SIZE", "PTS", "ACCT", "MODE", "PLAN", "SESSION", "CI",
+    "KIND", "SIZE", "ACCT", "MODE", "PLAN", "SESSION", "CI", "LANDS",
 ];
 
 pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
@@ -72,7 +72,6 @@ pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
         or_dash(r.val("row").shown().as_deref()).into(),
         or_dash(i.kind.as_deref()).into(),
         or_dash(i.size.as_deref()).into(),
-        i.points.map_or("-".into(), |n| n.to_string()).into(),
         or_dash(i.account.as_deref()).into(),
         or_dash(Some(&i.mode)).into(),
         or_dash(i.plan_label.as_ref().map(|l| l.text())).into(),
@@ -81,5 +80,6 @@ pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
             Some(l) => cell(or_dash(ci.as_deref()), crate::laddertab::tone(l, p)),
             None => or_dash(ci.as_deref()).into(),
         },
+        or_dash(r.val("lands").shown().as_deref()).into(),
     ]
 }

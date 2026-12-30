@@ -1,0 +1,49 @@
+project-stage-check - does a project meet its stage, and its systems' criteria?
+
+  project-stage-check <name> [--stage <stage>] [--by-dept | --json]
+  project-stage-check <name> --systems [--system <id>] [--json]
+  project-stage-check <name> [--stage <stage> | --systems [--system <id>]] --file [--json]
+  project-stage-check <name> --list [--json]
+  project-stage-check --requirements [--json]
+
+Stage mode runs the Requirements rows of stages.md for <stage> (default: the stage its sheet
+declares) and every stage below, for `base` and the project's type. One PASS, FAIL, HUMAN or
+TODO line per row, then a `gate:` line; a HUMAN or TODO row names the records under the lab's
+docs/evidence/ that prove it (`evidence`, --json: evidence); --by-dept groups those lines under each department of
+stages.md's Departments table, with its met/total. Exit 0 when nothing blocks, 1 when a FAIL blocks (from
+stages.md's `Enforced from:` date; before it the gate only reports), 2 on usage or an unknown
+project. --json prints the counts, the gate and each row instead, with the same exit. Callers:
+`notes projects --stage <name> --set <stage>` (refuses on 1), project-map-doctor.
+Systems mode runs the Criteria rows of systems.md for every system the project's type has (or
+one, with --system): the same lines, then met/total per system; --json prints those counts and
+each row instead. A row the project's project-map entry lists under `not_applicable` is N/A with
+its why and until, counts in neither met nor total, and closes its open agent row as a PASS does;
+a marked row whose check passes reads PASS and warns that the mark is stale, and a mark naming no
+row warns and is ignored. Exit 1 when any row FAILs, 2 on usage, an unknown project or system, or
+a not_applicable entry missing a field.
+--file reconciles the project's agent board with the check. A stage's FAIL rows go on one
+rollup row under the open epic for its target, `chore(stage): meet the <target> stage
+standard`, one brief line per gap, rewritten in place each run and closed when no gap is left
+(file_rollup); each FAIL row of a system becomes a story of its own under `epic(<system>): ...`,
+which `notes ptask add` files when it is missing (standing.rs). A stage's target is --stage,
+else the highest of the stage after the declared one and the stages open `epic(stage):` rows
+name; with no open epic for it, `epic(stage): <stage> to standard` is filed on the human sheet
+first. A gap whose row on either sheet, matched by title, its `was:` title or from line, was
+closed or dropped by hand is never filed again, unless it was dropped as a dup of another row
+for that gap. Each open agent row of a row that now PASSes is closed with the check as proof.
+With --systems, a repo with no sheet of its own files on the board project-map names for it
+(`project_board`, as dotfiles-private on agent-runtime), each row and its from line prefixed
+with the repo's name.
+Exit 0, 1 when a write failed, 2 as above. With --json those lines go to stderr, and stdout gets
+the check's own --json (`stage` is the target) plus filed_open and filed_closed: the gaps the
+agent sheet holds open (a rollup line or a row of its own) and the agent rows of its rows closed.
+--list prints the project's systems (which ones: ~/.local/src/docs/systems.md, "The layers"),
+one `id<TAB>doc|own<TAB>aliases (comma-separated)<TAB>what it is` line each (--json: an array of
+{id, source, aliases, is}). A malformed `systems` entry exits 2.
+--requirements prints every Requirements row of stages.md, for no project: stage, applies, the
+check's kind (`predicate` runs, `human` is signed off, `not-yet` has no check), the requirement,
+and the skills its text names in backticks that exist under ~/.claude/skills (--json: the
+`Enforced from:` date, an array of {stage, applies, requirement, check, kind, skills, dept}, and
+`departments`, the Departments table as an array of {id, title, question, owns}).
+A Requirements row whose Dept is not a Departments id exits 2, in every mode.
+How a Check cell is written and run: ~/.local/src/docs/stages.md, "Requirements".

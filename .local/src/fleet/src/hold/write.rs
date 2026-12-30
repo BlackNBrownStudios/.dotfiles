@@ -1,6 +1,6 @@
 //! The verbs that place a hold or widen who passes it: set, claim and grant.
 
-use super::human::{human_answer, human_word};
+use super::human::{human_answer, human_word, pause_ask};
 use super::release::release;
 use super::{
     audit, callers, default_by, die, expired, field, hold_kind, need_resource, notify, oneline,
@@ -39,6 +39,7 @@ struct SetArgs {
     until: String,
     quote: String,
     quoted: bool,
+    ask: String,
     scope: String,
     reason: String,
 }
@@ -50,7 +51,7 @@ fn set_args(args: &[String]) -> Result<SetArgs, i32> {
     while i < args.len() {
         let flag = args[i].as_str();
         match flag {
-            "--roster" | "--by" | "--kind" | "--until" | "--quote" | "--scope" => {
+            "--roster" | "--by" | "--kind" | "--until" | "--quote" | "--scope" | "--pause-ask" => {
                 let Some(v) = args.get(i + 1) else {
                     return Err(die(2, format!("agent-hold set: {flag} needs a value")));
                 };
@@ -59,6 +60,7 @@ fn set_args(args: &[String]) -> Result<SetArgs, i32> {
                     "--by" => a.by = v.clone(),
                     "--kind" => a.kind = v.clone(),
                     "--until" => a.until = v.clone(),
+                    "--pause-ask" => a.ask = v.clone(),
                     // gate: none
                     "--scope" => a.scope = text::scope_norm(v).map_err(|e| die(2, e))?,
                     _ => (a.quote, a.quoted) = (oneline(v), true),
@@ -224,6 +226,7 @@ fn set_body(ctx: &Ctx, f: &Path, resource: &str, a: &SetArgs, by: &str, u: Optio
             ("lowered", lowered),
             ("until", u.map(clock::local_iso).unwrap_or_default()),
             ("quote", crate::store::text::cut(&a.quote, 300)),
+            ("pause_ask", oneline(&a.ask)),
             ("under", cover(ctx, f)),
         ]),
         oneline(&a.reason)
@@ -259,20 +262,28 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     let by = oneline(&a.by);
     // The human's word is checked the way agent-ask checks a relayed answer: outside an agent
     // session it is the human's own shell; inside one it takes --quote, words the transcript shows
-    // the human typed here in the last hour. A dispatched session has no human at it, so it never
-    // sets one.
+    // the human typed here in the last hour, or --pause-ask, an ask they answered pause. A
+    // dispatched session has no human at it, so it sets one only on such an ask.
     let in_agent = ctx.in_session();
     need_until_in_session(in_agent, &a.kind, u, &by)?;
     if a.quoted && (by != "human" || !in_agent || a.quote.is_empty()) {
         // gate: none
         return Err(die(2, "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session"));
     }
+    if !a.ask.is_empty() && (by != "human" || a.quoted) {
+        // gate: none
+        return Err(die(2, "agent-hold set: --pause-ask is the human's answer standing for their word, with --by human and no --quote"));
+    }
     if by == "human" {
         if u.is_none() && !released {
             // gate: none
             return Err(die(2, "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so"));
         }
-        human_word(ctx, "set", resource, &a.quote, now)?;
+        if a.ask.is_empty() {
+            human_word(ctx, "set", resource, &a.quote, now)?;
+        } else {
+            pause_ask(&a.ask, resource)?;
+        }
     }
     mkdir(ctx)?;
     let f = ctx.file(resource);

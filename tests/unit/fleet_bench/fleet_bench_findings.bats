@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench, findings (the native findings verbs, fleet/src/bench/verbs.rs): respond and loop with the loop_dark KPI, and the 2026-10-29 outage replay.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 30 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -406,11 +405,15 @@ report"
 @test "findings: each rule reads its threshold from kpi-thresholds" {
   use_fixture
   printf 'finding_pool_wait_s=9999999\nfinding_merge_ratio=0\nfinding_host_load_per_core=9999\n' > "$KPI_THRESHOLDS"
-  run fired 17:00
+  eval_at 17:00
+  run open_at 17:00
+  assert_success
   assert_output ''
   printf 'finding_host_load_per_core=0.01\n' > "$KPI_THRESHOLDS"
   rm -f "$FLEET_BENCH_DIR/findings.jsonl"
-  run fired 17:00
+  eval_at 17:00
+  run open_at 17:00
+  assert_success
   assert_output --partial 'host-overload hp-victus'
 }
 

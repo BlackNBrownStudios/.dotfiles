@@ -218,6 +218,46 @@ STUB
   assert_line 'reason: lockdown'
 }
 
+# ar-12182: the human answered ask jNNGA6 "pause", but the hold's name was the session's, so no quote named it and
+# the pause stood only on 24h holds sessions set again in their own names. `agent-ask paused` judges the ask
+# (its own tests in ask/pause.rs); here, set takes its verdict and writes the human's hold with no end.
+@test "set --by human --pause-ask takes an ask the human answered pause as their word, lasting until released (ar-12182)" {
+  cat > "$SANDBOX/bin/agent-ask" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ask.log"
+[ "\$1" = paused ] && [ "\$2" = ok ] && [ "\$3" = rewrites ] || { echo "agent-ask paused: refused" >&2; exit 1; }
+STUB
+  chmod +x "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK="$SANDBOX/bin/agent-ask"
+  set_on() { run env CLAUDE_CODE_SESSION_ID=sid-1 AGENT_QUEUE_ITEM=ar-1 "$HOLD" set "${2:-rewrites}" --kind resource --by human --pause-ask "$1" --until released "paused (ask $1)"; }
+  # agent-ask refuses the ask: nothing written.
+  set_on bad
+  assert_failure 1
+  [ ! -e "$AGENT_HOLD_DIR/rewrites" ]
+  # --pause-ask needs --by human, and is not given with --quote; neither reaches agent-ask.
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" set rewrites --kind resource --by agent-7 --pause-ask ok --until '+1 hour' "paused"
+  assert_failure 2
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" set rewrites --kind resource --by human --pause-ask ok --quote 'pause rewrites' --until released "paused"
+  assert_failure 2
+  run grep -c . "$SANDBOX/ask.log"
+  assert_output 1
+  # The human's pause answer: held with no end, the ask on it, asked about this resource.
+  set_on ok
+  assert_success
+  run tail -n 1 "$SANDBOX/ask.log"
+  assert_output 'paused ok rewrites'
+  run "$HOLD" show rewrites
+  assert_line 'by: human'
+  assert_line 'pause_ask: ok'
+  refute_output --partial 'until:'
+  run "$HOLD" check rewrites
+  assert_failure 1
+  # It is the human's now: no session lifts it in its own name.
+  run env CLAUDE_CODE_SESSION_ID=sid-2 "$HOLD" release rewrites --by agent-7
+  assert_failure 1
+  [ -e "$AGENT_HOLD_DIR/rewrites" ]
+}
+
 @test "a release on the human's words puts them first in its audit line, which a long reason would otherwise cut off" {
   cat > "$SANDBOX/bin/agent-ask" <<STUB
 #!/usr/bin/env bash

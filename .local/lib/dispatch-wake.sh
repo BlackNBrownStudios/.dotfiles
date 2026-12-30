@@ -24,7 +24,7 @@
 # write that lands while a kick runs, so the kick runs another round while .wake moved, and when it stops
 # dispatch_rewake starts it again for a write it never read. The kick names the words written here,
 # `<epoch> <why>`, on each outcome line it logs (cmd_kick, kick_wake). A writer is anything that frees a slot
-# or adds something to start: agent-queue (an add, an item closed, a start or pull it asks for: fleet src/queue/events.rs), agent-hold (a release),
+# or adds something to start: agent-queue (an add, an item closed, a start or pull it asks for: fleet src/queue/events.rs), agent-hold (a release), agentctl (the stop of a run a job item started: its runner is free for the next job),
 # agent-ask (an answer that releases held items), store-sync (a pull that changed queue/ or lifted a hold on the lease holder),
 # a worker's close (dispatch_wake_holder, at once over ssh; the holder's minute fleet-dispatch record wakes for
 # one that did not reach it, and for a worker's add: worker_wake), a fleet-sessions

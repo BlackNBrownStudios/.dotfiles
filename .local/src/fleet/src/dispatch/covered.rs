@@ -1,4 +1,4 @@
-//! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
+//! `covered`: the projects whose agent rows a worker takes, one a line. inbox-triage's
 //! lane rule reads it, so a line for one of them is filed where the worker reads. It also says why a
 //! project's rows are not listed, which row-state reads.
 
@@ -7,28 +7,12 @@ use super::walk::Workers;
 use crate::call::say;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::switches;
+use crate::text::head_tag;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The stage agents build from. A draft is still a concept, and no stage is the human's question.
 const FLOOR: &str = "dev";
-
-/// The first hashtag of `vocab` in the page's head, all above its first `## ` heading: a tag below
-/// it is a fact about one task. One outside the vocabulary is ignored.
-fn head_tag<'a>(page: &str, vocab: &[&'a str]) -> Option<&'a str> {
-    page.lines()
-        .take_while(|l| !l.starts_with("## "))
-        .flat_map(str::split_whitespace)
-        .filter_map(|w| w.strip_prefix('#'))
-        .find_map(|w| {
-            let tag: String = w
-                .to_lowercase()
-                .chars()
-                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(*c))
-                .collect();
-            vocab.iter().find(|v| **v == tag).copied()
-        })
-}
 
 /// Whether `stage` is on the ladder at the floor or above.
 pub(super) fn dispatchable(stage: &str, ladder: &[&str]) -> bool {
@@ -104,7 +88,7 @@ pub fn verb(_: &[String]) -> i32 {
     );
     // which lane a worker reads is all that is asked, so no tier ceiling is laid on
     match Workers::load(&file, i64::MAX) {
-        Ok(w) if w.reads_untagged("agent") => {}
+        Ok(w) if w.reads("agent") => {}
         Ok(_) => return 0,
         Err(why) => {
             say(sys::TOOL, &format!("covered: {why}"));

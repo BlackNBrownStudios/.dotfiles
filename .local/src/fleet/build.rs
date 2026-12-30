@@ -3,7 +3,7 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, TEST_PICK and PR_CI.
+// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, PR_CI and PROJECT_NAME.
 
 #[path = "src/hash.rs"]
 mod hash;
@@ -67,19 +67,13 @@ fn bash_vals(lib: &Path, vals: &[(&str, &str)]) {
     }
 }
 
-/// board-keys.sh's watch and row-key EREs (board_keys.rs).
-const BOARD_KEYS: [(&str, &str); 4] = [
+/// board-keys.sh's watch, row-key and shape EREs (board_keys.rs).
+const BOARD_KEYS: [(&str, &str); 5] = [
     ("WATCH_KEY_ERE", "WATCH_KEY_ERE"),
     ("WATCH_ROW_RESERVED_ERE", "WATCH_ROW_RESERVED_ERE"),
     ("BOARD_KEY_ERE", "BOARD_KEY_ERE"),
     ("BOARD_TAGS_ERE", "BOARD_TAGS_ERE"),
-];
-/// test-pick.sh's picker settings (bench::native::reds::hold's picks).
-const TEST_PICK: [(&str, &str); 4] = [
-    ("TEST_PICK_HARNESS_RE", "TEST_PICK_HARNESS_RE"),
-    ("_TEST_PICK_ENTRY_RE", "TEST_PICK_ENTRY_RE"),
-    ("_TEST_PICK_HOT", "TEST_PICK_HOT"),
-    ("_TEST_PICK_HOP_MAX", "TEST_PICK_HOP_MAX"),
+    ("SHAPE_TAG_ERE", "SHAPE_TAG_ERE"),
 ];
 /// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
 const PR_CI: [(&str, &str); 3] = [
@@ -93,7 +87,6 @@ const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
-    bash_vals(&crate_dir.join("../../lib/test-pick.sh"), &TEST_PICK);
     bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
     bash_vals(
         &crate_dir.join("../../../.config/shared-hooks/project-name.sh"),

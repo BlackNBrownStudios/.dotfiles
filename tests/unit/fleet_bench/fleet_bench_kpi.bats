@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, the KPIs (lib/kpi.sh): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
+# fleet-bench, the KPIs (src/bench/native/kpi_run.rs): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 38 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -13,7 +12,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"hub_open_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"unrecorded_model_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"hub_open_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"hand_compacted_share":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"unrecorded_model_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -238,7 +237,7 @@ WHY_GAPS='[to_entries[] | select((.value["7d"] == null or .value["28d"] == null)
   run jq -sc '[map(.sessions), (map(.date) | unique | length)]' <<<"$output"
   assert_output '[[0,1,1],3]'
   run "$SUBJECT" kpi --trend 3
-  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | hub_open_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr |'
+  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | hub_open_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | hand_compacted_share | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr |'
   run "$SUBJECT" kpi --trend 0
   assert_failure 2
   run "$SUBJECT" kpi --at 'not a time'
@@ -253,7 +252,7 @@ WHY_GAPS='[to_entries[] | select((.value["7d"] == null or .value["28d"] == null)
   run "$SUBJECT" effect $((T0 - 1728000)) --days 10 --json
   assert_success
   run jq -c '.kpis | map([.kpi, .before, .after, .verdict])' <<<"$output"
-  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["hub_open_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["hand_prompts_to_compact",null,null,"-"],["hand_responses_to_compact",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
+  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["hub_open_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["hand_prompts_to_compact",null,null,"-"],["hand_responses_to_compact",null,null,"-"],["hand_compacted_share",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
   run "$SUBJECT" effect $((T0 - 432000)) --days 10 --json
   assert_success
   run jq -c '([.kpis[] | .verdict] | unique), ([.kpis[] | .after] | unique)' <<<"$output"
@@ -307,7 +306,7 @@ tok_fixture() {
   local i
   for i in 1 2 4 5 6 7 8 9 10; do   # after the change at T0 - 10d, and the 7d window
     tok_day $i '{merged_prs: 10, compactions: 2, by_kind: {a: {sessions: 4}}, context_split: {start: 400}, start_context_median: 44000,
-      hand_to_compact: {prompts: [3, 4, 5], responses: [90, 100, 200]},
+      hand_to_compact: {sessions: 4, compacted: 1, prompts: [3, 4, 5], responses: [90, 100, 200]},
       totals: {responses: 1000, context: 1000, cache_write: 10, tool_chars: 200, tool_calls: 100},
       reads: {reads: 100, locate_then_read: 52, reread_same_lines: 10}, hub_opens: {sessions: 50, opened: 1}}'
   done
@@ -315,7 +314,7 @@ tok_fixture() {
   tok_day 3 '{merged_prs: null, start_context_median: null, totals: {responses: 99999, context: 0}}'
   for i in 11 12 13 14 15; do       # before the change; no context split yet
     tok_day $i '{merged_prs: 10, compactions: 2, by_kind: {a: {sessions: 4}}, start_context_median: 50000,
-      hand_to_compact: {prompts: [2], responses: [80]},
+      hand_to_compact: {sessions: 2, compacted: 1, prompts: [2], responses: [80]},
       totals: {responses: 1000, context: 1000, cache_write: 10, tool_chars: 300, tool_calls: 100},
       reads: {reads: 100, locate_then_read: 50, reread_same_lines: 5}}'
   done
@@ -327,9 +326,10 @@ tok_fixture() {
   assert_success
   run jq -c '[.responses_per_merged_pr, .context_per_merged_pr, .tool_chars_per_call, .locate_read_share, .reread_share,
               .hub_open_share, .cache_write_share, .start_share, .compactions_per_session, .start_context_median,
-              .hand_prompts_to_compact, .hand_responses_to_compact] | map(.["7d"])' <<<"$output"
-  # the hand medians pool every listed session of the window's days, the day burn failed (no list) adds none
-  assert_output '[100,100,2,0.52,0.1,0.02,0.01,0.4,0.5,44000,4,100]'
+              .hand_prompts_to_compact, .hand_responses_to_compact, .hand_compacted_share] | map(.["7d"])' <<<"$output"
+  # the hand medians pool every listed session of the window's days, the day burn failed (no list) adds none;
+  # the compacted share sums its counts over the days that carry both
+  assert_output '[100,100,2,0.52,0.1,0.02,0.01,0.4,0.5,44000,4,100,0.25]'
 }
 
 @test "kpi: a token-usage snapshot that does not parse drops its own day alone, and a null over it says unread (ar-10952)" {
@@ -359,8 +359,8 @@ tok_fixture() {
   kpi_setup; tok_fixture
   run "$SUBJECT" effect $((T0 - 864000)) --days 5 --json
   assert_success
-  run jq -c '[.kpis[] | select(.kpi | IN("responses_per_merged_pr", "tool_chars_per_call", "locate_read_share", "reread_share", "start_share", "start_context_median", "hand_prompts_to_compact")) | [.kpi, .before, .after, .verdict]]' <<<"$output"
-  assert_output '[["responses_per_merged_pr",100,100,"flat"],["tool_chars_per_call",3,2,"improved"],["locate_read_share",0.5,0.52,"flat"],["reread_share",0.05,0.1,"regressed"],["start_share",null,0.4,"-"],["start_context_median",50000,44000,"improved"],["hand_prompts_to_compact",2,4,"improved"]]'
+  run jq -c '[.kpis[] | select(.kpi | IN("responses_per_merged_pr", "tool_chars_per_call", "locate_read_share", "reread_share", "start_share", "start_context_median", "hand_prompts_to_compact", "hand_compacted_share")) | [.kpi, .before, .after, .verdict]]' <<<"$output"
+  assert_output '[["responses_per_merged_pr",100,100,"flat"],["tool_chars_per_call",3,2,"improved"],["locate_read_share",0.5,0.52,"flat"],["reread_share",0.05,0.1,"regressed"],["start_share",null,0.4,"-"],["start_context_median",50000,44000,"improved"],["hand_prompts_to_compact",2,4,"improved"],["hand_compacted_share",0.5,0.25,"improved"]]'
 }
 
 @test "retro check: a claimed token KPI gets its verdict like any other" {
@@ -485,7 +485,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_failure 2
 }
 
-@test "kpi --vitals: the default list names only keys kpi_json carries, four questions" {
+@test "kpi --vitals: the default list names only keys the kpi object carries, four questions" {
   kpi_setup; kpi_fixture
   run "$SUBJECT" kpi --json
   local all=$output
@@ -505,8 +505,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_line --index 1 '## KPIs'
   run grep -c '^| you | buzzes_per_day ' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output 1
-  source "$SUBJECT_SRC"
-  BENCH_VITALS='q1=revert_rate q2=sessions,nope' run bench_prom "$T0" '{"steps": []}'
+  BENCH_VITALS='q1=revert_rate q2=sessions,nope' run bench_gauges
   assert_line 'agent_bench_vital{question="q1",kpi="revert_rate"} 0'
   assert_line 'agent_bench_vital{question="q2",kpi="sessions"} 1'
   assert_line 'agent_bench_vital{question="q2",kpi="nope"} 2'
@@ -540,21 +539,6 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" kpi
   assert_success
   assert_line '| revert_rate | 0.25 | 0.2 | - | - |'
-}
-
-@test "kpi: canary sessions leave the human KPIs, and no KPI scores the canaries" {
-  kpi_setup; kpi_fixture
-  out_row game '{session_id: "c1", project: "game", updated_epoch: ($t - 86400), prs_merged: 0, cost_usd: 3, duration_s: 600, activity: {api_messages: 40}}'
-  out_row game '{session_id: "c2", project: "game", updated_epoch: ($t - 864000), prs_merged: 0, cost_usd: 5, duration_s: 1200, activity: {api_messages: 60}}'
-  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "a", id: "greet", session_id: "c1", pass: true}, {epoch: ($t - 863000), run: "b", id: "greet", session_id: "c2", pass: false}' \
-    > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" kpi --json
-  assert_success
-  local kpi="$output"
-  run jq -c '[.sessions, .merged_prs] | map([.["7d"], .["28d"]])' <<<"$kpi"
-  assert_output '[[1,2],[2,3]]'
-  run jq -c '[keys[] | select(startswith("canary"))]' <<<"$kpi"
-  assert_output '[]'
 }
 
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
@@ -615,65 +599,38 @@ STUB
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
   # the scorecard section names an unreadable queue only for that; another failure shows its own error
-  source "$SUBJECT_SRC"
-  BENCH_DONE_ITEMS_CMD=false run sizes_section "$T0"
+  run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" store scorecard-part --now "$T0" sizes
   assert_line '- sizes: ? (the done queue items are unreadable)'
   echo '"not an object"' >> "$ITEMS"
-  run sizes_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" sizes
   assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
   assert_line --partial 'a done item that is not an object'
 }
 
-@test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
+@test "sizes: one read of the done items covers BENCH_SIZES_DAYS, and the table carries no band row; --check is no mode" {
   export ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
   printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
-    "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
+    "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
   chmod +x "$SANDBOX/bin/done-stub" "$SANDBOX/bin/roadmap-stub"
-  items() {  # <row>:<work>:<finished hours ago>[:<status>] ..., each five times, so two are the ten a band needs
-    local a
-    for a in "$@" "$@" "$@" "$@" "$@"; do
-      IFS=: read -r r w h st <<<"$a"
-      jq -cn --arg r "ar:$r" --arg w "$w" --arg st "${st:-ok}" --arg f "$(date -u -d "@$((T0 - h * 3600))" +%FT%TZ)" \
-        '{slug: "x", status: $st, row: $r, work_min: $w, started: $f, finished: $f}'
-    done > "$ITEMS"
-  }
-  # climbs: s 10, m 30, l 90; ar-4 has a #size/s and no #pts, so its slow closes are not in s; the l item 8 days back is outside the 7-day window, and failed
-  # closes are not among the ok closes the size rubric's minutes came from
-  items ar-1:10:1 ar-1:10:2 ar-2:30:1 ar-2:30:2 ar-3:90:1 ar-3:90:2 ar-3:5:192 ar-3:1:1:failed ar-3:1:2:failed ar-4:500:1 ar-4:500:2 ar-4:500:3
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_success
-  assert_output '- work p50 by #pts band, last 7d of closes: s 10 min (10), m 30 min (10), l 90 min (10): climbs'
-  # one read covers both windows, the size table's 28 days and the bands' 7
-  [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 28 * 86400))" +%F)" ]
-  # m no slower than s, l faster than m
-  items ar-1:30:1 ar-1:30:2 ar-2:30:1 ar-2:30:2 ar-3:20:1 ar-3:20:2
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_failure 1
-  assert_output --partial 'inverted, m not slower than s, l not slower than m'
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --json
-  assert_equal "$(jq -c '.bands | [.status, .s.p50, .m.p50, .l.p50, .days]' <<<"$output")" '["inverted",30,30,20,7]'
+  local f
+  f=$(date -u -d "@$((T0 - 3600))" +%FT%TZ)
+  for r in ar-1 ar-1 ar-2; do
+    jq -cn --arg r "ar:$r" --arg f "$f" '{slug: "x", status: "ok", row: $r, work_min: "10", started: $f, finished: $f}'
+  done > "$ITEMS"
   run env BENCH_NOW=$T0 "$SUBJECT" sizes
-  assert_line '- work p50 by #pts band, last 7d of closes: s 30 min (10), m 30 min (10), l 20 min (10): inverted, m not slower than s, l not slower than m'
-  # a band under BENCH_SIZES_MIN items orders nothing, so it does not trip
-  items ar-1:10:1 ar-1:10:2 ar-2:30:1 ar-2:30:2 ar-3:20:1
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_success
-  assert_output --partial 's 10 min (10), m 30 min (10), l 20 min (5): too few to order l (under 10)'
-  # but it does not hide an inversion between the two bands that have the items
-  items ar-1:30:1 ar-1:30:2 ar-2:10:1 ar-2:10:2 ar-3:20:1
-  run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_failure 1
-  assert_output --partial 'l 20 min (5): inverted, m not slower than s; too few to order l (under 10)'
-  # a roadmap with no pts key on any row (a notes binary from before it) is unreadable, never a quiet week
-  printf '#!/usr/bin/env bash\necho %s\n' "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1}]}]'" > "$SANDBOX/bin/roadmap-stub"
+  [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 28 * 86400))" +%F)" ]
+  assert_line --partial '| s | 1 | 2 |'
+  refute_output --partial 'band'
+  run env BENCH_NOW=$T0 "$SUBJECT" sizes --json
+  assert_success
+  assert_equal "$(jq -c 'has("bands")' <<<"$output")" false
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_failure 2
-  assert_output --partial 'unreadable, no roadmap row carries pts'
-  run env BENCH_DONE_ITEMS_CMD=false BENCH_NOW=$T0 "$SUBJECT" sizes --check
-  assert_failure 2
+  assert_output --partial 'usage: fleet-bench sizes [--json]'
 }
 
 @test "kpi: sandboxed_lane_pct is the share of claude and codex lanes whose newest call in the window ran sandboxed" {
@@ -963,12 +920,12 @@ close_fixture() {
   printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
   close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
   printf '#!/usr/bin/env bash\ncase $1 in held|tenure) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
-  # ar-10106 hops a plain kpi --json to the holder (fleet_bench_kept.bats); this test is this machine's own read, the one
+  # ar-10106 hops a plain kpi --json to the holder (src/bench/native/kept_run.rs tests); this test is this machine's own read, the one
   # --check and a kept refresh take, so no verb hops here (an empty value would take the := default)
   export FLEET_LEASE=lease-off BENCH_HOP_VERBS=none
   # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
   # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON. A plain or --json read off
-  # the holder is the holder's kept answer over ssh (kept_hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
+  # the holder is the holder's kept answer over ssh (kept_run.rs hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
   BENCH_HOLDER_HOP=1 run --separate-stderr "$SUBJECT" kpi --json
   assert_success
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"

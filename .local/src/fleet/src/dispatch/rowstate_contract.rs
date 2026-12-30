@@ -2,11 +2,12 @@
 //! each open agent row's state, the owner that moves it, whether that owner is live, and why, over
 //! the board and the facts rowstate_facts.rs reads. The first fit wins, in the order of `state`.
 //!
-//! A row route moves carries `move` (shape, sheet, project, gate, ungate, link or settle) and reads
+//! A row route moves carries `move` (shape, sheet, gate, ungate, link or settle) and reads
 //! not live until it has moved. A row a triage pass filed by key, and check(epics), is its own
 //! writer's: no move (ar-6265).
 
 use super::candidates::Gates;
+use super::locks::file_changer;
 use super::picks::unsigned_rule;
 use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
@@ -57,8 +58,6 @@ pub(super) struct Facts {
     /// Why dispatch is off a project, or does not list it.
     pub(super) off: HashMap<String, String>,
     pub(super) unlisted: HashMap<String, String>,
-    /// The decision sheets the human answered among the gates of those projects' rows.
-    pub(super) sheets: HashSet<String>,
     /// Every row suggest lists, verdicts aside.
     pub(super) candidates: HashMap<Id, Value>,
     /// The row that ranks ahead of this one in its free area, and that area.
@@ -131,17 +130,19 @@ impl State {
     }
 }
 
+/// Who ends the hold of a project that is off or not started.
+const STARTS_PROJECT: &str = "the human, by starting its project";
+
 fn human(live: bool, why: impl Into<String>) -> State {
     st("human", "the human, by one ask", live, why)
 }
 
-/// The recommendation on a sheet line is the human sheet only for an act the human must do: a
-/// capabilities.md key, or a secret only the human adds. Any other row recommends leave (ar-7830).
+/// A line on the decision sheet recommends the human sheet, naming the capabilities.md key when the
+/// act has one (ar-7830).
 fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
-    let rec = match (capability, rule) {
-        ("", "rbw") => "sheet".to_string(),
-        ("", _) => "leave".to_string(),
-        (c, _) => format!("sheet, capability: {c}"),
+    let rec = match capability {
+        "" => "sheet".to_string(),
+        c => format!("sheet, capability: {c}"),
     };
     st("human", "the decision sheet, by route", false, why)
         .with("move", "sheet")
@@ -152,13 +153,6 @@ fn sheet(why: impl Into<String>, rule: &str, capability: &str) -> State {
 
 fn shape(why: impl Into<String>) -> State {
     st("shaping", "a shaping item, by route", false, why).with("move", "shape")
-}
-
-/// `ask/<id>` or `ask/<id>/left`: the id, and whether it is the human's leave.
-fn ask_gate(tag: &str) -> Option<(&str, bool)> {
-    let rest = tag.strip_prefix("ask/")?;
-    let id = rest.strip_suffix("/left").unwrap_or(rest);
-    (!id.is_empty() && !id.contains('/')).then(|| (id, id != rest))
 }
 
 /// `#a, #b`
@@ -282,9 +276,8 @@ struct Row<'a> {
     listed: Option<&'a Value>,
     off: &'a str,
     nobody: &'a str,
-    tags: Vec<&'a str>,
     open: Vec<Open<'a>>,
-    /// The human answered an ask on the row, or left it there.
+    /// The human answered an ask on the row.
     asked: bool,
     /// Its secrets no open ask names.
     unasked: Vec<&'a str>,
@@ -303,19 +296,6 @@ fn tags_of(row: &Value) -> Vec<&str> {
     tags.items().iter().filter_map(Value::as_str).collect()
 }
 
-/// The bare `#ask/<id>` gates of a row: a decision sheet's start clears one.
-pub(super) fn bare_asks(row: &Value) -> impl Iterator<Item = &str> {
-    let named = |id: &str| {
-        !id.is_empty()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-    };
-    let tags = tags_of(row).into_iter();
-    tags.filter_map(|t| t.strip_prefix("ask/"))
-        .filter(move |id| named(id))
-}
-
 impl<'a> Row<'a> {
     fn new(on: &'a Contract<'a>, row: &'a Value) -> Row<'a> {
         let f = on.facts;
@@ -332,9 +312,9 @@ impl<'a> Row<'a> {
             let dead = state == "dead";
             Some(Open { tag, dead, why })
         });
-        let asked = tags.iter().any(|t| {
-            ask_gate(t).is_some_and(|(_, left)| left || gate(t).is_some_and(|g| g.0 == "clear"))
-        });
+        let bare = |t: &&&str| t.strip_prefix("ask/").is_some_and(|id| !id.contains('/'));
+        let mut asks = tags.iter().filter(bare);
+        let asked = asks.any(|t| gate(t).is_some_and(|g| g.0 == "clear"));
         let area = format!("{}({})", json::field(row, "type"), row.at("area").text());
         let raw = row.or("raw", row.at("text")).as_str().unwrap_or("");
         let keyed = on.keys.keyed(raw);
@@ -352,7 +332,6 @@ impl<'a> Row<'a> {
             row,
             id,
             listed,
-            tags,
             asked,
             keyed,
         };
@@ -394,9 +373,7 @@ impl<'a> Row<'a> {
         let unasked: Vec<&str> = secrets.map(|g| g.tag).collect();
         let shut = self.open.iter().filter_map(|g| {
             let t = g.tag;
-            if ask_gate(t).is_some_and(|(_, left)| left) {
-                None
-            } else if g.dead {
+            if g.dead {
                 Some(format!("#{t} never clears: {}", g.why))
             } else if t.starts_with("hold/row-") {
                 let why = "holds this one row, and no ask puts it to the human";
@@ -471,8 +448,7 @@ impl<'a> Row<'a> {
     fn not_listed(&self) -> Option<State> {
         let (f, project) = (self.on.facts, &self.id.0);
         if let Some(off) = f.off.get(project) {
-            let then = "dispatch takes it once the project is back on";
-            return Some(self.on_line("project off", off, then));
+            return Some(self.held_by("project off", STARTS_PROJECT, off));
         }
         if self.listed.is_some() {
             return None;
@@ -480,8 +456,7 @@ impl<'a> Row<'a> {
         Some(match f.unlisted.get(project) {
             Some(why) => {
                 let why = format!("dispatch does not list project {project}: {why}");
-                let then = "dispatch lists it once the project starts";
-                self.on_line("human", &why, then)
+                self.held_by("human", STARTS_PROJECT, &why)
             }
             None => {
                 let why = "dispatch does not list it, though it lists its project";
@@ -536,7 +511,7 @@ impl<'a> Row<'a> {
         }
         self.off.starts_with("kind ").then(|| {
             let why = format!("{}, so no worker or judge reads it on the lane", self.off);
-            self.to_sheet(&why, "kind")
+            self.held_by("human", "the human, by turning its kind on", &why)
         })
     }
 
@@ -566,7 +541,7 @@ impl<'a> Row<'a> {
             Some(st("none", "none", false, self.off))
         } else if !self.nobody.is_empty() && !self.nobody.starts_with("tier3 only:") {
             let why = format!("no worker takes it: {}", self.nobody);
-            Some(self.to_sheet(&why, "nobody"))
+            Some(self.held_by("human", "the human, by giving it a worker", &why))
         } else if !self.open.is_empty() {
             Some(self.gated())
         } else if !self.off.is_empty() {
@@ -600,6 +575,11 @@ impl<'a> Row<'a> {
     }
 
     fn ready(&self) -> State {
+        // promote refuses the row while another item changes its file (past_files)
+        let wait = self.listed.map_or("", |r| json::field(r, "gate_wait"));
+        if let Some(by) = file_changer(wait) {
+            return st("waits", "the item that changes its file", true, wait).with("file", by);
+        }
         match self.on.facts.ahead.get(&self.id) {
             Some((ahead, area)) => {
                 let project = self.id.0.to_ascii_lowercase();
@@ -706,29 +686,17 @@ impl<'a> Row<'a> {
         sheet(why, "rbw", "")
     }
 
-    /// A row the one line of its project on the decision sheet decides: the line asks the human to
-    /// start the project or send its rows to its Inbox. Gated, it reads that gate; a leave, or a
-    /// start (the sheet's bare gate, cleared), is the human's answer and live. Any other cleared
-    /// #ask/ is no start.
-    fn on_line(&self, state: &'static str, why: &str, then: &str) -> State {
-        let theirs = |why: String| st(state, "the human, by one ask", true, why);
-        let mut said = self.tags.iter().filter_map(|t| ask_gate(t));
-        if said.clone().any(|(_, left)| left) {
-            theirs(format!("{why}; the human left its rows on the agent board"))
-        } else if !self.open.is_empty() {
-            self.gated()
-        } else if said.any(|(id, _)| self.on.facts.sheets.contains(id)) {
-            theirs(format!("{why}; the human answered start, so {then}"))
+    /// A row its project, its kind or the worker list holds: it waits on nothing but that, or on a gate
+    /// of its own, and no answer on a decision sheet starts it, so it joins none (ar-12140).
+    fn held_by(&self, state: &'static str, owner: &'static str, why: &str) -> State {
+        if self.open.is_empty() {
+            st(state, owner, true, why)
         } else {
-            let owner = "its project line on the decision sheet, by route";
-            let bare = self.row.at("unbriefed") == &Value::Bool(true);
-            st(state, owner, false, why)
-                .with("move", "project")
-                .with("rec", if bare { "inbox" } else { "leave" })
+            self.gated()
         }
     }
 
-    /// A row of a listed project no worker or judge reads goes to the human (ar-7864): its gates
+    /// A row whose merge is the human's goes to them (ar-7864): its gates
     /// first, and an answer on its sheet line is theirs, so a start that cannot start is not sheeted
     /// again.
     fn to_sheet(&self, why: &str, rule: &str) -> State {
@@ -780,6 +748,7 @@ impl<'a> Row<'a> {
             open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
             coming: s.said("gate"),
             ahead: s.said("ahead"),
+            file: s.said("file"),
             besides: self.besides(s),
         })
     }
@@ -1019,7 +988,7 @@ mod tests {
                 "gm-3 none false ",
                 "gm-5 shaping false shape",
                 "gm-9 parent true ",
-                "of-1 project off false project",
+                "of-1 project off true ",
             ]
         );
     }
@@ -1084,6 +1053,25 @@ mod tests {
                 "of-1 blocked project ",
             ]
         );
+    }
+
+    /// promote refuses it, so counted ready it sat there pass after pass (ar-12138).
+    #[test]
+    fn a_row_whose_file_another_item_changes_is_blocked_on_that_item_and_not_ready() {
+        let mut f = facts(&["gm-1", "gm-2"], &[]);
+        let wait = "waits on file a/b.rs, which gm-9 changes";
+        let listed = Value::obj(vec![("gate_wait", Value::Str(wait.into()))]);
+        f.candidates.insert(("game".into(), "gm-1".into()), listed);
+        let rows = [row("gm-1", ""), row("gm-2", "")].join(",");
+        let board = json::parse(&format!(r#"{{"rows":[{rows}]}}"#)).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said =
+            |r: &Value| ["key", "state", "group", "reason", "on"].map(|k| field(r, k).to_string());
+        let mut read: Vec<String> = (report.at("rows").items().iter())
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(read, ["gm-1 waits blocked file gm-9", "gm-2 ready ready  "]);
     }
 
     #[test]

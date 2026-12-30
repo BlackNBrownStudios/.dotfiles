@@ -520,22 +520,18 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never asked.
-  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once, then nothing more (ar-9811: no row). sheet_asks lists no
-  # ask item_ask can read, so the park on it is not tested here (fleet_dispatch_reap_ended_part3.bats does).
+  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once (ar-9811: no row), and parks on that ask: the item goes
+  # back to its board row behind it, so no later pass reads the PR for it again.
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   grep -q 'reap has not read the close comment of PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the wait outlived the park"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'ptask game --owner agent add'
-  # read again, it settles and its wait ends
-  gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
-  run cmd_reap
-  assert_output --partial 'cancelled queue item fix-crash as done'
-  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the wait outlived the close"
 }
 
 @test "reap: an adopt item's close on its base at <sha>, the land brief's own reason, drops its row" {

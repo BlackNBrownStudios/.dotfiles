@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue story rows: the board row an item files or links, --row, rehome, the row's close, the event log, and a brief that comes back.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 load 'real_notes'
@@ -43,25 +42,25 @@ load 'urgent_phase'
   [ "$(jq -r .row <<<"$("$AQ" show menus --json)")" = level:lv-9 ]
 }
 
-@test "list joins the item's board row: its points and size band, in --json and as an m/5 column" {
+@test "list joins the item's board row: its size band, in --json and as an m column" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null
   "$AQ" add --project game --slug bare --from human "chore(x): no row of its own" >/dev/null
-  # The row the item works scores 5 points, band m; the other item's row is unscored.
-  echo '{"rows":[{"project":"level","id":"lv-9","points":5,"size":"m"}],"done":[]}' > "$NOTES_FIXTURE/board.json"
-  run "$AQ" list --json --points
+  # The row the item works is band m; the other item's row is unsized.
+  echo '{"rows":[{"project":"level","id":"lv-9","size":"m"}],"done":[]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" list --json --sizes
   assert_success
-  [ "$(jq -r 'select(.slug == "menus") | "\(.size)/\(.points)"' <<<"$output")" = m/5 ]
+  [ "$(jq -r 'select(.slug == "menus") | .size' <<<"$output")" = m ]
   run "$AQ" list
-  assert_line --regexp '^queued	.*	menus	.*	m/5$'
-  # NEGATIVE CONTROLS: --json without --points never reads the board; with no board feed the list is still the queue.
+  assert_line --regexp '^queued	.*	menus	.*	m$'
+  # NEGATIVE CONTROLS: --json without --sizes never reads the board; with no board feed the list is still the queue.
   run "$AQ" list --json
   assert_success
-  [ "$(jq -r 'select(.slug == "menus") | .points // "none"' <<<"$output")" = none ]
+  [ "$(jq -r 'select(.slug == "menus") | .size // "none"' <<<"$output")" = none ]
   rm "$NOTES_FIXTURE/board.json"
-  run "$AQ" list --json --points
+  run "$AQ" list --json --sizes
   assert_success
-  [ "$(jq -r 'select(.slug == "menus") | .points // "none"' <<<"$output")" = none ]
+  [ "$(jq -r 'select(.slug == "menus") | .size // "none"' <<<"$output")" = none ]
   run "$AQ" list
   assert_line --regexp '^queued	.*	menus	.*	-$'
 }

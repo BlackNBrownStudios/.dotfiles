@@ -1,4 +1,4 @@
-//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window, the
+//! fleet-bench models (native/models_run.rs models_json): the queue items finished in the window, the
 //! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
 //! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
 //! the scorecard cuts from those rows (models_section,
@@ -10,8 +10,9 @@
 
 use super::board;
 use super::items::{landed as is_landed, sids};
-use super::kpi::{put, round_to, Obj};
+use super::kpi::{round_to, Obj};
 use crate::clock::epoch;
+use crate::json::put_key as put;
 use crate::json::{self, count, text, Value};
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;

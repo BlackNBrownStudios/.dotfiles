@@ -6,23 +6,16 @@
 #                          `fleet-lease pin <host>` there; the human's emergency switch (docs/phone.md)
 #   termux-lease install   write the Termux:Widget shortcuts lease-status and lease-pin, and the host list
 #
-# The phone has no store, so every answer comes from a fleet machine over ssh: the hosts in HOSTS_FILE,
-# one ssh destination a line, tried in order (the workstation, then razer, then whatever is pinned next).
-# A host ssh cannot reach (exit 255) is skipped; the first that answers is the one asked. Nothing here
-# decides where the lease goes: fleet-lease pin does, with its own refusals.
+# Every answer comes from a fleet machine over ssh, the first on the phone's host list that answers
+# (.local/lib/termux-hosts.sh). Nothing here decides where the lease goes: fleet-lease pin does, with its own refusals.
 #
-#   TERMUX_LEASE_HOSTS_FILE  the host list (default ~/.config/termux-lease/hosts)
 #   TERMUX_LEASE_HOSTS       install: the hosts to write, space separated, instead of asking
 #   TERMUX_SHORTCUTS_DIR     where install writes the shortcuts (default ~/.shortcuts, what Termux:Widget reads)
 set -uo pipefail
 
-HOSTS_FILE="${TERMUX_LEASE_HOSTS_FILE:-$HOME/.config/termux-lease/hosts}"
+# shellcheck source=../lib/termux-hosts.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/termux-hosts.sh"
 SHORTCUTS_DIR="${TERMUX_SHORTCUTS_DIR:-$HOME/.shortcuts}"
-# A host that does not answer in 6 s is skipped, so a sleeping laptop costs seconds. A connection that
-# goes dead later (the phone changes network, the laptop sleeps) is dropped after two missed keepalives
-# (fleet-hosts.sh uses the same pair), and ssh exits 255.
-SSH_OPTS=(-o ConnectTimeout=6 -o ServerAliveInterval=6 -o ServerAliveCountMax=2 -o BatchMode=yes
-  -o StrictHostKeyChecking=accept-new)
 # Non-interactive ssh does not read the login profile, so ~/.local/bin may be missing from PATH there.
 # The remote run is capped at REMOTE_MAX_S (exit 124), so a fleet-lease stuck on a store remote cannot hang
 # the shortcut. A pin cut off there has written origin or not; the holders' next renew acts on what it reads.
@@ -33,30 +26,20 @@ HOST_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 
 die() { printf 'termux-lease: %s\n' "$*" >&2; exit 1; }
 
-hosts() {
-  [ -r "$HOSTS_FILE" ] || die "no host list at $HOSTS_FILE: run $(readlink -f "${BASH_SOURCE[0]}") install"
-  awk '!/^[[:space:]]*#/ && NF {print $1}' "$HOSTS_FILE"
-}
-
 # reach <fleet-lease args>: run fleet-lease on the first host that answers. Sets REACHED and OUT (its
 # stdout); its stderr goes to the terminal. Returns fleet-lease's exit, or 1 when no host answered.
-REACHED="" OUT=""
+OUT=""
 reach() {
-  local h rc err tried=()
-  err=$(mktemp "${TMPDIR:-/tmp}/termux-lease.XXXXXX")
-  trap 'rm -f "$err"' EXIT
-  while IFS= read -r h; do
-    printf 'asking %s ...\n' "$h" >&2
-    # shellcheck disable=SC2029 # REMOTE expands remotely; the args are fixed words
-    OUT=$(ssh "${SSH_OPTS[@]}" "$h" "$REMOTE $*" </dev/null 2>"$err"); rc=$?
-    if [ "$rc" = 255 ]; then tried+=("$h"); continue; fi
-    REACHED=$h
-    cat "$err" >&2; rm -f "$err"; trap - EXIT
-    return "$rc"
-  done < <(hosts)
-  rm -f "$err"; trap - EXIT
-  printf 'termux-lease: no host answered (%s): is the tailnet up on the phone?\n' "${tried[*]:-none listed}" >&2
-  return 1
+  local out err rc
+  [ -r "$TERMUX_HOSTS_FILE" ] || die "no host list at $TERMUX_HOSTS_FILE: run $(readlink -f "${BASH_SOURCE[0]}") install"
+  out=$(mktemp "${TMPDIR:-/tmp}/termux-lease.XXXXXX") err=$(mktemp "${TMPDIR:-/tmp}/termux-lease.XXXXXX")
+  trap 'rm -f "$out" "$err"' EXIT
+  termux_reach "$out" "$err" "$REMOTE $*"; rc=$?
+  OUT=$(cat "$out")
+  [ -n "$REACHED" ] && cat "$err" >&2
+  rm -f "$out" "$err"; trap - EXIT
+  [ -n "$REACHED" ] || { printf 'termux-lease: no host answered (%s): is the tailnet up on the phone?\n' "$TRIED" >&2; return 1; }
+  return "$rc"
 }
 
 cmd_status() {
@@ -88,7 +71,7 @@ cmd_pin() {
   read -r answer || exit 1
   case "$answer" in y | Y | yes) ;; *) echo "nothing pinned"; exit 0 ;; esac
   # shellcheck disable=SC2029 # $to matched HOST_RE above
-  ssh "${SSH_OPTS[@]}" "$REACHED" "$REMOTE pin $to" </dev/null; rc=$?
+  ssh "${TERMUX_SSH_OPTS[@]}" "$REACHED" "$REMOTE pin $to" </dev/null; rc=$?
   [ "$rc" = 0 ] || die "fleet-lease pin $to exited $rc on $REACHED"
   cmd_status
 }
@@ -103,7 +86,7 @@ cmd_install() {
     chmod +x "$SHORTCUTS_DIR/lease-$name"
     echo "wrote $SHORTCUTS_DIR/lease-$name"
   done
-  [ -r "$HOSTS_FILE" ] && saved=$(awk '!/^[[:space:]]*#/ && NF {printf "%s ", $1}' "$HOSTS_FILE")
+  [ -r "$TERMUX_HOSTS_FILE" ] && saved=$(termux_hosts | tr '\n' ' ')
   list=${TERMUX_LEASE_HOSTS:-}
   if [ -z "$list" ] && [ -t 0 ]; then
     printf 'ssh destinations to ask, first that answers wins (workstation, then razer) [%s]: ' "${saved:-none}"
@@ -114,9 +97,9 @@ cmd_install() {
     echo "termux-lease: no host list yet: re-run install and name the hosts" >&2
     return 1
   fi
-  mkdir -p "${HOSTS_FILE%/*}"
-  printf '%s\n' "${words[@]}" > "$HOSTS_FILE"
-  echo "wrote $HOSTS_FILE: $(tr '\n' ' ' < "$HOSTS_FILE")"
+  mkdir -p "${TERMUX_HOSTS_FILE%/*}"
+  printf '%s\n' "${words[@]}" > "$TERMUX_HOSTS_FILE"
+  echo "wrote $TERMUX_HOSTS_FILE: $(tr '\n' ' ' < "$TERMUX_HOSTS_FILE")"
 }
 
 case "${1:-}" in

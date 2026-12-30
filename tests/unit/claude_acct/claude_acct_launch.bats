@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # claude-acct launch (the binary's own verbs, the fleet crate's src/acct/): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
-# shard-seconds: 79 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 
@@ -131,7 +130,7 @@ seen_claude() {
   usage alt 50 50
   CLAUDE_CONFIG_DIR="$HOME/.claude-spent" run --separate-stderr "$ACCT" run -r sid-1
   assert_success
-  assert_output "$ALT|-r sid-1"
+  assert_output "$ALT|--settings $HAND -r sid-1"
 }
 
 @test "run on main drops an inherited alt account; --acct forces one" {
@@ -139,9 +138,9 @@ seen_claude() {
   usage main 20 10
   usage alt 60 30
   CLAUDE_CONFIG_DIR="$ALT" run --separate-stderr "$ACCT" run --dangerously-skip-permissions
-  assert_output "<main>|--dangerously-skip-permissions"
+  assert_output "<main>|--settings $HAND --dangerously-skip-permissions"
   run --separate-stderr "$ACCT" run --acct alt -c
-  assert_output "$ALT|-c"
+  assert_output "$ALT|--settings $HAND -c"
   run --separate-stderr "$ACCT" run --acct nope
   assert_failure
 }
@@ -260,7 +259,7 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_success
   bus_out
   assert_line --regexp '^bus: agent-'
-  assert_line 'claude -r sid-1'
+  assert_line "claude --settings $HAND -r sid-1"
 }
 
 @test "there is no /login sign-in: auth, wake, check auth and check expiry are gone, and no code reads a credentials file" {

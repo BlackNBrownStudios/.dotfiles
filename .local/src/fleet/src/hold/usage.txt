@@ -2,7 +2,7 @@ agent-hold - a fleet-wide pause on a shared resource, held as state instead of s
 a message.
 
   agent-hold set <resource> [--roster a,b,c] [--by name] [--kind load|resource]
-                 [--until <time>] [--quote '<words>'] [--scope <repo>[:<path>],...] "<reason>"
+                 [--until <time>] [--quote '<words>' | --pause-ask <id>] [--scope <repo>[:<path>],...] "<reason>"
                                   --scope: the repos or paths the hold locks for every project's
                                   work, not only rows tagged #hold/<resource>: dispatch skips a row
                                   that lands there (fleet-dispatch, rowfacts.rs scope_off) and agent-land
@@ -23,6 +23,9 @@ a message.
                                   writes no end. --by human needs --until (a time or released), and
                                   from an agent session --quote, the human's words typed in this
                                   session in the last hour (agent-ask said)
+                                  or --pause-ask <id>, an ask the human answered pause, hold or stop in the
+                                  last day (agent-ask paused: its asker or relayer, once), recorded as pause_ask:,
+                                  the way a session resumed on that answer sets their pause (--until released)
   agent-hold claim <resource> [--by name] [--class c] "<what>"   one session's exclusive
                                   use: fails while another session holds it, and the
                                   holder's own `check` passes (the agent machine's desktop:
