@@ -137,11 +137,9 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
     };
     let k = |name| key(&text, name);
     let (scope, target, sid, worktree) = (k("scope"), k("target"), k("sid"), k("worktree"));
-    let scope = if scope.is_empty() {
-        "window".to_string()
-    } else {
-        scope
-    };
+    let scope = Some(scope)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "window".into());
     if target.is_empty() {
         eprintln!("wind-down fire: no target in sentinel");
         return 1;
@@ -152,11 +150,7 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
         return fire_bg(&logf, &target, &k("label"), &sid, &worktree, scheduled);
     }
     let (session, pane, socket) = (k("session"), k("pane"), k("socket"));
-    // The SAME server the window lives on, whatever the hook's TMPDIR says.
-    let mut tm = vec!["tmux".to_string()];
-    if !socket.is_empty() && fs::metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
-        tm.extend(["-S".to_string(), socket.clone()]);
-    }
+    let tm = tmux_on(&socket);
     let tms = tm.join(" ");
     log(
         &logf,
@@ -188,6 +182,15 @@ pub(super) fn fire(spin: &Path, sentinel: &str, scheduled: &mut bool) -> i32 {
     )
     .map_or(127, crate::rc_of);
     scheduled_note(&logf, rc, &kill_cmd, scheduled)
+}
+
+/// The tmux command for the SAME server the window lives on, whatever the hook's TMPDIR says.
+fn tmux_on(socket: &str) -> Vec<String> {
+    let mut tm = vec!["tmux".to_string()];
+    if !socket.is_empty() && fs::metadata(socket).is_ok_and(|m| m.file_type().is_socket()) {
+        tm.extend(["-S".to_string(), socket.to_string()]);
+    }
+    tm
 }
 
 /// Whether the window is left alone: its session or window is gone, or a tag protects it. A window

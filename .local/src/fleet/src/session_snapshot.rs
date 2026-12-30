@@ -109,24 +109,28 @@ fn status(m: &Path) -> i32 {
     i32::from(down.is_some())
 }
 
-fn down(m: &Path, args: &[String]) -> i32 {
+/// `down`'s arguments: whether it is a dry run, and the reason (the other words, "planned reboot" with none).
+fn down_args(args: &[String]) -> Result<(bool, String), String> {
     let dry = args.iter().any(|a| a == "--dry-run");
-    if let Some(f) = args
-        .iter()
-        .find(|a| a.starts_with('-') && *a != "--dry-run")
-    {
-        say(&format!("down: unknown flag {f}"));
-        return 2;
-    }
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|a| *a != "--dry-run")
         .collect();
-    let reason = if words.is_empty() {
-        "planned reboot".to_string()
-    } else {
-        words.join(" ")
+    match words.iter().find(|a| a.starts_with('-')) {
+        Some(f) => Err(format!("down: unknown flag {f}")),
+        None if words.is_empty() => Ok((dry, "planned reboot".to_string())),
+        None => Ok((dry, words.join(" "))),
+    }
+}
+
+fn down(m: &Path, args: &[String]) -> i32 {
+    let (dry, reason) = match down_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            say(&e);
+            return 2;
+        }
     };
     if m.exists() {
         status(m);
