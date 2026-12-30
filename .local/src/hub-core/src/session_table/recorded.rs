@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use fleet_tools::json::Value;
+use fleet_base::json::Value;
 use fleet_tools::session_registry::file;
 
 /// The session registry's root, `~/.agent/sessions`.
