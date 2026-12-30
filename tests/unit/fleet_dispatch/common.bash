@@ -162,7 +162,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   stub store-sync-age 'exit 0'
   # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
   # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
-  # unit or agent-land. Any other systemd-run (no_inherit's scope) runs its command.
+  # unit or agent-land. Any other systemd-run (sys.rs no_inherit's scope) runs its command.
   stub systemd-run "$LAND_UNIT_STUB"'
 while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
 exec "$@"'
@@ -226,6 +226,8 @@ latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
 policy_sig() { dispatch_store policy-sig; }
 judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
+# item_brief <item json> [harness] -> the start's whole brief for the item, by the store's item-brief op (brief.rs, the builder startrun.rs St::brief calls).
+item_brief() { route_store item-brief --harness "${2:-claude}" --tries "$DISPATCH_FIX_TRIES" --codex-sessions "$CODEX_SESSIONS" <<<"$1"; }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
 # minimums: the queue's mix ranks by them, and project_gaps (floor_shortfall) reads the third, a `game`

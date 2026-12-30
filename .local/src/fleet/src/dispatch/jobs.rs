@@ -3,7 +3,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-jobs [--dry 1]                 start every queued job item no hold stops, unless dispatch is held (pass.sh)
-//! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (start.sh cmd_start)
+//! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (startrun.rs)
 //! reap-jobs --grace S < active items    close each running job item whose runner has a finished run since its start (settle.sh)
 
 use super::op::{int, Ops};
@@ -177,7 +177,7 @@ fn claim_and_start(it: &Value, slug: &str, name: &str, args: &[String]) {
 
 /// `start --item` on a job item, the hand path of start-jobs under the same holds. A job item runs an
 /// agentctl runner, no session: no lane pick, worktree or harness, so a flag that picks one is refused.
-fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
+pub(super) fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
     let refuse = |rc: i32, why: String| {
         say(TOOL, &format!("start: {why}"));
         rc
@@ -194,7 +194,7 @@ fn start_job_item(slug: &str, flagged: bool, dry: bool) -> i32 {
     }
     let hold = key_text(&it, "hold");
     if !hold.is_empty() {
-        // 7, as a session item's hold (start_load_item).
+        // 7, as a session item's hold (startrun.rs load_item).
         return refuse(
             7,
             format!("{slug} waits on {hold}; it starts once that clears"),

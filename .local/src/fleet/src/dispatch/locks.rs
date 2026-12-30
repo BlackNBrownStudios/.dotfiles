@@ -690,7 +690,7 @@ impl Locks {
 /// back to it (heldrows.rs). Held on gate `merge-queue`, a red
 /// too: a lander for which `queued_pr` names its PR in its merge queue (queued::held), since the queue
 /// merges it with no session. A job is no session: it takes
-/// no run unit, start_jobs starts it, and neither list has it.
+/// no run unit, start-jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],
     holders: &[(String, String)],
