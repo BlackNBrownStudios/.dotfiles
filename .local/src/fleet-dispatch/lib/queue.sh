@@ -223,7 +223,7 @@ pick_stop() {
   local act why
   IFS=$'\x1f' read -r act why < <(printf '%s\n' "${NO_ROUTE[@]}" | dispatch_store pick-stop --why "$PICK_WHY" --started "$n" \
     --unrouted "${unrouted:-0}" --no-room "${NO_ROOM:-}" --quiet "${FLOOR_QUIET:-0}" --full "$PICK_FULL" --falls "${HELD_FALLS_THROUGH:-0}")
-  room_held=${why:-$PICK_WHY}; case $act in   # what held the room read's picks (room_flush)
+  room_held=${why:-${PICK_WHY:-$room_held}}; case $act in   # what held the room read's picks (room_flush); none keeps the read's own (room_none_why)
     say) say "$why" ;;
     noop) settle NOOP "$why" ;;
     checkout) CHECKOUT_HELD=$why; say "$why" ;;

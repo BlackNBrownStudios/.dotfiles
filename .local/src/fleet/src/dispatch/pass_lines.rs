@@ -159,8 +159,9 @@ fn hold_word(why: &str) -> Option<&'static str> {
 /// readied. "null" caps nothing: a read a fault or a yield stopped owes what fit. "none" is a kick
 /// serve's read that readied nothing beside its round's launches: room above 0 is null there, as a 0
 /// would end the closes the round's own read still owes (close_start). `held` names what held the
-/// picks (`hold_word`) on a line whose room fit a start the cap took to 0, and is null on any other,
-/// so close_start counts a close such a line ends as held, not unserved (ar-10368).
+/// read (`hold_word`) on a line whose room is 0 while an item is runnable, whether the cap took a room
+/// that fit a start to 0 (ar-10368) or none fit (room_record's own why: no run units free, ar-12441),
+/// and is null on any other, so close_start counts a close such a line ends as held, not unserved.
 fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
@@ -171,25 +172,23 @@ fn room_line(read: &str, picks: &str, why: &str) -> Option<Value> {
     } else {
         Value::Num(free)
     };
-    let mut held = None;
+    let runnable = num(1)?;
     let room = match *f.get(2)? {
         "null" => Value::Null,
         _ => match (num(2)?, picks) {
             (fits, "null") => Value::Num(fits),
             (fits, "none") if fits > 0.0 => Value::Null,
             (_, "none") => Value::Num(0.0),
-            (fits, n) => {
-                let capped = fits.min(f64::from(n.parse::<u32>().ok()?));
-                if fits > 0.0 && capped == 0.0 {
-                    held = hold_word(why);
-                }
-                Value::Num(capped)
-            }
+            (fits, n) => Value::Num(fits.min(f64::from(n.parse::<u32>().ok()?))),
         },
+    };
+    let held = match room {
+        Value::Num(r) if r == 0.0 && runnable > 0.0 => hold_word(why),
+        _ => None,
     };
     Some(Value::obj(vec![
         ("ts", text(&clock::local_iso(f.first()?.parse().ok()?))),
-        ("runnable", Value::Num(num(1)?)),
+        ("runnable", Value::Num(runnable)),
         ("room", room),
         ("live", Value::Num(num(3)?)),
         ("free", free),
@@ -356,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_its_picks_capped_to_0_names_the_hold_and_no_other_read_does() {
+    fn a_read_with_room_0_and_work_names_the_hold_and_no_other_read_does() {
         let held =
             |read: &str, picks, why| room_line(read, picks, why).unwrap().at("held").to_json();
         let route = "claude: no account has room, so no source with room takes a-1 (claude: no account); and machine pace: x";
@@ -388,10 +387,17 @@ mod tests {
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
         let gate = "gate: account usage unreadable (x)";
         assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
-        // NEGATIVE CONTROL: no reason, real room, no room to cap, a fault's or a serve's read: none
+        // a read none fit names room_record's why, a fault's or a serve's with it (ar-12441)
+        assert_eq!(held("1000 4 0 7 0", "0", "no run units free"), r#""units""#);
+        assert_eq!(
+            held("1000 4 0 7 0", "null", "no run units free"),
+            r#""units""#
+        );
+        assert_eq!(held("1000 4 0 7 0", "none", route), r#""route""#);
+        // NEGATIVE CONTROL: no reason, real room, no runnable item, a fault's or a serve's read with room: none
         assert_eq!(held("1000 4 3 7 9", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "1", route), "null");
-        assert_eq!(held("1000 4 0 7 9", "0", route), "null");
+        assert_eq!(held("1000 0 0 7 9", "0", route), "null");
         assert_eq!(held("1000 4 3 7 9", "null", route), "null");
         assert_eq!(held("1000 4 3 7 9", "none", route), "null");
         assert_eq!(held("1000 4 null 7 9", "0", route), "null");
