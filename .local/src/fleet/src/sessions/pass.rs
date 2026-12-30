@@ -31,9 +31,9 @@ pub struct Pass<'a> {
     pub queue_label: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
-    /// Where the shared bash libs are. One rule is still read from them: a branch's dirty and ahead
-    /// paths (fleet-worker-panel.sh).
-    pub lib_dir: &'a str,
+    /// Where session worktrees live (`$HOME/.worktrees`): every dirty file there is the session's own
+    /// (checkout_work::dirty_paths).
+    pub worktrees: &'a str,
     /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
     pub gated_re: &'a str,
 }

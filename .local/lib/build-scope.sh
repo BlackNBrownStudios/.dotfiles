@@ -391,4 +391,4 @@ idle_argv() {
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
   IDLE_ARGV=(nice -n 19 "$@")
 }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Bash: bootstrap, every cargo build of our Rust tools runs in its scope (autopull's repair build, the installer, pre-push, build-scope), and a build cannot need the binaries it makes | carried by: stays | system: dispatch
