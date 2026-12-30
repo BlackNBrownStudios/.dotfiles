@@ -196,6 +196,9 @@ fn propose(
         bail!("{why}, so nothing was added");
     }
     note_refused(writer, inbox);
+    if let Some(rc) = board_or_nothing(p, writer, d.text, inbox)? {
+        return Ok(rc);
+    }
     if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);
     }
@@ -228,6 +231,19 @@ fn propose(
         }
     }
     write_row(p, log, d, writer, block)
+}
+
+/// A `--board-only` row bound for the outbox that the gate would keep as an improvement
+/// ([`crate::improve::is_improvement`], what inbox-triage would do with it): refused with
+/// [`crate::gate::EXIT_GATED`] and nothing written, so a red below the gate sends no outbox line
+/// (ar-12242: about 996 a day, none filed). A self-filing writer meets the gate in
+/// [`intake_refusal`] instead.
+fn board_or_nothing(p: &Profile, writer: &Writer, text: &str, inbox: bool) -> Result<Option<i32>> {
+    if !(writer.board_only && inbox) || !crate::improve::is_improvement(p, text)? {
+        return Ok(None);
+    }
+    eprintln!("the board's intake gate keeps this row off the board and it is --board-only, so nothing was written");
+    Ok(Some(crate::gate::EXIT_GATED))
 }
 
 /// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and

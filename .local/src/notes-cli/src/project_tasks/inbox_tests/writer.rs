@@ -393,6 +393,58 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     assert!(open()[0].text.contains("2026-12-13"), "{:?}", open());
 }
 
+/// ar-12242: fleet-triage sent every red to the outbox and the gate turned away the ones below high
+/// there, about 996 lines a day and none filed. A `--board-only` add the gate would keep as an
+/// improvement is refused (exit 6) and writes nothing; one it takes still goes to the outbox.
+#[test]
+fn a_board_only_red_the_gate_refuses_writes_nothing() {
+    let v = vault("board-only", "", "");
+    let add = |text: &str, board_only: bool| {
+        let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
+            .keyed(Some("check(watch): q tripped since".into()))
+            .board_only(board_only);
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let open = || crate::outbox::lines(&v.p).unwrap();
+    let low = "check(watch): q tripped since 2026-12-29 #size/s #normal #why/fault";
+    assert_eq!(add(low, true), crate::gate::EXIT_GATED);
+    assert!(open().is_empty(), "{:?}", open());
+    // NEGATIVE CONTROL: the red the gate takes still goes to the outbox for inbox-triage
+    let high = "check(watch): q tripped since 2026-12-29 #size/s #high #why/runtime-fault";
+    assert_eq!(add(high, true), EXIT_INBOXED);
+    assert_eq!(open().len(), 1, "{:?}", open());
+    // NEGATIVE CONTROL: without the flag the refused red is still sent, as every other writer's is
+    let v2 = vault("board-only-off", "", "");
+    let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
+    let rc = intake::file(
+        &v2.p,
+        &v2.log,
+        "scratch",
+        low,
+        &[],
+        None,
+        None,
+        Lane::Agent,
+        &w,
+        None,
+    )
+    .unwrap();
+    assert_eq!(rc, EXIT_INBOXED);
+    assert_eq!(crate::outbox::lines(&v2.p).unwrap().len(), 1);
+}
+
 /// ar-9641: fleet-triage's check(red) and check(alert) titles had nothing after the key, so one
 /// dropped line held every later red of that item or alert for DROPPED_DAYS. They now carry the
 /// day the red began, as check(watch) does, in the shape triage.rs writes them.

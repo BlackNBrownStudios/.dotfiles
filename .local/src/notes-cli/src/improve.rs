@@ -364,6 +364,12 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
 
+/// Whether `text` is an improvement: no plan file and no board work, what `--check` exits 0 on and
+/// `ptask add --board-only` refuses.
+pub(crate) fn is_improvement(p: &Profile, text: &str) -> Result<bool> {
+    Ok(!names_plan(text) && board_work(p, text, None)?.is_none())
+}
+
 /// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]) or a
 /// merged PR's after-deploy check ([`after_deploy`]), or `None`: what `--check` answers, and what
 /// the intake gate (`gate.rs`) admits onto a gated board.

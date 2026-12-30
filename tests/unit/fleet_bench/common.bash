@@ -145,9 +145,6 @@ kpi_setup() {
   cat >> "$SANDBOX/bin/notes" <<'NS'
 echo "$*" >> "$L"
 [ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
-# `notes improve <board> --check -- <text>`: board work (exit 3) unless the text matches the ERE in
-# $GATE_REFUSES, which the gate refuses (exit 0); the gate's own judgment is notes-cli's, tested there
-if [ "$1 $3" = "improve --check" ]; then [ -n "$GATE_REFUSES" ] && [[ "$5" =~ $GATE_REFUSES ]] && exit 0; exit 3; fi
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
@@ -177,6 +174,9 @@ case "$4" in
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
   # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
   add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
+       # a --board-only add whose words match the ERE in $GATE_REFUSES is one the intake gate keeps off the
+       # board: exit 6, nothing written (the gate's own judgment is notes-cli's, tested there)
+       [ -z "$GATE_REFUSES" ] || [[ " $* " != *" --board-only "* ]] || [[ ! "$*" =~ $GATE_REFUSES ]] || exit 6
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
        n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
        # a --cause rides in the marker with its --origin, as notes writes it

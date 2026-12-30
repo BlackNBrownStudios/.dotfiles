@@ -140,7 +140,7 @@ load 'common'
   probe; assert_failure 1; assert_output 'reds_unfixed 1 (max 0)'
   # below high the gate refuses its row, so triage sends nothing and its watch is its record (ar-10988, ar-12242)
   watch stuck TRIP -3000 normal
-  export GATE_REFUSES='#why/fault'; pass; unset GATE_REFUSES
+  export GATE_REFUSES='--why fault'; pass; unset GATE_REFUSES
   assert_equal "$(grep -c . "$BOARD")" 0
   assert_equal "$(owner)" 'came back watch'
   probe; assert_success
