@@ -52,17 +52,7 @@ pub(super) fn changed(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
 /// A private tree that cannot be read refuses: a scan that saw no file would pass the deletion unchecked.
 // gate: none
 pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate<Vec<String>> {
-    let has = |tree: &Path, name: &str| {
-        tree.join(".local/bin")
-            .join(name)
-            .symlink_metadata()
-            .is_ok()
-    };
-    let lost: Vec<&str> = changed
-        .iter()
-        .map(String::as_str)
-        .filter(|n| !has(public, n) && !has(private, n))
-        .collect();
+    let lost = lost(public, private, changed);
     if lost.is_empty() {
         return Ok(Vec::new());
     }
@@ -93,6 +83,21 @@ pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate
         }
     }
     Ok(out)
+}
+
+/// The CHANGED names that neither the public checkout PUBLIC nor the private one PRIVATE has in `.local/bin`.
+pub(super) fn lost<'a>(public: &Path, private: &Path, changed: &'a [String]) -> Vec<&'a str> {
+    let has = |tree: &Path, name: &str| {
+        tree.join(".local/bin")
+            .join(name)
+            .symlink_metadata()
+            .is_ok()
+    };
+    changed
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !has(public, n) && !has(private, n))
+        .collect()
 }
 
 /// A doc, a test or a build output under `.local`, which runs nothing on the host.

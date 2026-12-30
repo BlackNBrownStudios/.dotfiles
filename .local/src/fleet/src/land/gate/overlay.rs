@@ -204,6 +204,8 @@ struct Trees<'a> {
     suites: BTreeSet<String>,
     /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
+    /// The files and functions the landing deletes (`docs::gone`), read for docs that still name them at every pair.
+    gone: docs::Gone,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
 
@@ -245,8 +247,10 @@ impl<'a> Trees<'a> {
         c: &'a Ctx,
         conf: &'a Conf,
         suites: BTreeSet<String>,
-        changed: Vec<String>,
+        (base, landed): (&str, &str),
     ) -> Gate<Trees<'a>> {
+        let changed = calls::changed(&conf.dir, base, landed)?;
+        let gone = docs::gone(&conf.dir, base, landed)?;
         let dir = conf.root.join(format!("overlay.{}", std::process::id()));
         sweep(&conf.root);
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
@@ -262,6 +266,7 @@ impl<'a> Trees<'a> {
             vendor: PathBuf::new(),
             suites,
             changed,
+            gone,
             seen: HashMap::new(),
         };
         let clone = |from: &str, to: &str| {
@@ -406,11 +411,9 @@ impl<'a> Trees<'a> {
             .iter()
             .flat_map(|s| self.suite(s, &rows))
             .collect();
-        reds.extend(calls::missing(
-            &self.dir.join("pub"),
-            &self.dir.join("priv"),
-            &self.changed,
-        )?);
+        let (public, private) = (self.dir.join("pub"), self.dir.join("priv"));
+        reds.extend(calls::missing(&public, &private, &self.changed)?);
+        reds.extend(docs::named(&public, &private, &self.gone, &self.changed)?);
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -841,7 +844,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
+    let mut t = Trees::new(c, conf, suites, (&base, &landed))?;
     // Both builds, and any wait for their turn, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
@@ -854,6 +857,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         ));
         return Ok(());
     }
+    docs::public(pr, &new)?;
     private_first(&mut t, (&base, &landed), &main, &new)
 }
 
@@ -937,7 +941,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
     })?;
     let Some(ppr) = found else {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
+        return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, a private file still calls a command it deletes, or a private doc still names what it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
     let own = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
@@ -971,6 +975,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 }
 
 mod calls;
+mod docs;
 mod ready;
 
 #[cfg(test)]

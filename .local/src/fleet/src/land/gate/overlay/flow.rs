@@ -217,18 +217,18 @@ impl Fx {
         g(&self.public, &["commit", "-qm", file]);
     }
 
-    /// Public main and the PR head take `.local/bin/NAME`, then the head deletes it, as #7484 deleted
+    /// Public main and the PR head take FILE, executable and holding BODY, then the head deletes it, as #7484 deleted
     /// agentctl-inbox-triage.
-    fn head_deletes_bin(&self, name: &str) {
-        let (p, bin) = (&self.public, format!(".local/bin/{name}"));
+    fn head_deletes(&self, file: &str, body: &str) {
+        let (p, bin) = (&self.public, file);
         g(p, &["checkout", "-q", "main"]);
-        exe(&format!("{p}/{bin}"), "#!/bin/sh\n");
+        exe(&format!("{p}/{bin}"), body);
         g(p, &["add", "-A"]);
         g(p, &["commit", "-qm", "the tool"]);
         g(p, &["push", "-q", "origin", "HEAD:main"]);
         g(p, &["checkout", "-q", "pr-42"]);
         g(p, &["merge", "-q", "--no-edit", "main"]);
-        g(p, &["rm", "-q", &bin]);
+        g(p, &["rm", "-q", bin]);
         g(p, &["commit", "-qm", "deletes the tool"]);
     }
 
@@ -435,7 +435,7 @@ fn a_head_that_deletes_a_command_a_private_conf_and_script_still_run_is_refused_
         ".local/bin/caller",
         "#!/bin/sh\n\"$HOME/.local/bin/tool\" --backlog || true\n",
     );
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     let why = f.refused();
     for caller in [CONF, ".local/bin/caller"] {
         assert!(
@@ -458,7 +458,7 @@ fn the_same_deletion_lands_once_the_private_half_is_on_main() {
         CONF,
         "# was .local/bin/tool\nCOMMAND=\"$HOME/.local/bin/notes sweep --watch\"\n",
     );
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
 }
 
@@ -468,7 +468,7 @@ fn a_deletion_whose_private_pr_calls_the_replacement_the_head_adds_lands_public_
     let mut f = Fx::new("ov-calls-both");
     f.private_main("a\nb\n");
     f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     f.head_has(".local/bin/tool2", "#!/bin/sh\n");
     g(&f.private, &["checkout", "-qb", "to-tool2"]);
     put(
@@ -498,8 +498,94 @@ fn a_deleted_command_the_private_bin_still_has_holds_nothing() {
     f.private_main("a\nb\n");
     f.private_main_has(CONF, "COMMAND=\"$HOME/.local/bin/tool --watch\"\n");
     f.private_main_has(".local/bin/tool", "#!/bin/sh\n");
-    f.head_deletes_bin("tool");
+    f.head_deletes(".local/bin/tool", TOOL);
     assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+/// A tool's body, and a library that defines canary_top_up, which #7368 deleted.
+const TOOL: &str = "#!/bin/sh\n";
+const LIB: &str = ".local/lib/canary.py";
+const TOP_UP: &str = "def canary_top_up():\n    pass\n";
+const QUEUE: &str = ".config/agentctl/QUEUE.md";
+
+#[test]
+fn a_head_that_deletes_a_function_a_private_doc_still_names_is_refused_naming_the_line() {
+    // ar-12484: the replay of #7368, which deleted canary_top_up while private QUEUE.md still named it.
+    let mut f = Fx::new("ov-docs");
+    f.private_main("a\nb\n");
+    f.private_main_has(QUEUE, "# Queue\nA pass runs `canary_top_up` nightly.\n");
+    f.head_deletes(LIB, TOP_UP);
+    let why = f.refused();
+    assert!(
+        why.contains("docs: private .config/agentctl/QUEUE.md:2 names `canary_top_up`, which this landing deletes"),
+        "{why}"
+    );
+    assert!(
+        why.contains("no open Forgejo .dotfiles-private PR names hc-x"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_deletion_no_doc_names_in_a_code_span_lands() {
+    // The negative control: prose about the function, and a longer name in a span, name nothing it deletes.
+    let mut f = Fx::new("ov-docs-prose");
+    f.private_main("a\nb\n");
+    f.private_main_has(
+        QUEUE,
+        "canary_top_up ran nightly; `canary_top_up_v2` runs now.\n",
+    );
+    f.head_deletes(LIB, TOP_UP);
+    assert!(f.passed().contains("the queue doc suites pass with #42"));
+}
+
+#[test]
+fn a_head_that_deletes_a_file_a_public_doc_still_names_is_refused_with_no_private_pr_asked_for() {
+    let mut f = Fx::new("ov-docs-public");
+    f.private_main("a\nb\n");
+    f.head_has(
+        "docs/run.md",
+        "Run:\n\n```\npython3 ~/.local/lib/canary.py --once\n```\n",
+    );
+    f.head_deletes(LIB, "pass\n");
+    let why = f.refused();
+    assert!(
+        why.contains("deletes what a public doc still names"),
+        "{why}"
+    );
+    for name in [".local/lib/canary.py", "canary.py"] {
+        assert!(
+            why.contains(&format!("docs: public docs/run.md:4 names `{name}`")),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("Forgejo"), "{why}");
+}
+
+#[test]
+fn a_private_pr_that_drops_the_mention_lands_first() {
+    let mut f = Fx::new("ov-docs-private-pr");
+    f.private_main("a\nb\n");
+    f.private_main_has(QUEUE, "A pass runs `canary_top_up` nightly.\n");
+    f.head_deletes(LIB, TOP_UP);
+    g(&f.private, &["checkout", "-qb", "drop-mention"]);
+    put(
+        &format!("{}/{QUEUE}", f.private),
+        "A pass tops nothing up.\n",
+    );
+    g(&f.private, &["commit", "-qam", "drops the mention"]);
+    g(
+        &f.private,
+        &["push", "-q", "origin", "HEAD:refs/pull/12/head"],
+    );
+    g(&f.private, &["checkout", "-q", "main"]);
+    f.private_pr(12);
+    let why = f.refused();
+    assert!(
+        why.contains("until kblack0610/.dotfiles-private#12 lands"),
+        "{why}"
+    );
+    assert!(why.contains("--partial"), "{why}");
 }
 
 #[test]
