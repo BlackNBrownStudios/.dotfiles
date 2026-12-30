@@ -50,7 +50,7 @@ fn shown(items: &[Item], errors: &[Shown], q: &Q, today: NaiveDate) -> Value {
     let kept: Vec<&Row> = kept.into_iter().copied().collect();
     let today = today.to_string();
     json!({
-        "page": [page::page(errors, &kept, table.clone(), &today)],
+        "page": [page::section(errors, &kept, table.clone(), &today)],
         "table": table,
     })
 }

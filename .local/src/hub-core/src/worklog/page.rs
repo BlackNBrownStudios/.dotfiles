@@ -26,7 +26,7 @@ pub fn cols() -> Vec<Col> {
 
 /// The section: `rows` are the page the window and the view keep, `table` its summary, `today`
 /// the `YYYY-MM-DD` the window was cut on.
-pub fn page(errors: &[Shown], rows: &[&Row], table: Summary, today: &str) -> Section {
+pub fn section(errors: &[Shown], rows: &[&Row], table: Summary, today: &str) -> Section {
     let mut parts: Vec<Part> = errors
         .iter()
         .map(|e| Part::line(&format!("unread: {}", e.full()), Tone::Warn))
@@ -111,7 +111,7 @@ mod tests {
         let inside = crate::worklog::within(&rows, &crate::worklog::Window::All);
         let (kept, table) = View::new::<Row>(q, "", "", "").summary(&inside);
         let kept: Vec<&Row> = kept.into_iter().copied().collect();
-        page(&[Shown::note("queue: down")], &kept, table, "2026-11-09")
+        section(&[Shown::note("queue: down")], &kept, table, "2026-11-09")
     }
 
     fn table(s: &Section) -> &Table {

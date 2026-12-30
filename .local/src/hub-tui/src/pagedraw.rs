@@ -34,6 +34,23 @@ pub struct Draw<'a> {
     pub cursor: Option<(&'a str, usize)>,
 }
 
+fn all_open(_: &str) -> bool {
+    true
+}
+
+impl Draw<'static> {
+    /// A page with every fold open, nothing typed and no cursor: a section drawn whole.
+    pub fn whole(p: Palette, w: usize) -> Draw<'static> {
+        Draw {
+            p,
+            w,
+            open: &all_open,
+            typing: None,
+            cursor: None,
+        }
+    }
+}
+
 impl Draw<'_> {
     fn style(&self, t: Tone) -> Style {
         match t {

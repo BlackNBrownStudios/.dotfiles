@@ -30,14 +30,8 @@ pub fn work(
     let inside = worklog::within(&g.rows, window);
     let (rows, summary) = t.view.summary(&inside);
     let rows: Vec<&Row> = rows.into_iter().copied().collect();
-    let sec = worklog::page::page(&g.errors, &rows[..rows.len().min(cap)], summary, today);
-    let d = Draw {
-        p,
-        w,
-        open: &|_| true,
-        typing: None,
-        cursor: None,
-    };
+    let sec = worklog::page::section(&g.errors, &rows[..rows.len().min(cap)], summary, today);
+    let d = Draw::whole(p, w);
     let mut out = vec![];
     let own = d.around(&sec, &mut out);
     let mut grid = own.map_or(vec![], |o| d.own_grid(o));
@@ -70,13 +64,7 @@ pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> V
         ACTIONS_HOURS,
         now,
     );
-    let d = Draw {
-        p,
-        w,
-        open: &|_| true,
-        typing: None,
-        cursor: None,
-    };
+    let d = Draw::whole(p, w);
     let mut out = vec![];
     let own = d.around(&sec, &mut out);
     if !g.actions.is_empty() {
