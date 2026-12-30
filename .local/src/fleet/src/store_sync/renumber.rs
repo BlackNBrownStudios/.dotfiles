@@ -511,6 +511,11 @@ mod tests {
         let merge = [
             "-C",
             &st.to_string_lossy(),
+            // A merge needs a committer even when it stops on a conflict; CI has no global identity.
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
             "merge",
             "-q",
             "--no-commit",
