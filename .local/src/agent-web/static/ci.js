@@ -245,7 +245,7 @@ async function openJob(o, r, id, render) {
 
 // Infra's Runs: every run. A read repaints the Infra strip, whose Runs count it carries, and
 // Runners' head, whose `failed 24h` it counts.
-const bld = runsTable({ tab: "infra", id: "bld", el: "ci-runs", title: "Runs", none: "No runs in the ledger.", after: () => renderInfra() });
+const bld = runsTable({ tab: "infra", id: "bld", el: "ci-runs", title: "Runs", after: () => renderInfra() });
 
 // Infra's Pipelines: one row per workflow of each repo (hub_core::pipelines), red first. `why` is
 // the state cell's tooltip and the opened row's first line; the opened row reads the pipeline's
