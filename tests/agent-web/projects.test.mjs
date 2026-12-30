@@ -1496,3 +1496,28 @@ test("a failed heavy read is not read again by the redraw's toggle, only after t
   assert.equal(asked(), 2, "shut and opened again, it retries");
   vm.runInContext(`st.page = ""`, ctx);
 });
+
+test("a read heavy fold is read fresh once it is shut and opened again", async () => {
+  ctx.answers["/api/transcript?t=s-3&limit=60"] = { start: 0, events: [] };
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-3" }, matches: () => true } });
+  const asked = () => ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-3")).length;
+  await vm.runInContext(`taskOpen("tx:s-3")`, ctx);
+  toggle(true); await settle();
+  assert.equal(asked(), 1, "the redrawn open fold keeps its answer");
+  toggle(false); toggle(true); await settle();
+  assert.equal(asked(), 2, "shut and opened again, it reads fresh");
+  vm.runInContext(`st.page = ""`, ctx);
+});
+
+test("a heavy read that fails after the page moved to another task does not land on that task", async () => {
+  ctx.answers["/api/task/page?k=ar-2"] = { ...taskPage(), id: "ar-2" };
+  ctx.answers["/api/transcript?t=s-4&limit=60"] = "gone";
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"; taskRender()`, ctx);
+  const read = vm.runInContext(`taskOpen("tx:s-4")`, ctx);
+  vm.runInContext(`st.page = "rows/ar-2"; taskRender()`, ctx);
+  await read;
+  assert.equal(vm.runInContext(`tkst.heavy["tx:s-4"]`, ctx), undefined, "ar-2's folds hold nothing of ar-1's read");
+  vm.runInContext(`st.page = ""`, ctx);
+});

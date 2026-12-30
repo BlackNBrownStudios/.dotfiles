@@ -90,16 +90,19 @@ const TASK_HEAVY = {
   },
 };
 
-// A heavy fold opened: read it once. The redraw that shows the answer fires `toggle` on the open
-// fold again, so a failed read stays until the reader shuts the fold (the toggle listener).
+// A heavy fold opened: read it once while it stays open. The redraw that shows the answer fires
+// `toggle` on the open fold again, so an answer, read or failed, stays until the reader shuts the
+// fold (the toggle listener), and the next open reads it fresh. A read that returns after the page
+// moved to another task writes into the last task's map, which nothing draws.
 async function taskOpen(k) {
-  if (tkst.heavy[k]) return;
+  const heavy = tkst.heavy;
+  if (heavy[k]) return;
   const at = k.indexOf(":"), kind = k.slice(0, at), ref = k.slice(at + 1);
   if (!TASK_HEAVY[kind]) return;
-  tkst.heavy[k] = { wait: true };
+  heavy[k] = { wait: true };
   taskRender();
-  try { tkst.heavy[k] = { html: await TASK_HEAVY[kind](ref) }; } catch (e) { tkst.heavy[k] = { err: e.message }; }
-  taskRender();
+  try { heavy[k] = { html: await TASK_HEAVY[kind](ref) }; } catch (e) { heavy[k] = { err: e.message }; }
+  if (heavy === tkst.heavy) taskRender();
 }
 
 // The page, kept or read; a failed re-read keeps the last page under why. Another task's page
@@ -131,7 +134,7 @@ $("p-task").addEventListener("toggle", (e) => {
   const d = e.target, k = d.dataset?.k;
   if (!k || !d.matches?.("details")) return;
   if (d.open) taskOpen(k);
-  else if (tkst.heavy[k]?.err) delete tkst.heavy[k];
+  else if (tkst.heavy[k] && !tkst.heavy[k].wait) delete tkst.heavy[k];
 }, true);
 $("p-task").addEventListener("click", (e) => {
   const step = e.target.closest?.("[data-step]");
