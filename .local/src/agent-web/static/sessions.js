@@ -129,14 +129,14 @@ function sessionRow(r) {
 // hub_core::layout) and tblTab draws the pager under it; the chips, search and filters reach every row.
 function sessionsBody(d) {
   const t = d.table, rows = d.rows || [];
-  // A phone draws the side list's compact rows; the table's facets and sort then sit in the bar.
+  // A phone draws the side list's row cards; the table's facets and sort then sit in the bar.
   return rows.length
-    ? (isPhone() ? `<div class="panel">${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
+    ? (isPhone() ? `<div class="kb-rowcards">${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
     : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended this week."}</div>`;
 }
 
 const sessionId = (a) => a.session || a.target;
-// Crossing the phone width swaps the table and the compact rows.
+// Crossing the phone width swaps the table and the row cards.
 matchMedia(PHONE_WIDTH).addEventListener("change", () => sst.render());
 
 // A row is a link, so Back returns to the table as it was left.
@@ -167,7 +167,7 @@ async function openSession(id) {
 }
 
 // From 900px an open session keeps the list beside it (app.css): the same rows as the table, under
-// the same view, one compact line each, so the human moves between sessions without going Back.
+// the same view, one row card each, so the human moves between sessions without going Back.
 // Under 900px the list is a drawer over the open session, opened by a swipe from the left edge or
 // the head's Sessions button, and is read only while it is open.
 const SPLIT = matchMedia("(min-width: 900px)");
@@ -181,8 +181,11 @@ function sideRow(r) {
   const idle = r.ended ? esc(r.ended) : r.idle_min == null ? "" : dur(r.idle_min);
   const pr = r.pr ? sessionPr(r) : "";
   const host = r.agent?.host || "";
-  return `<button class="srow${isSel(r) ? " on" : ""}" data-key="${esc(r.key)}"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span>` +
-    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span><span class="sx">${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
+  const fact = (html) => (html ? `<span data-role="glance">${html}</span>` : "");
+  return `<button class="srow${isSel(r) ? " on" : ""} kb-rowcard" data-key="${esc(r.key)}">` +
+    `<span data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span>` +
+    `<span data-role="status"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span></span>` +
+    fact(esc(r.project) + (host ? " @" + esc(host) : "")) + fact(pr) + fact(idle) + "</button>";
 }
 
 function renderSide(scroll = false) {
@@ -193,7 +196,7 @@ function renderSide(scroll = false) {
   if (!d || !d.table) { el.innerHTML = readPanel(sst.err, "Loading the sessions."); return; }
   // The list scrolls in its own column over the table's page, with the table's pager under it.
   const rows = d.rows || [];
-  paint(el, tblChipRow(d.table) + (rows.length ? rows.map(sideRow).join("") + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
+  paint(el, tblChipRow(d.table) + (rows.length ? `<div class="kb-rowcards">${rows.map(sideRow).join("")}</div>` + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
   if (scroll) el.querySelector(".srow.on")?.scrollIntoView({ block: "nearest" });
 }
 

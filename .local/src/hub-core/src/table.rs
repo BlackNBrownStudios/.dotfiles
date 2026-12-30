@@ -127,6 +127,9 @@ pub trait Row {
     const LEAD: &'static str = "";
     /// The few columns under the lead on a phone; the rest wait for a tap.
     const GLANCE: &'static [&'static str] = &[];
+    /// The glance column a phone card draws as its state, a pill at its top right on every table
+    /// (web-kit `.kb-rowcard`); one of `GLANCE`. Empty draws no state slot.
+    const STATUS: &'static str = "";
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
@@ -202,6 +205,7 @@ impl<T: Row> Row for &T {
     const PIN: &'static str = T::PIN;
     const LEAD: &'static str = T::LEAD;
     const GLANCE: &'static [&'static str] = T::GLANCE;
+    const STATUS: &'static str = T::STATUS;
     const LEGEND: &'static [(&'static str, &'static str)] = T::LEGEND;
     const TONES: &'static [(&'static str, crate::vocab::Level)] = T::TONES;
     const CHIP_ORDER: &'static [(&'static str, &'static str)] = T::CHIP_ORDER;
@@ -425,7 +429,7 @@ pub struct Column {
     pub sort: Option<Dir>,
     pub next_sort: String,
     pub next_dir: Dir,
-    /// How a phone draws it: `lead`, `glance`, or empty for a column that waits for a tap.
+    /// How a phone draws it: `lead`, `status`, `glance`, or empty for a column that waits for a tap.
     pub role: Cow<'static, str>,
 }
 
@@ -434,13 +438,16 @@ pub struct Column {
 pub struct PhoneTable {
     pub columns: &'static [&'static str],
     pub lead: &'static str,
+    pub status: &'static str,
     pub glance: &'static [&'static str],
 }
 
-/// How a phone draws the column `key` of a table with this lead and glance.
-pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
+/// How a phone draws the column `key` of a table with this lead, state and glance.
+pub fn role_of(key: &str, lead: &str, status: &str, glance: &[&str]) -> &'static str {
     if key == lead {
         "lead"
+    } else if !status.is_empty() && key == status {
+        "status"
     } else if glance.contains(&key) {
         "glance"
     } else {
@@ -452,6 +459,7 @@ pub(crate) fn phone_table<R: Row>() -> PhoneTable {
     PhoneTable {
         columns: R::COLUMNS,
         lead: R::LEAD,
+        status: R::STATUS,
         glance: R::GLANCE,
     }
 }
@@ -471,6 +479,7 @@ fn cost_tables() -> impl Iterator<Item = PhoneTable> {
         PhoneTable {
             columns,
             lead: columns[0],
+            status: "",
             glance: crate::costs::CUT_GLANCE,
         }
     });
@@ -1029,7 +1038,7 @@ impl View {
                     sort: (self.sort == *key).then_some(self.dir),
                     next_sort,
                     next_dir,
-                    role: Cow::Borrowed(role_of(key, R::LEAD, R::GLANCE)),
+                    role: Cow::Borrowed(role_of(key, R::LEAD, R::STATUS, R::GLANCE)),
                 }
             })
             .collect();
@@ -1067,6 +1076,7 @@ mod tests {
             for g in t.glance {
                 assert!(t.columns.contains(g) && *g != t.lead, "glance {g}");
             }
+            assert!(t.status.is_empty() || t.glance.contains(&t.status), "{} state {} is not a glance", t.lead, t.status);
         }
     }
 

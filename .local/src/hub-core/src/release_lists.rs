@@ -35,6 +35,7 @@ impl Row for Release {
     const FACETS: &'static [&'static str] = &["channel", "status"];
     const LEAD: &'static str = "channel";
     const GLANCE: &'static [&'static str] = &["live", "status", "where"];
+    const STATUS: &'static str = "status";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -121,6 +122,7 @@ impl Row for AppBuild {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["state", "started"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -210,6 +212,7 @@ impl Row for Cut {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "tag";
     const GLANCE: &'static [&'static str] = &["at", "state", "wall"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -251,6 +254,7 @@ impl Row for version_page::Row {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["id", "state", "assignee"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -283,6 +287,7 @@ impl Row for AppRelease {
     const FACETS: &'static [&'static str] = &["state"];
     const LEAD: &'static str = "app";
     const GLANCE: &'static [&'static str] = &["tag", "state"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {

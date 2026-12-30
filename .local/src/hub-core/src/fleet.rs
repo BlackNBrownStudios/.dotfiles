@@ -306,6 +306,7 @@ impl Row for Verdict {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "row";
     const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];
+    const STATUS: &'static str = "verdict";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("dispatch", "the row was started"),
         ("skip", "the row was left for a later pass"),

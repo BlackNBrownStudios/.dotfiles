@@ -39,6 +39,35 @@ button.kb-tile:hover, a.kb-tile:hover { border-color: var(--c, var(--accent)); }
 .kb-tile .tv { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--c, var(--ink)); }
 .kb-tile .ts1 { min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 
+/* A row card: one record of a list as its own card, the phone form of a table row (agent-web's
+   table.js stamps .kb-rowcard on each row of a .kb-rowcards table at phone width) and any narrow list
+   (a session drawer). Its children say what they are in data-role, so the state sits in one place on
+   every list: lead, the title, bold, two lines at most; status, the state as a soft pill at the top
+   right; glance, the facts, one muted line cut with an ellipsis (data-named prefixes its data-label);
+   act, its buttons, on their own line; rest, hidden until the card opens (.tx), then label: value
+   lines. data-empty hides a child. Late or broken keeps its hue: a site's tone class outranks these. */
+table.kb-rowcards, table.kb-rowcards > tbody { display: block; }
+.kb-rowcard { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-half) var(--sp-3); box-sizing: border-box; width: 100%; margin: 0 0 var(--sp-2); padding: var(--sp-3); background-color: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-card); font: inherit; font-size: var(--fs-md); text-align: left; }
+.kb-rowcard:last-child { margin-bottom: 0; }
+button.kb-rowcard { cursor: pointer; }
+/* The line breaks: the title line, then the facts, then (only with one) the buttons. */
+.kb-rowcard::after { content: ""; order: 0; flex: 0 0 100%; height: 0; }
+.kb-rowcard:has(> [data-role=act])::before { content: ""; order: 2; flex: 0 0 100%; height: 0; }
+.kb-rowcard > [data-role=lead] { order: -2; flex: 1 1 0; min-width: 0; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.kb-rowcard.tx > [data-role=lead] { display: block; }
+.kb-rowcard > [data-role=status] { order: -1; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-rowcard > [data-role=status]:not(:has(.cchip, .chip, .pill)) { padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--fill); color: var(--muted); font-size: var(--fs-xs); }
+.kb-rowcard > [data-role=glance] { order: 1; flex: 1 1 0; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--sans); font-size: var(--fs-sm); }
+.kb-rowcard > [data-role=act] { order: 3; flex: none; }
+.kb-rowcard > [data-role=rest] { display: none; }
+.kb-rowcard.tx > [data-role=rest] { display: block; order: 4; flex: 0 0 100%; overflow-wrap: anywhere; white-space: normal; font-size: var(--fs-sm); }
+.kb-rowcard > [data-role=glance][data-named]::before { content: attr(data-label) " "; }
+.kb-rowcard.tx > [data-role=rest]::before { content: attr(data-label) ": "; color: var(--muted); }
+.kb-rowcard.tx > [data-role=rest][data-label=""]::before { content: none; }
+.kb-rowcard > [data-empty] { display: none; }
+/* A card holding a list of row cards draws no box of its own, so no box sits in a box. */
+.kb-card:has(> .kb-rowcards) { background-color: transparent; border: 0; padding: 0; --kb-scroll-bg: var(--bg); }
+
 /* A badge: a small count on a tab or a button, in the broken hue unless its tone says otherwise. */
 .kb-badge { display: inline-block; min-width: 18px; padding: 0 var(--sp-1); border-radius: var(--radius-pill); background: var(--bad-bg); color: var(--wait); font-size: var(--fs-xs); font-weight: 600; text-align: center; margin-left: var(--sp-1); }
 .kb-badge[data-tone=ok] { background: var(--ok-bg); color: var(--idle); } .kb-badge[data-tone=warn] { background: var(--warn-bg); color: var(--busy); }

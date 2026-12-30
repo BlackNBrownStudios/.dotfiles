@@ -142,8 +142,9 @@ test("a tab that sets its view keys itself opens page 1 too, and leaves another 
 
 const heads = (roles) => roles.map((role, i) => ({ dataset: { role, label: "col" + i } }));
 const cells = (n) => Array.from({ length: n }, (_, i) => ({ dataset: {}, textContent: "text" + i, querySelector: () => null }));
-const trOf = (c) => ({ cells: c, dataset: {}, textContent: c.map((x) => x.textContent).join(""), classList: { add(k) { this[k] = true; } } });
-const tableOf = (roles, rows) => ({ rows: [trOf(heads(roles)), ...rows], classList: { add(k) { this[k] = true; } } });
+const classes = () => ({ add(k) { this[k] = true; }, toggle(k, on) { if (on) this[k] = true; else delete this[k]; } });
+const trOf = (c) => ({ cells: c, dataset: {}, textContent: c.map((x) => x.textContent).join(""), classList: classes() });
+const tableOf = (roles, rows) => ({ rows: [trOf(heads(roles)), ...rows], classList: classes() });
 
 test("a table is stamped from its own headers, and a row of another shape is left alone", () => {
   const row = trOf(cells(3)), detail = trOf(cells(1)), t = tableOf(["lead", "glance", ""], [row, detail]);
@@ -158,12 +159,32 @@ test("a table is stamped from its own headers, and a row of another shape is lef
   assert.equal(detail.cells[0].dataset.role, undefined);
 });
 
-test("a cell holding a control is never hidden, whatever its column", () => {
-  const row = trOf(cells(3)), t = tableOf(["lead", "", ""], [row]);
-  row.cells[2].querySelector = () => ({});
+test("a cell holding a control goes on the card's buttons line, whatever its column, unless it is the title or the state", () => {
+  const row = trOf(cells(5)), t = tableOf(["lead", "", "", "glance", "status"], [row]);
+  for (const i of [0, 2, 3, 4]) row.cells[i].querySelector = () => ({});
   ctx.subject = t;
   run("tblStamp(subject)");
-  assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "glance"]);
+  assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "act", "act", "status"]);
+});
+
+test("at phone width the table and each row take web-kit's row card classes, and a wide stamp takes them off", () => {
+  const row = trOf(cells(3)), t = tableOf(["lead", "status", "glance"], [row]);
+  row.cells[1].textContent = "-";
+  ctx.subject = t;
+  ctx.matchMedia = () => ({ matches: true });
+  try {
+    run("tblStamp(subject)");
+    assert.equal(t.classList["kb-rowcards"], true);
+    assert.equal(row.classList["kb-rowcard"], true);
+    assert.equal(row.cells[1].dataset.role, "status", "the state has its own slot");
+    assert.equal("empty" in row.cells[1].dataset, true, "a state of \"-\" draws no pill");
+  } finally {
+    delete ctx.matchMedia;
+  }
+  run("tblStamp(subject)");
+  assert.equal(t.classList["kb-rowcards"], undefined, "a desktop table keeps its columns");
+  assert.equal(row.classList["kb-rowcard"], undefined);
+  assert.equal(t.classList.tphone, true, "the roles stay stamped for the next crossing");
 });
 
 test("a glance with nothing in it is marked empty, so a phone row does not read the same \"-\" as every other", () => {
@@ -182,7 +203,7 @@ test("a glance with nothing in it is marked empty, so a phone row does not read 
 
 test("a hand-written table's labels come from its header text, and a named glance cell keeps its name", () => {
   const hs = [["lead", "host"], ["glance", "temp"], ["", "where"]].map(([role, textContent], i) => ({ dataset: i === 1 ? { role, named: "" } : { role }, textContent }));
-  const row = trOf(cells(3)), t = { rows: [trOf(hs), row], classList: { add() {} } };
+  const row = trOf(cells(3)), t = { rows: [trOf(hs), row], classList: classes() };
   ctx.subject = t;
   run("tblStamp(subject)");
   assert.deepEqual(row.cells.map((c) => c.dataset.label), ["host", "temp", "where"]);

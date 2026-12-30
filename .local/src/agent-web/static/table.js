@@ -429,29 +429,35 @@ function tblReads(tables, o = {}) {
   });
 }
 
-// A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each
-// draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
-// another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
+// A phone row is a web-kit row card (.kb-rowcard): its cells take their roles from the headers
+// tblHead wrote (lead, status, glance), a cell holding a control goes on the card's buttons line (act)
+// and the rest wait for a tap. Each draw is plain innerHTML, so every table the page gains is stamped
+// from its own headers; the card classes go on only at phone width (ui.js PHONE_WIDTH), so a desktop
+// table keeps its columns, and crossing that width stamps every table again. A row with another cell
+// count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
 const TBL_OPENS = "tr.jr, tr.wr, tr.qr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
 const tblExpanded = new Set();
 
 function tblStamp(table) {
   const [head, ...rows] = table.rows, heads = [...(head?.cells || [])];
   if (!heads.some((h) => h.dataset.role === "lead")) return;
+  const card = isPhone();
   table.classList.add("tphone");
+  table.classList.toggle("kb-rowcards", card);
   head.dataset.phone = "head";
   for (const tr of rows) {
     if (tr.cells.length !== heads.length || tr.dataset.phone === "filters") continue;
     tr.dataset.phone = "row";
+    tr.classList.toggle("kb-rowcard", card);
     [...tr.cells].forEach((td, i) => {
       // A control is never hidden: a row's detail need not repeat its buttons.
-      const control = td.querySelector("button, select, input");
-      td.dataset.role = heads[i].dataset.role || (control ? "glance" : "rest");
+      const control = td.querySelector("button, select, input"), role = heads[i].dataset.role || "";
+      td.dataset.role = control && role !== "lead" && role !== "status" ? "act" : role || "rest";
       td.dataset.label = heads[i].dataset.label ?? heads[i].textContent.trim();
       if ("named" in heads[i].dataset) td.dataset.named = "";
-      // A glance with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
+      // A fact or a state with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
       // A cell drawn as a picture (a dot, an icon) has no text and is not empty.
-      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
+      if (["glance", "status"].includes(td.dataset.role) && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
       else delete td.dataset.empty;
     });
     if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
@@ -566,6 +572,7 @@ if (typeof MutationObserver !== "undefined") {
   const main = $("main");
   new MutationObserver(tblStampAdded).observe(main, { childList: true, subtree: true });
   main.addEventListener("click", tblTap);
+  if (typeof matchMedia === "function") matchMedia(PHONE_WIDTH).addEventListener("change", () => main.querySelectorAll("table.tbl").forEach(tblStamp));
 }
 
 // A table's count for its section head: the total, or "shown of total" while a query narrows it.

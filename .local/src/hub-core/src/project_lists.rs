@@ -109,6 +109,7 @@ impl Row for Version {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "version";
     const GLANCE: &'static [&'static str] = &["status"];
+    const STATUS: &'static str = "status";
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -140,6 +141,7 @@ impl Row for AppLine {
     const FACETS: &'static [&'static str] = &["status"];
     const LEAD: &'static str = "app";
     const GLANCE: &'static [&'static str] = &["status"];
+    const STATUS: &'static str = "status";
     const LEGEND: &'static [(&'static str, &'static str)] =
         &[("attention", "its status word is amber or red")];
 
@@ -237,6 +239,7 @@ impl Row for Item {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "item";
     const GLANCE: &'static [&'static str] = &["state", "when"];
+    const STATUS: &'static str = "state";
     const TONES: &'static [(&'static str, Level)] = &[("review", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
@@ -273,6 +276,7 @@ impl Row for Check {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "item";
     const GLANCE: &'static [&'static str] = &["state"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {

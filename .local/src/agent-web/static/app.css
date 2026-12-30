@@ -56,13 +56,9 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
   main.open.side-open:has(> #detail:not([hidden])) > #side { display: block; position: fixed; z-index: 31; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); overflow-y: auto; padding: var(--sp-2); padding-top: calc(var(--sp-2) + env(safe-area-inset-top, 0px)); border-right: 1px solid var(--line); background: var(--panel); }
   main.open.side-open:has(> #detail:not([hidden])) > #side-scrim { display: block; position: fixed; inset: 0; z-index: 30; background: color-mix(in srgb, var(--ink) 40%, transparent); }
 }
-@media (max-width: 760px) { .srow { min-height: 44px; } }
 #side .fseg { margin: 0 0 var(--sp-2); }
-.srow { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-half) var(--sp-2); align-items: center; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); padding: var(--sp-2); cursor: pointer; }
-.srow:hover { background: var(--fill); }
-.srow.on { background: var(--accent-bg); }
-.srow .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
-.srow .sx { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--muted); }
+.srow:hover { border-color: var(--accent); }
+.srow.on { background-color: var(--accent-bg); border-color: var(--accent); }
 #detail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .bar { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--panel); }
 .bar .name { font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -255,7 +251,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .setrows .slab { font: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .setrows input[type="number"] { width: 8em; }
 /* The setting column takes the width the other columns leave (the max-width: 0 trick, as table.rrep does fixed), so its line ends in an ellipsis only on a narrow window.
-   Table layout only: on a phone the row is a flex box (.tbl.tphone), where max-width: 0 draws the lead zero wide. */
+   Table layout only: on a phone the row is a flex box (web-kit .kb-rowcard), where max-width: 0 draws the lead zero wide. */
 @media (min-width: 761px) {
   .setrows tr.setrow > td:first-child { width: 100%; max-width: 0; }
   .setrows tr.setrow > td:first-child .c1 { max-width: none; }
@@ -614,10 +610,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
   .kb-tiles.stats .kb-tile { padding: var(--sp-2) var(--sp-3); }
   .kb-tiles.stats .tv { font-size: var(--fs-lg); }
-  /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
-     tap (table.js stamps the roles). Direct children only, so a table nested in a detail is left alone. */
+  /* A table on a phone: its head row hidden, its rows web-kit row cards (table.js stamps the roles). Direct
+     children only, so a table nested in a detail is left alone. */
   .tsort { display: inline-block; }
-  .tbl.tphone, .tbl.tphone > tbody { display: block; font-size: var(--fs-md); }
   .tbl.tphone > * > tr[data-phone=head] { display: none; }
   /* The filter row folds to a strip of pills over the rows, empty cells gone, the menu full width. */
   .tbl.tphone > * > tr[data-phone=filters] { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
@@ -627,19 +622,12 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tfmenu { left: 4px !important; right: 4px; max-width: none; }
   .tfmenu label, .tfclear { min-height: 44px; box-sizing: border-box; font-size: var(--fs-md); }
   .tfclear { display: flex; align-items: center; }
-  .tbl.tphone > * > tr[data-phone=row] { display: flex; flex-wrap: wrap; gap: var(--sp-half) var(--sp-3); padding: var(--sp-2); border-bottom: 1px solid var(--line); }
-  .tbl.tphone > * > tr[data-phone=row] > td { border: 0; padding: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-  .tbl.tphone > * > tr.sel[data-phone=row] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-  .tbl.tphone > * > tr.sel[data-phone=row] > td { background: none; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=lead] { flex: 0 0 100%; order: -1; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance] { color: var(--muted); font-size: var(--fs-sm); }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance][data-empty] { display: none; }
-  .tbl.tphone > * > tr[data-phone=row] > td.warn { color: var(--b-stalled); } .tbl.tphone > * > tr[data-phone=row] > td.bad { color: var(--b-needs); }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-named]::before { content: attr(data-label) " "; }
-  .tbl.tphone > * > tr[data-phone=row] > td[data-role=rest] { display: none; }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest] { display: block; flex: 0 0 100%; font-size: var(--fs-sm); }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest]::before { content: attr(data-label) ": "; color: var(--muted); }
-  .tbl.tphone > * > tr.tx[data-phone=row] > td[data-role=rest][data-label=""]::before { content: none; }
+  /* A stamped row is a web-kit row card (table.js tblStamp); these only undo the desktop cell look under it and keep
+     agent-web's own hues. The panel around a card list draws no box, so no box sits in a box. */
+  .tbl.kb-rowcards > * > tr.kb-rowcard > td { border: 0; padding: 0; min-width: 0; max-width: none; background: none; text-align: left; font-family: inherit; }
+  .tbl.kb-rowcards > * > tr.kb-rowcard.sel { background-color: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+  .tbl.kb-rowcards > * > tr.kb-rowcard > td.warn { color: var(--b-stalled); } .tbl.kb-rowcards > * > tr.kb-rowcard > td.bad { color: var(--b-needs); }
+  .panel:has(> .tbl.kb-rowcards), .panel:has(> .kb-rowcards) { background-color: transparent; border: 0; padding: 0; --kb-scroll-bg: var(--bg); }
   .tbl.tphone > * > tr:not([data-phone]), .tbl.tphone > * > tr:not([data-phone]) > td { display: block; white-space: normal; overflow-wrap: anywhere; }
   .board { padding: var(--sp-3); }
   .thsort { display: inline-block; padding: var(--sp-3) var(--sp-half); }

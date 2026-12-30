@@ -10,7 +10,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
 | `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
-| `components.css` | The primitives a page draws by class: `.kb-card`, `.kb-tiles` and `.kb-tile`, `.kb-badge`, `.kb-scroll`, with their tones and phone layout. Needs `tokens.css` |
+| `components.css` | The primitives a page draws by class: `.kb-card`, `.kb-rowcard` and `.kb-rowcards`, `.kb-tiles` and `.kb-tile`, `.kb-badge`, `.kb-scroll`, with their tones and phone layout. Needs `tokens.css` |
 | `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `pageHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `dialog` and its calls, `esc` |
 | `inter.woff2`, `jetbrains-mono.woff2` | Latin-subset fonts, with their OFL licences beside them |
 
@@ -101,6 +101,7 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 | Class | What it is | Markup |
 |---|---|---|
 | `.kb-card` | One opened record or block of text: a panel with a hairline border and the card radius; tighter padding at phone width | `<div class="kb-card">...</div>` |
+| `.kb-rowcard` | One record of a list as its own card: the title (`data-role=lead`, bold, two lines at most) with the state (`status`, a soft pill) at its top right, the facts (`glance`, one muted line cut with an ellipsis, `data-named` prefixing `data-label`), the buttons (`act`) on their own line, and the rest (`rest`) shown as `label: value` lines once the card has `.tx`. A list of them is `.kb-rowcards`; a `table.kb-rowcards` draws its body as blocks, and a `.kb-card` around one draws no box of its own. agent-web stamps a table's rows with it at phone width (table.js `tblStamp`) | `<button class="kb-rowcard"><span data-role="lead">title</span><span data-role="status">Live</span><span data-role="glance">dotfiles</span></button>` |
 | `.kb-tiles` | A grid of KPI tiles, as many across as fit at 104px or more | `<div class="kb-tiles">tiles</div>` |
 | `.kb-tile` | One KPI: a label (`.tl`) over its value (`.tv`), with an optional unit or split (`.ts1`) right after the value, drawn inline beside it in muted text (ui.md rule 8). `--c` (inline style) or `data-tone` hues the value; `.on` marks the selected one. A `<button>` filters, an `<a>` links | `<button class="kb-tile on" data-tone="bad"><span class="tl">STUCK</span><span class="tv">3</span></button>` |
 | `.kb-badge` | A count on a tab or a button, in the broken hue unless `data-tone` says `ok` or `warn` | `<span class="kb-badge">2</span>` |

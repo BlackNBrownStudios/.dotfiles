@@ -46,6 +46,10 @@
 // The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
 // outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
 // line and fails unless it is reported at both widths.
+// The row card check (web-kit .kb-rowcard, ui.md rule 9): at phone width every row of each tab's measured table
+// is its own card, a border and a gap apart, the panel around them draws no box, the state pill sits at the same
+// top and right edge on every card, the title takes at most two lines and the facts one. --control strips the card
+// classes and fails unless every tab reports it.
 // The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -184,7 +188,7 @@ function withRoles(body, roles, drift) {
     if (!Array.isArray(v.columns) || !v.columns[0]?.key) return out;
     const keys = v.columns.map((c) => c.key);
     const t = byColumns.get([...keys].sort().join());
-    if (t) out.columns = out.columns.map((c) => ({ ...c, role: c.key === t.lead ? "lead" : t.glance.includes(c.key) ? "glance" : "" }));
+    if (t) out.columns = out.columns.map((c) => ({ ...c, role: c.key === t.lead ? "lead" : t.status && c.key === t.status ? "status" : t.glance.includes(c.key) ? "glance" : "" }));
     else drift.add(driftLine(keys, roles));
     return out;
   };
@@ -234,7 +238,30 @@ async function wire(context, page, { index, csp, roles }, seen) {
 
 // Runs in the page. Every width is against the viewport constant: a phone zooms out to fit a page
 // that is too wide, which grows innerWidth to match and would read as no overflow.
-function measure({ width, row: selector, tapPx }) {
+function measure({ width, row: selector, tapPx, cards, strip }) {
+  // The row card check: what is wrong with the first ROW_CARDS rows of `selector` as cards. `strip` is the
+  // --control breakage: the card classes taken off first.
+  const rowCards = (sel, shown, strip) => {
+    if (strip) for (const e of document.querySelectorAll(".kb-rowcard, .kb-rowcards")) e.classList.remove("kb-rowcard", "kb-rowcards");
+    const rows = [...document.querySelectorAll(sel)].filter(shown).slice(0, 6), errs = [];
+    if (!rows.length) return ["no row to check"];
+    const px = (e, k) => parseFloat(getComputedStyle(e)[k]) || 0;
+    const lines = (e) => { const lh = px(e, "lineHeight") || 1.5 * px(e, "fontSize"); return Math.round(e.getBoundingClientRect().height / lh); };
+    rows.forEach((r, i) => {
+      if (!(px(r, "borderTopWidth") > 0 && px(r, "borderBottomWidth") > 0)) errs.push(`row ${i + 1} has no border of its own`);
+      const next = rows[i + 1];
+      if (next && next.getBoundingClientRect().top - r.getBoundingClientRect().bottom < 4) errs.push(`row ${i + 1} has no gap to the next`);
+      const lead = r.querySelector(':scope > [data-role="lead"]');
+      if (lead && !r.classList.contains("tx") && lines(lead) > 2) errs.push(`row ${i + 1}'s title takes ${lines(lead)} lines`);
+      const facts = [...r.querySelectorAll(':scope > [data-role="glance"]')].filter(shown);
+      if (new Set(facts.map((f) => Math.round(f.getBoundingClientRect().top))).size > 1 || facts.some((f) => lines(f) > 1)) errs.push(`row ${i + 1}'s facts take more than one line`);
+    });
+    const box = rows[0].closest(".panel, .kb-card");
+    if (box && px(box, "borderTopWidth") > 0) errs.push(`the ${box.className.split(" ")[0]} around the cards draws a box of its own`);
+    const pills = rows.map((r) => { const p = r.querySelector(':scope > [data-role="status"]'); return p && shown(p) ? { p: p.getBoundingClientRect(), r: r.getBoundingClientRect() } : null; }).filter(Boolean);
+    if (new Set(pills.map(({ p, r }) => Math.round(p.top - r.top))).size > 1 || new Set(pills.map(({ p, r }) => Math.round(r.right - p.right))).size > 1) errs.push("the state pill is not at the same top and right edge on every card");
+    return errs;
+  };
   // A closed fold keeps its boxes in layout (content-visibility), so it is ruled out by name.
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest("details:not([open])"); };
   const scrollBox = (e) => {
@@ -258,6 +285,7 @@ function measure({ width, row: selector, tapPx }) {
     .filter((e) => shown(e) && getComputedStyle(e).visibility !== "hidden");
   const name = (e) => `${e.tagName.toLowerCase()}${[...e.classList].map((c) => "." + c).join("")} "${(e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 20)}"`;
   return {
+    cardErrors: cards ? rowCards(selector, shown, strip) : [],
     taps: taps.length,
     shortTaps: taps.filter((e) => e.getBoundingClientRect().height < tapPx - 0.5).map((e) => `${name(e)} ${Math.round(e.getBoundingClientRect().height)}px`),
     uncued: uncued.map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} (${e.scrollWidth - e.clientWidth}px cut)`),
@@ -291,7 +319,7 @@ async function openPage(browser, page0, viewport, phone) {
 
 async function renderTab(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, wide ? WIDE : VIEWPORT, !wide);
-  const result = { tab: spec.name || spec.tab, pageOverflowX: null, firstRowTop: null, tableOverflowX: null, leadVisible: null, leadMethod: null, taps: null, shortTaps: [] };
+  const result = { tab: spec.name || spec.tab, cardErrors: [], pageOverflowX: null, firstRowTop: null, tableOverflowX: null, leadVisible: null, leadMethod: null, taps: null, shortTaps: [] };
   try {
     await page.goto(`${ORIGIN}/#${spec.tab}${spec.inner ? "/" + spec.inner : ""}`, { waitUntil: "load" });
     if (control) await page.addStyleTag({ content: CONTROL_CSS });
@@ -300,7 +328,8 @@ async function renderTab(browser, spec, page0) {
     await page.waitForSelector(spec.row, { state: "visible", timeout: WAIT_MS });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
     if (spec.name) await page.locator(spec.row).first().scrollIntoViewIfNeeded();
-    const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row, tapPx: TAP_PX });
+    const { badText, uncued, cardErrors, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row, tapPx: TAP_PX, cards: !wide, strip: control });
+    result.cardErrors = cardErrors;
     Object.assign(result, numbers);
     if (badText) seen.errors.push(`a fixture field is missing: the page shows "${badText}"`);
     for (const u of uncued) seen.errors.push(`${u} scrolls sideways with no cue (web-kit .kb-scroll)`);
@@ -1002,7 +1031,13 @@ async function main() {
   }
   if (!control && short.length) fail.push(`a tap under ${TAP_PX}px on ${short.map((r) => `${r.tab} (${r.shortTaps.length})`).join(", ")}`);
   else if (!control && !wide) console.log(`tap ok: every visible button, select and input in #main of ${results.length} tabs is at least ${TAP_PX}px tall at ${VIEWPORT.width}px`);
+  const uncarded = results.filter((r) => r.cardErrors.length);
+  if (!control) for (const r of uncarded) for (const e of r.cardErrors) console.log(`ROWCARD ${r.tab}: ${e}`);
+  if (!control && uncarded.length) fail.push(`row card check on ${uncarded.map((r) => r.tab).join(", ")}`);
+  else if (!control) console.log(`row cards ok: every row of ${results.length} tabs is its own card at ${VIEWPORT.width}px, its state pill in one place, a title of two lines at most and one line of facts`);
   if (control) {
+    const missedCard = results.filter((r) => !r.cardErrors.length);
+    if (missedCard.length) fail.push(`control row cards not reported on ${missedCard.map((r) => r.tab).join(", ")}`);
     const missedTap = wide ? [] : results.filter((r) => r.taps > 0 && !r.shortTaps.length);
     if (missedTap.length) fail.push(`control short tap not reported on ${missedTap.map((r) => r.tab).join(", ")}`);
     const missedTall = heights.filter((h) => h.big && !(h.height > budget));
@@ -1012,7 +1047,7 @@ async function main() {
   }
   for (const f of fail) console.log(`FAIL: ${f}`);
   if (fail.length) process.exit(1);
-  if (control) console.log("control ok: every tab reported the forced overflow and its squashed taps, and the big project page the height");
+  if (control) console.log("control ok: every tab reported the forced overflow, its squashed taps and its rows with no card, and the big project page the height");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

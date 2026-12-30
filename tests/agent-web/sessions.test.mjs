@@ -334,7 +334,7 @@ test("from 900px an open session lists the table's rows beside it, the open one 
   await run(`openSession("hub/b:1-id")`);
   const html = boxes.side.innerHTML;
   assert.equal((html.match(/class="srow/g) || []).length, 3, "every row of the table's page");
-  assert.match(html, /<button class="srow on" data-key="hub\/b:1">/, "the open session is marked");
+  assert.match(html, /<button class="srow on kb-rowcard" data-key="hub\/b:1">/, "the open session is marked");
   assert.match(html, /data-ts=/, "the state chips filter it");
   assert.deepEqual(plain(run("__asked")), [], "a read table that holds the open session is not read again to draw it");
   await new Promise(setImmediate);
@@ -500,13 +500,14 @@ test("under 900px an open session opens the list as a drawer, read only while op
   run(`load = __load; api = __api; st.sel = null; st.tab = ""; st.arg = ""; st.page = ""`);
 });
 
-test("on a phone the Sessions tab draws the compact rows in place of the table, 900px and up the table", () => {
+test("on a phone the Sessions tab draws the row cards in place of the table, 900px and up the table", () => {
   setup();
   const body = () => run("sessionsBody(sst.data)");
   assert.match(body(), /<tr class="click"/, "wide: the table");
   mqPhone.matches = true;
   const h = body();
-  assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one compact row each");
+  assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one row card each");
+  assert.match(h, /^<div class="kb-rowcards"><button class="srow kb-rowcard"[^>]*><span data-role="lead">[\s\S]*?<\/span><span data-role="status"><span class="chip sm"/, "phone: each row is a web-kit row card, its state in the status slot");
   assert.doesNotMatch(h, /<table|<tr/, "phone: no wide table");
   mqPhone.matches = false;
 });
