@@ -132,6 +132,8 @@ export DOTFILES_AUTOPULL_BIN="$BIN_DIR" DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR"
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source=../src/dotfiles-autopull/lib/ci-bins.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/ci-bins.sh"   # ci_bins, compiles_here
 # shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
@@ -392,7 +394,7 @@ sync_tree() {
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
   local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
-  BUILT=''
+  BUILT='' CI_TOOK=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
   [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
@@ -408,6 +410,18 @@ build_at() {
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
     if [ "$2" = staged ]; then left=$((deadline - $(date +%s))); else left=$AFTER_SECS; fi
+    # CI's build of the same inputs first, on every host; cargo only where this machine compiles.
+    # shellcheck disable=SC2086 # bins is a list of names
+    if ci_bins "$rev" "$BUILD_TREE/target/$rel/release" $bins; then
+      new=''
+      for b in $bins; do new+="$crate/target/release/$b"$'\n' CI_TOOK+=" $b "; done
+      [ "$2" != after ] || after_installed "$new"
+      BUILT+=$new
+      continue
+    elif ! compiles_here; then
+      announce "~: $bins not updated to ${rev:0:8}, the binary on disk stays: $CI_BINS_WHY, and this machine compiles nothing"
+      continue
+    fi
     if ! command -v cargo >/dev/null 2>&1; then
       announce "~: cargo not found, $bins not rebuilt"
       continue
@@ -577,7 +591,7 @@ install_built() {
       printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$crate/target/CACHEDIR.TAG"; }
     if mkdir -p "${into%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$into"; then
       REBUILT=1
-      announce "~: rebuilt $bin (cargo build --release)"
+      case $CI_TOOK in *" $bin "*) announce "~: installed $bin (CI's build)" ;; *) announce "~: rebuilt $bin (cargo build --release)" ;; esac
     else
       rm -f "$tmp"
       announce "~: the new $bin could not be put in ${into/#"$HOME"/\~}, the binary on disk stays"
