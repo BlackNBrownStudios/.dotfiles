@@ -589,7 +589,7 @@ pub struct Effect {
 
 /// The entry's `move`: improved or regressed when the value moved more than `flat` the way `dir`
 /// says, flat inside that, - with no value.
-fn moved(b: &Value, a: &Value, dir: i8, flat: f64) -> &'static str {
+pub(crate) fn moved(b: &Value, a: &Value, dir: i8, flat: f64) -> &'static str {
     let (Some(b), Some(a)) = (b.as_f64(), a.as_f64()) else {
         return "-";
     };

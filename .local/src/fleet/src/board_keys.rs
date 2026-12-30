@@ -12,6 +12,46 @@ pub const BOARD_TAGS_ERE: &str = env!("FLEET_BOARD_TAGS_ERE");
 /// Its SHAPE_TAG_ERE: an Inbox line too big for one row (size L or XL, or #plan), which a shaping session takes.
 pub const SHAPE_TAG_ERE: &str = env!("FLEET_SHAPE_TAG_ERE");
 
+/// Its CAUSE_MAX: the longest cause marker a row is filed with.
+const CAUSE_MAX: &str = env!("FLEET_CAUSE_MAX");
+
+/// board-keys.sh cause_esc: each byte outside `ok`, a `-` after a `-`, and a space when `ok` keeps
+/// none, as `=XX`; a space as `+` when it does.
+fn cause_esc(s: &str, ok: &str) -> String {
+    let mut out = String::new();
+    for &c in s.as_bytes() {
+        let ch = char::from(c);
+        if c == b' ' && ok.contains(' ') {
+            out.push('+');
+        } else if c.is_ascii() && ok.contains(ch) && !(c == b'-' && out.ends_with('-')) {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("={c:02X}"));
+        }
+    }
+    out
+}
+
+/// board-keys.sh key_cause: a key `<t>(<a>): <r>` as the cause marker its row is filed with,
+/// lowercased first; None for a key of another shape or a cause past CAUSE_MAX.
+pub fn key_cause(key: &str) -> Option<String> {
+    let k = key.to_ascii_lowercase();
+    let (t, rest) = k.split_once('(')?;
+    let (a, r) = rest.split_once(')')?;
+    let r = r.strip_prefix(": ")?;
+    if t.is_empty() || a.is_empty() {
+        return None;
+    }
+    const OK: &str = "abcdefghijklmnopqrstuvwxyz0123456789-";
+    let c = format!(
+        "{}.{}:{}",
+        cause_esc(t, OK),
+        cause_esc(a, OK),
+        cause_esc(r, &format!("{OK}._:/@ "))
+    );
+    (c.len() <= CAUSE_MAX.parse().unwrap_or(0)).then_some(c)
+}
+
 /// What `notes ptask add` exits with when it wrote no row on the board itself: a twin of an open row
 /// (or of a live item's cause), a line sent to the outbox for triage, a row held by the board's daily cap.
 pub const NOTES_ADD_TWIN: i32 = 3; // mechanism: notes ptask add
