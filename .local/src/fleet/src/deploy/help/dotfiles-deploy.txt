@@ -73,6 +73,8 @@ WHAT IT DOES
      is .claude/fleet/settings.json, because the repo's own .claude/settings.json is its
      work-safe project file. A link row linking elsewhere is MISLINKED; --apply and
      --missing point it at the row's source, so autopull relinks it in the pass that pulls.
+     A repair that moves a shared ~/.claude entry (settings.json, hooks, ...) also re-shares
+     every account home (claude-acct link's share step), which links one hop to the old file.
 
 The tracked source always wins. When the physical copy differs it is backed up first,
 under $XDG_STATE_HOME/dotfiles-deploy/backup/<stamp>/, because its content exists in no

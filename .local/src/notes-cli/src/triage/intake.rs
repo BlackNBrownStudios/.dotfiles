@@ -242,10 +242,8 @@ impl Pass {
                 .map(|e| format!("{e}\n"))
                 .collect();
             out.extend(add.iter().map(|e| format!("{e}\n")));
-            let tmp = c.with_extension("jsonl.tmp");
             let wrote = std::fs::create_dir_all(self.intake_dir())
-                .and_then(|()| std::fs::write(&tmp, out))
-                .and_then(|()| std::fs::rename(&tmp, &c));
+                .and_then(|()| agent_core::files::replace(&c, out));
             if wrote.is_err() {
                 self.read_failed(&format!("the kept answers {}", c.display()));
             }
@@ -511,12 +509,7 @@ impl Pass {
                 })
                 .collect()
         });
-        let tmp = f.with_extension("jsonl.tmp");
-        if out.is_none_or(|o| {
-            std::fs::write(&tmp, o)
-                .and_then(|()| std::fs::rename(&tmp, &f))
-                .is_err()
-        }) {
+        if out.is_none_or(|o| agent_core::files::replace(&f, o).is_err()) {
             self.say(&format!("answer {h} not changed"));
             return 1;
         }

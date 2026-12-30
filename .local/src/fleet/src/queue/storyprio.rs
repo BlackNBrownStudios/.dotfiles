@@ -226,7 +226,7 @@ pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
             feed.at("rows").items().iter().any(|r| {
                 r.at("id").as_str() == Some(id)
                     && r.at("state").as_str() == Some("open")
-                    && r.at("type").as_str() != Some("epic")
+                    && !agent_core::rows::is_epic(r.at("type").as_str())
             })
         })
         .map(|id| {

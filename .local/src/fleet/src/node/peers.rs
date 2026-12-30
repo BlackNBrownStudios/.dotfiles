@@ -180,11 +180,7 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
         return 0;
     }
     let _ = std::fs::create_dir_all(&dir);
-    let tmp = dir.join(format!(".{host}.tmp"));
-    if std::fs::write(&tmp, format!("{}\n", rec.to_json()))
-        .and_then(|()| std::fs::rename(&tmp, &f))
-        .is_err()
-    {
+    if agent_core::files::replace(&f, format!("{}\n", rec.to_json())).is_err() {
         eprintln!("fleet-node: cannot write {}", f.display());
         return 1;
     }

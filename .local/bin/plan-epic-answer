@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # plan-epic-answer <plan> <project> <ask id>: the resume of the ask `agent-queue add --plan` posts for a plan
 # whose `epic: new` line was never proposed (the plan's session ended before its ExitPlanMode was approved).
-# `approve` files the epic as an approval would (plan_epic_propose) and queues the plan's phases; `drop`
+# `approve` files the epic as an approval would (agent-queue store plan-epic-propose) and queues the plan's phases; `drop`
 # leaves the plan unqueued. ask-resume runs it with the ask's id last; the answer is read from the ask.
 set -u
 LIB="$(realpath "$(dirname "$0")/../lib")"
@@ -9,8 +9,6 @@ plan="${1:-}" project="${2:-}" ask="${3:-}"
 [ -f "$plan" ] && [ -n "$project" ] && [ -n "$ask" ] || { echo "usage: plan-epic-answer <plan> <project> <ask id>" >&2; exit 2; }
 # shellcheck source=/dev/null
 . "$HOME/.config/shared-hooks/project-name.sh" || exit 1
-# shellcheck source=../lib/plan-phases.sh
-. "${PLAN_PHASES_LIB:-$LIB/plan-phases.sh}"
 # shellcheck source=../lib/agent-store.sh
 . "$LIB/agent-store.sh"
 answer="$("${AGENT_ASK:-agent-ask}" show "$ask" | awk '/^answer: *[^ ]/ { sub(/^answer: */, ""); print; exit }')"
@@ -19,11 +17,11 @@ case "$answer" in
   drop) echo "plan-epic-answer: $plan dropped: its phases stay unqueued"; exit 0 ;;
   *) echo "plan-epic-answer: ask $ask has answer '$answer', not approve or drop: nothing done" >&2; exit 1 ;;
 esac
-title="$(plan_epic_new "$plan")"
+title="$(agent-queue store plan-epic-new -- "$plan")"
 if [ -n "$title" ]; then
-  plan_epic_propose "$plan" "$project" "$title" || exit 1
+  agent-queue store plan-epic-propose --board "$(project_board "$project")" --title "$title" -- "$plan" || exit 1
 fi
-# The human's approve is the approval ExitPlanMode never got: one ledger line, as plan-approved.sh writes it
+# The human's approve is the approval ExitPlanMode never got: one ledger line, as agent-queue plan-approved writes it
 # (once, and only now the epic is in), so reconcile_plans queues the phases a held proposal could not.
 ledger="${PLAN_LEDGER:-$(store_dir plans --write)/approved.jsonl}" || exit 1
 if ! grep -qsF "\"plan\":\"$plan\"" "$ledger"; then
