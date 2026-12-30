@@ -27,7 +27,7 @@ pub const PENDING: &str = "p";
 pub const OPEN: &str = "sel";
 /// The least room a table's name gets on a narrow terminal: other columns drop until it has this.
 /// Of the names live on 2026-12-29 it holds 28 of Firing's 34 whole and all of Fixes'.
-const NAME: usize = 44;
+const NAME: usize = 44; // mechanism: the page's shape on every terminal, not a per-host choice
 
 /// How the page is viewed: each table's view and page (no Fixes page: every fix, the terminal), the firing row opened (its `key`), the
 /// spool `agent-notify pending` listed (None where it is not read: the terminal), and now.
