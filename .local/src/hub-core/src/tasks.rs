@@ -25,7 +25,9 @@ pub const TREE: &str = "tree";
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{unstarted, GROUPS, HUMAN, NEXT, PLANNED, SCHEDULED, STARTED, STUCK};
+use agent_core::board_count::{
+    unstarted, GROUPS, NEXT, ON_HUMAN, PLANNED, SCHEDULED, STARTED, STUCK,
+};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -483,7 +485,8 @@ impl crate::table::Row for Row {
     // The human's open tasks (the view Board opens on); every open agent task, then the groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, HUMAN, STUCK, STARTED, "epics", TREE, "done",
+        "mine", OPEN_ROWS, NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED, "epics", TREE,
+        "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
@@ -501,7 +504,7 @@ impl crate::table::Row for Row {
         ),
         (SCHEDULED, "it starts by itself on that day"),
         (
-            HUMAN,
+            ON_HUMAN,
             "only you move it: your answer, a secret, or a project you switched off",
         ),
         (STUCK, "nothing will move it until an agent repairs it"),
@@ -514,7 +517,7 @@ impl crate::table::Row for Row {
         ("done", "closed tasks, newest first"),
     ];
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
-        (HUMAN, crate::vocab::Level::Warn),
+        (ON_HUMAN, crate::vocab::Level::Warn),
         (STUCK, crate::vocab::Level::Warn),
     ];
     const FACETS: &'static [&'static str] = &[

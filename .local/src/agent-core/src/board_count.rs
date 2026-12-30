@@ -25,14 +25,14 @@ pub const PLANNED: &str = "planned";
 /// It starts by itself on a day.
 pub const SCHEDULED: &str = "scheduled";
 /// Only the human moves it: an answer, a secret, a start, a project they switched off.
-pub const HUMAN: &str = "human";
+pub const ON_HUMAN: &str = "human";
 /// Nothing will move it until an agent repairs it, so a healthy board has none.
 pub const STUCK: &str = "stuck";
 /// A session is on it, or its PR is open. It is not open work, so no open total holds it.
 pub const STARTED: &str = "started";
 
 /// Every group, in the order a surface lists them: the open ones, then the rows worked on now.
-pub const GROUPS: [&str; 6] = [NEXT, PLANNED, SCHEDULED, HUMAN, STUCK, STARTED];
+pub const GROUPS: [&str; 6] = [NEXT, PLANNED, SCHEDULED, ON_HUMAN, STUCK, STARTED];
 
 /// The group a row waiting for `reason` is in, the one map from reason to group. A reason it does not
 /// name is [`STUCK`], so a new one shows up as a fault and never hides in a healthy group.
@@ -43,7 +43,7 @@ pub fn group_of(reason: &str) -> &'static str {
             PLANNED
         }
         "date" => SCHEDULED,
-        "ask" | "secret" | "yours" | "project" => HUMAN,
+        "ask" | "secret" | "yours" | "project" => ON_HUMAN,
         _ => STUCK,
     }
 }
@@ -327,7 +327,7 @@ fn ends_on_you<'a>(g: &'a RowGroup, by_id: &HashMap<String, &'a RowGroup>) -> bo
     let mut seen = HashSet::new();
     let mut left = vec![g];
     while let Some(g) = left.pop() {
-        if g.group == HUMAN {
+        if g.group == ON_HUMAN {
             return true;
         }
         if matches!(g.reason.as_str(), "row" | "area") {
@@ -372,7 +372,7 @@ fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
         match g.group.as_str() {
             STARTED => s.started += 1,
             PLANNED => s.planned += 1,
-            HUMAN => s.human += 1,
+            ON_HUMAN => s.human += 1,
             STUCK => s.stuck += 1,
             SCHEDULED => {
                 s.scheduled += 1;
@@ -389,7 +389,7 @@ fn sort<'a>(rows: &[Counted<'a>], as_of: i64) -> Sorted {
             }
             _ => s.next += 1,
         }
-        if let (PLANNED | HUMAN | STUCK, Some(g)) = (g.group.as_str(), r.group) {
+        if let (PLANNED | ON_HUMAN | STUCK, Some(g)) = (g.group.as_str(), r.group) {
             *why.entry(&g.reason).or_default() += 1;
             s.ends_on_you += usize::from(ends_on_you(g, &by_id));
         }
@@ -430,22 +430,22 @@ mod tests {
         count(rows, as_of)
     }
 
-    #[test]
-    fn every_row_is_in_one_group_and_the_open_ones_add_up_to_open() {
+    /// Dispatch's record of a board with a row in every group.
+    fn a_record() -> Record {
         let sorted = |id: &str, g: &str, reason: &str, on: &str| Entry {
             project: "Demo".into(),
             key: id.into(),
             group: group(g, reason, on),
         };
-        let record = Record {
+        Record {
             as_of: 100,
             rows: vec![
                 sorted("dm-1", NEXT, "", ""),
                 sorted("dm-2", NEXT, "", ""),
                 sorted("dm-3", NEXT, QUEUED, ""),
-                sorted("dm-4", HUMAN, "ask", "kX1"),
-                sorted("dm-5", HUMAN, "ask", "kX1"),
-                sorted("dm-6", HUMAN, "secret", "kX2"),
+                sorted("dm-4", ON_HUMAN, "ask", "kX1"),
+                sorted("dm-5", ON_HUMAN, "ask", "kX1"),
+                sorted("dm-6", ON_HUMAN, "secret", "kX2"),
                 sorted("dm-7", SCHEDULED, "date", "2027-01-02/0900"),
                 sorted("dm-8", SCHEDULED, "date", "2026-12-31/0900"),
                 // behind dm-11, which is behind the question on DM-4
@@ -457,7 +457,12 @@ mod tests {
                 sorted("dm-14", PLANNED, "pr", "o/r/4"),
                 sorted("dm-15", STUCK, "gate", "ask/kX9"),
             ],
-        };
+        }
+    }
+
+    /// Rows `dm-1` to `dm-15` by [`a_record`], counted.
+    fn a_count() -> BoardCount {
+        let record = a_record();
         let by = record.by_row();
         // dm-2 started since the pass, dm-3's item is only queued, and dm-9 was filed since the pass
         let ids: Vec<String> = (1..=15).map(|n| format!("dm-{n}")).collect();
@@ -467,29 +472,36 @@ mod tests {
                 (id.as_str(), place(doing, "demo", id, Some(&by)))
             })
             .collect();
-        let c = counted(&rows, Ok(record.as_of));
+        counted(&rows, Ok(record.as_of))
+    }
+
+    #[test]
+    fn every_row_is_in_one_group_and_the_open_ones_add_up_to_open() {
+        let c = a_count();
         assert_eq!(
             c.words().unwrap(),
             "3 next, 5 planned, 2 scheduled, 3 human, 1 stuck, 1 started"
         );
+        assert_eq!(c.open, 14, "dm-2 is started, so it is not open");
+        let groups = c.sorted.unwrap().groups();
+        let open: usize = groups.iter().filter(|g| g.0 != STARTED).map(|g| g.1).sum();
+        assert_eq!(open, c.open);
+        assert_eq!(groups.iter().map(|g| g.1).sum::<usize>(), 15);
+    }
+
+    #[test]
+    fn the_waiting_groups_say_why_and_their_reasons_add_up_to_each() {
+        let c = a_count();
         assert_eq!(
             c.reasons().unwrap(),
             "3 waiting on another row, 2 waiting on your answer, 1 behind another row in the same area, 1 on a gate that never clears, 1 waiting on a PR, 1 waiting on a secret from you",
             "an ask already answered is no new question"
         );
         let s = c.sorted.unwrap();
-        assert_eq!(c.open, 14, "dm-2 is started, so it is not open");
-        assert_eq!(s.next + s.planned + s.scheduled + s.human + s.stuck, c.open);
-        for (group, n) in s.groups() {
-            if [PLANNED, HUMAN, STUCK].contains(&group) {
-                let of: usize = (s.reasons.iter())
-                    .filter(|r| r.group == group)
-                    .map(|r| r.n)
-                    .sum();
-                assert_eq!(of, n, "the reasons of {group} add up to it");
-            }
+        for (group, n) in [(PLANNED, s.planned), (ON_HUMAN, s.human), (STUCK, s.stuck)] {
+            let of = s.reasons.iter().filter(|r| r.group == group).map(|r| r.n);
+            assert_eq!(of.sum::<usize>(), n, "{group}");
         }
-        assert_eq!(s.groups().iter().map(|(_, n)| n).sum::<usize>(), rows.len());
         assert_eq!(
             s.ends_on_you, 5,
             "dm-4 to dm-6, and dm-10 and dm-11 behind them"
@@ -511,7 +523,7 @@ mod tests {
                 ],
             ),
             (SCHEDULED, &["date"]),
-            (HUMAN, &["ask", "secret", "yours", "project"]),
+            (ON_HUMAN, &["ask", "secret", "yours", "project"]),
             (
                 STUCK,
                 &[DEAD_GATE, "failed", "judge", "unlisted", "a new one"],

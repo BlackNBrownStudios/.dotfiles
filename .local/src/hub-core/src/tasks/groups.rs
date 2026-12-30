@@ -115,7 +115,7 @@ fn recount(f: &mut Feed) {
 mod tests {
     use super::*;
     use crate::projects::Projects;
-    use agent_core::board_count::{HUMAN, NEXT, STARTED, STUCK};
+    use agent_core::board_count::{NEXT, ON_HUMAN, STARTED, STUCK};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -162,7 +162,7 @@ mod tests {
         let mut f = unsorted();
         for r in &mut f.rows {
             r.group = match r.id.as_deref() {
-                Some("ar-1") => Some(group(HUMAN, "ask")),
+                Some("ar-1") => Some(group(ON_HUMAN, "ask")),
                 Some("ar-3") => Some(group(STARTED, "")),
                 Some("ar-5") => Some(group(STUCK, "gate")),
                 _ => None,
@@ -223,7 +223,7 @@ mod tests {
             .collect();
         assert_eq!(
             groups,
-            [Some(HUMAN), Some(NEXT), Some(STARTED), None, Some(STUCK)]
+            [Some(ON_HUMAN), Some(NEXT), Some(STARTED), None, Some(STUCK)]
         );
     }
 

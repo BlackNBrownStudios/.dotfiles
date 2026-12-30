@@ -117,7 +117,7 @@ pub(super) fn held(open: Vec<(&str, bool)>) -> Group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::board_count::{HUMAN, PLANNED, SCHEDULED, STUCK};
+    use agent_core::board_count::{ON_HUMAN, PLANNED, SCHEDULED, STUCK};
 
     type Said = (&'static str, &'static str, String);
 
@@ -156,7 +156,10 @@ mod tests {
             ..Facts::default()
         };
         assert_eq!(said(&planned), is(PLANNED, "plan", ""));
-        assert_eq!(read("human", &["ask/a1/line", at]), is(HUMAN, "ask", "a1"));
+        assert_eq!(
+            read("human", &["ask/a1/line", at]),
+            is(ON_HUMAN, "ask", "a1")
+        );
     }
 
     #[test]

@@ -100,7 +100,7 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
     let rows = vec![
         grouped(NEXT, "", ""),
         grouped(PLANNED, "row", "ar-12"),
-        grouped(HUMAN, "ask", ""),
+        grouped(ON_HUMAN, "ask", ""),
         grouped(SCHEDULED, "date", "2026-12-31/0900"),
         grouped(STARTED, "", ""),
         // Held in its sheet's `## Waiting`: open work like the rest.
@@ -126,7 +126,7 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
     for (chip, n) in [
         (NEXT, 1),
         (PLANNED, 1),
-        (HUMAN, 1),
+        (ON_HUMAN, 1),
         (STUCK, 1),
         (SCHEDULED, 1),
         (STARTED, 1),
