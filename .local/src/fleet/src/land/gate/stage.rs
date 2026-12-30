@@ -104,8 +104,6 @@ fn continuation(c: &Ctx, def: &Factory, next: Next) -> Gate {
         }
         Next::Resume(target) => {
             stage_finish::resume(&c.item, def, &target).map_err(|why| Stop::Fail("stage", why))?;
-            c.aq_do(&["move", &c.item, "queued"])
-                .map_err(|why| Stop::Fail("stage", why))?;
             eprintln!("agent-land: factory root {} resumes stage {target}", c.item);
             Err(Stop::Exit(5))
         }

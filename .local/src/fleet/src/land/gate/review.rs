@@ -452,7 +452,6 @@ fn failed(
         back = back.and_then(|()| {
             crate::dispatch::stage_finish::resume(item, def, stage.unwrap_or_default())
         });
-        back = back.and_then(|()| c.aq_do(&["move", item, "queued"]));
     }
     if let Err(e) = back {
         // gate: al-verdict-gate

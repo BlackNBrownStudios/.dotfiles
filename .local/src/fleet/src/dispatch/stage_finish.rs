@@ -110,7 +110,6 @@ fn apply_next(
         Next::Inline(target) => Err(format!("inline stage {target} has no executor")),
         Next::Filed(slug) => Ok(format!("stage-finish: queued {slug}")),
         Next::Resume(target) => {
-            resume(root, def, &target)?;
             stage::record(
                 root,
                 &[&format!(
@@ -118,7 +117,7 @@ fn apply_next(
                     a.why
                 )],
             )?;
-            move_root(root, &["queued"])?;
+            resume(root, def, &target)?;
             Ok(format!("stage-finish: {root} resumes {target}"))
         }
         Next::Done => {
