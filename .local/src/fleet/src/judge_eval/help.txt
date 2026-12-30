@@ -1,0 +1,48 @@
+judge-eval - every judge lane scored against its ground truth, per rule, under its current prompt.
+
+  judge-eval [lane|--all] [--any-prompt] [--days N] [--json]   (src/judge_eval/score.rs, text.rs)
+      one scored lane (a runner conf with SCORE=) or all of them (the default): per lane and rule the
+      verdicts, errors, coverage, scored, precision with its 95% interval, recall, false-defer %,
+      kappa, p95 and cost per verdict, and which rules are live. Each reviewer in the findings
+      record (review-findings lanes) is a review-fixed lane too, with no conf.
+      --any-prompt counts verdicts under every prompt; --days keeps the last N days.
+      Every scoring verb: a lane whose calls one machine makes (a singleton, or a call lane whose CALLER is one) has
+      them in that lease holder's calls.jsonl: off the holder they are read there over ssh, and a
+      holder that does not answer is a refusal naming it (exit 1), never 0 calls. A lane every machine makes
+      (ask-judge, whose CALLER agent-ask runs everywhere) has calls on each: every fleet peer's are read there
+      too, and a peer that does not answer is named (stderr, the report, --json .peers.unread), never dropped unsaid.
+  judge-eval prompts [lane|--all]   (src/judge_eval/prompts.rs)
+      what each lane is told and held to, in full: for every runner conf with a SCORE= or PROMPT=
+      (the default is all of them), the conf's header comment, model, scoring truth, each PROMPT
+      file with its includes in place and its sha (the prompt boundary a score is cut at), the
+      SCHEMA, the conf gates the call obeys (its own DELAY_RULES, PROMOTE_BAR_SELF, PROMOTE_BAR_REPO,
+      PRECEDENTS and the judge's hard stops, the calling runner's conf settings, and the data
+      files a caller's decisions read) and the lines that call the lane, where its input is built.
+      A PROMPT file that cannot be read, or a lane with no PROMPT, is an error (exit 1), never a skipped lane.
+  judge-eval kpi [--json]   (src/judge_eval/kpi.rs)
+      fleet-bench's judge KPIs over 7 and 28 days, every prompt, both windows scored from one read of the sources.
+  judge-eval calls <lane>...   (src/judge_eval/cli.rs)
+      this machine's calls of those lanes, as one JSON array: what a run off the holder, or on a peer, reads.
+  SENTINEL_SINCE (an epoch, set by a Sentinel probe) starts every window no earlier than a watch's fix.
+  judge-eval log [answered|would-answer|passed|wrong] [--level L] [--human-only] [--days N] [--limit N] [--json]   (src/judge_eval/ask.rs, as are cells and promote)
+      the answer judge's verdicts, newest first and under any prompt: what it said, why, the
+      quote behind it, its impact level, whether a human-stop rule made it human-only, its call
+      id (calls.jsonl .raw) and what you did. The same rows reach Log's Judges' verdicts section.
+  judge-eval cells [--any-prompt] [--days N] [--json]
+      the answer judge per type and impact level (self, repo, fleet): verdicts, scored,
+      precision with its 95% interval, pending, whether the cell is live (a DELAY_RULES row names
+      its type at or above its level), the live answers you reviewed (by message or audit), and
+      how often a floor raised the judge's level. A live answer you never reviewed
+      is not scored, so silence never counts as agreement.
+  judge-eval promote [--any-prompt] [--ask] [--json]
+      each shadow cell of the answer judge against the bar for its level: the line
+      PROMOTE_BAR_<LEVEL> of ask-judge.conf, the Wilson 95% lower bound, in percent,
+      its precision must reach.
+      A level with no bar (fleet) and a hard-stop type are never candidates, and a
+      cell is held while a narrower cell of its type is shadow with scored answers under its
+      own bar, since a row's level is a ceiling that opens every level under it. --ask posts
+      one approval ask per candidate (the briefing runs it on Mondays), unless one for that
+      cell is pending or was answered or closed in the last PROMOTE_QUIET_DAYS days.
+
+Read-only, but for promote --ask. The standard, each lane's truth and the formulas: ~/.local/src/docs/judges.md.
+

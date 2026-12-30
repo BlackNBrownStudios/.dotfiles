@@ -38,6 +38,11 @@ path = "src/bin/claude-acct.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-node"
+path = "src/bin/fleet-node.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-dispatch"
 path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
@@ -113,6 +118,21 @@ path = "src/bin/day-log.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "dotfiles-deploy"
+path = "src/bin/dotfiles-deploy.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "dotfiles-drift"
+path = "src/bin/dotfiles-drift.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "skill-deploy"
+path = "src/bin/skill-deploy.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-land"
 path = "src/bin/agent-land.rs"
 required-features = ["front"]
@@ -178,6 +198,26 @@ path = "src/bin/agent-core.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agentctl-run"
+path = "src/bin/agentctl-run.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-codex"
+path = "src/bin/agent-codex.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-agy"
+path = "src/bin/agent-agy.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-request"
+path = "src/bin/agent-request.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "lessons"
 path = "src/bin/lessons.rs"
 required-features = ["front"]
@@ -190,6 +230,26 @@ required-features = ["front"]
 [[bin]]
 name = "project-map"
 path = "src/bin/project-map.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "repo-layout-check"
+path = "src/bin/repo-layout-check.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ci-lost-runner"
+path = "src/bin/ci-lost-runner.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "git-store-fsck"
+path = "src/bin/git-store-fsck.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "knowledge-retired"
+path = "src/bin/knowledge-retired.rs"
 required-features = ["front"]
 
 [[bin]]

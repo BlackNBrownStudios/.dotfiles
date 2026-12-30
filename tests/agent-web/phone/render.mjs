@@ -93,7 +93,7 @@ const DATA_ROW = "tr:has(> td):not(.tfilters)";
 const TABS = [
   { tab: "home", row: `#home tr.jr` },
   { tab: "reports", row: `#reports tr.wr` },
-  { tab: "flow", row: `#flow tr.qr` },
+  { tab: "flow", row: `#flow tr[data-key]` },
   { tab: "tasks", row: `#tasks tr.jr` },
   { tab: "projects", row: `#p-cards tr.jr` },
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
@@ -103,7 +103,7 @@ const TABS = [
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#al-body ${DATA_ROW}` },
   { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
-  { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr.br` },
+  { tab: "infra", inner: "runs", name: "infra-runs", row: `#ci-runs tr[data-key]` },
   { tab: "infra", inner: "pipelines", name: "infra-pipelines", row: `#ci-pipelines tr.pipr` },
   { tab: "infra", inner: "tests", name: "infra-tests", row: `#ci-tests tr.sr` },
   { tab: "infra", inner: "tests", name: "infra-flake", row: `#ci-tests [data-tbl="f"] ${DATA_ROW}` },
@@ -334,7 +334,7 @@ async function renderTab(browser, spec, page0) {
 // Runs in the page: taps the first card that opens in place (not a row that opens
 // a page or reads a detail as well: Infra's runs, pipelines and suites) and says what is wrong with it opened; null when the tab has none.
 function openedCard() {
-  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, tr.br, tr.pipr, tr.sr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
+  const tr = [...document.querySelectorAll("#main table.tphone > * > tr.kb-rowcard")].find((e) => e.offsetHeight && !e.matches(`${TBL_OPENS}, #ci-runs tr[data-key], tr.pipr, tr.sr`) && e.querySelector(":scope > [data-role=rest]:not([data-empty])"));
   if (!tr) return null;
   tr.querySelector(":scope > [data-role=lead]").click();
   if (!tr.classList.contains("tx")) return { faults: ["a tap does not open the card"] };
@@ -764,7 +764,7 @@ async function dialogCheck(browser, page0, css) {
 // and the page never scrolls sideways. At phone width the inner tab strip, wider than the screen, does the same.
 // measure() holds the cue test, so every tab's wide boxes are held to it too. Under --control the shades are
 // taken off (CUE_CONTROL_CSS), and it fails unless that is reported.
-const CUE = { tab: "infra/runs", ready: "#ci-runs tr.br" };
+const CUE = { tab: "infra/runs", ready: "#ci-runs tr[data-key]" };
 const WIDE_TABLE_CSS = "#ci-runs table.tbl { min-width: 2400px; }";
 const CUE_CONTROL_CSS = ".kb-scroll { background-image: none !important; }";
 async function cueCheck(browser, page0, css) {

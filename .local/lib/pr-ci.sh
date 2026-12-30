@@ -72,7 +72,7 @@ pr_ci_regate() {
 }
 # pr_ci_failures <owner/repo> <job id> -> the job's failure annotations as one JSON array of messages, less
 # the runner's own "Process completed with exit code" line; rc 1 when gh cannot read them. Every page, read
-# as one list: a job's notices can push its failures past the first page. pr_ci_regate and ci-lost-runner read it.
+# as one list: a job's notices can push its failures past the first page. pr_ci_regate reads it; ci-lost-runner (Rust) reads the same list in lost_runner.rs.
 pr_ci_failures() {
   (set -o pipefail; gh api "repos/$1/check-runs/$2/annotations?per_page=100" --paginate 2>/dev/null | jq -cs '
     [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]')

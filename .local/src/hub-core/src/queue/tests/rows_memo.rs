@@ -257,9 +257,9 @@ fn the_state_cell_says_a_run_is_stalled_or_sessionless_and_a_pr_is_handed_back()
     };
     assert_eq!(word("stuck"), "stalled");
     assert_eq!(word("gone"), "no session");
-    assert_eq!(word("red"), "PR red, escalated");
-    assert_eq!(word("green"), "PR green, escalated");
-    assert_eq!(word("handed"), "PR green, escalated");
+    assert_eq!(word("red"), "PR red");
+    assert_eq!(word("green"), "PR green");
+    assert_eq!(word("handed"), "PR green");
     // a green head after fix-ci was escalated: its lander is dispatch's own try
     assert_eq!(word("landing"), "on a PR");
     // NEGATIVE CONTROLS: a WORKING session, a run younger than the grace, a plain PR.

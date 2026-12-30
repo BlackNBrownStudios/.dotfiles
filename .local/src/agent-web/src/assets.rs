@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
-        // under releases::TABLES', so the two are one map.
+        // under hub_core::releases::page::TABLES, so the two are one map.
         let js = include_str!("../static/releases.js");
         let at = js.find("const REL_TABLES = {").expect("no REL_TABLES");
         let body = &js[at + "const REL_TABLES = {".len()..at + js[at..].find('}').unwrap()];
@@ -458,65 +458,18 @@ mod tests {
             .filter_map(|p| p.split_once(':'))
             .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
             .collect();
-        assert_eq!(pairs, crate::releases::TABLES);
+        assert_eq!(pairs, hub_core::releases::page::TABLES);
     }
 
     #[test]
-    fn the_release_lists_headers_are_hub_cores_columns() {
-        // relBody writes a list's cells in its map's order, so each map is COLUMNS, in order.
+    fn the_incidents_headers_are_hub_cores_columns() {
+        // relBody writes the list's cells in its map's order, so the map is COLUMNS, in order.
         use hub_core::table::Row;
         let js = include_str!("../static/releases.js");
-        assert_eq!(
-            col_keys(js, "const REL_CH_COLS = {"),
-            hub_core::releases::Release::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_HIST_COLS = {"),
-            hub_core::release_graph::Shipment::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_BUILD_COLS = {"),
-            hub_core::releases::AppBuild::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_FLAG_COLS = {"),
-            hub_core::release_lists::Flag::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_CUT_COLS = {"),
-            hub_core::release_page::Cut::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_ROW_COLS = {"),
-            hub_core::version_page::Row::COLUMNS
-        );
-        assert_eq!(
-            col_keys(js, "const REL_APP_COLS = {"),
-            hub_core::version_page::AppRelease::COLUMNS
-        );
         assert_eq!(
             col_keys(js, "const REL_INC_COLS = {"),
             hub_core::app_status::Incident::COLUMNS
         );
-    }
-
-    #[test]
-    fn the_builds_headers_are_hub_cores_columns() {
-        // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, and `id`, `pr` and `cost` only a query's (a run's
-        // record `id:=`, a PR's runs `pr:=`).
-        use hub_core::table::Row;
-        let js = include_str!("../static/ci.js");
-        let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 5]);
-        assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
     }
 
     #[test]
@@ -717,32 +670,6 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
-        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
-        use hub_core::table::Row;
-        for (sec, key) in [
-            ("ready", "ready"),
-            ("held", "held"),
-            ("running", "running"),
-            ("on a PR", "\"on a PR\""),
-            ("done", "done"),
-        ] {
-            let head = format!("  {key}: {{");
-            let line = js
-                .lines()
-                .find(|l| l.starts_with(&head))
-                .unwrap_or_else(|| panic!("no Q_COLS row for {sec}"));
-            let keys: Vec<&str> = line[head.len()..]
-                .split(": [")
-                .filter_map(|p| p.rsplit([' ', '{']).next())
-                .map(|k| k.trim_matches('"'))
-                .filter(|k| !k.is_empty() && !k.contains(']') && !k.contains('}'))
-                .collect();
-            assert!(keys.contains(&"title"), "{sec}: {keys:?}");
-            for key in keys {
-                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
-            }
-        }
     }
 
     #[test]
@@ -930,11 +857,6 @@ mod tests {
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
             (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
-            ),
-            (
                 "lanes.js",
                 "LANES_PRE",
                 format!("\"{}\"", crate::agent_lanes::LANES_PRE),
@@ -961,12 +883,12 @@ mod tests {
             (
                 "infra.js",
                 "MACHINE_TABLES",
-                prefixes(&crate::infra::MACHINE_TABLES),
+                prefixes(&hub_core::infra::page::MACHINE_TABLES),
             ),
             (
                 "infra.js",
                 "POOL_TABLES",
-                prefixes(&crate::infra::POOL_TABLES),
+                prefixes(&hub_core::infra::page::POOL_TABLES),
             ),
             (
                 "fleet.js",
@@ -1027,9 +949,6 @@ mod tests {
                 "{old}"
             );
         }
-        let ui = include_str!("../static/ui.js");
-        let rows = format!("const LOG_ROWS = {};", hub_core::layout::FOLD_ROWS);
-        assert!(ui.contains(&rows), "ui.js lacks {rows}");
     }
 
     #[test]
@@ -1332,8 +1251,7 @@ mod tests {
 
     #[test]
     fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
-        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
-        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        // A script listed twice redeclares its top-level consts; control registrations need VIEW_CTL.
         let srcs: Vec<&str> = INDEX
             .split("<script src=\"")
             .skip(1)
@@ -1348,7 +1266,9 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        assert!(at("/page.js") < at("/alerts.js"));
+        for script in ["/alerts.js", "/triage.js"] {
+            assert!(at("/page.js") < at(script), "page.js must precede {script}");
+        }
     }
 
     #[test]

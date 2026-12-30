@@ -111,7 +111,7 @@ load 'common'
   "$AQ" set own row=game:gm-3 pr=Org/game#5 >/dev/null
   run "$AQ" set own tags="pr:org/game#5"
   assert_failure
-  assert_output --partial "pr:org/game#5 is the PR own opened itself"
+  assert_output --partial "pr/org/game/5 is the PR own opened itself"
   # NEGATIVE CONTROL: another PR is no own PR.
   run "$AQ" set own tags="pr:Org/game#6"
   assert_success
@@ -291,7 +291,7 @@ load 'common'
   assert_success
   f="$(item queued forms)"
   [ -n "$f" ] || fail "forms is not queued"
-  [ "$(field "$f" tags)" = "ui hold:mac-desktop" ]
+  [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
   # No board gate, and the model is not charged a redo.
   assert_not_called "tag --add hold/"
@@ -316,7 +316,7 @@ load 'common'
   assert_not_called "ptask level --owner agent add"
   f="$(item queued hand)"
   [ -n "$f" ] || fail "hand is not queued"
-  [ "$(field "$f" tags)" = hold:mac-desktop ]
+  [ "$(field "$f" tags)" = hold/mac-desktop ]
   [ -z "$(field "$f" row)" ] || fail "a requeue filed a row"
 }
 
@@ -412,13 +412,13 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue forms --hold mac-desktop --class legal >/dev/null
   assert_not_called "tag --add hold/"
-  [ "$(field "$(item queued forms)" tags)" = "hold:mac-desktop desk:legal" ]
+  [ "$(field "$(item queued forms)" tags)" = "hold/mac-desktop desk:legal" ]
   # One class per item: a --class replaces the one it had.
   "$AQ" add --project game --running --slug legal --tags desk:legal "sign the terms" >/dev/null
   "$AQ" set legal row=game:gm-8 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" requeue legal --hold mac-desktop --class auth >/dev/null
-  [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
+  [ "$(field "$(item queued legal)" tags)" = "hold/mac-desktop desk:auth" ]
 }
 
 # ar-900: reap failed a live item on one agent-panel read, and the shepherd had to mv its file back by hand.

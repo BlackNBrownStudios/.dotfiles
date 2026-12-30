@@ -1,5 +1,5 @@
-//! The Flow tab: agent-queue's items as one table on the shared data-table component, the
-//! Infra Jobs style, read through `hub_core::queue`, the same reader and the same `QueueRow` as
+//! The Flow tab: agent-queue's items as one table (`hub_core::flow::items`, as agent-web draws it)
+//! on the shared data-table component, the Infra Jobs style, read through `hub_core::queue`, the same reader and the same `QueueRow` as
 //! agent-web's Flow tab. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
 //! `/ f s S x` are the shared table's keys; j/k pick a row (a done one too), Enter opens its
 //! detail, where `l` marks each record it names in turn (`Item::links`: session, project, row,
@@ -16,8 +16,8 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use hub_core::flow::backlog;
 use hub_core::flow::Rail;
+use hub_core::flow::{backlog, items};
 use hub_core::intake_review::{self, Review};
 use hub_core::item_history::History;
 use hub_core::links::Link;
@@ -28,16 +28,14 @@ use ratatui::text::{Line, Span};
 
 use crate::actmenu::{self, Menu};
 use crate::datatable::{DataTable, Took};
-use crate::fit::{clip_line, Table};
+use crate::fit::clip_line;
 use crate::flowline::{self, LineView};
 use crate::fmt::{clock, heading, run_said, Palette};
 use crate::pagedraw::Draw;
 use agent_core::fmt::{counted, dur_min, usd};
 
 pub mod acts;
-mod cells;
 mod inbox;
-use cells::{row, HEADER};
 
 /// What a key on the Flow tab asks the app to do.
 #[derive(Debug, PartialEq)]
@@ -447,16 +445,16 @@ impl QueueView {
     /// `m`: tick the selected inbox line for Apply, or untick it; a line with no kept answer, or
     /// one no sweep reads, says why it cannot be.
     fn approve(&mut self, q: &Queue, c: &[Candidate], now: i64) {
-        match self.selected_line(q, c, now) {
-            Some(l) if l.off || l.hash.is_none() => {
-                self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
-            }
-            Some(l) => {
-                let h = l.hash.clone().unwrap_or_default();
+        let picked = self
+            .selected_line(q, c, now)
+            .map(|l| (acts::unkept(l), l.hash.clone()));
+        match picked {
+            Some((None, Some(h))) => {
                 if !self.approved.remove(&h) {
                     self.approved.insert(h);
                 }
             }
+            Some((why, _)) => self.said = why.map(|w| Err(w.full().to_string())),
             None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
         }
     }
@@ -636,37 +634,13 @@ fn detail(
     out
 }
 
-/// The table's lines (header first), one per drawn row, columns dropped by priority to fit `w`:
-/// PLAN, MODE, ACCT, SIZE, KIND go first, then WAIT, ROW, FROM, RUN, SESSION, CI, LANDS, PR, IN; STATE, TITLE,
-/// `#`, PROJECT, PRIORITY and HOLD stay longest.
+/// The table's lines (header first), one per drawn row: `flow::items`' description of the picked
+/// chip's columns over the rows as task rows, fitted by the page drawer.
 fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
-    Table {
-        header: HEADER.to_vec(),
-        rows: rows.iter().map(|r| row(r, p)).collect(),
-        keep: vec![
-            4, 0, 2, 3, 5, 7, 10, 19, 18, 17, 9, 6, 11, 8, 12, 13, 14, 15, 16,
-        ],
-        flex: Some(1),
-        flexmin: 20,
-        flexkeep: true,
-        right: vec![0, 7, 8, 9],
-        cap: vec![
-            (2, 18),
-            // HOLD: room for `after ar-12074`, so an 80-column pane still has the column.
-            (5, 14),
-            (6, 8),
-            // PR: room for `home-config#875 +2`, an item landed in several repos.
-            (10, 20),
-            (11, 10),
-            (12, 8),
-            (14, 10),
-            (16, 20),
-            // LANDS: `lands ~12-31 14:20`.
-            (19, 18),
-        ],
-        mark: v.table.mark::<QueueRow>(),
-    }
-    .fit(w, p.head())
+    let rows: Vec<tasks::Row> = rows.iter().map(tasks::queue_row).collect();
+    let rows: Vec<&tasks::Row> = rows.iter().collect();
+    let t = items::table(&rows, &v.table.view.state, None, "");
+    Draw::plain(p, w).own_grid(&t)
 }
 
 /// What the rail draws from: the rail, whether Grafana is there for its graph link, and today's
@@ -769,6 +743,23 @@ pub fn page(
     }
     let sel_at = at_line.or(folds(&mut out, rows.len(), (more, cand_at), v, cands, p, w));
     (out, menu_at.or(sel_at))
+}
+
+/// Stats' tables, drawn under the page's folds (`App::flow_stats`): the stages, then the lanes in
+/// their fold (open here, since it has no key), as hub-core describes them; nothing until the
+/// snapshot answers.
+pub fn stats(sections: &[hub_core::view::Section], p: Palette, w: usize) -> Vec<Line<'static>> {
+    if sections.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![
+        Line::raw(""),
+        clip_line(heading("STATS", String::new(), p), w),
+    ];
+    for s in sections {
+        out.extend(Draw::plain(p, w).parts_lines(&s.parts));
+    }
+    out
 }
 
 /// An open menu stands where the status line does; its first line's index, which the page keeps
