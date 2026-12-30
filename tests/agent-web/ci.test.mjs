@@ -413,12 +413,12 @@ const ttable = (o = {}) => ({ q: "", state: "", sort: "", dir: "", total: 2, sho
 const SAYS = "5 tests in 2 suites: 1 failed, 1 skipped, 3 passed";
 const TOTALS = { suites: 2, tests: 5, passed: 3, failed: 1, skipped: 1, failed_suites: 1, time: 2 };
 // A suite as hub-core's lane table describes it (infra::page::suites): keyed by run, tier and file.
-const SCOLS = [{ key: "state", name: "state" }, { key: "tier", name: "tier" }, { key: "suite", name: "suite", flex: 16 },
-  ...["tests", "failed", "quarantined", "skipped", "time"].map((key) => ({ key, name: key, num: true }))];
+const SCOLS = [{ key: "suite", name: "suite", flex: 16 }, { key: "state", name: "state" }, { key: "tier", name: "tier" },
+  ...["tests", "failed", "quarantined", "skipped", "time"].map((key) => ({ key, name: key, num: true, ...(key === "failed" ? { named: true } : {}) }))];
 const tone = (v, t) => (t && t !== "plain" ? { v, tone: t } : { v });
 const srowOf = (o = {}, time = "1.25s", run = 9) => {
   const s = suite(o);
-  return { key: `${run}|${s.tier}|${s.suite}`, opens: false, cells: [tone(s.state, s.level === "ok" ? "plain" : s.level), { v: s.tier }, { v: s.suite }, { v: String(s.tests) },
+  return { key: `${run}|${s.tier}|${s.suite}`, opens: false, cells: [{ v: s.suite }, tone(s.state, s.level === "ok" ? "plain" : s.level), { v: s.tier }, { v: String(s.tests) },
     tone(String(s.failed), s.failed ? "bad" : "dim"), tone(String(s.quarantined), s.quarantined ? "warn" : "dim"), tone(String(s.skipped), "dim"), { v: time }] };
 };
 const TROWS = [srowOf(), srowOf({ tier: "ui", suite: "c.bats", tests: 1, passed: 1, failed: 0, skipped: 0, state: "passed", level: "ok" }, "1m")];
@@ -464,7 +464,7 @@ test("the Tests section draws the run's totals, its picker and each suite", () =
   assert.match(run("testsTiles")(tdata()), /<span class="tl">tests<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
   assert.equal(run("testsTiles")(tdata({ lanes: [] })), "", "no lane, no tile");
   assert.match(b, /<select data-twin="run" aria-label="CI run of test"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
-  assert.match(b, /<tr class="click" data-key="9\|unit\|a\.bats"><td class="bad"><span class="muted">\+<\/span> failed<\/td><td>unit<\/td><td class="wrap">a\.bats<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td><\/tr>/);
+  assert.match(b, /<tr class="click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td class="bad">failed<\/td><td>unit<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td><\/tr>/);
   assert.match(b, /<td class="n muted">0<\/td><td class="n">1m<\/td>/);
   assert.doesNotMatch(b, /5 tests in 2 suites/, "a lone lane's counts are the TESTS tile's, never a second line");
 });
@@ -483,7 +483,7 @@ test("two lanes draw two headed blocks, each with its own run line, counts and s
   assert.match(b, /<option value="5">main abc1234 nightly green/, "the nightly is named");
   assert.match(b, /34 tests in 1 suite: 0 failed, 1 skipped, 33 passed/);
   assert.equal((b.match(/<table class="tbl">/g) || []).length, 2, "a table for each lane");
-  assert.ok(b.indexOf("sec-tests-0") < b.indexOf(">a.bats<") && b.indexOf(">a.bats<") < b.indexOf("sec-tests-1") && b.indexOf("sec-tests-1") < b.indexOf(">p.Play<"));
+  assert.ok(b.indexOf("sec-tests-0") < b.indexOf(" a.<wbr>bats<") && b.indexOf(" a.<wbr>bats<") < b.indexOf("sec-tests-1") && b.indexOf("sec-tests-1") < b.indexOf(" p.<wbr>Play<"));
 });
 
 test("a pick in one lane keeps the runs another lane was pinned to, and a lane left alone follows its default", () => {
@@ -509,7 +509,7 @@ test("a lane with no finished run keeps its name and says why, with no picker an
 test("a lane lists its suites in the order the server sends, the failed first", () => {
   showTests(tdata({ lanes: [lane({ rows: [srowOf({ suite: "bad.bats" }), srowOf({ suite: "ok.bats", failed: 0, state: "passed", level: "ok" })] })] }));
   const b = tests_.innerHTML;
-  assert.ok(b.indexOf(">bad.bats<") < b.indexOf(">ok.bats<"));
+  assert.ok(b.indexOf(" bad.<wbr>bats<") < b.indexOf(" ok.<wbr>bats<"));
 });
 
 test("the counts of every lane add up in the tests tile and match the lanes' own", () => {
@@ -520,13 +520,13 @@ test("the counts of every lane add up in the tests tile and match the lanes' own
 
 test("a suite whose failures are all quarantined is amber, and its tests say quarantined", async () => {
   showTests(tdata({ lanes: [lane({ rows: [srowOf({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
-  assert.match(tests_.innerHTML, /<td class="warn"><span class="muted">\+<\/span> quarantined<\/td><td>unit<\/td><td class="wrap">a\.bats<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
+  assert.match(tests_.innerHTML, /<td class="wrap"><span class="muted">\+<\/span> a\.<wbr>bats<\/td><td class="warn">quarantined<\/td><td>unit<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
   cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="cchip state warn">Quarantined<\/span> held one/);
   assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">quarantined<\/span><span class="tv">1<\/span><\/button>/);
-  assert.match(tests_.innerHTML, /<tr class="sel click" data-key="9\|unit\|a\.bats"><td class="warn"><span class="muted">-<\/span> /, "the opened suite is marked");
+  assert.match(tests_.innerHTML, /<tr class="sel click" data-key="9\|unit\|a\.bats"><td class="wrap"><span class="muted">-<\/span> a\.<wbr>bats<\/td><td class="warn">/, "the opened suite is marked");
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 
@@ -537,7 +537,7 @@ test("the Quarantine table lists each held test under each lane's line with its 
   assert.match(b, /<h2 class="sec" id="sec-quarantine">Quarantine <span class="n">2<\/span><\/h2>/);
   assert.match(b, /<div class="cline cbody"><span class="bad">unity-core-playground: 2 quarantined[^<]*<\/span> <a href="https:\/\/github.com\/o\/play\/actions\/runs\/43215863750"[^>]*>nightly<\/a>/);
   assert.match(b, /<div data-tbl="q">.*id="qtn-q"/s);
-  assert.match(b, /<td class="wrap">P\.Gone<\/td><td><a [^>]*href="#projects\?q=unity-core-playground"[^>]*>unity-core-playground<\/a><\/td><td><a [^>]*href="#tasks\?q=id:=ucp-1"[^>]*>ucp-1<\/a><\/td><td>2026-11-10<\/td><td class="n bad">ended<\/td><td class="muted">failing<\/td>/);
+  assert.match(b, /<td class="wrap">P\.<wbr>Gone<\/td><td><a [^>]*href="#projects\?q=unity-core-playground"[^>]*>unity-core-playground<\/a><\/td><td><a [^>]*href="#tasks\?q=id:=ucp-1"[^>]*>ucp-1<\/a><\/td><td>2026-11-10<\/td><td class="n bad">ended<\/td><td class="muted">failing<\/td>/);
   assert.match(b, /<td class="n">8d<\/td><td class="ok">now passing<\/td>/);
   assert.match(b, /data-ts="ended"/);
   // no run picked still lists the quarantine

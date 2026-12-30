@@ -813,15 +813,15 @@ const pipelines = {
 // Tests: hub_core::junit's suites of the picked run of one repo's test workflow, and the quarantine.
 const testRun = (id, o = {}) => ({ repo: "studio/game-core-playground", id, attempt: 1, branch: "main", sha: "abc1234", title: TEXT[4], state: "red", level: "bad", started: ago(90), prs: [], url: "https://github.com/studio/game-core-playground/actions/runs/1", ...o });
 const suite = (i) => ({ tier: pick(["EditMode", "PlayMode"], i), suite: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests`, tests: 40 + i, passed: 38 + i - (i % 2), failed: i % 2, quarantined: 0, skipped: 1, time: 60 + i * 12.5, state: i % 2 ? "failed" : "passed", level: i % 2 ? "bad" : "ok" });
-const TEST_COLS = ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"];
-const laneSuiteRow = (run) => (s, i) => vrow([{ v: s.state, tone: s.level === "bad" ? "bad" : "plain" }, s.tier, { v: s.suite, tip: s.suite }, String(s.tests), { v: String(s.failed), tone: s.failed ? "bad" : "dim" }, { v: "0", tone: "dim" }, { v: String(s.skipped), tone: "dim" }, `${Math.round(s.time / 60)}m`], { key: `${run}|${s.tier}|${s.suite}`, opens: false });
+const TEST_COLS = ["suite", "state", "tier", "tests", "failed", "quarantined", "skipped", "time"];
+const laneSuiteRow = (run) => (s, i) => vrow([{ v: s.suite, tip: s.suite }, { v: s.state, tone: s.level === "bad" ? "bad" : "plain" }, s.tier, String(s.tests), { v: String(s.failed), tone: s.failed ? "bad" : "dim" }, { v: "0", tone: "dim" }, { v: String(s.skipped), tone: "dim" }, `${Math.round(s.time / 60)}m`], { key: `${run}|${s.tier}|${s.suite}`, opens: false });
 // hub_core::infra::page::suites::lane_table: the lane's head, its suite rows and its view.
 const testLane = (workflow, runs, suites, { says, tone = "bad", note = null } = {}) => ({
   workflow, run: runs[0] || null, pinned: false, runs, fold: null, note, errors: [],
   table: {
     pre: "t", id: "tst", head: { name: shown("title", workflow.replace(/\.ya?ml$/, "")), count: String(suites.length), tone, ...(says ? { says: shown("note", says) } : {}) },
     view: table(suites.length, TEST_COLS, ["all", "failed", "quarantined", "skipped", "passed"], {}),
-    cols: [...vcols(["state", "tier"]), { key: "suite", name: "suite", flex: 16 }, ...vcols(["tests", "failed", "quarantined", "skipped", "time"], ["tests", "failed", "quarantined", "skipped", "time"])],
+    cols: [{ key: "suite", name: "suite", flex: 16 }, ...vcols(["state", "tier"]), ...vcols(["tests", "failed", "quarantined", "skipped", "time"], ["tests", "failed", "quarantined", "skipped", "time"]).map((c) => (c.key === "failed" ? { ...c, named: true } : c))],
     rows: suites.map(laneSuiteRow(runs[0]?.id)),
     ...(suites.length ? {} : { empty: shown("note", `${workflow}: no finished run in the ledger`) }),
   },

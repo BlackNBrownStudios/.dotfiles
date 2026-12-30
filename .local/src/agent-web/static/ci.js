@@ -533,9 +533,6 @@ const cas = tblTab({
 });
 const shutSuite = () => Object.assign(cas, { run: null, tier: "", suite: "", key: null, data: null, err: null });
 
-// A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed
-// the columns after it off a 1400px page: it may break after each dot.
-const dotted = (s) => esc(s).replace(/\./g, ".<wbr>");
 // A suite's key is its run, tier and file (hub-core suites::suite_key): two lanes can run a file of
 // the same name.
 const suiteOf = (key) => { const [run, tier, ...file] = key.split("|"); return { run: Number(run), tier, suite: file.join("|") }; };

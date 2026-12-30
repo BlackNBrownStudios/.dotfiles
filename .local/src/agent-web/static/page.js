@@ -29,14 +29,19 @@ const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.lab
 const VIEW_CTL = {};
 const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
 
+// A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed
+// the columns after it off a 1400px page: it may break after each dot.
+const dotted = (s) => esc(s).replace(/\./g, ".<wbr>");
+
 // A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
-// hover when cut, then the runs and the control after it.
+// hover when cut, then the runs and the control after it. A column that wraps may break a dotted
+// name after each dot.
 function viewCell(c, col) {
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
   const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
-  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : esc(c.v);
+  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.flex ? dotted(c.v) : esc(c.v);
   const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
   return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}${more}${c.ctl ? viewCtl(c.ctl, true) : ""}</td>`;

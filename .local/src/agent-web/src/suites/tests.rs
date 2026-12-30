@@ -138,7 +138,7 @@ fn a_chip_and_the_tier_filter_keep_the_totals_of_the_whole_run() {
         },
     );
     assert_eq!(lane(&v)["table"]["rows"].as_array().unwrap().len(), 1);
-    assert_eq!(lane(&v)["table"]["rows"][0]["cells"][2]["v"], "a.bats");
+    assert_eq!(lane(&v)["table"]["rows"][0]["cells"][0]["v"], "a.bats");
     assert_eq!(lane(&v)["table"]["view"]["total"], 3);
     let v = body(
         Some(&red()),
@@ -147,7 +147,7 @@ fn a_chip_and_the_tier_filter_keep_the_totals_of_the_whole_run() {
             ..Default::default()
         },
     );
-    assert_eq!(lane(&v)["table"]["rows"][0]["cells"][2]["v"], "c.bats");
+    assert_eq!(lane(&v)["table"]["rows"][0]["cells"][0]["v"], "c.bats");
     assert_eq!(v["table"]["facets"][0]["key"], "tier");
     assert!(
         lane(&v)["table"]["view"]["facets"]
@@ -288,7 +288,7 @@ fn a_project_with_two_lanes_draws_two_lanes_each_on_its_latest_nightly() {
         3,
         "each lane lists its own runs"
     );
-    assert_eq!(lanes[1]["table"]["rows"][0]["cells"][2]["v"], "run5.bats");
+    assert_eq!(lanes[1]["table"]["rows"][0]["cells"][0]["v"], "run5.bats");
     assert_eq!(v["totals"]["suites"], 2, "the totals add the lanes up");
     assert_eq!(v["totals"]["failed"], 2);
     assert_eq!(v["table"]["total"], 2, "the bar counts every lane's suites");
@@ -473,15 +473,15 @@ fn a_failure_the_runs_repo_holds_in_quarantine_is_amber_not_red() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["cells"][2]["v"] == name)
+            .find(|r| r["cells"][0]["v"] == name)
             .cloned()
             .unwrap()
     };
-    assert_eq!(row("A")["cells"][0]["v"], "quarantined");
-    assert_eq!(row("A")["cells"][0]["tone"], "warn");
+    assert_eq!(row("A")["cells"][1]["v"], "quarantined");
+    assert_eq!(row("A")["cells"][1]["tone"], "warn");
     assert_eq!(row("A")["cells"][5]["v"], "1");
     assert_eq!(
-        row("G")["cells"][0]["v"],
+        row("G")["cells"][1]["v"],
         "failed",
         "a test past its end is red again"
     );

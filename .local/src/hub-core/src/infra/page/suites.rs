@@ -49,9 +49,9 @@ fn suite_row(run: u64, s: &Suite) -> Row {
         opens: Some(false),
         kind: Kind::Plain,
         ..Row::of(vec![
+            Cell::new(&s.suite),
             Cell::tone(&s.state, Tone::level(s.level)),
             Cell::new(&s.tier),
-            Cell::new(&s.suite),
             Cell::new(&s.tests.to_string()),
             count(s.failed, Tone::Bad),
             count(s.quarantined, Tone::Warn),
@@ -78,14 +78,12 @@ pub fn lane_table(
     } else {
         Tone::Plain
     };
-    let count = run.map(|_| {
-        if t.shown == t.total {
-            t.total.to_string()
-        } else {
-            format!("{} of {}", t.shown, t.total)
-        }
+    let says = (run.is_some() && among).then(|| totals.says());
+    // A lane with no run has no rows to count.
+    let head = super::head(lane_name(workflow), &t, tone, says.as_deref()).map(|h| Head {
+        count: h.count.filter(|_| run.is_some()),
+        ..h
     });
-    let says = (run.is_some() && among).then(|| Shown::note_kept(&totals.says()));
     let empty = match run {
         None => format!("{workflow}: no finished run in the ledger"),
         Some(_) if t.total > 0 => "No suites match.".into(),
@@ -94,19 +92,13 @@ pub fn lane_table(
     Table {
         pre: PRE,
         id: "tst",
-        head: Some(Head {
-            name: Shown::title(lane_name(workflow)),
-            count,
-            tone,
-            says,
-            fold: None,
-        }),
+        head,
         cols: vec![
+            Col::new("suite", "suite", false, 0).flex(16),
             Col::new("state", "state", false, 1),
             Col::new("tier", "tier", false, 4),
-            Col::new("suite", "suite", false, 0).flex(16),
             Col::new("tests", "tests", true, 3),
-            Col::new("failed", "failed", true, 2),
+            Col::new("failed", "failed", true, 2).named(),
             Col::new("quarantined", "quarantined", true, 5),
             Col::new("skipped", "skipped", true, 6),
             Col::new("time", "time", true, 7),

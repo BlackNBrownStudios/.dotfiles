@@ -825,7 +825,7 @@ pub mod tests {
             "the ended test is first: {all:?}"
         );
         assert!(all[4].contains("B.t1") && all[4].contains("19d"), "{all:?}");
-        assert_eq!(all[5], "  +1 older", "{all:?}");
+        assert_eq!(all[5], "  +1 more", "{all:?}");
         assert!(quarantine(&fixture(), p, 140, 2).is_empty());
         let bad = Builds {
             quarantine_error: Some(hub_core::display::Shown::note(
