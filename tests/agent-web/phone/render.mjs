@@ -401,6 +401,11 @@ function rowCards({ row: selector, cards, strip }) {
         if (look.backgroundColor === "rgba(0, 0, 0, 0)" || !parseFloat(look.borderTopLeftRadius)) faults.add(`the state "${status.textContent.trim()}" is not a pill`);
         at.push([box.right - b.right, b.top - box.top]);
       }
+      // A state word (a PR's PASS, FAIL, PENDING) marked data-whole is never cut: not ellipsized, not past its fact's edge.
+      for (const w of tr.querySelectorAll("[data-whole]")) {
+        const fact = w.closest("[data-role=glance]") || w, wb = w.getBoundingClientRect(), fb = fact.getBoundingClientRect();
+        if (wb.width && (w.scrollWidth > w.clientWidth + 1 || wb.right > fb.right + 0.5)) faults.add(`a state word is cut: "${w.textContent.trim().slice(0, 40)}" (${Math.round(w.scrollWidth)}/${Math.round(w.clientWidth)} wide, right ${Math.round(wb.right)} of ${Math.round(fb.right)})`);
+      }
       if (!tr.classList.contains("tx") && facts.length) {
         const mids = facts.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
         if (mids.some((m) => !near(m, mids[0])) || facts.some((e) => e.getBoundingClientRect().height > 30)) faults.add("the facts take more than one line");
