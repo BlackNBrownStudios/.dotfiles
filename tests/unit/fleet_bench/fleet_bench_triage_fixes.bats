@@ -130,8 +130,8 @@ final_item() {
 }
 
 # 2026-11-24 (ar-5294): ar-3447 closed recording #3091, whose merge ar-2940's landing recorded, so it
-# had no merged:, and triage read it as an owner waiting on a merge: playground-train-stuck tripped
-# again and went 17h with no item while 44 PRs waited in landing-queue.
+# had no merged:, and triage read it as an owner waiting on a merge: the watch tripped again and
+# went 17h with no item.
 @test "triage: a closed fix that records a PR with no merge is a try that did not hold, not an owner" {
   log_triage_setup
   lock_route

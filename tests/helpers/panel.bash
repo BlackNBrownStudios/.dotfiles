@@ -100,8 +100,9 @@ panel_conf_bindings() {
         key = F[i]; break
       }
 
-      # The command is the last quoted string on the line.
+      # The command is the last quoted string on the line, before the brace that may close its branch.
       cmd = line
+      sub(/[[:space:]]*}[[:space:]]*$/, "", cmd)
       if (match(cmd, /"[^"]*"[[:space:]]*$/))      { cmd = substr(cmd, RSTART + 1, RLENGTH - 2); sub(/[[:space:]]+$/, "", cmd) }
       else if (match(cmd, /'"'"'[^'"'"']*'"'"'[[:space:]]*$/)) { cmd = substr(cmd, RSTART + 1, RLENGTH - 2); sub(/[[:space:]]+$/, "", cmd) }
       else cmd = "-"
