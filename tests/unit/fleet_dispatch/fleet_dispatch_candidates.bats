@@ -327,7 +327,7 @@ load 'main'
   # Committed work: no judge call and no verdict, yet it is queued.
   run grep -c 'judge called' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  [[ " $(item_tags ga-1) " == *" rbw:infra/x "* ]]
+  [[ " $(item_tags ga-1) " == *" rbw/infra/x "* ]]
   run grep -c 'ptask game --owner agent tag --remove rbw/infra/x ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")" "- [/] fix(game): wire the keys $T <!-- id:ga-1 -->"
@@ -351,7 +351,7 @@ load 'main'
   assert_output 'notes ingest record --stage promote --action promoted --from game --id ga-2 --item ga-2 --to queued --by fleet-dispatch -- fix(game): the door'
 }
 
-@test "row gates: a gate's value keeps its case: #rbw/infra/Key waits on Key, not key, and its item holds rbw:infra/Key" {
+@test "row gates: a gate's value keeps its case: #rbw/infra/Key waits on Key, not key, and its item holds rbw/infra/Key" {
   # notes lower-cases .tags; read from there, every #ask/<id> gate named no ask (2026-11-18).
   project game beta "$SANDBOX/repos/game"
   gate_rbw
@@ -362,7 +362,7 @@ load 'main'
   printf 'infra\tKey\n' > "$NOTES_FIXTURE/rbw.list"
   GATES_LOADED=''; load_gates
   DRY=0 JUDGE_RC='' fill_day
-  [[ " $(item_tags ga-1) " == *" rbw:infra/Key "* ]]
+  [[ " $(item_tags ga-1) " == *" rbw/infra/Key "* ]]
   run grep -c 'ptask game --owner agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
@@ -388,8 +388,8 @@ load 'main'
   GATES_LOADED=''; load_gates
   DRY=0 JUDGE_RC='' fill_day
   # The item keeps the gate, and agent-queue reads the same grant at its start.
-  [[ " $(item_tags ga-1) " == *" hold:critical "* ]]
-  [[ " $(item_tags ga-2) " == *" hold:critical "* ]]
+  [[ " $(item_tags ga-1) " == *" hold/critical "* ]]
+  [[ " $(item_tags ga-2) " == *" hold/critical "* ]]
   run ls "$AGENT_QUEUE_DIR"/*/*-ga-3.md
   assert_failure
 }
@@ -672,7 +672,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "ga-1") | .blocked | join("; ")' <<<"$output")" 'waits on ask a1 (pending)'
   gate_ask a1 answered judge
   DRY=0 JUDGE_RC='' fill_day
-  [[ " $(item_tags ga-1) " == *" ask:a1 "* ]]
+  [[ " $(item_tags ga-1) " == *" ask/a1 "* ]]
 }
 
 @test "row gates: a gate read that fails starts no board row, and says so" {

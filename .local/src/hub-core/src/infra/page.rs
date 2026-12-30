@@ -1,11 +1,13 @@
 //! Infra's Machines inner tab described once (`view`): the headline tiles, the Space table, the
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
-//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`), and
-//! Providers is its own read's (`providers_section`). The CI runners section is `ci.rs`.
+//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`),
+//! Providers is its own read's (`providers_section`), a machine page's lists are `machine`'s and the
+//! CI runners section is `ci.rs`.
 
 use crate::machine_page::GIB;
-use agent_core::fmt::{counted, dash, dur_secs, pct};
+use agent_core::fmt::{counted, dur_secs, pct};
+use fleet_tools::text::dash;
 
 use super::Infra;
 use crate::ci::Queued;
@@ -512,12 +514,12 @@ fn queued_row(q: &Queued, pool_href: Option<String>) -> Row {
         Cell::tone(&q.job, tone),
         Cell {
             href: pool_href,
-            ..Cell::new(&dash(&q.pool))
+            ..Cell::new(dash(&q.pool))
         },
-        Cell::new(&dash(&q.reference())),
+        Cell::new(dash(&q.reference())),
         Cell::new(&q.n.to_string()),
         Cell::new(&dur_secs(q.wait as f64)),
-        Cell::new(&dash(&q.labels.join(", "))),
+        Cell::new(dash(&q.labels.join(", "))),
         Cell::tone(&can, tone),
         Cell::new(&starts),
     ])
@@ -597,7 +599,9 @@ pub fn pool_page_of(
     ]
 }
 
+mod machine;
 mod providers;
+pub use machine::{machine_page_of, MachineOpts, MACHINE_TABLES};
 pub use providers::providers_section;
 
 #[cfg(test)]

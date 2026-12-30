@@ -19,7 +19,7 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-use agent_core::fmt::dash;
+use fleet_tools::text::dash;
 
 /// One lane: a harness and model, with what its real work says.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -59,7 +59,7 @@ impl Lane {
     pub fn cell(&self, col: &str) -> String {
         match col {
             "harness" => self.harness.clone(),
-            "model" => dash(&self.model),
+            "model" => dash(&self.model).into(),
             "items" => num(self.items),
             "landed" => self
                 .landed

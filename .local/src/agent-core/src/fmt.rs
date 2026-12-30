@@ -145,15 +145,6 @@ pub fn age_weeks(secs: i64) -> String {
     }
 }
 
-/// A word for a cell, or - when it is blank.
-pub fn dash(s: &str) -> String {
-    if s.is_empty() {
-        "-".into()
-    } else {
-        s.to_string()
-    }
-}
-
 /// A ratio as a whole percent, or - when it is unread.
 pub fn pct(v: Option<f64>) -> String {
     v.map_or("-".into(), |v| format!("{:.0}%", v * 100.0))

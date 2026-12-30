@@ -3,7 +3,8 @@
 //! CI machine and the runners table, folded until `e`. hub-tui's `pagedraw` and agent-web's
 //! `page.js` only draw it.
 
-use agent_core::fmt::{counted, dash, dur_secs, pct};
+use agent_core::fmt::{counted, dur_secs, pct};
+use fleet_tools::text::dash;
 
 use super::{head, link, pre, state_cell, table_id, Infra, Opts};
 use crate::ci::{Ci, Slot};
@@ -200,15 +201,15 @@ fn runners_table(shown: &[&Slot], t: Summary) -> Table {
                 Cell::new(&r.state),
                 Cell {
                     href: link(&t, i, "pool"),
-                    ..Cell::tone(&dash(&r.pool), Tone::Dim)
+                    ..Cell::tone(dash(&r.pool), Tone::Dim)
                 },
                 match r.late {
                     true => Cell::tone(&format!("{}!", secs(r.ran)), Tone::Warn),
                     false => Cell::new(&secs(r.ran)),
                 },
                 Cell::tone(&secs(r.usual), Tone::Dim),
-                Cell::new(&dash(&r.job)),
-                Cell::tone(&dash(&r.reference()), Tone::Dim),
+                Cell::new(dash(&r.job)),
+                Cell::tone(dash(&r.reference()), Tone::Dim),
             ])
         })
         .collect();
