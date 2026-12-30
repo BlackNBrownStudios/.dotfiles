@@ -2,7 +2,6 @@
 # worktree.sh and srt placeholders: the empty files srt (sandbox-runtime) makes as bwrap mount
 # points and leaves behind when it dies uncleanly are not work, and reap and recycle remove them.
 # One of the tests/unit/worktree/*.bats files; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 8 (estimated: eight small cases; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

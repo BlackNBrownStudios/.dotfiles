@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # forge-pr.sh: the Forgejo API call under so_forgejo_pr, so_branch_prs and fleet-dispatch's grant read.
-# shard-seconds: 2
 
 setup() {
   load '../vendor/bats-support/load'

@@ -521,7 +521,8 @@ span.warn { color: var(--b-stalled); }
 /* The tree chip: a story under its epic, a subtask under its story (--d is the row's depth, board.rs). */
 .tbl td.btitle[style] { padding-left: calc(var(--sp-3) + 3ch * var(--d)); }
 .tbl td.bepic { min-width: 12ch; max-width: 28ch; }
-.tbl td.bwhen { min-width: 9ch; max-width: 18ch; }
+/* A blocked row says why in words, so this one breaks between them unless a word is wider than the column. */
+.tbl td.bwhen { min-width: 9ch; max-width: 18ch; overflow-wrap: break-word; }
 .tbl .bt { font-weight: 600; font-size: var(--fs-md); }
 .tbl .bsum { font-size: var(--fs-xs); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Projects: the opened row, under its line (board.js). The record stays in view when the table scrolls sideways. */
@@ -534,8 +535,7 @@ span.warn { color: var(--b-stalled); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .tbl tr.wdet .tbl { margin-top: var(--sp-2); }
-/* Schedules (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
-.sched { container-type: inline-size; }
+/* An open row's detail reads at the box's width, however far the table is scrolled. */
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 .sdet .why { white-space: pre-line; }
 /* An opened row's head (flow.js, queue.js): its identity and facts. */

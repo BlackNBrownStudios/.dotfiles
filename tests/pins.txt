@@ -1,6 +1,6 @@
 # Pins: a pull request that changes the path on the left also runs the fast-tier files on the right
 # (a `<tier>/<dir>/` entry is every bats file under it), beside tests/broad.txt and the files it edits
-# (tests.yml's "The shard's files"). List only tests that pin the path's own calls (a stub that asserts
+# (tests/pr-files.sh). List only tests that pin the path's own calls (a stub that asserts
 # its exact gh or git command text) or run its code through a program they name instead (agent-land runs
 # forge-pr), which a change there breaks without the PR editing them. Keep it small: a line costs every
 # PR that changes its path. Every path and target must exist (unit/ci_gate.bats).

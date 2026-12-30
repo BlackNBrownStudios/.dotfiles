@@ -2,7 +2,6 @@
 # fleet-dispatch, what a pass starts, what holds a waiting item (starved, stopped) and the stats verb.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 41 (estimated from the 162 s its source file measured over 102 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 bats_require_minimum_version 1.5.0

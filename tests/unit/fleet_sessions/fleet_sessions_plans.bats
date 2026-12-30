@@ -5,7 +5,6 @@
 # checklist in --json and --fresh, and three chains no Rust test joins (ar-475 sessions: to the phase hold, ar-3121 a gated board row, ar-3918 plan mode with no plan file).
 # The other verdicts are Rust's: .local/src/fleet/src/sessions/{bucket.rs,bucket/classifier_tests.rs,plan_items.rs,items.rs,own_prs.rs,proof.rs,close.rs,tick.rs}.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 20 (estimate after the P3b deletions; was 57 share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
