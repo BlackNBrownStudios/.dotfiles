@@ -650,13 +650,7 @@ impl Store {
             }
             return None;
         }
-        Some(
-            out.trim_end_matches('\n')
-                .rsplit('\n')
-                .next()
-                .unwrap_or("")
-                .to_string(),
-        )
+        Some(out.trim_end_matches('\n').rsplit('\n').next()?.to_string())
     }
 
     /// Runs under the lock, and on every add, so a store with no reader still settles its past-due
