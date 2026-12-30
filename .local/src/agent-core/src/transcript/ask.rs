@@ -9,8 +9,8 @@ use serde_json::Value;
 use super::read::{clip, own_turn, read, read_tail, str_of, tool_input};
 
 /// The transcript at `path` ends on the session asking the human something: `asks_human`.
-/// The Stop check (`stop-post.d/88-ask-filed.sh`) reads it through `agent-panel asks-human`
-/// to make the session file that ask.
+/// The Stop check's ask-filed step (`sessions stop`, fleet `stop_hook`) reads it to make the
+/// session file that ask.
 pub fn asks_human_at(path: &Path) -> bool {
     asks_human(&read_turn_end(path))
 }
@@ -353,6 +353,37 @@ fn open_plan(text: &str) -> Option<String> {
     input.get("plan")?.as_str().map(str::to_string)
 }
 
+/// The turn asked through a dialog: a main-thread AskUserQuestion or ExitPlanMode call after the
+/// last prompt the human typed (a user entry that is neither meta nor all tool results). The Stop
+/// check's ask-filed step passes such a turn, whose question the human answered in the window. One
+/// streamed pass over the whole file: the prompt may lie far above the tail.
+pub fn dialog_this_turn_at(path: &Path) -> bool {
+    let mut asked = false;
+    super::read::each_line(path, |l| {
+        let dialog = HUMAN_TOOLS.iter().any(|t| l.contains(t));
+        if !dialog && !l.contains("\"user\"") {
+            return;
+        }
+        let Some(v) = super::read::turn(l) else { return };
+        if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            return;
+        }
+        let blocks = super::read::content_blocks(&v);
+        if v.get("type").and_then(Value::as_str) == Some("user") {
+            let tool_results = v.pointer("/message/content").is_some_and(Value::is_array)
+                && blocks.iter().any(|b| str_of(b.get("type")) == "tool_result");
+            if v.get("isMeta").and_then(Value::as_bool) != Some(true) && !tool_results {
+                asked = false;
+            }
+        } else if blocks.iter().any(|b| {
+            str_of(b.get("type")) == "tool_use" && HUMAN_TOOLS.contains(&str_of(b.get("name")).as_str())
+        }) {
+            asked = true;
+        }
+    });
+    asked
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,5 +610,33 @@ mod tests {
         assert!(asks_human_at(&p));
         fs::remove_file(&p).ok();
         assert!(!asks_human_at(Path::new("/no/such/file.jsonl")));
+    }
+
+    #[test]
+    fn a_dialog_counts_only_after_the_last_typed_prompt() {
+        const PROMPT: &str = r#"{"type":"user","message":{"content":"go"}}"#;
+        const META: &str = r#"{"type":"user","isMeta":true,"message":{"content":"x"}}"#;
+        const RESULT: &str =
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"A"}]}}"#;
+        const SIDE: &str = r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","name":"AskUserQuestion","input":{}}]}}"#;
+        let tool = |name: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"{name}"}}]}}}}"#
+            )
+        };
+        let (ask, plan) = (tool("AskUserQuestion"), tool("ExitPlanMode"));
+        let cases: [(&[&str], bool); 6] = [
+            (&[PROMPT, &ask, RESULT], true),
+            (&[PROMPT, &plan, META], true),
+            (&[&ask, PROMPT], false),
+            (&[PROMPT, SIDE], false),
+            (&[PROMPT], false),
+            (&[&ask, RESULT, META, PROMPT, RESULT], false),
+        ];
+        for (lines, want) in cases {
+            let p = tmpfile("dialog", lines);
+            assert_eq!(dialog_this_turn_at(&p), want, "{lines:?}");
+            fs::remove_file(&p).ok();
+        }
     }
 }

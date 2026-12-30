@@ -40,9 +40,6 @@ enum Cmd {
         #[arg(long)]
         parked: bool,
     },
-    /// Exit 0 when the transcript's last word asks the human something (a question, a step for
-    /// them to take, or an open dialog), else 1. The Stop check that makes a session file its ask.
-    AsksHuman { transcript: PathBuf },
     /// Print a transcript's closed time by what it waited on, as one JSON object. The nightly
     /// session-outcomes run reads this, so the rule lives only in `time_use`.
     TimeUse { transcript: PathBuf },
@@ -185,13 +182,6 @@ fn main() -> anyhow::Result<()> {
         None => chooser::run_interactive(cli.query.as_deref()),
         Some(Cmd::Next) => chooser::run_next(),
         Some(Cmd::List { json, parked }) => chooser::run_list(json, parked),
-        Some(Cmd::AsksHuman { transcript }) => {
-            std::process::exit(if agent_core::transcript::asks_human_at(&transcript) {
-                0
-            } else {
-                1
-            })
-        }
         Some(Cmd::TimeUse { transcript }) => {
             println!(
                 "{}",

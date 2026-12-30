@@ -90,14 +90,7 @@ impl Sb {
             max: 3,
             notify: page,
         };
-        let out = run.check("sid-1", &self.tx, "/r/dotfiles")?;
-        let v = json::parse(&out).unwrap();
-        assert_eq!(v.str_at("decision"), "block");
-        assert!(
-            out.contains("\"decision\": \"block\""),
-            "pre-stop-checks greps the pretty form"
-        );
-        Some(v.str_at("reason").to_string())
+        run.check("sid-1", &self.tx, "/r/dotfiles")
     }
 }
 

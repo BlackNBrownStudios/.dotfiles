@@ -2,12 +2,13 @@
 //!
 //!   wind-down arm [--session]   record a spin-down request for THIS window, at
 //!                               <spin-down>/<session-id>.request (<project>.request with no id); the
-//!                               Stop hook (95-wind-down.sh) fires it after the Stop pipeline. --session
+//!                               Stop hook (`sessions stop`, [`stop_fire`]) fires it last. --session
 //!                               widens the close to the tmux session, unless a world manifest declares
 //!                               it (tmux-close). A Claude background session (`claude daemon`) has no
 //!                               window: arm records its job (scope=bg), and fire runs `claude stop`.
-//!   wind-down fire <sentinel>   the executor the Stop hook runs: saves the scrollback, then schedules
-//!                               a detached close so the hook exits before the window dies
+//!   wind-down fire <sentinel>   the executor the Stop hook's step runs in process: saves the
+//!                               scrollback, then schedules a detached close so the hook exits
+//!                               before the window dies
 //!   wind-down close --server S --pane %N --sid ID
 //!                               the same teardown for a session told to close that did not
 //!                               (fleet-shepherd close_refused): the sentinel is written as .fired
@@ -55,13 +56,49 @@ fn with_spin(f: impl FnOnce(PathBuf) -> i32) -> i32 {
     }
 }
 
+/// The Stop hook's wind-down step: fire this session's armed teardown (`<sid>.request`, or
+/// `<project>.request` with no id), unless the Stop's checks failed, which defers it to the next
+/// clean Stop. The sentinel becomes `.fired` first, so a second Stop does not fire it again; fire
+/// saves the scrollback and schedules a detached close, so the hook exits before the window dies.
+pub(crate) fn stop_fire(sid: &str, project: &str, failed: bool) {
+    if let Ok(spin) = agent_core::store_write_dir!("spin-down") {
+        fire_in(&spin, sid, project, failed);
+    }
+}
+
+/// [`stop_fire`] in the spin-down store at `spin`.
+fn fire_in(spin: &Path, sid: &str, project: &str, failed: bool) {
+    let stale = |n: &str| n.ends_with(".request") || n.ends_with(".fired");
+    crate::stop_hook::prune(spin, stale, crate::stop_hook::DAY);
+    let sentinel = spin.join(format!(
+        "{}.request",
+        if sid.is_empty() { project } else { sid }
+    ));
+    if !sentinel.is_file() {
+        return;
+    }
+    if failed {
+        eprintln!(
+            "wind-down deferred: stop-hook checks failing - will spin down on the next clean Stop."
+        );
+        return;
+    }
+    let tmp = agent_core::files::temp_beside(&sentinel);
+    if fs::copy(&sentinel, &tmp).is_err() {
+        return;
+    }
+    let _ = fs::rename(&sentinel, sentinel.with_extension("fired"));
+    fire::fire(spin, &tmp.to_string_lossy(), &mut false);
+    let _ = fs::remove_file(tmp);
+}
+
 /// A Claude session id: 8-4-4-4-12 hex.
 fn is_session_id(s: &str) -> bool {
     crate::shepherd::marks::session_id(s) && !s.bytes().any(|c| c.is_ascii_uppercase())
 }
 
 /// The project a path belongs to, as the Stop hook resolves it.
-fn project() -> String {
+pub(crate) fn project() -> String {
     let dir = crate::env_set("CLAUDE_PROJECT_DIR").unwrap_or_else(|| {
         std::env::current_dir()
             .map(|d| d.to_string_lossy().into_owned())

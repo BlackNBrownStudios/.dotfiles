@@ -1,5 +1,5 @@
 //! sessions: list, search and resume Claude sessions from the agent-facing registry that
-//! `sessions register` writes (register.rs, the Stop hook stop-post.d/80-session-register.cmd),
+//! the Stop hook `sessions stop` writes (register.rs, called from stop_hook),
 //! plus the running sessions every account's CLI reports.
 //!
 //! Registry: `{project}/sessions.jsonl` in the sessions store, one JSON line a session.
@@ -87,21 +87,27 @@ impl Env {
     }
 }
 
+/// The Stop hook's register step: this session's line in the registry, or why it was not written.
+pub(crate) fn register(payload: &str) -> Result<(), String> {
+    register::register(&Env::new()?, payload);
+    Ok(())
+}
+
 pub fn main(args: &[String]) -> i32 {
     // The SessionStart hook needs no registry, so a store it cannot resolve does not end it.
-    if args.first().map(String::as_str) == Some("preflight") {
-        return preflight::main(&args[1..]);
+    // The hooks (SessionStart, Stop, PostToolUse) need no registry, so a store they cannot resolve
+    // does not end them.
+    match args.first().map(String::as_str) {
+        Some("preflight") => return preflight::main(&args[1..]),
+        Some("stop") => return crate::stop_hook::main(&args[1..]),
+        Some("sync-plans") => return crate::stop_hook::plans::main(),
+        _ => {}
     }
     let env = match Env::new() {
         Ok(e) => e,
         Err(msg) => {
             eprintln!("{msg}");
-            // The Stop hook never holds a Stop: an exit of 2 there blocks the turn's end.
-            return if args.first().map(String::as_str) == Some("register") {
-                0
-            } else {
-                2
-            };
+            return 2;
         }
     };
     let sub = args.first().map_or("list", String::as_str);
@@ -134,7 +140,6 @@ pub fn main(args: &[String]) -> i32 {
         "_jump" => prompts::jump(&env, rest),
         "_read" => prompts::read(arg1, rest.get(1).map_or("", String::as_str)),
         "resume" => resume::resume(&env, rest),
-        "register" => register::register(&env),
         "-h" | "--help" | "help" => {
             eprintln!("{USAGE}");
             0

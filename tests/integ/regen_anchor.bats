@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# regen-anchor.sh + stop-post.d/87-regen-anchor.sh.
+# regen-anchor.sh (the Stop hook runs it each turn: the fleet crate's stop_hook/mod.rs regen_anchor).
 #
 # The generator existed for two months with NO caller, so its AUTO block went stale and
 # nothing said so -- a stale generated block and a fresh one render identically. These
@@ -19,7 +19,6 @@ setup() {
   sandbox_init basic
 
   REGEN="$REPO_ROOT/.claude/skills/memory/project-index/regen-anchor.sh"
-  HOOK="$REPO_ROOT/.claude/hooks/stop-post.d/87-regen-anchor.sh"
 
   # The script reads its libs from the STOWED path, which sandbox_init has rewritten.
   # md-splice.sh is already linked in there by sandbox_init; only project-name.sh needs
@@ -355,43 +354,6 @@ EOF2
 }
 
 # ── the stop hook ────────────────────────────────────────────────────────────
-
-@test "87-regen-anchor: refreshes the anchor for the session's project" {
-  seed_anchor
-  touch "$HOME/.agent/outcomes/proj/2026-08.jsonl"
-  # The DEPLOYED path, a stow link as on a real machine, which is what the hook reads. ~/.claude/skills stays flat
-  # however the repo is organised, and that stability is the point of it.
-  mkdir -p "$HOME/.claude/skills/project-index"
-  ln -s "$REGEN" "$HOME/.claude/skills/project-index/"
-  mkdir -p "$HOME/proj"
-
-  cat > "$MAP" <<EOF
-{ "paths": { "$HOME/proj": "proj" }, "trackers": {} }
-EOF
-
-  CLAUDE_PROJECT_DIR="$HOME/proj" run bash "$HOOK" </dev/null
-  assert_success
-  run cat "$ANCHOR"
-  assert_output --partial '2026-08.jsonl'
-}
-
-@test "87-regen-anchor: NEVER scaffolds an anchor for a project that has none" {
-  # A Stop hook that mints project files for every directory anyone opens is how
-  # ~/.agent filled with namespaces nobody reads.
-  mkdir -p "$HOME/.claude/skills/project-index" "$HOME/stranger"
-  ln -s "$REGEN" "$HOME/.claude/skills/project-index/"
-
-  CLAUDE_PROJECT_DIR="$HOME/stranger" run bash "$HOOK" </dev/null
-  assert_success
-  [ ! -f "$HOME/.agent/anchors/stranger.md" ]
-}
-
-@test "87-regen-anchor: exits 0 when the generator is missing" {
-  # Never block a Stop.
-  seed_anchor
-  CLAUDE_PROJECT_DIR="$HOME/proj" run bash "$HOOK" </dev/null
-  assert_success
-}
 
 @test "regen-anchor: the anchor carries no lessons digest; the preflight ranks lessons itself" {
   seed_anchor

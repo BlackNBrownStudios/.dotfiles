@@ -228,7 +228,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     ("RULES_CHANGED_GH_TIMEOUT", "60"),
     // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
     // (rules_gates.rs)
-    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run"),
+    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate .local/src/fleet/src/land/run .local/src/fleet/src/stop_hook"),
     ("GATE_HOOKS_DIR", ".claude/hooks"),
     // a line of its own, bash or Rust
     ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),

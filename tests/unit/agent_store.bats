@@ -363,7 +363,7 @@ sync_commit() {
 }
 
 @test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
-  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/ask-store.sh' && declare -F store_dir _as_real"
+  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh' && declare -F store_dir _as_real"
   assert_success
 }
 

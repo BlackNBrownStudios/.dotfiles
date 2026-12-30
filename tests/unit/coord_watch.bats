@@ -167,7 +167,7 @@ ev() { printf '%s\n' "$@" | "$CW" filter "$PLAN"; }
   assert_output 'merged ar-13 | '
 }
 
-# The armed mark is what stop-post.d/89-coord-watch.sh reads (2026-11-19: a coordinator ran ten hours unwatched).
+# The armed mark is what the Stop hook reads (coord_watch.rs unwatched) (2026-11-19: a coordinator ran ten hours unwatched).
 @test "follow mode records its pid and the plan under the session's mark while it runs, and removes it on exit" {
   local stubs="$SANDBOX/cw-stubs"; mkdir -p "$stubs"
   # The stub tail stands in for the record and ends the stream at once, after copying the live mark.

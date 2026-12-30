@@ -1,4 +1,4 @@
-//! `fleet-sessions empty-wakes`, the Stop hook (stop-post.d/86-empty-wakes.cmd): a session that
+//! The Stop hook's empty-wakes step (`sessions stop`, fleet stop_hook): a session that
 //! keeps waking on empty Monitor expiries is told to stop re-arming.
 //!
 //! A Monitor expires every 30 minutes at most, and its expiry is a turn that re-reads the whole
@@ -16,13 +16,13 @@
 //! coordinator is not exempt: its watch is a background `coord-watch --until` with no expiry, so a
 //! Monitor still expiring on it is the old loop (2026-11-23: four coordinators at 4 to 221
 //! expiries each, all waiting on asks), and its block names that arm. A real prompt that resets
-//! the count removes `spinning`. Always exits 0.
+//! the count removes `spinning`.
 
 use super::conf::Conf;
 use crate::json::{self, Value};
 use crate::shepherd::marks::{Ledger, Live};
 use std::fs;
-use std::io::{IsTerminal, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -36,37 +36,25 @@ const RECENT_LINES: usize = 200; // mechanism: a read size, the cheap first look
 /// What an empty expiry's notice says, up to the duration.
 const EXPIRED: &str = "Monitor expired after";
 
-pub fn main() -> i32 {
-    if std::env::var("CLAUDE_CODE_SESSION_ATTENDED").as_deref() != Ok("1") {
-        return 0;
-    }
-    let mut payload = String::new();
-    if !std::io::stdin().is_terminal() {
-        let _ = std::io::stdin().read_to_string(&mut payload);
-    }
-    let Some(p) = json::parse(&payload).filter(|p| !p.at("stop_hook_active").truthy()) else {
-        return 0;
-    };
+/// The Stop hook's empty-wakes step (`sessions stop`, fleet stop_hook): the block reason for an
+/// attended session's Stop payload, None to let the turn end.
+pub(crate) fn check(p: &Value) -> Option<String> {
     let (sid, transcript) = (
         p.str_at("session_id"),
         Path::new(p.str_at("transcript_path")),
     );
     if matches!(sid, "" | "." | "..") || sid.contains('/') || !transcript.is_file() {
-        return 0;
+        return None;
     }
-    let Ok(conf) = Conf::load() else { return 0 };
-    let state = agent_core::paths::state_dir("EMPTY_WAKE_STATE", "empty-wakes");
+    let conf = Conf::load().ok()?;
     let run = Run {
         ledger: conf.ledger(),
         live: &|| Live::read(&conf.panel),
-        state,
+        state: agent_core::paths::state_dir("EMPTY_WAKE_STATE", "empty-wakes"),
         max: MAX,
         notify,
     };
-    if let Some(block) = run.check(sid, transcript, p.str_at("cwd")) {
-        crate::call::emit(block);
-    }
-    0
+    run.check(sid, transcript, p.str_at("cwd"))
 }
 
 /// `agent-notify -p high`; false when it is not installed.
@@ -100,7 +88,7 @@ impl Run<'_> {
         let _ = self.ledger.label(sid, &[op.to_string()], &(self.live)());
     }
 
-    /// The block line to print, None to let the turn end; the label and markers updated either way.
+    /// The block reason, None to let the turn end; the label and markers updated either way.
     fn check(&self, sid: &str, transcript: &Path, cwd: &str) -> Option<String> {
         let paged = self.state.join(format!("{sid}.paged"));
         // Set on this run's first block: a page means a block was given and the session kept spinning.
@@ -151,13 +139,7 @@ impl Run<'_> {
              Waiting on a run or a PR: a background Bash command that exits on its end wakes you once, with no expiry. Then end the turn with no message."
         );
         // gate: hook-stop-empty-wakes
-        Some(
-            Value::obj(vec![
-                ("decision", Value::Str("block".into())),
-                ("reason", Value::Str(reason)),
-            ])
-            .to_pretty(),
-        )
+        Some(reason)
     }
 }
 

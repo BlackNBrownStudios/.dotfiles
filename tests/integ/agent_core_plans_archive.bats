@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-core plans archive (the fleet crate's core_cli/plans.rs): a stale project dir moves into _archive/, one level deeper, and its
-# entries are relative links into _live (85-sync-plans.sh). A link left as it was would point at
+# entries are relative links into _live (the fleet crate's stop_hook/plans.rs). A link left as it was would point at
 # _archive/_live and break silently, and archiving _live itself would empty the plan store.
 # A finished plan in _live (every phase done, untouched 14 days) moves to _archive/_live, its links with it.
 

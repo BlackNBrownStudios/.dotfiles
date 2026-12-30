@@ -89,6 +89,7 @@ pub mod shepherd;
 pub mod signals;
 pub mod sms;
 pub mod stage_check;
+pub mod stop_hook;
 pub mod stopped_line;
 pub mod store;
 pub mod store_fsck;

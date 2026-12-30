@@ -1,4 +1,4 @@
-//! `sessions register`, the Stop hook (stop-post.d/80-session-register.cmd): upsert this session's
+//! The Stop hook's register step (`sessions stop`, fleet stop_hook): upsert this session's
 //! line in `{project}/sessions.jsonl` of the sessions store, the registry every other verb reads.
 //!
 //! A session is registered when it edited, ran interactive, left its tree dirty or ran under
@@ -14,7 +14,6 @@ use agent_core::files::{self, Mode};
 use agent_core::forge::remote::git;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -31,15 +30,11 @@ const USAGE_KEYS: [&str; 7] = [
 /// How long a Stop waits on another writer's registry lock before writing anyway, as `flock -w 10` did.
 const LOCK_SECS: u64 = 10; // mechanism: the bash hook's wait, unmeasured
 
-pub(super) fn register(env: &Env) -> i32 {
-    let mut payload = String::new();
-    if !std::io::stdin().is_terminal() {
-        let _ = std::io::stdin().read_to_string(&mut payload);
-    }
-    if let Some(hook) = Hook::from_env(&payload) {
+/// Register the session the Stop payload names; the Stop hook (`sessions stop`) calls it each Stop.
+pub(super) fn register(env: &Env, payload: &str) {
+    if let Some(hook) = Hook::from_env(payload) {
         hook.register(&env.root, agent_core::now());
     }
-    0
 }
 
 /// One Stop's facts: the payload's, the environment's and the usage reader's.

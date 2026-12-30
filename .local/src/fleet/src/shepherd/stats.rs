@@ -62,7 +62,7 @@ impl Reader {
     }
 
     /// The ledger the shepherd writes: FLEET_SHEPHERD_DIR, else the shepherd store
-    /// (shepherd-stores.sh's LEDGER).
+    /// ($FLEET_SHEPHERD_DIR, else the shepherd store).
     pub fn at() -> Reader {
         Reader::new(agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"))
     }

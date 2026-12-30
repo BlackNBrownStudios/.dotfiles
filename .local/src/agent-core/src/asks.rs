@@ -14,8 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// `$AGENT_ASK_ROOT` when set and not empty, else `~/.agent/asks`: the Rust twin of
-/// `.local/lib/ask-store.sh` `ask_root`, which every shell reader calls.
+/// `$AGENT_ASK_ROOT` when set and not empty, else `~/.agent/asks`.
 pub fn root() -> PathBuf {
     crate::store::env_dir("AGENT_ASK_ROOT", "asks")
 }

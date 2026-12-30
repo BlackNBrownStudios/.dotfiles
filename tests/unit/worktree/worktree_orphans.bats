@@ -517,7 +517,7 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
 
 @test "done from a Claude session arms the wind-down for its Stop hook, no timed kill" {
   # ar-152: the `sleep 1; kill-session` job landed mid-turn, before the session's Stop hooks
-  # ran. The Stop pipeline's own fire (95-wind-down.sh) kills last and reaps after.
+  # ran. The Stop pipeline's own fire (wind_down stop_fire) kills last and reaps after.
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"

@@ -347,7 +347,7 @@ fn regen_anchor(name: &str) {
 }
 
 /// The anchors store's writer as a path in this checkout.
-fn anchor_writer() -> Result<String, String> {
+pub(crate) fn anchor_writer() -> Result<String, String> {
     let ws = agent_core::store::writers_of("anchors").map_err(|e| e.to_string())?;
     let w = ws
         .first()

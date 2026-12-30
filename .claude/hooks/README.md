@@ -1,68 +1,35 @@
 # Claude Code Hook Topology
 
-## Stop hooks (user-global, in ~/.claude/settings.json)
+## Stop hook (fleet settings, `.claude/fleet/settings.json`)
 
-One Stop entry, one entrypoint:
-
-| File | Job |
-|------|-----|
-| `~/.claude/hooks/pre-stop-checks.sh` | Coordinator: runs parallel `stop-checks.d/`, then `stop-post.d/`. Single source of Claude's Stop-time behavior. |
-
-Codex runs the same coordinator with `--checks-only` from `~/.codex/hooks.json`, then one Stop hook of its own:
+One Stop entry, one program: `~/.local/bin/sessions stop`, the fleet crate's `.local/src/fleet/src/stop_hook/` (its module doc is the contract). Codex runs it with `--checks-only` from `~/.codex/hooks.json`, then one Stop hook of its own:
 
 | File | Job |
 |------|-----|
-| `~/.claude/hooks/codex-item-stop.sh` | Block a fleet Codex run's first Stop while its queue item is still running with no PR; `91-item-open.sh` is the Claude one |
+| `~/.claude/hooks/codex-item-stop.sh` | Block a fleet Codex run's first Stop while its queue item is still running with no PR; the item-open step of `sessions stop` is the Claude one |
 
-The coordinator runs two phases:
+It runs the git check, then the post steps in order, and writes everything it did to `$XDG_CACHE_HOME/claude-stop-hook/last-stop-<project>.log`. A failed git check exits 2 with its lines on stderr; a post step that blocks prints one `{"decision":"block","reason":...}` on stdout, and a later step that also blocks is only logged.
 
-```
-phase 1  stop-checks.d/ parallel, exit-code aggregated, may BLOCK (exit 2); skipped when no files changed since SessionStart
-phase 2  stop-post.d/  sequential, stdout/stderr passed through, may BLOCK (JSON or exit 2); runs ALWAYS
-```
+Loop guard: on `stop_hook_active` it exits 0 at once, unless this session armed `/wind-down`: that retry runs only the wind-down step, which never blocks. A post step that blocks holds the teardown on that Stop only.
 
-Loop guard: coordinator and any `*.d/` script reading stdin should check `stop_hook_active` and exit 0 on the second call. The exception is a session with `/wind-down` armed: its loop-guarded Stop re-runs the checks for a fresh verdict and then `95-wind-down.sh` alone, which needs no guard because it never blocks. A post script that blocks a Stop holds the teardown on that Stop only. Coordinator passes the JSON payload to the `stop-post.d/` children via stdin so they can self-loop-guard. The `stop-checks.d/` children run with no stdin; they get the payload's session id as `STOP_SESSION_ID`.
+### The git check (`stop_hook/git_check.rs`)
 
-Anything that must fire on every Stop, including a pure Q&A turn with a clean tree, goes in `stop-post.d/`: it runs after the checks or after the clean-tree early exit.
+SessionStart snapshots tracked and untracked file state with `stop-session-changes.py`, preserving the snapshot on resume and compaction. Stop runs the check when a path changed since that snapshot, leaving out any whose content now matches origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), and any gone path that branch lacks but the fork point of the session's starting HEAD held, since a merge or fast-forward brought those in (a snapshot from before it recorded HEAD counts every deletion); a checkout, reset or branch switch that moves HEAD counts only the dirty paths and the commits above every ref tip the snapshot recorded, so another branch's commits are not the session's; branch and pre-existing worktree dirt start no check. A session without a snapshot skips it. A payload without a session id runs it on a dirty worktree.
 
-### `stop-checks.d/` — content checks (parallel)
+It flags unpushed commits, which only warn while a background run of this session is live (a process holding its `tasks/<id>.output` open). A queue item's session pushes them instead and records `branch:` on its item, and is blocked when the item names it in `lost:`; a push that fails, or that `PUSH_SECS` cuts, blocks with git's and the pre-push's own output. Nothing runs typecheck, lint, cargo, python, go or the bats fast tier at Stop, or on `git push` or `gh pr create`: the CI fast job on hosted runners is the gate (a session reads its bats red at CI, minutes later), the way Unity's gate runs only on the pool (`unity-core-playground` `docs/operations/ci.md` rule 2).
 
-Each `*.sh` is one independent check. The coordinator fans them out in parallel and aggregates by exit code:
+### The post steps (run every Stop, in order)
 
-| Exit code | Meaning | Coordinator behavior |
-|-----------|---------|----------------------|
-| `0` | pass (or check not applicable) | silent |
-| `1` | warn / advisory | logged; coordinator still passes |
-| `2` | block | coordinator exits 2; Claude is gated |
-| other | block (defensive) | same as `2` |
-
-SessionStart snapshots tracked and untracked file state with `stop-session-changes.py`, preserving the snapshot on resume and compaction. Stop runs the checks when a path changed since that snapshot, leaving out any whose content now matches origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), and any gone path that branch lacks but the fork point of the session's starting HEAD held, since a merge or fast-forward brought those in (a snapshot from before it recorded HEAD counts every deletion); a checkout, reset or branch switch that moves HEAD counts only the dirty paths and the commits above every ref tip the snapshot recorded, so another branch's commits are not the session's; branch and pre-existing worktree dirt start no check. The list stays in the hook, never exported: past 128 KB one environment string makes every command it starts fail. A session without a snapshot skips content checks. Payloads without a session id retain the legacy worktree check.
-
-A timed-out check with no reported failures is logged and recorded as SKIPPED, does not block, and is never cached as a passing run. TAP failures printed before timeout still block.
-
-Project-type detection lives **inside each check** (e.g. `[ -f package.json ] || exit 0`), so the coordinator stays project-agnostic. To add a check, drop `<NN>-<name>.sh` into `stop-checks.d/`. Checks run in parallel; order is informational only.
-
-Current checks: `10-git-workflow.sh` (unpushed commits, which only warn while a background run of this session is live, read as a process holding its `tasks/<id>.output` open; a queue item's session pushes them instead and records `branch:` on its item, and is blocked when the item names it in `lost:`; a push that fails, or that the check limit `CHECK_TIMEOUT` cuts, blocks with git's and the pre-push's own output). Nothing runs typecheck, lint, cargo, python, go or the bats fast tier at Stop, or on `git push` or `gh pr create`: the CI fast job on hosted runners is the gate (a session reads its bats red at CI, minutes later), the way Unity's gate runs only on the pool (`unity-core-playground` `docs/operations/ci.md` rule 2). The Stop check covers the dirty tree only, so a red in work committed and pushed in one turn is caught and fixed in CI.
-
-The coordinator writes `status=PASS|FAIL|SKIPPED` and `note=...` to `$XDG_CACHE_HOME/claude-stop-hook/ci-result-<session_id>.txt` (`ci-result-<proj>-<date>.txt` only when the payload has no session id) and exports the path as `CI_RESULT_FILE` to the post scripts. `95-wind-down.sh` reads it from there and never builds the name itself. Files older than a week are pruned.
-
-### `stop-post.d/` — runs after content checks (sequential, can block)
-
-Each `*.sh` runs sequentially with stdout/stderr piped straight to the coordinator's stdout/stderr. This means a post-check *could* block by printing a Claude Code Stop-hook JSON object on stdout (`{"decision":"block","reason":"..."}`), or by exiting 2 with a stderr message - same protocol as a top-level Stop hook. Most post-checks never block; `88-ask-filed.sh`, `89-coord-watch.sh` and `91-item-open.sh` block a turn once, with the instruction to follow.
-
-PROJECT_DIR, PROJECT_NAME and SID come from `.local/lib/stop-hook-context.sh` (`hook_payload || exit 0` reads the payload and is the `stop_hook_active` loop guard, `hook_context "$PAYLOAD"` sets those three plus TRANSCRIPT, then `hook_project_name`), sourced through the hook's own link; no hook computes them inline.
-
-Current post-checks, in order:
-- `80-session-register.cmd` (`sessions register`, `.local/src/fleet/src/session_registry/register.rs`): records the session in the session registry.
-- `85-sync-plans.sh`: links the plans this session wrote into `~/.agent/plans/<proj>/`, each a relative link into `~/.agent/plans/_live/`, the one store (`~/.claude/plans` links to it, `claude-acct plans-store`). It also runs as PostToolUse(Write|Edit|MultiEdit) on the one file written, since a turn that ends on an interrupt gets no Stop (ar-3571).
-- `86-empty-wakes.cmd` (`fleet-sessions empty-wakes`, `.local/src/fleet/src/sessions/empty_wakes.rs`): when an attended session, a `coordinator` included, has woken 4 times in a row on a Monitor expiry with no events since its last real prompt, labels it `spinning` and blocks each such wake once with the step (stop the watch, let the ask or a background command that exits carry the wait; a coordinator's is `coord-watch --until`); from twice that it pages once per run (`~/.local/state/empty-wakes/<id>.paged`). Removes the label after a real prompt.
-- `87-regen-anchor.sh`: regenerates the project anchor's auto block.
-- `88-ask-filed.sh`: when an attended session outside plan and manual mode ends its turn asking the human something, made no AskUserQuestion or ExitPlanMode call that turn, and owns no pending ask, blocks once with the instruction to file it with `agent-ask post`. When to ask and what a reply does: `~/.config/agent-ask/README.md` "Ask or act" and "What a reply does".
-- `89-coord-watch.sh`: when an attended session carries the `coordinator` label (coordinate skill) and no live `coord-watch` of its own is recorded (`~/.local/state/coord-watch/session-<id>.pid`), blocks once with the step to arm it (`coord-watch --until <plan>` under Bash `run_in_background`, never Monitor); when the recorded plan has no open ledger line, the step is coordinate step 6 instead, never a re-arm.
-- `90-session-spend.sh`: when an attended session that is not a queue session passes `CLAUDE_SESSION_ALERT_USD` ($60) of OTel cost in Prometheus, pages once at 1x, 2x, 4x and so on. Alert only: always exits 0 and prints nothing.
-- `91-item-open.sh`: when a dispatched session (`$AGENT_QUEUE_ITEM`) in an attended session ends a turn with its item running, no PR, open PR or report on it, no open or parked ask of its own or naming the item (`ask_held`), no background run still going (`hook_inflight`) and no coordinator label, blocks once per turn with the closes to choose from (return, drop or move done, or an ask that reap then holds the item on), so reap does not fail the item as stopped once the window goes (ar-8790). A landing-train item (`auto:train`) passes.
-- `94-self-close.sh`: when a dispatched session (`$AGENT_QUEUE_ITEM`, its item naming this session) in an attended session ends a turn with its item done and `fleet-sessions close --self` reading now, blocks once per session (a marker in `~/.local/state/self-close/`) with the step to run `/wind-down auto` in that turn, while its context is still cached. Any other verdict passes, and the shepherd's typed close stays the backstop.
-- `95-wind-down.sh`: fires this session's armed spin-down request (`~/.agent/spin-down/<session_id>.request`, written by `wind-down arm`), deferring while `$CI_RESULT_FILE` says FAIL. A fired request stays as `.fired`, which `fleet-dispatch restore` reads to leave that conversation closed, and the next prompt in that session clears it and tells the model "wind-down is not armed", since a resumed conversation still reads its old "wind-down armed" line. It also deletes any request or `.fired` older than a day.
+- register (`.local/src/fleet/src/session_registry/register.rs`): records the session in the session registry.
+- sync-plans (`stop_hook/plans.rs`): links the plans this session wrote into `~/.agent/plans/<proj>/`, each a relative link into `~/.agent/plans/_live/`, the one store (`~/.claude/plans` links to it, `claude-acct plans-store`). It also runs as PostToolUse(Write|Edit|MultiEdit), `sessions sync-plans`, on the one file written, since a turn that ends on an interrupt gets no Stop (ar-3571).
+- empty-wakes (`.local/src/fleet/src/sessions/empty_wakes.rs`): when an attended session, a `coordinator` included, has woken 4 times in a row on a Monitor expiry with no events since its last real prompt, labels it `spinning` and blocks each such wake once with the step (stop the watch, let the ask or a background command that exits carry the wait; a coordinator's is `coord-watch --until`); from twice that it pages once per run (`~/.local/state/empty-wakes/<id>.paged`). Removes the label after a real prompt.
+- regen-anchor: regenerates the project anchor's auto block.
+- ask-filed (`stop_hook/waits.rs`): when an attended session outside plan and manual mode ends its turn asking the human something, made no AskUserQuestion or ExitPlanMode call that turn, and owns no pending ask, blocks once with the instruction to file it with `agent-ask post`. When to ask and what a reply does: `~/.config/agent-ask/README.md` "Ask or act" and "What a reply does".
+- coord-watch (`stop_hook/waits.rs`): when an attended session carries the `coordinator` label (coordinate skill) and no live `coord-watch` of its own is recorded (`~/.local/state/coord-watch/session-<id>.pid`), blocks once with the step to arm it (`coord-watch --until <plan>` under Bash `run_in_background`, never Monitor); when the recorded plan has no open ledger line, the step is coordinate step 6 instead, never a re-arm.
+- session-spend (`stop_hook/spend.rs`): when an attended session that is not a queue session passes `CLAUDE_SESSION_ALERT_USD` ($60) of OTel cost in Prometheus, pages once at 1x, 2x, 4x and so on. Alert only: never blocks.
+- item-open (`stop_hook/waits.rs`): when a dispatched session (`$AGENT_QUEUE_ITEM`) in an attended session ends a turn with its item running, no PR, open PR or report on it, no open or parked ask of its own or naming the item, no background run still going and no coordinator label, blocks once per turn with the closes to choose from (return, drop or move done, or an ask that reap then holds the item on), so reap does not fail the item as stopped once the window goes (ar-8790). A landing-train item (`auto:train`) passes.
+- self-close (`stop_hook/waits.rs`): when a dispatched session (`$AGENT_QUEUE_ITEM`, its item naming this session) in an attended session ends a turn with its item done and `fleet-sessions close --self` reading now, blocks once per session (a marker in `~/.local/state/self-close/`) with the step to run `/wind-down auto` in that turn, while its context is still cached. Any other verdict passes, and the shepherd's typed close stays the backstop.
+- wind-down (`.local/src/fleet/src/wind_down/mod.rs` `stop_fire`), last and only when no step blocked: fires this session's armed spin-down request (`~/.agent/spin-down/<session_id>.request`, written by `wind-down arm`), deferring while the git check failed. A fired request stays as `.fired`, which `fleet-dispatch restore` reads to leave that conversation closed, and the next prompt in that session clears it and tells the model "wind-down is not armed", since a resumed conversation still reads its old "wind-down armed" line. It also deletes any request or `.fired` older than a day.
 
 ## Session evaluation (not Stop-time)
 
@@ -160,7 +127,7 @@ Every denial is also recorded in one place, `${XDG_STATE_HOME:-~/.local/state}/g
 
 - `~/.claude/hooks/` is a real directory; stow links each file in it to its copy under `~/.dotfiles/.claude/hooks/`, so a new hook file is live only after stow runs again on the main checkout.
 - `~/.dotfiles/.config/shared-hooks/` holds hooks shared across runtimes (Claude Code + Codex).
-- Project repos should NOT have their own `pre-stop-checks.sh` — the user-global one handles all project types. If a project needs custom CI, add a case to the global hook.
+- Project repos should NOT have their own Stop hook: `sessions stop` handles all project types.
 
 ## Loop-guard contract
 
