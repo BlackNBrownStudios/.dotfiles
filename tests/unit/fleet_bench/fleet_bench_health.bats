@@ -159,6 +159,17 @@ watch() {
   assert_line --regexp '^Dispatch +TRIP +queue-watch=TRIP$'
 }
 
+# ar-12216: human-decisions' quarantine was taken on `human_answered_per_day 2.6 (max 2)`; at 3 the
+# key read N.N against N, so the same red counted uncovered and triage filed a row.
+@test "health: a quarantine taken on a decimal covers the same red at a whole number (ar-12216)" {
+  printf TRIP > "$TRIAGE_WATCH_STATE/queue-watch.state"
+  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/queue-watch.quarantine"
+  printf 'TRIP exit 1 (want 0)\nhuman_answered_per_day 2.6 (max 2)\n' > "$SENTINEL_QUARANTINE/queue-watch.quarantine.covers"
+  printf 'TRIP exit 1 (want 0)\nhuman_answered_per_day 3 (max 2)\n' > "$TRIAGE_WATCH_STATE/queue-watch.out"
+  run "$SUBJECT" health
+  assert_line --regexp '^Dispatch +TRIP/Q +queue-watch=TRIP/Q$'
+}
+
 @test "health: every part covered with one quarantined reads GAPS, not GREEN, and exits 0; a zero-padded UNTIL is decimal" {
   watch lifecycle-watch OK '[Lifecycle]'
   printf TRIP > "$TRIAGE_WATCH_STATE/runner-watch.state"
