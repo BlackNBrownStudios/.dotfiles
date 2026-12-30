@@ -19,7 +19,7 @@ is never used", the global "if on the default branch, branch first"):
   same way, so a hooked verb under a GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM,
   HOME or XDG_CONFIG_HOME prefix is denied, and so is `git config --edit`.
 - a `git push` to origin (or the remote origin/HEAD names, forgejo in home-config), by name or
-  URL, whose destination is the repo's default branch (merge_proof_branch, the one reader, as
+  URL, whose destination is the repo's default branch (`agent-core merge-proof branch`, the one reader, as
   checkout-guard reads it): by refspec (`main`, `HEAD:main`, `+x:refs/heads/main`, `:main`),
   `--all`/`--branches`/`--mirror`/`:`, or a bare push that writes it (from that branch, from a
   branch tracking it under push.default=upstream, any branch under matching, or a
@@ -268,7 +268,7 @@ def push_dests(top, args, remote):
 
 def canonical_remote(top, target, default_remote):
     """True when a push target (a remote name or URL) is origin, or the remote origin's default
-    branch lives on (merge_proof_ref: forgejo in home-config)."""
+    branch lives on (`agent-core merge-proof ref`: forgejo in home-config)."""
     names = {"origin", default_remote} - {""}
     if target in names:
         return True

@@ -411,8 +411,7 @@ class Repo:
     def __init__(self, root):
         self.root = root
         self.files, self.renames, self.seen_to = {}, {}, None
-        self.ref = out("bash", "-c", '. "$1" && merge_proof_ref "$2"', "review-findings",
-                       os.path.join(LIB, "agent-merge-proof.sh"), root)
+        self.ref = out(os.path.join(os.path.dirname(os.path.realpath(__file__)), "agent-core"), "merge-proof", "ref", root)
 
     def git(self, *args, text=True):
         r = bounded(["git", "-C", self.root, *args], text=text, strict=True)

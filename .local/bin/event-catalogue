@@ -20,8 +20,7 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
 . "$PROJECT_NAME_LIB"
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref
+AGENT_CORE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/agent-core"   # `merge-proof ref`: a repo's default branch
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
 # shellcheck source=../lib/agent-store.sh
@@ -93,13 +92,13 @@ analytics_rows() {
 
 squash() { tr '[:upper:]' '[:lower:]' <<<"$1" | tr -cd 'a-z0-9'; }
 
-# source_ref <repo-key>: "<checkout>\t<remote>/<branch>", the repo's default branch (merge_proof_ref).
+# source_ref <repo-key>: "<checkout>\t<remote>/<branch>", the repo's default branch (`agent-core merge-proof ref`).
 # MERGE_PROOF_REMOTE and _BRANCH are cleared: another tool sets them for one repo, and this reads several.
 source_ref() {
   local dir ref
   dir="$(project_repo_path "$1")"
   [ -n "$dir" ] || { echo "event-catalogue: $1: no checkout in the project map" >&2; return 1; }
-  ref="$(MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' merge_proof_ref "$dir")" \
+  ref="$(MERGE_PROOF_REMOTE='' MERGE_PROOF_BRANCH='' "$AGENT_CORE" merge-proof ref "$dir")" \
     || { echo "event-catalogue: $1: no default branch ref in $dir" >&2; return 1; }
   printf '%s\t%s\n' "$dir" "$ref"
 }

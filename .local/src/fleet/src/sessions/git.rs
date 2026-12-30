@@ -200,7 +200,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
 }
 
 /// The default branch of `dir` on remote `rem` by its remote refs alone (agent_core::merge_proof,
-/// the Rust twin of agent-merge-proof.sh; MERGE_PROOF_BRANCH still overrides), empty when none.
+/// agent_core::merge_proof; MERGE_PROOF_BRANCH still overrides), empty when none.
 pub(super) fn merge_proof_branch(rem: &str, dir: &str) -> String {
     agent_core::merge_proof::merge_proof_branch(dir, rem, &agent_core::merge_proof::env_branch())
         .unwrap_or_default()
