@@ -23,8 +23,15 @@ fn refusal(text: &str, in_session: bool) -> Option<String> {
     ))
 }
 
+/// What a new row's text must pass before a writer routes it: a readable `#at/` gate
+/// ([`crate::at_gate::refuse_unread`]), and no sub-phase of a plan ([`refuse_sub_phase`]).
+pub(crate) fn refuse_row_text(text: &str) -> anyhow::Result<()> {
+    crate::at_gate::refuse_unread("", text)?;
+    refuse_sub_phase(text)
+}
+
 /// Refuse a row that is a plan sub-phase when `$AGENT_QUEUE_ITEM` says a queue session files it.
-pub(crate) fn refuse_sub_phase(text: &str) -> anyhow::Result<()> {
+fn refuse_sub_phase(text: &str) -> anyhow::Result<()> {
     let in_session = std::env::var("AGENT_QUEUE_ITEM").is_ok_and(|v| !v.is_empty());
     match refusal(text, in_session) {
         Some(why) => anyhow::bail!("{why}"),
