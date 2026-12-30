@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# worktree-fetch.sh -- the pruned fetch each repo gets once a run, sourced by worktree.sh. Bash, as
+# worktree-fetch.sh -- the pruned fetch each repo gets once a run and the scan file over it, sourced by worktree.sh. Bash, as
 # it exports its record into the calling shell for the `agent-core wt landed` calls after it.
 
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
@@ -23,6 +23,17 @@ wt_fetch_pruned() {
     fi
   done
   export WT_FETCHED_REPOS WT_PRUNED_REPOS
+}
+
+# wt_scan_open [<main>...] -- a scan file for the head pass (`agent-core wt scan-warm`, warmed now on
+# each <main> given), named by the caller's `local -x WT_SCAN_FILE`. An EXIT trap removes it, a kill
+# included, so its callers take no other EXIT trap: gc ends its process, and the slot scan runs in
+# $(...), where the trap is that subshell's own.
+wt_scan_open() {
+  WT_SCAN_FILE=$(mktemp) || return 1
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -f $(printf '%q' "$WT_SCAN_FILE")" EXIT
+  [ "$#" -eq 0 ] || agent-core wt scan-warm "$WT_SCAN_FILE" "$@"
 }
 
 # wt_work_reason_fetched <path> -- wt_work_reason, asked again after a pruned fetch of its repo when

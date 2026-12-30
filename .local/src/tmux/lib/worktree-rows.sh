@@ -124,13 +124,10 @@ cmd_preview() {
 # and starts queued on the lock failed past WT_LOCK_WAIT, ar-11782).
 wt_slot_candidates() {
   local repo="$1" main="$2" n path owner cut live
-  # one store read and one walk of its heads for the scan, in a file its verbs read (agent-core
-  # wt scan-warm), made at the first slot that reaches the work check. Its EXIT trap removes it on
-  # a kill; the caller runs this in $(...), so the trap is the subshell's own.
+  # one store read and one walk of its heads for the scan (wt_scan_open), warmed at the first slot
+  # that reaches the work check. Callers run this in $(...), whose exit removes the file.
   local -x WT_SCAN_FILE
-  WT_SCAN_FILE=$(mktemp) || return 1
-  # shellcheck disable=SC2064 # the path is fixed now
-  trap "rm -f $(printf '%q' "$WT_SCAN_FILE")" EXIT
+  wt_scan_open || return 1
   cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
     [ ! -e "$path" ] || printf '%s\n' "${path##*-agent-}"
   done | grep -xE '[0-9]+' | sort -n)
@@ -148,8 +145,6 @@ wt_slot_candidates() {
       printf '%s\n' "$n"
     fi
   done
-  rm -f "$WT_SCAN_FILE"; trap - EXIT
-  return 0
 }
 
 # wt_next_slot <repo-name> <main-repo> [<candidates>] -- `N<TAB>fresh` or `N<TAB>recycle` for the

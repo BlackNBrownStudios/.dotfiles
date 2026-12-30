@@ -184,18 +184,6 @@ wt_gc_idle() {
   printf '%s\tkept\t%s(idle prompt closed)\n' "${line%%$'\t'*}" "${why:+$why }"
 }
 
-# wt_gc_scan_open -- one store read and one walk a fetched repo (agent-core wt scan-warm) for the head pass
-# of every tree gc judges, in a scan file the caller's WT_SCAN_FILE names. The EXIT trap removes it, a kill
-# included: gc ends its process and takes no other EXIT trap.
-wt_gc_scan_open() {
-  local fetched
-  WT_SCAN_FILE=$(mktemp) || return 1
-  # shellcheck disable=SC2064 # the path is fixed now
-  trap "rm -f $(printf '%q' "$WT_SCAN_FILE")" EXIT
-  mapfile -t fetched <<<"${WT_FETCHED_REPOS-}"
-  agent-core wt scan-warm "$WT_SCAN_FILE" "${fetched[@]}"
-}
-
 cmd_gc() {
   local dry=0 tsv=0 repo='' arg
   for arg in "$@"; do
@@ -207,7 +195,7 @@ cmd_gc() {
     esac
   done
 
-  local -a candidates=() mains=()
+  local -a candidates=() mains=() fetched=()
   local line path main
   if [ -n "$repo" ]; then
     [ -d "$repo" ] || panel_die "not a directory: $repo"
@@ -241,7 +229,7 @@ cmd_gc() {
   # does not fetch in the repo one points into.
   for path in "${candidates[@]}"; do
     [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(main_checkout "$path" 2>/dev/null) || continue
-    wt_fetch_pruned "$main"
+    [[ " ${fetched[*]-} " == *" $main "* ]] || { wt_fetch_pruned "$main"; fetched+=("$main"); }
   done
 
   # Each tree gets one state (wt_state) and one action. HELD is the tree nobody will come back
@@ -251,7 +239,7 @@ cmd_gc() {
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
   local -x WT_SCAN_FILE
-  wt_gc_scan_open || panel_die "no temp file for the scan"
+  wt_scan_open "${fetched[@]}" || panel_die "no scan file for the head pass"
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}
