@@ -42,7 +42,7 @@ at() { jq -nc --arg c "$2" --arg d "$1" --arg s "$ME" '{tool_name:"Bash", sessio
 denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --partial "$1:"; }
 
 @test "Claude's settings.json and Codex's hooks.json run the one process on every Bash call, fail-open, and none of the guards" {
-  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|host-power|remote-build|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.claude/settings.json"
+  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|host-power|remote-build|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.claude/fleet/settings.json"
   assert_output 'python3 ~/.claude/hooks/walker-guards.py || true'
   run jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | select(test("walker-guards|(forge|checkout|release|scratch-rm|gh-login|host-power|remote-build|shared-state|python-write|skip)-guard|block-p(ip|oll)"))' "$ROOT/.config/codex/hooks.json"
   assert_output 'python3 $HOME/.claude/hooks/walker-guards.py || true'

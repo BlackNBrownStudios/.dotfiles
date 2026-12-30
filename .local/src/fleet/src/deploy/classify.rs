@@ -44,6 +44,8 @@ pub struct State {
     pub repos: Vec<(String, String)>,
     pub skipped: Vec<(String, String)>,
     pub manifest: Vec<Entry>,
+    /// A link row's deploy path: its source, relative to the owning checkout (`.stow-local-links`).
+    pub links: HashMap<String, String>,
     holds_ignored: HashSet<String>,
     /// A crate link whose build is absent, by path: the checkout it is in.
     pub unbuilt: HashMap<String, String>,
@@ -66,6 +68,18 @@ pub fn strip_last(p: &str) -> &str {
     p.rfind('/').map_or(p, |i| &p[..i])
 }
 
+/// The `(deploy path, source path)` rows of a `.stow-local-links` text: `<path> -> <path>`, blank
+/// lines and `#` comments skipped, a line with no ` -> ` ignored.
+pub fn link_rows(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| l.split_once(" -> "))
+        .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+        .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+        .collect()
+}
+
 /// Each prefix of a relative path, shortest first, the whole path last.
 fn prefixes(path: &str) -> Vec<&str> {
     let mut v: Vec<&str> = path.match_indices('/').map(|(i, _)| &path[..i]).collect();
@@ -83,6 +97,7 @@ impl State {
             repos: Vec::new(),
             skipped: Vec::new(),
             manifest: Vec::new(),
+            links: HashMap::new(),
             holds_ignored: HashSet::new(),
             unbuilt: HashMap::new(),
             fold_repo: HashMap::new(),
@@ -144,6 +159,7 @@ impl State {
         self.repos.push((dir.into(), name.into()));
         let mut ign = Ignore::load(dir);
         let mut n = 0;
+        let mut modes: HashMap<String, String> = HashMap::new();
         for rec in nul_records(git(dir, &["ls-files", "-sz"])) {
             let mode = rec.split(' ').next().unwrap_or("").to_string();
             let path = rec.split_once('\t').map_or("", |(_, p)| p).to_string();
@@ -151,6 +167,7 @@ impl State {
                 continue;
             }
             n += 1;
+            modes.insert(path.clone(), mode.clone());
             if ign.ignored(&path) {
                 let mut up = path.as_str();
                 while up.contains('/') {
@@ -184,7 +201,50 @@ impl State {
             eprintln!("                 That is a broken `git ls-files`, not a clean repo.");
             return Err(2);
         }
+        self.add_link_rows(name, dir, &modes, owner_of, conflicts)
+    }
+
+    /// The rows of `<dir>/.stow-local-links` (`<deploy path> -> <source path>`), each a manifest entry
+    /// served by another tracked path of the same checkout. A row whose source is not a tracked file
+    /// refuses the run; one whose deploy path a repo also stows is a conflict.
+    fn add_link_rows(
+        &mut self,
+        name: &str,
+        dir: &str,
+        modes: &HashMap<String, String>,
+        owner_of: &mut HashMap<String, String>,
+        conflicts: &mut Vec<(String, String, String)>,
+    ) -> Result<(), i32> {
+        let Ok(text) = std::fs::read_to_string(format!("{dir}/.stow-local-links")) else {
+            return Ok(());
+        };
+        for (path, src) in link_rows(&text) {
+            let Some(mode) = modes.get(&src).filter(|m| m.as_str() != "120000") else {
+                eprintln!("dotfiles-deploy: refusing to run - {name} .stow-local-links serves {path} from {src}, which is not a tracked file there.");
+                return Err(2);
+            };
+            if let Some(first) = owner_of.get(&path) {
+                conflicts.push((path, first.clone(), name.into()));
+                continue;
+            }
+            owner_of.insert(path.clone(), name.into());
+            self.links.insert(path.clone(), src);
+            self.manifest.push(Entry {
+                path,
+                owner: name.into(),
+                dir: dir.into(),
+                mode: mode.clone(),
+            });
+        }
         Ok(())
+    }
+
+    /// The tracked source of a deploy path in `dir`: its link row's source, else the same path.
+    pub fn src_of(&self, dir: &str, path: &str) -> String {
+        format!(
+            "{dir}/{}",
+            self.links.get(path).map_or(path, String::as_str)
+        )
     }
 
     /// The repo's name by its dir.
@@ -502,7 +562,12 @@ impl State {
 
     /// A manifest path with nothing at it: MISSING, once per fold point when a directory link serves it.
     fn missing_finding(&mut self, e: &Entry, tgt: String, seen_fold: &mut HashSet<String>) {
-        if let Some(fold) = self.fold_point(&e.path, &e.dir) {
+        let fold = if self.links.contains_key(&e.path) {
+            None
+        } else {
+            self.fold_point(&e.path, &e.dir)
+        };
+        if let Some(fold) = fold {
             if seen_fold.insert(fold.clone()) {
                 self.findings.push(Finding {
                     status: "MISSING",
@@ -535,7 +600,7 @@ impl State {
         };
         if !seen_abs.contains(&lp)
             && link_text(self.at(&lp)).is_some_and(|t| t.starts_with('/'))
-            && real(self.at(&lp)) == real(format!("{}/{lp}", e.dir))
+            && real(self.at(&lp)) == real(self.src_of(&e.dir, &lp))
         {
             seen_abs.insert(lp.clone());
             self.findings.push(Finding {
@@ -566,18 +631,33 @@ impl State {
             if self.under_folded(&e.path) {
                 continue;
             }
-            let src = format!("{}/{}", e.dir, e.path);
+            let src = self.src_of(&e.dir, &e.path);
             let tgt = self.at(&e.path);
             if !Path::new(&tgt).exists() {
                 self.missing_finding(&e, tgt, &mut seen_fold);
                 continue;
             }
+            let real_src = real(&src);
+            let real_tgt = real(&tgt);
+            let served = !real_src.is_empty() && real_tgt == real_src;
+            if !served && is_link(&tgt) && self.links.contains_key(&e.path) {
+                self.findings.push(Finding {
+                    status: "MISLINKED",
+                    owner: e.owner.clone(),
+                    path: e.path.clone(),
+                    detail: format!(
+                        "link row: serves {}, the row names {}",
+                        tilde(Path::new(&real_tgt)),
+                        tilde(Path::new(&src))
+                    ),
+                    phys: tgt,
+                });
+                continue;
+            }
             if self.only_missing || e.mode == "120000" {
                 continue;
             }
-            let real_src = real(&src);
-            let real_tgt = real(&tgt);
-            if !real_src.is_empty() && real_tgt == real_src {
+            if served {
                 self.abs_finding(&e, &mut seen_abs);
                 continue;
             }
@@ -597,7 +677,7 @@ impl State {
         let only = self.only_paths.clone();
         let only_missing = self.only_missing;
         self.findings.retain(|f| {
-            if only_missing && f.status != "MISSING" && f.status != "STALE" {
+            if only_missing && !matches!(f.status, "MISSING" | "STALE" | "MISLINKED") {
                 return false;
             }
             only.is_empty()
@@ -834,6 +914,105 @@ mod tests {
     use super::super::REAL_CALLS;
     use super::*;
 
+    /// A run over one public checkout at `dir` and a home at `home`, nothing classified yet.
+    fn state(home: &Path, dir: &str, manifest: Vec<Entry>, only_missing: bool) -> State {
+        State {
+            home: home.to_string_lossy().into_owned(),
+            pub_dir: dir.to_string(),
+            priv_dir: String::new(),
+            repos: vec![(dir.to_string(), "public".into())],
+            skipped: Vec::new(),
+            manifest,
+            links: HashMap::new(),
+            holds_ignored: HashSet::new(),
+            unbuilt: HashMap::new(),
+            fold_repo: HashMap::new(),
+            fold_other: HashMap::new(),
+            folded_at: HashSet::new(),
+            retired: Some(HashSet::new()),
+            held: Vec::new(),
+            only_missing,
+            only_paths: Vec::new(),
+            apply: false,
+            findings: Vec::new(),
+            applied: 0,
+            failed: 0,
+            stamp: String::new(),
+        }
+    }
+
+    #[test]
+    fn link_rows_read_path_arrow_source_and_skip_comments_and_bare_lines() {
+        let rows =
+            link_rows("# c\n\n.claude/settings.json -> .claude/fleet/settings.json\nbare\n -> x\n");
+        assert_eq!(
+            rows,
+            vec![(
+                ".claude/settings.json".into(),
+                ".claude/fleet/settings.json".into()
+            )]
+        );
+    }
+
+    /// A link row whose path links to another file of the checkout is MISLINKED, under --missing
+    /// too, and --apply points it at the row's source with the relative link stow writes.
+    #[test]
+    fn a_link_row_linked_elsewhere_is_mislinked_and_apply_relinks_it() {
+        let root = std::env::temp_dir().join(format!("deploy-linkrow-{}", std::process::id()));
+        let (home, repo) = (root.join("home"), root.join("repo"));
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(repo.join(".claude/fleet")).unwrap();
+        std::fs::write(repo.join(".claude/settings.json"), "core").unwrap();
+        std::fs::write(repo.join(".claude/fleet/settings.json"), "fleet").unwrap();
+        let at = home.join(".claude/settings.json");
+        std::os::unix::fs::symlink("../../repo/.claude/settings.json", &at).unwrap();
+        let dir = repo.to_string_lossy().into_owned();
+        let path = ".claude/settings.json".to_string();
+        let entry = Entry {
+            path: path.clone(),
+            owner: "public".into(),
+            dir: dir.clone(),
+            mode: "100644".into(),
+        };
+        let mut s = state(&home, &dir, vec![entry], true);
+        s.links
+            .insert(path.clone(), ".claude/fleet/settings.json".into());
+        s.classify();
+        let found: Vec<_> = s
+            .findings
+            .iter()
+            .map(|f| (f.status, f.path.clone()))
+            .collect();
+        assert_eq!(found, vec![("MISLINKED", path.clone())]);
+        s.apply_all();
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), "fleet");
+        assert_eq!(
+            std::fs::read_link(&at).unwrap().to_string_lossy(),
+            "../../repo/.claude/fleet/settings.json"
+        );
+        s.classify();
+        assert!(s.findings.is_empty(), "{:?}", s.findings);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_live_link_rows_serve_tracked_files_stow_leaves_alone() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let rows =
+            link_rows(&std::fs::read_to_string(format!("{root}/.stow-local-links")).unwrap());
+        assert!(rows.contains(&(
+            ".claude/settings.json".into(),
+            ".claude/fleet/settings.json".into()
+        )));
+        let mut i = Ignore::load(root);
+        for (path, src) in rows {
+            assert!(Path::new(&format!("{root}/{src}")).is_file(), "{src}");
+            assert!(i.ignored(&path), "stow would also deploy {path}");
+            assert!(i.ignored(&src), "stow would also deploy {src} at ~/{src}");
+        }
+        assert!(i.ignored(".stow-local-links"));
+    }
+
     /// How many paths one pass resolves over a home of `n` deployed links, each served correctly.
     fn resolved(n: usize, only_missing: bool) -> usize {
         let root = std::env::temp_dir().join(format!(
@@ -856,28 +1035,7 @@ mod tests {
                 mode: "100644".into(),
             });
         }
-        let mut s = State {
-            home: home.to_string_lossy().into_owned(),
-            pub_dir: dir.clone(),
-            priv_dir: String::new(),
-            repos: vec![(dir, "public".into())],
-            skipped: Vec::new(),
-            manifest,
-            holds_ignored: HashSet::new(),
-            unbuilt: HashMap::new(),
-            fold_repo: HashMap::new(),
-            fold_other: HashMap::new(),
-            folded_at: HashSet::new(),
-            retired: Some(HashSet::new()),
-            held: Vec::new(),
-            only_missing,
-            only_paths: Vec::new(),
-            apply: false,
-            findings: Vec::new(),
-            applied: 0,
-            failed: 0,
-            stamp: String::new(),
-        };
+        let mut s = state(&home, &dir, manifest, only_missing);
         let before = REAL_CALLS.with(|c| c.get());
         s.classify_all();
         let calls = REAL_CALLS.with(|c| c.get()) - before;

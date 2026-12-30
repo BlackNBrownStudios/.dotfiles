@@ -167,7 +167,7 @@ impl State {
         let links: Vec<(String, String)> = self
             .manifest
             .iter()
-            .filter(|e| e.path.starts_with(&under))
+            .filter(|e| e.path.starts_with(&under) && !self.links.contains_key(&e.path))
             .map(|e| (e.path.clone(), e.dir.clone()))
             .collect();
         let other: HashMap<String, String> =
@@ -312,7 +312,7 @@ impl State {
     pub fn apply_all(&mut self) {
         for f in self.findings.clone() {
             let dir = self.dir_of(&f.owner);
-            let src = format!("{dir}/{}", f.path);
+            let src = self.src_of(&dir, &f.path);
             match f.status {
                 "FOLDED" => {
                     let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
@@ -324,7 +324,7 @@ impl State {
                 "MISSING" => {
                     self.attach(&f.phys, &src, &f.path);
                 }
-                "ABSLINK" => {
+                "ABSLINK" | "MISLINKED" => {
                     self.relink(&f.phys, &src, &f.path);
                 }
                 "STALE" => {
