@@ -19,7 +19,10 @@ fn ctx(name: &str) -> Ctx {
         board: "agent-runtime".into(),
         members: String::new(),
         lock: dir.join("board-upsert.lock"),
-        wait: 0,
+        // tests run in threads beside tests that spawn children, and a child forked before its
+        // exec holds a copy of the lock fd (flock is per open file), so a pass blocks on the
+        // flock until that copy closes instead of failing at once; only the held case waits 0
+        wait: 5,
     }
 }
 
@@ -381,7 +384,11 @@ fn a_held_lock_reads_and_writes_nothing() {
     let other = std::fs::File::create(&c.lock).unwrap();
     other.lock().unwrap();
     let before = s.log().len();
-    match upsert_run::run(&c, &format!("{SPEND}\tx\t#high\n"), &personal) {
+    let held = Ctx {
+        wait: 0,
+        ..ctx("lock")
+    };
+    match upsert_run::run(&held, &format!("{SPEND}\tx\t#high\n"), &personal) {
         Err(Stop::Lock(why)) => assert!(why.contains("held for 0s by another filer"), "{why}"),
         _ => panic!("the pass ran under a held lock"),
     }
