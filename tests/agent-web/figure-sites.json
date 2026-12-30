@@ -11,10 +11,7 @@
   ".config/waybar/webcam.sh": "the webcam device"
  },
  "sites": [
-  {"file":".local/src/tmux/claude-status.sh","by":"keeps: tallies this tmux server's own agent rows (a per-server scope the fleet-wide Sessions figure does not give), no fleet figure","fns":{"get_session_status":3}},
   {"file":".local/src/tmux/pr-viewer.sh","by":"keeps: numbers the repos it lists, no figure","fns":{"cmd_list":1}},
-  {"file":".local/src/tmux/questions.sh","by":"keeps: checks its epoch and back-link columns line up with the row list and numbers the files of a merge, no figure","fns":{"cmd_rows":3}},
-  {"file":".local/src/tmux/questions.sh","by":"keeps: the panel header counts the rows the panel itself lists and answers (asks, plans, questions, prompts, parked, sending, failed), not the fleet's Needs you figure, which cmd_count reads from hub-figure","fns":{"rows_count":3}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one server, not agent sessions","fns":{"session_count":1}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: made, kept, skipped and on-demand sessions and windows for its own log line","fns":{"cmd_ensure":8}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one remote host, not agent sessions","fns":{"_remote_rows":1}},

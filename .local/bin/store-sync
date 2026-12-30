@@ -5,6 +5,7 @@
 #   store-sync join                                  make this agent-store clone a peer (once per machine), carrying a replaced store's own writes
 #   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
 #   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
+#   store-sync gc                                    turn git's auto gc off in this clone, then run its gc --auto in the foreground (store-gc.timer)
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
@@ -1303,7 +1304,7 @@ case "${1:-}" in -h | --help) usage; exit 0 ;; esac   # help needs no scratch di
 scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}, so nothing was synced" >&2; exit 1; }
 case "${1:-}" in
   merge-ask | merge-hold) rs "$@" ;;
-  join | fresh) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
+  join | fresh | gc) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;

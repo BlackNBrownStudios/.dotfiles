@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
-# The bar is the icon, then the agent rows not started by what they wait for, R: ready, B: blocked and
-# S: scheduled for a date, and H: the human sheets' rows, every org summed. The hover leads with the
-# Board, the same counts with why rows are blocked and which start next, because the dropdown shows
-# about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
+# The bar is the icon, then every open agent row, how many are worked on now and how many wait on the
+# human, every org summed: `289 open 82 working 24 on you`. The hover leads with the Board, all six
+# groups adding up to that total with why rows wait and which start next by date, then the human's own
+# rows, because the dropdown shows about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
 # its running work by category, one line naming the rest, and last the open rows: agent and human per
 # org, the 7-day flow, and each project's with its 7-day net.
 #
@@ -16,8 +16,8 @@
 # sorts the rows, and every surface prints this one count. The other board figures are the feed's
 # `totals` as hub passes them: `board_human`, `board_profiles` (both per org), `board_epics` and
 # `board_7d`; a project's rows are its `agent_tiers.board`.
-# An unread figure reads ? in amber on its own side: R: B: S: when dispatch's record is unread or old
-# (`board.why` says which), H: from an unread feed. No document, or one older than
+# An unread figure reads ? in amber: the groups when dispatch's record is unread or old (`board.why`
+# says which) beside a total that still shows, and the total too from an unread feed. No document, or one older than
 # RETAINED_STALE_SECS (retained.sh), reads ? in amber.
 
 set -u
@@ -87,33 +87,34 @@ body="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_DIM
 ' <<< "$raw")"
 
 # Running sprints (a sprint lock holds the open window, hub's `sprint_says`): one line each, above
-# the project rows. The bar shows one itself after S:, `S:v0.5.4 10/15` from its card's window
-# (sprint_says implies the window), an at-risk or late one first and then amber, and +N past one
-# (only #prio/focus projects run sprints, so one is the normal case).
+# the project rows. The bar shows none.
 sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_DIM" "$JQ_PANGO"'
   def st: if (.state // "") == "" then "-" else .state end;
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total errors ready blocked scheduled human < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
-  (.errors | length), (.board.sorted | .ready // "-", .blocked // "-", .scheduled // "-"), (.board_human // "-")] | @tsv' <<< "$raw")
+read -r flying total errors open working on_you < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
+  (.errors | length), (.board.open // "-"), (.board.sorted | .working // "-", .on_you // "-")] | @tsv' <<< "$raw")
 
-# The Board block: the open agent rows (what the OPEN columns add up to), how many are not started, and the human rows, then each group with its count: why
-# the blocked rows are, and the scheduled rows that start soonest.
+# The Board block: the open agent rows (what the OPEN columns add up to), then the six groups that add
+# up to them, in hub's order, with the dated rows that start soonest, then why rows wait. The human's own rows and the epics are outside that total, so they come after it.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
   def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
   def line($name; $v): "  " + ($name | pad(16)) + ($v | n | lpad(4));
-  "<b>Board</b>  \(.board | if . == null then null else .started + .not_started end | n) open agent rows, \(.board.not_started | n) not started; \(.board_human | n) human",
+  "<b>Board</b>  \(.board.open | n) open agent rows",
   (.board.sorted as $s | "<tt>" + ([
-      line("ready"; $s.ready),
-      line("blocked"; $s.blocked),
-      ($s.reasons // [] | .[] | "    " + (.n | tostring | lpad(4)) + "  " + (.says | esc)),
-      line("scheduled"; $s.scheduled),
-      ($s.next // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc)),
-      (if ($s.unsorted // 0) > 0 then line("not sorted yet"; $s.unsorted) else empty end),
-      line("started"; .board.started),
-      line("epics"; .board_epics)] | join("\n")) + "</tt>"),
+      line("working"; $s.working),
+      line("next"; $s.next),
+      line("on you"; $s.on_you),
+      line("on other work"; $s.on_work),
+      (if ($s.ends_on_you // 0) > 0 then "    " + ($s.ends_on_you | tostring | lpad(4)) + "  of these end at a question for you" else empty end),
+      line("on a date"; $s.on_date),
+      ($s.dates // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc)),
+      line("stuck"; $s.stuck)] | join("\n")) + "</tt>"),
+  (.board.sorted.reasons // [] | select(length > 0)
+    | "Why they wait\n<tt>" + (map("    " + (.n | tostring | lpad(4)) + "  " + (.says | esc)) | join("\n")) + "</tt>"),
+  "Your own rows: \(.board_human | n), epics: \(.board_epics | n)",
   (.board | select(. != null and .sorted == null) | "  " + (.why // "dispatch has not sorted the rows" | esc | paint($y)))
 ' <<< "$raw")"
 
@@ -140,13 +141,13 @@ openrows="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
     else empty end
 ' <<< "$raw")"
 head="$title  $flying in flight, $total total"
-# One letter per group, then the human rows. Each side reads ? in amber on its own: groups dispatch has
-# not sorted do not hide the human rows.
+# The total, then its parts that say what the fleet and the human are at. Each reads ? in amber on its
+# own: groups dispatch has not sorted do not hide the total.
 counts=""
-for pair in "R:$ready" "B:$blocked" "S:$scheduled" "H:$human"; do
-  n="${pair#?:}"
+for pair in "$open open" "$working working" "$on_you on you"; do
+  n="${pair%% *}"
   [ "$n" != - ] || n="$(paint "$C_YEL" '?')"
-  counts+="${counts:+ }$(paint "$(label_colour)" "${pair:0:2}")$n"
+  counts+="${counts:+ }$n $(paint "$(label_colour)" "${pair#* }")"
 done
 text="$ICON $counts"
 if [ -n "$sprints" ]; then

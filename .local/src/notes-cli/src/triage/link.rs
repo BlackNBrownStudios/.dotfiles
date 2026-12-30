@@ -8,20 +8,19 @@
 
 use super::cache::key;
 use super::model::{answered, clean, jstr, numbered};
-use super::{by_line, field, grouped, Pass, NAME};
+use super::{by_line, field, grouped, Pass};
 use crate::standing::{self, system_of, System};
 use serde_json::Value;
-use std::process::Command;
 
 /// An open epic: its id, project and the `id<TAB>project<TAB>title` line the prompt lists.
 pub(super) struct Epic {
-    id: String,
-    project: String,
-    line: String,
+    pub id: String,
+    pub project: String,
+    pub line: String,
 }
 
 /// Every open epic of the board, each line cut to 160 characters.
-fn epics_open(board: &Value) -> Vec<Epic> {
+pub(super) fn epics_open(board: &Value) -> Vec<Epic> {
     let rows = board["rows"].as_array().into_iter().flatten();
     let open = |r: &&Value| {
         field(r, "type") == "epic" && field(r, "state") != "done" && !field(r, "id").is_empty()
@@ -42,12 +41,12 @@ fn epics_open(board: &Value) -> Vec<Epic> {
     rows.filter(open).map(epic).collect()
 }
 
-fn epic_known(id: &str, p: &str, epics: &[Epic]) -> bool {
+pub(super) fn epic_known(id: &str, p: &str, epics: &[Epic]) -> bool {
     !id.is_empty() && epics.iter().any(|e| e.project == p && e.id == id)
 }
 
 /// `<project>: <id>, <id> (also: <alias>=<id>, ...)`, or nothing for a project with no systems.
-fn systems_line(p: &str, systems: &[System]) -> String {
+pub(super) fn systems_line(p: &str, systems: &[System]) -> String {
     let ids: Vec<&str> = systems.iter().map(|s| s.id.as_str()).collect();
     let also: Vec<String> = systems
         .iter()
@@ -61,7 +60,7 @@ fn systems_line(p: &str, systems: &[System]) -> String {
 }
 
 /// The row's words without its checkbox and trailing id comment.
-fn row_text(raw: &str) -> String {
+pub(super) fn row_text(raw: &str) -> String {
     let t = raw.trim_start();
     let boxed = t
         .strip_prefix("- [")
@@ -78,7 +77,7 @@ fn row_text(raw: &str) -> String {
 }
 
 /// The words without their hashtags (`#p:`, `#from/`, a priority), one space apart.
-fn untagged(s: &str) -> String {
+pub(super) fn untagged(s: &str) -> String {
     let tag = |w: &str| {
         let rest = w.strip_prefix('#').unwrap_or("");
         rest.starts_with(|x: char| x.is_ascii_alphabetic())
@@ -91,7 +90,7 @@ fn untagged(s: &str) -> String {
 }
 
 /// The row with `#of/<id>` added unless it names a parent already.
-fn under_epic(text: &str, id: &str) -> String {
+pub(super) fn under_epic(text: &str, id: &str) -> String {
     if format!(" {text} ").contains(" #of/") {
         text.to_string()
     } else {
@@ -100,7 +99,7 @@ fn under_epic(text: &str, id: &str) -> String {
 }
 
 /// The id a `ptask add` printed for an epic row: the last `epic(...) ... <!-- ... id:<id>` line.
-fn printed_id(out: &str) -> Option<String> {
+pub(super) fn printed_id(out: &str) -> Option<String> {
     out.lines()
         .filter_map(|l| {
             let c = l[l.find("epic(")?..].split_once("<!--")?.1;
@@ -147,6 +146,20 @@ impl Pass {
     /// `epic(<system>): <outcome>` or `notes` refuses it (no such system, a standing title): the
     /// rows are then filed without it and `ptask` puts them under their standing epics.
     fn epic_new(&mut self, p: &str, epic: &str) -> Option<String> {
+        match self.epic_add(p, epic) {
+            Ok(Some((id, _))) => Some(id),
+            Ok(None) => Some("<new>".into()),
+            Err(_) => None,
+        }
+    }
+
+    /// [`Pass::epic_new`] with what happened: Ok(Some((id, twin))), Ok(None) under `--dry-run`,
+    /// Err the reason it was not filed.
+    pub(super) fn epic_add(
+        &mut self,
+        p: &str,
+        epic: &str,
+    ) -> Result<Option<(String, bool)>, String> {
         let text = untagged(epic);
         let sys_ok = |s: &str| {
             s.starts_with(|c: char| c.is_ascii_lowercase())
@@ -156,29 +169,34 @@ impl Pass {
         let shaped = (text.strip_prefix("epic(").and_then(|r| r.split_once("): ")))
             .is_some_and(|(sys, why)| sys_ok(sys) && !why.is_empty());
         if !shaped {
-            return None;
+            return Err("not epic(<system>): <outcome>".into());
         }
         let arg = format!("{text} #new");
         if self.dry {
             let q = agent_core::conf::shell_quote;
             eprintln!("would run: notes ptask {} add -- {}", q(p), q(&arg));
-            return Some("<new>".into());
+            return Ok(None);
         }
         // The add names inbox-triage, so `notes` checks the system against `project-stage-check <p> --list`
         // and files the epic directly; from any other caller it goes to the outbox (exit 4).
-        let out = Command::new(&self.exe)
-            .args(["ptask", p, "add", "--", &arg])
-            .env("AGENTCTL_NAME", NAME)
-            .output();
-        match out {
-            Ok(o) if matches!(o.status.code(), Some(0 | 3)) => {
-                let both = [o.stdout, o.stderr]
-                    .map(|b| String::from_utf8_lossy(&b).into_owned())
-                    .concat();
-                printed_id(&both)
-            }
-            _ => None,
+        let o = self.notes(&["ptask", p, "add", "--", &arg]);
+        let both = format!("{}{}", o.out, o.err);
+        if !matches!(o.code, 0 | 3) {
+            let last = both.lines().rfind(|l| !l.is_empty()).unwrap_or("");
+            let why: String = last
+                .trim_start_matches("Error: ")
+                .chars()
+                .take(160)
+                .collect();
+            return Err(if why.is_empty() {
+                format!("notes exited {}", o.code)
+            } else {
+                why
+            });
         }
+        printed_id(&both)
+            .map(|id| Some((id, o.code == 3)))
+            .ok_or_else(|| "notes printed no epic id".to_string())
     }
 
     /// One row under an epic. An area that already names a system (its id or an alias) stays; any
