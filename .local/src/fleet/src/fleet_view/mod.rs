@@ -303,16 +303,7 @@ impl View {
         if crate::which("agent-panel").is_none() {
             return out + &self.hint("agent-panel not built");
         }
-        let tmux = |f: &str| {
-            stdout(Command::new("tmux").args(["display-message", "-p", f]))
-                .trim()
-                .to_string()
-        };
-        let (sock, sess) = (tmux("#{socket_path}"), tmux("#{session_name}"));
-        let here = match (sock.rsplit('/').next(), sess.is_empty()) {
-            (Some(s), false) if !sock.is_empty() => format!("{s}/{sess}"),
-            _ => sess,
-        };
+        let here = here_session();
         let text = stdout(Command::new("agent-panel").arg("list"));
         if text.is_empty() {
             return out + &self.hint("no live agent panes");
@@ -325,21 +316,7 @@ impl View {
         ))
         .unwrap_or_default();
         let parsed = crate::json::parse(&doc);
-        let buckets: HashMap<&str, &str> = parsed
-            .as_ref()
-            .map(|v| {
-                v.at("sessions")
-                    .items()
-                    .iter()
-                    .map(|s| {
-                        (
-                            crate::json::field(s, "target"),
-                            crate::json::field(s, "bucket"),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let buckets = buckets(parsed.as_ref());
         let mut any = false;
         for l in text.lines() {
             let (target, glyph, project) =
@@ -635,6 +612,37 @@ fn pick(v: &View) -> i32 {
             1
         }
     }
+}
+
+/// The tmux session you are in, as agent-panel's targets name it: <socket>/<session>.
+fn here_session() -> String {
+    let tmux = |f: &str| {
+        stdout(Command::new("tmux").args(["display-message", "-p", f]))
+            .trim()
+            .to_string()
+    };
+    let (sock, sess) = (tmux("#{socket_path}"), tmux("#{session_name}"));
+    match (sock.rsplit('/').next(), sess.is_empty()) {
+        (Some(s), false) if !sock.is_empty() => format!("{s}/{sess}"),
+        _ => sess,
+    }
+}
+
+/// Each session's bucket by target, from the fleet state document.
+fn buckets(doc: Option<&crate::json::Value>) -> HashMap<&str, &str> {
+    doc.map(|v| {
+        v.at("sessions")
+            .items()
+            .iter()
+            .map(|s| {
+                (
+                    crate::json::field(s, "target"),
+                    crate::json::field(s, "bucket"),
+                )
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -288,32 +288,50 @@ fn hidden(id: &str) -> bool {
 }
 
 /// Every row: the chips, then one hub row per hub tab, then one window row per described exec bind.
-/// --live asks every chip at once and waits for all: a slow chip costs its own time, a hung one the cap.
 fn rows(live: bool) -> Result<String, String> {
     let m = Menu::load();
     let chips = m.chips();
-    let texts: Vec<Option<String>> = if live {
-        let tmp = Scratch::new()?;
-        let cap = chip_cap();
-        std::thread::scope(|s| {
-            let handles: Vec<_> = chips
-                .iter()
-                .enumerate()
-                .map(|(n, c)| {
-                    let cmd = m.exec(&c.2);
-                    let raw = tmp.0.join(format!("{n}.raw"));
-                    let cap = cap.as_str();
-                    s.spawn(move || (!cmd.is_empty()).then(|| live_text(&cmd, &raw, cap)))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap_or(None))
-                .collect()
-        })
+    let texts = if live {
+        live_texts(&m, &chips)?
     } else {
         vec![None; chips.len()]
     };
+    let mut out = chip_rows(&m, &chips, texts, live);
+    let (_, tabs) = crate::code_and_out(Command::new(hub()).arg("tabs").stderr(Stdio::null()));
+    out.push_str(&hub_rows(&tabs));
+    let (_, binds) = crate::code_and_out(&mut Command::new(local().join("bin/hypr-binds")));
+    out.push_str(&win_rows(&binds));
+    Ok(out)
+}
+
+/// Each chip's bar text, asked of every chip at once: a slow chip costs its own time, a hung one the cap.
+fn live_texts(m: &Menu, chips: &[(String, String, String)]) -> Result<Vec<Option<String>>, String> {
+    let tmp = Scratch::new()?;
+    let cap = chip_cap();
+    Ok(std::thread::scope(|s| {
+        let handles: Vec<_> = chips
+            .iter()
+            .enumerate()
+            .map(|(n, c)| {
+                let cmd = m.exec(&c.2);
+                let raw = tmp.0.join(format!("{n}.raw"));
+                let cap = cap.as_str();
+                s.spawn(move || (!cmd.is_empty()).then(|| live_text(&cmd, &raw, cap)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(None))
+            .collect()
+    }))
+}
+
+fn chip_rows(
+    m: &Menu,
+    chips: &[(String, String, String)],
+    texts: Vec<Option<String>>,
+    live: bool,
+) -> String {
     let mut out = String::new();
     for ((key, label, id), live_t) in chips.iter().zip(texts) {
         let mut text = if m.field(id, "exec").is_empty() {
@@ -330,18 +348,22 @@ fn rows(live: bool) -> Result<String, String> {
         }
         out.push_str(&format!("{key}\t{key:<9} {label:<34} {text}\n"));
     }
-    let (_, tabs) = crate::code_and_out(Command::new(hub()).arg("tabs").stderr(Stdio::null()));
-    for l in tabs.lines() {
-        let f = |i| crate::field(l, i);
-        out.push_str(&format!(
-            "hub\t{:<9} {:<34} {}\t{}\n",
-            "hub",
-            f(1),
-            f(2),
-            f(0)
-        ));
-    }
-    let (_, binds) = crate::code_and_out(&mut Command::new(local().join("bin/hypr-binds")));
+    out
+}
+
+/// One row per `hub tabs` line: id, label, what it shows.
+fn hub_rows(tabs: &str) -> String {
+    tabs.lines()
+        .map(|l| {
+            let f = |i| crate::field(l, i);
+            format!("hub\t{:<9} {:<34} {}\t{}\n", "hub", f(1), f(2), f(0))
+        })
+        .collect()
+}
+
+/// One row per described exec bind of `hypr-binds`, less the binds that open this menu.
+fn win_rows(binds: &str) -> String {
+    let mut out = String::new();
     for l in binds.lines() {
         let f = |i| crate::field(l, i);
         let arg = f(3);
@@ -359,7 +381,7 @@ fn rows(live: bool) -> Result<String, String> {
             f(0)
         ));
     }
-    Ok(out)
+    out
 }
 
 fn preview(key: &str, arg: &str) -> i32 {
@@ -383,35 +405,12 @@ fn preview(key: &str, arg: &str) -> i32 {
         println!("no chip '{key}' in {}", m.registry.display());
         return 0;
     };
-    let cmd = m.exec(&id);
-    let (rc, out, err) = if cmd.is_empty() {
-        (
-            3,
-            String::new(),
-            format!("no exec for {id} in the waybar config\n"),
-        )
-    } else {
-        match crate::output(sh(&cmd).stdin(Stdio::null())) {
-            Ok(o) => (
-                crate::rc_of(o.status),
-                String::from_utf8_lossy(&o.stdout)
-                    .trim_end_matches('\n')
-                    .to_string(),
-                String::from_utf8_lossy(&o.stderr).into_owned(),
-            ),
-            Err(e) => (127, String::new(), format!("{e}\n")),
-        }
-    };
+    let (rc, out, err) = run_chip(&id, &m.exec(&id));
     if rc != 0 || out.is_empty() {
         println!("{id}: exit {rc}, no output");
         crate::out(&err);
     } else {
-        let v = json::parse(&out).unwrap_or(Value::Null);
-        let tip = [json::text_at(&v, "tooltip"), json::text_at(&v, "text")]
-            .into_iter()
-            .find(|t| !t.is_empty())
-            .unwrap_or_default();
-        println!("{}", pango::ansi(&tip));
+        println!("{}", pango::ansi(&chip_tip(&out)));
     }
     let (left, right) = (m.field(&id, "on-click"), m.field(&id, "on-click-right"));
     println!(
@@ -422,6 +421,36 @@ fn preview(key: &str, arg: &str) -> i32 {
         println!("alt-enter: {right}");
     }
     0
+}
+
+/// A chip's exec run once: exit code, stdout less its last newline, stderr.
+fn run_chip(id: &str, cmd: &str) -> (i32, String, String) {
+    if cmd.is_empty() {
+        return (
+            3,
+            String::new(),
+            format!("no exec for {id} in the waybar config\n"),
+        );
+    }
+    match crate::output(sh(cmd).stdin(Stdio::null())) {
+        Ok(o) => (
+            crate::rc_of(o.status),
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_string(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        ),
+        Err(e) => (127, String::new(), format!("{e}\n")),
+    }
+}
+
+/// A chip's JSON line's tooltip, else its text.
+fn chip_tip(out: &str) -> String {
+    let v = json::parse(out).unwrap_or(Value::Null);
+    [json::text_at(&v, "tooltip"), json::text_at(&v, "text")]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or_default()
 }
 
 fn click(key: &str, side: &str, arg: &str) -> i32 {

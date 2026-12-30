@@ -130,30 +130,7 @@ fn list(drafts: bool) -> String {
 /// by open count, most first. A row is the summary (number, name, stage, open, urgent); the rest is
 /// the preview's, so the widest row fits the side layout's list.
 fn rows(stats: &str, ladder: &str, drafts: bool, p: &panel::Palette) -> String {
-    let l: Vec<&str> = ladder.split_whitespace().collect();
-    let n = l.len();
-    let rank = |s: &str| match l.iter().position(|x| *x == s) {
-        _ if s == "draft" => n,
-        Some(i) => n - 1 - i,
-        None => n.saturating_sub(1),
-    };
-    let num = |s: &str| s.trim().parse::<i64>().unwrap_or(0);
-    let mut rows: Vec<Vec<&str>> = stats
-        .lines()
-        .filter(|r| !r.is_empty())
-        .map(|r| r.split('\t').collect::<Vec<_>>())
-        .filter(|f| drafts || f.get(2) != Some(&"draft"))
-        .collect();
-    fn f<'a>(r: &[&'a str], i: usize) -> &'a str {
-        r.get(i).copied().unwrap_or("")
-    }
-    rows.sort_by(|a, b| {
-        (rank(f(a, 2)), -num(f(a, 4)), a.join("\t")).cmp(&(
-            rank(f(b, 2)),
-            -num(f(b, 4)),
-            b.join("\t"),
-        ))
-    });
+    let rows = sorted(stats, ladder, drafts);
     let w = rows
         .iter()
         .map(|r| f(r, 1).chars().count())
@@ -192,6 +169,39 @@ fn rows(stats: &str, ladder: &str, drafts: bool, p: &panel::Palette) -> String {
         );
     }
     out
+}
+
+fn f<'a>(r: &[&'a str], i: usize) -> &'a str {
+    r.get(i).copied().unwrap_or("")
+}
+
+fn num(s: &str) -> i64 {
+    s.trim().parse::<i64>().unwrap_or(0)
+}
+
+/// The stats rows, drafts dropped unless asked, in the panel's order.
+fn sorted<'a>(stats: &'a str, ladder: &str, drafts: bool) -> Vec<Vec<&'a str>> {
+    let l: Vec<&str> = ladder.split_whitespace().collect();
+    let n = l.len();
+    let rank = |s: &str| match l.iter().position(|x| *x == s) {
+        _ if s == "draft" => n,
+        Some(i) => n - 1 - i,
+        None => n.saturating_sub(1),
+    };
+    let mut rows: Vec<Vec<&str>> = stats
+        .lines()
+        .filter(|r| !r.is_empty())
+        .map(|r| r.split('\t').collect::<Vec<_>>())
+        .filter(|f| drafts || f.get(2) != Some(&"draft"))
+        .collect();
+    rows.sort_by(|a, b| {
+        (rank(f(a, 2)), -num(f(a, 4)), a.join("\t")).cmp(&(
+            rank(f(b, 2)),
+            -num(f(b, 4)),
+            b.join("\t"),
+        ))
+    });
+    rows
 }
 
 /// The hub Projects tab's text for one project, at the preview's width; without hub it says so.
