@@ -43,7 +43,7 @@ pub fn group_of(reason: &str) -> &'static str {
             PLANNED
         }
         "date" => SCHEDULED,
-        "ask" | "secret" | "yours" | "project" => ON_HUMAN,
+        "ask" | "secret" | "held" | "signoff" | "yours" | "project" => ON_HUMAN,
         _ => STUCK,
     }
 }
@@ -91,6 +91,8 @@ pub fn says(reason: &str) -> &str {
         "ask" => "waiting on your answer",
         "secret" => "waiting on a secret from you",
         "hold" => "under a hold",
+        "held" => "held until you release it",
+        "signoff" => "waiting on your sign-off",
         "row" => "waiting on another row",
         "pr" => "waiting on a PR",
         "nightly" => "waiting for a nightly run",
@@ -98,6 +100,7 @@ pub fn says(reason: &str) -> &str {
         "area" => "behind another row in the same area",
         "file" => "waiting on a file another item is changing",
         "plan" => "without a plan",
+        "unplanned" => "without a plan, and nothing will write one",
         "child" => "closing with child rows",
         "project" => "in a project that is off",
         "yours" => "for you to start",
@@ -523,10 +526,20 @@ mod tests {
                 ],
             ),
             (SCHEDULED, &["date"]),
-            (ON_HUMAN, &["ask", "secret", "yours", "project"]),
+            (
+                ON_HUMAN,
+                &["ask", "secret", "held", "signoff", "yours", "project"],
+            ),
             (
                 STUCK,
-                &[DEAD_GATE, "failed", "judge", "unlisted", "a new one"],
+                &[
+                    DEAD_GATE,
+                    "failed",
+                    "judge",
+                    "unplanned",
+                    "unlisted",
+                    "a new one",
+                ],
             ),
         ];
         for (group, reasons) in of {

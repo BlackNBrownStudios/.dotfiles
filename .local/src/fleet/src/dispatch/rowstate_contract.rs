@@ -559,8 +559,7 @@ impl<'a> Row<'a> {
         if self.shape.is_empty() {
             return None;
         }
-        // inbox-plan is off once its line says why ("..., but <why>")
-        Some(if self.only_plan() && !plan.contains(", but") {
+        Some(if self.planner_has_it() {
             st("shaping", "the planner", true, plan)
         } else if !self.open.is_empty() {
             self.gated()
@@ -784,6 +783,23 @@ impl<'a> Row<'a> {
             .is_some_and(|(r, rule)| unsigned_rule(r, rule))
     }
 
+    /// Why a row that needs a plan or a smaller size has not got it: the planner has yet to write it,
+    /// only the human moves the row, or no route shapes it.
+    fn unshaped(&self, s: &State) -> &'static str {
+        if s.state == "human" {
+            "yours"
+        } else if self.movable || self.planner_has_it() {
+            "plan"
+        } else {
+            "unplanned"
+        }
+    }
+
+    /// The planner writes the row's plan by itself; its line says why ("..., but <why>") once it is off.
+    fn planner_has_it(&self) -> bool {
+        self.only_plan() && !self.on.facts.plan_wait.contains(", but")
+    }
+
     /// What would still keep the row from starting with its gates clear, for its group's reason.
     fn besides(&self, s: &State) -> Option<(&'static str, &'a str)> {
         let f = self.on.facts;
@@ -794,15 +810,17 @@ impl<'a> Row<'a> {
             Some(("project", ""))
         } else if self.listed.is_none() {
             Some(("unlisted", ""))
-        } else if !self.shape.is_empty() || s.state == "shaping" {
-            Some(("plan", ""))
         } else if s.moves() == Some("sheet") {
             Some(("ask", ""))
+        } else if !self.shape.is_empty() || s.state == "shaping" {
+            Some((self.unshaped(s), ""))
         } else if self.failed {
             Some(("failed", ""))
         } else if let Some(hold) = self.off.strip_prefix("held by the ") {
             Some(("hold", hold.split(' ').next().unwrap_or("")))
-        } else if s.state == "skipped" || self.unsigned() {
+        } else if self.unsigned() {
+            Some(("signoff", ""))
+        } else if s.state == "skipped" {
             Some(("judge", ""))
         } else if s.state == "human"
             || self.off.starts_with("kind ")
@@ -1044,7 +1062,10 @@ mod tests {
     #[test]
     fn each_row_carries_its_group_and_a_date_is_it_only_when_nothing_else_is_left() {
         let at = ["at/2026-12-31/0900", "pending", "waits"];
-        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7"], &[at]);
+        let mut f = facts(
+            &["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7", "gm-8"],
+            &[at],
+        );
         f.linked.insert(("game".into(), "gm-2".into()));
         // a skip only a person lifts outlives the date (ar-10537)
         let skip = Skip {
@@ -1076,6 +1097,11 @@ mod tests {
             // dispatch lists its project and not the row
             row("gm-6", dated),
             row("gm-7", dated),
+            // no route moves a check(epics) row, so nothing will split this one
+            row(
+                "gm-8",
+                &format!(r#"{dated},"size":"L","type":"check","area":"epics""#),
+            ),
             row("of-1", dated).replace(r#""game""#, r#""off""#),
         ];
         let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
@@ -1097,7 +1123,8 @@ mod tests {
                 "gm-4 planned plan ",
                 "gm-5 planned area gm-1",
                 "gm-6 stuck unlisted ",
-                "gm-7 stuck judge ",
+                "gm-7 human signoff ",
+                "gm-8 stuck unplanned ",
                 "of-1 human project ",
             ]
         );

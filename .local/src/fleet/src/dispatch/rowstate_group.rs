@@ -35,9 +35,12 @@ pub(super) struct Group {
 
 /// The gate kinds, the one that says most about a row first: a person's answer, then what clears by
 /// itself. A date is no kind here, since it says least: any other thing in the way comes before it.
-const KINDS: [(&str, &str); 7] = [
+const KINDS: [(&str, &str); 9] = [
     ("ask/", "ask"),
     ("rbw/", "secret"),
+    // the two holds only the human lifts (Contract::gated)
+    ("hold/row-", "held"),
+    ("hold/human-", "held"),
     ("hold/", "hold"),
     ("after/", "row"),
     ("pr/", "pr"),
@@ -159,6 +162,19 @@ mod tests {
         assert_eq!(
             read("human", &["ask/a1/line", at]),
             is(ON_HUMAN, "ask", "a1")
+        );
+    }
+
+    #[test]
+    fn a_hold_only_the_human_lifts_is_theirs_and_any_other_is_planned() {
+        assert_eq!(
+            read("human", &["hold/row-gm-1"]),
+            is(ON_HUMAN, "held", "gm-1")
+        );
+        assert_eq!(read("human", &["hold/human-x"]), is(ON_HUMAN, "held", "x"));
+        assert_eq!(
+            read("waits", &["hold/deploy"]),
+            is(PLANNED, "hold", "deploy")
         );
     }
 
