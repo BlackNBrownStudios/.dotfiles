@@ -106,6 +106,7 @@ pub mod termux_lease;
 pub mod text;
 pub mod timeline;
 pub mod tmx;
+pub mod triage;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
@@ -315,6 +316,7 @@ pub mod front {
         match tool {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "fleet-triage" => Some(env!("FLEET_BASH_HASH_FLEET_TRIAGE")),
             _ => None,
         }
     }
@@ -796,11 +798,9 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        assert_ne!(
-            Some(bash),
-            front::bash_hash("fleet-dispatch"),
-            "one hash a tool"
-        );
+        for other in ["fleet-dispatch", "fleet-triage"] {
+            assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
+        }
         assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),

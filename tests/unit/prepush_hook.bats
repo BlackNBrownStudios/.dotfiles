@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .githooks/pre-push: the offline steps of tests.yml, picked by the pushed paths. Three layers:
 # the hook paired with tests.yml's job list; its dispatch, over stub tools; and negative controls
-# through the real lint.sh and rust.sh, each refused by the hook and the clean one let through.
+# through the real lint.sh and cargo fmt, each refused by the hook and the clean one let through.
 
 bats_require_minimum_version 1.5.0
 
@@ -16,22 +16,15 @@ setup() {
   : >"$CALLS"
   export DOTFILES_MACHINE_ENV="$BATS_TEST_TMPDIR/machine.env" # no role file: a personal machine
   unset PREPUSH_CHANGED GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
-  # The hook builds in each crate's own target/, as a push does; an inherited target dir would be shared by the fixture worktrees.
-  unset CARGO_TARGET_DIR
-  export AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds" # no hold in force unless a test stubs one
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
-  # The rust step's build dir and slice are fixtures (helpers/slice.bash): a slice with no limit, no user bus, no CPU pin.
-  load '../helpers/slice'
-  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/dropins"
-  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
 }
 
 # mkrepo: an empty repo with the hook, one commit, and origin/main at it.
 mkrepo() {
   mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
-  cp "$REPO/.local/lib/machine-role.sh" "$REPO/.local/lib/build-scope.sh" "$W/.local/lib/"
+  cp "$REPO/.local/lib/machine-role.sh" "$W/.local/lib/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -94,75 +87,21 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   refute_line --partial "rust "
 }
 
-@test "a changed crate runs fmt and clippy, never its tests" {
-  mkrepo; stubs
-  PREPUSH_CHANGED=.local/src/c1/main.rs run hook
-  assert_success
-  run cat "$CALLS"
-  assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
-}
-
-@test "the rust step builds in its turn with a job cap, and is left to CI while other builds hold every job, the slice has no room or its cap killed it (ar-11404)" {
-  mkrepo; stubs
-  stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
-  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  assert_success
-  run cat "$CALLS"
-  assert_output --regexp '^rust jobs=[1-9][0-9]* \.local/src/c1$'
-
-  : >"$CALLS"
-  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
-  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  exec {HELD}>&-
-  assert_success
-  [[ "$stderr" == *"rust left to CI (other builds held the host's build jobs"* ]] || fail "$stderr"
-  [ ! -s "$CALLS" ]
-
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
-  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  assert_success
-  [[ "$stderr" == *"rust left to CI (the user slice had no room for a build"* ]] || fail "$stderr"
-  [ ! -s "$CALLS" ]
-
-  # killed at its scope's cap: nothing said of the sources; any other red still refuses
-  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
-  stub tests/rust.sh 'exit 137'
-  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  assert_success
-  [[ "$stderr" == *"rust left to CI (killed at its scope's memory cap, exit 137)"* ]] || fail "$stderr"
-  stub tests/rust.sh 'echo "clippy: c1 FAILED"; exit 1'
-  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  assert_failure 1
-  [[ "$stderr" == *"rust fmt+clippy FAILED"* && "$stderr" == *"clippy: c1 FAILED"* ]] || fail "$stderr"
-
-  # a turn that cannot be taken says why and refuses
-  rm -rf "$DOTFILES_AUTOPULL_BUILD_DIR" && : >"$DOTFILES_AUTOPULL_BUILD_DIR"
-  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
-  assert_failure 1
-  [[ "$stderr" == *"rust: the build's turn could not be taken (exit 1)"* ]] || fail "$stderr"
-}
-
-@test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
+@test "a changed crate runs fmt alone: a push compiles nothing here, whatever the load" {
   mkrepo; stubs
   mkdir -p "$BATS_TEST_TMPDIR/bin"
-  cat >"$BATS_TEST_TMPDIR/bin/agent-hold" <<'EOS'
-#!/usr/bin/env bash
-if [ "$*" = "list --kind load" ] && [ -n "$STUB_LOAD" ]; then printf '%s\tsince\tby\twhy\n' "$STUB_LOAD"; fi
-EOS
-  chmod +x "$BATS_TEST_TMPDIR/bin/agent-hold"
-  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
-  STUB_LOAD=cpu PREPUSH_CHANGED=$'.local/src/c1/main.rs\na.sh' run --separate-stderr hook
-  assert_success
-  [[ "$stderr" == *"rust clippy left to CI: load hold in force (cpu)"* ]]
-  run cat "$CALLS"
-  assert_line "lint --only a.sh"
-  assert_line "rust CLIPPY=0 RUST_TESTS=0 .local/src/c1"
-  refute_line --partial "CLIPPY=1"
-  : >"$CALLS"
-  STUB_LOAD= PREPUSH_CHANGED=.local/src/c1/main.rs run hook
+  printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\n' >"$BATS_TEST_TMPDIR/bin/cargo"
+  chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" PREPUSH_CHANGED=.local/src/c1/main.rs run hook
   assert_success
   run cat "$CALLS"
-  assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
+  assert_output "rust CLIPPY=0 RUST_TESTS=0 .local/src/c1"
+
+  # a fmt red still refuses the push with its output
+  stub tests/rust.sh 'echo "fmt: c1 FAILED"; exit 1'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust fmt FAILED"* && "$stderr" == *"fmt: c1 FAILED"* ]] || fail "$stderr"
 }
 
 @test "a crate runs for its own files or a tests/rust-inputs.txt input, and a change outside every crate runs none" {
@@ -170,7 +109,7 @@ EOS
   PREPUSH_CHANGED=.config/c2.conf run hook
   assert_success
   run cat "$CALLS"
-  assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c2"
+  assert_line "rust CLIPPY=0 RUST_TESTS=0 .local/src/c2"
   : >"$CALLS"
   PREPUSH_CHANGED=$'tests/rust.sh\n.local/src/c10/main.rs' run hook
   assert_success
@@ -232,62 +171,23 @@ EOS
   done
 }
 
-@test "ledger: a push that changes the launch scan builds and runs this worktree's fleet-bench, and leaves it to merge when the build cannot run (ar-12283)" {
+@test "ledger: a push that changes the launch scan leaves it to merge and builds nothing; any other change runs the deployed scan (ar-12283)" {
   mkrepo; stubs
   deployed 'echo "deployed $*" >>"$CALLS"; echo "launch with no PIPELINES.md row: launcher"; exit 1'
-  # cargo builds a fleet-bench that answers as this worktree's scan; STUB_CARGO_RC fails the build
-  cat >"$BATS_TEST_TMPDIR/bin/cargo" <<'EOS'
-#!/usr/bin/env bash
-echo "cargo $*" >>"$CALLS"
-[ "${STUB_CARGO_RC:-0}" -eq 0 ] || { echo "error[E0425]: the build"; exit "$STUB_CARGO_RC"; }
-mkdir -p .local/src/target/release
-printf '#!/usr/bin/env bash\necho "worktree $*" >>"$CALLS"\n' >.local/src/target/release/fleet-bench
-chmod +x .local/src/target/release/fleet-bench
-EOS
+  printf '#!/bin/sh\necho "cargo $*" >>"$CALLS"\n' >"$BATS_TEST_TMPDIR/bin/cargo"
   chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
-  local scan=.local/src/fleet/src/bench/native/launches.rs
-  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  PREPUSH_CHANGED=.local/src/fleet/src/bench/native/launches.rs run --separate-stderr hook
   assert_success
-  [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]] || fail "$stderr"
-  run cat "$CALLS"
-  assert_line --regexp "^cargo build --release .*-p fleet --bin fleet-bench$"
-  assert_line "worktree ledger --unlisted"
-  refute_line --partial deployed
+  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ] || fail "$(cat "$CALLS")"
 
-  # NEGATIVE CONTROL: any other change still runs the deployed scan
-  : >"$CALLS"
+  # NEGATIVE CONTROL: any other change still runs the deployed scan, and its red refuses
   PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
   assert_failure 1
   run cat "$CALLS"
   assert_line "deployed ledger --unlisted"
-  refute_line --partial cargo
-
-  # a build that fails refuses the push with its output
-  : >"$CALLS"
-  STUB_CARGO_RC=101 PREPUSH_CHANGED=$scan run --separate-stderr hook
-  assert_failure 1
-  [[ "$stderr" == *"ledger build of this worktree's fleet-bench FAILED"* && "$stderr" == *"error[E0425]: the build"* ]] || fail "$stderr"
-
-  # builds that hold every job leave the step to merge, running neither scan
-  : >"$CALLS"
-  hold_build "$DOTFILES_AUTOPULL_BUILD_DIR"
-  PREPUSH_CHANGED=$scan run --separate-stderr hook
-  exec {HELD}>&-
-  assert_success
-  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (other builds held the host's build jobs"* ]] || fail "$stderr"
-  [ ! -s "$CALLS" ]
-
-  # a host with no cargo leaves it to merge too, and does not refuse the push
-  local sys="$BATS_TEST_TMPDIR/sys"
-  mkdir -p "$sys"
-  cp -sn /usr/bin/* /bin/* "$sys/" 2>/dev/null || true # -n reports the names /bin repeats
-  rm -f "$BATS_TEST_TMPDIR/bin/cargo" "$sys/cargo"
-  PATH="$BATS_TEST_TMPDIR/bin:$sys" PREPUSH_CHANGED=$scan run --separate-stderr hook
-  assert_success
-  [[ "$stderr" == *"this host has no cargo to build it"* ]] || fail "$stderr"
-  [ ! -s "$CALLS" ]
 }
 
 @test "ledger: a work machine skips it" {
@@ -629,7 +529,7 @@ PY
   export CALLS RUSTUP_HOME="$BATS_TEST_TMPDIR/rustup"
   PATH="$bin:$PATH" run --separate-stderr "$W/tests/rust.sh" --toolchain-ready
   assert_success
-  PATH="$bin:$PATH" CLIPPY=1 RUST_TESTS=0 run --separate-stderr "$W/tests/rust.sh" .local/src/neg
+  PATH="$bin:$PATH" CLIPPY=0 RUST_TESTS=0 run --separate-stderr "$W/tests/rust.sh" .local/src/neg
   assert_success
   run ! grep -q 'toolchain install' "$CALLS"
   : >"$CALLS"
@@ -638,59 +538,43 @@ PY
   run ! grep -q '^cargo' "$CALLS"
   STUB_NO_CLIPPY=1 PATH="$bin:$PATH" run --separate-stderr "$W/tests/rust.sh" --toolchain-ready
   assert_failure
-  STUB_NO_CLIPPY=1 PATH="$bin:$PATH" CLIPPY=1 RUST_TESTS=0 run --separate-stderr "$W/tests/rust.sh" .local/src/neg
+  STUB_NO_CLIPPY=1 PATH="$bin:$PATH" CLIPPY=0 RUST_TESTS=0 run --separate-stderr "$W/tests/rust.sh" .local/src/neg
   assert_success
   grep -q "rustup toolchain install $tc --profile minimal -c clippy,rustfmt" "$CALLS"
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
 }
 
-@test "a clippy sort_by hit is refused naming the crate, a raw fs::rename under fleet's clippy.toml is refused, and a misformatted line is refused" {
+@test "tests/rust.sh refuses a clippy sort_by hit and a raw fs::rename under fleet's clippy.toml, naming the crate, and passes a move marked as one" {
   have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
   realrepo
+  gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
   printf 'fn main() {\n    let mut v = vec!["a", "bb"];\n    v.sort_by(|a, b| a.len().cmp(&b.len()));\n    println!("{v:?}");\n}\n' >"$W/.local/src/neg/src/main.rs"
-  PREPUSH_CHANGED=.local/src/neg/src/main.rs run --separate-stderr hook
-  assert_failure 1
-  [[ "$stderr" == *"rust fmt+clippy"* && "$stderr" == *"FAILED"* && "$stderr" == *"clippy: neg FAILED"* ]]
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
   # fleet's ban on a hand-rolled temp-and-rename (ar-12364): a raw rename fails, a move marked as one passes
   cp "$REPO/.local/src/fleet/clippy.toml" "$W/.local/src/neg/clippy.toml"
   printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
-  PREPUSH_CHANGED=.local/src/neg/src/main.rs run --separate-stderr hook
-  assert_failure 1
-  [[ "$stderr" == *"clippy: neg FAILED"* ]] || fail "$stderr"
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
   printf '#[allow(clippy::disallowed_methods, reason = "a move")]\nfn main() {\n    let _ = std::fs::rename("a", "b");\n}\n' >"$W/.local/src/neg/src/main.rs"
-  PREPUSH_CHANGED=.local/src/neg/src/main.rs run --separate-stderr hook
+  gate
   assert_success
-  rm "$W/.local/src/neg/clippy.toml"
+}
+
+@test "a misformatted line is refused through the real cargo fmt, and a formatted one passes with nothing built" {
+  have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
+  realrepo
   printf 'fn main() {  println!("hi") ;\n}\n' >"$W/.local/src/neg/src/main.rs"
   PREPUSH_CHANGED=.local/src/neg/src/main.rs run --separate-stderr hook
   assert_failure 1
-  [[ "$stderr" == *"cargo fmt: neg FAILED"* ]]
+  [[ "$stderr" == *"cargo fmt: neg FAILED"* ]] || fail "$stderr"
   printf 'fn main() {\n    println!("hi");\n}\n' >"$W/.local/src/neg/src/main.rs"
   PREPUSH_CHANGED=.local/src/neg/src/main.rs run --separate-stderr hook
   assert_success
-  [[ "$stderr" == *"rust fmt+clippy ok"* ]]
-}
-
-@test "two worktrees whose build.rs differ each run their own build script, never the other's (ar-10674)" {
-  have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs this test"
-  realrepo
-  local crate=.local/src/neg two="$BATS_TEST_TMPDIR/two"
-  git -C "$W" worktree add -q -b two "$two"
-  printf 'fn main() {}\n' >"$two/$crate/build.rs"
-  git -C "$two" add "$crate/build.rs" && git -C "$two" commit -qm "build script two"
-  # one's build script panics outside its own tree, as agent-5's did on a dir agent-13 had deleted
-  printf 'fn main() {\n    assert!(\n        std::path::Path::new("only-in-one").exists(),\n        "ran the build script of another worktree"\n    );\n}\n' >"$W/$crate/build.rs"
-  : >"$W/$crate/only-in-one"
-  git -C "$W" add "$crate" && git -C "$W" commit -qm "build script one"
-  PREPUSH_CHANGED=$crate/src/main.rs run --separate-stderr hook
-  assert_success
-  # two's build script predates one's build and its source changed after it: a target shared with one
-  # calls one's compiled build script fresh and reruns it in two, where it panics
-  touch -d 2000-01-01 "$two/$crate/build.rs" "$two/$crate/Cargo.toml" "$two/$crate/Cargo.lock"
-  touch "$two/$crate/src/main.rs"
-  PREPUSH_CHANGED=$crate/src/main.rs run --separate-stderr bash -c 'cd "$1" && .githooks/pre-push </dev/null' _ "$two"
-  assert_success
-  [[ "$stderr" == *"rust fmt+clippy ok"* ]]
+  run find "$W" -type d -name target
+  assert_output ''
 }
 
 @test "the steps run without the repo variables git exports to a hook, so a test's git cannot reach the real repo" {

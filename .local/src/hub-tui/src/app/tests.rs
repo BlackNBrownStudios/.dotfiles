@@ -1,4 +1,5 @@
 mod entered;
+mod kept_views;
 mod projects;
 mod sessions;
 mod tabs;

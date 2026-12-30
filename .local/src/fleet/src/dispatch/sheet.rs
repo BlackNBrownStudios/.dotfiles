@@ -215,14 +215,14 @@ pub(super) fn sheet_text(s: &str) -> String {
     out.chars().take(240).collect()
 }
 
-/// The sheets the board may have open: each ask an open agent row of that project and profile is
+/// The sheets the board may have open: each ask an open agent row of that project and profile, in
+/// `## Waiting` too, is
 /// gated #ask/<id>/line on, unique and sorted.
 fn open(prof: &str, p: &str, board: &Value) -> Vec<String> {
     let gate = Ere::new("^ask/[A-Za-z0-9_-]+/line$");
-    let mut ids: Vec<String> = board
-        .at("rows")
-        .items()
+    let mut ids: Vec<String> = ["rows", "waiting"]
         .iter()
+        .flat_map(|k| board.at(k).items())
         .filter(|r| {
             key_text(r, "project") == p
                 && key_text(r, "profile") == prof
@@ -324,9 +324,10 @@ mod tests {
             r#"{"rows":[{"project":"p","profile":"","owner":"agent","state":"open","tags":["ask/b1/line","after/x"]},
             {"project":"p","owner":"agent","state":"open","tags_cased":["ask/A2/line"],"tags":["ask/a2/line"]},
             {"project":"p","owner":"agent","state":"doing","tags":["ask/c3/line"]},
-            {"project":"q","owner":"agent","state":"open","tags":["ask/d4/line"]}]}"#,
+            {"project":"q","owner":"agent","state":"open","tags":["ask/d4/line"]}],
+            "waiting":[{"project":"p","owner":"agent","state":"open","tags":["ask/w5/line"]}]}"#,
         )
         .unwrap();
-        assert_eq!(open("", "p", &board), vec!["A2", "b1"]);
+        assert_eq!(open("", "p", &board), vec!["A2", "b1", "w5"]);
     }
 }
