@@ -274,6 +274,11 @@ pub(super) fn held(stage: &str) -> bool {
     held_line(stage).is_some()
 }
 
+/// Whether hold RES is free for every caller; an agent-hold that cannot answer reads as held.
+pub(super) fn hold_free(res: &str) -> bool {
+    stage_held(&hold_bin(), res, Some(res), &["--no-caller"]).is_none()
+}
+
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
 fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
