@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
 /// The tags, indexed by a row's mode.
-const TAGS: [&str; 7] = ["dead", "none", "LIVE", "park", "sending", "failed", "unknown"];
+const TAGS: [&str; 7] = [
+    "dead", "none", "LIVE", "park", "sending", "failed", "unknown",
+];
 const NAME_MAX: usize = 12; // limit(size): the list column beside the card is a third of the panel
 const TAG_MIN: usize = 4; // mechanism: the tag column is never narrower than "LIVE"
 
