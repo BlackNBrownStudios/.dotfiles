@@ -287,7 +287,6 @@ closed_and_passes() {
   for s in "$REPO_ROOT"/.claude/hooks/stop-post.d/*-item-open.sh; do [ ! -e "$s" ] || ln -s "$s" "$hd/stop-post.d/"; done
   # The hook sources these by their stowed $HOME paths.
   cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
-  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
   cd "$SANDBOX"
   run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
   assert_success
