@@ -148,18 +148,30 @@ fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
     failed.join(",")
 }
 
+/// Touch fleet-dispatch's promote wake (DISPATCH_PROMOTE_WAKE, else the notes state's
+/// board.changed), which fleet-promote.path watches, so the board rows a lifted hold readies are
+/// promoted now. Best effort, as the wake is.
+fn promote_wake() {
+    let f = agent_core::paths::state_dir("DISPATCH_PROMOTE_WAKE", "notes/board.changed");
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(&f)
+        .and_then(|w| w.set_modified(std::time::SystemTime::now()));
+}
+
 /// The hold is gone: wake dispatch, clear its page, post GO and audit it.
 fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
-    use crate::ask::sys::dispatch_lib;
     // A lifted hold is what held starts back: wake dispatch rather than wait for the timer, and,
     // when another machine holds the fleet lease, have it pull the release (a kick skips itself
     // off the holder).
-    dispatch_lib("release", &format!("agent-hold release {resource}"));
+    crate::ask::sys::dispatch_wake(&format!("agent-hold release {resource}"));
+    promote_wake();
     if crate::store::shared(&ctx.root) {
-        dispatch_lib(
-            "release-holder",
-            &agent_core::store::root().to_string_lossy(),
-        );
+        crate::ask::sys::dispatch_lib("release-holder", "");
     }
     notify(&["clear", "-i", &format!("hold:{resource}")]);
     notify(&[

@@ -4,6 +4,7 @@
 #   . dispatch-wake.sh; dispatch_wake <why>
 #   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
 #                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs; agent-ask, fleet-sessions)
+#   dispatch-wake.sh release-holder    dispatch_release_holder, for agent-hold's release (fleet src/hold/release.rs)
 #   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
 #   dispatch_wake_green <why>         dispatch_wake plus the .green marker a kick's reap clears (store green-reap, greenreap.rs)
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
@@ -15,7 +16,7 @@
 #   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
 #   dispatch_wake_worker <worker> <ns> <why>   on the holder: wake for a worker's event once (worker_wake, the above)
 #   dispatch_release_wake <why>        a lifted hold: wake a kick, and a promote of the ready board rows
-#   dispatch_release_holder <store>    a hold lifted off the lease holder: the holder pulls the release, which wakes it
+#   dispatch_release_holder            a hold lifted off the lease holder: the holder pulls the release, which wakes it
 #   dispatch_worker_dir                where the holder keeps each worker's record cursor and woke mark
 #
 # Rewrites ~/.agent/dispatch/.wake, which fleet-dispatch-kick.path watches: each write starts one
@@ -34,10 +35,11 @@
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 # shellcheck source=agent-store.sh
 declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# _dispatch_dir -> the dispatch store dir, made if missing; rc 1 when it cannot be.
+_dispatch_dir() { local d; d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" && { [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; } && printf '%s' "$d"; }
 dispatch_wake() {
   local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
-  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
+  d=$(_dispatch_dir) || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
 }
 
@@ -46,8 +48,7 @@ dispatch_wake() {
 # the newest wake, cut to 160 characters, so a later write or a long event list loses the green one.
 dispatch_wake_green() {
   local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
-  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
+  d=$(_dispatch_dir) || return 0
   : > "$d/.green" 2>/dev/null || true
   dispatch_wake "$1"
 }
@@ -160,16 +161,16 @@ dispatch_wake_holder() {
     dispatch-wake "$me" "$at" "$me: $*"
 }
 
-# dispatch_release_holder <store> -- a hold lifted on a machine another holds the fleet lease from: push the release, then
+# dispatch_release_holder -- a hold lifted on a machine another holds the fleet lease from: push the release, then
 # have the holder pull it, whose wake_on_pull (store-sync) wakes its dispatch. The pull comes first because a kick
 # that still reads the hold starts nothing. Without it an unpause on the workstation (2026-12-28 08:46) reached the
 # holder on that store's next sync, and nothing woke dispatch for it: the first session started 3 minutes later.
 dispatch_release_holder() {
-  local h store=$1
+  local h
   h=$(_dispatch_other_holder) || return 0
   # shellcheck disable=SC2016 # the unit's shell expands these
   _dispatch_unit 900 bash -c '. "$1" && dispatch_release_push "$2" "$3"' \
-    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "$store"
+    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "$(store_root)"
 }
 
 # dispatch_release_push <holder> <store> -- dispatch_release_holder's unit: push the store, and once origin's holds/
@@ -214,10 +215,9 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
   case "${1:-}" in
     wake) dispatch_wake "${*:2}" ;;
     holder) dispatch_wake_holder "${*:2}" ;;
-    release) dispatch_release_wake "${*:2}" ;;
-    release-holder) dispatch_release_holder "${2:-}" ;;
+    release-holder) dispatch_release_holder ;;
     worker) dispatch_wake_worker "${2:-}" "${3:-}" "${*:4}" ;;
-    *) echo "usage: dispatch-wake.sh wake|holder|release <why> | release-holder <store> | worker <worker> <ns> <why>" >&2; exit 2 ;;
+    *) echo "usage: dispatch-wake.sh wake|holder <why> | release-holder | worker <worker> <ns> <why>" >&2; exit 2 ;;
   esac
 fi
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
