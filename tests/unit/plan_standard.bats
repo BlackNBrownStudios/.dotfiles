@@ -138,6 +138,11 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output --partial 'waits on a shared file'
   run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one\n- [ ] P2 one\n- [ ] P3 three (after 1 and 2)\n')"
   assert_output --partial '(after 1 and 2) does not parse'
+  # A run of one phase's sub-phases passes; any other range is denied with how to write it (ar-12455).
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one\n- [ ] P1a a\n- [ ] P1b b\n- [ ] P2 two (after 1a-1b; needs both)\n')"
+  assert_output ''
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three (after 1-2; needs both)\n')"
+  assert_output --partial 'holds a range this cannot read'
   # A plan with no Phases checklist is never run through the parser.
   run gate untyped "$(base; printf '\nThe wait is (after 1) in prose.\n')"
   assert_output ''

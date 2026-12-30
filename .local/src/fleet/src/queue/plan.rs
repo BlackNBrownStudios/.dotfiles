@@ -285,22 +285,47 @@ pub fn close_out_row(line: &str) -> Option<&str> {
     .then_some(row)
 }
 
-/// `[Pp]?<label>(, *[Pp]?<label>)*` at the start of `b` (label_at): where it ends and its labels.
+/// `[Pp]?<label>(-[Pp]?<label>)?(, *[Pp]?<label>(-[Pp]?<label>)?)*` at the start of `b` (label_at): where
+/// it ends and its labels. A range is a sub-phase run of one number, `13a-13e` for 13a to 13e (ar-12455);
+/// any other (`1-3`, `13e-13a`) is left unread, so after_marker's error names it.
 fn phase_list_at(b: &[u8]) -> Option<(usize, Vec<Label>)> {
     let num = |i: usize| -> Option<(usize, Label)> {
         let j = i + usize::from(matches!(b.get(i), Some(b'P' | b'p')));
         label_at(b, j)
     };
-    let (mut end, n) = num(0)?;
-    let mut ns = vec![n];
+    // One item at `i`: a label, or the run its `-<label>` closes.
+    let item = |i: usize| -> Option<(usize, Vec<Label>)> {
+        let (end, first) = num(i)?;
+        if b.get(end) != Some(&b'-') {
+            return Some((end, vec![first]));
+        }
+        match num(end + 1) {
+            Some((e, last))
+                if last.n == first.n && first.sub.is_some() && last.sub >= first.sub =>
+            {
+                let (from, to) = (first.sub?, last.sub?);
+                Some((
+                    e,
+                    (from..=to)
+                        .map(|c| Label {
+                            n: first.n,
+                            sub: Some(c),
+                        })
+                        .collect(),
+                ))
+            }
+            _ => Some((end, vec![first])),
+        }
+    };
+    let (mut end, mut ns) = item(0)?;
     while b.get(end) == Some(&b',') {
         let mut j = end + 1;
         while b.get(j) == Some(&b' ') {
             j += 1;
         }
-        let Some((e, n)) = num(j) else { break };
+        let Some((e, more)) = item(j) else { break };
         end = e;
-        ns.push(n);
+        ns.extend(more);
     }
     Some((end, ns))
 }
@@ -421,7 +446,8 @@ fn after_marker(p: &Phase) -> Result<Vec<Label>, String> {
     }
     match list {
         Some((e, ns)) if needs_tail(&bb[e..]) => Ok(ns),
-        _ => Err(format!("phase {n}: (after {body}) does not parse; write (after N; needs <result>) or (after N, M; needs <result>)")),
+        _ if body.contains('-') => Err(format!("phase {n}: (after {body}) holds a range this cannot read; a run of one phase's sub-phases is written (after 13a-13e; needs <result>), any other range lists each phase: (after 1, 2, 3; needs <result>)")),
+        _ => Err(format!("phase {n}: (after {body}) does not parse; write (after N; needs <result>) or (after N, M; needs <result>))")),
     }
 }
 
@@ -1103,6 +1129,30 @@ mod tests {
             e,
             "phase 2: a (with 1) line takes the wait of phase 1's item; mark that line"
         );
+    }
+
+    #[test]
+    fn a_run_of_sub_phases_is_the_phases_it_names_and_another_range_is_refused() {
+        // ar-11697 wrote (after 13a-13e; ...), and one unreadable marker made the whole plan unreadable (ar-12455).
+        let plan = |after: &str| {
+            let tail = format!("P14 z (after {after}; needs x)");
+            let mut lines = vec![("open", "P13 a")];
+            for l in ["P13a b", "P13b c", "P13c d", "P13d e", "P13e f"] {
+                lines.push(("open", l));
+            }
+            lines.push(("open", tail.as_str()));
+            deps(&lines)
+        };
+        assert!(plan("13a-13e").is_ok());
+        assert_eq!(plan("13a-13e"), plan("13a, 13b, 13c, 13d, 13e"));
+        assert_eq!(plan("P13a-P13b, 13e"), plan("13a, 13b, 13e"));
+        for bad in ["13e-13a", "1-3", "13-13e"] {
+            let e = plan(bad).unwrap_err();
+            assert!(
+                e.contains(&format!("(after {bad})")) && e.contains("a range"),
+                "{e}"
+            );
+        }
     }
 
     #[test]
