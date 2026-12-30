@@ -291,7 +291,12 @@ fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
 }
 
 /// A `from` the queue knows (add_check_args).
+/// A control character (a newline) would write a frontmatter line of its own, and the env's
+/// `AGENT_QUEUE_ITEM` reaches here as `item:<slug>` (running_from), so neither path may carry one.
 fn from_known(from: &str) -> bool {
+    if from.chars().any(char::is_control) {
+        return false;
+    }
     let after = |p: &str| from.strip_prefix(p).is_some_and(|r| !r.is_empty());
     let board = from
         .strip_prefix("board:")
@@ -1099,6 +1104,7 @@ mod tests {
         assert!(!from_known("board:x"));
         assert!(!from_known("auto:"));
         assert!(!from_known("bot"));
+        assert!(!from_known("item:x\nsession: forged"));
         assert!(item_line("item: ar-1.p2"));
         assert!(!item_line("item: Ar-1"));
     }
