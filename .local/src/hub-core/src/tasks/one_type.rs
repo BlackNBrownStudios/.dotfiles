@@ -12,7 +12,7 @@ const TASK_COLUMNS: [&str; 9] = [
 
 /// A row type that names two of [`TASK_COLUMNS`] and is not a task, or is one whose reader has not
 /// moved yet. Each carries its reason; the list only shrinks.
-const NOT_YET_ONE: [(&str, &str); 3] = [
+const NOT_YET_ONE: [(&str, &str); 2] = [
     (
         "SessionRow",
         "a tmux session, not a task: it names the item it runs",
@@ -20,10 +20,6 @@ const NOT_YET_ONE: [(&str, &str); 3] = [
     (
         "QueueRow",
         "the hub TUI Queue tab still draws it; the TUI moves to tasks::Row in the follow-up",
-    ),
-    (
-        "Work",
-        "the hub TUI Log > Work table still draws it; agent-web reads /api/tasks/work",
     ),
 ];
 

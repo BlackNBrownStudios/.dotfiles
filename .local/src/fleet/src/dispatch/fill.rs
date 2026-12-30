@@ -24,7 +24,6 @@ use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// Between the fields of the state file a call leaves for the bash that ran it.
 const US: char = '\x1f';
@@ -586,7 +585,7 @@ impl Fill {
         let (mut round, mut promoted) = (0, 0);
         while round < self.rounds {
             round += 1;
-            let seen = mtime(&self.wake_file);
+            let seen = crate::mtime(&self.wake_file);
             (
                 self.judge_rc,
                 self.filled,
@@ -610,7 +609,7 @@ impl Fill {
                 outcome("NOOP", &format!("promote: {}", self.held));
                 return 0;
             }
-            if mtime(&self.wake_file) == seen {
+            if crate::mtime(&self.wake_file) == seen {
                 break;
             }
         }
@@ -672,11 +671,6 @@ fn row_tags(r: &Value) -> String {
         t => tags.push(format!("tier{}", t.text())),
     }
     tags.join(" ")
-}
-
-/// A file's modification time, None when it cannot be read.
-pub fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// The words a pass whose judge failed carries, with the judge's own reason.

@@ -110,7 +110,6 @@ const SETTABLE: &[&str] = &[
     "takes",
     "host",
     "routed",
-    "canary",
     "trainee",
     "direct",
     "review_fix",

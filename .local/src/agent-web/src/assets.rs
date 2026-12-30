@@ -440,10 +440,6 @@ mod tests {
             hub_core::jobs::Job::COLUMNS
         );
         assert_eq!(
-            col_keys(include_str!("../static/work.js"), "const WORK_COLS = {"),
-            hub_core::tasks::WORK.columns
-        );
-        assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
         );
