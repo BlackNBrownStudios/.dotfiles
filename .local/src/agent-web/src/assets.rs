@@ -903,31 +903,24 @@ mod tests {
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
             ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
-            (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
-            ),
-            (
-                "ci.js",
-                "TESTS_PRE",
-                format!("\"{}\"", hub_core::infra::page::suites::PRE),
-            ),
-            (
-                "ci.js",
-                "QTN_PRE",
-                format!("\"{}\"", hub_core::infra::page::quarantine::PRE),
-            ),
-            (
-                "lanes.js",
-                "LANES_PRE",
-                format!("\"{}\"", crate::agent_lanes::LANES_PRE),
-            ),
         ]
         .into_iter()
+        .chain(pre_consts())
         .chain(view_keys())
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
         .collect()
+    }
+
+    /// One table's view-key prefix a script names as a string constant.
+    fn pre_consts() -> impl Iterator<Item = (&'static str, &'static str, String)> {
+        [
+            ("infra.js", "PROV_PRE", crate::infra::PROVIDERS_PRE),
+            ("ci.js", "TESTS_PRE", hub_core::infra::page::suites::PRE),
+            ("ci.js", "QTN_PRE", hub_core::infra::page::quarantine::PRE),
+            ("lanes.js", "LANES_PRE", crate::agent_lanes::LANES_PRE),
+        ]
+        .into_iter()
+        .map(|(file, name, pre)| (file, name, format!("\"{pre}\"")))
     }
 
     /// The pages' table-name -> view-key prefix maps, each written once beside its route.
