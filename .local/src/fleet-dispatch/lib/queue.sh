@@ -97,14 +97,12 @@ start_items() {
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
     why="${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"; room_held=$why; settle BLOCKED "$why"
-    return 0
   fi
   # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, live_held, start_item_done):
   # the work moved or waits, nothing failed. room_pick_back took each off the read's picks, so room_flush caps it to 0 naming this,
   # on a trainee or batch floor too, which settles nothing here.
   if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ]; then
-    local other=$(( taken - late_held - slot_held - live_held )) why=''
-    [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
+    local other=$(( taken - late_held - slot_held - live_held )) why=''; [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
     [ "$late_held" -eq 0 ] || why+="${why:+, and }$late_held queue item(s) this pass picked wait on a hold set after the pick"
     [ "$slot_held" -eq 0 ] || why+="${why:+, and }$slot_held queue item(s) this pass picked wait for a free worktree slot"
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
