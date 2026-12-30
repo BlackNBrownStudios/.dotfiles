@@ -1136,18 +1136,19 @@ impl crate::table::Row for NightRow {
     }
 }
 
-/// What `/api/briefing` sends: the night, and the head of its areas' table.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// What `/api/briefing` sends: the night (Queue a fix reads its task there), and the section
+/// both hubs draw (`home_view::night`).
+#[derive(Debug, Serialize)]
 pub struct NightPage {
     #[serde(flatten)]
     pub night: Night,
-    pub table: crate::table::Summary,
+    pub page: Vec<crate::view::Section>,
 }
 
 impl From<Night> for NightPage {
     fn from(night: Night) -> Self {
-        let (_, table) = crate::table::View::default().summary(&night.rows);
-        Self { night, table }
+        let page = vec![crate::home_view::night(Some(&night), &Default::default())];
+        Self { night, page }
     }
 }
 

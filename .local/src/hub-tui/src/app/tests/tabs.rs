@@ -1366,3 +1366,55 @@ fn renders_read_the_pinned_clock() {
     assert!(bar.contains(&crate::fmt::clock(at(5), at(5))), "{later}");
     assert!(!bar.contains(&crate::fmt::clock(at(0), at(0))), "{later}");
 }
+
+/// Every body line of the page at 80 columns, as `hub --once` prints them uncut (rule 11).
+fn fits_80(a: &App) -> String {
+    let lines: Vec<String> = a.body(80, None).0.iter().map(crate::fit::plain).collect();
+    for t in &lines {
+        assert!(
+            unicode_width::UnicodeWidthStr::width(t.as_str()) <= 80,
+            "{t}"
+        );
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn home_body_fits_80_columns() {
+    let mut a = app(Tab::Home);
+    a.night = Some(hub_core::briefing::Night {
+        rows: vec![hub_core::briefing::NightRow {
+            area: hub_core::briefing::Area {
+                name: "Workers overnight",
+                level: hub_core::briefing::Level::Bad,
+                line: hub_core::display::Shown::note(&"a long line about the workers ".repeat(6)),
+                details: vec![],
+                link: "#sessions/runners",
+            },
+            fix: None,
+        }],
+        ..Default::default()
+    });
+    let out = fits_80(&a);
+    assert!(
+        out.contains("NEEDS YOU") && out.contains("Workers overnight"),
+        "{out}"
+    );
+}
+
+#[test]
+fn log_day_body_fits_80_columns() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = log_app(tx);
+    a.boards.as_mut().unwrap().rec = Some(serde_json::json!({
+        "date": "2026-11-03", "live": true, "gathered_at": "2026-11-03T12:26:03-0800",
+        "merged": [{"repo": ".dotfiles", "project": "dotfiles", "merged_at": "2026-11-03T18:07:38Z", "area": "Agent runtime"}],
+        "bench": {"headline": "bench 24h: 108 sessions",
+                  "sessions": [{"target": "hub/a-very-long-session-name-for-the-dotfiles:1", "phase": "6/6",
+                                "working_h": 18.3, "waiting_h": 0.6, "prs_merged": 7, "ci_reds": 0}]},
+        "timeline": ["2026-11-03 12:06  lab/agent-10:1  stage NEEDS -> WORKING, and a long tail of words past the edge"]
+    }));
+    a.log_go("day");
+    let out = fits_80(&a);
+    assert!(out.contains("2026-11-03"), "{out}");
+}

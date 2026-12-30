@@ -43,7 +43,7 @@ function table(n, columns, states = ["all"], facets = {}) {
 }
 const rows = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 
-// Home: hub_core::home needs, proposals.
+// Home: hub_core::home needs and proposals, and `page`, the sections hub_core::home_view words them as.
 const NEED = ["plan", "ask", "perm", "turn", "blocked", "red"];
 // The wording the server sends beside each kind (hub_core::home NeedKind::label).
 const NEED_LABELS = ["Plan to approve", "Question", "Permission", "Your turn", "Blocked", "Failing"];
@@ -51,30 +51,43 @@ const NEED_LABELS = ["Plan to approve", "Question", "Permission", "Your turn", "
 const NEEDS = 83, PROPOSALS = 12;
 // The page size the server sends, read from hub-core so a change to it moves the fixture too.
 const HOME_SHOWN = Number(readFileSync(new URL("../../../.local/src/hub-core/src/home.rs", import.meta.url), "utf8").match(/pub const SHOWN: usize = (\d+);/)[1]);
-const home = {
-  errors: [], grafana: "https://grafana.example",
-  health: [{ name: "dispatch", tone: "ok" }, { name: "shepherd", tone: "warn" }, { name: "sentinel", tone: "ok" }],
-  vitals: null,
-  table: table(NEEDS, ["rank", "kind", "project", "waited", "holds", "what"], ["all", "Plan to approve", "Question", "Permission", "Your turn", "Blocked", "To do", "Failing", "Stopped"], { project: PROJECTS.slice(0, 3) }),
-  needs: rows(NEEDS, (i) => ({ kind: i % 2 ? "ask" : "session", id: `need-${i}`, need: pick(NEED, i), label: pick(NEED_LABELS, i), holds: `${3 - (i % 3)} waiting`, holds_line: `holds ${3 - (i % 3)}, ${i % 2 ? "high" : "normal"}`, what: "", rank: i + 1, project: pick(PROJECTS, i), since: ago(25 + i * 37), score: { holds: 3 - (i % 3), priority: i % 2 ? "high" : "normal" }, text: shown("note", pick(TEXT, i)), target: `agent-${i}` })),
-  proposals: rows(PROPOSALS, (i) => ({ id: `prop-${i}`, stream: pick(["dream", "docs-cleanup", "sentinel"], i), project: pick(PROJECTS, i), title: shown("name", pick(TEXT, i + 2)), created: iso(ago(120 + i * 60)), error: null, why: shown("note", pick(TEXT, i)), evidence: "", does: "queue", expires: null, verb: "queue" })),
-  // One row per stream (hub_core::proposals::by_stream), what the page draws of the proposals.
-  streams: ["dream", "docs-cleanup", "sentinel"].map((stream, i) => ({ stream, project: pick(PROJECTS, i), count: PROPOSALS / 3, newest: NOW - 600 * (i + 1), oldest: NOW - 86400 * (i + 1) })),
-  proposals_head: shown("sub", `${PROPOSALS} from 3 streams`), proposals_failed: false,
-  proposals_table: table(PROPOSALS, ["stream", "project", "proposal", "created", "verb"], ["all", "queue", "row", "mem0", "none"], { stream: ["dream", "docs-cleanup"], project: PROJECTS.slice(0, 2) }),
+const GRAFANA = "https://grafana.example";
+const pager = (n) => ({ page: 1, pages: Math.ceil(n / HOME_SHOWN), per: HOME_SHOWN });
+const vcol = (key, o = {}) => ({ key, name: key, ...o });
+const homeNeeds = rows(NEEDS, (i) => ({ kind: i % 2 ? "ask" : "session", id: `need-${i}`, need: pick(NEED, i), label: pick(NEED_LABELS, i), holds: `${3 - (i % 3)} waiting`, holds_line: `holds ${3 - (i % 3)}, ${i % 2 ? "high" : "normal"}`, what: "", rank: i + 1, project: pick(PROJECTS, i), since: ago(25 + i * 37), score: { holds: 3 - (i % 3), priority: i % 2 ? "high" : "normal" }, text: shown("note", pick(TEXT, i)), target: `agent-${i}` }));
+const proposals = rows(PROPOSALS, (i) => ({ id: `prop-${i}`, stream: pick(["dream", "docs-cleanup", "sentinel"], i), project: pick(PROJECTS, i), title: shown("name", pick(TEXT, i + 2)), created: iso(ago(120 + i * 60)), error: null, why: shown("note", pick(TEXT, i)), evidence: "", does: "queue", expires: null, verb: "queue" }));
+const streams = ["dream", "docs-cleanup", "sentinel"].map((stream, i) => ({ stream, project: pick(PROJECTS, i), count: PROPOSALS / 3 }));
+// Proposals as /api/home and /api/home/proposals send it: one row per stream (hub_core::proposals::by_stream).
+const propSection = {
+  id: "proposals", head: { name: shown("title", "Proposals"), count: `${PROPOSALS} from 3 streams`, tone: "plain" },
+  parts: [{ kind: "table", pre: "t", id: "home-str", hint: "search, or project:dotfiles",
+    view: table(streams.length, ["stream", "project", "newest", "oldest", "count"], ["all"], { project: PROJECTS.slice(0, 3) }),
+    cols: [vcol("stream", { lead: true, flex: 12 }), vcol("project"), vcol("newest", { num: true }), vcol("oldest", { num: true }), vcol("count", { num: true })],
+    rows: streams.map((r, i) => ({ key: r.stream, cells: [{ v: r.stream }, { v: r.project }, { v: `${10 * (i + 1)}m` }, { v: `${i + 1}d0h` }, { v: String(r.count) }] })) }],
 };
-// The streams are a shared table of their own (hub_core::proposals::StreamRow, the `t` keys).
-home.streams_table = table(home.streams.length, ["stream", "project", "newest", "oldest", "count"], ["all"], { project: PROJECTS.slice(0, 3) });
-// What the server sends of them (agent-web main.rs home_shown): Needs you and Proposals page 1 at
-// SHOWN.
-for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
-  home[t] = { ...home[t], pager: { page: 1, pages: Math.ceil(home[k].length / HOME_SHOWN), per: HOME_SHOWN } };
-  home[k] = home[k].slice(0, HOME_SHOWN);
-}
+// What the server sends (agent-web main.rs home_shown): Needs you page 1 at SHOWN.
+const home = {
+  errors: [], health: [{ name: "dispatch", tone: "ok" }, { name: "shepherd", tone: "warn" }, { name: "sentinel", tone: "ok" }], vitals: null,
+  needs: homeNeeds.slice(0, HOME_SHOWN), decisions: [], proposals, proposals_head: shown("sub", `${PROPOSALS} from 3 streams`), proposals_failed: false,
+  page: [
+    { id: "errors", parts: [] },
+    { id: "needs", parts: [{ kind: "table", pre: "n", id: "home-need", hint: "search, or kind:ask project:dotfiles -kind:red",
+      head: { name: shown("title", "Needs you"), count: String(NEEDS), tone: "plain" },
+      view: { ...table(NEEDS, ["rank", "kind", "project", "waited", "holds", "what"], ["all", "Plan to approve", "Question", "Permission", "Your turn", "Blocked", "To do", "Failing", "Stopped"], { project: PROJECTS.slice(0, 3) }), pager: pager(NEEDS) },
+      cols: [vcol("rank", { num: true }), vcol("kind"), vcol("project"), vcol("waited", { num: true }), vcol("holds"), vcol("what", { lead: true, flex: 40 })],
+      rows: homeNeeds.slice(0, HOME_SHOWN).map((n, i) => ({ key: `${n.kind}:${n.id}`, cells: [{ v: String(i + 1) }, { v: n.label }, { v: n.project }, { v: `${i + 1}h` }, { v: `${3 - (i % 3)} waiting` }, { v: n.text.text }] })) }] },
+    propSection,
+  ],
+};
+// Since last night (hub_core::briefing::NightPage): the night's fields and its section.
+const nightRows = rows(2, (i) => ({ name: pick(["dispatch", "ci"], i), link: "#fleet", level: pick(["warn", "bad"], i), line: shown("note", TEXT[i + 3]), details: [], fix: null }));
 const briefing = {
-  since: iso(ago(600)), since_label: { epoch: 0, text: "since last night" }, errors: [], ok_line: shown("note", "4 more lanes green"),
-  rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: shown("note", TEXT[i + 3]), details: [], fix: null })),
-  table: table(3, ["area", "state", "what", "fix", "details"]),
+  since: iso(ago(600)), since_label: { epoch: 0, text: "since last night" }, errors: [], ok_line: shown("note", "4 more lanes green"), rows: nightRows,
+  page: [{ id: "night", head: { name: shown("title", "Since last night"), tone: "bad", says: shown("note", "since since last night") }, parts: [
+    { kind: "table", pre: "", id: "home-night", hint: "", cols: [vcol("area", { lead: true }), vcol("state", { name: "level", pill: true }), vcol("what", { flex: 20 }), vcol("fix")],
+      rows: nightRows.map((r) => ({ cells: [{ v: r.name, href: r.link }, { v: r.level, tone: r.level }, { v: r.line.text }, { v: "" }] })) },
+    { kind: "line", runs: [{ text: shown("note", "4 more lanes green"), tone: "dim" }] },
+  ] }],
 };
 
 // A table's page size as agent-web pages it (hub_core::layout::page_rows): its PAGE_ROWS entry, else
@@ -137,7 +150,7 @@ const candidates = (() => {
 const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent board", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
 const LINKS = [["intake", "want", "backlog"], ["promote", "backlog", "queued"], ["dispatch", "queued", "running"], ["land", "review", "done"]];
 const flow = {
-  grafana: home.grafana,
+  grafana: GRAFANA,
   line: {
     head: { text: shown("note", "Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start."), tone: "warn", key: "queued" }, open: "queued", order: ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"], unplaced: [], moves_note: null, as_of: "13:20", stale: false, reading: false, error: null, absent: false, stages_error: null,
     nodes: RAIL.map(([key, label, table], i) => ({ key, label: shown("name", label), count: String(12 - i), subs: key === "queued" ? [{ text: shown("note", "past bound, +41 in 24h"), to: null, hot: true }, { text: shown("note", "23 ready"), to: null, hot: false }] : key === "running" ? [{ text: shown("note", "7 waiting"), to: { tab: "home", state: "", section: "" }, hot: false }] : [], hot: key === "queued", stopped: false, tone: key === "queued" ? "warn" : "plain", word: key === "queued" ? "past bound" : "ok", to: table, table, stop: null, facts: [{ label: shown("chip", "Age"), value: shown("note", `p90 ${20 + i}m, oldest ${40 + i}m, limit 7h`) }], problems_n: key === "running" ? 2 : 0, problems: key === "running" ? [{ time: "01:16", subject: shown("name", SLUGS[0]), kind: "failed", n: 1, why: shown("note", TEXT[0]), text: shown("note", `01:16 ${SLUGS[0]} failed ${TEXT[0]}`), item: SLUGS[0] }, { time: "00:42", subject: shown("name", "inbox line"), kind: "left held", n: 1, why: shown("note", TEXT[1]), text: shown("note", `00:42 inbox line ${TEXT[1]}`), item: null }] : [], moves: key === "running" ? [{ id: "requeue", kind: "loop", label: shown("name", "requeue"), count: 64, path: "running -> up next", to: "queued" }] : [], said: [] })),
@@ -346,7 +359,7 @@ const shepherd = {
 // Infra: Prometheus instant vectors, and the jobs board from hub_core::jobs.
 const runner = (i) => ({ labels: { name: `runner-${i}`, host: pick(["asus-laptop", "mac-mini", "workstation"], i), site: "home", state: "busy", pool: pick(["unity", "default"], i), repo: "game-core-playground", pr: `${1700 + i}`, job_name: "Tests (EditMode)", title: TEXT[i], workflow: "ci", branch: `feat/${SLUGS[i]}` }, value: 600 + i * 120 });
 const infra = {
-  ok: true, at: NOW, grafana: home.grafana, down: [],
+  ok: true, at: NOW, grafana: GRAFANA, down: [],
   instant: { cc: [{ labels: { __name__: "cc:overall_status" }, value: 0 }, { labels: { __name__: "cc:asks_open" }, value: 2 },
     ...["workstation", "asus-laptop"].flatMap((host, i) => [["cc:host_cores", 24], ["cc:host_cpu_busy_ratio", 0.7 - i / 2], ["cc:host_mem_used_ratio", 0.5], ["cc:host_load1", 12], ["cc:host_temp_c", 71]].map(([__name__, value]) => ({ labels: { __name__, host }, value })))], red: [], runners: rows(4, runner), waiting: [], gates: [], hourly: [], local_hourly: [], failed: [], local_failed: [], recent: [], recent_dur: [], cores: [] },
 };
@@ -685,7 +698,7 @@ const costs = {
         { label: shown("name", "SPEND 30d"), value: shown("chip", "$8,120"), hue: "c-other", sub: [] },
         { label: shown("name", "LAZER DIRECT"), value: shown("chip", "$1.25"), hue: "c3", sub: [run("+1 unpriced", "warn")] },
       ] },
-      { kind: "line", runs: [run("as of:", "dim"), run("token snapshot 10:50", "dim"), run("trends in Grafana", "plain", home.grafana)] },
+      { kind: "line", runs: [run("as of:", "dim"), run("token snapshot 10:50", "dim"), run("trends in Grafana", "plain", GRAFANA)] },
     ] },
     { id: "sessions", head: { name: shown("title", "Spend table"), count: "3", tone: "plain", says: shown("note", "last 24h, +$172 not in a session row") }, parts: [
       vswitch("group", "g", ["who", "project", "harness", "account", "sessions"], "who"),
@@ -1026,7 +1039,7 @@ const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name
 const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
-  "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals, section: propSection },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,

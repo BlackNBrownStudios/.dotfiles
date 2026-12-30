@@ -5,8 +5,10 @@ use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::home::{Home, SHOWN};
+use hub_core::home_view;
 use hub_core::proposals::{self, Proposal, StreamRow};
-use hub_core::table::{Summary, View};
+use hub_core::table::View;
+use hub_core::view::Section;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{off, ReadCache};
@@ -29,56 +31,29 @@ pub struct ViewQuery {
     tpg: String,
 }
 
-/// Home with `proposals` cut to the rows the view keeps, and the controls that drew them.
-#[derive(Serialize)]
-pub struct HomePage {
-    #[serde(flatten)]
-    home: Home,
-    proposals_table: Summary,
-    /// Every open proposal one row per stream, cut to the streams table's view and page
-    /// (`proposals::by_stream`), and the controls that drew them.
-    streams: Vec<StreamRow>,
-    streams_table: Summary,
-    /// Grafana's base for the flow strip's graph link, as `/api/flow` sends it.
-    grafana: Option<String>,
-}
-
-pub fn page(mut home: Home, q: &ViewQuery) -> HomePage {
-    let kept = rows(&home.proposals, q);
-    home.proposals = kept.proposals;
-    HomePage {
-        home,
-        proposals_table: kept.proposals_table,
-        streams: kept.streams,
-        streams_table: kept.streams_table,
-        grafana: hub_core::infra::grafana(),
-    }
-}
-
-/// Just the Proposals section of `/api/home`: the rows the view keeps, their heading and the
-/// controls, flat under the same keys, so the page can lay it over the Home it already holds.
+/// The proposals the view keeps, for the cards a row opens, and the Proposals section drawn from
+/// them (`home_view::proposals`): one page of `SHOWN` streams, and the records only while a
+/// search or a state picks some. No other tab lists every proposal, so Home's glance pages them.
 #[derive(Serialize)]
 pub struct ProposalsPage {
-    proposals: Vec<Proposal>,
-    proposals_head: hub_core::display::Shown,
-    proposals_table: Summary,
-    streams: Vec<StreamRow>,
-    streams_table: Summary,
+    pub(crate) proposals: Vec<Proposal>,
+    pub(crate) section: Section,
 }
 
-/// One page of `SHOWN` rows: no other tab lists every proposal, so Home's glance pages them.
-pub fn rows(open: &[Proposal], q: &ViewQuery) -> ProposalsPage {
+pub fn rows(home: &Home, q: &ViewQuery, now: i64) -> ProposalsPage {
+    let open = &home.proposals;
     let view = View::new::<Proposal>(&q.q, &q.s, &q.sort, &q.dir);
-    let (kept, proposals_table) = view.shown_page(open, q.pg.parse().unwrap_or(1), SHOWN);
+    let (kept, table) = view.shown_page(open, q.pg.parse().unwrap_or(1), SHOWN);
     let by_stream = proposals::by_stream(open);
     let (shown, streams_table) = View::new::<StreamRow>(&q.tq, &q.ts, &q.tsort, &q.tdir)
         .shown_page(&by_stream, q.tpg.parse().unwrap_or(1), SHOWN);
+    let shown: Vec<StreamRow> = shown.into_iter().cloned().collect();
+    let searched = !(table.q.is_empty() && table.state.is_empty());
+    let records = searched.then_some((&kept[..], table));
+    let section = home_view::proposals(home, &shown, Some(streams_table), records, now);
     ProposalsPage {
-        proposals_head: hub_core::display::Shown::sub(&hub_core::proposals::heading(open)),
-        streams: shown.into_iter().cloned().collect(),
-        streams_table,
         proposals: kept.into_iter().cloned().collect(),
-        proposals_table,
+        section,
     }
 }
 
@@ -92,7 +67,12 @@ pub async fn list(Query(q): Query<ViewQuery>) -> ApiResult<Json<ProposalsPage>> 
         .get((), read)
         .await
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    Ok(Json(rows(&open, &q)))
+    let home = Home {
+        proposals_head: hub_core::display::Shown::sub(&proposals::heading(&open)),
+        proposals: (*open).clone(),
+        ..Home::default()
+    };
+    Ok(Json(rows(&home, &q, hub_core::jobs::now())))
 }
 
 /// The open proposals, kept until agent-propose's store moves (the watcher outdates it) or
@@ -118,76 +98,76 @@ mod tests {
         }
     }
 
+    fn page(h: &Home, q: &ViewQuery) -> serde_json::Value {
+        serde_json::to_value(rows(h, q, 0)).unwrap()
+    }
+
     #[test]
-    fn the_view_cuts_the_rows_and_keeps_the_totals() {
+    fn a_state_cuts_the_records_and_keeps_the_totals() {
         let q = ViewQuery {
             s: "none".into(),
             ..ViewQuery::default()
         };
-        let p = page(home(), &q);
-        assert_eq!(p.home.proposals.len(), 1);
-        assert_eq!(p.home.proposals[0].id, "bb");
-        assert_eq!((p.proposals_table.shown, p.proposals_table.total), (1, 2));
-        assert_eq!(p.home.proposals_head, "2 from 1 stream");
-    }
-
-    #[test]
-    fn the_section_alone_matches_what_home_draws() {
-        let q = ViewQuery {
-            s: "none".into(),
-            ..ViewQuery::default()
-        };
-        let open = home().proposals;
-        let v = serde_json::to_value(rows(&open, &q)).unwrap();
-        let full = serde_json::to_value(page(home(), &q)).unwrap();
-        for k in [
-            "proposals",
-            "proposals_head",
-            "proposals_table",
-            "streams",
-            "streams_table",
-        ] {
-            assert_eq!(v[k], full[k], "{k}");
-        }
-        assert_eq!(v.as_object().unwrap().len(), 5);
-    }
-
-    #[test]
-    fn past_shown_rows_the_section_pages_and_counts_every_one() {
-        let open: Vec<Proposal> = (0..SHOWN + 2)
-            .map(|i| Proposal {
-                id: format!("p{i}"),
-                ..Proposal::default()
-            })
-            .collect();
-        let q = ViewQuery {
-            pg: "2".into(),
-            ..ViewQuery::default()
-        };
-        let p = rows(&open, &q);
-        assert_eq!(p.proposals.len(), 2);
-        assert_eq!(p.proposals_table.shown, SHOWN + 2);
+        let v = page(&home(), &q);
+        assert_eq!(v["proposals"].as_array().unwrap().len(), 1);
+        assert_eq!(v["proposals"][0]["id"], "bb");
+        let records = &v["section"]["parts"][1];
+        assert_eq!(records["id"], "home-prop");
         assert_eq!(
-            p.proposals_table.pager.map(|g| (g.page, g.pages)),
-            Some((2, 2))
+            (
+                records["view"]["shown"].as_u64(),
+                records["view"]["total"].as_u64()
+            ),
+            (Some(1), Some(2))
         );
-        assert!(rows(&open[..SHOWN], &ViewQuery::default())
-            .proposals_table
-            .pager
-            .is_none());
+        assert_eq!(v["section"]["head"]["count"], "2 from 1 stream");
     }
 
     #[test]
-    fn the_page_is_home_flat_with_the_table_beside_it() {
-        let v = serde_json::to_value(page(home(), &ViewQuery::default())).unwrap();
-        assert_eq!(v["proposals"].as_array().unwrap().len(), 2);
-        assert_eq!(v["proposals_table"]["total"], 2);
+    fn with_no_search_the_section_lists_streams_alone() {
+        let v = page(&home(), &ViewQuery::default());
+        let parts = v["section"]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 1, "no records without a search");
+        assert_eq!(parts[0]["id"], "home-str");
         assert_eq!(
-            v["streams"].as_array().unwrap().len(),
+            parts[0]["rows"].as_array().unwrap().len(),
             1,
             "one row per stream"
         );
-        assert!(v["needs"].is_array());
+        assert_eq!(
+            v["proposals"].as_array().unwrap().len(),
+            2,
+            "the cards still have every kept proposal"
+        );
+    }
+
+    #[test]
+    fn past_shown_rows_the_records_page_and_count_every_one() {
+        let h = Home {
+            proposals: (0..SHOWN + 2)
+                .map(|i| Proposal {
+                    id: format!("p{i}"),
+                    ..Proposal::default()
+                })
+                .collect(),
+            ..Home::default()
+        };
+        let q = ViewQuery {
+            q: "p".into(),
+            pg: "2".into(),
+            ..ViewQuery::default()
+        };
+        let v = page(&h, &q);
+        assert_eq!(v["proposals"].as_array().unwrap().len(), 2);
+        let view = &v["section"]["parts"][1]["view"];
+        assert_eq!(view["shown"], SHOWN + 2);
+        assert_eq!(
+            (
+                view["pager"]["page"].as_u64(),
+                view["pager"]["pages"].as_u64()
+            ),
+            (Some(2), Some(2))
+        );
     }
 
     #[test]
@@ -198,33 +178,38 @@ mod tests {
             project: project.into(),
             ..Proposal::default()
         };
-        let open = [
-            row("a", "dream", "dotfiles"),
-            row("b", "ci-failures", "unity"),
-            row("c", "docs-cleanup", "dotfiles"),
-        ];
+        let h = Home {
+            proposals: vec![
+                row("a", "dream", "dotfiles"),
+                row("b", "ci-failures", "unity"),
+                row("c", "docs-cleanup", "dotfiles"),
+            ],
+            ..Home::default()
+        };
         let q = ViewQuery {
             tq: "project:dotfiles".into(),
             ..ViewQuery::default()
         };
-        let v = serde_json::to_value(rows(&open, &q)).unwrap();
-        let names: Vec<&str> = v["streams"]
+        let v = page(&h, &q);
+        let streams = &v["section"]["parts"][0];
+        let names: Vec<&str> = streams["rows"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["stream"].as_str().unwrap())
+            .map(|r| r["key"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["dream", "docs-cleanup"]);
-        assert_eq!(v["streams_table"]["q"], "project:dotfiles");
+        assert_eq!(streams["view"]["q"], "project:dotfiles");
         assert_eq!(
             (
-                v["streams_table"]["shown"].as_u64(),
-                v["streams_table"]["total"].as_u64()
+                streams["view"]["shown"].as_u64(),
+                streams["view"]["total"].as_u64()
             ),
             (Some(2), Some(3))
         );
         assert_eq!(
-            v["proposals_table"]["total"], 3,
+            v["proposals"].as_array().unwrap().len(),
+            3,
             "the proposals' own view is untouched"
         );
     }

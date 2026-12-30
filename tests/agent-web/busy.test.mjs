@@ -59,18 +59,17 @@ async function midWrite(c) {
   return h;
 }
 
-const PROP = `({ id: "a1", stream: "s", project: "p", title: "t", created: "", evidence: "", why: "", does: "", expires: "" })`;
 const NIGHT = `hst.night = { rows: [{ name: "W", fix: { project: "p", task: "t" }, details: [], link: "#", level: "bad", line: { role: "note", text: "" } }] }`;
 const DEMO = `({ profile: "personal", name: "demo", dispatch: "on", intake: "open", inbox: "on", prio: "normal" })`;
 
 test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a sheet row's Close and a night area's Queue a fix spin", async () => {
-  await midWrite({ id: "prop:a1:accept", lock: "prop:a1:reject", start: `propDecide("accept", "a1")`, draw: `propRow(${PROP})` });
+  await midWrite({ id: "prop:a1:accept", lock: "prop:a1:reject", start: `propDecide("accept", "a1")`, draw: `VIEW_CTL.prop({ ctl: "prop", target: "a1" })` });
   await midWrite({ id: "need:hold:hold:dispatch", start: `runNeedAction("hold:hold:dispatch", "hold", "dispatch")`, draw: `needAction({ kind: "hold", id: "hold:dispatch", need: "blocked" })` });
   await midWrite({
     id: "close:t-1", setup: `hst.close["t-1"] = { how: "drop:why", why: "stale" }`, start: `closeSheetRow("t-1", "p")`, draw: `sheetClose({ id: "t-1" })`,
     reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", owner: "human", state: "open", raw: "- [ ] x" }] } },
   });
-  await midWrite({ id: "fix:W", setup: NIGHT, start: `queueFix("W")`, draw: `nightRow(hst.night.rows[0])` });
+  await midWrite({ id: "fix:W", setup: NIGHT, start: `queueFix("W")`, draw: `VIEW_CTL.fix({ ctl: "fix", target: "W" })` });
 });
 
 test("Home: Accept stays pending through the read of Home its answer makes, so the decided row is never offered twice", async () => {
@@ -79,12 +78,12 @@ test("Home: Accept stays pending through the read of Home its answer makes, so t
   await h.p.settle();
   await h.free();
   assert.ok(h.waiting.length > 0, "Home is read again");
-  assert.match(h.p.run(`propRow(${PROP})`), busy("prop:a1:accept"), "busy until that read lands");
+  assert.match(h.p.run(`VIEW_CTL.prop({ ctl: "prop", target: "a1" })`), busy("prop:a1:accept"), "busy until that read lands");
   h.p.run(`propDecide("accept", "a1")`);
   await h.p.settle();
   assert.equal(h.writes.length, 0, "a second click sends nothing");
   await h.freeReads();
-  assert.doesNotMatch(h.p.run(`propRow(${PROP})`), /aria-busy|disabled/, "free once it has");
+  assert.doesNotMatch(h.p.run(`VIEW_CTL.prop({ ctl: "prop", target: "a1" })`), /aria-busy|disabled/, "free once it has");
 });
 
 test("Home: the sheet row's Close is pending through the read that comes before its write", async () => {

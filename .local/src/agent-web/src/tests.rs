@@ -133,6 +133,12 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
     server.await.unwrap().unwrap();
 }
 
+/// The first table of the Home page's section `id`.
+fn home_table<'a>(out: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    let page = out["page"].as_array().unwrap();
+    &page.iter().find(|s| s["id"] == id).unwrap()["parts"][0]
+}
+
 #[test]
 fn a_view_on_home_leaves_the_decisions_whole() {
     let state = serde_json::json!({
@@ -153,6 +159,10 @@ fn a_view_on_home_leaves_the_decisions_whole() {
         out["decisions"].as_array().unwrap().len(),
         1,
         "a search on Needs you does not narrow the Decide fold"
+    );
+    assert_eq!(
+        home_table(&out, "decide")["rows"].as_array().unwrap().len(),
+        1
     );
 }
 
@@ -177,12 +187,14 @@ fn a_view_on_home_narrows_the_needs_it_sends_and_nothing_else() {
         out["needs"][0]["rank"], 2,
         "a row keeps its place in the list"
     );
-    assert_eq!(out["table"]["shown"], 1);
-    assert_eq!(out["table"]["total"], 2, "the count is of the whole list");
-    assert_eq!(out["table"]["q"], "project:b");
-    assert!(
-        out["proposals_table"].is_object(),
-        "Proposals' view rides beside it"
+    let needs = &home_table(&out, "needs")["view"];
+    assert_eq!(needs["shown"], 1);
+    assert_eq!(needs["total"], 2, "the count is of the whole list");
+    assert_eq!(needs["q"], "project:b");
+    assert_eq!(
+        home_table(&out, "proposals")["id"],
+        "home-str",
+        "Proposals rides beside it"
     );
 }
 
@@ -209,9 +221,11 @@ fn home_query_reads_needs_you_and_proposals_apart() {
         ..Home::default()
     };
     let out = serde_json::to_value(home_shown(home, &q)).unwrap();
-    assert_eq!(out["proposals_table"]["q"], "queue");
-    assert_eq!(out["proposals_table"]["total"], 2);
-    assert_eq!(out["table"]["q"], "project:b");
+    let page = out["page"].as_array().unwrap();
+    let props = page.iter().find(|s| s["id"] == "proposals").unwrap();
+    assert_eq!(props["parts"][1]["view"]["q"], "queue");
+    assert_eq!(props["parts"][1]["view"]["total"], 2);
+    assert_eq!(home_table(&out, "needs")["view"]["q"], "project:b");
     assert!(
         out.get("running").is_none() && out.get("running_table").is_none(),
         "Home lists no running items: the Flow tab does"
@@ -241,7 +255,7 @@ fn home_pages_needs_you_and_keeps_an_open_row() {
             .collect()
     };
     let all = ids(&serde_json::to_value(&home.needs).unwrap());
-    let last = need_key(home.needs.last().unwrap());
+    let last = home.needs.last().unwrap().key();
     assert_eq!(
         last,
         format!("session:{}", all[n - 1]),
@@ -250,8 +264,9 @@ fn home_pages_needs_you_and_keeps_an_open_row() {
 
     let out = serde_json::to_value(home_shown(home.clone(), &HomeQuery::default())).unwrap();
     assert_eq!(ids(&out["needs"]), all[..SHOWN]);
-    assert_eq!(out["table"]["shown"], n, "shown counts every page");
-    assert_eq!(out["table"]["pager"]["pages"], 2);
+    let needs = &home_table(&out, "needs")["view"];
+    assert_eq!(needs["shown"], n, "shown counts every page");
+    assert_eq!(needs["pager"]["pages"], 2);
 
     let q = HomeQuery {
         nopen: format!("ask:gone,{last}"),

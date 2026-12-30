@@ -584,15 +584,15 @@ impl App {
             Some(open) => home.set_proposals(open),
             None => home.proposals_unread = true,
         }
-        let night = hometab::NightView {
-            night: self.night.as_ref(),
-            fixes: &self.fixes,
-        };
-        let chain = self
-            .queue
-            .as_ref()
-            .map(|q| hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now));
-        let l = hometab::page(&home, chain.as_ref(), &self.hv, &night, self.p, now, w);
+        let l = hometab::page(
+            &home,
+            &self.hv,
+            self.night.as_ref(),
+            &self.fixes,
+            self.p,
+            now,
+            w,
+        );
         (l, vec![])
     }
 

@@ -92,7 +92,7 @@ use axum::{Json, Router};
 use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{self, View};
 use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -965,12 +965,13 @@ struct HomeQuery {
     nopen: String,
 }
 
-/// Home with a view on Needs you and Proposals, and the controls that drew each.
+/// Home's own fields, the answer cards read (`needs` and `proposals` cut to the rows drawn), and
+/// the page both hubs draw (`home_view`): what could not be read, Needs you, Decide and Proposals.
 #[derive(Serialize)]
 struct HomeShown {
     #[serde(flatten)]
-    page: proposals::HomePage,
-    table: Summary,
+    home: Home,
+    page: Vec<hub_core::view::Section>,
 }
 
 /// The view narrows `needs` here and nowhere else: `build` and everything else that reads Home
@@ -978,6 +979,8 @@ struct HomeShown {
 /// glance: no other tab lists every need, so Needs you sends a page of `SHOWN` rows.
 fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     use hub_core::home::SHOWN;
+    use hub_core::home_view;
+    let now = hub_core::jobs::now();
     let view = View::new::<Need>(&q.q, &q.s, &q.sort, &q.dir);
     let (mut rows, mut table) = view.summary(&home.needs);
     // An open row a rerank moved off this page stays under it, so an answer being typed never
@@ -991,24 +994,26 @@ fn home_shown(mut home: Home, q: &HomeQuery) -> HomeShown {
     table::page(&mut rows, &mut table, q.npg.parse().unwrap_or(1), SHOWN);
     let moved: Vec<&Need> = all
         .into_iter()
-        .filter(|n| open.contains(&need_key(n).as_str()))
+        .filter(|n| open.contains(&n.key().as_str()))
         .filter(|n| !rows.iter().any(|r| std::ptr::eq(*r, *n)))
         .collect();
     if !moved.is_empty() {
         rows.extend(moved);
         table.links = table::links(&rows);
     }
+    let props = proposals::rows(&home, &q.proposals, now);
+    let page = [
+        Some(home_view::errors(&home.errors)),
+        Some(home_view::needs(&rows, table, 0, now)),
+        home_view::decide(&home.decisions, now),
+        Some(props.section),
+    ];
     home.needs = rows.into_iter().cloned().collect();
+    home.proposals = props.proposals;
     HomeShown {
-        page: proposals::page(home, &q.proposals),
-        table,
+        home,
+        page: page.into_iter().flatten().collect(),
     }
-}
-
-/// A Needs you row's key, `<kind>:<id>`, as the page keys its open rows (home.js `needKey`).
-fn need_key(n: &Need) -> String {
-    let kind = serde_json::to_value(n.kind).unwrap_or_default();
-    format!("{}:{}", kind.as_str().unwrap_or_default(), n.id)
 }
 
 /// The Home tab: hub_core::home over the fleet state (asks read live), the queue and the cached

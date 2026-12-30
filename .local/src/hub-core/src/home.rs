@@ -373,6 +373,12 @@ impl Need {
         }
     }
 
+    /// Its key, `<kind>:<id>`, as the pages key the rows they have open.
+    pub fn key(&self) -> String {
+        let kind = serde_json::to_value(self.kind).unwrap_or_default();
+        format!("{}:{}", kind.as_str().unwrap_or_default(), self.id)
+    }
+
     /// Why it sits where it does: what it holds, or a sheet row's `#priority`.
     pub fn holds(&self) -> String {
         match &self.score {

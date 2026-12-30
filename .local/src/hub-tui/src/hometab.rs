@@ -1,21 +1,18 @@
-//! The Home tab: the work chain, what needs you, what changed since last night and what analysis
-//! proposes, one row per stream, from `hub_core::home` and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
-//! tab's. The machines, pools and CI that sat under it until phase 4 are the Infra tab's
-//! (`hub_core::layout`). The status cards are the Overview's, which draws them with `cards` here.
+//! The Home tab: what needs you, the day's decisions, what changed since last night and what
+//! analysis proposes, as `hub_core::home_view` describes them for agent-web's Home too, drawn by
+//! `pagedraw`. What is running is the Flow tab's. The status cards are the Overview's, which draws
+//! them with `cards` here.
 
-use std::collections::BTreeMap;
-
-use hub_core::briefing::{self, Fix, Night};
+use hub_core::briefing::Night;
 use hub_core::cards::Card;
-use hub_core::chain::Chain;
 use hub_core::home::{Home, Level, Need, SHOWN};
+use hub_core::home_view::{self, Fixes};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, clip_line, Table};
-
-use crate::fmt::{dash, Palette};
-use agent_core::fmt::dur_since;
+use crate::fit::clip_line;
+use crate::fmt::Palette;
+use crate::pagedraw::{Draw, Keyed};
 
 /// Home's one table with a view: Needs you.
 #[derive(Debug, Default)]
@@ -30,187 +27,43 @@ impl HomeView {
     }
 }
 
-/// The Home sections, top to bottom; the caller adds the infra body under them.
-/// The "+N ..." line under a capped list, when rows were left out.
-fn more(out: &mut Vec<Line<'static>>, len: usize, shown: usize, what: &str, p: Palette) {
-    if len > shown {
-        out.push(Line::styled(format!("+{} {what}", len - shown), p.dim()));
-    }
-}
-
-/// NEEDS YOU under `view`, which says only what shows here: everything else that reads Home's
-/// needs keeps the whole list, and the rows keep their rank unless a sort is asked for.
-fn needs(h: &Home, view: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    if h.needs.is_empty() {
-        out.push(Line::from(vec![
-            Span::styled("NEEDS YOU  ", p.head()),
-            Span::styled("nothing waits on you", p.dim()),
-        ]));
-        return out;
-    }
-    let rows = view.view.apply(&h.needs);
-    let count = if rows.len() == h.needs.len() {
-        rows.len().to_string()
-    } else {
-        format!("{} of {}", rows.len(), h.needs.len())
-    };
-    out.push(Line::styled(format!("NEEDS YOU ({count})"), p.head()));
-    out.push(clip_line(Line::from(view.chips::<Need>(&h.needs, p)), w));
-    let asked = view.asked::<Need>(p);
-    if !asked.is_empty() {
-        out.push(clip_line(Line::from(asked), w));
-    }
-    if rows.is_empty() {
-        out.push(Line::styled(
-            "no need matches (/ query, f state, x clears)",
-            p.dim(),
-        ));
-        return out;
-    }
-    let t = Table {
-        // No sort asked for: the rank is the order.
-        mark: view.mark::<Need>().or(Some((0, " ^"))),
-        // `hub_core::table::Row::COLUMNS` for Need, then the id the row acts on, which this
-        // surface has no opened record to show.
-        header: vec!["RANK", "KIND", "PROJECT", "WAITED", "HOLDS", "WHAT", "ID"],
-        rows: rows
-            .iter()
-            .take(SHOWN)
-            .map(|n| {
-                // A row the judge said a machine can answer is dim and marked `~` (it ranks
-                // below every row only the human can act on).
-                let machine = n.score.as_ref().is_some_and(|s| !s.human);
-                let (mark, style) = match n.kind {
-                    // A condition: no score, nothing a wait counted.
-                    _ if n.score.is_none() => ("", p.bad()),
-                    _ if machine => ("~", p.dim()),
-                    _ => ("", ratatui::style::Style::new()),
-                };
-                vec![
-                    n.rank.to_string().into(),
-                    cell(format!("{mark}{}", n.need.label()), style),
-                    dash(&n.project).into(),
-                    dur_since(n.since, now).into(),
-                    dash(n.holds()).into(),
-                    if machine {
-                        cell(n.text.full(), p.dim())
-                    } else {
-                        n.text.full().to_string().into()
-                    },
-                    // A red or nightly row is its own id: say it once.
-                    if n.id == n.text.full() {
-                        "".into()
-                    } else {
-                        n.id.clone().into()
-                    },
-                ]
-            })
-            .collect(),
-        // The rank's two factors (WAITED, HOLDS) outlast PROJECT as the page narrows.
-        keep: vec![1, 5, 3, 4, 2, 0, 6],
-        flex: Some(5),
-        // WHAT wraps, so this is the width it reads at: narrow pages drop ID and RANK first.
-        flexmin: 40,
-        flexkeep: true,
-        right: vec![0, 3],
-        cap: vec![(2, 22), (4, 20), (6, 34)],
-    };
-    out.extend(t.fit_wrapped(w, p.dim()).0);
-    more(&mut out, rows.len(), SHOWN, "more", p);
-    out
-}
-
-/// Queue a fix per area name: None while it runs, then what agent-queue answered.
-pub type Fixes = BTreeMap<String, Option<Result<String, String>>>;
-
-/// Since last night as Home draws it: the read (None until it answers) and the fixes queued.
-pub struct NightView<'a> {
-    pub night: Option<&'a Night>,
-    pub fixes: &'a Fixes,
-}
-
-/// The row `F` queues a fix for: the first bad area with no fix in the queue, or whose
-/// queueing failed here.
-pub fn next_fix<'a>(n: &'a Night, fixes: &Fixes) -> Option<(&'static str, &'a Fix)> {
-    n.rows.iter().find_map(|r| {
-        let f = r.fix.as_ref()?;
-        let open = match fixes.get(r.area.name) {
-            None => f.queue_item.is_none(),
-            Some(local) => matches!(local, Some(Err(_))),
-        };
-        open.then_some((r.area.name, f))
-    })
-}
-
-/// An area's WHAT cell: its line, its details after it; the table cuts it to the width, so the
-/// uncut words (`full`) go in, as the TUI has no hover.
-fn area_what(a: &briefing::Area) -> String {
-    if a.details.is_empty() {
-        return a.line.full().to_string();
-    }
-    let all: Vec<&str> = a.details.iter().map(|d| d.full()).collect();
-    format!("{} ({})", a.line.full(), all.join("; "))
-}
-
-/// SINCE LAST NIGHT: the areas that are not ok, the ok ones in one dim line (dashboards rule 4).
-fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usize) {
-    let Some(n) = v.night else {
-        out.push(Line::from(vec![
-            Span::styled("SINCE LAST NIGHT  ", p.head()),
-            Span::styled("reading", p.dim()),
-        ]));
-        return;
-    };
-    out.push(Line::from(vec![
-        Span::styled("SINCE LAST NIGHT  ", p.head()),
-        Span::styled(format!("since {}", n.since_label.text()), p.dim()),
-    ]));
-    for e in &n.errors {
-        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
-    }
-    let next = next_fix(n, v.fixes).map(|(name, _)| name);
-    if !n.rows.is_empty() {
-        let t = Table {
-            mark: None,
-            header: vec!["AREA", "LEVEL", "WHAT", "FIX"],
-            rows: n
-                .rows
-                .iter()
-                .map(|r| {
-                    let a = &r.area;
-                    let level = match a.level {
-                        briefing::Level::Bad => cell(a.level.word(), p.bad()),
-                        _ => cell(a.level.word(), p.warn()),
-                    };
-                    let queued = r.fix.as_ref().map(|f| &f.queue_item);
-                    let fix = match (queued, v.fixes.get(a.name)) {
-                        (None, _) => "".into(),
-                        (_, Some(None)) => cell("queueing", p.dim()),
-                        (_, Some(Some(Ok(slug)))) => cell(format!("queued {slug}"), p.dim()),
-                        (_, Some(Some(Err(e)))) if next == Some(a.name) => {
-                            cell(format!("F retry: {e}"), p.warn())
-                        }
-                        (_, Some(Some(Err(e)))) => cell(format!("failed: {e}"), p.warn()),
-                        (Some(Some(slug)), None) => cell(format!("queued {slug}"), p.dim()),
-                        _ if next == Some(a.name) => "F queue a fix".into(),
-                        _ => cell("queue a fix", p.dim()),
-                    };
-                    vec![a.name.into(), level, area_what(a).into(), fix]
-                })
-                .collect(),
-            keep: vec![0, 2, 1, 3],
-            flex: Some(2),
-            flexmin: 20,
-            flexkeep: true,
-            right: vec![],
-            cap: vec![(3, 34)],
-        };
-        out.extend(t.fit_wrapped(w, p.dim()).0);
-    }
-    if !n.ok_line.is_empty() {
-        out.push(clip_line(Line::styled(n.ok_line.to_string(), p.dim()), w));
-    }
+/// Home as `home_view` describes it: Needs you under `view` (a page of `SHOWN`, the rest
+/// counted), Decide, Since last night with the fixes queued here, and Proposals by stream (Enter
+/// opens the records).
+pub fn page(
+    h: &Home,
+    view: &HomeView,
+    night: Option<&Night>,
+    fixes: &Fixes,
+    p: Palette,
+    now: i64,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let (rows, summary) = view.needs.view.summary::<Need>(&h.needs);
+    let left = rows.len().saturating_sub(SHOWN);
+    let streams = hub_core::proposals::by_stream(&h.proposals);
+    let page: Vec<_> = [
+        Some(home_view::errors(&h.errors)),
+        Some(home_view::needs(
+            &rows[..rows.len() - left],
+            summary,
+            left,
+            now,
+        )),
+        home_view::decide(&h.decisions, now),
+        Some(home_view::night(night, fixes)),
+        Some(home_view::proposals(h, &streams, None, None, now)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut draw = Draw::plain(p, w);
+    draw.keyed = Some(Keyed {
+        id: "home-need",
+        typing: view.needs.typing.as_deref(),
+        keys: "/ query  f state  s/S sort  x clear",
+    });
+    draw.block(&page)
 }
 
 /// One card's width at `w` columns: 4 across from 160, 2 from 60, else 1, each with a 2-column gap.
@@ -339,130 +192,12 @@ pub fn cards(cards: &[Card], p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The work chain as Home's head: one line of the six nodes (`hub_core::chain::Chain`, the count
-/// each state's own tab shows), each in its tone, then the worst node's words when one is off. None is a
-/// queue not read yet.
-pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let head = |rest: Vec<Span<'static>>| {
-        let mut spans = vec![Span::styled("CHAIN     ", p.head())];
-        spans.extend(rest);
-        clip_line(Line::from(spans), w)
-    };
-    let Some(c) = c else {
-        return vec![head(vec![Span::styled("reading", p.dim())])];
-    };
-    if let Some(e) = &c.error {
-        return vec![head(vec![Span::styled(e.full().to_string(), p.warn())])];
-    }
-    let mut spans = vec![];
-    for (i, n) in c.nodes.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(" > ", p.dim()));
-        }
-        let sub = n
-            .sub
-            .as_ref()
-            .map(|s| format!(" ({s})"))
-            .unwrap_or_default();
-        spans.push(Span::styled(
-            format!("{} {}{sub}", n.said(), n.plain()),
-            p.hue(n.tone),
-        ));
-    }
-    let mut out = vec![head(spans)];
-    if let Some(why) = c.notice() {
-        out.push(clip_line(
-            Line::from(vec![Span::raw("          "), Span::styled(why, p.warn())]),
-            w,
-        ));
-    }
-    out
-}
-
-/// Home's errors, then the chain.
-fn head(h: &Home, chain: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out: Vec<_> = h
-        .errors
-        .iter()
-        .map(|e| clip_line(Line::styled(e.text().to_string(), p.warn()), w))
-        .collect();
-    out.extend(chain_lines(chain, p, w));
-    out
-}
-
-/// Home as lines.
-pub fn page(
-    h: &Home,
-    chain: Option<&Chain>,
-    view: &HomeView,
-    night: &NightView,
-    p: Palette,
-    now: i64,
-    w: usize,
-) -> Vec<Line<'static>> {
-    let mut out = head(h, chain, p, w);
-    out.push(Line::raw(""));
-
-    out.extend(needs(h, &view.needs, p, now, w));
-
-    out.push(Line::raw(""));
-    night_section(&mut out, night, p, w);
-
-    out.push(Line::raw(""));
-    if h.proposals.is_empty() {
-        out.push(Line::from(vec![
-            Span::styled("PROPOSALS  ", p.head()),
-            Span::styled(
-                if h.proposals_failed {
-                    hub_core::reading::State::NotRead("proposals, see above".into()).words("")
-                } else if h.proposals_unread {
-                    "reading".into()
-                } else {
-                    "nothing proposed".into()
-                },
-                p.dim(),
-            ),
-        ]));
-    } else {
-        out.push(Line::styled(
-            format!("PROPOSALS ({})", h.proposals_head),
-            p.head(),
-        ));
-        // One row per stream (`hub_core::proposals::by_stream`); Enter opens the records.
-        let t = Table {
-            mark: None,
-            header: vec!["STREAM", "PROJECT", "NEWEST", "OLDEST", "COUNT"],
-            rows: hub_core::proposals::by_stream(&h.proposals)
-                .iter()
-                .map(|r| {
-                    vec![
-                        r.stream.clone().into(),
-                        r.project.clone().into(),
-                        dur_since(r.newest, now).into(),
-                        dur_since(r.oldest, now).into(),
-                        r.count.to_string().into(),
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 4, 1, 3, 2],
-            flex: Some(1),
-            flexmin: 12,
-            flexkeep: true,
-            right: vec![2, 3, 4],
-            cap: vec![(0, 18), (1, 24)],
-        };
-        out.extend(t.fit_wrapped(w, p.dim()).0);
-    }
-
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fit::plain;
-    use hub_core::briefing::NightRow;
-    use hub_core::home::{Kind, Need, NeedKind, Score};
+    use hub_core::briefing::{self, NightRow};
+    use hub_core::home::{Kind, NeedKind, Score};
     use ratatui::crossterm::event::KeyCode;
 
     fn home() -> Home {
@@ -486,11 +221,7 @@ mod tests {
     }
 
     fn text(h: &Home) -> String {
-        night_text(h, None, &Fixes::new())
-    }
-
-    fn night_text(h: &Home, n: Option<&Night>, fixes: &Fixes) -> String {
-        viewed_at(h, &HomeView::default(), n, fixes, 120)
+        viewed_at(h, &HomeView::default(), None, &Fixes::new(), 120)
     }
 
     fn viewed(h: &Home, view: &HomeView, w: usize) -> String {
@@ -498,8 +229,7 @@ mod tests {
     }
 
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
-        let v = NightView { night: n, fixes };
-        page(h, None, view, &v, Palette { no_color: true }, 1_000, w)
+        page(h, view, n, fixes, Palette { no_color: true }, 1_000, w)
             .iter()
             .map(plain)
             .collect::<Vec<_>>()
@@ -542,7 +272,7 @@ mod tests {
     fn needs_draw_in_rank_with_the_columns_of_the_shared_table() {
         let out = text(&three());
         assert!(
-            out.contains("RANK ^") && out.contains("KIND") && out.contains("WAITED"),
+            out.contains("RANK") && out.contains("KIND") && out.contains("WAITED"),
             "{out}"
         );
         assert!(
@@ -572,18 +302,18 @@ mod tests {
         assert!(out.contains("/project:hub"), "{out}");
         typed(&mut v.needs, "nothing-here");
         let out = viewed(&h, &v, 120);
-        assert!(out.contains("no need matches"), "{out}");
+        assert!(out.contains("no row matches"), "{out}");
     }
 
     #[test]
-    fn a_sort_is_asked_for_and_marks_its_header() {
+    fn a_sort_is_asked_for_and_reorders_the_rows() {
         let h = three();
         let mut v = HomeView::default();
         for _ in 0..4 {
             v.needs.key::<Need>(KeyCode::Char('s'));
         }
         let out = viewed(&h, &v, 120);
-        assert!(out.contains("WAITED v") && !out.contains("RANK v"), "{out}");
+        assert!(out.contains("sort waited"), "{out}");
         assert!(out.find("Go on?") < out.find("Which lobby?"), "{out}");
     }
 
@@ -598,106 +328,17 @@ mod tests {
         let mut v = HomeView::default();
         v.needs.key::<Need>(KeyCode::Char('/'));
         v.needs.key::<Need>(KeyCode::Char('k'));
-        let out = viewed(&h, &v, 80);
+        let out = viewed_at(&h, &v, Some(&night()), &Fixes::new(), 80);
         assert!(out.lines().all(|l| l.chars().count() <= 80), "{out}");
         assert!(out.contains("/k_"), "{out}");
         assert!(out.contains("KIND") && out.contains("WHAT"), "{out}");
-    }
-
-    fn node(
-        key: &str,
-        chip: &str,
-        label: &str,
-        count: Option<&str>,
-        tone: hub_core::vocab::Level,
-    ) -> hub_core::chain::ChainNode {
-        hub_core::chain::ChainNode {
-            key: key.into(),
-            chip: hub_core::display::Shown::chip(chip),
-            label: hub_core::display::Shown::name(label),
-            count: count.map(str::to_string),
-            sub: None,
-            tone,
-            why: None,
-            summary: vec![],
-            rows: vec![],
-            more: 0,
-            to: None,
-            head: vec![],
-            table: vec![],
-            table_at: 0,
-        }
-    }
-
-    #[test]
-    fn the_chain_head_is_one_line_of_counts_and_the_worst_nodes_words() {
-        use hub_core::vocab::Level as L;
-        let mut stuck = node("running", "\u{f06a9}", "running", Some("5"), L::Warn);
-        (stuck.sub, stuck.why) = (
-            Some(hub_core::display::Shown::sub("2 stuck")),
-            Some(hub_core::display::Shown::note_kept("2 past the bound")),
-        );
-        stuck.rows = vec![hub_core::display::Shown::note_kept("ar-1 stalled 41m")];
-        let c = hub_core::chain::Chain {
-            nodes: vec![
-                node("backlog", "In", "inbox", Some("1448"), L::Ok),
-                node("queued", "Q", "queued", None, L::Bad),
-                stuck,
-            ],
-            ..Default::default()
-        };
-        let t: Vec<String> = chain_lines(Some(&c), Palette { no_color: true }, 100)
-            .iter()
-            .map(plain)
-            .collect();
-        assert_eq!(
-            t[0], "CHAIN     1.4k In > - Q > 5 Running (2 stuck)",
-            "{t:#?}"
-        );
-        // The red node outranks the amber one; its words are whatever it has, here none.
-        assert!(t[1].trim_start().starts_with("queued:"), "{t:#?}");
-        assert_eq!(
-            chain_lines(None, Palette { no_color: true }, 40)
-                .iter()
-                .map(plain)
-                .collect::<Vec<_>>(),
-            ["CHAIN     reading"]
-        );
-        let ok = hub_core::chain::Chain {
-            nodes: vec![node("backlog", "In", "inbox", Some("3"), L::Ok)],
-            ..Default::default()
-        };
-        assert_eq!(
-            chain_lines(Some(&ok), Palette { no_color: true }, 100).len(),
-            1
-        );
-    }
-
-    // A chain that could not be drawn says its whole error, cut only by the width.
-    #[test]
-    fn a_long_chain_error_is_drawn_whole() {
-        let why = format!(
-            "{}; the pipeline has no chip",
-            "queue read failed ".repeat(14)
-        );
-        let e = hub_core::display::Shown::note(&why);
-        assert_ne!(e.text(), why, "the note cuts it");
-        let c = hub_core::chain::Chain {
-            error: Some(e),
-            ..Default::default()
-        };
-        let t = plain(&chain_lines(Some(&c), Palette { no_color: true }, 400)[0]);
-        assert!(t.ends_with("the pipeline has no chip"), "{t}");
+        assert!(out.contains("Workers overnight"), "{out}");
     }
 
     #[test]
     fn needs_you_leads_and_home_draws_no_card_of_the_overviews() {
         let out = text(&home());
-        // The chain heads the page, then Needs you: every status card is the Overview's.
-        assert!(
-            out.starts_with("CHAIN     reading\n\nNEEDS YOU (1)"),
-            "{out}"
-        );
+        assert!(out.starts_with("NEEDS YOU (1)"), "{out}");
         for gone in [
             "BOARD", "PROJECTS", "FLOW", "SPEND", "HEALTH", "ALERTS", "COSTS",
         ] {
@@ -841,7 +482,7 @@ mod tests {
         let mut h = home();
         h.needs.clear();
         let out = text(&h);
-        assert!(out.contains("NEEDS YOU  nothing waits on you"));
+        assert!(out.contains("Nothing waits on you."), "{out}");
     }
 
     #[test]
@@ -921,7 +562,8 @@ mod tests {
     #[test]
     fn since_last_night_sits_under_needs_you_and_only_names_what_is_not_ok() {
         let n = night();
-        let out = night_text(&home(), Some(&n), &Fixes::new());
+        let mut fixes = Fixes::new();
+        let out = viewed_at(&home(), &HomeView::default(), Some(&n), &fixes, 120);
         let at = |t: &str| out.find(t).unwrap_or_else(|| panic!("{t} missing: {out}"));
         assert!(
             at("NEEDS YOU") < at(&format!("SINCE LAST NIGHT  since {}", n.since_label.text())),
@@ -929,62 +571,36 @@ mod tests {
         );
         assert!(at("SINCE LAST NIGHT") < at("PROPOSALS"), "{out}");
         assert!(out.contains("watches: no such dir"), "{out}");
-        let row = |t: &str| out.lines().find(|l| l.contains(t)).unwrap().to_string();
-        let w = row("Workers overnight");
+        let row = |out: &str, t: &str| out.lines().find(|l| l.contains(t)).unwrap().to_string();
+        let w = row(&out, "Workers overnight");
         assert!(
-            w.contains("bad")
-                && w.contains("21 of 23 ok, $77 (shepherd failed 02:10)")
-                && w.contains("F queue a fix"),
+            w.contains("bad") && w.contains("21 of 23 ok, $77") && w.contains("F queue a fix"),
             "{out}"
         );
-        let nl = row("playground Tests red");
+        let nl = row(&out, "playground Tests red");
         assert!(
             nl.contains("queue a fix") && !nl.contains("F queue"),
             "only the next one is F: {out}"
         );
         assert!(
-            !row("2 stalled").contains("queue a fix"),
+            !row(&out, "2 stalled").contains("queue a fix"),
             "a warn row has no fix: {out}"
         );
         assert!(out.contains("Infra, Delivery, Costs ok"), "{out}");
 
-        // Not read yet: it says so, never an all-clear.
-        let out = night_text(&home(), None, &Fixes::new());
-        assert!(out.contains("SINCE LAST NIGHT  reading"), "{out}");
-    }
-
-    #[test]
-    fn a_queued_fix_moves_f_to_the_next_bad_row_and_a_failed_one_takes_it_back() {
-        let n = night();
-        let mut fixes = Fixes::new();
+        // A fix queued here says so where the key offered it.
         fixes.insert(
             "Workers overnight".into(),
             Some(Ok("2026-fix-workers".into())),
         );
-        assert_eq!(next_fix(&n, &fixes).unwrap().0, "Nightly");
-        let out = night_text(&home(), Some(&n), &fixes);
-        assert!(out.contains("queued 2026-fix-workers"), "{out}");
-        fixes.insert("Nightly".into(), None);
+        let out = viewed_at(&home(), &HomeView::default(), Some(&n), &fixes, 120);
         assert!(
-            next_fix(&n, &fixes).is_none(),
-            "one in flight is not queued twice"
+            row(&out, "Workers overnight").contains("queued 2026-fix-workers"),
+            "{out}"
         );
-        assert!(night_text(&home(), Some(&n), &fixes).contains("queueing"));
-        fixes.insert(
-            "Workers overnight".into(),
-            Some(Err("no such project".into())),
-        );
-        assert_eq!(next_fix(&n, &fixes).unwrap().0, "Workers overnight");
-        assert!(night_text(&home(), Some(&n), &fixes).contains("F retry: no such project"));
-    }
 
-    #[test]
-    fn a_fix_the_queue_already_holds_is_shown_queued_and_not_offered() {
-        let mut n = night();
-        n.rows[0].fix.as_mut().unwrap().queue_item = Some("2026-fix-from-web".into());
-        let fixes = Fixes::new();
-        assert_eq!(next_fix(&n, &fixes).unwrap().0, "Nightly");
-        let out = night_text(&home(), Some(&n), &fixes);
-        assert!(out.contains("queued 2026-fix-from-web"), "{out}");
+        // Not read yet: it says so, never an all-clear.
+        let out = viewed_at(&home(), &HomeView::default(), None, &Fixes::new(), 120);
+        assert!(out.contains("SINCE LAST NIGHT  reading"), "{out}");
     }
 }

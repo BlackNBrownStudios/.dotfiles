@@ -28,31 +28,49 @@ function takeNight(p) {
   hst.night = n; hst.nightErr = null;
 }
 
-// The Proposals fields of a full answer apply only if no Proposals read started after it (query.js
-// `from`), so a slow full read cannot put an older search over a newer one.
-const PROP_KEYS = ["proposals", "proposals_head", "proposals_table", "streams", "streams_table"];
-
 // Two tables share Home, so Needs you's view keys carry this prefix (nq, ns, nsort, ndir) in the
 // URL and in /api/home; Proposals came first and keeps the plain ones, so links to it stay valid.
 const NEED_PRE = "n";
 // The proposal streams are a third table: its keys carry this prefix (tq, ts, tsort, tdir, tpg).
 const STREAM_PRE = "t";
 
-// The tables are drawn by drawHome from the one Home read; these keep their views and their
-// repaints around a search or dropdown in use. A search in Proposals reads only that section.
-const needT = tblTab({
-  tab: "home", id: "home-need", el: "home", pre: NEED_PRE, refresh: () => homeQ.read(), table: () => hst.data?.table,
-  chips: "headed", head: () => needsHead(hst.data.table), body: () => needsBody(hst.data), render: () => renderHome(),
-});
-const propT = tblTab({
-  tab: "home", id: "home-prop", el: "home", refresh: () => refreshProposals(), table: () => hst.data?.proposals_table,
-  head: () => propHead(hst.data), body: () => propBody(hst.data), render: () => renderHome(),
-});
+// A table of Home's page (hub_core::home_view) by its id, in the newest read.
+function homeTable(id) {
+  for (const s of hst.data?.page || []) for (const p of s.parts) if (p.kind === "table" && p.id === id) return p;
+  return null;
+}
 
-const strT = tblTab({
-  tab: "home", id: "home-str", el: "home", pre: STREAM_PRE, refresh: () => refreshProposals(), table: () => hst.data?.streams_table,
-  body: () => streamsBody(hst.data), render: () => renderHome(),
-});
+// What an opened row draws under it: a need its answer card (or its plain card), a proposal its
+// record: why, the evidence and what accept runs.
+const needOf = (k) => [...(hst.data.needs || []), ...(hst.data.decisions ?? [])].find((n) => needKey(n) === k);
+function needUnder(r, cols) {
+  const n = hst.open.has(r.key) && needOf(r.key);
+  return n ? `<tr class="wdet"><td colspan="${cols}">${needAnswer(n) || needCard(n)}</td></tr>` : "";
+}
+function propUnder(r, cols) {
+  const p = hst.prop.open === r.key && hst.data.proposals.find((x) => x.id === r.key);
+  if (!p) return "";
+  const link = /^https?:\/\//.test(p.evidence) ? `<a href="${esc(p.evidence)}" target="_blank" rel="noopener">${esc(p.evidence)}</a>` : esc(p.evidence);
+  return `<tr class="wdet"><td colspan="${cols}">${kvLine("Why", esc(shownFull(p.why)))}${kvLine("Evidence", link)}` +
+    `${kvLine("Accept runs", `<code>${esc(p.does)}</code>`)}${kvLine("Last accept failed", esc(shownFull(p.error)))}${kvLine("Expires", esc(p.expires))}</td></tr>`;
+}
+const HOME_UNDER = { "home-need": needUnder, "home-prop": propUnder };
+
+// Each table with a search is a tblTab (page.js pageTable), made the first time a read holds it: it
+// keeps its view and its repaint around a search or dropdown in use. A search in Proposals or its
+// streams reads only that section.
+function homeTables(d) {
+  for (const s of d.page || []) for (const p of s.parts) {
+    if (p.kind === "table" && p.hint) pageTable(p, "home", "home", homeTable, p.pre === NEED_PRE ? () => homeQ.read() : () => refreshProposals(), () => renderHome(), HOME_UNDER[p.id]);
+  }
+}
+
+// A full answer's Proposals apply only if no Proposals read started after it (query.js `from`), so
+// a slow full read cannot put an older search over a newer one.
+function takeProposals(d, p) {
+  d.proposals = p.proposals;
+  d.page = (d.page || []).map((s) => (s.id === "proposals" ? p.section : s));
+}
 
 // /api/home as the URL's three table views ask for it, with the open Needs you rows and the ask a
 // link wants opened (`nopen`), which the server keeps on whatever page it sends.
@@ -74,7 +92,7 @@ function takeHome(p, path) {
   // An open row may sit in Needs you or in the Decide fold.
   const keys = new Set([...(d.needs || []), ...(d.decisions ?? [])].map(needKey));
   if (d !== hst.data) {
-    if (hst.data && hst.propFrom > p.from) for (const k of PROP_KEYS) d[k] = hst.data[k];
+    if (hst.data && hst.propFrom > p.from) takeProposals(d, { proposals: hst.data.proposals, section: hst.data.page.find((s) => s.id === "proposals") });
     hst.data = d;
     for (const k of hst.open) if (!keys.has(k)) hst.open.delete(k);
   }
@@ -124,65 +142,20 @@ async function refreshProposals() {
   // Clears only the error this read set: an accept's stays up.
   if (hst.prop.err === hst.prop.readErr) hst.prop.err = null;
   hst.propFrom = mine.from;
-  Object.assign(hst.data, p);
+  takeProposals(hst.data, p);
   if (st.tab === "home") renderHome();
 }
 
-const PROP_COLS = { stream: ["stream"], project: ["project"], proposal: ["proposal"], created: ["age", "n"], verb: ["action", "n"] };
+// A proposal row's Accept and Reject (hub_core::home_view's `prop` control): one write's controls
+// (mutate's pending, under `prop:<id>`): the clicked one spins, the other is off until it answers.
+VIEW_CTL.prop = (c) => {
+  const id = c.target, pend = (verb) => pendingAttrs(`prop:${id}:${verb}`, { lock: `prop:${id}` });
+  return `<button class="btn sm primary" data-accept="${esc(id)}"${pend("accept")}>Accept</button> <button class="btn sm" data-reject="${esc(id)}"${pend("reject")}>Reject</button>`;
+};
 
-// One row, and under it when opened the record: why, the evidence and what accept runs.
-// Accept and Reject are one write's controls (mutate's pending, under `prop:<id>`): the clicked one
-// spins, the other is off until it answers.
-function propRow(p) {
-  const pend = (verb) => pendingAttrs(`prop:${p.id}:${verb}`, { lock: `prop:${p.id}` });
-  const row = `<tr class="prop" data-prop="${esc(p.id)}"><td>${esc(p.stream)}</td><td>${esc(p.project)}</td>` +
-    `<td class="wrap">${esc(shownFull(p.title))}${shownFull(p.error) ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
-    `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${pend("accept")}>Accept</button> ` +
-    `<button class="btn sm" data-reject="${esc(p.id)}"${pend("reject")}>Reject</button></td></tr>`;
-  if (hst.prop.open !== p.id) return row;
-  const link = /^https?:\/\//.test(p.evidence) ? `<a href="${esc(p.evidence)}" target="_blank" rel="noopener">${esc(p.evidence)}</a>` : esc(p.evidence);
-  return row + `<tr class="wdet"><td colspan="5">${kvLine("Why", esc(shownFull(p.why)))}${kvLine("Evidence", link)}` +
-    `${kvLine("Accept runs", `<code>${esc(p.does)}</code>`)}${kvLine("Last accept failed", esc(shownFull(p.error)))}${kvLine("Expires", esc(p.expires))}</td></tr>`;
-}
-
-// The section: one line when nothing is open, else the shared table. The search box keeps
-// focus across a refresh because only what is around it repaints (home-prop-*).
-function propBody(h) {
-  const t = h.proposals_table;
-  const err = hst.prop.err ? `<div class="cline warn">${esc(hst.prop.err)}</div>` : "";
-  return err + (h.proposals.length
-    ? tblPanel(tblHead(t, PROP_COLS), h.proposals.map(propRow))
-    : `<div class="panel">No proposal matches.</div>`);
-}
-
-// A failed read hues the title, so the reason at the top of the page is not the only sign.
-const propHead = (h) => secHead("proposals", "Proposals", h.proposals_table.total ? tblCount(h.proposals_table) : null, h.proposals_failed ? "warn" : null);
-
-// One row per stream (hub_core::proposals::by_stream), so a wall of one stream is one line. A row
-// opens that stream's proposals under it as the table's own whole-value `stream:=` search, and a second click
-// clears it; any other search in force opens the same table.
-const openStream = (h) => /^stream:=(\S+)$/.exec(h.proposals_table.q)?.[1] || "";
-const streamRow = (r, open) => `<tr class="jr pstream${r.stream === open ? " sel" : ""}" data-stream="${esc(r.stream)}"><td>${esc(r.stream)}</td><td>${esc(r.project)}</td>` +
-  `<td class="n">${r.newest == null ? "-" : esc(ago(r.newest))}</td><td class="n">${r.oldest == null ? "-" : esc(ago(r.oldest))}</td><td class="n">${r.count}</td></tr>`;
-
-const STREAM_COLS = { stream: ["stream"], project: ["project"], newest: ["newest", "n"], oldest: ["oldest", "n"], count: ["count", "n", true] };
-function streamsBody(h) {
-  const t = h.streams_table, open = openStream(h);
-  return h.streams.length ? tblPanel(tblHead(t, STREAM_COLS), h.streams.map((r) => streamRow(r, open)))
-    : `<div class="panel">No stream matches.</div>`;
-}
-
-function propSection(h) {
-  const t = h.proposals_table;
-  if (!t.total) return propHead(h) + `<div class="empty">${h.proposals_failed ? `${NOT_READ}: proposals, the reason is at the top of this page.` : "Nothing proposed."}</div>`;
-  const sv = h.streams_table;
-  // The body is drawn before the bar, so a facet the header carries is not drawn twice (table.js tblDrawn).
-  const rows = tblPaged(sv, () => streamsBody(h));
-  const streams = `<div data-tbl="${STREAM_PRE}">${tblBar("home-str", sv, "search, or project:dotfiles")}<div id="home-str-body" class="tbl-body">${rows}</div></div>`;
-  const records = t.q || t.state
-    ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body" class="tbl-body">${tblPaged(t, () => propBody(h))}</div>` : "";
-  return `<div id="home-prop-head">${propHead(h)}</div>` + streams + records;
-}
+// The stream the records are searched to: a stream row opens its proposals as the records' own
+// whole-value `stream:=` search, and a second click clears it.
+const openStream = () => /^stream:=(\S+)$/.exec(new URLSearchParams(st.views.home || "").get("q") || "")?.[1] || "";
 
 // Accept or reject through agent-propose. What it says on failure stays on the page.
 async function propDecide(verb, id) {
@@ -292,74 +265,21 @@ async function closeSheetRow(id, project) {
   } catch (e) { c.err = e.message; renderHome(); }
 }
 
-// One row of Needs you, and under it the record it opens: an ask or a session dialog the page can
-// answer gets its answer card, the rest a plain card.
-function needRow(n) {
-  const k = needKey(n), open = hst.open.has(k);
-  const at = n.since ? ` title="${new Date(n.since * 1e3).toISOString()}"` : "";
-  const row = `<tr class="jr${open ? " sel" : ""}" data-need="${esc(k)}"><td class="n">${n.rank}</td><td>${esc(n.label)}</td>` +
-    `<td>${esc(n.project) || "-"}</td><td class="n"${at}>${n.since ? waited(n.since) : "-"}</td>` +
-    `<td class="wrap muted">${n.holds ? clamp2(esc(n.holds), n.holds) : "-"}</td><td class="wrap">${clamp2(esc(n.text.text), shownFull(n.text))}</td></tr>`;
-  return open ? `${row}<tr class="wdet"><td colspan="6">${needAnswer(n) || needCard(n)}</td></tr>` : row;
-}
+// Since last night's Queue a fix (hub_core::home_view's `fix` control): what this page's queueing
+// answered, else the button.
+VIEW_CTL.fix = (c) => {
+  const f = hst.fix[c.target];
+  return f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
+    : `<button class="btn sm" data-fix="${esc(c.target)}"${pendingAttrs(`fix:${c.target}`)}>Queue a fix</button>`;
+};
 
-// The rows in the server's order (hub_core::home::needs ranks them; nothing here re-sorts), the
-// rank marked as the sort when none is asked for.
-const needCols = (t, fixed = false) => ({ rank: [t.sort || fixed ? "rank" : "rank ^", "n"], kind: ["kind"], project: ["project"], waited: ["waited", "n"], holds: ["holds"], what: ["what"] });
-
-// The page the server sent: `SHOWN` rows, plus any open row a rerank moved off it, so a refresh
-// never takes an answer being typed off the page.
-function needsBody(h) {
-  const t = h.table, rows = h.needs;
-  if (!rows.length) return `<div class="empty">${t.total ? "No needs match." : "Nothing waits on you."}</div>`;
-  return tblPanel(tblHead(t, needCols(t)), rows.map(needRow));
-}
-
-// Home's Decide fold: the day's decisions (hub_core::home Home::decisions), asks the judge levelled
-// below critical and plans waiting on approval. They wait on you but not now, so they are counted
-// by the Overview's Needs you card (its Decide part) and never in its headline. The same rows as Needs you, whole
-// and in rank order, each opening its answer
-// card in place; shut until opened, and absent with none. An answer cached before the server sent
-// `decisions` has none to draw.
-function decideSection(h) {
-  const rows = h.decisions ?? [];
-  if (!rows.length) return "";
-  // Needs you's own columns, under headers that do not sort: the rows are the server's rank order.
-  const t = h.table;
-  return cfold("decide", `Decide <span class="muted">${rows.length}</span>`, tblPanel(tblHead(t, needCols(t, true), true), rows.map(needRow)), askst.open);
-}
-
-const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
-  (hst.gone ? `<div class="capline muted">Ask ${esc(hst.gone)} no longer waits on you: it was answered or withdrawn.</div>` : "");
-
-// Since last night: the briefing's areas that are not ok, each linking to the tab that owns
-// its fact, a bad one with Queue a fix; the ok ones are one line (dashboards rule 4). The areas are a
-// table whose roles hub_core::briefing::NightRow names, so a phone draws each as a row card (tblStamp):
-// the area its title, the level its pill, the line and a fix's outcome its facts line (the button its
-// foot), the details on a tap. An area's line and details are display::Shown notes, each cut at the
-// cap, whole on hover.
-const NIGHT_COLS = { area: ["area"], state: ["state"], what: ["what"], fix: ["fix"], details: ["details"] };
-function nightRow(r) {
-  const f = hst.fix[r.name], said = (s) => clamp1(esc(s.text), shownFull(s));
-  const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
-    : f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
-    : `<button class="btn sm" data-fix="${esc(r.name)}"${pendingAttrs(`fix:${r.name}`)}>Queue a fix</button>`;
-  const det = r.details.map(said).join("");
-  return `<tr><td><a href="${esc(r.link)}">${esc(r.name)}</a></td><td>${cchip(r.level, r.level)}</td><td>${said(r.line)}</td><td>${act}</td><td>${det}</td></tr>`;
-}
-
-// A bad area or a read error hues the title; the window's start is the last line.
+// Since last night as /api/briefing describes it (hub_core::home_view::night); a failed read says so
+// under the last good one, never as an all-clear.
 function nightSection() {
-  const n = hst.night;
-  const head = (level) => secHead("night", "Since last night", null, level);
-  if (!n) return head(hst.nightErr ? "warn" : null) + `<div class="${hst.nightErr ? "cline warn" : "empty"}">${esc(hst.nightErr || "Reading...")}</div>`;
-  const errs = [hst.nightErr, ...n.errors].map(errText).filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
-  const okLine = shownFull(n.ok_line);
-  const ok = okLine ? `<div class="cline muted">${esc(okLine)}</div>` : "";
-  const level = n.rows.some((r) => r.level === "bad") ? "bad" : errs || n.rows.length ? "warn" : null;
-  // An answer kept across the restart that shipped the table head (warm::kept) has none until its refresh lands.
-  const rows = n.rows.length ? tblPanel(n.table ? tblHead(n.table, NIGHT_COLS, true) : "", n.rows.map(nightRow), "", { id: "home-night" }) : "";
-  return head(level) + errs + rows + ok +`<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
+  const s = hst.night?.page?.[0];
+  const err = hst.nightErr ? `<div class="cline warn">${esc(errText(hst.nightErr))}</div>` : "";
+  if (!s) return secHead("night", "Since last night", null, hst.nightErr ? "warn" : null) + (err || '<div class="empty">Reading...</div>');
+  return viewSection(s, askst.open) + err;
 }
 
 // Queue a fix: the area's task, worded by hub-core, through the Flow tab's own row (item-add).
@@ -373,33 +293,39 @@ async function queueFix(name) {
   renderHome();
 }
 
+// Home's page as hub_core::home_view describes it, drawn by page.js. Needs you leads, its head in the
+// first phone screen (tests/agent-web/phone/render.mjs); a red Since last night leads the sections
+// after it (dashboards rule 4). Decide (the day's decisions: they wait on you, but not now) is shut
+// until opened; Parked is waiting.js's.
 function drawHome() {
   const el = $("home"), h = hst.data, head = pageHead("", "Home");
   if (!h) { paint(el, head + (hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>'), askst.open); return; }
+  homeTables(h);
   const kept = Object.values(hst.kept);
-  const errs = (kept.length ? `<div class="cline muted">Showing Home as read ${keptAge(Math.min(...kept))}${hst.err || !hst.reading ? "" : ", reading it now"}.</div>` : "") +
-    [hst.err, ...h.errors].map(errText).filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
-  const t = h.table;
-  const body = tblPaged(t, () => needsBody(h));
-  const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red", "", "", "headed") : "";
-  const needs = `<div data-tbl="${NEED_PRE}"><div id="home-need-head">${needsHead(t)}</div>${bar}<div id="home-need-body">${body}</div></div>`;
-  // Needs you leads the page, its head in the first phone screen (the Needs-you pattern,
-  // tests/agent-web/phone/render.mjs); a red Since last night leads the sections after it (dashboards rule 4).
+  const warn = (e) => (e ? `<div class="cline warn">${esc(e)}</div>` : "");
+  const errs = (kept.length ? `<div class="cline muted">Showing Home as read ${keptAge(Math.min(...kept))}${hst.err || !hst.reading ? "" : ", reading it now"}.</div>` : "") + warn(errText(hst.err));
+  const sec = (id) => (h.page || []).find((s) => s.id === id);
+  const draw = (s, own = "") => (s ? viewSection(s, askst.open, own) : "");
+  const gone = hst.gone ? `<div class="capline muted">Ask ${esc(hst.gone)} no longer waits on you: it was answered or withdrawn.</div>` : "";
+  const d = sec("decide");
+  const decide = d ? cfold("decide", `Decide <span class="muted">${esc(d.head.count)}</span>`, `<div data-need-rows>${viewRows(d.parts[0], needUnder)}</div>`, askst.open) : "";
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, head + errs + needs + (red ? night : "") + decideSection(h) + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  const own = homeTable("home-prop") && VIEW_TABS.get("home-prop");
+  paint(el, head + errs + draw(sec("errors")) + gone + draw(sec("needs")) + (red ? night : "") + decide + parkedSection() + (red ? "" : night) +
+    draw(sec("proposals"), own ? own.html() : "") + warn(hst.prop.err), askst.open);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.
 // The table without focus repaints whole, so a search in one never leaves the other stale.
-const HOME_TABLES = { "home-prop": propT, "home-need": needT, "home-str": strT, "home-parked": pkd };
 const renderHome = () => {
-  const busy = Object.values(HOME_TABLES).find((t) => t.repaint());
-  if (busy) { for (const [id, t] of Object.entries(HOME_TABLES)) if (t !== busy && $(id + "-body")) t.redraw(); return; }
+  const tables = [...["home-need", "home-str", "home-prop"].filter(homeTable).map((id) => VIEW_TABS.get(id)).filter(Boolean), pkd];
+  const busy = tables.find((t) => t.repaint());
+  if (busy) { for (const t of tables) if (t !== busy) t.redraw(); return; }
   keepTyping("#home .kb-card", drawHome);
   // paint copies each fold's DOM state into the map before it swaps the html, so a fold a link
   // opened is marked open again once that paint is over.
   if (hst.unfold) { askst.open.decide = true; hst.unfold = false; }
-  if (hst.scroll) { document.querySelector(`#home tr[data-need="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
+  if (hst.scroll) { document.querySelector(`#home tr[data-key="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
 };
 
 $("home").addEventListener("click", (e) => {
@@ -409,14 +335,6 @@ $("home").addEventListener("click", (e) => {
   if (t.dataset.unpark) { parkAsk(t.dataset.unpark, true); return; }
   if (t.dataset.accept) { propDecide("accept", t.dataset.accept); return; }
   if (t.dataset.reject) { propDecide("reject", t.dataset.reject); return; }
-  const srow = t.closest("tr.pstream");
-  if (srow) { propT.view({ q: openStream(hst.data) === srow.dataset.stream ? "" : `stream:=${srow.dataset.stream}`, s: "" }); return; }
-  const prow = t.closest("tr.prop");
-  if (prow && !t.closest("a")) {
-    hst.prop.open = hst.prop.open === prow.dataset.prop ? null : prow.dataset.prop;
-    renderHome();
-    return;
-  }
   const open = e.target.dataset.open;
   if (open) {
     const a = st.agents.find((x) => x.target === open);
@@ -433,12 +351,14 @@ $("home").addEventListener("click", (e) => {
   }
   const card = e.target.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(refreshHome); return; }
-  const row = e.target.closest("tr.jr[data-need]");
-  if (row) {
-    if (!hst.open.delete(row.dataset.need)) hst.open.add(row.dataset.need);
-    renderHome();
-    return;
-  }
+  // A row of Needs you or Decide opens its card, a stream row its records, a record its why.
+  const row = t.closest("tr[data-key]");
+  if (!row || t.closest("a, button")) return;
+  const k = row.dataset.key, pre = row.closest("[data-tbl], [data-need-rows]")?.dataset.tbl;
+  if (pre === STREAM_PRE) { setQuery(tblSet(st.views.home, { q: openStream() === k ? "" : `stream:=${k}`, s: "" })); refreshProposals(); return; }
+  if (pre === "") hst.prop.open = hst.prop.open === k ? null : k;
+  else if (!hst.open.delete(k)) hst.open.add(k);
+  renderHome();
 });
 $("home").addEventListener("keydown", (e) => {
   const closing = e.target.closest && e.target.closest(".kb-card[data-close]");

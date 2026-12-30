@@ -736,7 +736,7 @@ pub struct App {
     night_read: Read,
     night_at: Option<std::time::Instant>,
     /// Queue a fix per area name: None while it runs, then what agent-queue answered.
-    pub fixes: hometab::Fixes,
+    pub fixes: hub_core::home_view::Fixes,
     pub prv: ProposalsView,
     pub tv: TaskView,
     /// The Projects tab's card inputs; None until the first read.

@@ -58,6 +58,7 @@ pub mod gateway;
 pub mod holder;
 pub mod holds;
 pub mod home;
+pub mod home_view;
 pub mod host_history;
 pub mod host_now;
 pub mod infra;

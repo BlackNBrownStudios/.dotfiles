@@ -1,7 +1,7 @@
 // Unit tests for the Home tab (.local/src/agent-web/static/home.js), run by `node --test` from
 // tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
-// browser loads them into one global scope; only the DOM is a stub. The join itself is
-// hub_core::home, tested in Rust; this checks how its answer is drawn.
+// browser loads them into one global scope; only the DOM is a stub. The join and the page are
+// hub_core::home and home_view, tested in Rust; this checks how page.js draws it and what Home wires.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,7 +35,7 @@ const ctx = vm.createContext({
   URLSearchParams,
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path.startsWith("/api/home/proposals") ? propAnswer({ proposals: [] }) : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
 });
 // Every Home refresh also reads the Parked fold (none parked), so a test's own fetch stub answers
 // that read with the fixture and only has to stub the reads it is about.
@@ -57,110 +57,109 @@ function draw(home, agents = [], opened = []) {
 }
 // Home's answer as the read layer holds it, for a test about what a read does next.
 const seed = (h) => { ctx.input = h; vm.runInContext(`querySet("/api/home", input)`, ctx); };
-// Proposals' table summary, and Needs you's (`ntable`) over the rows it ranks.
-const table = (n) => ({ q: "", state: "", sort: "", dir: "desc", total: n, shown: n, states: [{ name: "all", n }], facets: [],
-  columns: ["stream", "project", "proposal", "created", "verb"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })) });
-const COLS = ["rank", "kind", "project", "waited", "holds", "what"];
-const ntable = (needs, o) => ({ q: "", state: "", sort: "", dir: "desc", total: needs.length, shown: needs.length,
-  states: [{ name: "all", n: needs.length }], columns: COLS.map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })), facets: [], ...o });
-// Rows as the server ranks and words them (hub_core::home `NeedRow`): the kind's label, what the
-// row holds, the band's "holds ..." line, what a kind of row is, and an ask row's whole record.
-// The page draws these; the words themselves are tested in Rust.
+// Home's answer as /api/home sends it: the raw rows an opened card reads, and `page`, the sections
+// hub_core::home_view describes, built here the way it builds them (its words are tested in Rust).
+const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) });
+const sum = (n, keys, o) => ({ q: "", state: "", sort: "", dir: "desc", total: n, shown: n, states: [{ name: "all", n }], facets: [],
+  columns: keys.map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })), ...o });
+const col = (key, o = {}) => ({ key, name: o.name || key, ...o });
+const NEED_COLS = [col("rank", { num: true }), col("kind"), col("project"), col("waited", { num: true }), col("holds"), col("what", { flex: 40, lead: true })];
 const LABELS = { ask: "Question", perm: "Permission", plan: "Plan to approve", turn: "Your turn", red: "Failing", blocked: "Blocked", todo: "To do", stopped: "Stopped" };
 const WHAT = { stopped: "dispatch", red: "nightly failed" };
-// A need's text is a Shown note (hub_core::home `Need.text`); fixtures write the words.
+const ago = (t) => (t ? `${Math.floor((now() - t) / 3600)}h${String(Math.floor(((now() - t) % 3600) / 60)).padStart(2, "0")}m` : "-");
+// Rows as hub_core::home ranks and words them; a need's text is a Shown note.
 const ranked = (needs) => needs.map((n, i) => {
   const holds = (n.score && n.score.holds) || (n.score && n.score.priority ? `#${n.score.priority}` : "");
   return { rank: i + 1, label: LABELS[n.need], holds, holds_line: n.score && n.score.holds ? `holds ${n.score.holds}` : holds, what: WHAT[n.need] || "",
     ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: { role: "title", text: n.text }, question: { role: "note", text: n.text } } } : {}), ...n,
     text: { role: "note", text: n.text } };
 });
+const needRow = (n) => ({ key: `${n.kind}:${n.id}`, cells: [{ v: String(n.rank) }, { v: (n.score && !n.score.human ? "~" : "") + n.label, ...(n.score ? {} : { tone: "bad" }) },
+  { v: n.project || "-" }, { v: ago(n.since) }, { v: n.holds || "-" }, { v: n.text.text }] });
+const count = (v) => (v.shown === v.total ? String(v.total) : `${v.shown} of ${v.total}`);
+const head = (name, o) => ({ name: { role: "title", text: name }, tone: "plain", ...o });
+const STREAM_COLS = [col("stream", { lead: true, flex: 12 }), col("project"), col("newest", { num: true }), col("oldest", { num: true }), col("count", { num: true })];
+const PROP_COLS = [col("stream"), col("project"), col("proposal", { flex: 20 }), col("created", { name: "age", num: true }), col("verb", { name: "action" })];
 // The one row per stream the server sends (hub_core::proposals::by_stream), from the fixture's rows.
-const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream) => {
-  const of = rows.filter((p) => p.stream === stream);
-  return { stream, project: of[0].project, count: of.length, newest: now() - 600, oldest: now() - 86400 };
-});
-// The streams table's summary (hub_core::proposals::StreamRow): the same controls over its own columns.
-const stable = (n) => ({ ...table(n), columns: ["stream", "project", "newest", "oldest", "count"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })) });
+const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream) => ({ stream, project: rows.find((p) => p.stream === stream).project, count: rows.filter((p) => p.stream === stream).length }));
+// Proposals (home_view::proposals): one row per stream, and the records when `records` (their view) is given.
+function propSection(o, rows) {
+  const h = head("Proposals", { tone: o.proposals_failed ? "warn" : "plain", ...(o.proposals_head?.text ? { count: o.proposals_head.text } : {}) });
+  const streams = streamsOf(rows);
+  if (!streams.length) return { id: "proposals", head: { ...h, says: note(o.proposals_failed ? "not read: proposals, see above" : "Nothing proposed.") }, parts: [] };
+  const open = /^stream:=(\S+)$/.exec(o.records?.q || "")?.[1];
+  const parts = [{ kind: "table", pre: "t", id: "home-str", hint: "search, or project:dotfiles", view: sum(streams.length, STREAM_COLS.map((c) => c.key)), cols: STREAM_COLS,
+    rows: streams.map((s) => ({ key: s.stream, ...(s.stream === open ? { kind: "sel" } : {}), cells: [{ v: s.stream }, { v: s.project }, { v: "10m" }, { v: "1d0h" }, { v: String(s.count) }] })), empty: note("No stream matches.") }];
+  if (o.records) parts.push({ kind: "table", pre: "", id: "home-prop", hint: "search, or stream:dream project:dotfiles", view: sum(rows.length, PROP_COLS.map((c) => c.key), o.records), cols: PROP_COLS,
+    rows: rows.map((p) => ({ key: p.id, cells: [{ v: p.stream }, { v: p.project }, { v: p.title.text, ...(p.error ? { more: [{ text: note("accept failed"), tone: "warn" }] } : {}) },
+      { v: "1d", tip: note(p.created) }, { v: p.verb, ctl: { ctl: "prop", target: p.id, sole: true } }] })), empty: note("No proposal matches.") });
+  return { id: "proposals", head: h, parts };
+}
 const home = (o = {}) => {
-  const needs = ranked(o.needs || []);
-  const streams = streamsOf(o.proposals || []);
-  const decisions = ranked(o.decisions || []);
-  return { proposals: [], proposals_head: { role: "sub", text: "" }, proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions };
+  const needs = ranked(o.needs || []), decisions = ranked(o.decisions || []), proposals = o.proposals || [];
+  const view = sum(needs.length, NEED_COLS.map((c) => c.key), o.table);
+  const page = [
+    { id: "errors", parts: (o.errors || []).map((e) => ({ kind: "line", runs: [{ text: note(e), tone: "warn" }] })) },
+    { id: "needs", parts: [{ kind: "table", pre: "n", id: "home-need", hint: "search, or kind:ask project:dotfiles -kind:red", head: head("Needs you", view.total ? { count: count(view) } : {}),
+      view, cols: NEED_COLS, rows: needs.map(needRow), empty: note(view.total ? "No needs match." : "Nothing waits on you.") }] },
+    ...(decisions.length ? [{ id: "decide", head: head("Decide", { count: String(decisions.length) }), parts: [{ kind: "table", pre: "", id: "home-decide", hint: "", cols: NEED_COLS, rows: decisions.map(needRow) }] }] : []),
+    propSection(o, proposals),
+  ];
+  return { health: [], errors: [], proposals_head: note(""), ...o, needs, decisions, proposals, page };
 };
+// /api/home/proposals: the records and their section.
+const propAnswer = (o) => ({ proposals: o.proposals, section: propSection(o, o.proposals) });
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
 const shipIt = { id: "a1", project: "p", kind: "question", question: { role: "note", text: "Ship it?" }, title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: { role: "note", text: "" }, created: now() - 120 };
 const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: { role: "note", text: "said twice" }, evidence: "", verb: "queue",
   does: "agent-queue add --project dotfiles -- x", created: "2026-11-05T10:00:00Z", expires: "2026-12-05T10:00:00Z", error: null, ...o });
+const PARKED_ONE = "pkd.data = { rows: [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }], table: { total: 1, shown: 1, state: 'all', states: [], facets: [], columns: [], sort: 'back', dir: 'asc', page: 1, pages: 1, from: 1 } }";
 
 test("the Decide fold lists the day's decisions beside Parked, shut, and opens an answer card in place", () => {
   const decisions = [
-    { kind: "ask", need: "ask", project: "p", text: "Pick a gate budget?", id: "d1", since: now() - 3900, score: { holds: "session" } },
+    { kind: "ask", need: "ask", project: "p", text: "Pick a gate budget?", id: "d1", since: now() - 3900, score: { human: true, holds: "session" } },
     { kind: "ask", need: "ask", project: "q", text: "Rename the lane?", id: "d2", since: now() - 600 },
   ];
-  vm.runInContext("askst.open = {}; pkd.data = { rows: [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }], table: { total: 1, shown: 1, state: 'all', states: [], facets: [], columns: [], sort: 'back', dir: 'asc', page: 1, pages: 1, from: 1 } }", ctx);
+  vm.runInContext(`askst.open = {}; ${PARKED_ONE}`, ctx);
   const html = draw(home({ decisions }));
   const fold = /<details[^>]*data-k="decide"[^>]*>[\s\S]*?<\/details>/.exec(html);
   assert.ok(fold, html);
   assert.match(fold[0], /Decide <span class="muted">2<\/span>/);
   assert.doesNotMatch(fold[0], /open/, "shut until opened");
-  assert.match(fold[0], /data-need="ask:d1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td>.*Pick a gate budget\?/);
-  assert.match(fold[0], /data-need="ask:d2"><td class="n">2<\/td>/);
+  assert.match(fold[0], /data-key="ask:d1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td>.*Pick a gate budget\?/);
+  assert.match(fold[0], /data-key="ask:d2"><td class="n">2<\/td>/);
   assert.doesNotMatch(fold[0], /data-tsort/, "the fold's headers do not sort Needs you's table");
-  assert.match(fold[0], /<th class="n"[^>]*data-label="rank">rank<\/th>/, "and carry no sort caret");
-  assert.doesNotMatch(html.slice(0, html.indexOf('data-k="decide"')), /data-need="ask:d1"/, "a decision is not a Needs you row");
+  assert.doesNotMatch(html.slice(0, html.indexOf('data-k="decide"')), /data-key="ask:d1"/, "a decision is not a Needs you row");
   assert.ok(html.indexOf('data-k="decide"') > -1 && html.indexOf('data-k="decide"') < html.indexOf("Parked <span"), "Decide sits beside Parked, ahead of it");
-  // An opened decision draws its answer card under its row, in the fold.
-  assert.match(draw(home({ decisions }), [], ["ask:d1"]), /class="jr sel" data-need="ask:d1">[\s\S]*?<tr class="wdet">/);
-  // Negative control: no decision, no fold.
-  assert.doesNotMatch(draw(home()), /data-k="decide"/);
-  // An answer cached before the server sent `decisions` draws no fold either.
-  const old = home(); delete old.decisions;
-  assert.doesNotMatch(draw(old), /data-k="decide"/);
+  assert.match(draw(home({ decisions }), [], ["ask:d1"]), /data-key="ask:d1">[\s\S]*?<tr class="wdet">/, "an opened decision draws its answer card under its row");
+  assert.doesNotMatch(draw(home()), /data-k="decide"/, "no decision, no fold");
   vm.runInContext("pkd.data = null", ctx);
 });
 
-test("Needs you is the shared table: the columns, the server's chips, the rank as the order", () => {
+test("Needs you is the shared table: its head, the server's chips, the rank as the order", () => {
   const html = draw(home({
     needs: [
-      { kind: "ask", need: "ask", project: "p", text: "Ship it?", id: "a1", since: now() - 3900, score: { holds: "session, 2 phases" } },
+      { kind: "ask", need: "ask", project: "p", text: "Ship it?", id: "a1", since: now() - 3900, score: { human: true, holds: "session, 2 phases" } },
       { kind: "nightly", need: "red", project: "", text: "PlayMode.Lobby red", id: "unity-core" },
     ],
-    table: { shown: 2, total: 2, states: [{ name: "all", n: 2 }, { name: "Question", n: 1 }, { name: "Failing", n: 1 }] },
+    table: { states: [{ name: "all", n: 2 }, { name: "Question", n: 1 }, { name: "Failing", n: 1 }] },
   }));
-  assert.match(html, /<h2 class="sec" id="sec-needs">Needs you <span class="n">2<\/span><\/h2>/);
+  assert.match(html, /Needs you <span class="n">2<\/span><\/h3>/);
   assert.match(html, /id="home-need-q" data-tsearch placeholder="search, or kind:ask project:dotfiles -kind:red"/);
-  // The kinds are one chip row, not tiles: the kind column already says each row's, so a tile row would say the number twice.
-  // The heading states the count, so the `all` chip draws none: the total shows once (ar-11804).
-  assert.match(html, /<div class="seg fseg kb-scroll"><button class="on" data-ts="">all<\/button><button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
-  assert.equal(html.slice(0, html.indexOf('id="home-need-body"')).match(/<span class="n">2<\/span>/g).length, 1, "the Needs-you count shows once above the table");
-  assert.doesNotMatch(html, /id="home-need-tiles"><div class="kb-tiles/);
-  assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);
+  assert.match(html, /<button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
   assert.match(html, /data-tsort="waited"[^>]*>waited<\/button>/);
-  const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h05m<\/td><td class="wrap muted"><div class="c2" title="session, 2 phases">session, 2 phases<\/div><\/td><td class="wrap"><div class="c2" title="Ship it\?">Ship it\?<\/div><\/td><\/tr>/.exec(html);
-  assert.ok(row, html);
-  assert.ok(Math.abs(Date.parse(row[1]) / 1000 - (now() - 3900)) < 5, "the hover is the exact time");
-  assert.match(html, /data-need="nightly:unity-core"><td class="n">2<\/td><td>Failing<\/td><td>-<\/td><td class="n">-<\/td><td class="wrap muted">-<\/td>/, "an empty cell says so");
+  assert.match(html, /<tr class="click" data-key="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n">1h05m<\/td><td>session, 2 phases<\/td><td class="wrap">Ship it\?<\/td><\/tr>/);
+  assert.match(html, /data-key="nightly:unity-core"><td class="n">2<\/td><td class="bad">Failing<\/td><td>-<\/td><td class="n">-<\/td><td>-<\/td>/, "an empty cell says so; a condition is red");
   assert.doesNotMatch(html, /class="kb-card need/, "a card is only an opened row");
-  assert.doesNotMatch(html, /ntally|nchip/);
-});
-
-test("a sort asked for marks its own header and takes the mark off the rank", () => {
-  const cols = COLS.map((key) => ({ key, sort: key === "waited" ? "asc" : null, next_sort: key, next_dir: "desc" }));
-  const html = draw(home({ needs: [{ kind: "ask", need: "ask", project: "p", text: "x", id: "a1" }], table: { sort: "waited", dir: "asc", columns: cols } }));
-  assert.match(html, /<th class="n" aria-sort="ascending"[^>]*>.*waited \^<\/button>/);
-  assert.match(html, />rank<\/button>/);
 });
 
 test("the view keeps the count of the whole list, and no match is not an all-clear", () => {
-  const html = draw({ ...home(), table: ntable([], { q: "kind:ask", total: 5, shown: 0 }) });
-  assert.match(html, /<h2 class="sec" id="sec-needs">Needs you <span class="n">0 of 5<\/span><\/h2>/);
-  assert.match(html, /No needs match\./);
+  const html = draw(home({ table: { q: "kind:ask", total: 5, shown: 0 } }));
+  assert.match(html, /Needs you <span class="n">0 of 5<\/span>/);
+  assert.match(html, /No row on all matches/);
   assert.doesNotMatch(html, /Nothing waits on you/);
   assert.match(html, /id="home-need-q"[^>]*value="kind:ask"/, "the box stays, so the view can be changed back");
-  const none = draw(home());
-  assert.match(none, /Nothing waits on you\./);
-  assert.doesNotMatch(none, /id="home-need-q"/, "an empty list has nothing to search");
+  assert.match(draw(home()), /Nothing waits on you\./);
 });
 
 test("an opened ask or dialog is its answer card under its row; an opened red nightly is a plain card", () => {
@@ -170,17 +169,15 @@ test("an opened ask or dialog is its answer card under its row; an opened red ni
     { kind: "nightly", need: "red", project: "unity-core", text: "PlayMode.Lobby red", id: "unity-core" },
   ];
   const html = draw(home({ needs }), [live("lab/w:1", "tool")], ["ask:a1", "session:lab/w:1", "nightly:unity-core"]);
-  assert.match(html, /<tr class="jr sel" data-need="ask:a1">.*<\/tr><tr class="wdet"><td colspan="6"><div class="kb-card need k-ask" data-id="a1">.*data-a="yes"/s);
-  assert.match(html, /data-need="session:lab\/w:1">.*<tr class="wdet">.*need k-perm" data-t="lab\/w:1".*data-k="1"/s, html);
+  assert.match(html, /data-key="ask:a1">.*?<\/tr><tr class="wdet"><td colspan="6"><div class="kb-card need k-ask" data-id="a1">.*data-a="yes"/s);
+  assert.match(html, /data-key="session:lab\/w:1">.*<tr class="wdet">.*need k-perm" data-t="lab\/w:1".*data-k="1"/s);
   assert.match(html, /need k-red.*<span class="nkind">Failing<\/span><span>unity-core<\/span><span>nightly failed<\/span><\/div><div class="ntitle">PlayMode\.Lobby red/s, "the id that only repeats the project is not shown twice");
-  const shut = draw(home({ needs }), [live("lab/w:1", "tool")]);
-  assert.doesNotMatch(shut, /wdet/);
+  assert.doesNotMatch(draw(home({ needs }), [live("lab/w:1", "tool")]), /wdet/);
 });
 
 test("a dialog's kind is the row's, as the server read it, and not worked out here", () => {
   const needs = [{ kind: "session", need: "plan", project: "p", text: "s1", id: "s1", target: "s1" }];
-  const html = draw(home({ needs }), [live("s1", "tool")], ["session:s1"]);
-  assert.match(html, /need k-plan.*<span class="nkind">Plan to approve<\/span>/s);
+  assert.match(draw(home({ needs }), [live("s1", "tool")], ["session:s1"]), /need k-plan.*<span class="nkind">Plan to approve<\/span>/s);
 });
 
 test("the opened record says what the row holds and how long it waited, exactly", () => {
@@ -192,9 +189,8 @@ test("the opened record says what the row holds and how long it waited, exactly"
   ];
   const html = draw(home({ needs }), [], needs.map((n) => `${n.kind}:${n.id}`));
   assert.match(html, /<span class="nkind">Blocked<\/span>.*<span>holds 2 queued<\/span>/s);
-  assert.match(html, /<td class="wrap muted"><div class="c2" title="#high">#high<\/div><\/td>/, "a long cell is clamped to two lines (ui.md rule 9)");
   assert.match(html, /<span class="nkind">To do<\/span>.*<span>#high<\/span>/s);
-  assert.match(html, /need k-stopped.*<span class="nkind">Stopped<\/span><span>dispatch<\/span><span>13h05m<\/span><\/div><div class="ntitle">Dispatch stopped 13h/s, html);
+  assert.match(html, /need k-stopped.*<span class="nkind">Stopped<\/span><span>dispatch<\/span><span>13h05m<\/span><\/div><div class="ntitle">Dispatch stopped 13h/s);
   assert.doesNotMatch(html, /stopped:fleet-dispatch<\/span>/);
 });
 
@@ -203,7 +199,6 @@ test("a need whose session is gone has no Open button, and no queue item is a ne
   const html = draw(home({ needs }), [], ["session:lab/x:1"]);
   assert.doesNotMatch(html, /data-open/);
   assert.match(html, /need k-turn/);
-  // NEGATIVE CONTROL: a row of a kind Home no longer sends draws no Open-the-queue button.
   assert.doesNotMatch(draw(home({ needs: [{ kind: "queue", need: "blocked", project: "p", text: "Review the PR", id: "fix-it" }] }), [], ["queue:fix-it"]), /Open the queue/);
 });
 
@@ -212,31 +207,31 @@ const fire = (type, target) => { for (const f of on[type]) f({ type, target }); 
 const stub = (closest, dataset = {}) => ({ dataset, closest: (sel) => closest(sel) ?? null });
 // A control inside Needs you's block (data-tbl="n"); one outside it is Proposals'.
 const inNeeds = (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "n" } } : null);
+// A click on the row keyed `key` inside the block whose prefix is `tbl`.
+const rowClick = (key, tbl) => {
+  const row = { dataset: { key }, closest: () => ({ dataset: { tbl } }) };
+  fire("click", stub((sel) => (sel === "tr[data-key]" ? row : null)));
+};
 
 test("a click on a row opens its record and a second click shuts it", () => {
-  const needs = [{ kind: "ask", need: "ask", project: "p", text: "Ship it?", id: "a1" }];
-  draw(home({ needs }));
-  const row = stub((sel) => (sel.startsWith("tr.jr") ? { dataset: { need: "ask:a1" } } : null));
-  fire("click", row);
+  draw(home({ needs: [{ kind: "ask", need: "ask", project: "p", text: "Ship it?", id: "a1" }] }));
+  rowClick("ask:a1", "n");
   assert.match(box.innerHTML, /<tr class="wdet">.*data-id="a1"/s);
-  fire("click", row);
+  rowClick("ask:a1", "n");
   assert.doesNotMatch(box.innerHTML, /wdet/);
 });
 
-test("a chip, a header and the search box ask the server, and the view goes in the URL", async () => {
+test("a chip and the search box ask the server, and the view goes in the URL", async () => {
   const tab = vm.runInContext("st.tab", ctx);
   vm.runInContext(`st.tab = "home"; st.views.home = ""`, ctx);
   draw(home());
-  const search = { dataset: { tsearch: "" }, value: "kind:ask", closest: inNeeds };
-  fire("input", search);
+  fire("input", { dataset: { tsearch: "" }, value: "kind:ask", closest: inNeeds });
   await new Promise(setImmediate);
   assert.ok(!reads.includes("/api/home?nq=kind%3Aask"), "a keystroke alone reads nothing");
   typed();
-  const chip = stub((sel) => (sel === "[data-ts]" ? { dataset: { ts: "Question" } } : inNeeds(sel)));
-  fire("click", chip);
+  fire("click", stub((sel) => (sel === "[data-ts]" ? { dataset: { ts: "Question" } } : inNeeds(sel))));
   await new Promise(setImmediate);
   assert.equal(vm.runInContext("st.views.home", ctx), "nq=kind%3Aask&ns=Question");
-  assert.ok(reads.includes("/api/home?nq=kind%3Aask"), reads.join(" "));
   assert.ok(reads.at(-1).startsWith("/api/home?nq=kind%3Aask&ns=Question"), reads.join(" "));
   ctx.input = tab;
   vm.runInContext(`st.tab = input; st.views.home = ""; hst.night = null; hst.nightErr = null`, ctx);
@@ -245,8 +240,8 @@ test("a chip, a header and the search box ask the server, and the view goes in t
 test("each table's bar changes only its own view keys: Needs you's n-prefixed, Proposals' plain", async () => {
   const tab = vm.runInContext("st.tab", ctx);
   vm.runInContext(`st.tab = "home"; st.views.home = ""`, ctx);
-  draw(home({ needs: [{ kind: "ask", need: "ask", project: "p", text: "x", id: "a1" }], proposals: [prop("a1")], proposals_table: table(1) }));
-  const outside = () => null;
+  draw(home({ needs: [{ kind: "ask", need: "ask", project: "p", text: "x", id: "a1" }], proposals: [prop("a1")], records: {} }));
+  const outside = (sel) => (sel === "[data-tbl]" ? { dataset: { tbl: "" } } : null);
   const sortOn = (key, near) => stub((sel) => (sel === "[data-tsort]" ? { dataset: { tsort: key, tdir: "asc" } } : near(sel)));
   const chipOn = (name, near) => stub((sel) => (sel === "[data-ts]" ? { dataset: { ts: name } } : near(sel)));
   const view = () => Object.fromEntries(new URLSearchParams(vm.runInContext("st.views.home", ctx)));
@@ -260,11 +255,10 @@ test("each table's bar changes only its own view keys: Needs you's n-prefixed, P
   assert.ok(reads.every((r) => !r.startsWith("/api/home/proposals")), reads.join(" "));
   fire("input", { dataset: { tsearch: "" }, value: "stream:dream", closest: outside });
   typed();
-  fire("change", { dataset: { tq: "" }, value: "stream:dream project:dotfiles", closest: outside });
   fire("click", chipOn("queue", outside));
   fire("click", sortOn("created", outside));
   await new Promise(setImmediate);
-  assert.deepEqual(view(), { nq: "kind:ask", ns: "Question", nsort: "waited", ndir: "asc", q: "stream:dream project:dotfiles", s: "queue", sort: "created", dir: "asc" });
+  assert.deepEqual(view(), { nq: "kind:ask", ns: "Question", nsort: "waited", ndir: "asc", q: "stream:dream", s: "queue", sort: "created", dir: "asc" });
   const section = reads.filter((r) => r.startsWith("/api/home/proposals"));
   assert.ok(section.length, reads.join(" "));
   for (const r of section) assert.doesNotMatch(r, /[?&]n(q|s|sort|dir)=/, "the Proposals read carries only its own keys");
@@ -272,12 +266,12 @@ test("each table's bar changes only its own view keys: Needs you's n-prefixed, P
   vm.runInContext(`st.tab = input; st.views.home = ""; hst.night = null; hst.nightErr = null`, ctx);
 });
 
-test("a dropdown in use in one table repaints around it, and the other table whole", () => {
+test("a dropdown in use in one table repaints around it, and the other tables whole", () => {
   const needs = [{ kind: "ask", need: "ask", project: "p", text: "Ship it?", id: "a1" }];
-  const first = draw(home({ needs, proposals: [prop("a1")], proposals_table: table(1) }));
+  const first = draw(home({ needs, proposals: [prop("a1")], records: {} }));
   delete parts["home-prop-body"];
   doc.activeElement = { dataset: { tsv: "" }, closest: (sel) => (sel === "#home-need-facets" ? {} : null), matches: () => false };
-  ctx.input = home({ needs: [...needs, { kind: "ask", need: "ask", project: "p", text: "Second", id: "a2" }], proposals: [prop("a1")], proposals_table: table(1) });
+  ctx.input = home({ needs: [...needs, { kind: "ask", need: "ask", project: "p", text: "Second", id: "a2" }], proposals: [prop("a1")], records: {} });
   const again = vm.runInContext(`hst.data = input; renderHome(); $("home").innerHTML`, ctx);
   doc.activeElement = undefined;
   assert.equal(again, first);
@@ -295,8 +289,6 @@ test("a refresh repaints around the search box in use and leaves it alone", () =
   doc.activeElement = undefined;
   assert.equal(again, first, "the board with the box in it is not repainted");
   assert.match(parts["home-need-body"].innerHTML, /Second/);
-  assert.match(parts["home-need-head"].innerHTML, /Needs you/);
-  assert.equal(typeof parts["home-need-tiles"].innerHTML, "string");
 });
 
 test("a reply being typed in an open card survives a refresh", () => {
@@ -316,59 +308,53 @@ test("a reply being typed in an open card survives a refresh", () => {
 
 test("what could not be read is drawn as hub-core worded it", () => {
   const html = draw(home({ errors: ["Prometheus: down"] }));
-  assert.match(html, /^<div class="kb-phead"><h2 class="sec">Home<\/h2><\/div><div class="cline warn">Prometheus: down<\/div>/, "the page head, then what could not be read");
+  assert.match(html, /^<div class="kb-phead"><h2 class="sec">Home<\/h2><\/div><div id="sec-errors"><div class="cline cbody"><span class="warn">Prometheus: down<\/span><\/div><\/div>/, "the page head, then what could not be read");
 });
 
 test("an overdue verdict, not a past ETA, is what etaText draws late", () => {
   const due = now() - 7200;
-  // fleet-sessions' verdict decides overdue, the one the Overdue chip counts by: a past ETA it did
-  // not call overdue is drawn as an ETA, not late, on every page that draws one (etaText).
   ctx.input = { done: 1, total: 2, eta_epoch: due };
   assert.doesNotMatch(vm.runInContext("etaText(input)", ctx), /qlate/, "no page clock of its own");
   ctx.input.overdue = { phase: "phase 2/2", age_min: 90, expected_min: 40 };
   assert.match(vm.runInContext("etaText(input)", ctx), /<span class="qlate" title="[^"]*phase 2\/2 open 1h30m, expected 40m">overdue 1h30m \(ETA /);
-  // A verdict with no estimate still shows, and a row overdue with no phases at all (the session
-  // running another plan's phase) says so instead of a dash.
   ctx.input = { overdue: { phase: "phase 2/3", age_min: 70, expected_min: 30 } };
   assert.match(vm.runInContext("etaText(input)", ctx), />overdue 1h10m<\/span>$/);
 });
 
 test("Home has no Running section and no zero-count filler", () => {
-  const html = draw(home());
-  assert.doesNotMatch(html, /Running|Nothing running|home-run/);
+  assert.doesNotMatch(draw(home()), /Running|Nothing running|home-run/);
 });
 
-test("Proposals is one row per stream with its count and ages; a click searches that stream", () => {
+test("Proposals is one row per stream with its count; a click searches that stream", async () => {
   const rows = [prop("a1"), prop("a2"), prop("b1", { stream: "analysis" })];
-  const html = draw(home({ proposals: rows, proposals_head: { role: "sub", text: "3 from 2 streams" }, proposals_table: table(3) }));
-  assert.equal((html.match(/<tr class="jr pstream/g) || []).length, 2, "two streams, two rows");
-  assert.match(html, /<tr class="jr pstream" data-stream="dream"><td>dream<\/td><td>dotfiles<\/td><td class="n">10m<\/td><td class="n">1d0h<\/td><td class="n">2<\/td><\/tr>/);
-  assert.match(html, /<div data-tbl="t"><div id="home-str-tiles">/, "the streams are the shared table under the t keys: a bar, tiles and sortable headers");
+  const html = draw(home({ proposals: rows, proposals_head: note("3 from 2 streams") }));
+  assert.equal((html.match(/<tr class="click" data-key="(dream|analysis)"/g) || []).length, 2, "two streams, two rows");
+  assert.match(html, /data-key="dream"><td class="wrap">dream<\/td><td>dotfiles<\/td><td class="n">10m<\/td><td class="n">1d0h<\/td><td class="n">2<\/td><\/tr>/);
+  assert.match(html, /<div data-tbl="t">/, "the streams are the shared table under the t keys");
   assert.match(html, /<input id="home-str-q" data-tsearch/);
-  assert.match(html, /data-tsort="count"/);
   assert.doesNotMatch(html, /data-accept=/, "the records open from a row, not before");
-  assert.doesNotMatch(html, /home-prop-q/, "no search bar until one is asked for");
-  const open = draw(home({ proposals: rows, proposals_head: { role: "sub", text: "3 from 2 streams" }, proposals_table: { ...table(3), q: "stream:=dream" } }));
-  assert.match(open, /<tr class="jr pstream sel" data-stream="dream">/);
+  const open = draw(home({ proposals: rows, records: { q: "stream:=dream" } }));
+  assert.match(open, /<tr class="sel click" data-key="dream">/);
   assert.match(open, /data-accept="a1"/);
   // The row's click puts its stream in the search; a second click clears it.
-  const views = [];
-  ctx.views = views;
-  vm.runInContext("propT.view = (v) => views.push(v)", ctx);
-  const row = { dataset: { stream: "dream" } };
-  const click = (q) => { vm.runInContext(`hst.data.proposals_table.q = ${JSON.stringify(q)}`, ctx); on.click.forEach((f) => f({ target: { dataset: {}, closest: (sel) => (sel === "tr.pstream" ? row : null) }, preventDefault() {} })); };
-  click("");
-  click("stream:=dream");
-  assert.deepEqual(JSON.parse(JSON.stringify(views)), [{ q: "stream:=dream", s: "" }, { q: "", s: "" }]);
+  const tab = vm.runInContext("st.tab", ctx);
+  vm.runInContext(`st.tab = "home"; st.views.home = ""`, ctx);
+  rowClick("dream", "t");
+  assert.equal(vm.runInContext("st.views.home", ctx), "q=stream%3A%3Ddream");
+  rowClick("dream", "t");
+  assert.equal(vm.runInContext("st.views.home", ctx), "");
+  await new Promise(setImmediate);
+  ctx.input = tab;
+  vm.runInContext(`st.tab = input; st.views.home = ""`, ctx);
 });
 
 test("Home draws and reads no status card: Needs you leads, and the cards and Vitals are the Overview's", async () => {
   const html = draw(home({ vitals: { head: "1 of 2 off target", line: "", all_ok: false, rows: [] } }));
-  assert.ok(html.includes('id="home-need-head"'), html);
+  assert.ok(html.includes(">Needs you"), html);
   assert.doesNotMatch(html, /kcard|kgrid|Vitals|home-vitals/);
   const title = html.indexOf(">Home</h2>");
   assert.ok(title > -1, html);
-  assert.doesNotMatch(html.slice(title, html.indexOf('id="home-need-head"')), /<h2|<section|<table/, "nothing sits between the page's title and Needs you");
+  assert.doesNotMatch(html.slice(title, html.indexOf(">Needs you")), /<h2|<section|<table/, "nothing sits between the page's title and Needs you");
   const tab = vm.runInContext("st.tab", ctx);
   reads.length = 0;
   vm.runInContext(`st.tab = "home"`, ctx);
@@ -387,8 +373,7 @@ test("Needs you draws the page the server sent and its pager, and a page pick as
   const pager = { page: 1, pages: 2, per: 6 };
   const html = draw(home({ needs, table: { total: 11, shown: 11, pager } }));
   assert.match(html, /red 5/);
-  assert.match(html, /<\/table><\/div><nav class="tpager" aria-label="pages">.*rows 1-6 of 11<\/span><\/nav><\/div><\/div>/s, "the pager ends the Needs you body");
-  assert.doesNotMatch(html, /data-all/);
+  assert.match(html, /<nav class="tpager" aria-label="pages">.*rows 1-6 of 11<\/span><\/nav>/s);
   assert.doesNotMatch(draw(home({ needs })), /tpager/, "one page, no pager");
   const tab = vm.runInContext("st.tab", ctx);
   vm.runInContext(`st.tab = "home"; st.views.home = ""`, ctx);
@@ -434,33 +419,39 @@ test("Proposals is one line when empty and follows Needs you", () => {
 
 test("a proposal row carries both actions; past one page the server's pager follows", () => {
   const rows = Array.from({ length: 6 }, (_, i) => prop(`p${i}`));
-  const html = draw(home({ proposals: rows, proposals_head: { role: "sub", text: "10 from 1 stream" }, proposals_table: { ...table(10), q: "stream:=dream", pager: { page: 1, pages: 2, per: 6 } } }));
-  assert.match(html, /<div id="home-prop-head"><h2 class="sec" id="sec-proposals">Proposals <span class="n">10<\/span><\/h2><\/div>/);
+  const html = draw(home({ proposals: rows, proposals_head: note("10 from 1 stream"), records: { q: "stream:=dream", total: 10, shown: 10, pager: { page: 1, pages: 2, per: 6 } } }));
+  assert.match(html, /<h2 class="sec" id="sec-proposals">Proposals <span class="n">10 from 1 stream<\/span><\/h2>/);
   assert.match(html, /data-accept="p0".*data-reject="p0"/s);
   assert.equal((html.match(/data-accept=/g) || []).length, 6);
   assert.match(html, /<div id="home-prop-body" class="tbl-body">.*<nav class="tpager" aria-label="pages">.*rows 1-6 of 10/s);
-  assert.doesNotMatch(html, /\+\d+ more/);
 });
 
 test("an opened proposal says why and exactly what accept runs, and escapes it", () => {
   const p = prop("aa", { why: { role: "note", text: "<b>why</b>" }, evidence: "https://x.test/r", error: { role: "note", text: "boom" } });
-  ctx.input = p.id;
-  vm.runInContext("hst.prop.open = input", ctx);
-  const html = draw(home({ proposals: [p], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: { ...table(1), q: "stream:=dream" } }));
+  vm.runInContext(`hst.prop.open = "aa"`, ctx);
+  const html = draw(home({ proposals: [p], records: { q: "stream:=dream" } }));
   vm.runInContext("hst.prop.open = null", ctx);
   assert.match(html, /Accept runs.*agent-queue add --project dotfiles -- x/s);
   assert.match(html, /&lt;b&gt;why&lt;\/b&gt;/);
   assert.match(html, /href="https:\/\/x\.test\/r"/);
   assert.match(html, /Last accept failed<\/b> boom/);
+  assert.match(html, /<span class="warn">accept failed<\/span>/, "the row says its accept failed");
 });
 
 test("evidence that is not a web link is text, never an href", () => {
-  const p = prop("aa", { evidence: "javascript:alert(1)" });
-  ctx.input = p.id;
-  vm.runInContext("hst.prop.open = input", ctx);
-  const html = draw(home({ proposals: [p], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: { ...table(1), q: "stream:=dream" } }));
+  vm.runInContext(`hst.prop.open = "aa"`, ctx);
+  const html = draw(home({ proposals: [prop("aa", { evidence: "javascript:alert(1)" })], records: { q: "stream:=dream" } }));
   vm.runInContext("hst.prop.open = null", ctx);
+  assert.match(html, /Evidence/);
   assert.doesNotMatch(html, /href="javascript/);
+});
+
+test("a click on a record opens it and a second shuts it", () => {
+  draw(home({ proposals: [prop("aa")], records: { q: "stream:=dream" } }));
+  rowClick("aa", "");
+  assert.match(box.innerHTML, /Accept runs/);
+  rowClick("aa", "");
+  assert.doesNotMatch(box.innerHTML, /Accept runs/);
 });
 
 test("accept and reject post the id to their own route, and a refusal stays on the page", async () => {
@@ -469,7 +460,7 @@ test("accept and reject post the id to their own route, and a refusal stays on t
   const before = ctx.fetch;
   ctx.fetch = async (path, o) => {
     if (path === "/api/briefing") return { ...reply, json: async () => ({ error: "off" }) };
-    if (!path.startsWith("/api/action/proposal-")) return { ...reply, json: async () => home({ proposals: [prop("a1")], proposals_table: table(1) }) };
+    if (!path.startsWith("/api/action/proposal-")) return { ...reply, json: async () => home({ proposals: [prop("a1")] }) };
     sent.push([path, o.body]);
     return path.endsWith("proposal-reject") ? { ok: false, status: 500, statusText: "", text: async () => "already decided" } : reply;
   };
@@ -490,13 +481,19 @@ test("a failed proposals read does not say nothing is proposed", () => {
   assert.doesNotMatch(html, /Nothing proposed/);
 });
 
-// The areas' table head as hub_core::briefing::NightPage sends it: NightRow's columns and phone roles.
-const NIGHT_ROLES = { area: "lead", state: "status", what: "glance", fix: "glance", details: "" };
-const nightTable = { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, states: [], facets: [], columns: Object.entries(NIGHT_ROLES).map(([key, role]) => ({ key, sort: null, next_sort: key, next_dir: "desc", role })) };
-const night = (o) => ({ at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: { role: "note", text: "all 6 areas ok" }, errors: [], table: nightTable, ...o });
-// An area's line and details are display::Shown notes, as hub_core::briefing sends them.
-const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) });
+// Since last night as /api/briefing sends it: the night's fields and `page`, its section
+// (home_view::night), built here the way it builds it.
 const area = (name, level, o) => ({ name, level, line: note(`${name} line`), details: [], link: "#fleet?s=failed", fix: null, ...o });
+function night(o = {}) {
+  const n = { at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: note("all 6 areas ok"), errors: [], ...o };
+  const bad = n.rows.some((r) => r.level === "bad");
+  const parts = n.errors.map((e) => ({ kind: "line", runs: [{ text: note(e), tone: "warn" }] }));
+  if (n.rows.length) parts.push({ kind: "table", pre: "", id: "home-night", hint: "", cols: [col("area", { lead: true }), col("state", { name: "level", pill: true }), col("what", { flex: 20 }), col("fix")],
+    rows: n.rows.map((r) => ({ cells: [{ v: r.name, href: r.link }, { v: r.level, tone: r.level }, { v: r.details.length ? `${r.line.text} (${r.details.map((d) => d.text).join("; ")})` : r.line.text },
+      r.fix ? (r.fix.queued ? { v: `queued ${r.fix.queued}`, tone: "dim" } : { v: "queue a fix", ctl: { ctl: "fix", target: r.name, sole: true } }) : { v: "" }] })) });
+  if (n.ok_line.text) parts.push({ kind: "line", runs: [{ text: n.ok_line, tone: "dim" }] });
+  return { ...n, page: [{ id: "night", head: head("Since last night", { tone: bad ? "bad" : n.rows.length || n.errors.length ? "warn" : "plain", says: note(`since ${n.since_label.text}`) }), parts }] };
+}
 function drawNight(n) {
   ctx.input = n;
   vm.runInContext("hst.night = input; hst.nightErr = null; hst.fix = {}", ctx);
@@ -504,7 +501,7 @@ function drawNight(n) {
 }
 
 test("Since last night shows only what is not ok, links each row and folds the ok areas", () => {
-  assert.match(drawNight(night()), /<h2 class="sec" id="sec-night">Since last night<\/h2><div class="cline muted">all 6 areas ok<\/div><div class="cline muted"><b>Since<\/b> Thu 18:00<\/div>/);
+  assert.match(drawNight(night()), /<h2 class="sec" id="sec-night">Since last night<\/h2><div class="cline muted">since Thu 18:00<\/div><div class="cline"><span class="muted">all 6 areas ok<\/span><\/div>/);
   const html = drawNight(night({
     rows: [
       area("Workers overnight", "bad", { details: [note("wave-roll failed 02:10")], fix: { project: "agent-runtime", task: "Fix it" } }),
@@ -513,37 +510,19 @@ test("Since last night shows only what is not ok, links each row and folds the o
     ok_line: note("Infra, Nightly, Delivery, Costs ok"),
     errors: ["watches: no such dir"],
   }));
-  assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");
-  // Each area is a table row, so a phone draws it as a row card (table.js tblStamp), never a hairline feed row.
-  assert.match(html, /<table class="tbl" id="home-night"><tr><th data-role="lead" data-label="area">area<\/th><th data-role="status" data-label="state">state<\/th><th data-role="glance" data-label="what">what<\/th><th data-role="glance" data-label="fix">fix<\/th><th data-role="" data-label="details">details<\/th><\/tr>/, "a fix's outcome stays on the card's facts line");
-  assert.match(html, /<tr><td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip bad">bad<\/span><\/td><td><div class="c12" title="Workers overnight line">Workers overnight line<\/div><\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td><div class="c12" title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td><\/tr>/);
-  assert.match(html, /<tr><td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip warn">warn<\/span><\/td><td><div class="c12" title="Sessions line">Sessions line<\/div><\/td><td><\/td><td><\/td><\/tr>/, "a warn row has no fix");
-  assert.doesNotMatch(html, /class="pr"/, "no hairline feed rows");
+  assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline bad">since Thu 18:00<\/div><div class="cline cbody"><span class="warn">watches: no such dir<\/span><\/div>/, "a bad area hues the title");
+  assert.match(html, /<td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip state bad">Bad<\/span><\/td><td class="wrap">Workers overnight line \(wave-roll failed 02:10\)<\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td>/);
+  assert.match(html, /<td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip state warn">Warn<\/span><\/td><td class="wrap">Sessions line<\/td><td><\/td>/, "a warn row has no fix");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
-  // A red one leads the sections after Needs you, ahead of Parked; the Needs you head stays
-  // above it, inside the first phone screen.
-  vm.runInContext("pkd.data = { rows: [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }], table: { total: 1, shown: 1, state: 'all', states: [], facets: [], columns: [], sort: 'back', dir: 'asc', page: 1, pages: 1, from: 1 } }", ctx);
-  drawNight(night({ rows: [area("Workers overnight", "bad")] }));
-  const red = draw(home());
+  // A red one leads the sections after Needs you, ahead of Parked.
+  vm.runInContext(PARKED_ONE, ctx);
+  const red = drawNight(night({ rows: [area("Workers overnight", "bad")] }));
   const at = (t) => red.indexOf(t);
-  assert.ok(at('id="home-need-head"') < at('id="sec-night"') && at('id="sec-night"') < at("Parked <span"), "a red night comes after Needs you and before Parked");
-  // Negative control: a night with no red area keeps its place, after Parked and before Proposals.
+  assert.ok(at(">Needs you") < at('id="sec-night"') && at('id="sec-night"') < at("Parked <span"), "a red night comes after Needs you and before Parked");
   const warn = drawNight(night({ rows: [area("Sessions", "warn")] }));
   assert.ok(warn.indexOf("Parked <span") > -1 && warn.indexOf("Parked <span") < warn.indexOf("Since last night") && warn.indexOf("Since last night") < warn.indexOf("Proposals"), "a warn night stays after Parked");
   vm.runInContext("pkd.data = null", ctx);
-});
-
-test("an area's cut line and each detail draw cut, one line per detail, the whole on hover", () => {
-  const whole = "ar-1 (orbit) failed: " + "long words ".repeat(300);
-  const html = drawNight(night({
-    rows: [area("Delivery", "warn", { line: note("5 merged; 9 failed", "5 merged; 9 failed in full"), details: [note(whole.slice(0, 197) + "...", whole), note("and 6 more")] })],
-  }));
-  assert.ok(html.includes(`<div class="c12" title="${whole}">`), "the whole is the hover");
-  assert.match(html, /<div class="c12" title="5 merged; 9 failed in full">5 merged; 9 failed<\/div>/);
-  assert.match(html, /<div class="c12" title="and 6 more">and 6 more<\/div><\/td>/);
-  assert.ok(!html.includes(whole.slice(0, 198) + " "), "no run-on is drawn as text");
-  assert.equal(html.match(/<div class="c12" title=/g).length, 3, "the area line and one line per detail, not one joined line");
 });
 
 test("a failed briefing read says why instead of an all-clear", () => {
@@ -573,11 +552,9 @@ test("Queue a fix posts the area's task to the queue once and says what it queue
 });
 
 test("a fix the queue already holds shows its item, and a new window offers fixes again", async () => {
-  const held = night({ rows: [area("Nightly", "bad", { fix: { project: "agent-runtime", task: "Fix the nightly", queued: "20261106-fix-nightly" } })] });
-  let html = drawNight(held);
-  assert.match(html, /<span class="muted">queued 20261106-fix-nightly<\/span>/);
+  let html = drawNight(night({ rows: [area("Nightly", "bad", { fix: { project: "agent-runtime", task: "Fix the nightly", queued: "20261106-fix-nightly" } })] }));
+  assert.match(html, /queued 20261106-fix-nightly/);
   assert.doesNotMatch(html, /data-fix=/, "a reload or the hub TUI does not queue it twice");
-
   const before = ctx.fetch;
   let answer = night({ rows: [area("Nightly", "bad", { fix: { project: "agent-runtime", task: "Fix the nightly" } })] });
   ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? answer : home()) });
@@ -605,19 +582,19 @@ test("a search reads the Proposals section alone and lays it over the Home alrea
   ctx.URLSearchParams = URLSearchParams;
   ctx.fetch = async (path) => {
     seen.push(path);
-    const body = path.startsWith("/api/home/proposals")
-      ? { proposals: [prop("b2")], proposals_head: { role: "sub", text: "2 from 1 stream" }, proposals_table: table(2) }
-      : home({ needs: [{ kind: "queue", project: "p", text: "kept", id: "q1" }], proposals: [prop("a1"), prop("b2")], proposals_table: table(2) });
+    const body = path.startsWith("/api/home/proposals") ? propAnswer({ proposals: [prop("b2")], records: { q: "b2" } })
+      : home({ needs: [{ kind: "queue", project: "p", text: "kept", id: "q1" }], proposals: [prop("a1"), prop("b2")] });
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body };
   };
   try {
-    draw(home({ needs: [{ kind: "queue", project: "p", text: "kept", id: "q1" }], proposals: [prop("a1"), prop("b2")], proposals_table: table(2) }));
+    draw(home({ needs: [{ kind: "queue", project: "p", text: "kept", id: "q1" }], proposals: [prop("a1"), prop("b2")] }));
     seen.length = 0;
     await vm.runInContext(`refreshProposals()`, ctx);
   } finally { ctx.fetch = before; }
   assert.equal(seen.length, 1);
   assert.match(seen[0], /^\/api\/home\/proposals/);
   assert.deepEqual(vm.runInContext("hst.data.proposals.map((p) => p.id)", ctx), ["b2"]);
+  assert.equal(vm.runInContext("hst.data.page.find((s) => s.id === 'proposals').parts[1].rows[0].key", ctx), "b2", "the section is the one read");
   assert.equal(vm.runInContext("hst.data.needs.length", ctx), 1, "the rest of Home is untouched");
 });
 
@@ -634,7 +611,7 @@ test("a failed section read falls back to the full Home read, which shows the er
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => home({ proposals_failed: true, errors: ["agent-propose: boom, so no proposals are shown"] }) };
   };
   try {
-    draw(home({ proposals: [prop("a1")], proposals_table: table(1) }));
+    draw(home({ proposals: [prop("a1")] }));
     seen.length = 0;
     await vm.runInContext(`refreshProposals()`, ctx);
   } finally { ctx.fetch = before; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
@@ -650,19 +627,20 @@ test("a slow full read that started before a search cannot put the older rows ba
   const json = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   ctx.fetch = (path) => {
     if (path === "/api/briefing") return Promise.resolve(json({ error: "off" }));
-    if (path.startsWith("/api/home/proposals")) return Promise.resolve(json({ proposals: [prop("new")], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: table(1) }));
-    return new Promise((r) => { release = () => r(json(home({ needs: [{ kind: "queue", project: "p", text: "fresh", id: "q2" }], proposals: [prop("old")], proposals_table: table(1) }))); });
+    if (path.startsWith("/api/home/proposals")) return Promise.resolve(json(propAnswer({ proposals: [prop("new")] })));
+    return new Promise((r) => { release = () => r(json(home({ needs: [{ kind: "queue", project: "p", text: "fresh", id: "q2" }], proposals: [prop("old")] }))); });
   };
   const tab = vm.runInContext("st.tab", ctx);
   try {
     vm.runInContext(`st.tab = "home"`, ctx);
-    seed(home({ proposals: [prop("old")], proposals_table: table(1) }));
+    seed(home({ proposals: [prop("old")] }));
     const full = vm.runInContext(`refreshHome()`, ctx);
     await vm.runInContext(`refreshProposals()`, ctx);
     release();
     await full;
   } finally { ctx.fetch = before; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   assert.deepEqual(vm.runInContext("hst.data.proposals.map((p) => p.id)", ctx), ["new"]);
+  assert.equal(vm.runInContext("hst.data.page.find((s) => s.id === 'proposals').parts[0].rows.length", ctx), 1, "and the section the search read");
   assert.equal(vm.runInContext("hst.data.needs.length", ctx), 1, "the rest of the full read still lands");
 });
 
@@ -674,7 +652,7 @@ test("after a failed proposals read the next search goes to the full read, so th
   ctx.URLSearchParams = URLSearchParams;
   ctx.fetch = async (path) => {
     seen.push(path);
-    const body = path === "/api/briefing" ? { error: "off" } : home({ proposals: [prop("a1")], proposals_table: table(1) });
+    const body = path === "/api/briefing" ? { error: "off" } : home({ proposals: [prop("a1")] });
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body };
   };
   try {
@@ -686,7 +664,6 @@ test("after a failed proposals read the next search goes to the full read, so th
   assert.equal(vm.runInContext("hst.data.proposals_failed", ctx), undefined);
   assert.doesNotMatch(vm.runInContext("$('home').innerHTML", ctx), /not read: proposals/);
 });
-
 test("a row that leaves Needs you closes, so its id never comes back open", async () => {
   const before = ctx.fetch;
   const a = (id) => ({ kind: "ask", need: "ask", project: "p", text: id, id });
@@ -756,9 +733,9 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     assert.equal(vm.runInContext("st.arg", ctx), "", "the link is taken once");
     await vm.runInContext("refreshHome()", ctx);
     assert.equal(vm.runInContext("JSON.stringify([...hst.open])", ctx), '["ask:a2"]');
-    assert.deepEqual(picked, [['#home tr[data-need="ask\\:a2"]', "center"]], "and scrolls its row into view, once");
+    assert.deepEqual(picked, [['#home tr[data-key="ask\\:a2"]', "center"]], "and scrolls its row into view, once");
     assert.equal(vm.runInContext("hst.scroll", ctx), null);
-    assert.doesNotMatch(vm.runInContext("needsHead(hst.data.table)", ctx), /no longer waits/);
+    assert.doesNotMatch(vm.runInContext("drawHome(); $('home').innerHTML", ctx), /no longer waits/);
     // A link to a decision opens it inside the Decide fold, which opens with it.
     const withDecision = home({ needs: [a("a1")], decisions: [a("d9")] });
     ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : withDecision) });
@@ -769,9 +746,9 @@ test("a page's #home/ask/<id> opens that ask's answer card, and one no longer wa
     ctx.fetch = async (path) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/briefing" ? { error: "off" } : answer) });
     vm.runInContext(`askst.open = {}; st.arg = "ask/gone1"; takeAskArg()`, ctx);
     await vm.runInContext("refreshHome()", ctx);
-    assert.match(vm.runInContext("needsHead(hst.data.table)", ctx), /Ask gone1 no longer waits on you: it was answered or withdrawn\./);
+    assert.match(vm.runInContext("drawHome(); $('home').innerHTML", ctx), /Ask gone1 no longer waits on you: it was answered or withdrawn\./);
     vm.runInContext(`takeAskArg()`, ctx);
-    assert.doesNotMatch(vm.runInContext("needsHead(hst.data.table)", ctx), /no longer waits/, "Home shown again without a link drops the note");
+    assert.doesNotMatch(vm.runInContext("drawHome(); $('home').innerHTML", ctx), /no longer waits/, "Home shown again without a link drops the note");
     vm.runInContext(`st.views.home = "nq=kind:turn&ns=x&nsort=waited"; st.arg = "ask/a1"; takeAskArg()`, ctx);
     assert.equal(vm.runInContext("st.views.home", ctx), "nsort=waited", "the link clears the Needs you search and chip that could hide it");
     // A read already running when the link came cannot rule on it; the next one does.
