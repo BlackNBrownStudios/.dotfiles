@@ -482,13 +482,6 @@ const sentinelRows = [
   { name: "flush", label: "Resend now", describe: TEXT[3], danger: false, confirm: "no", on: "pager", params: [] },
 ];
 
-// Schedules: hub_core::schedules.
-const schedules = {
-  table: table(7, ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage", "result", "repo"], ["all", "failing", "stale", "never", "off", "ok", "no-purpose"], { kind: ["runner", "timer"], state: ["failing", "ok"], repo: ["dotfiles", "homelab-config"], result: ["ok", "failed"] }),
-  rows: rows(7, (i) => ({ kind: pick(["runner", "timer"], i), name: `fleet-${SLUGS[i]}`, state: pick(["ok", "failing", "stale", "off"], i), state_level: pick(["ok", "bad", "warn", "ok"], i), state_why: "", took: 30 + i * 200, ok_at: ago(14 + i * 90), fail_at: i % 2 ? ago(400) : null, every: 3600, schedule: pick(["every 5m", "daily 04:00", "hourly"], i), last: ago(14 + i * 90), result: pick(["ok", "failed", "unknown"], i), ok: i % 3 === 0, streak: 1 + i, streak_word: i % 3 ? "reds" : "greens", triage: i % 3 === 1 ? TEXT[i] : "", purpose: TEXT[i], page: "", status: TEXT[i], inside: "", before: "", after: [], open: [], runs: [] })),
-  summary: "7 scheduled: 2 failing, 2 stale, 0 never ran, 1 off, 0 no purpose, CI read 4m ago", at: NOW, errors: [],
-};
-
 // One table as hub_core::table::page leaves it: the rows of `page`, and the pager when there is more than one,
 // paged at its hub_core::layout PAGE_ROWS entry (pageRows).
 function paged(part, section, page = 1) {
@@ -557,6 +550,20 @@ const alerts = {
         cols: vcols(["at", "priority", "title"], ["at"]), rows: rows(2, (i) => vrow([iso(ago(5 + i)), { v: pick(["high", "default"], i), tone: "dim" }, `Sentinel: ${TEXT[i]}`])), empty: shown("note", "No page matches.") },
       { kind: "table", pre: "h", id: "al-h", hint: "search, or verb:tripped", view: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),
         cols: vcols(["when", "verb", "text"], ["when"]), rows: rows(3, (i) => vrow([`${10 - i}:30`, { v: "tripped", tone: "dim" }, `Sentinel: ${TEXT[i]}`])), empty: shown("note", "No alert paged this week.") },
+    ] },
+  ],
+};
+// Schedules: the page hub_core::schedules::page describes, as agent-web's schedules.rs answers it;
+// schedules.test.mjs pins how page.js and schedules.js draw it.
+const SCHED_COLS = ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage"];
+const SCHED_TABLE = table(7, ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage", "result", "repo"], ["all", "failing", "stale", "never", "off", "ok", "no-purpose"], { kind: ["runner", "timer"], state: ["failing", "ok"], repo: ["dotfiles", "homelab-config"], result: ["ok", "failed"] });
+const schedules = {
+  at: NOW, table: SCHED_TABLE,
+  page: [
+    { id: "table", parts: [
+      { kind: "line", runs: [run("7 scheduled: 2 failing, 2 stale, 0 never ran, 1 off, 0 no purpose, CI read 4m ago", "head")] },
+      { kind: "table", pre: "", id: "sched", hint: "search, or kind:ci state:failing -name:dream", view: SCHED_TABLE, cols: vcols(SCHED_COLS, ["next", "last", "took", "passed", "failed"]), empty: shown("note", "Nothing is scheduled."),
+        rows: Array.from({ length: 7 }, (_, i) => vrow([pick(["runner", "timer"], i), `fleet-${SLUGS[i]}`, { v: pick(["ok", "failing", "stale", "off"], i), tone: pick(["plain", "bad", "warn", "dim"], i) }, pick(["every 5m", "daily 04:00", "hourly"], i), "-", "12-29", `${30 + i * 200}s`, "12-29", i % 2 ? "12-28" : "-", i % 3 ? `red ${1 + i}` : `green ${1 + i}`, { v: i % 3 === 1 ? TEXT[i] : "", tone: "dim" }], { go: { key: "open", pick: `${pick(["runner", "timer"], i)}|fleet-${SLUGS[i]}`, how: "flip" } })) },
     ] },
   ],
 };
