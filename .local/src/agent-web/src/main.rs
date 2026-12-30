@@ -1146,9 +1146,14 @@ async fn briefing_night(State(s): State<Shared>) -> Response {
 }
 
 async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
+    // The CI runs that failed in 24h, the CI section's warn line: the same count Runs shows.
+    let failed = async {
+        let b = builds::current(s.queue.items().await).await.ok()?;
+        Some(b.counts.recent_red)
+    };
     (
         [(header::CONTENT_TYPE, "application/json")],
-        s.infra.get(q).await,
+        s.infra.get(q, failed).await,
     )
         .into_response()
 }
