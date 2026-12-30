@@ -849,7 +849,7 @@ ask_line() { printf '%s\tagent-runtime\tdefault\t%s\tchoice\tq?\ta|b\t%s\n' "$1"
   items_stub "$(item a queued high human '{"tags":"ask:k10"}')" "$(item b queued high human)" "$(item c queued high human '{"tags":"ask:k3"}')"
   run "$SUBJECT" pipeline --check ask-hold
   assert_failure 1
-  assert_output '2 queued that a pending ask names but no ask:<id> tag holds: a (ask k1), b (ask k2)'
+  assert_output '2 queued that a pending ask names but no ask/<id> tag holds: a (ask k1), b (ask k2)'
   export BENCH_ASKS_ALL_CMD=false
   run "$SUBJECT" pipeline --check ask-hold
   assert_failure 2

@@ -29,9 +29,14 @@ const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.lab
 const VIEW_CTL = {};
 const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
 
+// A pill's hue by its cell's tone: plain and dim are grey.
+const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
+
 // A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
 // hover when cut, then the runs and the control after it.
 function viewCell(c, col) {
+  // A state word (hub_core::view::Col::pill) is ui.md rule 4's soft pill in its tone's hue.
+  if (col.pill) return `<td>${c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v)}</td>`;
   // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
   const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
@@ -71,6 +76,8 @@ const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, 
 function viewRows(t, under = () => "") {
   const more = t.more ? `<div class="muted more">${esc(shownFull(t.more))}</div>` : "";
   if (!t.rows.length && t.empty) return t.view ? tblEmpty(t.view, shownFull(t.empty), "panel muted") : `<div class="panel muted">${esc(shownFull(t.empty))}</div>`;
+  // No row and no words for none: its head says it all, as the terminal draws it (pagedraw empty).
+  if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
   const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };

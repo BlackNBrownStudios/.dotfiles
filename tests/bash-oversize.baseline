@@ -14,7 +14,6 @@
 .claude/hooks/stop-post.d/94-self-close.sh 47
 .config/shared-hooks/project-name.sh 271
 .config/shared-hooks/session-preflight.sh 384
-.local/bin/agent-codex 95
 .local/bin/agentctl 1040
 .local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
@@ -25,7 +24,6 @@
 .local/bin/agent-hold 696
 .local/bin/agent-mqtt-publish 392
 .local/bin/agent-propose 196
-.local/bin/agent-request 161
 .local/bin/agent-web-exit 91
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
@@ -71,7 +69,7 @@
 .local/bin/settings 528
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
-.local/bin/store-sync 858
+.local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
@@ -98,11 +96,6 @@
 .local/lib/scratch.sh 48
 .local/src/agentctl/list.sh 100
 .local/src/agentctl/skips.sh 132
-.local/src/agent-run/agentctl-run 155
-.local/src/agent-run/lib/agent.sh 99
-.local/src/agent-run/lib/calls.sh 45
-.local/src/agent-run/lib/role.sh 116
-.local/src/agent-run/lib/route.sh 214
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
 .local/src/fleet-bench/lib/scorecard.sh 219
@@ -123,7 +116,6 @@
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/judge-eval/judge-eval 151
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275

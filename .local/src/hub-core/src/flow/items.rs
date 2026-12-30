@@ -172,8 +172,8 @@ fn cell(key: &str, r: &Row) -> Cell {
     }
 }
 
-/// The title, or the item's slug when it has none; a stuck row's is amber with its stuck word and
-/// why after it, and a running one carries its item for the web's phase count (its panes' join).
+/// The title, or the item's slug when it has none; a stuck row's is amber and opens with its
+/// stuck word, so a terminal that cuts a long title still shows it, with why after; and a running one carries its item for the web's phase count (its panes' join).
 fn title(r: &Row) -> Cell {
     let slug = r.queue_item.as_deref().unwrap_or("");
     let text = match r.title.full() {
@@ -193,10 +193,8 @@ fn title(r: &Row) -> Cell {
         href: None,
     });
     Cell {
-        more: std::iter::once(Run::new(stuck, Tone::Warn))
-            .chain(why)
-            .collect(),
-        ..Cell::tone(text, Tone::Warn)
+        more: why.into_iter().collect(),
+        ..Cell::tone(&format!("{stuck}: {text}"), Tone::Warn)
     }
 }
 
@@ -281,7 +279,22 @@ mod tests {
         assert!(!table(&[&a], "queued", Some(searched), "").rows[0].drag);
     }
 
-    /// A stuck row's title is amber with its word and why; urgent is amber; a missing fact is a dash.
+    /// Each stuck word leaves the title room in the narrowest title column.
+    #[test]
+    fn a_stuck_word_leaves_room_for_the_title() {
+        use crate::queue::Stuck;
+        for w in [
+            Stuck::Stalled,
+            Stuck::NoSession,
+            Stuck::PrRed,
+            Stuck::PrGreen,
+        ] {
+            let left = TITLE - format!("{}: ", w.word()).len();
+            assert!(left >= 8, "{}: {left}", w.word());
+        }
+    }
+
+    /// A stuck row's title is amber, its word first and why after; urgent is amber; a missing fact is a dash.
     #[test]
     fn cells_carry_their_tones() {
         let mut r = row("a", "running");
@@ -290,15 +303,9 @@ mod tests {
         let t = table(&[&r], "running", None, "");
         let title = &t.rows[0].cells[0];
         assert_eq!(title.tone, Tone::Warn);
+        assert!(title.value.starts_with("stuck: "), "{}", title.value);
         let more: Vec<_> = title.more.iter().map(|m| (m.text.full(), m.tone)).collect();
-        assert_eq!(
-            more,
-            [
-                ("stuck", Tone::Warn),
-                ("STALLED 42m idle: PR #7 CI red", Tone::Dim)
-            ],
-            "the word, then why"
-        );
+        assert_eq!(more, [("STALLED 42m idle: PR #7 CI red", Tone::Dim)]);
         let pr = t.cols.iter().position(|c| c.key == "pr").unwrap();
         assert_eq!(t.rows[0].cells[pr].value, "-");
         let held = table(&[&r], "held", None, "");
