@@ -306,7 +306,7 @@ fi
 
 # --- rotate the decisions log (opt-in) ---
 #
-# anchor-lib.sh caps what the PREFLIGHT injects, which protects the reader but not the
+# The preflight (`sessions preflight`) caps what it injects, which protects the reader but not the
 # file: the log is append-only and newest-first, so it grows without bound and every
 # consumer that reads it whole keeps paying. Rotation moves the aged tail into a sidecar
 # and leaves a link, so nothing is lost and the anchor stays a front door.
@@ -316,7 +316,7 @@ fi
 if [ "$ROTATE" = "1" ]; then
   KEEP="${ANCHOR_ROTATE_KEEP:-8}"
   SIDECAR="$ANCHOR_DIR/$PROJECT.decisions.md"
-  # Entry boundaries are top-level dated bullets, the same grammar anchor-lib.sh reads.
+  # Entry boundaries are top-level dated bullets, the same grammar the preflight's anchor reader reads.
   # Counted INSIDE the log section only: an anchor can carry dated bullets elsewhere
   # (the dotfiles one has entries stranded below AUTO:END), and counting those would
   # rotate a log that has not actually grown.

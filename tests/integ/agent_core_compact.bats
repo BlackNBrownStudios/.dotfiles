@@ -79,21 +79,6 @@ precompact() {
   assert_output --partial 'MARKER='
 }
 
-@test "the preflight banner surfaces the transcript path end to end" {
-  # The contract that mattered: preflight used to print `archived=`. If the writer drops
-  # the field and the reader is not moved with it, the reconcile pointer silently vanishes.
-  precompact auto
-  DEPLOY="$SANDBOX/shared-hooks"
-  mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
-
-  run bash -c 'printf "{\"source\":\"compact\"}\n" | bash "$1" | jq -r ".hookSpecificOutput.additionalContext // empty"' \
-    _ "$DEPLOY/session-preflight.sh"
-  assert_success
-  assert_output --partial 'Context was just compacted'
-  assert_output --partial "$TRANSCRIPT"
-}
-
 @test "marker --clear removes it" {
   precompact
   run "$CORE" compact marker --clear

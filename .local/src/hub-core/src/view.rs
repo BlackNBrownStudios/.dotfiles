@@ -35,6 +35,19 @@ pub struct Head {
     pub fold: Option<Fold>,
 }
 
+impl Head {
+    /// A head with its name, tone and line (an empty line is none), uncounted and with no fold.
+    pub fn new(name: &str, tone: Tone, says: Option<&str>) -> Head {
+        Head {
+            name: Shown::title(name),
+            count: None,
+            tone,
+            says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
+            fold: None,
+        }
+    }
+}
+
 /// A fold's key (the web keeps its state under it), the terminal key that opens or shuts it (a
 /// fold with none draws open there), and whether a phone starts it shut.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
@@ -62,6 +75,10 @@ impl Fold {
         }
     }
 }
+
+/// The chart hues, by slot; a row past them, or an Other row, takes `OTHER`.
+pub const SLOTS: [&str; 4] = ["c1", "c2", "c3", "c4"];
+pub const OTHER: &str = "c-other";
 
 /// A colour by what it means: plain, muted, a label, or a verdict.
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -362,7 +379,9 @@ pub struct Table {
 /// (0: none) and the cap it grows to by half of each column a wider terminal adds (0: fixed),
 /// the least width it keeps when it takes the room the others leave (0: it does not), and when it
 /// drops as the terminal narrows (lower stays longer; 0 never drops). The web wraps a column that
-/// takes the room left, so it is sent; the widths are the terminal's alone.
+/// takes the room left, so it is sent; the widths are the terminal's alone. A named column is
+/// worded with its header on a phone card ("failed 2"), where a bare count would not say what it
+/// counts.
 #[derive(Serialize, Debug, Clone, Copy, Default)]
 pub struct Col {
     pub key: &'static str,
@@ -377,6 +396,8 @@ pub struct Col {
     pub flex: usize,
     #[serde(skip)]
     pub drop: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pill: bool,
@@ -400,6 +421,14 @@ impl Col {
     /// Capped at `cap` on 80 columns, growing to `grow` on a wider terminal.
     pub fn grows(self, cap: usize, grow: usize) -> Col {
         Col { cap, grow, ..self }
+    }
+
+    /// Worded with its header on a phone card.
+    pub fn named(self) -> Col {
+        Col {
+            named: true,
+            ..self
+        }
     }
 
     /// A state word, drawn as a pill on the web.
@@ -536,10 +565,11 @@ pub struct Meter {
 
 /// Columns over days, each bar its parts stacked (`segs`): a click on one sets the view key `go`
 /// to its key and scrolls to the section `seek`. `sel` is the bar picked, `every` how many bars
-/// share one label on the web.
+/// share one label on the web, `unit` what the axis figure counts, `phone` how many of the newest
+/// bars a phone keeps (0 for all). A terminal too narrow for every bar keeps the newest.
 #[derive(Serialize, Debug)]
 pub struct Chart {
-    pub id: &'static str,
+    pub id: String,
     pub go: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seek: Option<&'static str>,
@@ -549,6 +579,22 @@ pub struct Chart {
     pub every: usize,
     pub bars: Vec<Bar>,
     pub legend: Vec<Swatch>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub unit: Unit,
+    #[serde(skip_serializing_if = "is_default")]
+    pub phone: usize,
+}
+
+/// What a chart's figures count, as its axis prints them; `None` prints no axis figure.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    #[default]
+    Usd,
+    Ms,
+    Count,
+    Hours,
+    None,
 }
 
 #[derive(Serialize, Debug)]
@@ -560,6 +606,10 @@ pub struct Bar {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub none: bool,
     pub segs: Vec<Seg>,
+    /// A bar whose colour is a verdict (a day of checks): the terminal draws it in this tone with a
+    /// mark that reads without colour (`x` warn or bad, `.` dim), the web in its segs' hue.
+    #[serde(skip_serializing_if = "is_default")]
+    pub tone: Tone,
 }
 
 #[derive(Serialize, Debug, Clone, Copy)]

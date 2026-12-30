@@ -68,6 +68,11 @@ WHAT IT DOES
      A directory whose last tracked file was deleted is looked in too (load_retired).
   8. A RUNTIME directory (a link to a checkout directory no repo tracks) moves out of the
      checkout whole, under a full --apply only.
+  9. A LINK ROW (a repo's .stow-local-links, `<path> -> <source>`) deploys a path from a
+     different tracked file of the same repo, which stow cannot: ~/.claude/settings.json
+     is .claude/fleet/settings.json, because the repo's own .claude/settings.json is its
+     work-safe project file. A link row linking elsewhere is MISLINKED; --apply and
+     --missing point it at the row's source, so autopull relinks it in the pass that pulls.
 
 The tracked source always wins. When the physical copy differs it is backed up first,
 under $XDG_STATE_HOME/dotfiles-deploy/backup/<stamp>/, because its content exists in no

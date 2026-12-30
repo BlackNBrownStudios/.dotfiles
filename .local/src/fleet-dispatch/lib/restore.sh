@@ -15,7 +15,7 @@ on_workers() { dispatch_store on-workers -- "$@"; }
 fans_out() { fleet-lease held >/dev/null 2>&1; }
 
 # wound_down <id> <spin-down dir> -- it asked to close: armed, or fired since its window last showed in a record.
-# wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.
+# wind-down disarm clears both on the next prompt, so a conversation taken up again is reopened.
 wound_down() { compgen -G "$2/$1.[rf]*" >/dev/null || compgen -G "$2/*__$1.[rf]*" >/dev/null; }
 
 # restore_tree <pane> <cwd> <conversation> <gone 1|''> -- put back the tree a conversation resumes

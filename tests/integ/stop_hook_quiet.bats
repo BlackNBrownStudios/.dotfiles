@@ -356,6 +356,25 @@ run_session() {
   [ -e "$spin/aaa.fired" ]
 }
 
+@test "a .cmd post entry runs its program with its args and the payload; a program not installed is skipped with a note" {
+  # 80 and 86 are Rust verbs named in a .cmd line; the work Mac has no Rust binaries, so a
+  # missing one must not exit 127 and block the Stop (rc >= 2 holds the wind-down).
+  mkdir -p "$HOOK_DIR/stop-post.d" "$SANDBOX/bin"
+  printf '#!/bin/bash\n{ echo "args=$*"; cat; } > "$HOME/cmd.seen"\n' >"$SANDBOX/bin/fake-verb"
+  chmod +x "$SANDBOX/bin/fake-verb"
+  echo 'fake-verb register --quiet' >"$HOOK_DIR/stop-post.d/80-reg.cmd"
+  echo 'no-such-verb-here x' >"$HOOK_DIR/stop-post.d/81-gone.cmd"
+  : >"$HOOK_DIR/stop-post.d/82-empty.cmd"
+  PATH="$SANDBOX/bin:$PATH" run_session aaa
+  assert_equal "$STATUS" 0
+  run cat "$HOME/cmd.seen"
+  assert_output --partial 'args=register --quiet'
+  assert_output --partial '"session_id":"aaa"'
+  run cat "$LOG"
+  assert_output --partial '81-gone.cmd: no-such-verb-here is not installed, so it did not run'
+  refute_output --partial '82-empty.cmd'
+}
+
 @test "the loop guard runs no check for a session with nothing armed" {
   # Negative control for the armed retry: another session's request does not count.
   mkdir -p "$HOME/.agent/spin-down"

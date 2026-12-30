@@ -207,7 +207,7 @@ fn epic_of(reg: Option<&Registry>, file: &str) -> Option<String> {
 }
 
 /// The project `path` belongs to: the registry's answer, else its last path segment.
-pub(super) fn for_path(reg: Option<&Registry>, path: &str) -> String {
+pub(crate) fn for_path(reg: Option<&Registry>, path: &str) -> String {
     reg.map_or_else(
         || project_map::bare_name(path),
         |r| r.project_for_path(&absolute(path)),

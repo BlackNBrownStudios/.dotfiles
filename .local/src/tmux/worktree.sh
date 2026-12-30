@@ -95,16 +95,12 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/forge-pr.sh
 . "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
-# shellcheck source=../../lib/agent-merge-proof.sh
-. "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
-# shellcheck source=../../lib/main-state.sh
-. "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_merged_pr_heads
 # shellcheck source=../../lib/crate-links.sh
 . "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
-. "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, WT_QUEUE_DIR, the archive and spin-down stores
+. "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, the archive and spin-down stores
 
 WT_ROOT="$(agent-core project wt-root)" && [ -n "$WT_ROOT" ] || { echo "wt: no worktree root (agent-core project wt-root)" >&2; exit 1; }
 
@@ -135,18 +131,16 @@ WT_LOG="${WT_LOG:-$(store_dir wt)/done.log}" || exit 2
 WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 # Where a new pane's command waits for the pane to read it (wt_pane_cmd).
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
-# agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
-WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
-WT_PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
+# What `agent-core wt` reads: the server wt's calls go to, the slot claims (a claim of this run,
+# WT_SELF_PID, is not another `wt new` preparing it) and the prefix that tells wt's own lock.
+export WT_SERVER WT_LOCK_DIR WT_HOLD_REASON WT_SELF_PID=$$
 
 # The functions live in parts by concern in .local/src/tmux/lib/worktree-*.sh; this file keeps the usage text, the globals, the picker and the verb dispatch.
 WT_LIB="${SELF%/*}/lib"
-# shellcheck source=lib/worktree-repo.sh
-. "$WT_LIB/worktree-repo.sh" || exit 1      # wt_main_repo .. wt_submodule_worktrees, wt_editor_open: repo plumbing
-# shellcheck source=lib/worktree-state.sh
-. "$WT_LIB/worktree-state.sh" || exit 1     # wt_current_server .. wt_orphans_inside, wt_work_reason .. wt_state: tmux state and eligibility
+# shellcheck source=lib/worktree-fetch.sh
+. "$WT_LIB/worktree-fetch.sh" || exit 1     # wt_fetch_pruned, wt_work_reason_fetched; the repo plumbing, tmux state and eligibility are `agent-core wt`
 # shellcheck source=lib/worktree-rows.sh
 . "$WT_LIB/worktree-rows.sh" || exit 1      # wt_scan_repos, cmd_list, cmd_preview, wt_next_slot, wt_recycle, wt_lock, cmd_run
 # shellcheck source=lib/worktree-new.sh
@@ -159,6 +153,10 @@ WT_LIB="${SELF%/*}/lib"
 . "$WT_LIB/worktree-done.sh" || exit 1      # cmd_done, wt_prune_branches, cmd_gc
 # shellcheck source=lib/worktree-orphans.sh
 . "$WT_LIB/worktree-orphans.sh" || exit 1   # wt_live_panes .. cmd_orphans
+# The repo plumbing is agent-core's: one built before its wt group answers every yes-or-no verb with
+# a usage error, which the editor, process and submodule checks would read as nothing there, so wt
+# refuses to run on it rather than reap a tree in use.
+agent-core wt ready 2>/dev/null || panel_die "agent-core on PATH is older than wt and has no wt group; the deploy's build replaces it"
 
 # ── Picker ───────────────────────────────────────────────────────────────────
 

@@ -254,7 +254,7 @@ EOS
 
 @test "both harness limits on the Stop hook sit above the coordinator's limit on a check" {
   limit=$(grep -oP '\|\| CHECK_TIMEOUT=\K[0-9]+' "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh")
-  for f in .claude/settings.json .config/codex/hooks.json; do
+  for f in .claude/fleet/settings.json .config/codex/hooks.json; do
     jq -e --argjson l "$limit" '[.hooks.Stop[].hooks[] | select(.command | test("pre-stop-checks"))] | length == 1 and .[0].timeout > $l' "$REPO_ROOT/$f"
   done
 }
