@@ -81,7 +81,7 @@ import re
 import subprocess
 import sys
 
-from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run, texts_at
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
@@ -261,36 +261,10 @@ def ratio_conf(text):
     return ratio, floor, ports, size, start
 
 
-# No bash file is near this size; the tree's fonts are, and reading them would only be thrown away.
-BLOB_MAX = 1 << 20
-
-
-def tree_texts(root, rev):
-    """(path, text) of each tracked file at <rev> up to BLOB_MAX bytes, links and submodules left out, read in one git call."""
-    blobs = []
-    for ln in ratchet_git(root, "-c", "core.quotePath=false", "ls-tree", "-r", "-l", "--full-tree", rev).splitlines():
-        meta, path = ln.split("\t", 1)
-        mode, _, sha, size = meta.split()
-        if mode in ("100644", "100755") and int(size) <= BLOB_MAX:
-            blobs.append((path, sha))
-    out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], check=True, capture_output=True,
-                         input="".join(f"{sha}\n" for _, sha in blobs).encode()).stdout
-    i = 0
-    for path, _ in blobs:
-        nl = out.index(b"\n", i)
-        head = out[i:nl].split()
-        if head[-1] == b"missing":  # a partial clone's blob: no text to read
-            i = nl + 1
-            continue
-        size = int(head[2])
-        yield path, out[nl + 1:nl + 1 + size].decode("utf-8", errors="replace")
-        i = nl + 2 + size
-
-
 def bash_left(root, rev):
     """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line)."""
     left, unmarked = 0, []
-    for path, text in tree_texts(root, rev):
+    for path, text in texts_at(root, rev):
         if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path or not is_shell(path, text):
             continue
         n = sum(1 for ln in text.splitlines() if code_line(ln))
