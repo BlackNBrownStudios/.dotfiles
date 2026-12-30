@@ -45,11 +45,16 @@ fn one(v: Option<String>) -> i32 {
     }
 }
 
+const USAGE: &str =
+    "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
+     submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
+     heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
+     current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
+     await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state or gc-states, \
+     with their arguments";
+
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let Some(rc) = state_verb(&a) {
-        return rc;
-    }
     match a.as_slice() {
         ["trunk-remote", r] => print_lines([repo::trunk_remote(r)]),
         ["default-branch", r] => one(repo::default_branch(r)),
@@ -72,7 +77,11 @@ pub fn run(args: &[String]) -> i32 {
         ["submodule-pushed", d] => yes(repo::submodule_pushed(d, "HEAD")),
         ["submodule-pushed", d, rev] => yes(repo::submodule_pushed(d, rev)),
         ["submodule-unfilled", d] => yes(repo::submodule_unfilled(d)),
-        ["submodule-list", p] => print_lines(repo::submodule_list(p).into_iter().map(|(n, s)| format!("{n}\t{s}"))),
+        ["submodule-list", p] => print_lines(
+            repo::submodule_list(p)
+                .into_iter()
+                .map(|(n, s)| format!("{n}\t{s}")),
+        ),
         ["empty-submodules", p] => print_lines(repo::empty_submodules(p)),
         ["submodule-worktrees", p] => one(repo::submodule_worktrees(p)),
         ["heal-submodule-urls", p] => {
@@ -96,14 +105,7 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
-        _ => usage(
-            "wt: trunk-remote, default-branch, base-ref, branch-name, is-husk, dirty-count, srt-masks, srt-unmask, \
-             submodule-pushed, submodule-unfilled, submodule-list, empty-submodules, submodule-worktrees, \
-             heal-submodule-urls, editor-open, pids-inside, landed, in-merged-pr, merged-pr-heads, scan-warm, \
-             current-server, live-sessions, session-server, pane-inside, orphans-inside, end-orphans, end-leftovers, \
-             await-exit, work-reason, occupied-reason, reap-reason, foreign-lock, idle-prompt, state or gc-states, \
-             with their arguments",
-        ),
+        _ => state_verb(&a).unwrap_or_else(|| usage(USAGE)),
     }
 }
 
