@@ -136,7 +136,7 @@ job_running() {
   assert_called "agentctl start game-build"
   [ -n "$(qitem queued held)" ] || fail "a refused start did not requeue the item"
   run agent-queue list --json --state queued,held
-  assert_output --partial "hold:unity"
+  assert_output --partial "hold/unity"
 }
 
 @test "a job item whose runner conf is gone is closed failed, not left to retry" {

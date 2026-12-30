@@ -1077,7 +1077,7 @@ impl App {
         let flagged = releases::flagged(s);
         let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
-            let lines = releases::flags_page(strip, self.p, w);
+            let lines = [vec![strip], releases::flags_page(self.p, w)].concat();
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
@@ -1271,7 +1271,7 @@ fn releases_flow(
         None => lines.push(Line::styled("Reading runs...", p.dim())),
         Some(b) => {
             let flow = rv.flow(b, s, now);
-            lines.extend(releases::flow_lines(&flow, p, now, area.width as usize));
+            lines.extend(releases::flow_page(flow, p, now, area.width as usize));
         }
     }
     let h = (area.height as usize).saturating_sub(1).max(1);

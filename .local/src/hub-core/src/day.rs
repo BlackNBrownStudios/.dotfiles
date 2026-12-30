@@ -26,7 +26,7 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
     let Some(rec) = rec else {
         return vec![Section {
             id: "day",
-            head: Some(Head::named("Day", "", Tone::Warn)),
+            head: Some(Head::new("Day", Tone::Warn, None)),
             parts: vec![Part::line(NO_RECORD, Tone::Warn)],
         }];
     };
@@ -74,10 +74,10 @@ fn day_head(rec: &Value, now: i64) -> Head {
         says += &format!("  {}: {}", crate::reading::NOT_READ, unread.join(", "));
     }
     let late = live && at.is_ok_and(|t| now - t > LATE_SECS);
-    Head::named(
+    Head::new(
         "Day",
-        &says,
         Tone::warn_if(late || !unread.is_empty(), Tone::Plain),
+        Some(&says),
     )
 }
 
@@ -225,7 +225,7 @@ fn bench(ss: &[BenchSession]) -> Section {
         id: "sessions",
         head: Some(Head {
             count: Some(ss.len().to_string()),
-            ..Head::named("Sessions with a time record", "", Tone::Plain)
+            ..Head::new("Sessions with a time record", Tone::Plain, None)
         }),
         parts: vec![Part::table(Table {
             pre: "b",
@@ -349,7 +349,7 @@ fn timeline(rec: &Value) -> Option<Section> {
         head: Some(Head {
             count: Some(tl.len().to_string()),
             fold: Some(Fold::web("timeline")),
-            ..Head::named("Timeline", "", Tone::Plain)
+            ..Head::new("Timeline", Tone::Plain, None)
         }),
         parts: Part::lines(
             tl.iter().rev().map(|l| l.get(11..).unwrap_or(l)),
@@ -371,7 +371,7 @@ pub fn history(hist: &[DayRow], sel: &str) -> Section {
     }
     Section {
         id: "history",
-        head: Some(Head::named("History", "", Tone::Plain)),
+        head: Some(Head::new("History", Tone::Plain, None)),
         parts,
     }
 }

@@ -56,7 +56,12 @@ fn parts(list: &[Part], out: &mut Vec<String>) {
                 block(out, vec![format!("### {}", name.full())]);
                 parts(p, out);
             }
-            Part::Switch(_) | Part::Chart(_) | Part::Keys { .. } | Part::Ctl(_) => {}
+            Part::Switch(_)
+            | Part::Chart(_)
+            | Part::Keys { .. }
+            | Part::Ctl(_)
+            | Part::Legend { .. }
+            | Part::Lanes(_) => {}
         }
     }
 }

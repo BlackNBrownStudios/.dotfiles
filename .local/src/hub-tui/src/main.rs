@@ -985,13 +985,14 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     // Apps the snapshot.
     let errors = match on {
         "flags" => {
-            lines.extend(releases::flags_lines(a.p, w));
+            lines.extend(releases::flags_page(a.p, w));
             vec![]
         }
         "flow" => {
             let flow = a.rv.flow(&b, &s, now);
-            lines.extend(releases::flow_lines(&flow, a.p, now, w));
-            flow.errors
+            let errors = flow.errors.clone();
+            lines.extend(releases::flow_page(flow, a.p, now, w));
+            errors
         }
         _ => {
             lines.extend(a.rv.apps(&s, Some(&b), a.p, (w, now, false)).concat());

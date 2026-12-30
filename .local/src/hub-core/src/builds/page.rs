@@ -281,7 +281,7 @@ fn summary(r: &Ran, d: &RunDetail) -> Section {
     }
     Section {
         id: "summary",
-        head: Some(Head::named("Summary", "", Tone::Plain)),
+        head: Some(Head::new("Summary", Tone::Plain, None)),
         parts,
     }
 }
@@ -331,7 +331,7 @@ fn changes(c: &Changes) -> Section {
     }
     Section {
         id: "changes",
-        head: Some(Head::named("Changes", &since, Tone::Plain)),
+        head: Some(Head::new("Changes", Tone::Plain, Some(&since))),
         parts,
     }
 }
@@ -367,7 +367,7 @@ fn tests(t: &TestsPart) -> Section {
     }
     Section {
         id: "tests",
-        head: Some(Head::named("Tests", "", Tone::Plain)),
+        head: Some(Head::new("Tests", Tone::Plain, None)),
         parts,
     }
 }
@@ -532,7 +532,7 @@ fn jobs(
     });
     Section {
         id: "jobs",
-        head: Some(Head::named("Jobs", source, Tone::Plain)),
+        head: Some(Head::new("Jobs", Tone::Plain, Some(source))),
         parts,
     }
 }
@@ -562,7 +562,7 @@ fn artifacts(a: &Artifacts) -> Section {
     parts.extend(a.errors.iter().filter_map(|e| note(e, Tone::Warn)));
     Section {
         id: "artifacts",
-        head: Some(Head::named("Artifacts", a.says.full(), Tone::Plain)),
+        head: Some(Head::new("Artifacts", Tone::Plain, Some(a.says.full()))),
         parts,
     }
 }
@@ -597,7 +597,7 @@ fn chain(c: &Chain) -> Section {
     parts.push(Part::Line { runs: hop(&c.flow) });
     Section {
         id: "chain",
-        head: Some(Head::named("Chain", "", Tone::Plain)),
+        head: Some(Head::new("Chain", Tone::Plain, None)),
         parts,
     }
 }

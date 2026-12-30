@@ -354,15 +354,9 @@ const jobs = {
   jobs: rows(7, (i) => ({ state: pick(["running", "done", "failed"], i), source: pick(["forgejo", "github", "local"], i), name: `Tests (EditMode) ${SLUGS[i]}`, started: ago(10 + i * 11), finished: i % 3 ? ago(i * 3) : null, secs: 240 + i * 90, result: pick(["", "ok", "failed"], i), ok: i % 3 === 1, host: pick(["workstation", "asus-laptop", "mac-mini"], i), runs: 1, next: null, url: "https://github.com/Kblack0610-lab/.dotfiles/actions/runs/1", log: null, detail: shown("note", TEXT[i]) })),
   window_secs: 86400, at: NOW, ci: { level: "ok", says: "CI green" }, errors: [],
 };
-// Runners: hub_core::ci's head and its tables, each under its view as infra.rs renders them.
+// Runners: hub_core::ci's glance and counts; the CI runners section itself is in infra.page.
 infra.ci = { glance: { busy: 73, queued: 145, up: 19, expected: 19, pending_line: null, units: null,
-    head: shown("note", "73 jobs running, 15 runs (145 jobs) waiting (oldest 1h19m), drains in ~17m at 37 jobs/h (light last), CPU used 91/144 cores (63%), 19/19 runners up, 2053 done 1h (98% passed), 31185 done 24h, 98% passed"),
-    line: shown("note", "73 running, 145 waiting (oldest 1h19m), 19/19 runners up"), drain_line: shown("note", "drains in ~17m at 37 jobs/h (light last)") }, hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, cancelled_share: 0.05, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
-infra.tables = {
-  machines: { rows: [], table: table(0, ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"]) },
-  pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
-  runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
-};
+    head: shown("note", "73 jobs running, 15 runs (145 jobs) waiting (oldest 1h19m), drains in ~17m at 37 jobs/h (light last), CPU used 91/144 cores (63%), 19/19 runners up, 2053 done 1h (98% passed), 31185 done 24h, 98% passed") }, hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, cancelled_share: 0.05, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
 // Log: Day as /api/log answers it (the page hub_core::day describes), and the actions table from hub_core::actions.
 const dayHead = (name, o = {}) => ({ name: shown("name", name), count: null, tone: "plain", says: null, fold: null, ...o });
 const dayTile = (label, value, hue, sub) => ({ label: shown("name", label), value: shown("chip", value), hue, sub: sub ? [{ text: shown("note", sub), tone: "dim" }] : [] });
@@ -533,6 +527,8 @@ infra.providers = { level: "warn", page: [{ id: "providers", head: { name: shown
 // under page (infra.test.mjs pins how page.js draws it).
 const MACH_PAGE_COLS = ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"];
 const QUEUED_PAGE_COLS = ["job", "pool", "ref", "n", "wait", "needs", "can", "starts"];
+const CI_MACH_COLS = ["machine", "state", "units", "taken", "real", "mem", "jobs", "running"];
+const RUN_PAGE_COLS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"];
 const POOL_PAGE_COLS = ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"];
 const ptile = (label, value, hue) => ({ label: shown("name", label), value: shown("figure", value), hue, sub: [] });
 infra.page = [
@@ -546,6 +542,16 @@ infra.page = [
     { kind: "table", pre: "p", id: "infra-p", hint: "search job kinds", head: { name: shown("title", "Job kinds"), count: "2", tone: "plain" },
       view: table(2, POOL_PAGE_COLS), cols: vcols(POOL_PAGE_COLS, ["running", "waiting", "done_1h", "done_5h", "done"]),
       rows: [["unity", "3", "3", "2h28m", "2", "9", "72", "21m", "24%", "workstation 2"], ["default", "1", "0", "-", "4", "11", "40", "2m", "80%", "asus-laptop 1"]].map((r) => vrow([{ v: r[0], href: `#infra/pools/${r[0]}` }, ...r.slice(1)])) },
+  ] },
+  { id: "ci", head: { name: shown("title", "CI runners"), tone: "warn", says: infra.ci.glance.head }, parts: [
+    { kind: "line", runs: [{ text: shown("note", "4 failed in 24h"), tone: "warn", href: "#infra/runs?bs=red" }] },
+    { kind: "table", pre: "", id: "", head: { name: shown("title", "CI machines"), count: "2", tone: "plain" },
+      cols: vcols(CI_MACH_COLS, ["units", "taken", "real", "mem", "jobs"]), rows: [["workstation", "up", "32", "24 75%", "70%", "40G", "3", "[unity] game-core-playground x3"], ["asus-laptop", "up", "16", "4 25%", "20%", "8G", "1", "[light] platform"]].map((r) => vrow([{ v: r[0], href: `#infra/machines/${r[0]}` }, { v: r[1], tone: "ok" }, ...r.slice(2)])) },
+    { kind: "fold", fold: { key: "ci-pods", hotkey: "e" }, name: shown("note", "4 jobs running, one per pod"), parts: [
+      { kind: "table", pre: "r", id: "infra-r", hint: "search, or host:razer-laptop pool:unity", head: { name: shown("title", "Runners"), count: "4", tone: "plain" },
+        view: table(4, RUN_PAGE_COLS), cols: vcols(RUN_PAGE_COLS, ["ran", "usual"]),
+        rows: rows(4, (i) => vrow([{ v: pick(["workstation", "asus-laptop"], i), href: `#infra/machines/${pick(["workstation", "asus-laptop"], i)}` }, String(i + 1), "busy", { v: pick(["unity", "light"], i), tone: "dim" }, i ? `${i * 4}m` : { v: "1h56m!", tone: "warn" }, { v: "21m", tone: "dim" }, `Tests (EditMode) ${SLUGS[i]}`, { v: `${pick(REPOS, i)}#${410 + i}`, tone: "dim" }])) },
+    ] },
   ] },
   { id: "waiting", parts: [
     { kind: "table", pre: "w", id: "infra-w", hint: "search, or pool:unity can:razer-laptop", head: { name: shown("title", "Waiting for a runner"), count: "0", tone: "plain" },
@@ -767,8 +773,13 @@ const settings = {
   },
 };
 
-// Releases' Flags: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
-const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+// Releases' Flags: the page hub_core::releases::page::flags describes, what /api/settings/apps
+// answers; no app is set up here, so its table is empty.
+const settingsApps = { page: [{ id: "flags", head: { name: shown("title", "Flags"), count: "0", tone: "plain" }, parts: [
+  { kind: "line", runs: [run("Flips commit to", "dim"), run("o/home-config"), run("master", "dim")] },
+  { kind: "table", pre: "rf", id: "rel-rf", hint: "search, or app:site", view: table(0, ["app", "name", "value", "gates"]),
+    cols: [{ key: "app", name: "app" }, { key: "name", name: "flag" }, { key: "value", name: "value" }, { key: "gates", name: "gates", flex: 12 }], rows: [], empty: shown("note", "No flag in these files.") },
+] }] };
 // The big project's Releases tab: each app's flag count (hub_core::app_flags::Counts), /api/settings/apps/counts.
 const flagCounts = { error: null, apps: rows(10, (i) => ({ app: `agent-runtime-${i}`, flags: i % 3 ? 13 : 0, text: shown("note", i % 3 ? "13 flags" : "no flags") })) };
 
@@ -834,18 +845,20 @@ builds.page = [{
     cols: BLD_COLS.map(([key, name]) => ({ key, name })),
     rows: builds.rows.map((r) => vrow([{ v: "10:0" + (r.id % 10) }, { v: r.state, tone: { bad: "bad", warn: "warn" }[r.level] || "plain" }, { v: r.repo, href: `#projects/${r.repo}` }, { v: r.name, href: `#infra/runs/${r.id}` }, { v: r.class, tone: "dim" }, { v: r.branch, tone: "dim" }, { v: "5m" }, { v: "-", tone: "dim" }, { v: "-" }, { v: r.owner, tone: "dim" }, { v: r.release ? r.release.tag : "-", tone: "dim" }, { v: r.title.text, tone: "dim" }], { key: `${r.forge}|${r.repo}|${r.id}|${r.attempt}` })) }],
 }];
-// Releases > Timeline: hub_core::lanes::Flow over a 7d window; `keys` and `windows` copy lanes.rs KEYS
-// and WINDOWS, which a change there must follow.
+// Releases > Timeline: hub_core::releases::page::flow_read over a 7d window; `MARKS` and `windows`
+// copy lanes.rs MARKS and WINDOWS, which a change there must follow.
 const LANE_KEYS = ["green", "red", "running", "queued", "other"];
 const seg = (i, key, a, b) => ({ a, b, key, title: shown("note", `${key} ${TEXT[i % TEXT.length].slice(0, 40)}`), link: "#infra/runs", n: 1 + (i % 3) });
 const flowLane = (label, sub, n, keyOf) => ({ label: shown("name", label), sub: shown("sub", sub), segs: rows(n, (i) => { const a = NOW - 7 * 86400 + Math.round(((i + 0.5) * 7 * 86400) / n); return seg(i, keyOf(i), a, a + 1200); }) });
+const MARKS = [["red", "failed", "wait", "X", "bad"], ["running", "running", "accent", ">", "warn"], ["queued", "queued", "busy", "~", "warn"], ["reached", "reached the channel", "c6", "^", "head"], ["tag", "tagged", "c5", "T", "head"], ["green", "passed", "idle", "=", "ok"], ["other", "cancelled or skipped", "c-other", "-", "dim"]].map(([key, name, hue, ch, tone]) => ({ key, name, hue, ch, tone }));
+const laneSet = (name, l) => ({ kind: "lanes", name: shown("title", name), t0: NOW - 7 * 86400, t1: NOW, from: "11-04 10:00", to: "now", marks: MARKS, lanes: l, empty: shown("note", "") });
 const lanes = {
-  project: PROJECTS[0], window: "7d", keep_days: 30, clipped: shown("note", ""), t0: NOW - 7 * 86400, t1: NOW,
-  projects: [...new Set(PROJECTS)].sort(), windows: ["24h", "7d", "30d"],
-  keys: [["red", "failed"], ["running", "running"], ["queued", "queued"], ["reached", "reached the channel"], ["tag", "tagged"], ["green", "passed"], ["other", "cancelled or skipped"]],
-  ci: rows(6, (i) => flowLane(pick(["tests", "lint", "rust", "release", "nightly", "other workflows"], i), `${8 + i} runs, ${i % 3} red`, 8 + i, (j) => pick(LANE_KEYS, i + j))),
-  release: [flowLane("agent-web", "", 3, (j) => pick(["tag", "green", "reached"], j)), flowLane("agent-web", "beta", 2, () => "reached")],
-  ci_empty: shown("note", ""), release_empty: shown("note", ""), errors: [],
+  project: PROJECTS[0], window: "7d", keep_days: 30, projects: [...new Set(PROJECTS)].sort(), windows: ["24h", "7d", "30d"],
+  page: [{ id: "swimlanes", head: { name: shown("title", "Timeline"), tone: "plain", says: shown("note", `${PROJECTS[0]}, window 7d`) }, parts: [
+    { kind: "ctl", ctl: "rel-flow", target: PROJECTS[0] }, { kind: "keys", keys: "[ ] project  w window" }, { kind: "legend", marks: MARKS },
+    laneSet("CI", rows(6, (i) => flowLane(pick(["tests", "lint", "rust", "release", "nightly", "other workflows"], i), `${8 + i} runs, ${i % 3} red`, 8 + i, (j) => pick(LANE_KEYS, i + j)))),
+    laneSet("Release", [flowLane("agent-web", "", 3, (j) => pick(["tag", "green", "reached"], j)), flowLane("agent-web", "beta", 2, () => "reached")]),
+  ] }],
 };
 // Pipelines: hub_core::pipelines rows, one per workflow of each repo.
 const PIPE_STATE = ["red", "amber", "ok", "off"];
@@ -858,13 +871,19 @@ const pipelines = {
 // Tests: hub_core::junit's suites of the picked run of one repo's test workflow, and the quarantine.
 const testRun = (id, o = {}) => ({ repo: "studio/game-core-playground", id, attempt: 1, branch: "main", sha: "abc1234", title: TEXT[4], state: "red", level: "bad", started: ago(90), prs: [], url: "https://github.com/studio/game-core-playground/actions/runs/1", ...o });
 const suite = (i) => ({ tier: pick(["EditMode", "PlayMode"], i), suite: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests`, tests: 40 + i, passed: 38 + i - (i % 2), failed: i % 2, quarantined: 0, skipped: 1, time: 60 + i * 12.5, state: i % 2 ? "failed" : "passed", level: i % 2 ? "bad" : "ok" });
-const testLane = (workflow, runs, rows, o = {}) => ({
-  workflow, run: runs[0], pinned: false, runs, says: "166 tests in 4 suites: 2 failed, 4 skipped, 160 passed",
-  totals: { suites: 4, tests: 166, passed: 160, failed: 2, skipped: 4, failed_suites: 2, time: 315 },
-  rows, fold: null, note: null, errors: [],
-  table: table(rows.length, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], {}), ...o,
+const TEST_COLS = ["suite", "state", "tier", "tests", "failed", "quarantined", "skipped", "time"];
+const laneSuiteRow = (run) => (s, i) => vrow([{ v: s.suite, tip: s.suite }, { v: s.state, tone: s.level === "bad" ? "bad" : "plain" }, s.tier, String(s.tests), { v: String(s.failed), tone: s.failed ? "bad" : "dim" }, { v: "0", tone: "dim" }, { v: String(s.skipped), tone: "dim" }, `${Math.round(s.time / 60)}m`], { key: `${run}|${s.tier}|${s.suite}`, opens: false });
+// hub_core::infra::page::suites::lane_table: the lane's head, its suite rows and its view.
+const testLane = (workflow, runs, suites, { says, tone = "bad", note = null } = {}) => ({
+  workflow, run: runs[0] || null, pinned: false, runs, fold: null, note, errors: [],
+  table: {
+    pre: "t", id: "tst", head: { name: shown("title", workflow.replace(/\.ya?ml$/, "")), count: String(suites.length), tone, ...(says ? { says: shown("note", says) } : {}) },
+    view: table(suites.length, TEST_COLS, ["all", "failed", "quarantined", "skipped", "passed"], {}),
+    cols: [{ key: "suite", name: "suite", flex: 16 }, { key: "state", name: "state", pill: true }, ...vcols(["tier"]), ...vcols(["tests", "failed", "quarantined", "skipped", "time"], ["tests", "failed", "quarantined", "skipped", "time"]).map((c) => (c.key === "failed" ? { ...c, named: true } : c))],
+    rows: suites.map(laneSuiteRow(runs[0]?.id)),
+    ...(suites.length ? {} : { empty: shown("note", `${workflow}: no finished run in the ledger`) }),
+  },
 });
-const histOf = (i) => (i % 2 ? ["passed", "failed", "passed", "failed", "failed"] : ["passed", "passed", "passed", "passed", "passed"]);
 // Flake: hub_core::flake_read's cases of the picked repo, worst first, the gate's false-red line under them.
 const FLAKE_COLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
 const flakeCase = (i) => {
@@ -880,9 +899,9 @@ const tests = {
   at: NOW, stale_after: 1800, repos: ["studio/game-core-playground", "Kblack0610-lab/.dotfiles"], repo: "studio/game-core-playground",
   totals: { suites: 5, tests: 200, passed: 193, failed: 2, skipped: 5, failed_suites: 2, time: 380 },
   lanes: [
-    testLane("test.yml", [testRun(43001, { event: "schedule" }), testRun(43000, { state: "green", level: "ok", branch: "feat/yard" })], rows(4, (i) => ({ ...suite(i), history: histOf(i), flake: i % 2 ? 40 : 0 }))),
-    testLane("playmode.yml", [testRun(43002, { state: "green", level: "ok", event: "schedule" })], rows(1, suite), { totals: { suites: 1, tests: 34, passed: 33, failed: 0, skipped: 1, failed_suites: 0, time: 65 }, says: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed" }),
-    { workflow: "soak.yml", run: null, pinned: false, runs: [], says: "", totals: { suites: 0, tests: 0, passed: 0, failed: 0, skipped: 0, failed_suites: 0, time: 0 }, rows: [], fold: null, note: "soak.yml: no finished run in the ledger", errors: [], table: table(0, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all"], {}) },
+    testLane("test.yml", [testRun(43001, { event: "schedule" }), testRun(43000, { state: "green", level: "ok", branch: "feat/yard" })], rows(4, suite), { says: "166 tests in 4 suites: 2 failed, 4 skipped, 160 passed" }),
+    testLane("playmode.yml", [testRun(43002, { state: "green", level: "ok", event: "schedule" })], rows(1, suite), { tone: "plain", says: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed" }),
+    testLane("soak.yml", [], [], { tone: "plain" }),
   ],
   errors: [],
   table: table(5, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], { tier: ["EditMode", "PlayMode"] }),

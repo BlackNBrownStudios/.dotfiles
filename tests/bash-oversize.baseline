@@ -28,7 +28,6 @@
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
-.local/bin/ci-lost-runner 70
 .local/bin/claude-cloud-run 47
 .local/bin/control-menu 195
 .local/bin/coord-watch 129
@@ -49,8 +48,6 @@
 .local/bin/gh 396
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
-.local/bin/git-store-fsck 71
-.local/bin/knowledge-retired 61
 .local/bin/machine-mode 142
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
@@ -61,7 +58,6 @@
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
-.local/bin/repo-layout-check 77
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
 .local/bin/sessions 725
@@ -69,7 +65,7 @@
 .local/bin/settings 528
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
-.local/bin/store-sync 858
+.local/bin/store-sync 857
 .local/bin/store-sync-age 96
 .local/bin/token-expiry 55
 .local/lib/agent-merge-proof.sh 99
@@ -116,7 +112,6 @@
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/judge-eval/judge-eval 151
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
 .local/src/skill-drift/lib/refs.sh 275
@@ -137,7 +132,6 @@
 .local/src/tmux/lib/worktree-new.sh 160
 .local/src/tmux/lib/worktree-orphans.sh 118
 .local/src/tmux/lib/worktree-reap.sh 139
-.local/src/tmux/lib/worktree-repo.sh 335
 .local/src/tmux/lib/worktree-rows.sh 266
 .local/src/tmux/lib/worktree-state.sh 291
 .local/src/tmux/panel-lib.sh 139
