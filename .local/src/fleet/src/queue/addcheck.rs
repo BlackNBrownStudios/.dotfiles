@@ -355,6 +355,16 @@ pub fn finished(
 ) -> Option<String> {
     let row = from.strip_prefix("board:").unwrap_or("");
     let h = |f: &Path, k: &str| store::header(f, k).unwrap_or_default();
+    if let Some(f) = store::latest_done(dir, slug).filter(|_| super::admit::deploy_step(slug)) {
+        // An After deploy: step runs once a merge, whatever it ended: a failed run handed its work to its -fix session,
+        // so a re-run of agent-land on the merged PR files none again. Why: #7619's step failed at 07:57 and the
+        // landing's re-run at 07:59 filed and ran it a second time beside its -fix session (2026-12-30, ar-12442).
+        return Some(format!(
+            "{slug} already ran ({} {}): an After deploy: step runs once a merge, a failed one is its -fix session's; pass --repeat to run it again",
+            h(&f, "status"),
+            h(&f, "finished")
+        ));
+    }
     if let Some(f) = store::latest_done(dir, slug) {
         let same = text.is_empty() || hold::body(&f).split('\n').next() == text.split('\n').next();
         if h(&f, "status") == "ok"
@@ -655,6 +665,41 @@ mod tests {
             "reopened since: new work"
         );
         assert_eq!(finished(d, "new", "", "", none), None);
+    }
+
+    #[test]
+    fn a_deploy_step_that_ran_is_finished_whatever_it_ended() {
+        let s = Scratch::new("addcheck-deploy-step");
+        let d = &s.0;
+        let step = "after-deploy-7619-102672d-dotfiles";
+        write(
+            &d.join(format!("done/2026-12-30/20261230-075044-{step}.md")),
+            &format!("slug: {step}\nstatus: failed\nfinished: 2026-12-30T15:57:45Z\n---\ncheck(deploy): x\n"),
+        );
+        let none = |_: &str, _: &str, _: &str| 1;
+        assert_eq!(
+            finished(d, step, "check(deploy): edited", "item:ar-1", none).as_deref(),
+            Some("after-deploy-7619-102672d-dotfiles already ran (failed 2026-12-30T15:57:45Z): an After deploy: step runs once a merge, a failed one is its -fix session's; pass --repeat to run it again")
+        );
+        let fix = "after-deploy-7619-102672d-dotfiles-fix";
+        write(
+            &d.join(format!("done/2026-12-30/20261230-075743-{fix}.md")),
+            &format!("slug: {fix}\nstatus: failed\nfinished: 2026-12-30T16:22:00Z\n---\nfix it\n"),
+        );
+        assert_eq!(
+            finished(d, fix, "", "", none),
+            None,
+            "a failed -fix session is no step"
+        );
+        write(
+            &d.join("done/2026-12-30/20261230-075044-plain.md"),
+            "slug: plain\nstatus: failed\nfinished: 2026-12-30T15:57:45Z\n---\nx\n",
+        );
+        assert_eq!(
+            finished(d, "plain", "", "", none),
+            None,
+            "any other failed item may go in again"
+        );
     }
 
     #[test]
