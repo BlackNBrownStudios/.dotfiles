@@ -280,9 +280,17 @@ pub fn first_run_done(c: &Ctx, name: &str, dir: &str) {
 /// first-run done and a link to each SHARED entry of main.
 pub fn link(c: &Ctx) {
     plans_store(c, false);
-    let day = clock::local_day(clock::now());
     for (name, dir) in c.accounts() {
         first_run_done(c, &name, &dir);
+    }
+    share_all(c);
+}
+
+/// Each account's link to each SHARED entry of main. Run again whenever main's entry moves to
+/// another file: an account links one hop to the file main resolved to then, so it stays there.
+pub fn share_all(c: &Ctx) {
+    let day = clock::local_day(clock::now());
+    for (name, dir) in c.accounts() {
         if dir.is_empty() || !Path::new(&dir).is_dir() {
             continue;
         }
@@ -290,6 +298,12 @@ pub fn link(c: &Ctx) {
             share(c, &name, Path::new(&dir), e, &day);
         }
     }
+}
+
+/// `path` (under `$HOME`) is a SHARED entry of main, the link every account home follows.
+pub fn shares(path: &str) -> bool {
+    path.strip_prefix(".claude/")
+        .is_some_and(|e| SHARED.contains(&e))
 }
 
 /// Link the account's `e` to main's: one hop to the real file, an entry in MERGE merged into
@@ -510,6 +524,40 @@ mod tests {
             fs::read_to_string(alt.join(".claude.json")).unwrap(),
             "{\"hasCompletedOnboarding\": true}\n"
         );
+    }
+
+    #[test]
+    fn share_all_follows_main_to_its_new_file_and_shares_names_only_shared_entries() {
+        let s = Scratch::new("share-moved");
+        let c = ctx(&s.0);
+        let alt = s.0.join("h/.claude-alt");
+        write(
+            &c.accounts_file,
+            &format!("main -\nalt {}\n", alt.display()),
+        );
+        write(&s.0.join("core.json"), "core");
+        write(&s.0.join("fleet.json"), "fleet");
+        fs::create_dir_all(&c.main_dir).unwrap();
+        fs::create_dir_all(&alt).unwrap();
+        let main = c.main_dir.join("settings.json");
+        symlink(s.0.join("core.json"), &main).unwrap();
+        share_all(&c);
+        // a deploy relinks main's settings to another file
+        link_over(&s.0.join("fleet.json"), &main).unwrap();
+        share_all(&c);
+        assert_eq!(
+            fs::read_link(alt.join("settings.json")).unwrap(),
+            s.0.join("fleet.json")
+        );
+        assert!(
+            !alt.join(".claude.json").exists(),
+            "share_all marks no first run"
+        );
+        assert!(shares(".claude/settings.json"));
+        assert!(shares(".claude/hooks"));
+        assert!(!shares(".claude/hooks/x.sh"));
+        assert!(!shares(".claude/fleet/settings.json"));
+        assert!(!shares(".config/settings.json"));
     }
 
     #[test]
