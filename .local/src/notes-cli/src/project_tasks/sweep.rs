@@ -665,11 +665,7 @@ pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
 }
 
 /// The sheet `name` and the first line `pick` finds on it, as a verb that edits it will find it.
-pub(super) fn picked_line(
-    p: &Profile,
-    name: &str,
-    pick: &Pick,
-) -> Result<Option<(String, String)>> {
+pub(super) fn picked_row(p: &Profile, name: &str, pick: &Pick) -> Result<Option<(String, String)>> {
     let Some((_, content)) = sheet_and_content(p, name)? else {
         return Ok(None);
     };
@@ -689,7 +685,7 @@ pub(super) fn refuse_rewrite(
     writer: &Writer,
     rewrite: impl Fn(&str) -> String,
 ) -> Result<()> {
-    let Some((content, line)) = picked_line(p, name, pick)? else {
+    let Some((content, line)) = picked_row(p, name, pick)? else {
         return Ok(());
     };
     let after = md::one_priority(&rewrite(&line));

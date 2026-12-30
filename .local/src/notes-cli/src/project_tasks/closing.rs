@@ -885,7 +885,7 @@ pub fn tag(
 /// neither does any row gated on it. Why: ar-12333 got `#after/ar-12333` and held every row behind
 /// it (ar-12444).
 fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Result<()> {
-    let Some(id) = picked_line(p, name, pick)?.and_then(|(_, l)| md::row_id(&l)) else {
+    let Some(id) = picked_row(p, name, pick)?.and_then(|(_, l)| md::row_id(&l)) else {
         return Ok(());
     };
     let own = format!("#after/{id}");
