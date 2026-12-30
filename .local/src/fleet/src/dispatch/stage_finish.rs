@@ -214,6 +214,15 @@ fn arguments(root: &str, args: &[String], it: &Value) -> Result<(Ask, Facts), St
         }
         rest = tail;
     }
+    completion_arguments(a, facts, explicit_facts, it)
+}
+
+fn completion_arguments(
+    mut a: Ask,
+    mut facts: Facts,
+    explicit_facts: bool,
+    it: &Value,
+) -> Result<(Ask, Facts), String> {
     if a.head.is_empty() {
         a.head = crate::sha1::hex(key_text(it, "task").as_bytes());
     }
