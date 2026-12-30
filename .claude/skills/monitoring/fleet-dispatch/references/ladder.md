@@ -4,7 +4,7 @@ The model ladder: a cheaper harness and model earns work by its record. Trainee 
 
 ## Who a trainee takes
 
-- A queued row is offered first to the `trainee:` candidates in `lanes.yaml` when it is in a size band of `trainee: sizes`, at a tier in `trainee: tiers`, or a tier-3 row the cleanup verdict accepts whose slug's cksum is a multiple of `tier3_share`; its kind opens a PR (not a plan, verify or review item); it has no model of its own and no ladder run before.
+- A queued row is offered first to the `trainee:` candidates in `lanes.yaml` when it is in a size band of `trainee: sizes` and either at a tier in `trainee: tiers` (default tier 1) or a tier-3 row the cleanup verdict accepts whose slug's cksum is a multiple of `tier3_share`; its kind opens a PR (not a plan, verify or review item); it has no model of its own and no ladder run before.
 - One model per harness gets it: of its pairs short of the promotion bar's sample in the row's class, the one with the most rated runs, so one pair reaches the bar.
 - Each harness is bound by its `projects` allowlist, its source's room (`kblab acct room --source`) and `max_waiting` waiting diffs (2 when unset). An approved diff waiting on CI holds no place.
 - A trainee's provider is a free key, so the public check (`public_why` in `trainee_gate.rs`) refuses a row whose repo is not in `DISPATCH_TRAINEE_REPOS`, whose words match that repo's `.githooks/sensitive-tokens.txt`, or that names a file the repo does not track. In a repo with a Cargo.toml or package.json it also refuses a row that names no file the sandbox can work (markdown, or shell and bats outside a cargo or npm tree), because the gateway sandbox builds no cargo or npm. `trainee-review` rejects a diff that touches such a file.
@@ -32,7 +32,7 @@ The floor runs each pass, past full run units. Its gate is `floor_gate` on the t
 
 - Once `model-lane score` promotes a trainee pair for a class, the verdict lists it in `direct` for that class. Route takes it for any tier-1 row of the class that opens a PR, any size, never one a ladder run took before, inside its source's room and `max_waiting` (`direct_why`).
 - The run is stamped `direct: <harness>:<model>` and logs under lane `trainee`, so the pair keeps one record.
-- Its tail, `fleet-dispatch direct-land <slug> --rc <exit>` (`direct.rs`), lands nothing from a run that exited non-zero, left no diff, touched hook or CI paths (`GUARDED` in `direct.rs`, plus `core.hooksPath`), or that the deployed pre-commit refuses. Otherwise it commits, pushes with hooks off (a hook the tree reaches would run the run's own code), opens the PR (`Item:`, `Task:`, `Direct run:` lines) and runs `agent-land <N> --item <slug> --ran-checks`, which merges on checks that ran green with no review.
+- Its tail, `fleet-dispatch direct-land <slug> --rc <exit>` (`direct.rs`), lands nothing from a run that exited non-zero, left no diff, touched hook or CI paths (`GUARDED` in `direct.rs`, plus `core.hooksPath`), or that the deployed pre-commit refuses. Otherwise it commits, pushes with hooks off (a hook the tree reaches would run the run's own code), opens the PR (`Item:`, `Task:`, `Direct run:` lines) and runs `kblab land merge <N> --item <slug> --ran-checks`, which merges on checks that ran green with no review.
 - Any failure closes the PR and sends the row back on claude as a redo.
 
 ## Replays
@@ -47,5 +47,5 @@ The floor runs each pass, past full run units. Its gate is `floor_gate` on the t
 
 - Inputs: trainee rejects in model-lane's run log (`fix(trainee):` rows); done items of any harness whose agent-queue `outcome` is `failed` or `no-pr`, by `end_reason` (`fix(runs):` rows); model-lane demotes and retirements in `demotions.jsonl` no later promote undid (`fix(model-lane):` rows, one event is enough).
 - Each row carries `rollup:<kind>:<hash of the cause>`, so a later night joins the open row with that cause. `~/.agent/dispatch/rollup.tsv` stamps counted events.
-- A row whose cause has no event left in the window retires (`notes ptask retire`); a row in hand stays.
+- A row whose cause has no event left in the window retires from the board; a row in hand stays.
 - Outcome: WORKED when it filed or joined a row, NOOP when no cause reached the bar or the board's daily cap held every row, FAILED with the reason. `--dry` declares none.

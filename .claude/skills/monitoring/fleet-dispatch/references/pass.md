@@ -1,11 +1,11 @@
 # A dispatch pass, in order
 
-What `fleet-dispatch run` does on the fleet lease holder, and what `kick` does between passes. Constants without a conf key live in `.local/src/fleet/src/dispatch_constants.rs`; conf keys in `~/.config/agentctl/agents/fleet-dispatch.conf`.
+What `kblab dispatch run` does on the fleet lease holder, and what `kick` does between passes. Constants without a conf key live in `.local/src/fleet/src/dispatch_constants.rs`; conf keys in `~/.config/agentctl/agents/fleet-dispatch.conf`.
 
 ## Kick: the event path
 
 - `fleet-dispatch kick` starts the queued items that fit the gates and room, with no reap, triage, judge or board fill. Why: an add or a close should start work in seconds; the timer is too slow for that.
-- Events rewrite `~/.agent/dispatch/.wake`: `agent-queue` (an add, a close), `agent-hold` (a release), `agent-ask` (an answer that releases items), `store-sync` (a pull of queue changes on the lease holder) and `fleet-sessions` (a write that lowers the live count). `fleet-dispatch-kick.path` then starts the kick unit (`journalctl --user -u agentctl@fleet-dispatch-kick.service`).
+- Events rewrite `~/.agent/dispatch/.wake`: a queue add or close, a hold release, an answered ask that releases items, `store-sync` (a pull of queue changes on the lease holder) and a fleet state write that lowers the live count. `fleet-dispatch-kick.path` then starts the kick unit (`journalctl --user -u agentctl@fleet-dispatch-kick.service`).
 - Launches go in waves (`start_round_run`): at most `DISPATCH_LAUNCH_FAIL_RUN` until a start works, then the rest; the whole round at once when the last wave on that host worked within `DISPATCH_LAUNCH_TRUST_S`.
 - A wake that lands during a round runs another round, up to `KICK_ROUNDS` (3). A wake the kick never read starts the next kick when it stops (`dispatch_rewake`, the unit's ExecStopPost). A kick stands down while a pass holds the lock (`kick_yields`).
 - Event files `agent-queue` writes to `~/.agent/queue/events/` (start an item the human waits on, pull the rows behind an ok close) run through `fleet-dispatch-events.path` and `serve-events` (`src/dispatch/events.rs`).
@@ -25,14 +25,14 @@ Reap settles each item whose session is gone (`fleet-dispatch reap`, `kblab disp
 - A worker (`host:`) that does not answer for `DISPATCH_HOST_DEAD` (1800 s), while this machine still syncs and another lease home cannot reach it either (`peer_lost`), loses its running items: they requeue with `lost: <host> <sessions>` and `salvage:` from the last pushed branch.
 - A machine that rebooted loses each running item started before its boot that no reap read live since (`host-live/<slug>`), and each item an OOM kill ended (`oom_killed`, noted `oom-killed on <host>`).
 - A waiting Claude (agent-panel `waiting`, an open plan or dialog, a pending ask) stays in `running/`: the wait is a session status.
-- A false close goes back with `agent-queue reopen <slug>`.
+- A false close goes back with `kblab item reopen <slug>`.
 
 ### Parked PRs
 
 `own_parked_pr` gives a parked PR with nobody on it an owner, in this order:
 
 - Red checks: a `/fix-ci` item. A red of cancelled or timed-out jobs only, or of jobs that ran no step or failed only on the test-image pull (`PR_CI_PULL_CUT`), first gets its failed jobs rerun once per head (`rerun_tries:`). A red only on the merge gate's `re-gate:` line waits `DISPATCH_REGATE_HOURS` (12) with no fix try (`regate_wait:`).
-- Green: first a headless `agent-land` in the transient unit `fleet-land-<slug>` (`headless_land`, GitHub items with no `partial:`, once per head), so no session is spent only to merge. A head that turns green wakes a kick that runs the reap (`dispatch/greenreap.rs`).
+- Green: first a headless `kblab land merge` in the transient unit `fleet-land-<slug>` (`headless_land`, GitHub items with no `partial:`, once per head), so no session is spent only to merge. A head that turns green wakes a kick that runs the reap (`dispatch/greenreap.rs`).
 - Green or in conflict with its base, after that: a lander. A green PR in GitHub's merge queue stays parked with no lander (`merge_queue_parked`).
 - `DISPATCH_FIX_TRIES` tries of each per head, then one gate ask (`ask_stuck`, options retry or close, keyed by the item's `cause:` tag, else the PR) that parks the item in `queued/` on that ask (`park_on_ask`) until the human answers.
 - When two live items share a PR, the one in review, else the older, owns it. Dispatch files no board row about its own items.
@@ -52,7 +52,7 @@ Each gate refuses when it cannot read its source. Every closed gate is named in 
 
 - No `dispatch` hold (`agent-hold`).
 - `fleet-assess` not HOLD.
-- Load under `DISPATCH_MAX_LOAD` per core: on this machine the lower of the 1-minute load average and the CPU busy over the last minute (a `/proc/stat` delta, iowait counted busy); while the 15-minute load is over the line, the 1-minute load alone. Why: load average lags a spike and counts threads blocked in the kernel. The conf value is the `mid` level; `machine-mode`'s reserved mode scales it down (`.config/machine-mode/levels`) and `headroom` prints the level in force.
+- Load under `DISPATCH_MAX_LOAD` per core: on this machine the lower of the 1-minute load average and the CPU busy over the last minute (a `/proc/stat` delta, iowait counted busy); while the 15-minute load is over the line, the 1-minute load alone. Why: load average lags a spike and counts threads blocked in the kernel. The conf value is the `mid` level; the reserved machine mode (`kblab setting mode`) scales it down (`.config/machine-mode/levels`) and `headroom` prints the level in force.
 - `fleet-assess` and load read only this machine, so they hold only a start here; the pass still places items on fleet workers.
 - At launch, `kblab acct room` must name an account under its weekly pace, or the item waits.
 - A red k3s cluster (`fleet-shepherd infra`) holds only items of a project in `DISPATCH_CLUSTER_PROJECTS`, and a harness that spends the LiteLLM gateway waits while the gateway is down. A nightly red is never a gate: the NIGHTLY row handles it.
@@ -93,7 +93,7 @@ No floor goes past load, memory, `fleet-assess`, `agent-hold` or the reserve. Fl
 
 ## 6. Launch and outcome
 
-- Each pick launches through `fleet-dispatch start` with a brief that opens with its kind's `entry` (`/one-shot <row> ...` for code). See [start.md](start.md).
+- Each pick starts its session with a brief that opens with its kind's `entry` (`/one-shot <row> ...` for code). See [start.md](start.md).
 - A failed launch drops that item for the rest of the pass, which goes on with the items behind it; `DISPATCH_LAUNCH_FAIL_RUN` (3) failures in a row with none started end it. A start whose `wt new` finds no free worktree slot (exit 75) is no failure: the item stays queued and the pass starts no more of that repo on that host.
 - The pass publishes WORKED when a session started; BLOCKED when a gate or `agent-hold dispatch` left an item waiting (amber, never a page; `queue-starved` pages); NOOP when nothing was runnable or no run unit was free; FAILED when it could not judge or start its pick. A BLOCKED line counts each cause when more than one held items.
 - A WORKED pass a limit stopped while runnable items waited says `under-used: ... <limit> is the limit`. Nothing raises a limit on its own; the human picks it.

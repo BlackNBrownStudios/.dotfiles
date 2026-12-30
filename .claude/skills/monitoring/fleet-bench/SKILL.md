@@ -42,7 +42,7 @@ Use for "how accurate are the ETAs", "when will agent-N be done", "is work comin
 | Runner and launch count, gate changes, asks | `ledger`, `gates`, `asks` | [verbs](references/verbs.md) |
 | Is every part of the fleet working | `health`, `bottleneck`, `reds`, `chain` | [verbs](references/verbs.md) |
 | Which KPI is past its bar, did a change move it | `kpi`, `effect` | [kpis](references/kpis.md) |
-| Does each provisional rule still hold its number | `rules` | `fleet-bench --help`; the register is `~/.local/src/docs/standards.md` |
+| Does each provisional rule still hold its number | `rules` | `fleet-bench --help`; the register is `~/.config/agentctl/rules.jsonl`, described in `~/.local/src/docs/standards.md` |
 | What wants a decision, did anything act on it | `findings`, `loop`, `respond` | [method](references/method.md) |
 | Which KPI to work next, which fault gets a row | `fleet-triage improve`, `retro`, `triage` | [triage](references/triage.md) |
 
@@ -65,7 +65,7 @@ The sampler, the scorecard page, the CI count and the ask digest call no model, 
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `sample` is FAILED and the history has a gap | `fleet-sessions` failed. Fix `fleet-sessions`; never backfill `progress.jsonl` |
+| `sample` is BLOCKED or FAILED and the history has a gap | BLOCKED (exit 0): the fleet state document is stale or missing, so fix `fleet-sessions`. FAILED (exit 1): another reader error or a failed record step. Never backfill `progress.jsonl` |
 | `review` counts a red CI run from 20 s before the PR opened | The CI window starts at the PR's first commit, so a red push just before the PR opened counts. Working as designed |
 | `kpi` off the lease holder prints `unreadable: ... (rc 255)` and exits 2 | It reads the holder's kept answer over ssh and the holder did not answer in time. Run it on the holder, or `BENCH_HOLDER_HOP=1` to read this machine's sources |
 | A chain KPI reads `?` | Its source could not be read; `chain --check` names it on an `unreadable:` line. A `?` is never past its bar |

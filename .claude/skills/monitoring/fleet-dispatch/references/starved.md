@@ -4,8 +4,8 @@
 
 No project ranks another's work. Two levers steer the fleet, each in one place.
 
-- A row's own priority orders its work: board picks rank by the feed rank (due, priority, age), the queue by `agent-queue list --order` (`.local/src/fleet/src/queue/order.rs`). There is no project ladder: `notes projects --prio` takes only `focus` and `normal`.
-- `#prio/focus` turns a project's sprints on and ranks nothing. Set it with `notes projects --prio <p> --set focus` or `P` on the hub Projects tab; `notes projects --prios` lists it; clear it with `--set normal`. A focus always ends: `--set focus` writes a `Focus until:` head line (`--hours`, default 4, at most 24). agent-web's Projects list shows it in its Focus strip.
+- A row's own priority orders its work: board picks rank by the feed rank (due, priority, age), the queue by `kblab item list --order` (`.local/src/fleet/src/queue/order.rs`). There is no project ladder: `kblab project focus` takes only `prio=focus` and `prio=normal`.
+- `#prio/focus` turns a project's sprints on and ranks nothing. Set it with `kblab project focus <p> prio=focus` or `P` on the hub Projects tab; clear it with `prio=normal`. A focus always ends: setting it writes a `Focus until:` head line (`hours=`, default 4, at most 24). agent-web's Projects list shows it in its Focus strip.
 - `headroom` names the focus projects and how many runnable items they hold; `stats` publishes `focus_projects`.
 
 ## The queue order

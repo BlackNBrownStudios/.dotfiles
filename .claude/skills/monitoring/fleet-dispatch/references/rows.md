@@ -2,7 +2,7 @@
 
 ## Projects
 
-- Every project at stage `dev` or later with a repo dispatches, except one whose page carries `#dispatch/off` (Flow's dispatch panel, or `notes projects --dispatch NAME --set off`; finance, which holds bank data, is one). `fleet-dispatch covered` lists the projects that dispatch.
+- Every project at stage `dev` or later with a repo dispatches, except one whose page carries `#dispatch/off` (Flow's dispatch panel, or `kblab project switch <p> field=dispatch value=off`; finance, which holds bank data, is one). `fleet-dispatch covered` lists the projects that dispatch.
 - An off project's rows are not judged: `candidates` says "no worker covers <project>", `suggest` lists them with that reason. Only `start --now` takes one.
 - A project dispatch does not list (no lab stage, no repo or checkout, a draft, or no lab project of the profile: `unlisted_projects` in `covered.rs`) or has switched off holds its rows live, on no sheet (`held_project`); they start once the human starts the project.
 
@@ -61,15 +61,15 @@ Every agent row only the human can decide (a route `sheet` move, held failed run
 
 Each stage of the pipeline (`~/.config/agentctl/factory/factory.json`) has one switch, the agent-hold resource its row names (`stage_held`, `.local/lib/stage-hold.sh`). Each switch is on its connector in agent-web's Flow; `fleet-dispatch stopped` lists each held stage.
 
-- `agent-hold set promote "<reason>"` stops every automatic promote (a pass's fill, `fill`, pull-after, triage), each refusal logged as promote `held`.
-- `agent-hold set dispatch` stops starts only; the pass still promotes (`held_fill`) unless promote is held too. `start` does not check it.
-- `agent-hold set land` stops `agent-land` and settle.
+- `kblab hold set promote hours=<h> reason="<reason>"` stops every automatic promote (a pass's fill, `fill`, pull-after, triage), each refusal logged as promote `held`.
+- A `dispatch` hold stops starts only; the pass still promotes (`held_fill`) unless promote is held too. `start` does not check it.
+- A `land` hold stops `kblab land merge` and settle.
 - No intake hold exists; a board's `#intake/paused` is its own intake switch.
 - The fleet's `runners` hold skips every other runner, but fleet-dispatch (`HOLD_SELF=yes`) still runs each fire and only settles: an item whose session ended with no PR goes back to the queue, and nothing is promoted, judged or started.
-- `agent-hold release <stage>` resumes one. A hold the human set (`by: human`) is theirs: release refuses it without `--by human`, which a session passes only with `--quote` of their words.
+- `kblab hold release <stage>` resumes one. A hold the human set (`by: human`) is theirs: release refuses it without `--by human`, which a session passes only with `--quote` of their words.
 
 ## Reading what it decided
 
 - `fleet-dispatch candidates`: the open rows it would judge next, one JSON object a line.
-- `fleet-dispatch suggest [--json]`: every open agent row (and every row a worker takes) of each dev+ project in `DISPATCH_PROFILES`, in rank order, with `why`, `auto`, the cached verdict or `unjudged`, and whether an active item holds its area. It never judges or queues. `suggest --write` (every real pass runs it) stores the list in `~/.local/state/agentctl/dispatch/candidates.jsonl`, which the hub Candidates folds read.
+- `kblab dispatch list [--json]`: every open agent row (and every row a worker takes) of each dev+ project in `DISPATCH_PROFILES`, in rank order, with `why`, `auto`, the cached verdict or `unjudged`, and whether an active item holds its area. It never judges or queues. `suggest --write` (every real pass runs it) stores the list in `~/.local/state/agentctl/dispatch/candidates.jsonl`, which the hub Candidates folds read.
 - `kblab dispatch verdicts` (or `fleet-dispatch report`): the latest verdict per row with size, tier, area and reason.

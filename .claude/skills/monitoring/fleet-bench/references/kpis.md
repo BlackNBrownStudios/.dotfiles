@@ -1,6 +1,6 @@
 # KPIs
 
-`fleet-bench kpi` prints the table over the last 7 and 28 days (`| KPI | 7d | 28d | threshold | status |`). The definitions are code: windowed KPIs in `.local/src/fleet/src/bench/kpi.rs`, the work-chain ones (`KPI_CHAIN`, marked "now", counted at read time) in `bench/chain.rs` and `bench/native/chain_run.rs`. A row with a null value carries `why`: one starting `unread:` names the reader to check; any other means there was nothing to measure.
+`kblab bench kpi` prints the table over the last 7 and 28 days (`| KPI | 7d | 28d | threshold | status |`). The definitions are code: windowed KPIs in `.local/src/fleet/src/bench/kpi.rs`, the work-chain ones (`KPI_CHAIN`, marked "now", counted at read time) in `bench/chain.rs` and `bench/native/chain_run.rs`. A row with a null value carries `why`: one starting `unread:` names the reader to check; any other means there was nothing to measure.
 
 ## Reading the table
 
@@ -11,7 +11,7 @@
 
 ## Bars
 
-Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresholds`, private overlay), one `<kpi>_max=` or `<kpi>_min=` line each. A KPI with no line has status `-`, except one whose bar is a constant (`fixed_max` in `kpi.rs`). Each line is also the setting `kpi.<name>`: `kblab setting set` or the Settings tab moves a bar without a PR, except a locked ratchet bar; readers take the lines through `settings kpi FILE` (`settings.md`, "KPI bars, sessions and landing"). A new bar also needs a registry row (`settings.md`, "The registry").
+Thresholds are data in `KPI_THRESHOLDS` (default `~/.config/agentctl/kpi-thresholds`, private overlay), one `<kpi>_max=` or `<kpi>_min=` line each. A KPI with no line has status `-`, except one whose bar is a constant (`fixed_max` in `kpi.rs`). A bar is no setting: it moves only by a PR to that file, its reason in the comment above the line, and ratchet bars only move down. Readers take the bare lines through `vals::bars` (`settings.md`, "KPI bars, sessions and landing").
 
 ## Windowed KPIs
 
