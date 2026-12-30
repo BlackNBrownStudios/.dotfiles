@@ -29,8 +29,6 @@
 .local/bin/agent-hold 696
 .local/bin/agent-propose 196
 .local/bin/agent-request 161
-.local/bin/agent-sms 145
-.local/bin/agent-voice 107
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/ci-lost-runner 70
@@ -74,7 +72,6 @@
 .local/bin/skill-deploy 121
 .local/bin/skill-drift 462
 .local/bin/store-sync 858
-.local/bin/termux-lease 91
 .local/lib/agent-merge-proof.sh 99
 .local/lib/agent-proof.sh 54
 .local/lib/agent-store.sh 56

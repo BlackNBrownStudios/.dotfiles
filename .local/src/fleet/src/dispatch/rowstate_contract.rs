@@ -529,7 +529,11 @@ impl<'a> Row<'a> {
                 None => format!("its row is kind {}", m.trim_start_matches("kind/")),
             };
             let why = format!("{named}, on the human-merge list (DISPATCH_T3_SKIP)");
-            return Some(self.to_sheet(&why, "human-merge"));
+            return Some(self.held_by(
+                "human",
+                "the human, by clearing its human-merge requirement",
+                &why,
+            ));
         }
         let named = self
             .skip_moved()
@@ -721,24 +725,6 @@ impl<'a> Row<'a> {
             st(state, owner, true, why)
         } else {
             self.gated()
-        }
-    }
-
-    /// A row whose merge is the human's goes to them (ar-7864): its gates
-    /// first, and an answer on its sheet line is theirs, so a start that cannot start is not sheeted
-    /// again.
-    fn to_sheet(&self, why: &str, rule: &str) -> State {
-        if !self.open.is_empty() {
-            self.gated()
-        } else if self.asked {
-            human(
-                true,
-                format!("{why}; the human answered its decision sheet line"),
-            )
-        } else if self.movable {
-            sheet(why, rule, "")
-        } else {
-            human(false, format!("{why}, and no ask puts it to the human"))
         }
     }
 

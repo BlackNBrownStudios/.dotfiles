@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "termux-lease"
+path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "ask-local"
 path = "src/bin/ask-local.rs"
 required-features = ["front"]
@@ -115,6 +120,16 @@ required-features = ["front"]
 [[bin]]
 name = "notes-version-summary"
 path = "src/bin/notes-version-summary.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-sms"
+path = "src/bin/agent-sms.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-voice"
+path = "src/bin/agent-voice.rs"
 required-features = ["front"]
 
 [[bin]]
