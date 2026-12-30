@@ -8,7 +8,7 @@
 
 use super::cache::key;
 use super::model::{answered, clean, jstr, numbered};
-use super::{by_line, field, grouped, Pass, NAME};
+use super::{by_line, field, grouped, Pass};
 use crate::standing::{self, system_of, System};
 use serde_json::Value;
 

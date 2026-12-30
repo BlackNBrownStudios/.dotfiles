@@ -228,7 +228,7 @@ impl Pass {
             .lines()
             .filter(|l| item.is_match(l))
             .map(|l| item.group(l, 1))
-            .last()
+            .next_back()
             .unwrap_or_default();
         let id = row_id(out);
         if slug.is_empty() || id.is_empty() {

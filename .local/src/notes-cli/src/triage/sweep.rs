@@ -119,10 +119,8 @@ impl Pass {
             .collect();
         sheets.sort();
         sheets.dedup();
-        for p in sheets
-            .iter()
-            .filter(|p| self.only.is_empty() || **p == self.only)
-        {
+        let only = self.only.clone();
+        for p in sheets.iter().filter(|p| only.is_empty() || **p == only) {
             let o = self.notes(&["ptask", p, "split"]);
             eprint!("{}", o.out);
             if !o.ok() {
@@ -192,7 +190,7 @@ impl Pass {
         let only = self.only.clone();
         let cands: Vec<Line> = ob
             .iter()
-            .filter(|o| (only.is_empty() || field(o, "project") == only))
+            .filter(|o| only.is_empty() || field(o, "project") == only)
             .filter(|o| !seen.has("outbox", field(o, "text")))
             .map(|o| line_of("outbox", o))
             .collect();
@@ -669,7 +667,7 @@ impl Pass {
             .into_iter()
             .filter(|e| e.action == "asked" && e.why.as_deref() == Some(id))
             .map(|e| e.text)
-            .last()
+            .next_back()
             .unwrap_or_default();
         if text.is_empty() {
             self.say(&format!("ask {id}: no outbox line was asked about with it"));

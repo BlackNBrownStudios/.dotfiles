@@ -208,7 +208,6 @@ pub(super) struct Pass {
     gate_why: String,
     door_why: String,
     left_why: String,
-    epic_why: String,
     /// The board the sweep read (`managed`), and the reason list a filed row's `#why/` is checked against.
     board_v: Value,
     reason_list: Option<Vec<crate::reasons::Reason>>,

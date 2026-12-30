@@ -105,6 +105,7 @@ impl Pass {
     /// Route's skip verdict: a session's follow-up that asks for no work leaves; a vague line of
     /// the human's own waits for the sweep's one ask; any other stays (`leave`). False when a
     /// drop failed.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn route_skip(
         &mut self,
         from: &str,
@@ -160,7 +161,6 @@ impl Pass {
             "drop=drop every line listed|reply=answer one entry per line: its new words, or drop";
         let why = "a line nobody can read is cheaper dropped than guessed at";
         let o = post_ask(&proj, opts, "drop", why, &ctx, &q);
-        let o = run_cmd(&mut c, None);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if !o.ok() || id.is_empty() {
             self.say(&format!(
