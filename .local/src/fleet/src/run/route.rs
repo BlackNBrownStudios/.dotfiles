@@ -257,6 +257,8 @@ impl Route {
     /// reads, the account of a subscription run, the source room of a plan run.
     pub fn apply(&mut self) -> Result<(), Exit> {
         let key = self.key()?;
+        // A harness names the route in a refusal from this, as lib/route.sh's resolve did.
+        std::env::set_var("ROUTE_NAME", &self.name);
         let oauth = self.get("ROUTE_KEY_SOURCE") == "oauth";
         let pin = self.get("ROUTE_MODEL_CLAUDE").to_string();
         let set = |k: &str, v: &str| {
