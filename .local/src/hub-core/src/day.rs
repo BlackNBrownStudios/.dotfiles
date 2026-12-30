@@ -1,6 +1,7 @@
 //! Log's Day: what a day shipped, from the record `day-log snapshot` writes to
-//! `~/.agent/daylog/<date>.json` (day-log.timer, every 5 minutes), and the days before it as
-//! charts. Described once: hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
+//! `~/.agent/daylog/<date>.json` (day-log.timer, every 5 minutes), and the days before it: charts
+//! on the web (`history`), a table of numbers in the terminal (`days_table`). Described once:
+//! hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
 use agent_core::forge::OPEN_DAYS;
@@ -12,7 +13,8 @@ use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::log_bench;
 use crate::view::{
-    clock, Bar, Chart, Fold, Head, Part, Run, Section, Seg, Swatch, Tile, Tone, Unit, OTHER, SLOTS,
+    clock, Bar, Cell, Chart, Col, Fold, Head, Part, Row, Run, Section, Seg, Swatch, Table, Tile,
+    Tone, Unit, OTHER, SLOTS,
 };
 
 /// The history charts show this many days.
@@ -234,7 +236,7 @@ fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
 }
 
 /// Merges per local hour, a column per hour of the day stacked by project (the busiest take the
-/// hues, the rest share Other). None when nothing merged.
+/// hues, the rest share Other), with the grid itself for the terminal. None when nothing merged.
 pub fn by_hour(g: &HourGrid) -> Option<Chart> {
     if g.hours.is_empty() {
         return None;
@@ -262,6 +264,7 @@ pub fn by_hour(g: &HourGrid) -> Option<Chart> {
         legend,
         unit: Unit::Count,
         phone: 0,
+        numbers: Some(g.clone()),
     })
 }
 
@@ -346,6 +349,48 @@ fn timeline(rec: &Value) -> Option<Section> {
             Tone::Plain,
         ),
     })
+}
+
+/// Every recorded day as a row of numbers, newest first: the terminal's day list (Log, `h`).
+pub fn days_table(hist: &[DayRow]) -> Table {
+    Table {
+        id: "days",
+        cols: vec![
+            Col::new("day", "DAY", false, 0),
+            Col::new("merged", "MERGED", true, 1),
+            Col::new("repos", "REPOS", true, 3),
+            Col::new("sessions", "SESSIONS", true, 4),
+            Col::new("ci", "CI H", true, 2),
+            Col::new("areas", "AREAS", false, 5).flex(16),
+        ],
+        rows: hist.iter().rev().map(days_row).collect(),
+        empty: Some(Shown::note_kept(NO_RECORD)),
+        ..Table::default()
+    }
+}
+
+fn days_row(d: &DayRow) -> Row {
+    let day = NaiveDate::parse_from_str(&d.date, "%Y-%m-%d")
+        .map_or(d.date.clone(), |x| x.format("%a %m-%d").to_string());
+    let mut areas: Vec<(&String, &usize)> = d.areas.iter().collect();
+    areas.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    let areas: Vec<String> = areas.iter().map(|(a, n)| format!("{a} {n}")).collect();
+    let live = if d.live { " live" } else { "" };
+    Row {
+        cells: vec![
+            Cell::new(&format!("{day}{live}")),
+            Cell::new(&d.merged.to_string()),
+            Cell::new(&d.repos.to_string()),
+            Cell::new(&d.sessions.map_or("-".into(), |n| n.to_string())),
+            Cell::new(
+                &d.ci
+                    .as_ref()
+                    .map_or("-".into(), |c| format!("{:.1}", c.pool_h)),
+            ),
+            Cell::new(&areas.join(", ")),
+        ],
+        ..Row::default()
+    }
 }
 
 /// The last `CHART_DAYS` recorded days as charts, `sel` (the day shown) picked: merges per day
@@ -505,6 +550,7 @@ fn chart(
         legend,
         unit,
         phone: 0,
+        numbers: None,
     }
 }
 

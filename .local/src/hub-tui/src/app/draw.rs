@@ -37,7 +37,7 @@ impl App {
             self.draw_releases(f, body);
         } else if self.tab == Tab::Home && self.prv.open {
             self.draw_proposals(f, body);
-        } else {
+        } else if !self.draw_history(f, body) {
             let (lines, sections) = self.body(
                 body.width as usize,
                 Some((self.scroll, body.height as usize)),
@@ -269,6 +269,25 @@ impl App {
         }
     }
 
+    /// Log's keys: the open day list's, else each inner tab's own only where they act (the day's
+    /// on Day, a table's on Work and Actions).
+    fn log_hint(&self, tabs: &str) -> String {
+        if self.log.days {
+            return format!("j/k pick a day  Enter open it  Esc back  {tabs} tabs  q quit");
+        }
+        let day = match (self.log_shows("day"), self.day.is_some()) {
+            (true, true) => "[ ] day  t today  ",
+            (true, false) => "[ ] day  ",
+            _ => "",
+        };
+        let table = if self.log_shows("work") || self.log_shows("actions") {
+            "Enter table  "
+        } else {
+            ""
+        };
+        format!("<-/-> view  {day}h days  {table}W work  A actions  a c go to  n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit")
+    }
+
     pub(super) fn hints(&self) -> String {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
@@ -360,17 +379,7 @@ impl App {
                 "[ ] day  {}o outbox  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  q quit",
                 if self.focus_day.is_some() { "t today  " } else { "" }
             ),
-            // Each inner tab's own keys only where they act: the day's on Day, a table's on
-            // Work and Actions.
-            Tab::Log => format!(
-                "<-/-> view  {}{}W work  A actions  a c go to  n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
-                match (self.log_shows("day"), self.day.is_some()) {
-                    (true, true) => "[ ] day  t today  ",
-                    (true, false) => "[ ] day  ",
-                    _ => "",
-                },
-                if self.log_shows("work") || self.log_shows("actions") { "Enter table  " } else { "" },
-            ),
+            Tab::Log => self.log_hint(tabs),
             Tab::Flow if self.qv.menu.is_some() => crate::actmenu::HINT.into(),
             Tab::Flow if self.qv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Flow if self.qv.detail => format!(
@@ -718,6 +727,7 @@ impl App {
                 Some(Ok(v)) => (focustab::page(v, self.p, w), vec![]),
             },
             (Tab::Log, None, _) => self.reading("the board files"),
+            (Tab::Log, Some(b), _) if self.log.days => (self.days_lines(b, w), vec![]),
             (Tab::Log, Some(b), _) => self.log_page(b, now, w),
             // A failed Prometheus read is the join's own error line, so only the first read waits.
             (Tab::Alerts, _, _) => match &self.alerts {
@@ -980,14 +990,13 @@ impl App {
                     at.extend(secs.into_iter().skip(1).map(|(_, s)| ("", s + base)));
                     l.extend(lines);
                 }
-                "history" => {
-                    let sel = b
-                        .rec
-                        .as_ref()
-                        .and_then(|r| r["date"].as_str())
-                        .unwrap_or("");
-                    l.extend(d.page(hub_core::day::history(&b.hist, sel).as_slice()).0);
-                }
+                "history" => l.push(crate::fit::clip_line(
+                    Line::styled(
+                        format!("HISTORY ({})  h lists the days", b.hist.len()),
+                        self.p.head(),
+                    ),
+                    w,
+                )),
                 _ => l.extend(self.log_fold(name, b, now, w)),
             }
         }
@@ -1033,6 +1042,37 @@ impl App {
 
     pub fn page_lines(&self, w: usize) -> Vec<Line<'static>> {
         self.body(w, None).0
+    }
+
+    /// The day list, its header then a row a day, the picked one highlighted.
+    fn days_lines(&self, b: &Boards, w: usize) -> Vec<Line<'static>> {
+        let d = crate::pagedraw::Draw::plain(self.p, w);
+        let mut l = d.own_grid(&hub_core::day::days_table(&b.hist));
+        if let Some(x) = l.get_mut(self.log.day_sel + 1) {
+            x.style = self.p.sel();
+        }
+        l
+    }
+
+    /// Log's open day list: it keeps its header and scrolls its rows to keep the selection in
+    /// view. False, with nothing drawn, when it is not open.
+    fn draw_history(&mut self, f: &mut Frame, area: Rect) -> bool {
+        if self.tab != Tab::Log || !self.log.days || self.boards.is_none() {
+            return false;
+        }
+        let lines = self.page_lines(area.width as usize);
+        let h = (area.height as usize).saturating_sub(1).max(1);
+        let n = lines.len().saturating_sub(1);
+        self.log.day_sel = self.log.day_sel.min(n.saturating_sub(1));
+        if self.log.day_sel < self.scroll {
+            self.scroll = self.log.day_sel;
+        } else if self.log.day_sel >= self.scroll + h {
+            self.scroll = self.log.day_sel + 1 - h;
+        }
+        let mut out: Vec<Line> = lines.iter().take(1).cloned().collect();
+        out.extend(lines.into_iter().skip(1 + self.scroll).take(h));
+        f.render_widget(Paragraph::new(out), area);
+        true
     }
 
     pub(super) fn draw_schedules(&mut self, f: &mut Frame, area: Rect) {
