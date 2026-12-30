@@ -4,10 +4,9 @@
 
 use serde::Serialize;
 
-use super::head;
 use crate::display::Shown;
 use crate::lanes::{Flow, MARKS};
-use crate::view::{clock, Ctl, Lanes, Part, Section, Tone};
+use crate::view::{clock, Ctl, Head, Lanes, Part, Section, Tone};
 
 /// What agent-web's Timeline reads: the choices its pickers offer, and the page.
 #[derive(Serialize, Debug)]
@@ -72,7 +71,7 @@ pub fn flow(f: Flow, now: i64) -> Vec<Section> {
     }
     vec![Section {
         id: "swimlanes",
-        head: head(Shown::title("Timeline"), None, Tone::Plain, &says),
+        head: Some(Head::new("Timeline", Tone::Plain, Some(&says))),
         parts,
     }]
 }

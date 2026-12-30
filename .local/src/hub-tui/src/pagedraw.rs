@@ -2,7 +2,7 @@
 //! charts and folds) as terminal lines: the drawer agent-web's `static/page.js` is on the web.
 //! A page's words and figures come from its description; this file only lays them out.
 
-use hub_core::view::{Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tone};
+use hub_core::view::{Bar, Chart, Head, Kind, Lanes, Mark, Part, Run, Section, Table, Tone, Unit};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -377,12 +377,14 @@ impl Draw<'_> {
         }
     }
 
-    /// A label with its runs' words wrapped beside it. A link has no click target here: the tab's
-    /// own key opens it.
+    /// A label with its runs' words wrapped beside it. A link beside other words is an action
+    /// with no click target here (the tab's own key opens it), so it is left out; a field whose
+    /// every run links keeps their words, since they are its value.
     fn field(&self, label: &str, runs: &[hub_core::view::Run]) -> Vec<Line<'static>> {
+        let all_linked = runs.iter().all(|r| r.href.is_some());
         let text: Vec<&str> = runs
             .iter()
-            .filter(|r| r.href.is_none())
+            .filter(|r| all_linked || r.href.is_none())
             .map(|r| r.text.full())
             .collect();
         let width = self.w.saturating_sub(LABEL + 3).max(20);
@@ -537,28 +539,30 @@ impl Draw<'_> {
             .collect()
     }
 
-    /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour,
-    /// the rest dim, a day with no figure as a gap mark, and the picked bar highlighted with its
-    /// words under the axis.
+    /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour
+    /// (a toned bar in its tone), the rest dim, a day with no figure as a gap mark, and the picked
+    /// bar highlighted with its words under the axis. Too narrow for every bar, it keeps the newest.
     fn chart(&self, c: &Chart, out: &mut Vec<Line<'static>>) {
-        if c.bars.iter().all(|b| b.none) {
+        let room = self.w.saturating_sub(9).max(1);
+        let bars = &c.bars[c.bars.len().saturating_sub(room)..];
+        if bars.iter().all(|b| b.none) {
             return;
         }
-        let max = c.bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
+        let max = bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
         // 160 web pixels are six terminal rows.
         let height = (c.height as usize * 6 / 160).max(1);
-        let step = if self.w >= 2 * c.bars.len() + 9 { 2 } else { 1 };
+        let step = if self.w >= 2 * bars.len() + 9 { 2 } else { 1 };
         out.push(self.line(vec![Span::styled(
             format!("  {}", c.name.full()),
             self.p.head(),
         )]));
         for row in (0..height).rev() {
-            out.push(self.chart_row(c, row, height, max, step));
+            out.push(self.chart_row(c, bars, row, height, max, step));
         }
-        let first = c.bars.first().map_or("", |b| b.bar_label.as_str());
-        let last = c.bars.last().map_or("", |b| b.bar_label.as_str());
-        let labels = if c.bars.len() > 1 {
-            let gap = (step * c.bars.len()).saturating_sub(first.len() + last.len() + 1);
+        let first = bars.first().map_or("", |b| b.bar_label.as_str());
+        let last = bars.last().map_or("", |b| b.bar_label.as_str());
+        let labels = if bars.len() > 1 {
+            let gap = (step * bars.len()).saturating_sub(first.len() + last.len() + 1);
             format!("{first}{}{last}", " ".repeat(gap))
         } else {
             first.to_string()
@@ -574,7 +578,7 @@ impl Draw<'_> {
                 self.p.dim(),
             )]));
         }
-        if let Some(b) = c.bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
+        if let Some(b) = bars.iter().find(|b| !c.sel.is_empty() && b.key == c.sel) {
             out.push(self.line(vec![Span::raw(format!("  {}", b.tip.full()))]));
         }
     }
@@ -633,18 +637,24 @@ impl Draw<'_> {
     fn chart_row(
         &self,
         c: &Chart,
+        bars: &[Bar],
         row: usize,
         height: usize,
         max: f64,
         step: usize,
     ) -> Line<'static> {
+        let figure = match c.unit {
+            Unit::Usd => agent_core::fmt::usd_est(max),
+            Unit::Ms => format!("{max:.0} ms"),
+            Unit::None => String::new(),
+        };
         let axis = if row == height - 1 {
-            format!("{:>7} ", agent_core::fmt::usd_est(max))
+            format!("{figure:>7} ")
         } else {
             " ".repeat(8)
         };
         let mut spans = vec![Span::styled(axis, self.p.dim())];
-        for b in &c.bars {
+        for b in bars {
             let units = |v: f64| v / max * height as f64;
             let all = bar_total(b);
             let mut fill = ((units(all) - row as f64).clamp(0.0, 1.0) * 8.0).round() as usize;
@@ -652,14 +662,18 @@ impl Draw<'_> {
             if row == 0 && fill == 0 && all > 0.0 {
                 fill = 1;
             }
-            let ch = if b.none && row == 0 {
-                '.'
-            } else {
-                BLOCKS[fill]
+            // A toned bar carries a mark of its own, so it reads with no colour too.
+            let ch = match b.tone {
+                _ if b.none && row == 0 => '.',
+                Tone::Warn | Tone::Bad if fill > 0 => 'x',
+                Tone::Dim if fill > 0 => '.',
+                _ => BLOCKS[fill],
             };
             let first = b.segs.first().map_or(0.0, |s| s.v);
             let style = if b.key == c.sel {
                 self.p.sel()
+            } else if b.tone != Tone::Plain {
+                self.style(b.tone)
             } else if units(first) >= row as f64 + 0.5 {
                 Style::new()
             } else {
@@ -691,7 +705,7 @@ fn short(text: &str, w: usize) -> String {
     }
 }
 
-/// A bar's height in dollars, its parts summed.
+/// A bar's height in its unit, its parts summed.
 fn bar_total(b: &hub_core::view::Bar) -> f64 {
     b.segs.iter().map(|s| s.v).sum()
 }
@@ -709,5 +723,26 @@ mod tests {
         );
         assert_eq!(short("repo / a workflow far too long for it", 24).len(), 37);
         assert_eq!(short("ns/job-with-a-long-enough-name", 24).len(), 30);
+    }
+
+    #[test]
+    fn a_field_keeps_linked_words_that_are_its_value_and_drops_an_action_link() {
+        use super::{Draw, Palette};
+        use hub_core::view::{Part, Run, Tone};
+        let said = |runs: Vec<Run>| -> String {
+            let d = Draw::plain(Palette { no_color: true }, 80);
+            let lines = d.parts_lines(&[Part::Field { label: "Run", runs }]);
+            lines.iter().map(|l| l.to_string()).collect()
+        };
+        let action = said(vec![
+            Run::new("12:00 ok", Tone::Plain),
+            Run::link("Open run", "https://x".into()),
+        ]);
+        assert!(
+            action.contains("12:00 ok") && !action.contains("Open run"),
+            "{action}"
+        );
+        let value = said(vec![Run::link("alpha-spend", "/alerts".into())]);
+        assert!(value.contains("alpha-spend"), "{value}");
     }
 }

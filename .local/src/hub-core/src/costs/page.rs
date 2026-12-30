@@ -10,7 +10,7 @@ use crate::links::{Kind as LinkKind, Link};
 use crate::table::{Row as _, Summary, Val};
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Meter, Opt, Part, Row, Run, Section,
-    Seg, Swatch, Switch, Table, Tile, Tone,
+    Seg, Swatch, Switch, Table, Tile, Tone, Unit,
 };
 
 mod burn;
@@ -242,7 +242,7 @@ fn sessions(b: &Board) -> Built {
     out.push(session_table(d, st));
     if let Some(s) = &d.series {
         out.push(Part::Chart(Chart {
-            id: "spend-series",
+            id: "spend-series".into(),
             go: "day",
             seek: None,
             name: Shown::note_kept(&format!("{}  {} in 30 days", s.session, s.total)),
@@ -251,6 +251,8 @@ fn sessions(b: &Board) -> Built {
             every: 7,
             bars: bars(&s.bars),
             legend: vec![],
+            unit: Unit::Usd,
+            phone: 0,
         }));
     }
     let f = &b.fleet_cost;
@@ -438,6 +440,7 @@ fn bars(v: &[crate::spend_history::Bar]) -> Vec<Bar> {
                     hue: OTHER,
                 },
             ],
+            tone: Tone::Plain,
         })
         .collect()
 }
@@ -482,7 +485,7 @@ fn spend_charts(b: &Board) -> Vec<Part> {
         },
     ];
     out.push(Part::Chart(Chart {
-        id: "spend-days",
+        id: "spend-days".into(),
         go: "day",
         seek: Some("sessions"),
         name: Shown::note_kept("$/day, last 30 days"),
@@ -491,13 +494,15 @@ fn spend_charts(b: &Board) -> Vec<Part> {
         every: 7,
         bars: bars(&h.chart),
         legend,
+        unit: Unit::Usd,
+        phone: 0,
     }));
     out.push(Part::Keys {
         keys: ", and . pick a day   v opens a session",
     });
     if !h.months.is_empty() {
         out.push(Part::Chart(Chart {
-            id: "spend-months",
+            id: "spend-months".into(),
             go: "",
             seek: None,
             name: Shown::note_kept("By month"),
@@ -506,6 +511,8 @@ fn spend_charts(b: &Board) -> Vec<Part> {
             every: 1,
             bars: bars(&h.months),
             legend: vec![],
+            unit: Unit::Usd,
+            phone: 0,
         }));
     }
     out

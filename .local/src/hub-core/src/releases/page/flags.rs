@@ -6,29 +6,31 @@
 
 use std::collections::HashMap;
 
-use super::{cut, head, pre};
+use super::{cut, pre};
 use crate::app_flags::{App, Page};
 use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::release_lists::{self, Flag};
-use crate::view::{Cell, Col, Ctl, Flip, Part, Row, Run, Section, Table, Tone};
+use crate::view::{Cell, Col, Ctl, Flip, Head, Part, Row, Run, Section, Table, Tone};
 
 /// The flags of a read: every app's on Releases > Flags, or `app`'s own on its page (no app
 /// column, and words for an app with no flag file beside its channels). `q` is the view the
 /// table's `rf` keys ask for.
 pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Section> {
-    let name = Shown::title("Flags");
     if let Some(e) = &p.error {
         return vec![Section {
             id: "flags",
-            head: head(name, None, Tone::Bad, ""),
+            head: Some(Head::new("Flags", Tone::Bad, None)),
             parts: vec![Part::line(e.full(), Tone::Bad)],
         }];
     }
     if app.is_some() && p.apps.is_empty() && p.links.is_empty() {
         return vec![Section {
             id: "flags",
-            head: head(name, Some("0".into()), Tone::Plain, ""),
+            head: Some(Head {
+                count: Some("0".into()),
+                ..Head::new("Flags", Tone::Plain, None)
+            }),
             parts: vec![none_here(&p.repo)],
         }];
     }
@@ -50,7 +52,10 @@ pub fn flags(p: &Page, q: &HashMap<String, String>, app: Option<&str>) -> Vec<Se
     parts.push(table);
     vec![Section {
         id: "flags",
-        head: head(name, Some(count), Tone::Plain, ""),
+        head: Some(Head {
+            count: Some(count),
+            ..Head::new("Flags", Tone::Plain, None)
+        }),
         parts,
     }]
 }

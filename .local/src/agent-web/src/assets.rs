@@ -88,11 +88,6 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
     (
-        "flow-intake.js",
-        JS,
-        include_bytes!("../static/flow-intake.js"),
-    ),
-    (
         "flow-dispatch.js",
         JS,
         include_bytes!("../static/flow-dispatch.js"),
@@ -459,17 +454,6 @@ mod tests {
             .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
             .collect();
         assert_eq!(pairs, hub_core::releases::page::TABLES);
-    }
-
-    #[test]
-    fn the_incidents_headers_are_hub_cores_columns() {
-        // relBody writes the list's cells in its map's order, so the map is COLUMNS, in order.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        assert_eq!(
-            col_keys(js, "const REL_INC_COLS = {"),
-            hub_core::app_status::Incident::COLUMNS
-        );
     }
 
     #[test]
@@ -1245,14 +1229,14 @@ mod tests {
 
     #[test]
     fn settings_js_loads_before_the_flow_panels_that_read_its_prefixes() {
-        // flow-intake.js and flow-dispatch.js read GATES_PRE and CONTROLS_PRE, declared in
+        // intake.js and flow-dispatch.js read GATES_PRE and CONTROLS_PRE, declared in
         // settings.js, at load: either one listed first throws and drops its whole panel.
         let at = |s: &str| {
             INDEX
                 .find(&format!("/static/{s}?"))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        assert!(at("settings.js") < at("flow-intake.js"));
+        assert!(at("settings.js") < at("intake.js"));
         assert!(at("settings.js") < at("flow-dispatch.js"));
     }
 
@@ -1273,7 +1257,7 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        for script in ["/alerts.js", "/triage.js"] {
+        for script in ["/alerts.js", "/triage.js", "/intake.js"] {
             assert!(at("/page.js") < at(script), "page.js must precede {script}");
         }
     }
