@@ -1,7 +1,7 @@
 //! Thin wrappers over the `tmux` CLI: list-panes, capture-pane, and the jump.
 //!
 //! Sessions live on several tmux SERVERS, one per socket (`hub`, `lab`, ... see
-//! `.local/src/tmux/servers.sh`). A bare `tmux` only reaches `$TMUX`'s server, or the
+//! `.local/src/fleet/src/tmx/`). A bare `tmux` only reaches `$TMUX`'s server, or the
 //! `default` socket from outside tmux, which does not exist here. So every call names
 //! its server with `-L`, and a target is `<server>/<session>:<window>`.
 

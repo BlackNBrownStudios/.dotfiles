@@ -367,13 +367,13 @@ __pycache__/
 # stow symlink into this repo, so the private overlay's tmux-servers/work.conf
 # deploys to a path that lands physically inside this checkout.
 #
-# It MUST deploy -- servers.sh discovers worlds by globbing $MANIFEST_DIR/*.conf,
+# It MUST deploy -- tmx discovers worlds by globbing $MANIFEST_DIR/*.conf,
 # so an undeployed manifest is a world that does not exist. And it must NOT be
 # committed here: client names and repo layouts are exactly what the private
 # overlay is for.
 .config/tmux-servers/work.conf
 
-# Per-machine world opt-out read by servers.sh/sessionizer.sh (world_hidden). Machine-local
+# Per-machine world opt-out read by tmx/sessionizer.sh (tmux-world). Machine-local
 # by definition, and the folded ~/.config link above would otherwise land it in this repo.
 .config/tmux-servers/hidden
 

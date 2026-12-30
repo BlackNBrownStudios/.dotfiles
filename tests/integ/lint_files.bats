@@ -13,11 +13,11 @@
 # Nothing failed. 153 is a plausible number, so the under-selection was invisible - the same
 # disease as an EMPTY input list (which tests/lint.sh already refuses), just wearing a
 # convincing disguise. That is what this file exists to stop coming back, and why the
-# assertions below NAME specific real scripts instead of asserting a count: a count is what
-# fooled everyone for months.
+# assertions below check each real script by path instead of asserting a count: a count is
+# what fooled everyone for months.
 #
 # Two halves:
-#   1. against the REAL repo - the regression itself, by name.
+#   1. against the REAL repo - the regression itself, path by path.
 #   2. against a throwaway fixture repo - the selection RULES, where a zsh/ruby/python/bats
 #      file can be planted without adding one to this tree.
 #
@@ -34,35 +34,33 @@ setup() {
   LINT_FILES="$REPO_ROOT/tests/lint-files.sh"
 }
 
-# ── half 1: the real repo, the regression by name ────────────────────────────
+# ── half 1: the real repo, the regression path by path ────────────────────────────
 
-@test "selects the EXTENSIONLESS bins that the old '*.sh' glob could never match" {
+@test "selects every EXTENSIONLESS sh-family bin, which the old '*.sh' glob could never match" {
   run "$LINT_FILES"
   assert_success
 
-  # Named on purpose, and NOT skipped when one is missing: a skip is how a check quietly
-  # stops checking. If one of these is renamed or retired, this test should go red and
-  # someone should edit the list - that is a five-second fix and a real signal.
-  assert_line '.local/bin/agentctl'
-  assert_line '.local/bin/dotfiles-deploy'
-  assert_line '.local/bin/dotfiles-drift'
-  assert_line '.local/bin/session-snapshot'
-  assert_line '.local/bin/tmx'
-  assert_line '.local/bin/skill-deploy'
-  assert_line '.local/bin/ask-resume'
+  # The expected bins come from the tree, read here without the selector: a hand list named
+  # tools that were later ported to Rust, and each port went red in the merge queue.
+  # Tracked symlinks (mode 120000) are left out: a ported bin links to a Rust build, and
+  # ticket links into the private overlay, so what stands behind one depends on the machine.
+  local mode _hash _stage path first seen=0
+  while read -r mode _hash _stage path; do
+    [ "$mode" != 120000 ] || continue
+    case "${path##*/}" in *.*) continue ;; esac
+    IFS= read -r first < "$REPO_ROOT/$path" || true
+    [[ "$first" =~ ^#!.*[/\ ](bash|sh)(\ |$) ]] || continue
+    assert_line "$path"
+    seen=$((seen + 1))
+  done < <(git -C "$REPO_ROOT" ls-files -s -- "$REPO_ROOT/.local/bin/")
 
-  # .local/bin/ticket is deliberately NOT pinned either way. It is tracked, but as a symlink
-  # into the private overlay (~/.dotfiles-private/.local/src/ticket/ticket), so it resolves
-  # on a box that has the overlay stowed and DANGLES in CI, in the container, and in a bare
-  # worktree. Asserting either outcome would make this test machine-dependent. The rule it
-  # exercises - a tracked path with nothing readable behind it is skipped, not emitted - is
-  # pinned deterministically in the fixture half below.
+  # Nothing found is this test's own fault, not a clean tree.
+  [ "$seen" -gt 0 ] || fail "no sh-family bin found under .local/bin"
 }
 
 @test "still selects the .sh and .bash files the old selector covered" {
   run "$LINT_FILES"
   assert_success
-  assert_line '.local/src/tmux/fleet.sh'
   assert_line 'tests/lint.sh'
   assert_line 'tests/helpers/sandbox.bash'
 }

@@ -12,7 +12,7 @@
 #                     Inside tmux it lands you in the new session AT ONCE; the fetch and
 #                     checkout then run in that session's first pane, where you can watch
 #                     them (and read any error), and the pane becomes your shell.
-#                     The session goes on the agent world (worlds.sh), and you hop there,
+#                     The session goes on the agent world (`tmux-world agents`), and you hop there,
 #                     whichever world you pressed the key in. --server opens it on that
 #                     tmux server instead; --detach opens it without going there. Together
 #                     they let a caller with no tmux of its own (fleet-dispatch, from a
@@ -92,7 +92,6 @@
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
-. "${SELF%/*}/worlds.sh" || exit 1
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/forge-pr.sh
 . "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
