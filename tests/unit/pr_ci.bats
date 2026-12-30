@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agent-core pr-ci: its infra and red runs over a PR's statusCheckRollup as gh returns it, and its gh-reading verbs steps
-# and regate end to end (their cases are the Rust tests of fleet src/pr_ci/jobs.rs).
+# agent-core pr-ci: its infra and red runs over a PR's statusCheckRollup as gh returns it (the cases of its gh-reading verbs steps
+# and regate are the Rust tests of fleet src/pr_ci/jobs.rs).
 # 2026-11-25: #3516, #3538 and #3576 read red with every job cancelled at ~617s on starved runners and
 # the aggregate `gate` failing on its cancelled needs; fleet-dispatch spent two fix-ci tries on each.
 
