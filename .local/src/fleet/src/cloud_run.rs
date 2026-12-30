@@ -23,7 +23,7 @@ const POLL_SEC: &str = "120"; // mechanism: a poll, since no event says a cloud 
 const SAY_MAX: usize = 200; // limit(size): one readable stderr line
 const URL_HEAD: &str = "https://claude.ai/code/";
 
-/// `schedules-sync prs <args>`: its exit and its stdout and stderr together.
+/// `schedules-sync prs <args>`: its exit and its stdout, or on failure its stderr when it wrote one.
 fn pr_store(args: &[&str]) -> (i32, String) {
     let o = crate::output(
         Command::new(crate::schedules::program())
@@ -33,9 +33,13 @@ fn pr_store(args: &[&str]) -> (i32, String) {
     );
     match o {
         Ok(o) => {
-            let mut b = o.stdout;
-            b.extend_from_slice(&o.stderr);
-            (crate::rc_of(o.status), String::from_utf8_lossy(&b).into())
+            let rc = crate::rc_of(o.status);
+            let said = if rc != 0 && !o.stderr.is_empty() {
+                o.stderr
+            } else {
+                o.stdout
+            };
+            (rc, String::from_utf8_lossy(&said).into())
         }
         Err(e) => (127, e.to_string()),
     }
