@@ -2,8 +2,8 @@
 # Sourced, never executed (SC2148).
 #
 # pr-ci.sh - the bash side of the one reading of a PR's statusCheckRollup, for every script that asks gh
-# whether a PR is red: fleet-dispatch (a parked review item's PR, own-parked-pr through forge-pr ci-steps and ci-regate) and the PR board
-# (pr-viewer.sh). The rule is Rust, fleet's src/pr_ci.rs, which says what ci, red and infra mean; pr_ci
+# whether a PR is red: fleet-dispatch (a parked review item's PR, own-parked-pr through forge-pr ci-steps and ci-regate); the PR board
+# (pr-viewer) calls the Rust directly. The rule is Rust, fleet's src/pr_ci.rs, which says what ci, red and infra mean; pr_ci
 # calls it. Here are its settings, exported because it reads them from the environment (the fleet crate embeds the three
 # it reads, build.rs PR_CI, for fleet-sessions and agent-land, which run no bash), and the gh reads it needs beside the rollup.
 #

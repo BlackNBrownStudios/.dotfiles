@@ -11,7 +11,6 @@
   ".config/waybar/webcam.sh": "the webcam device"
  },
  "sites": [
-  {"file":".local/src/tmux/pr-viewer.sh","by":"keeps: numbers the repos it lists, no figure","fns":{"cmd_list":1}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one server, not agent sessions","fns":{"session_count":1}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: made, kept, skipped and on-demand sessions and windows for its own log line","fns":{"cmd_ensure":8}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one remote host, not agent sessions","fns":{"_remote_rows":1}},

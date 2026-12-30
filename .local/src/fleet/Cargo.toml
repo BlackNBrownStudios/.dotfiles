@@ -88,6 +88,26 @@ path = "src/bin/questions.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "control-menu"
+path = "src/bin/control-menu.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-view"
+path = "src/bin/fleet-view.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "pr-viewer"
+path = "src/bin/pr-viewer.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "projects-finder"
+path = "src/bin/projects-finder.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "day-log"
 path = "src/bin/day-log.rs"
 required-features = ["front"]

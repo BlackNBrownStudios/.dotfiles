@@ -165,7 +165,7 @@ ign() {
       '^/\.local/src/installation_scripts$' '^/etc$' '^/\.config/karabiner$' '^/\.config/aerospace$'
   local p
   for p in .local/bin/dotfiles-deploy .local/bin/dotfiles-drift .local/lib/lab-feed.sh \
-           .config/shared-hooks/lab-roots.sh .local/src/tmux/fleet.sh; do
+           .config/shared-hooks/lab-roots.sh .local/src/tmux/editor.sh; do
     ! stow_ignored "$p" || fail "the public list wrongly excludes $p"
   done
   # and it DOES catch what it is meant to
