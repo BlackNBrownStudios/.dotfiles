@@ -103,16 +103,14 @@ start_items() {
   # the work moved or waits, nothing failed. room_pick_back took each off the read's picks, so room_flush caps it to 0 naming this,
   # on a trainee or batch floor too, which settles nothing here.
   if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ]; then
-    local other=$(( taken - late_held - slot_held - live_held ))
-    why=''
+    local other=$(( taken - late_held - slot_held - live_held )) why=''
     [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
     [ "$late_held" -eq 0 ] || why+="${why:+, and }$late_held queue item(s) this pass picked wait on a hold set after the pick"
     [ "$slot_held" -eq 0 ] || why+="${why:+, and }$slot_held queue item(s) this pass picked wait for a free worktree slot"
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
     elif [ "$other" -gt 0 ]; then why+=", and another start took $other"; fi
     # A full slot pool is a fault for wt gc to clear, so it is BLOCKED (amber) as pick_stop settles a pick it holds, never a green NOOP.
-    room_held=$why   # room_flush names it
-    [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ] || return 0   # a floor's pass settles on its own
+    room_held=$why; [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ] || return 0   # room_flush names it; a floor's pass settles on its own
     if [ "$slot_held" -eq 0 ]; then settle NOOP "$why"; else held_settle "$why"; fi
   fi
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0

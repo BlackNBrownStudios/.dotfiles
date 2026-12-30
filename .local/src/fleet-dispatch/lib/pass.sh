@@ -67,8 +67,7 @@ room_record() {
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
   [ -z "$runnable" ] || room_picks=0 room_held='' room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
-  [ "$3" = 0 ] || room_picks=''   # beside launches: no pick yet is no read of the room (room_flush)
-  room_base=$room_picks   # what room_pick_back returns to
+  [ "$3" = 0 ] || room_picks=''; room_base=$room_picks   # beside launches: no pick yet is no read of the room (room_flush); room_pick_back's floor
 }
 
 # room_pick_back -- a pick round_picks counted in room_picks that a hold then kept from starting (start_item_done's rc 4: another
@@ -76,11 +75,7 @@ room_record() {
 # it leaves the count, back to room_base at the most: room_flush caps the line to 0 and names the hold start_items set. Why: counted,
 # the line kept its room with held null while the same live item was picked and refused on every read, 96 of 416 reads with
 # room and a runnable item from 2026-12-29 (razer, ar-11699 live on cachyos-x8664-main), the tail of close_to_start_p90_s (ar-12284).
-room_pick_back() {
-  [[ "${room_picks:-}" =~ ^[1-9][0-9]*$ ]] || return 0   # mechanism: no pick counted is none to give back
-  room_picks=$(( room_picks - 1 ))
-  [ "$room_picks" -gt 0 ] || room_picks=${room_base-0}
-}
+room_pick_back() { [[ "${room_picks:-}" =~ ^[1-9][0-9]*$ ]] || return 0; room_picks=$(( room_picks - 1 )); [ "$room_picks" -gt 0 ] || room_picks=${room_base-0}; }
 
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
 # (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included, one a hold kept from starting not:
