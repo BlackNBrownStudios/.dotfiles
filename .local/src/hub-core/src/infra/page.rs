@@ -459,12 +459,9 @@ fn waiting_count(rows: &[&Queued], t: &Summary) -> String {
     }
 }
 
-/// The waiting jobs table (section `waiting`, and a pool page's waiting jobs), the longest wait
-/// first: what each needs, who can take it and about when it starts there (`Queued::starts`, `-`
-/// with no usual time); one nobody can take is red. `name` is its head.
-pub fn queued_table(rows: &[Queued], v: &View, name: &str) -> Table {
-    let (shown, t) = v.summary(rows);
-    let cols = vec![
+/// The waiting table's columns, in draw order.
+fn queued_cols() -> Vec<Col> {
+    vec![
         Col::new("job", "job", false, 0).capped(44),
         Col::new("pool", "pool", false, 5),
         Col::new("ref", "ref", false, 4),
@@ -473,44 +470,59 @@ pub fn queued_table(rows: &[Queued], v: &View, name: &str) -> Table {
         Col::new("needs", "needs", false, 7),
         Col::new("can", "can run on", false, 3).flex(14),
         Col::new("starts", "starts", false, 2),
-    ];
+    ]
+}
+
+/// Who can take a waiting job: the runners that fit it, GitHub for a hosted label, else nobody.
+fn queued_can(q: &Queued) -> String {
+    if !q.can.is_empty() {
+        (q.can.iter())
+            .map(|f| format!("{} ({})", f.host, f.state))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else if q.labels.is_empty() {
+        "-".into()
+    } else if q.hosted {
+        "GitHub".into()
+    } else {
+        "nobody".into()
+    }
+}
+
+/// One waiting job's row; `pool_href` links its pool cell.
+fn queued_row(q: &Queued, pool_href: Option<String>) -> Row {
     let dash = |s: String| if s.is_empty() { "-".into() } else { s };
+    let tone = if q.stuck { Tone::Bad } else { Tone::Plain };
+    let can = queued_can(q);
+    let starts = match q.starts {
+        None => "-".into(),
+        Some(0) => format!("now {}", q.at),
+        Some(s) => format!("in {} {}", dur_secs(s as f64), q.at),
+    };
+    Row::of(vec![
+        Cell::tone(&q.job, tone),
+        Cell {
+            href: pool_href,
+            ..Cell::new(&dash(q.pool.clone()))
+        },
+        Cell::new(&dash(q.reference())),
+        Cell::new(&q.n.to_string()),
+        Cell::new(&dur_secs(q.wait as f64)),
+        Cell::new(&dash(q.labels.join(", "))),
+        Cell::tone(&can, tone),
+        Cell::new(&starts),
+    ])
+}
+
+/// The waiting jobs table (section `waiting`, and a pool page's waiting jobs), the longest wait
+/// first: what each needs, who can take it and about when it starts there (`Queued::starts`, `-`
+/// with no usual time); one nobody can take is red. `name` is its head.
+pub fn queued_table(rows: &[Queued], v: &View, name: &str) -> Table {
+    let (shown, t) = v.summary(rows);
     let rows_out = shown
         .iter()
         .enumerate()
-        .map(|(i, q)| {
-            let tone = if q.stuck { Tone::Bad } else { Tone::Plain };
-            let can = if !q.can.is_empty() {
-                (q.can.iter())
-                    .map(|f| format!("{} ({})", f.host, f.state))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            } else if q.labels.is_empty() {
-                "-".into()
-            } else if q.hosted {
-                "GitHub".into()
-            } else {
-                "nobody".into()
-            };
-            let starts = match q.starts {
-                None => "-".into(),
-                Some(0) => format!("now {}", q.at),
-                Some(s) => format!("in {} {}", dur_secs(s as f64), q.at),
-            };
-            Row::of(vec![
-                Cell::tone(&q.job, tone),
-                Cell {
-                    href: link(&t, i, "pool"),
-                    ..Cell::new(&dash(q.pool.clone()))
-                },
-                Cell::new(&dash(q.reference())),
-                Cell::new(&q.n.to_string()),
-                Cell::new(&dur_secs(q.wait as f64)),
-                Cell::new(&dash(q.labels.join(", "))),
-                Cell::tone(&can, tone),
-                Cell::new(&starts),
-            ])
-        })
+        .map(|(i, q)| queued_row(q, link(&t, i, "pool")))
         .collect();
     Table {
         pre: pre("queued"),
@@ -523,7 +535,7 @@ pub fn queued_table(rows: &[Queued], v: &View, name: &str) -> Table {
             says: None,
             fold: None,
         }),
-        cols,
+        cols: queued_cols(),
         rows: rows_out,
         empty: Some(Shown::note_kept("Nothing waiting.")),
         view: Some(t),
