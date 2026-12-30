@@ -114,6 +114,12 @@ mod tests {
         section(&[Shown::note("queue: down")], &kept, table, "2026-11-09")
     }
 
+    #[test]
+    fn its_columns_are_the_phone_cards_columns_in_order() {
+        let keys: Vec<String> = cols().into_iter().map(|c| c.key.to_string()).collect();
+        assert_eq!(keys, crate::tasks::WORK.columns);
+    }
+
     fn table(s: &Section) -> &Table {
         s.parts
             .iter()

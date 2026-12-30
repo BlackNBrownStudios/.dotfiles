@@ -523,13 +523,14 @@ const schedules = {
 // live-sized table, and its pager; work.test.mjs pins how page.js and work.js draw it.
 const WORK_SHOWN = pageRows("work");
 const WORK_TOTAL = 3235;
-const WORK_TABLE = { ...table(WORK_TOTAL, TASK_COLS, [], { project: PROJECTS.slice(0, 5), type: ["fix", "feat", "chore"] }), pager: { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN } };
+const WORK_COLS = ["type", "title", "project", "pr", "status", "plan", "cost", "finished"]; // hub_core::tasks::WORK
+const WORK_TABLE = { ...table(WORK_TOTAL, WORK_COLS, [], { project: PROJECTS.slice(0, 5), type: ["fix", "feat", "chore"] }), pager: { page: 1, pages: Math.ceil(WORK_TOTAL / WORK_SHOWN), per: WORK_SHOWN } };
 const WORK_STATE = { failed: "bad", cancelled: "dim", done: "ok" };
 const WORK_NAMES = { type: "kind", title: "what", status: "state", finished: "when" };
 const logWork = {
   table: WORK_TABLE,
   page: [{ id: "work", parts: [{ kind: "table", pre: "", id: "work", hint: "search, or project:notes status:failed type:fix", view: WORK_TABLE, empty: shown("note", "No work matches."),
-    cols: vcols(["type", "title", "project", "pr", "status", "plan", "cost", "finished"], ["cost", "finished"]).map((c) => ({ ...c, name: WORK_NAMES[c.key] || c.name, ...(c.key === "title" ? { flex: 20 } : {}) })),
+    cols: vcols(WORK_COLS, ["cost", "finished"]).map((c) => ({ ...c, name: WORK_NAMES[c.key] || c.name, ...(c.key === "title" ? { flex: 20 } : {}) })),
     rows: Array.from({ length: WORK_SHOWN }, (_, i) => { const st = pick(["failed", "cancelled", "done", "done", "done"], i); return vrow([{ v: pick(["fix", "feat", "chore"], i), tone: "dim" }, TEXT[i % TEXT.length], pick(PROJECTS, i), { v: `.dotfiles#${1580 + i}`, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1" }, { v: st, tone: WORK_STATE[st] }, { v: i % 3 ? "" : `${SLUGS[i % SLUGS.length]} P${1 + (i % 9)}`, tone: "dim" }, `$${(1.25 * i).toFixed(2)}`, { v: iso(ago(30 + i * 90)).slice(5, 16).replace("T", " "), tone: "dim" }]); }) }] }],
 };
 // Log's Actions: the section hub_core::actions::page describes, as agent-web's feed.rs answers it;

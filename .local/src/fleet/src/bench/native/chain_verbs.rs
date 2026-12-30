@@ -117,7 +117,7 @@ fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
     };
     let mut out = kpi::Obj::new();
     for k in kpi::split(keys) {
-        kpi::put(&mut out, k, g.graded(k, g.counted_row(k), t));
+        crate::json::put_key(&mut out, k, g.graded(k, g.counted_row(k), t));
     }
     Value::Obj(out)
 }

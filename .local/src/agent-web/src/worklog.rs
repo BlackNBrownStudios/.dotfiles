@@ -41,6 +41,7 @@ fn shown(items: &[Item], errors: &[Shown], q: &Q, today: NaiveDate) -> Value {
     let (mut kept, mut table) = view.summary(&inside);
     table.states.clear();
     table.legend = None;
+    table.drawn_as(&tasks::WORK);
     table::page(
         &mut kept,
         &mut table,

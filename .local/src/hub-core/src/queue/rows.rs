@@ -269,6 +269,7 @@ impl crate::table::Row for QueueRow<'_> {
     const FACETS: &'static [&'static str] = &["project", "priority"];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["project", "state", "hold"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = crate::vocab::QUEUE;
 
     fn val(&self, col: &str) -> crate::table::Val {
