@@ -4,9 +4,10 @@ use super::*;
 use crate::admission;
 
 /// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
-/// as needed) and wake the triager. A line already in the inbox ([`inbox_twin`]) is not written
-/// twice, so a writer that stopped part way can run again. Returns the sheet and the inbox line
-/// that holds `block`: its first line, or the twin it kept.
+/// as needed) and wake the triager. A line already in the inbox is not written twice, so a writer
+/// that stopped part way can run again; an older line of the same cause ([`inbox_twin`]) is
+/// replaced where it stands, so a fault raised to high reaches the board. Returns the sheet and
+/// the inbox line that holds `block`.
 pub(crate) fn inbox_put(
     p: &Profile,
     proj_dir: &Path,
@@ -16,10 +17,15 @@ pub(crate) fn inbox_put(
     let path = ensure_task_sheet(proj_dir, name)?;
     let content = fs::read_to_string(&path)?;
     let first = block.first().map_or("", |b| b.trim_end());
-    if let Some(twin) = inbox_twin(&sheet::inbox_lines(&content), first) {
-        return Ok((path, twin));
-    }
-    write_sheet(&path, &sheet::put_in_inbox(&content, block))?;
+    let next = match inbox_twin(sheet::inbox_lines(&content), first) {
+        Some(twin) if twin.raw == first => return Ok((path, twin.raw)),
+        Some(twin) => {
+            eprintln!("replaces the inbox line of its cause: {}", twin.raw.trim());
+            sheet::replace_line(&content, &twin, block)
+        }
+        None => sheet::put_in_inbox(&content, block),
+    };
+    write_sheet(&path, &next)?;
     inbox_changed(p);
     Ok((path, first.to_string()))
 }
