@@ -414,8 +414,7 @@ impl Add<'_> {
         Ok(clock::utc_z(clock::now()))
     }
 
-    /// A promote's row whose newest item went back to it holding work a new item would lose (a PR, a pushed
-    /// branch, a salvage, a reviewed PR): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
+    /// A promote's row whose newest item went back to it holding what a new item would lose (owners::carries_work): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
     /// for new work, so it files a new one.
     fn returned_work(&self) -> Option<Promoted> {
         let row = self.from.strip_prefix("board:")?;
@@ -425,9 +424,7 @@ impl Add<'_> {
         let f = owners::row_last_done(self.dir, row)?;
         let field = |k: &str| store::field(&f, k);
         // review_pr: a validate item's work is the PR it reviews, kept with its verdict (ar-12008).
-        let work = ["pr", "branch", "salvage", "review_pr"]
-            .iter()
-            .any(|k| !field(k).is_empty());
+        let work = owners::carries_work(&field);
         let returned = field("status") == "cancelled" && field("end_reason") == "returned";
         (returned && work).then(|| Promoted {
             slug: field("slug"),

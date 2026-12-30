@@ -252,7 +252,7 @@ pub struct Admit<'a> {
     /// The gates holding a row the phase takes in Waiting: the add waits on them too, filed as that row.
     pub held: &'a str,
     /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
-    /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
+    /// on its author).
     pub queue_holds: bool,
 }
 
