@@ -134,6 +134,8 @@ BUILD_TREE=$BUILD_DIR
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
@@ -637,7 +639,7 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev now crate bins member b rel out rc left deadline how key new crates pkgs=''
+  local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
@@ -649,12 +651,7 @@ build_at() {
   local synced=''
   while IFS=$'\t' read -r crate bins member; do
     [ -n "$crate" ] || continue
-    # An after build takes <rev> anew as it starts, so a merge a pass pulled while the round built an earlier crate is in
-    # it: razer-laptop's 19:54 agent-web build missed #7475, merged 19:34, as its round kept the rev it started with (ar-12217).
-    if [ "$2" = after ] && now=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && [ "$now" != "$rev" ]; then
-      rev=$now synced=''
-      key=$(build_key "$rev")
-    fi
+    [ "$2" != after ] || after_head "$1"
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -678,11 +675,7 @@ build_at() {
     if [ "$rc" -eq 0 ]; then
       new=''
       for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
-      # An after build goes in place and restarts its unit as it ends, so a later crate's slow, failed or killed build holds
-      # none of it back: hp-victus's fleet fronts built at 12:14 waited for a hub build oomd killed at 12:23 (ar-11420), and
-      # razer-laptop's agent-web built at 18:23 was restarted at 18:48, once the round's last crate ended (ar-12217).
-      # relink_moved first, so a link still into a member's old target runs this build when its unit restarts.
-      [ "$2" != after ] || { BUILT=$new install_built; relink_moved; restart_built <<<"${new%$'\n'}"; }
+      [ "$2" != after ] || after_installed "$new"
       BUILT+=$new
     elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
@@ -871,28 +864,6 @@ restart_built() {
     ! restart_stale "$bin.service" "$target" "$bin" || deploy_check "$crate"
   done
   restart_panes ${targets[@]+"${targets[@]}"}
-}
-
-# after_round -> what build_at (which installs and restarts each build as it ends, at the HEAD of that moment), link_unlinked,
-# relink_moved, restart_built (for each tool this round did not build: a unit older than the binary on disk) and
-# attach_timers say for the after tools (rust_targets) at the
-# public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
-# pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
-# the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
-# the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). 77: a build gave way (after_named).
-after_round() {
-  local BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
-  git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1 || return 0
-  rm -f "$BUILD_TREE/failed"
-  [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
-  build_at HEAD after
-  keep_failed
-  [ -n "$BUILD_NAMES" ] || link_unlinked # the installer links what it asked for
-  relink_moved
-  restart_built < <(rust_targets HEAD after | grep -vxF -f <(printf '%s' "$BUILT"))
-  [ -z "$REBUILT" ] || attach_timers
-  [ -z "$YIELDED" ] || return 77
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
