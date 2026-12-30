@@ -602,7 +602,7 @@ fn page_calls(
                 .iter()
                 .filter_map(|c| c.cost)
                 .fold(None, |a, x| Some(a.unwrap_or(0.0) + x)),
-            p50_ms: nearest_rank(&ms, 50),
+            p50_ms: agent_core::percentile(&ms, 50).copied(),
         }
     };
     PageCalls {

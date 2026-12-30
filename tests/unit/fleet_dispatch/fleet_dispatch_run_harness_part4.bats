@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 168 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_harness'
 
@@ -78,7 +77,7 @@ load 'fleet_dispatch_run_harness'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item mm-log on razer-laptop'
   [ -n "$(qitem queued mm-log)" ] || fail "the item that ssh-es to the mac-mini left the queue: $output"
-  assert_output --partial 'it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
+  assert_output --partial 'it needs a host that trusts only fleet clients, such as the fleet lease holder, the mac-mini or the Android emulator host (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item mm-log --host razer-laptop
   assert_output --partial 'mm-log stays queued: it needs a host that trusts only fleet clients'
   [ -n "$(qitem queued mm-log)" ] || fail "the refused hand start moved the item: $output"

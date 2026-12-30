@@ -128,7 +128,6 @@ fn boards() -> Boards {
 fn log_app(tx: Sender<Msg>) -> App {
     let mut a = with_tx(Tab::Log, tx);
     a.boards = Some(boards());
-    a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.actions_read.busy = true;
     a

@@ -49,6 +49,11 @@ pub fn env_dir(var: &str, name: &'static str) -> PathBuf {
     crate::paths::env_path(var).unwrap_or_else(|| path(name))
 }
 
+/// The dispatcher's state directory.
+pub fn dispatch_dir() -> PathBuf {
+    env_dir("FLEET_DISPATCH_DIR", "dispatch")
+}
+
 /// The store `name` under a given `home` (`<home>/.agent/<name>`), for a caller that holds an
 /// injected home instead of this process's, as `paths::state_under` is for the state home. It does
 /// not read `$AGENT_STORE_DIR`, which belongs to this process: a caller with an injected home is a
@@ -86,6 +91,12 @@ macro_rules! store_write_dir {
     ($name:expr) => {
         $crate::store::write_dir($name, env!("CARGO_MANIFEST_DIR"), file!())
     };
+}
+
+/// The writers of store `name` as the registry spells them: checkout-relative paths, `private:` for
+/// the overlay's. A caller that runs a store's writer finds it here, not by a path of its own.
+pub fn writers_of(name: &str) -> Result<Vec<String>> {
+    writers(registry(), name)
 }
 
 /// The store's writers as the registry spells them, or an error for an unknown store.

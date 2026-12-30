@@ -55,7 +55,7 @@ pub fn summed(evals: &[&Eval]) -> Option<Summed> {
 
 /// Whether a fleet-bench row is one harness and model's: its run type takes the harness and it
 /// names the model by its `alias` or its whole name (`names_eval`). A blank alias joins none.
-pub fn joins(e: &Eval, harness: &str, alias: &str, model: &str) -> bool {
+fn joins(e: &Eval, harness: &str, alias: &str, model: &str) -> bool {
     takes(e, harness) && names_eval(e, alias, model)
 }
 

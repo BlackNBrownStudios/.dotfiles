@@ -1,4 +1,4 @@
-//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window, the
+//! fleet-bench models (native/models_run.rs models_json): the queue items finished in the window, the
 //! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
 //! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
 //! the scorecard cuts from those rows (models_section,
@@ -9,7 +9,7 @@
 //! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
 use super::board;
-use super::items::sids;
+use super::items::{landed as is_landed, sids};
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
 use crate::json::{self, count, text, Value};
@@ -199,10 +199,6 @@ fn scan(t: &str) -> Vec<String> {
         }
     }
     out
-}
-
-fn is_landed(v: &Value) -> bool {
-    v.at("outcome").as_str() == Some("landed")
 }
 
 fn canary(v: &Value) -> bool {

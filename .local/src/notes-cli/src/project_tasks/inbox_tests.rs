@@ -3,6 +3,7 @@ mod closest;
 mod edits;
 mod file_steps;
 mod folds;
+mod human_drops;
 mod overlaps;
 mod owners;
 mod triage_off;

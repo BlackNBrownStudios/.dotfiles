@@ -4,7 +4,7 @@
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
-//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
+//! runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
 //! P270's (promote.rs).
 
 use super::reads;
@@ -44,7 +44,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("run-log", crate::dispatch::ladder::run_log_verb),
     ("run-result", crate::dispatch::ladder::run_result_verb),
     ("run-oomed", crate::dispatch::hostlive::run_oomed_verb),
-    ("canary-close", crate::dispatch::canary::canary_close_verb),
     ("item-end", crate::dispatch::runend::item_end_verb),
     ("record-end", crate::dispatch::runend::record_end_verb),
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
@@ -213,10 +212,19 @@ fn stopped(args: &[String]) -> i32 {
     rc
 }
 
+/// The factory definition's directory ([`agent_core::factory::dir`]), or a held script's `AGENT_FACTORY_DIR`.
+pub(crate) fn definition_dir() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(held) = crate::test_util::calls::var("AGENT_FACTORY_DIR") {
+        return held.into();
+    }
+    agent_core::factory::dir()
+}
+
 /// stage-hold.sh: the pipeline's arrows with an agent-hold resource, as (stage, resource); None while the
 /// factory definition does not load.
 fn arrows() -> Option<Vec<(String, String)>> {
-    let reg = agent_core::stages::read().ok()?;
+    let reg = agent_core::stages::read_at(&definition_dir()).ok()?;
     Some(
         reg.arrows
             .into_iter()
@@ -266,13 +274,18 @@ pub(super) fn held(stage: &str) -> bool {
     held_line(stage).is_some()
 }
 
+/// Whether hold RES is free for every caller; an agent-hold that cannot answer reads as held.
+pub(super) fn hold_free(res: &str) -> bool {
+    stage_held(&hold_bin(), res, Some(res), &["--no-caller"]).is_none()
+}
+
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
 fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
     let Some(res) = res else {
         return Some(format!(
             "held: {stage} since - by stage-registry: the pipeline of {}/factory.json names no hold for it, so its switch cannot be read",
-            agent_core::factory::dir().display()
+            definition_dir().display()
         ));
     };
     let out = crate::output(

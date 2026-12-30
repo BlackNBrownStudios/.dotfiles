@@ -6,7 +6,7 @@ use super::{
     due::{self, DAY},
     Inputs,
 };
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::json::{self, tonumber, Value};
 use crate::jsonl;
 use crate::session_outcomes::{pr, reads};
@@ -124,7 +124,7 @@ impl Inputs {
 
 /// Where transcripts are: `SO_TRANSCRIPT_ROOTS`, colon-separated, else every account's projects dir.
 fn roots() -> Vec<PathBuf> {
-    let named = var("SO_TRANSCRIPT_ROOTS");
+    let named = env_set("SO_TRANSCRIPT_ROOTS");
     let mut all: Vec<PathBuf> = match &named {
         Some(list) => list.split(':').map(PathBuf::from).collect(),
         None => std::fs::read_dir(agent_core::session::home())

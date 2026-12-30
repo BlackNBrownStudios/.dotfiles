@@ -52,6 +52,15 @@ The rules:
    still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
    title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
    cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
+5. size: a change that deletes script code lines (bash or Python, net, under .local, the tools of rule 3's `port` lines left out) and adds
+   `floor` Rust code lines or more (under .local/src, tests left out) fails when it adds more than `size` (RATIO_CONF)
+   Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
+   change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
+   rule 3 did not see them (plan how-is-our-bash-misty-quasar, 2026-12-29).
+6. oversize: OVERSIZE, the bash files over 40 code lines that are not bootstrap with each one's code lines, may not
+   name a path it does not name at REV or raise a path's count, whatever the title; no list at REV skips the rule and
+   says so. Why: tests/integ/tree_scans.bats lets a listed file be as long as its count, so a path added or a count
+   raised would let bash grow; the list only shrinks (ar-11685).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -92,6 +101,7 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 RATIO_CONF = ".config/port-ratchet/ratio.conf"
+OVERSIZE = "tests/bash-oversize.baseline"
 CASE = re.compile(r"^@test ", re.M)
 # The suite name of each tool; agentctl-session-outcomes keeps its own under session_outcomes.
 SUITES = {t.removeprefix("agentctl-").replace("-", "_"): t for t in TOOLS}
@@ -109,6 +119,13 @@ def is_shell(path, text):
         return True
     first = text.split("\n", 1)[0]
     return first.startswith("#!") and re.search(r"\b(?:ba)?sh\b", first) is not None
+
+
+def is_python(path, text):
+    if path.endswith(".py"):
+        return True
+    first = text.split("\n", 1)[0]
+    return first.startswith("#!") and "python" in first
 
 
 def code_line(line):
@@ -216,25 +233,46 @@ def tool_cases(root, files, rev=None):
 
 
 def ratio_conf(text):
-    """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)})."""
-    ratio, floor, ports = None, 0, {}
+    """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)}, size)."""
+    ratio, floor, ports, size = None, 0, {}, None
     for raw in text.splitlines():
         w = raw.split("#", 1)[0].split()
         if w[:1] == ["ratio"] and len(w) == 2:
             ratio = float(w[1])
         elif w[:1] == ["floor"] and len(w) == 2:
             floor = int(w[1])
+        elif w[:1] == ["size"] and len(w) == 2:
+            size = float(w[1])
         elif w[:1] == ["port"] and len(w) == 5 and w[1] in TOOLS:
             ports[w[1]] = (int(w[2]), int(w[3]), w[4].rstrip("/") + "/")
         elif w:
-            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'floor <n>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
-    return ratio, floor, ports
+            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
+    return ratio, floor, ports, size
 
 
 def port_counts(root, files, rev, ports):
     """tool -> (Rust code lines under its crate dir, its bash code lines) over <files> at <rev>."""
     bash = tool_lines(root, files, rev, code=True)
     return {t: (sum(1 for _ in crate_code_lines(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
+
+
+def pr_size(root, files, rev, ports):
+    """(Rust code lines under .local/src, shell and Python code lines under .local) of <files> at <rev>,
+    leaving out the tools a `port` line names (rule 3 holds those) and test code. A Python helper a port
+    deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026)."""
+    crates = [d for _, _, d in ports.values()]
+    rust = sum(1 for p, _ in crate_code_lines(root, files, rev, ".local/src/") if not any(p.startswith(d) for d in crates))
+    bash = 0
+    for path in files:
+        parts = path.split("/")
+        if parts[0] != ".local" or path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
+            continue
+        if len(parts) > 2 and parts[1] in ("src", "bin") and parts[2] in ports:
+            continue
+        text = read_at(root, path, rev)
+        if text is not None and (is_shell(path, text) or is_python(path, text)):
+            bash += sum(1 for ln in text.splitlines() if code_line(ln))
+    return rust, bash
 
 
 def ratio_findings(root, base, files, now_c, then_c):
@@ -251,11 +289,17 @@ def ratio_findings(root, base, files, now_c, then_c):
     if text is None:
         return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
     try:
-        ratio, floor, ports = ratio_conf(text)
+        ratio, floor, ports, size = ratio_conf(text)
     except ValueError as e:
         return out, f"{e} (at {base}), the ratio rule skipped"
     if ratio is None:
         return out, f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
+    if size is not None:
+        (rust_now, bash_now), (rust_then, bash_then) = pr_size(root, now_c, None, ports), pr_size(root, then_c, base, ports)
+        added, gone = rust_now - rust_then, bash_then - bash_now
+        if gone > 0 and added >= floor and added > size * gone:
+            out.append(f"size: Rust +{added} code lines against script -{gone}, {added / gone:.1f}x here, over {size:g}x. A port deletes "
+                       f"the script it replaces and writes at most {size:g} Rust lines per script line; cut the Rust (use the agent-core and fleet helpers) or delete more bash")
     ports = {t: v for t, v in ports.items() if any(p.startswith(v[2]) for p in now_c + then_c)}
     head, cut_now, cut_then = (port_counts(root, files, None, ports), port_counts(root, now_c, None, ports),
                                port_counts(root, then_c, base, ports))
@@ -329,6 +373,51 @@ def self_test_cases(root, put, commit, run, against):
     return checks
 
 
+def size_controls(put, commit, against, run, code):
+    """self_test's controls on rule 5: bash deleted against Rust added outside the `port` tools."""
+    checks = []
+    osh, ors = ".local/src/other/o.sh", ".local/src/fleet/src/other/o.rs"
+    sh = lambda n: "#!/usr/bin/env bash\n" + "".join(f"o{i}() {{ :; }}\n" for i in range(n))
+    put(RATIO_CONF, "ratio 7.5\nsize 4\nfloor 10\nport fleet-dispatch 10 0 .local/src/fleet/src/dispatch\n")
+    put(osh, sh(20))
+    commit("size base")
+    put(ors, code(60))
+    checks.append(("size: Rust over the floor with no bash deleted is no port and passes", against() == 0))
+    commit("rust only")
+    put(osh, sh(10))
+    put(ors, code(60) + code(50, "h"))
+    rc, out = run("--base", "HEAD")
+    checks.append(("size: a change porting over the bar fails, naming both counts",
+                   rc == 1 and "size: Rust +50 code lines against script -10, 5.0x here" in out))
+    put(ors, code(60) + code(40, "h"))
+    checks.append(("size: a change porting at the bar passes", against() == 0))
+    opy = ".local/lib/o.py"
+    put(opy, "".join(f"x{i} = {i}\n" for i in range(10)))
+    commit("python helper")
+    put(opy, "# a comment is no code line\n")
+    put(osh, sh(9))
+    put(ors, code(60) + code(40, "h") + code(40, "p"))
+    checks.append(("size: a deleted Python helper counts as script ported (40 against 1 shell + 10 Python)", against() == 0))
+    put(opy, "".join(f"x{i} = {i}\n" for i in range(10)))
+    put(osh, sh(10))
+    put(ors, code(60) + code(9, "h"))
+    put(osh, sh(1))
+    checks.append(("size: Rust under the floor passes", against() == 0))
+    put(ors, code(60) + code(40, "h"))
+    put(".local/src/fleet/src/dispatch/m.rs", code(16) + code(80, "p"))
+    put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+    put(osh, sh(10))
+    rc, out = run("--base", "HEAD")
+    checks.append(("size: a port tool's own dirs are left to rule 3", rc == 1 and "size:" not in out))
+    put(ors, code(60))
+    put(osh, sh(20))
+    put(".local/src/fleet/src/dispatch/m.rs", code(16))
+    put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+    put(RATIO_CONF, "ratio 7.5\nsize abc\n")
+    checks.append(("size: a change writing a bad size line fails", against() == 1))
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -338,7 +427,8 @@ def self_test():
     lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
-    bad conf line fails, and a bad or missing conf at the base skips."""
+    bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the oversize
+    list or a count raised fails, a dropped path or lowered count passes, and no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -451,17 +541,60 @@ def self_test():
                        rc == 1 and "this change ports at 12.0x" in out))
         put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
         put(drs, code(16))
+        checks += size_controls(put, commit, against, run, code)
         put(RATIO_CONF, "ratio 7.5\nfloor ten\n")
         checks.append(("a change writing a bad ratio conf line fails", against() == 1))
         commit("bad conf")
         rc, out = run("--base", "HEAD")
         checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
+        oversize_cases(put, run, against, commit, checks)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
     for name in bad:
         print(f"port-ratchet: self-test: {name}: NO (tests/lint-port-ratchet.py is broken)", file=sys.stderr)
     return 1 if bad else 0
+
+
+def oversize_paths(text):
+    """OVERSIZE's `<path> <count>` lines -> {path: count}; a line with no number counts as unbounded."""
+    out = {}
+    for ln in (text or "").splitlines():
+        w = ln.split()
+        if w and not ln.startswith("#"):
+            out[w[0]] = int(w[1]) if len(w) > 1 and w[1].isdigit() else float("inf")
+    return out
+
+
+def oversize_finding(root, base):
+    """(finding or None, skip note or None) for rule 6."""
+    was = read_at(root, OVERSIZE, base)
+    if was is None:
+        return None, f"no {OVERSIZE} at {base}, the oversize rule skipped"
+    now, then = oversize_paths(read_at(root, OVERSIZE)), oversize_paths(was)
+    grew = sorted(p for p, n in now.items() if n > then.get(p, -1))
+    if grew:
+        return (f"oversize: {OVERSIZE} gains or raises {', '.join(grew)}. The list only shrinks: "
+                "write the file in Rust, cut it to 40 code lines, or mark it bootstrap"), None
+    return None, None
+
+
+def oversize_cases(put, run, against, commit, checks):
+    """self_test's cases for rule 6."""
+    rc, out = run("--base", "HEAD")
+    checks.append(("no oversize list at the base skips rule 6, saying so", rc == 0 and "the oversize rule skipped" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n")
+    commit("list")
+    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n.local/bin/c 41\n")
+    rc, out = run("--base", "HEAD", "--title", "fix: x")
+    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "raises .local/bin/c" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a 51\n.local/bin/b 60\n")
+    rc, out = run("--base", "HEAD")
+    checks.append(("a count raised on the oversize list fails", rc == 1 and "raises .local/bin/a" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b 60\n")
+    checks.append(("a count dropped from a line fails", against() == 1))
+    put(OVERSIZE, "# long files, fewer\n.local/bin/b 55\n")
+    checks.append(("a path dropped or a count lowered passes", against() == 0))
 
 
 def storeop_tool(key):
@@ -548,6 +681,10 @@ def main():
         out.append(f"cases {t}: {rose} more bats case(s) than at {a.base}. Test it in Rust, beside the code; a case that proves the command line itself replaces one a Rust test covers")
     found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
     out += found
+    if skipped:
+        print(f"port-ratchet: {skipped}")
+    found, skipped = oversize_finding(root, a.base)
+    out += [found] if found else []
     if skipped:
         print(f"port-ratchet: {skipped}")
     for line in out:

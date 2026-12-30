@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_pr.bats (see its header), split off fleet_dispatch_reap_pr_part4.bats to keep each file under 220 s (ar-10489).
-# shard-seconds: 89 (main run 50370465881's per-test JUnit times for these tests, before the ar-9850 test joined them; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_reap_pr'
 
@@ -198,10 +197,6 @@ load 'fleet_dispatch_reap_pr'
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* over the .* pace" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  # A forge pr_fj cannot read (rc past 2) is never read as GitHub: no unit, the lander's brief says so.
-  it=$(agent-queue show fix-crash --json)
-  run eval 'pr_fj() { return 3; }; headless_land fix-crash "$it" o/game#12 "$h1"'
-  assert_failure
   # Land units this reap started this second, more than the cores, which systemd does not list yet: the load reads idle,
   # but they hold a core each (ar-11873).
   local i; local -A LAND_STARTED=()
@@ -267,33 +262,12 @@ load 'fleet_dispatch_reap_pr'
   # (answered long before its delivery: the test runs both within one second)
   sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
   agent-queue set fix-crash "ask=$old" >/dev/null
-  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" queued
+  agent-ask drop "$id" "the test reads the answered ask alone" >/dev/null
+  run park_on_ask fix-crash "probe" queued
   assert_failure
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }
 
-
-# ar-10621: human_merges_pr's case table, each row's answer column written as the ask file its merge_ask names.
-@test "human_merges_pr: every row of tests/fixtures/human-merges-pr.tsv" {
-  local n=0 bad='' tags owner_ owner color stamp ans head want case it got asks="$HOME/.agent/asks/p"
-  mkdir -p "$asks"
-  while IFS=$'\t' read -r tags owner_ owner color stamp ans head want case; do
-    case "$ans" in
-      none) printf -- '---\nid: a1\nquestion: q?\nstatus: pending\n---\n' ;;
-      judge) printf -- '---\nid: a1\nquestion: q?\nstatus: answered\nanswered_by: judge\nanswer: approve\n---\n' ;;
-      *) printf -- '---\nid: a1\nquestion: q?\nstatus: answered\nanswered_by: human\nanswer: %s\n---\n' "$ans" ;;
-    esac > "$asks/a1.md"
-    [ "$tags" != - ] || tags=''
-    [ "$stamp" != - ] || stamp=''
-    [ "$color" != - ] || color=''
-    it=$(jq -nc --arg t "$tags" --arg o "$owner_" --arg m "$stamp" '{tags: $t, pr_owner: $o, merge_ask: $m}')
-    if human_merges_pr "$it" "$owner" "$color" "$head"; then got=yes; else got=no; fi
-    [ "$got" = "$want" ] || bad="$bad'$tags' $owner_/$owner $color '$stamp' $ans at $head -> $got (want $want): $case"$'\n'
-    n=$((n + 1))
-  done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/human-merges-pr.tsv" | grep -v '^$')
-  [ "$n" -ge 18 ] || fail "the fixture lost its rows: $n"
-  [ -z "$bad" ] || fail "$bad"
-}
 
 
 # ar-10621: platform#1896, a legal-pr Terms fix, sat 28h green after the human approved its text in a question ask, since

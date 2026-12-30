@@ -2,7 +2,6 @@
 # fleet-dispatch, record and restore of the panes of a lost server, and the batches a restore wakes.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 67 (estimated from the 215 s its source file measured over 87 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -76,17 +75,6 @@ paced_restore() {
   assert_success
   [ -f "$LOST" ] || fail "record not kept as lost"
   ! grep -q 'agent-notify' "$NOTES_FIXTURE/calls.log" || fail "a planned reboot paged"
-}
-
-@test "a marker newer than the boot (down, no reboot yet) still pages a server death" {
-  record_setup
-  : > "$HOME/.agent/maintenance"
-  export FLEET_BOOT_TIME=$(( $(date +%s) - 3600 ))
-  world '10 1000' "$PANE1"
-  "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  world ''
-  "$REPO_ROOT/.local/bin/fleet-dispatch" record
-  assert_called 'agent-notify -p high -t tmux hub server died'
 }
 
 @test "record sees a server restarted between two records, and a later empty death keeps the lost record" {

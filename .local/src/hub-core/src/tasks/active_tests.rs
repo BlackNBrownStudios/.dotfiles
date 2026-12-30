@@ -43,7 +43,7 @@ fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
     stages.sort_unstable();
     assert_eq!(stages, ["queued", "review", "running", "running"]);
     let counts = stage_counts(&rows, today);
-    let sum: u64 = ACTIVE.iter().map(|s| counts[stage_of(*s)]).sum();
+    let sum: u64 = ACTIVE.iter().map(|s| counts[*s]).sum();
     assert_eq!(counts["active"], sum);
     // NEGATIVE CONTROL: the open agent row is on the list, in the backlog, and not active.
     assert_eq!((rows.len(), counts["active"]), (5, 4));

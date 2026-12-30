@@ -75,7 +75,7 @@ the report verbs in cli.rs):
                        # keeping the pane; the resume goes to ~/.agent/parked/<key>, with
                        # why=<reason>, the park's owner (default park, which takes only a
                        # dispatched session; human, the hub's Park of any session; fleet-dispatch's
-                       # preempt writes preempt, fleet-shepherd's budget checkpoint budget) and
+                       # PR wait writes pr, fleet-shepherd's budget checkpoint budget) and
                        # for=<slug>, the queue item the park made room for. --why pr --pr <ref>
                        # parks a dispatched session on its PR wait (an open PR, per the PR store):
                        # pr=<ref> goes in the ledger, and fleet-dispatch resumes it on that PR's merge,
@@ -84,8 +84,7 @@ the report verbs in cli.rs):
   claude-acct cancel-ci <key>|--all   # that cancel for a parked session; --all takes why=human only
   claude-acct unpark <target> [--event merged|closed|red]|--all
                        # resume a parked session in its pane, on the account pick returns now;
-                       # --all leaves preempt and pr parks to fleet-dispatch (unpark_preempted,
-                       # unpark_pr_waits) and budget parks to an unpark by name. --event names what
+                       # --all leaves pr parks to fleet-dispatch (unpark_pr_waits) and budget parks to an unpark by name. --event names what
                        # woke a pr park, so its resume prompt says the next step
                        # <target> is [server/]session[:window] or a pane id (%N). A session
                        # holds one claude; a window or pane picks one claude in a shared

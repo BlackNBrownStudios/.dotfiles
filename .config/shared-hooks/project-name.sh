@@ -68,8 +68,9 @@ _pn_core() {
   AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" "$core" project "$@"
 }
 
-# PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
-PROJECT_TYPES="game app infra"
+# project_types -> the closed set of types a map entry may declare, space-joined, from its one home
+# .config/project-map/types (project-map add reads it too); project-map-doctor checks the map against it.
+project_types() { local f; f="$(readlink -f "${BASH_SOURCE[0]}")"; grep -v '^#' "${f%/*/*}/project-map/types" | paste -sd' '; }
 
 # --- the name index: any spelling of a project -> its key ---
 #
@@ -283,8 +284,7 @@ project_release_lib() {
 project_tag_scope() {
   local repo not
   _PTS_REPO="$(project_repo_path "$1")"
-  [ -n "$_PTS_REPO" ] && [ -d "$_PTS_REPO/.git" ] || return 1
-  project_release_lib || return 1
+  project_release_lib && git_checkout "$_PTS_REPO" || return 1
   repo="$(project_repo_name "$1")"
   _PTS_GLOB="$(project_field "$1" tagGlob)"
   { IFS= read -r _PTS_BUILDS; IFS= read -r not; } < <(jq -r --arg n "$1" --arg r "$repo" '

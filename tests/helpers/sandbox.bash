@@ -139,7 +139,7 @@ sandbox_tool_files() {
   # publish there as a side effect, and on the workstation it exists. A test that wants the
   # files makes this directory itself.
   export PROM_TEXTFILE_DIR="$SANDBOX/textfile"
-  # fleet-bench answers kpi, rules and ledger from its last run (kept.sh), while a test changes the fixtures between two
+  # fleet-bench answers kpi, rules and ledger from its last run (src/bench/native/kept_run.rs), while a test changes the fixtures between two
   # reads: every read runs now, and a test of a kept read turns it on for its own case.
   export BENCH_KEPT_MAX_S=0
   # fleet-dispatch reads its tuning from DISPATCH_CONF and exits 78 on a missing key, holding no
@@ -435,8 +435,8 @@ sandbox_deployed() {
   mkdir -p "$AGENTCTL_CONF_DIR" "$AGENTCTL_STATE_DIR" "$WATCH_DIR" "$WATCH_STATE_DIR"
 }
 
-# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
-# agent-core settings get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the tunables a script reads
+# from its conf with `agent-core conf get` (settings.md, Runners). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
 # conf dir is a runner to agentctl, so sandbox_init writes none.
 agent_conf_seed() {
   local a k v

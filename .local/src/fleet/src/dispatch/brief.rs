@@ -4,7 +4,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
 //! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
-//! merge-approved --head SHA    exit 0 when the human answered approve on the merge ask the item records for SHA (adopt.sh human_merges_pr)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -12,7 +11,7 @@ use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
 use super::lanepick::row_head;
 use super::locks::{partial_rest, words};
-use super::op::{item, item_is, text_out, verdict, Ops};
+use super::op::{item, text_out, verdict, Ops};
 use super::routing::{is_canary, last_thread};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
@@ -50,12 +49,6 @@ pub(super) const OPS: &Ops = &[
             Ok(text_out(&s.brief()?.join("\n")))
         },
     ),
-    ("merge-approved", &["--head"], 0, |c| {
-        let head = need(c, "--head")?;
-        Ok(verdict(item_is(c, |it| {
-            merge_approved(it, head).is_some()
-        })?))
-    }),
     ("partial-waits", &[], 0, |c| {
         let rest = partial_rest(&item(c)?);
         text_out(&rest.join(" "));
@@ -130,7 +123,7 @@ fn human_decided(tags: &str) -> bool {
 /// approve (or approved) and nothing else but case and closing punctuation: the word anywhere in free
 /// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
 /// (validate-ar-10621-08f723bf).
-fn merge_approved(it: &Value, head: &str) -> Option<String> {
+pub(super) fn merge_approved(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
     let (id, at) = (w.next()?, w.next()?);
@@ -138,10 +131,14 @@ fn merge_approved(it: &Value, head: &str) -> Option<String> {
         return None;
     }
     let said = cli::human_answer(&agent_core::asks::root(), id)?;
-    let said = said.strip_prefix("in session: ").unwrap_or(&said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$")
-        .is_match(&said.to_lowercase())
-        .then(|| id.to_string())
+    approve_said(&said).then(|| id.to_string())
+}
+
+/// Whether the human's answer is approve: the word alone, bar case, closing punctuation and the
+/// prefix of an answer typed in a session.
+pub(super) fn approve_said(said: &str) -> bool {
+    let said = said.strip_prefix("in session: ").unwrap_or(said);
+    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
@@ -751,7 +748,7 @@ impl Start<'_> {
     }
 
     fn tier3(&self) -> bool {
-        let cleanup = sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
+        let cleanup = crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default();
         reads::item_tier(self.it, &cleanup) == 3
     }
 
@@ -767,7 +764,9 @@ impl Start<'_> {
             human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let kinds = Kinds::load(Path::new(&sys::var("DISPATCH_KINDS").unwrap_or_default()))?;
+        let kinds = Kinds::load(Path::new(
+            &crate::env_set("DISPATCH_KINDS").unwrap_or_default(),
+        ))?;
         let mut kind = kind_or(self.it, |text| row_head(text).kind);
         let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
@@ -1075,6 +1074,35 @@ mod tests {
         // pr: and merged: out of step prove none of the pr: list
         let it = v(r#"{"partial":"yes","pr":"o/a#1 o/b#2","merged":"x"}"#);
         assert!(partial_landed(&it).is_empty());
+    }
+
+    #[test]
+    fn a_verify_item_starts_on_its_own_task_and_closes_on_proof_whatever_its_title_parses_as() {
+        let it = r#"{"slug":"verify-gm-5-3","mode":"oneshot","project":"agent-runtime","title":"check(ui): verify gm-5 ranked matches","task":"Verify epic gm-5 on game.","type":"check","tags":"verify","row":"game:gm-9","owner":"agent"}"#;
+        let out = said(it, "claude", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(out.contains("a verify row: it ends on live proof, never a PR or agent-land"));
+        assert!(out.contains(r#"agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok"#));
+        for absent in ["/one-shot", "red-fix gate", "already opened"] {
+            assert!(!out.contains(absent), "{absent}");
+        }
+        // A headless harness gets no entry skill to read either.
+        let out = said(it, "codex", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(!out.contains("SKILL.md"));
+        // NEGATIVE CONTROL: without the tag the same check item is a /one-shot that lands a PR.
+        let plain = it.replace(r#""tags":"verify","#, "");
+        assert!(said(&plain, "claude", |s| s.brief().unwrap()).starts_with("/one-shot"));
+    }
+
+    #[test]
+    fn a_cloud_brief_names_the_item_and_task_lines_and_leaves_out_local_tooling() {
+        let it = r#"{"slug":"cloud-fix","mode":"oneshot","project":"game","title":"fix(game): x","task":"fix(game): x"}"#;
+        let out = said(it, "claude-cloud", |s| s.brief().unwrap());
+        assert!(out.starts_with("fix(game): x\n"), "{out}");
+        assert!(out.contains(r#"The PR body carries the line "Item: cloud-fix""#));
+        assert!(out.contains("Never merge it"));
+        assert!(!out.contains("/one-shot") && !out.contains("agent-land <N>"));
     }
 
     #[test]

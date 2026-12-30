@@ -2,7 +2,6 @@
 # fleet-dispatch, `start` of a stacked phase, the rollup of an item, and the briefs of handed-off and validate items.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 48 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -708,6 +707,25 @@ EOF
   [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
 }
 
+# Origin hand makes an interactive session the human's own (agent-core caller.rs), so only the human's start records it.
+@test "start --item records origin hand for the human and run for an agent or a caller it cannot read; a caller that names one keeps it" {
+  two_items
+  local n=0 want fake named slug
+  while IFS='|' read -r want named fake; do
+    n=$((n + 1)) slug=who-$n
+    agent-queue add --project game --slug "$slug" "$slug" >/dev/null
+    START_ORIGIN=$named AGENT_CALLER_FAKE=$fake run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "$slug"
+    assert_success
+    assert_equal "$slug $(qfield "$(qitem running "$slug")" origin)" "$slug $want"
+  done <<'CALLERS'
+hand||{"kind":"human"}
+run||{"kind":"session","item":"x","claude":true}
+run||{"kind":"unknown"}
+hand|hand|{"kind":"machine"}
+ask|ask|{"kind":"machine"}
+CALLERS
+}
+
 # 2026-12-22 (ar-11526): ucp-4835 failed validation and went back to the queue while its session dea4a317 still landed
 # the PR on the workstation; razer-laptop held the lease, read only its own Claude, and started 686e076f on it.
 # The requeue keeps the host its run was on as ran_on:, and the start asks that host.
@@ -719,7 +737,7 @@ EOF
   started_item far lab:game-agent-1 run
   sed -i 's/^session: .*/&\nsessions: conv-far\nhost: razer-laptop/' "$(qitem running far)"
   agent-queue move far queued >/dev/null
-  assert_equal "$(agent-queue show far --json | jq -r '[.state, .host // "", .ran_on // ""] | join("|")')" "queued||razer-laptop"
+  assert_equal "$(agent-queue show far --json | jq -r '[.state, .host // "", .ran_on // "", .by // "", .last_by // ""] | join("|")')" "queued||razer-laptop||dispatch"
   # the ssh stub runs the worker's command here with WORKER_HOME as its home: this registry is the worker's live Claude
   mkdir -p "$WORKER_HOME/.claude/sessions"
   printf '{"pid":%s,"sessionId":"conv-far"}' "$$" > "$WORKER_HOME/.claude/sessions/$$.json"

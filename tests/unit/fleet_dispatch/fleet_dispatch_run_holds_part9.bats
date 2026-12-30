@@ -1,11 +1,10 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 176 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_holds'
 
 
-@test "preempt: with no urgent item, a full fleet parks nothing (negative control)" {
+@test "a full fleet with no urgent item parks nothing (negative control)" {
   six_of_six_units
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -16,90 +15,15 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-@test "preempt: a hand-started session is never a victim, however low its priority" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  started_item run1 lab:game-agent-run1 run area-run1
-  started_item hand1 lab:game-agent-hand1 hand area-hand1
-  sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-hand1.md
-  printf 'game-agent-run1\ngame-agent-hand1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  park_stub
-  agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_not_called 'claude-acct park lab/game-agent-hand1'
-  assert_called 'claude-acct park lab/game-agent-run1 --why preempt --for now-one'
-}
-
-
-@test "preempt: a fresh ask at high priority parks the low runner session and starts; an old ask parks nothing" {
-  six_of_six_units
-  agent-queue add --project game --slug old-ask --priority high --tags requested "old ask" >/dev/null
-  agent-queue set old-ask "asked=$(date -d '-2 days' +%F)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_not_called 'claude-acct park'
-  agent-queue add --project game --slug new-ask --priority high --tags requested "new ask" >/dev/null
-  agent-queue set new-ask "asked=$(date +%F)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called 'claude-acct park lab/game-agent-l2 --why preempt --for new-ask'
-  [ -n "$(qitem running new-ask)" ] || fail "the fresh ask did not start after the park"
-  [ -n "$(qitem queued old-ask)" ] || fail "the old ask started on the units the park freed"
-  grep -q 'preempted l2 (lab/game-agent-l2) for ask new-ask' "$FLEET_DISPATCH_JOURNAL" || fail "no preempted log line"
-}
-
-
-@test "preempt: a session running a fresh ask is never a victim, nor one preempted under DISPATCH_PREEMPT_REST ago" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  started_item a1 lab:game-agent-a1 run area-a1
-  sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-a1.md
-  agent-queue set a1 "asked=$(date +%F)" tags=requested >/dev/null
-  started_item r1 lab:game-agent-r1 run area-r1
-  sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-r1.md
-  printf 'game-agent-a1\ngame-agent-r1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  park_stub
-  # r1 was parked for an urgent item 10 minutes ago: its marker, never a log line, holds the rest (ar-3470)
-  mkdir -p "$FLEET_DISPATCH_DIR/preempted"
-  touch -d '-10 min' "$FLEET_DISPATCH_DIR/preempted/r1"
-  agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'preempt spares r1'
-  assert_not_called 'claude-acct park'
-  # Negative control: past the rest, r1 is a victim again; the ask never is.
-  touch -d "-$(( DISPATCH_PREEMPT_REST + 1 )) min" "$FLEET_DISPATCH_DIR/preempted/r1"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called 'claude-acct park lab/game-agent-r1 --why preempt --for now-one'
-  assert_not_called 'claude-acct park lab/game-agent-a1'
-}
-
-
-@test "preempt: with only urgent runner sessions live, nothing is parked and the pass says no runner session" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  started_item u1 lab:game-agent-u1 run area-u1
-  sed -i 's/^priority: high/priority: urgent/' "$AGENT_QUEUE_DIR"/running/*-u1.md
-  echo game-agent-u1 > "$NOTES_FIXTURE/tmux.sessions.lab"
-  park_stub
-  agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'preempt: no runner session to park for urgent now-one'
-  assert_not_called 'claude-acct park'
-  [ -n "$(qitem queued now-one)" ] || fail "the urgent item started past the run units"
-}
-
-
-@test "preempt: a dry run names the victim without parking it" {
+@test "a full fleet parks nothing: an urgent item waits for a unit, a lower one behind it too" {
   six_of_six_units
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'would preempt l2 (lab/game-agent-l2) for urgent now-one'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'run units held, none free'
   assert_not_called 'claude-acct park'
-  [ -n "$(qitem queued now-one)" ] || fail "a dry run started the urgent item"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued now-one)" ] || fail "the urgent item left the queue with no unit free"
 }
 
 

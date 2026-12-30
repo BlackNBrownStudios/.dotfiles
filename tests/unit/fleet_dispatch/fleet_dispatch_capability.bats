@@ -3,7 +3,6 @@
 # only when its verdict names the person's part (`capability`), and an answered human row moves back to the agent board.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 47 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -158,7 +157,7 @@ approved_fixture() {
   row game human gh-2 "- [ ] feat(game): the roof #ask/bare1 <!-- id:gh-2 -->"
   row game human gh-3 "- [ ] feat(game): the door #ask/wait1/a <!-- id:gh-3 -->"
   row game human gh-4 "- [ ] feat(game): the shed #ask/no1/a <!-- id:gh-4 -->"
-  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a <!-- id:gh-5 -->"
+  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a #needs/human-merge <!-- id:gh-5 -->"
   row idea human gi-1 "- [ ] feat(idea): the porch #ask/ok1/a <!-- id:gi-1 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
 }
@@ -173,7 +172,7 @@ approved_fixture() {
   run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_failure
   # dispatch ranks it from the agent board like any row; this step queues nothing itself
-  [ -z "$(agent-queue list --state queued --json)" ] || fail "take_approved_rows queued an item"
+  [ -z "$(agent-queue list --state queued,held --json)" ] || fail "take_approved_rows queued an item"
   # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row and a
   # draft project's row stay
   local k

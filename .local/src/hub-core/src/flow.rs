@@ -1,5 +1,5 @@
 //! The flow rail: where work sits between a captured thought and a landed PR, as the six main states
-//! (`inbox`, `agent backlog`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
+//! (`inbox`, `agent board`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
 //! between them (`intake`, `promote`, `dispatch`, `land`). Both come from the stage registry
 //! (`stage_switch::Stages`): a state with a `chip` in the pipeline is a main state, in registry order,
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
@@ -8,13 +8,13 @@
 //! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
 //!
 //! Where each number comes from: up next, running and on a PR are the live queue; done is
-//! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
-//! the board feed's `inbox.total` and `totals.backlog` ([`Board`], notes-cli's one count each),
+//! the items shipped since local midnight (`Queue::done_today`); inbox and the agent board are
+//! the board feed's `inbox.total` and `totals.board` ([`Board`], notes-cli's one count each),
 //! read by the caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar
 //! and the inbox page cannot disagree; a link's count is the snapshot's 24h moves of its stage.
 //! A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its own
 //! counts instead (`Rail::build_counted`): a queue state's is its table's total, the stage's
-//! preset over the task list (`tasks::stage_counts`); done, the inbox and the agent backlog stay
+//! preset over the task list (`tasks::stage_counts`); done, the inbox and the agent board stay
 //! the one figure every surface reads (the shipped count, the feed's two), their tables listing
 //! every close, every live line and every open agent row.
 //!
@@ -36,9 +36,10 @@ use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::tasks::SOURCED;
 use crate::vocab::Level;
+use agent_core::board_count::BoardCount;
 use agent_core::stages::{MoveDef, StateDef};
 
-/// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent backlog on Tasks),
+/// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent board on Tasks),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Tasks' `agents`
 /// on both) and the section agent-web opens it at (`state`, the Flow tab's one table under
 /// that chip; `candidates`; `""` for none).
@@ -281,7 +282,7 @@ pub struct Link {
     pub from: String,
     /// The main state it feeds.
     pub to: String,
-    /// `agent backlog -> up next`.
+    /// `agent board -> up next`.
     pub path: String,
     /// Who moves work along it: what its hold stops.
     pub owner: String,
@@ -616,7 +617,7 @@ fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
 fn sourced(
     id: &str,
     queue: Option<&Queue>,
-    board: Board,
+    board: &Board,
     now: i64,
 ) -> (Option<String>, Option<Target>, Option<Target>) {
     let n = |s: State| {
@@ -631,14 +632,21 @@ fn sourced(
             target(QUEUE, "", INBOX_TABLE),
             target(QUEUE, "", INBOX_TABLE),
         ),
-        // Agent rows no item has picked up yet (the board feed's `totals.backlog`): the Tasks
-        // table on its `agents` chip.
+        // Agent rows not started (the board feed's `Totals::board`): the Tasks table on its
+        // `agents` chip.
         "backlog" => (
-            board.backlog.map(|n| n.to_string()),
+            board.agents.as_ref().map(|b| b.not_started.to_string()),
             target("tasks", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
-        "queued" => (n(State::Queued), queue_to("ready"), queue_to("ready")),
+        // The items that can start now, the rows its click lists; a held one is the subline's.
+        "queued" => (
+            queue
+                .and_then(|q| q.queued_counts())
+                .map(|c| c.ready.to_string()),
+            queue_to("ready"),
+            queue_to("ready"),
+        ),
         "running" => (n(State::Running), queue_to("running"), queue_to("running")),
         "review" => (n(State::Review), queue_to("on a PR"), queue_to("on a PR")),
         // Today's finished items are the queue table's `done` chip, where Reopen is; Log keeps the
@@ -657,25 +665,25 @@ fn sourced(
 
 /// The two counts notes-cli owns that the rail draws: `inbox` is what waits on the human (the
 /// board feed's `inbox.total`, the outbox plus every sheet's `## Inbox`, the inbox page's `N
-/// waiting`) and `backlog` the agent rows no item has picked up (`totals.backlog`, the Board
-/// count). The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip all
-/// draw these, read from the feed when they draw, so no surface recounts them or shows
+/// waiting`) and `agents` the agent board's one count (`Totals::board`), whose rows not started are
+/// the Board count. The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip
+/// all draw these, read from the feed when they draw, so no surface recounts them or shows
 /// fleet-bench's older copy. Each is None when the feed is unread or carries no `inbox` or
-/// `totals` object, which every surface draws as `-` or `?`, never 0. Inside `totals` a missing
-/// `backlog` reads 0 (serde default): notes-cli writes the one agent-core `Totals`, so its feed
-/// always carries it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `totals` object, which every surface draws as `-` or `?`, never 0.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Board {
     pub inbox: Option<u64>,
-    pub backlog: Option<u64>,
+    pub agents: Option<BoardCount>,
 }
 
 impl Board {
-    /// The two counts of a board feed read; both None with no feed.
+    /// `feed` as the caller read it, None when the read failed.
     pub fn of(feed: Option<&crate::tasks::Feed>) -> Board {
         Board {
-            inbox: (feed.and_then(|f| f.waiting.as_ref())).map(|w| w.total as u64),
-            backlog: (feed.and_then(|f| f.totals.as_ref())).map(|t| t.backlog as u64),
+            inbox: feed
+                .and_then(|f| f.waiting.as_ref())
+                .map(|w| w.total as u64),
+            agents: (feed.and_then(|f| f.totals.as_ref())).and_then(|t| t.board.clone()),
         }
     }
 }
@@ -687,6 +695,7 @@ fn state_facts(
     first: bool,
     s: Option<&Step>,
     q: Option<&Queue>,
+    board: Option<&BoardCount>,
     loops_in: &[(String, Option<u64>)],
     now: i64,
 ) -> Vec<Fact> {
@@ -724,11 +733,27 @@ fn state_facts(
                 facts.push(fact("Closed with no merge", format!("{checks} {noun}")));
             }
         }
+        "backlog" => {
+            facts.extend(board.map(board_facts).unwrap_or_default());
+            facts.extend(s.and_then(|s| why_line(id, s)));
+        }
         // Running's ended reasons and the inbox's exits are its moves; the rest say their reasons.
         "inbox" => {}
         _ => facts.extend(s.and_then(|s| why_line(id, s))),
     }
     facts.extend(s.and_then(clears));
+    facts
+}
+
+/// The rows not started by group (`0 ready, 79 blocked, 18 scheduled`) and why the blocked ones
+/// are, or why the groups are not known.
+fn board_facts(b: &BoardCount) -> Vec<Fact> {
+    let Some(words) = b.words() else {
+        let why = b.why.as_deref().unwrap_or("dispatch's row record");
+        return vec![fact("Groups", format!("{NOT_READ} ({why})"))];
+    };
+    let mut facts = vec![fact("Groups", words)];
+    facts.extend(b.reasons().map(|r| fact("Blocked", r)));
     facts
 }
 
@@ -991,7 +1016,7 @@ impl Ctx<'_> {
     /// and tmux's one figure, while a table lists every close (failed, checks, closed rows) or
     /// every live line and row (ar-8396, ar-8423).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
-        let (count, to, table) = sourced(id, self.queue, self.board, self.now);
+        let (count, to, table) = sourced(id, self.queue, &self.board, self.now);
         let count = match self.counts {
             Some(c) if !SOURCED.contains(&id) => c.get(id).map(u64::to_string),
             _ => count,
@@ -1049,7 +1074,15 @@ impl Ctx<'_> {
             table,
             stop: stop.map(|s| Shown::note(&s)),
             question: st.question.as_deref().map(Shown::note),
-            facts: state_facts(&st.id, is_first, s, self.listed(), &loops_in, self.now),
+            facts: state_facts(
+                &st.id,
+                is_first,
+                s,
+                self.listed(),
+                self.board.agents.as_ref(),
+                &loops_in,
+                self.now,
+            ),
             problems_n,
             problems,
             moves: vec![],
@@ -1074,13 +1107,19 @@ impl Ctx<'_> {
         if let Some(s) = self.step("review").filter(|_| n.key == "review") {
             n.subs.extend(land_failed_subs(s));
         }
+        if let Some(b) = self.board.agents.as_ref().filter(|_| n.key == "backlog") {
+            n.subs.push(match &b.sorted {
+                Some(s) => Sub::note(&format!("{} ready", s.ready), false),
+                None => Sub::note("? ready", true),
+            });
+        }
         let Some(q) = self.listed() else { return };
         let at_time = chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default();
         if n.key == "review" {
             n.subs.extend(oldest_pr(q, at_time));
         }
         let part = match n.key.as_str() {
-            "queued" => q.queued_counts().ready.map(|r| (r, "ready", false)),
+            "queued" => q.queued_counts().map(|c| (c.held as u64, "held", false)),
             "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
             _ => None,
         };
@@ -1397,6 +1436,7 @@ impl Rail {
 mod action_tests;
 #[cfg(test)]
 mod age_tests;
+pub mod figures;
 pub mod lanes;
 mod strip;
 pub use strip::{stats, StageRow};
