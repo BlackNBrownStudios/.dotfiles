@@ -17,82 +17,15 @@
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::pr_ci::jobs::{failures, gh_api};
 use agent_core::fmt::dur_secs;
 use agent_core::prom;
-use std::process::Command;
 
 const DEFAULT_RE: &str = "lost communication with the server|runner has received a shutdown signal";
-const OWN_EXIT: &str = "^Process completed with exit code [0-9]+[.]?$";
 
 /// A machine's boot by host (`cc:host_instance`) and by node name (`node_uname_info`), so a k8s node
 /// and a runner's host both match.
 const BOOT_SERIES: &str = "node_boot_time_seconds * on (instance) group_left (host) cc:host_instance * on (instance) group_left (nodename) node_uname_info";
-
-/// `gh api <path>` and its stdout; None when gh fails.
-fn gh_api(path: &str, extra: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("gh");
-    cmd.arg("api").arg(path).args(extra);
-    let out = crate::output(&mut cmd).ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// The top-level JSON values of `text` in order: `gh api --paginate` prints one array a page.
-fn json_values(text: &str) -> Vec<&str> {
-    let (mut out, mut depth, mut start) = (Vec::new(), 0usize, None);
-    let (mut in_str, mut esc) = (false, false);
-    for (i, c) in text.char_indices() {
-        if in_str {
-            match (esc, c) {
-                (true, _) => esc = false,
-                (false, '\\') => esc = true,
-                (false, '"') => in_str = false,
-                _ => {}
-            }
-            continue;
-        }
-        match c {
-            '"' => in_str = true,
-            '[' | '{' => {
-                if depth == 0 {
-                    start = Some(i);
-                }
-                depth += 1;
-            }
-            ']' | '}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    if let Some(s) = start.take() {
-                        out.push(&text[s..=i]);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// The job's failure annotation messages, less the runner's own "Process completed with exit code"
-/// line; None when gh cannot read them. Every page: a job's notices can push its failures past the
-/// first.
-fn failures(repo: &str, id: &str) -> Option<Vec<String>> {
-    let text = gh_api(
-        &format!("repos/{repo}/check-runs/{id}/annotations?per_page=100"),
-        &["--paginate"],
-    )?;
-    let own = Ere::new(OWN_EXIT);
-    let mut msgs = Vec::new();
-    for page in json_values(&text) {
-        for a in json::parse(page)?.items() {
-            if a.str_at("annotation_level") == "failure" && !own.is_match(a.str_at("message")) {
-                msgs.push(a.str_at("message").to_string());
-            }
-        }
-    }
-    Some(msgs)
-}
 
 /// The first series' value of `label` in a Prometheus answer, empty for none.
 fn series_label(answer: &str, label: &str) -> String {
@@ -164,6 +97,7 @@ fn boot_at(epoch: i64, now: i64) -> String {
 /// The job's name, runner, start and end, None when GitHub did not give the job.
 fn read_job(repo: &str, id: &str) -> Option<[String; 4]> {
     let job = gh_api(
+        "",
         &format!("repos/{repo}/actions/jobs/{id}"),
         &[
             "--jq",
@@ -218,7 +152,7 @@ fn verdict(head: &str, m: &str, boot: i64, [started, ended]: [&str; 2], now: i64
 /// The line for one job id, None when it lost no runner. `last` holds every machine's last boot,
 /// read once.
 fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> Option<String> {
-    if !failures(repo, id)?.iter().any(|m| re.is_match(m)) {
+    if !failures("", repo, id)?.iter().any(|m| re.is_match(m)) {
         return None;
     }
     let Some([name, runner, started, ended]) = read_job(repo, id) else {
@@ -279,14 +213,6 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pages_split_into_their_arrays_and_strings_hide_brackets() {
-        assert_eq!(
-            json_values(r#"[{"m":"a ] \" ["}][] [{"m":"b"}]"#),
-            [r#"[{"m":"a ] \" ["}]"#, "[]", r#"[{"m":"b"}]"#]
-        );
-    }
 
     #[test]
     fn a_boot_is_the_latest_series_of_the_machine_by_host_or_node_name() {

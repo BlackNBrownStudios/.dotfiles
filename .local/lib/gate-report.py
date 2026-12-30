@@ -29,9 +29,9 @@ import subprocess
 import sys
 import tempfile
 
-# The status agent-land requires, as pr-ci.sh beside this file spells it.
-with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "pr-ci.sh")) as f:
-    REVIEW_CONTEXT = next(line.split("=", 1)[1].strip() for line in f if line.startswith("export REVIEW_CONTEXT="))
+# The status agent-land requires, as agent-core's pr_ci/defaults.conf spells it.
+with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src", "fleet", "src", "pr_ci", "defaults.conf")) as f:
+    REVIEW_CONTEXT = next(line.split("=", 1)[1].strip() for line in f if line.startswith("REVIEW_CONTEXT="))
 BAD = ("failure", "error")
 NOTES = os.environ.get("GATE_REPORT_NOTES", "notes")
 PR_FIELDS = "number,title,url,mergedAt,mergeCommit,headRefOid,baseRefName,labels"

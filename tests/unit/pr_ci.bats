@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# .local/lib/pr-ci.sh: pr_ci's infra and red runs, over a PR's statusCheckRollup as gh returns it.
+# agent-core pr-ci: its infra and red runs over a PR's statusCheckRollup as gh returns it, and its gh-reading verbs steps
+# and regate end to end (their cases are the Rust tests of fleet src/pr_ci/jobs.rs).
 # 2026-11-25: #3516, #3538 and #3576 read red with every job cancelled at ~617s on starved runners and
 # the aggregate `gate` failing on its cancelled needs; fleet-dispatch spent two fix-ci tries on each.
 
@@ -8,9 +9,11 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/gh_annotations'
   ANN_DIR=$BATS_TEST_TMPDIR
-  # shellcheck source=../../.local/lib/pr-ci.sh
-  . "$BATS_TEST_DIRNAME/../../.local/lib/pr-ci.sh"
+  CONF=$BATS_TEST_DIRNAME/../../.local/src/fleet/src/pr_ci/defaults.conf
+  REVIEW_CONTEXT=$(sed -n 's/^REVIEW_CONTEXT=//p' "$CONF")
 }
+
+pr_ci() { agent-core pr-ci "$@"; }
 
 # job <name> <conclusion> <run> <started> <completed> -> one check run of the rollup
 job() {
@@ -80,70 +83,6 @@ reading() {
   assert_output 'PASS false -'
 }
 
-# A job's own read (gh api .../actions/jobs/<id> --jq <filter>) answers $BATS_TEST_TMPDIR/job.<id>, which steps writes.
-gh() {
-  echo "gh $*" >> "$BATS_TEST_TMPDIR/calls.log"
-  if [[ "$2" == */actions/jobs/* ]]; then [ -f "$BATS_TEST_TMPDIR/job.${2##*/}" ] || return 1; jq -r "$4" "$BATS_TEST_TMPDIR/job.${2##*/}"; return; fi
-  local id=${2#*check-runs/}; id=${id%%/*}
-  [ -f "$BATS_TEST_TMPDIR/ann.$id" ] || return 1
-  cat "$BATS_TEST_TMPDIR/ann.$id"
-}
-
-# 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
-# gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
-@test "pr_ci_regate: a job red only on the merge gate's re-gate line is a re-gate" {
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  run pr_ci_regate o/r 51
-  assert_success
-  # read across pages: a page of notices first, the gate line on the next
-  { jq -cn '[range(100) | {annotation_level: "notice", message: "warm cache"}]'; cat "$BATS_TEST_TMPDIR/ann.51"; } > "$BATS_TEST_TMPDIR/ann.52"
-  run pr_ci_regate o/r 52
-  assert_success
-  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
-  assert_output 1
-}
-
-@test "pr_ci_regate: a re-gate beside a real failure, a check that is no job, or an unreadable job is no re-gate" {
-  # NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123' 'a Checks job ended failure'
-  run pr_ci_regate o/r 51
-  assert_failure 1
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  ann 52 'Expected 3 but was 4'
-  run pr_ci_regate o/r 51,52
-  assert_failure 1
-  # a real failure on the second page, behind a page of re-gate lines
-  { jq -cn '[range(100) | {annotation_level: "failure", message: "re-gate: main changed Assets/A.cs"}]'; jq -cn '[{annotation_level: "failure", message: "Expected 3 but was 4"}]'; } > "$BATS_TEST_TMPDIR/ann.54"
-  run pr_ci_regate o/r 54
-  assert_failure 1
-  # a job with only the runner's line names no gate problem
-  ann 53
-  run pr_ci_regate o/r 53
-  assert_failure 1
-  run pr_ci_regate o/r 51,-
-  assert_failure 1
-  run pr_ci_regate o/r -
-  assert_failure 1
-  run pr_ci_regate o/r 99
-  assert_failure 2
-  PR_CI_REGATE='' run pr_ci_regate o/r 51
-  assert_failure 1
-}
-
-# idjob <name> <conclusion> <run> <job id> <started> <completed> -> job's check run, with its own job id
-idjob() { job "$1" "$2" "$3" "$5" "$6" | jq -c --arg j "$4" '.detailsUrl |= sub("/job/1$"; "/job/\($j)")'; }
-# steps <job id> <step conclusion>... -> the job as the jobs API answers it: failed, with those steps
-steps() {
-  local id=$1; shift
-  jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$BATS_TEST_TMPDIR/job.$id"
-}
-# stepped -> "<ci> <infra> <each check's stepCount, - for none>" for the PR JSON on stdin, once pr_ci_steps read it
-stepped() {
-  local pr said
-  pr=$(pr_ci_steps o/r) || return
-  said=$(reading ci <<<"$pr")
-  echo "${said% *} $(jq -r '.statusCheckRollup | map(.stepCount // "-" | tostring) | join(",")' <<<"$pr")"
-}
 
 # ar-8164: a job GitHub failed having run no step (its runner lost before it began) read as a code red,
 # so fleet-dispatch spent a fix-ci try on it; the `gate` aggregate fails beside it on its needs.
@@ -165,184 +104,14 @@ stepped() {
   assert_output 'FAIL false 7'
 }
 
-@test "pr_ci_steps: a PR whose only failure is a 0-step job reads infra, one with a failed step reads a code red" {
-  local pr
-  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast (1/2)' FAILURE 7 11 2026-12-07T10:00:00Z 2026-12-07T10:10:00Z)
-$(idjob lint SUCCESS 7 12 2026-12-07T10:00:00Z 2026-12-07T10:01:00Z)
-$(idjob gate FAILURE 7 13 2026-12-07T10:10:05Z 2026-12-07T10:10:09Z)
-{\"__typename\": \"StatusContext\", \"context\": \"ci/legacy\", \"state\": \"SUCCESS\"}")
-  steps 11
-  steps 13 success failure
-  ann 13 'a shell tests job ended failure'
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 0,-,2,-'
-  # only the failed jobs are read
-  run grep -c 'actions/jobs/12' "$BATS_TEST_TMPDIR/calls.log"
-  assert_output 0
-  # the gate's annotations gh cannot read decide nothing here: the lost shard still reads infra
-  rm "$BATS_TEST_TMPDIR/ann.13"
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 0,-,2,-'
-  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[] | has("pullCut")]')" '[false,false,false,false]'
-  ann 13 'a shell tests job ended failure'
-  # NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's
-  steps 11 success failure
-  ann 11 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 2,-,2,-'
-  # a job gh cannot read prints nothing, rc 1: no verdict
-  rm "$BATS_TEST_TMPDIR/job.13"
-  run pr_ci_steps o/r <<<"$pr"
-  assert_failure 1
-  assert_output ''
-}
-
-# ar-8724: PR 5268 run 48233639630: the ui tier job (148065306566) failed in its test-image step because the
-# registry did not serve the image inside its cap, beside a cancelled job; it read as a code red and spent fix-ci tries.
-@test "pr_ci_steps: a job red only on the test-image pull is the runners' red; beside another failure line it is the code's" {
-  local pr reg='registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)'
-  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'ui tier (tmux 3.8, container)' FAILURE 48233639630 148065306566 2026-12-09T05:15:44Z 2026-12-09T05:21:36Z)
-$(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-09T05:15:45Z 2026-12-09T05:26:02Z)")
-  steps 148065306566 success success failure
-  ann 148065306566 "$reg"
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 3,-'
-  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[].pullCut]')" '[true,null]'
-  # NEGATIVE CONTROL: the pull line beside a test failure, or another line alone, is the code's
-  ann 148065306566 "$reg" 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3,-'
-  ann 148065306566 'docker build failed: COPY failed'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3,-'
-  ann 148065306566 "not ok 3 a pane keeps its title"$'\n'"$reg"
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3,-'
-  # ar-10263: a fast shard's test step cut at its own timeout-minutes is a cut as the job guard's was; a
-  # test failure beside it is the code's
-  ann 148065306566 "The action 'Fast tier shard' has timed out after 10 minutes."
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 3,-'
-  ann 148065306566 "The action 'Fast tier shard' has timed out after 10 minutes." 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3,-'
-  # switched off, no annotation is read and the job is the code's
-  ann 148065306566 "$reg"
-  : > "$BATS_TEST_TMPDIR/calls.log"
-  PR_CI_PULL_CUT='' run stepped <<<"$pr"
-  assert_output 'FAIL false 3,-'
-  run grep -c annotations "$BATS_TEST_TMPDIR/calls.log"
-  assert_output 0
-  # annotations gh cannot read, on the job that decides the verdict, print nothing, rc 1: no verdict
-  rm "$BATS_TEST_TMPDIR/ann.148065306566"
-  run pr_ci_steps o/r <<<"$pr"
-  assert_failure 1
-  assert_output ''
-}
-
-# ar-10623: #6377 run 50461303789: shards 16/64 and 20/64 ran 600 s on a starved ARC pod and ended with the container
-# hook's line alone, no "timed out" line, so the red read as the code's and fleet-dispatch never reran it.
-@test "pr_ci_steps: a shard whose only annotation is the container hook's failed exec is a rerunnable infra cut" {
-  local pr hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
-  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (unit 16/64)' FAILURE 50461303789 16 2026-12-18T10:00:00Z 2026-12-18T10:10:03Z)
-$(idjob 'fast tier (unit 20/64)' FAILURE 50461303789 20 2026-12-18T10:00:00Z 2026-12-18T10:10:05Z)
-$(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
-  steps 16 success success failure
-  steps 20 success success failure
-  ann 16 "$hook"
-  ann 20 "$hook"
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 3,3,-'
-  run pr_ci red-runs <<<"$(pr_ci_steps o/r <<<"$pr")"
-  assert_output 50461303789
-  # the line without GitHub's trailing sentence is the same cut
-  ann 16 'Executing the custom container implementation failed.'
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 3,3,-'
-  # NEGATIVE CONTROL: the line alone on a job that ran under the guard (a script failing on its own, a bad
-  # entrypoint) is the code's, and so is it switched off
-  local quick
-  quick=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (unit 16/64)' FAILURE 7 16 2026-12-18T10:00:00Z 2026-12-18T10:05:00Z)")
-  run stepped <<<"$quick"
-  assert_output 'FAIL false 3'
-  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
-  assert_output 'FAIL false 3,3,-'
-  # a look-alike line (a prefix, other trailing text) is no hook line
-  run jq -rn --arg m 'Error: Executing the custom container implementation failed.' '$m | test($ENV.PR_CI_HOOK_CUT)'
-  assert_output false
-  # a test failure beside the hook's line, or on the other shard, is the code's
-  ann 16 "$hook" 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3,3,-'
-  ann 16 "$hook"
-  ann 20 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3,3,-'
-}
-
-# ar-11446: 3 PR shards from 2026-12-16 to 12-18 (run 50243487040 job 154963206770) failed in seconds on an exec
-# the node's kubelet never answered, so the script of that step never started.
-@test "pr_ci_steps: a job whose pod exec got no answer is a rerunnable infra cut at any length" {
-  local pr exec hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
-  exec=$(sed -n '/^.*##\[error\]Error: failed to run script step: /{s/^.*##\[error\]//p;q;}' "$BATS_TEST_DIRNAME/../fixtures/ci-failures-kubelet-exec/log.txt")
-  [[ "$exec" == *': EOF' ]] || fail "no exec line read from the fixture: $exec"
-  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (integ 6/8)' FAILURE 7 16 2026-12-18T07:03:10Z 2026-12-18T07:03:54Z)")
-  steps 16 success failure skipped
-  ann 16 "$hook" "$exec"
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 3'
-  # NEGATIVE CONTROL: with either reading off, one of its lines names no cut
-  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
-  assert_output 'FAIL false 3'
-  PR_CI_EXEC_CUT='' run stepped <<<"$pr"
-  assert_output 'FAIL false 3'
-  # NEGATIVE CONTROL: a script that ran and failed, alone or beside the cut, is the code's
-  ann 16 "$hook" 'Error: failed to run script step: command terminated with non-zero exit code: command terminated with exit code 1'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3'
-  ann 16 "$hook" "$exec" 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 3'
-}
-
-# ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
-# ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
-@test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
-  local pr hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
-  stepjob() { # <job id> <failed step's seconds>
-    jq -cn --argjson d "$2" '{conclusion: "failure", steps: [
-      {name: "a", conclusion: "success", started_at: "2026-12-22T10:00:00Z", completed_at: "2026-12-22T10:00:10Z"},
-      {name: "registry save", conclusion: "failure", started_at: "2026-12-22T10:00:10Z", completed_at: ("2026-12-22T10:00:10Z" | fromdateiso8601 + $d | todate)}]}' > "$BATS_TEST_TMPDIR/job.$1"
-  }
-  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'save' FAILURE 7 16 2026-12-22T10:00:00Z 2026-12-22T10:02:15Z)")
-  ann 16 "$hook"
-  stepjob 16 123
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 2'
-  stepjob 16 120
-  run stepped <<<"$pr"
-  assert_output 'FAIL true 2'
-  # NEGATIVE CONTROL: a step that failed on its own mid-minute, under a minute, or beside a test failure is the code's
-  stepjob 16 95
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 2'
-  stepjob 16 40
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 2'
-  stepjob 16 123
-  ann 16 "$hook" 'not ok 3 a pane keeps its title'
-  run stepped <<<"$pr"
-  assert_output 'FAIL false 2'
-  ann 16 "$hook"
-  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
-  assert_output 'FAIL false 2'
-}
 
 # The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
 # A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
 @test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
-  local lines line
+  local lines line ere
+  ere=$(sed -n 's/^PR_CI_PULL_CUT=//p' "$CONF")
+  [ -n "$ere" ]
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
@@ -353,38 +122,66 @@ for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
   assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)
+  # grep -E is POSIX ERE, as agent-core's regexec reads it
   while IFS= read -r line; do
-    run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
-    assert_output true
+    grep -Eq -- "$ere" <<<"$line" || fail "not a cut: $line"
   done <<<"$lines"
   # NEGATIVE CONTROL: a checkout stall's timeout, kept beside a bats red that adds no line, is not a cut
-  run jq -rn --arg m "The action 'Run actions/checkout@v4' has timed out after 2 minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
-  assert_output false
+  ! grep -Eq -- "$ere" <<<"The action 'Run actions/checkout@v4' has timed out after 2 minutes."
 }
 
-@test "pr_ci_steps: a Forgejo job, a status and not a PR's JSON pass through or fail, never a gh read" {
+# gh on PATH answers a check run's annotations from $ANN_DIR/ann.<id> (gh_annotations' ann) and logs each call.
+gh_stub() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat >"$BATS_TEST_TMPDIR/bin/gh" <<STUB
+#!/usr/bin/env bash
+echo "gh \$*" >>"$BATS_TEST_TMPDIR/calls.log"
+id=\${2#*check-runs/}; id=\${id%%/*}
+[ -f "$ANN_DIR/ann.\$id" ] || exit 1
+cat "$ANN_DIR/ann.\$id"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  PATH=$BATS_TEST_TMPDIR/bin:$PATH
+}
+
+# 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
+# gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
+@test "pr-ci regate: 0 when every red job is red only on the re-gate line, 1 beside a real failure, 2 unread" {
+  gh_stub
+  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
+  ann 52 'Expected 3 but was 4'
+  run pr_ci regate o/r 51
+  assert_success
+  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
+  assert_output 1
+  run pr_ci regate o/r 51,52
+  assert_failure 1
+  run pr_ci regate o/r 53
+  assert_failure 2
+}
+
+@test "pr-ci steps: a Forgejo job passes through with no gh read, and stdin that is no PR's JSON is no verdict" {
+  bats_require_minimum_version 1.5.0
+  gh_stub
   local fj='{"statusCheckRollup": [{"name": "test", "context": "test", "state": "FAILURE", "conclusion": "FAILURE", "detailsUrl": "https://git.example.test/o/r/actions/runs/7/jobs/0"}]}'
-  run pr_ci_steps o/r <<<"$fj"
+  run pr_ci steps o/r <<<"$fj"
   assert_success
   assert_equal "$(jq -c . <<<"$output")" "$(jq -c . <<<"$fj")"
-  run pr_ci_steps o/r <<<'OPEN - abc FAIL'
-  assert_failure
+  run --separate-stderr pr_ci steps o/r <<<'OPEN - abc FAIL'
+  assert_equal "$status:$output" '2:'
   [ ! -s "$BATS_TEST_TMPDIR/calls.log" ] || fail "gh was read: $(cat "$BATS_TEST_TMPDIR/calls.log")"
 }
 
 # A reader must never take a reading that did not run for a verdict: the bash can deploy before the binary that has it.
-@test "pr_ci: no agent-core, one with no such reading, or stdin that is no PR's JSON is no verdict" {
+@test "pr_ci: a verb with no such reading, or stdin that is no PR's JSON, is no verdict" {
   bats_require_minimum_version 1.5.0
   local verb
-  bare() { PATH=/nonexistent pr_ci "$@"; }
   for verb in ci red red-runs red-list line list infra; do
     run --separate-stderr pr_ci "$verb" <<<''
     assert_equal "$status:$output" '2:'
   done
   run --separate-stderr pr_ci verdict <<<'{}'
   assert_equal "$status:$output" '64:'
-  run -127 --separate-stderr bare infra <<<'{"statusCheckRollup": []}'
-  assert_equal "$status:$output" '127:'
 }
 
 # #6713: a push and a body edit in one second, and concurrency cancelled the run with the HIGHER id (ar-11108)

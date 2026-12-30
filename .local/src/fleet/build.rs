@@ -3,7 +3,7 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, PR_CI and PROJECT_NAME.
+// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS and PROJECT_NAME.
 
 #[path = "src/hash.rs"]
 mod hash;
@@ -75,19 +75,12 @@ const BOARD_KEYS: [(&str, &str); 5] = [
     ("BOARD_TAGS_ERE", "BOARD_TAGS_ERE"),
     ("SHAPE_TAG_ERE", "SHAPE_TAG_ERE"),
 ];
-/// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
-const PR_CI: [(&str, &str); 3] = [
-    ("PR_CI_NO_VERDICT", "PR_CI_NO_VERDICT"),
-    ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),
-    ("PR_CI_HOOK_CUT_S", "PR_CI_HOOK_CUT_S"),
-];
 /// project-name.sh's first day of the release notes (release_state::refresh's facts).
 const PROJECT_NAME: [(&str, &str); 1] = [("RELEASE_NOTES_SINCE", "RELEASE_NOTES_SINCE")];
 
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
-    bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
     bash_vals(
         &crate_dir.join("../../../.config/shared-hooks/project-name.sh"),
         &PROJECT_NAME,

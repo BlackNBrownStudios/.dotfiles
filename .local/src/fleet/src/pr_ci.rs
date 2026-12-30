@@ -1,6 +1,5 @@
 //! The one reading of a PR's `statusCheckRollup`, for everything that asks whether a PR is red:
-//! this module's callers in Rust, and `agent-core pr-ci <verb>` (core_cli/pr_ci.rs) for the bash
-//! (fleet-dispatch and the PR board, through `pr_ci` in `.local/lib/pr-ci.sh`).
+//! this module's callers in Rust, and `agent-core pr-ci <verb>` (core_cli/pr_ci.rs) for the rest.
 //!
 //! [`Checks::read`] is the rollup with each check's older runs dropped. A new run of a workflow on
 //! the same commit (a pull_request edit or a manual run, not a re-run attempt) is a new check suite,
@@ -16,10 +15,14 @@
 //! cancels the older (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095). It can
 //! also cancel the run with the higher id, so ids do not order such twins: [`outweighed`].
 //!
-//! What it leaves out is set in `.local/lib/pr-ci.sh`, which says why:
+//! What it leaves out is set in `defaults.conf` beside this file, which says why:
 //! `PR_CI_NO_VERDICT` (workflows with no say on the PR) and `REVIEW_CONTEXT` (a review, not CI).
+//! The gh reads beside the rollup (a red job's steps and failure annotations) are [`jobs`].
+
+pub mod jobs;
 
 use crate::clock::jq_epoch;
+use crate::defaults::Defaults;
 use crate::ere::{re_quote, Ere};
 use crate::json::{self, field, Value};
 
@@ -34,9 +37,11 @@ fn has(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
 
-/// `.local/lib/pr-ci.sh`'s settings for the reading: from the environment, where a bash caller exports them, else the
-/// file's own values, embedded by build.rs, for a caller with no bash (fleet-sessions, agent-land). An empty one turns
-/// its rule off.
+/// The settings' one home: each key's default and why.
+const DEFAULTS: Defaults = Defaults(include_str!("pr_ci/defaults.conf"));
+
+/// The settings of the reading (`defaults.conf`, which says why each is there): from the environment when set, an
+/// empty one included, which turns its rule off, else the file's own value.
 #[derive(Default)]
 pub struct Settings {
     /// PR_CI_NO_VERDICT: an ERE over the workflow names whose checks are left out.
@@ -45,6 +50,16 @@ pub struct Settings {
     pub review: Option<String>,
     /// PR_CI_HOOK_CUT_S: the seconds a job ran for a `pullCut: "hook"` to count as a cut.
     pub hook_cut_s: String,
+    /// PR_CI_REGATE: an ERE over a red job's failure lines that marks the merge gate's own re-gate.
+    pub regate: String,
+    /// PR_CI_PULL_CUT: an ERE over a red job's failure lines that marks a cut the runners made.
+    pub pull_cut: String,
+    /// PR_CI_HOOK_CUT: an ERE over a red job's failure lines, the container hook's cut exec.
+    pub hook_cut: String,
+    /// PR_CI_EXEC_CUT: an ERE over a red job's failure lines, the hook's exec the kubelet never answered.
+    pub exec_cut: String,
+    /// PR_CI_HOOK_CUT_SLACK: the seconds past a whole minute a hook-only job's failed step may run and still be cut.
+    pub hook_cut_slack: String,
 }
 
 impl Settings {
@@ -53,11 +68,19 @@ impl Settings {
     }
 
     fn of(var: impl Fn(&str) -> Option<String>) -> Settings {
-        let set = |k: &str, own: &str| var(k).unwrap_or_else(|| own.to_string());
+        let own = |k: &str| DEFAULTS.of(k).unwrap_or_default();
+        let set = |k: &str| var(k).unwrap_or_else(|| own(k));
         Settings {
-            no_verdict: set("PR_CI_NO_VERDICT", env!("FLEET_PR_CI_NO_VERDICT")),
-            review: Some(set("REVIEW_CONTEXT", env!("FLEET_REVIEW_CONTEXT"))),
-            hook_cut_s: set("PR_CI_HOOK_CUT_S", env!("FLEET_PR_CI_HOOK_CUT_S")),
+            no_verdict: set("PR_CI_NO_VERDICT"),
+            review: Some(set("REVIEW_CONTEXT")),
+            hook_cut_s: set("PR_CI_HOOK_CUT_S"),
+            regate: set("PR_CI_REGATE"),
+            pull_cut: set("PR_CI_PULL_CUT"),
+            hook_cut: set("PR_CI_HOOK_CUT"),
+            exec_cut: set("PR_CI_EXEC_CUT"),
+            hook_cut_slack: var("PR_CI_HOOK_CUT_SLACK")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| own("PR_CI_HOOK_CUT_SLACK")),
         }
     }
 }
@@ -186,7 +209,7 @@ fn hides_red(check: &Value, group: &[&Value]) -> bool {
         })
 }
 
-/// A FAILURE of a job that ran no step (`stepCount` 0, which pr_ci_steps adds; the rollup itself
+/// A FAILURE of a job that ran no step (`stepCount` 0, which jobs::steps adds; the rollup itself
 /// has no steps): GitHub failed it having run none, most often a runner lost before the job began
 /// (ar-8164). A container or services image that cannot start looks the same and costs its head's
 /// one rerun first. The one home of the rule; [`job_unstarted`] applies it to a job's own facts.
@@ -333,7 +356,7 @@ impl<'a> Checks<'a> {
         Value::Arr(self.reds().map(one).collect())
     }
 
-    /// A FAILURE that carries pullCut (pr_ci_steps adds it): every failure annotation of the job is
+    /// A FAILURE that carries pullCut (jobs::steps adds it): every failure annotation of the job is
     /// PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any
     /// test ran (PR 5268 run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's
     /// or a notes part's test step, or a binary job's build or upload step (ar-11447), cut at its own
@@ -449,8 +472,8 @@ pub fn list_with_ci(prs: &Value, set: &Settings) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    /// pr-ci.sh's own settings, which a caller with nothing in its environment reads (fleet-sessions).
-    fn settings() -> Settings {
+    /// defaults.conf's own settings, which a caller with nothing in its environment reads (fleet-sessions).
+    pub(super) fn settings() -> Settings {
         Settings::of(|_| None)
     }
 
@@ -460,9 +483,16 @@ mod tests {
         assert_eq!(own.no_verdict, "^Drop closed gates$");
         assert_eq!(own.review.as_deref(), Some("review"));
         assert_eq!(own.hook_cut_s, "600");
+        assert_eq!(own.regate, "^re-gate:[ ]");
+        assert_eq!(own.hook_cut_slack, "5");
+        for ere in [&own.regate, &own.pull_cut, &own.hook_cut, &own.exec_cut] {
+            assert!(!ere.is_empty() && Ere::new(ere).ok(), "{ere}");
+        }
         let off = Settings::of(|k| (k == "PR_CI_NO_VERDICT").then(String::new));
         assert_eq!(off.no_verdict, "");
         assert_eq!(off.review.as_deref(), Some("review"));
+        let blank = Settings::of(|k| (k == "PR_CI_HOOK_CUT_SLACK").then(String::new));
+        assert_eq!(blank.hook_cut_slack, "5");
     }
 
     fn pr(checks: &[String]) -> Value {
@@ -506,7 +536,7 @@ mod tests {
         check("shell tests", name, end, run, 1, from, to)
     }
 
-    /// `check` with one more field, as pr_ci_steps adds stepCount and pullCut.
+    /// `check` with one more field, as jobs::steps adds stepCount and pullCut.
     fn with(check: &str, extra: &str) -> String {
         format!("{},{extra}}}", check.strip_suffix('}').unwrap())
     }
