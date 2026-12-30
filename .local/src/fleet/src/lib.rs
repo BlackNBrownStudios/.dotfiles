@@ -748,6 +748,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods, reason = "the test renames a source file")]
     fn the_hash_moves_on_an_edit_a_rename_and_a_new_lib_and_not_on_another_file() {
         let s = Scratch::new("hash");
         let (dir, _) = checkout(&s.0);

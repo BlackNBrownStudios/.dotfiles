@@ -312,14 +312,7 @@ impl Ledger<'_> {
     fn lock(&self) -> Result<fs::File, Refused> {
         let p = self.dir.join("mark.lock");
         fs::create_dir_all(self.dir)
-            .and_then(|()| {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .open(&p)
-            })
-            .and_then(|f| f.lock().map(|()| f))
+            .and_then(|()| agent_core::files::flock(&p))
             .map_err(|e| refused(1, format!("fleet-sessions: {}: {e}", p.display())))
     }
 

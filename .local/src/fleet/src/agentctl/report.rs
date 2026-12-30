@@ -110,8 +110,8 @@ fn merge(old: &str, kvs: &[String], now: i64) -> Result<String, String> {
     Ok(KEYS.iter().map(|k| format!("{k}={}\n", get(k))).collect())
 }
 
-/// Merge `kvs` into the runner's status file and replace it atomically (a tmp file in the same dir,
-/// renamed, so a polling reader never catches it half-written); then publish the runner's entity.
+/// Merge `kvs` into the runner's status file and replace it whole (`files::replace`, so a polling
+/// reader never catches it half-written); then publish the runner's entity.
 fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> Result<(), String> {
     let dir = env.state_dir.join(name);
     fs::create_dir_all(&dir).map_err(|_| format!("cannot create {}", dir.display()))?;
@@ -121,9 +121,8 @@ fn status_write(env: &Env, name: &str, kvs: &[String], publish_async: bool) -> R
         kvs,
         crate::clock::now(),
     )?;
-    let tmp = dir.join(format!(".status.{}", std::process::id()));
-    fs::write(&tmp, text).map_err(|_| format!("cannot write {}", tmp.display()))?;
-    fs::rename(&tmp, &f).map_err(|e| format!("cannot replace {}: {e}", f.display()))?;
+    agent_core::files::replace(&f, text)
+        .map_err(|e| format!("cannot replace {}: {e}", f.display()))?;
     publish(name, publish_async);
     Ok(())
 }

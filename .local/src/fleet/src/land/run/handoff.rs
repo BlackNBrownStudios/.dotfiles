@@ -2,13 +2,10 @@
 //! with a note a fresh session lands it from.
 
 use super::{Gate, Land};
-use crate::land::gate::ctx::git;
 use crate::land::gate::ctx::last;
 use crate::land::gate::Stop;
 
 pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
-/// A repo's own gate and landing, which takes the seat its landing lane reads.
-pub(super) const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
 
 /// S as `printf %q` writes it: bare when plain, else each special character behind a backslash.
 fn word_of(s: &str) -> String {
@@ -105,44 +102,18 @@ impl Land {
         Err(Stop::Exit(HANDED_OFF))
     }
 
-    /// The command that lands this PR again and how the note names it: the landing as it was run, or the repo's own
-    /// wrapper, since a bare agent-land never takes its seat (ar-8795).
-    fn handoff_cmd(&self) -> (String, &'static str) {
-        let c = &self.c;
-        let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|_| cwd());
-        let own = format!("{top}/{}", REPO_LAND_WRAPPER.trim_end());
-        let plain =
-            c.verdict.is_empty() && self.sup.is_empty() && self.repo_from.is_empty() && !self.admin;
-        if !std::path::Path::new(&own).is_file() || !plain || c.method != "--squash" {
-            let words: String = self
-                .argv
-                .iter()
-                .map(|a| format!(" {}", word_of(a)))
-                .collect();
-            return (format!("agent-land{words}"), "the landing it was running");
-        }
-        let flag = |name: &str, v: &str| {
-            if v.is_empty() {
-                String::new()
-            } else {
-                format!(" {name} {}", word_of(v))
-            }
-        };
-        let partial = if c.partial { " --partial" } else { "" };
-        let flags = format!(
-            " --item {}{}{}{partial}",
-            word_of(&c.item),
-            flag("--plan", &c.plan),
-            flag("--phase", &c.phase)
-        );
-        (
-            format!("{own} --title <the PR title, used only if no PR is open>{flags}"),
-            "the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md",
-        )
+    /// The command that lands this PR again: the landing as it was run.
+    fn handoff_cmd(&self) -> String {
+        let words: String = self
+            .argv
+            .iter()
+            .map(|a| format!(" {}", word_of(a)))
+            .collect();
+        format!("agent-land{words}")
     }
 
     fn handoff_note(&self, what: &str) -> String {
-        let (cmd, how) = self.handoff_cmd();
+        let cmd = self.handoff_cmd();
         let (item, pr, pr_ref, after) = (
             &self.c.item,
             &self.c.pr,
@@ -157,7 +128,7 @@ impl Land {
         format!(
             "# {item}: landing #{pr} ({pr_ref}) handed off while waiting on its {what}\n\n\
              The session that opened {pr_ref} waited {after}s on its {what}, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.\n\
-             The work is done and pushed. Re-run, from the checkout of the PR's branch ({from}), {how}:\n\n    {cmd}\n\n\
+             The work is done and pushed. Re-run, from the checkout of the PR's branch ({from}), the landing it was running:\n\n    {cmd}\n\n\
              It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.\n"
         )
     }

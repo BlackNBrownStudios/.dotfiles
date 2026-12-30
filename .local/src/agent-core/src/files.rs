@@ -6,7 +6,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// A new empty directory under the temp dir, mode 0700, named `<prefix>.<pid>.<n>`.
 pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
@@ -73,12 +73,24 @@ pub fn temp_beside(file: &Path) -> PathBuf {
 /// reader never sees half of it. The temp is made with `mode`, so it is never wider while it
 /// fills; the chmod after restores any bit the umask took. The temp is removed on any failure.
 pub fn replace_mode(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-    fill_and_rename(file, bytes, Some(mode))
+    fill_and_rename(file, bytes, Some(mode), None)
+}
+
+/// [`replace`] with the new content's mtime set to `at` before it lands, for a store whose readers
+/// take its mtime as a date (a trimmed feed keeps its old one, a cache its source's).
+pub fn replace_stamped(file: &Path, bytes: &[u8], at: SystemTime) -> std::io::Result<()> {
+    fill_and_rename(file, bytes, None, Some(at))
 }
 
 /// The one temp-and-rename: a new temp beside `file` (made with `mode` and chmodded to it when
-/// one is given, else the umask's default as `fs::write` makes it), filled, renamed over `file`.
-fn fill_and_rename(file: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+/// one is given, else the umask's default as `fs::write` makes it), filled, stamped with `at` when
+/// one is given, renamed over `file`.
+fn fill_and_rename(
+    file: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+    at: Option<SystemTime>,
+) -> std::io::Result<()> {
     let tmp = &temp_beside(file);
     let mut open = fs::OpenOptions::new();
     open.write(true).create_new(true);
@@ -87,7 +99,10 @@ fn fill_and_rename(file: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Res
     }
     let r = open
         .open(tmp)
-        .and_then(|mut f| f.write_all(bytes))
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            at.map_or(Ok(()), |t| f.set_modified(t))
+        })
         .and_then(|()| {
             mode.map_or(Ok(()), |m| {
                 fs::set_permissions(tmp, fs::Permissions::from_mode(m))
@@ -114,13 +129,26 @@ pub fn nonempty(p: &Path) -> bool {
 /// reader never sees half of it and two writers at once never share a temp. A new file gets the
 /// umask's default mode; an existing one's mode is not kept (use [`replace_mode`] for that).
 pub fn replace(p: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
-    fill_and_rename(p, body.as_ref(), None)
+    fill_and_rename(p, body.as_ref(), None, None)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Shared,
     Exclusive,
+}
+
+/// An exclusive flock on `path`, made when missing and never truncated, waiting for any holder;
+/// the lock ends when the returned file drops. The caller makes the directory: a lock never makes
+/// a store appear. A wait with a deadline is [`flock_within`].
+pub fn flock(path: &Path) -> std::io::Result<File> {
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    f.lock()?;
+    Ok(f)
 }
 
 /// Flock `f` within `secs`. The flock blocks in a thread and this waits on its answer, so the
@@ -197,6 +225,55 @@ mod tests {
         );
         assert!(replace(&dir.join("no/such/dir/f"), "x").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replace_stamped_lands_with_the_given_mtime() {
+        let dir = std::env::temp_dir().join(format!("replace-stamped-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("feed");
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        replace_stamped(&f, b"kept\n", at).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "kept\n");
+        assert_eq!(fs::metadata(&f).unwrap().modified().unwrap(), at);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temp left");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two writers of one file at once: each takes the lock, reads, and writes back one more line,
+    /// so a lost update shows as a short count. The old fixed `<file>.tmp` writers shared a temp.
+    #[test]
+    fn two_writers_under_flock_lose_no_update() {
+        let dir = std::env::temp_dir().join(format!("flock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (f, lock) = (dir.join("ledger"), dir.join("ledger.lock"));
+        fs::write(&lock, "held by someone\n").unwrap();
+        let writers: Vec<_> = (0..2)
+            .map(|_| {
+                let (f, lock) = (f.clone(), lock.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        let _held = flock(&lock).unwrap();
+                        let old = fs::read_to_string(&f).unwrap_or_default();
+                        replace(&f, old + "x\n").unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+        assert_eq!(fs::read_to_string(&f).unwrap().lines().count(), 100);
+        assert_eq!(
+            fs::read_to_string(&lock).unwrap(),
+            "held by someone\n",
+            "a lock file is never truncated"
+        );
+        assert!(
+            flock(&dir.join("no/such/dir/lock")).is_err(),
+            "a lock makes no directory"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -544,6 +544,25 @@ PY
   if command -v flock >/dev/null; then [ -e "$RUSTUP_HOME/dotfiles-install.lock" ]; fi
 }
 
+@test "tests/rust.sh refuses a clippy sort_by hit and a raw fs::rename under fleet's clippy.toml, naming the crate, and passes a move marked as one" {
+  have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
+  realrepo
+  gate() { run --separate-stderr bash -c "cd '$W' && RUST_TESTS=0 tests/rust.sh .local/src/neg"; }
+  printf 'fn main() {\n    let mut v = vec!["a", "bb"];\n    v.sort_by(|a, b| a.len().cmp(&b.len()));\n    println!("{v:?}");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
+  # fleet's ban on a hand-rolled temp-and-rename (ar-12364): a raw rename fails, a move marked as one passes
+  cp "$REPO/.local/src/fleet/clippy.toml" "$W/.local/src/neg/clippy.toml"
+  printf 'fn main() {\n    let _ = std::fs::rename("a.tmp", "a");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_failure
+  [[ "$stderr" == *"cargo clippy: neg FAILED"* ]] || fail "$stderr"
+  printf '#[allow(clippy::disallowed_methods, reason = "a move")]\nfn main() {\n    let _ = std::fs::rename("a", "b");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  gate
+  assert_success
+}
+
 @test "a misformatted line is refused through the real cargo fmt, and a formatted one passes with nothing built" {
   have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs tests/rust.sh itself"
   realrepo

@@ -51,7 +51,7 @@ SH
   unset GH_TOKEN GITHUB_TOKEN GH_REPO GH_WRAPPED AGENT_QUEUE_ITEM GH_BUDGET_RESERVE
   export GH_RETRY_BASE_S=0 # a retry's backoff is a real sleep; the tests check the count, not the wait
   # The reserve programs the tests name, so a suite run under a real one (a night lane) still sees its waits.
-  export GH_RESERVE_CALLERS="gate-line.py ci-gate.sh agent-land"
+  export GH_RESERVE_CALLERS="gh-run-wait night.sh agent-land"
   cd "$BATS_TEST_TMPDIR"
 }
 
@@ -331,8 +331,8 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
   assert_output --partial 'ci-cost.py waits for the reset'
   assert_equal "$(gh_calls)" 0
   assert_equal "$(bucket)" user:deferred
-  # NEGATIVE CONTROL: the same read from a gate spends the reserve
-  run as_caller gate-line.py run download 5 -R other/x --pattern 'phase-times-*'
+  # NEGATIVE CONTROL: the same read from a reserve caller spends it
+  run as_caller gh-run-wait run download 5 -R other/x --pattern 'phase-times-*'
   assert_success
   assert_equal "$(gh_calls)" 1
 }
@@ -356,13 +356,13 @@ gh_calls() { { grep -vc '^none|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || t
 @test "budget: a reserve program anywhere above the read counts, through timeout, bash -c and bash -o" {
   echo "40 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   printf '#!/usr/bin/env bash\ntimeout 10 bash -c '\''"$0" run view 5 -R other/x --json status; :'\'' "%s"\n' "$WRAP" \
-    > "$BATS_TEST_TMPDIR/ci-gate.sh"
-  run bash -o pipefail "$BATS_TEST_TMPDIR/ci-gate.sh" </dev/null
+    > "$BATS_TEST_TMPDIR/night.sh"
+  run bash -o pipefail "$BATS_TEST_TMPDIR/night.sh" </dev/null
   assert_success
   assert_equal "$(gh_calls)" 1
   assert_equal "$(bucket)" user
   # NEGATIVE CONTROL: the same chain under a script no list names waits
-  cp "$BATS_TEST_TMPDIR/ci-gate.sh" "$BATS_TEST_TMPDIR/ci-cost.sh"
+  cp "$BATS_TEST_TMPDIR/night.sh" "$BATS_TEST_TMPDIR/ci-cost.sh"
   run bash -o pipefail "$BATS_TEST_TMPDIR/ci-cost.sh" </dev/null
   assert_equal "$(gh_calls)" 1
   assert_equal "$(bucket)" user:deferred
@@ -438,7 +438,7 @@ parent() { tail -n 1 "$GH_CALLS_DIR"/*.tsv | cut -f4; }
   assert_success
   run as_caller schedules-sync api -H 'Accept: application/json' rate_limit
   assert_success
-  run as_caller gate-line.py run view 5 -R other/x --json status
+  run as_caller gh-run-wait run view 5 -R other/x --json status
   assert_success
   run as_caller agent-land pr checks 5 -R other/x
   assert_success

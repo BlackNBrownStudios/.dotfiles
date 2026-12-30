@@ -201,23 +201,10 @@ impl Router {
         ))
     }
 
-    /// Whether the item's kind opens a PR: its `exit` in kinds.json is pr or empty, or it has no
-    /// kind. A kind the registry does not hold opens none, so a verify row needs no CI gate.
-    fn opens_pr(&self, it: &Value) -> bool {
-        let kind = self.gate.item_kind(it);
-        kind.is_empty()
-            || matches!(
-                self.gate.kinds.get(&kind).map(|k| k.exit.as_str()),
-                Some("" | "pr")
-            )
-    }
-
     /// Why the harness lacks a capability the item needs: the one place a harness is refused for what
     /// it cannot do, from its `capabilities` in the map, so adding a harness is a map entry, never new
     /// code. A row needs lane_sandbox under a lane sandbox, code_review when routed (not pinned) as a
-    /// tier-3 red (agent-land wants a Review line on tier 3, and a red starts with no --pr-only), and
-    /// each stack-bound capability (unity_gate) when its project is in that stack and its kind opens
-    /// a PR.
+    /// tier-3 red (agent-land wants a Review line on tier 3, and a red starts with no --pr-only).
     fn needs_why(&self, h: &str, it: &Value, pinned: bool) -> Option<String> {
         let (map, f) = (&self.sources.map, &self.sources.file);
         let has = |c: &str| {
@@ -230,28 +217,6 @@ impl Router {
         }
         if !pinned && self.tier(it) == 3 && tagged(it, "red") {
             needs.push("code_review");
-        }
-        if self.opens_pr(it) {
-            if *map == Value::Null {
-                return Some(format!(
-                    "{f} is unreadable, so its capabilities are unknown"
-                ));
-            }
-            let project = key_text(it, "project");
-            for (cap, v) in map.at("capabilities").entries() {
-                if *v.at("stack") == Value::Null || has(cap) {
-                    continue;
-                }
-                let Some(m) = &self.matrix else {
-                    return Some(format!(
-                        "the stack list {} is unreadable, so what {project} needs is unknown",
-                        self.matrix_file
-                    ));
-                };
-                if Router::in_stack(m, v.at("stack"), &project) {
-                    needs.push(cap);
-                }
-            }
         }
         let cap = needs.into_iter().find(|c| !has(c))?;
         let why = key_text(map.at("capabilities").at(cap), "why");
@@ -546,10 +511,10 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
-    const MAP: &str = r#"{"capabilities":{"lane_sandbox":{"why":"no profile"},"code_review":{},"unity_gate":{"stack":"unity","why":"the CI gate line"}},
+    const MAP: &str = r#"{"capabilities":{"lane_sandbox":{"why":"no profile"},"code_review":{}},
         "harnesses":{
         "codex":{"source":"codex","resume":true,"headless":true},
-        "gated":{"source":"codex","capabilities":["unity_gate"]},
+        "plain":{"source":"codex"},
         "low":{"source":"go","max_tier":1},
         "bad":{"source":"go","max_tier":"1"},
         "paid":{"source":"go","metered":true},
@@ -592,9 +557,9 @@ mod tests {
     #[test]
     fn candidates_go_by_fit_then_by_the_rank_of_their_source() {
         let r = router();
-        let all = [("gw", 0), ("claude", 0), ("codex", 0), ("gated", 1)];
+        let all = [("gw", 0), ("claude", 0), ("codex", 0), ("plain", 1)];
         let (ok, why) = routed(&r, ITEM, &all, &pass());
-        assert_eq!(ok, ["codex m", "claude ", "gw m", "gated m"]);
+        assert_eq!(ok, ["codex m", "claude ", "gw m", "plain m"]);
         assert_eq!(why, "");
         // With no rooms read, claude is the one harness a start could launch.
         let blind = Router::of(MAP, "null");
@@ -722,7 +687,7 @@ mod tests {
         // NEGATIVE CONTROL: another project's scene, and a harness that is not headless
         assert_eq!(why(&r, "game", "move the scene"), "");
         assert_eq!(
-            routed(&r, &it("game", "deploy it"), &[("gated", 0)], &pass()).1,
+            routed(&r, &it("game", "deploy it"), &[("plain", 0)], &pass()).1,
             ""
         );
         for m in [
@@ -755,26 +720,6 @@ mod tests {
             .tier_why("low", &v(ITEM))
             .unwrap()
             .contains("max_tier is unknown"));
-    }
-
-    #[test]
-    fn a_stack_s_capability_gates_the_kinds_that_open_a_pr() {
-        let mut r = router();
-        let arena = v(r#"{"project":"arena","type":"fix","title":"t"}"#);
-        assert_eq!(
-            r.needs_why("codex", &arena, false).unwrap(),
-            "it lacks the unity_gate capability (capabilities in M): the CI gate line"
-        );
-        assert_eq!(r.needs_why("gated", &arena, false), None);
-        // NEGATIVE CONTROL: another project and a verify row that only reports open no such PR
-        for it in [ITEM, r#"{"project":"arena","type":"verify","title":"t"}"#] {
-            assert_eq!(r.needs_why("codex", &v(it), false), None, "{it}");
-        }
-        r.matrix = None;
-        assert_eq!(
-            r.needs_why("codex", &arena, false).unwrap(),
-            "the stack list X is unreadable, so what arena needs is unknown"
-        );
     }
 
     #[test]

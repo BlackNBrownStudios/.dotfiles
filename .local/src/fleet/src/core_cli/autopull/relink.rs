@@ -51,6 +51,10 @@ fn home_links(c: &Ctx) -> Vec<(PathBuf, String)> {
 }
 
 /// Point `link` at `target`, replacing it in one rename so no read finds it missing.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "swaps a new symlink in over the old one"
+)]
 fn relink(link: &Path, target: &str) -> std::io::Result<()> {
     let name = base(link);
     let tmp = link.with_file_name(format!(".{name}.relink-{}", std::process::id()));

@@ -59,7 +59,7 @@ use hub_core::session_actions::{Runner, System};
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE] [--if-stale]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -115,6 +115,8 @@ struct ScoreArgs {
     repo: Option<String>,
     json: bool,
     out: Option<PathBuf>,
+    /// `--if-stale`: leave a whole `flake.json` that still stands (`flake::score_current`) alone.
+    if_stale: bool,
     opts: flake::Opts,
 }
 
@@ -151,8 +153,12 @@ fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
             "--until" => o.opts.until = Some(day(&val("a day")?)?),
             "--out" => o.out = Some(PathBuf::from(val("a file")?)),
             "--json" => o.json = true,
+            "--if-stale" => o.if_stale = true,
             _ => return Err(format!("unknown argument {a}")),
         }
+    }
+    if o.if_stale && (o.filtered() || o.out.is_some()) {
+        return Err("--if-stale is for a whole score: no filter and no --out".into());
     }
     Ok(o)
 }
@@ -184,6 +190,65 @@ fn causes_of(
     }
 }
 
+/// Each repo's cause table, and whether any failed to read (said on stderr).
+fn tables_of(
+    registry: Option<&project_map::Registry>,
+    repos: &[String],
+) -> (Vec<(String, Option<flake::Causes>)>, bool) {
+    let (mut tables, mut failed) = (vec![], false);
+    for repo in repos {
+        match causes_of(&System, registry, repo) {
+            Ok(c) => tables.push((repo.clone(), c)),
+            Err(e) => {
+                eprintln!("hub-cases: {repo}: {e}");
+                failed = true;
+            }
+        }
+    }
+    (tables, failed)
+}
+
+/// The inputs key of a whole score over `tables` (`flake::inputs_key`).
+fn score_key(root: &Path, tables: &[(String, Option<flake::Causes>)]) -> String {
+    let scored: Vec<(String, Option<&flake::Causes>)> = tables
+        .iter()
+        .map(|(r, c)| (r.clone(), c.as_ref()))
+        .collect();
+    flake::inputs_key(root, &scored)
+}
+
+/// Whether the `flake.json` on disk still stands for inputs `key` (`flake::score_current`).
+fn score_stands(path: &Path, key: &str) -> bool {
+    let age = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|d| d.as_secs() as i64);
+    let same = std::fs::read_to_string(flake::key_path(path)).is_ok_and(|k| k.trim() == key);
+    age.is_some_and(|age| flake::score_current(age, same))
+}
+
+/// Records the inputs key of the score just written, after the score, so a crash between them
+/// rescores. A score written with no key (a manual run) removes the old one: a key never vouches
+/// for a file it did not score.
+fn write_score_key(path: &Path, key: Option<&str>) {
+    let at = flake::key_path(path);
+    let done = match key {
+        Some(k) => agent_core::files::replace(&at, format!("{k}\n"))
+            .map_err(|e| format!("{}: {e}", at.display())),
+        None => std::fs::remove_file(&at)
+            .or_else(|e| {
+                (e.kind() == std::io::ErrorKind::NotFound)
+                    .then_some(())
+                    .ok_or(e)
+            })
+            .map_err(|e| format!("{}: {e}", at.display())),
+    };
+    if let Err(e) = done {
+        eprintln!("hub-cases: {e}");
+    }
+}
+
 /// `hub-cases score` and `hub-cases causes`: the flake score of the ledger.
 fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let a = match parse_score(args) {
@@ -212,19 +277,18 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let registry = project_map::Registry::load();
     let now = hub_core::jobs::now();
     let whole = !a.filtered() && a.out.is_none() && !causes_only;
+    let (tables, mut failed) = tables_of(registry.as_ref(), &repos);
+    let key = (a.if_stale && whole && !failed).then(|| score_key(&root, &tables));
+    if key
+        .as_deref()
+        .is_some_and(|k| score_stands(&flake::flake_json(), k))
+    {
+        println!("hub-cases: flake.json still stands, not rescored");
+        return ExitCode::SUCCESS;
+    }
     let mut scores = vec![];
-    let mut failed = false;
-    for repo in &repos {
-        let scored = causes_of(&System, registry.as_ref(), repo).and_then(|c| {
-            let opts = flake::Opts {
-                since: a.opts.since,
-                until: a.opts.until,
-                case: a.opts.case.clone(),
-                class: a.opts.class.clone(),
-            };
-            flake::score_repo(&root, repo, opts, c.as_ref(), now)
-        });
-        match scored {
+    for (repo, c) in &tables {
+        match flake::score_repo(&root, repo, a.opts.clone(), c.as_ref(), now) {
             Ok(s) => scores.push(s),
             Err(e) => {
                 eprintln!("hub-cases: {repo}: {e}");
@@ -270,6 +334,7 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
             eprintln!("hub-cases: {e}");
             return ExitCode::from(1);
         }
+        write_score_key(&path, key.as_deref());
     }
     if a.json {
         println!("{doc}");
@@ -606,6 +671,52 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_score_stands_by_age_and_by_its_key() {
+        let d = std::env::temp_dir().join(format!("hub-cases-stands-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("flake.json");
+        assert!(
+            !score_stands(&path, "k1"),
+            "no score on disk stands for nothing"
+        );
+        std::fs::write(&path, "{}").unwrap();
+        assert!(score_stands(&path, "k1"), "a fresh score stands");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert!(
+            !score_stands(&path, "k1"),
+            "2 h old with no key is rescored"
+        );
+        write_score_key(&path, Some("k1"));
+        assert!(
+            score_stands(&path, "k1"),
+            "2 h old over the same inputs stands"
+        );
+        assert!(
+            !score_stands(&path, "k2"),
+            "2 h old over moved inputs is rescored"
+        );
+        write_score_key(&path, None);
+        assert!(!score_stands(&path, "k1"), "a keyless write drops the key");
+        write_score_key(&path, None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn if_stale_is_for_a_whole_score() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(parse_score(&args(&["--if-stale"])).is_ok());
+        assert!(parse_score(&args(&["--if-stale", "--repo", "x"])).is_err());
+        assert!(parse_score(&args(&["--if-stale", "--out", "f"])).is_err());
+    }
+
     use super::*;
 
     const MAP: &str = r#"{"paths":{},"trackers":{
