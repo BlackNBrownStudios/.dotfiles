@@ -123,6 +123,16 @@ path = "src/bin/notes-version-summary.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-sms"
+path = "src/bin/agent-sms.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-voice"
+path = "src/bin/agent-voice.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]
