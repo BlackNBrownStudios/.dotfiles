@@ -109,14 +109,14 @@ fn unit_property(unit: &str, name: &str) -> String {
 
 /// Why no start may happen now, or nothing: the one dispatch hold a pass and an add both read
 /// (agent-queue's dispatch_held), so an add never starts what a pass would refuse (ar-12399). The
-/// dispatch stage's hold, asked of the agent-hold at `bin` as no session (the session an add would
-/// start does not exist yet), names who set it and why, which the Stopped line shows. A restore walk
+/// dispatch stage's hold, asked of the agent-hold at `bin` with `flags` (`--no-caller` from an add,
+/// whose session does not exist yet; none from a pass, which reads it as `held` does), names who set it and why, which the Stopped line shows. A restore walk
 /// (fleet-restore.service, a oneshot: activating until it exits, or a start of it queued) is reopening
 /// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
 /// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
 /// the two keep this order.
-pub(crate) fn dispatch_hold(bin: &str) -> String {
-    if let Some(held) = stage_line(bin, "dispatch", &["--no-caller"]) {
+pub(crate) fn dispatch_hold(bin: &str, flags: &[&str]) -> String {
+    if let Some(held) = stage_line(bin, "dispatch", flags) {
         let who = hold_who(&held);
         let sp = if who.is_empty() { "" } else { " " };
         return format!("held (agent-hold dispatch){sp}{who}");

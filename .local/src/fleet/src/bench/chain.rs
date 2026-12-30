@@ -535,9 +535,10 @@ mod tests {
             r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic(ci): one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "1");
-        // a bare `epic:` row is no epic to notes, so a PR closes it and a lost close counts
+        // a bare `epic:` row has no type in the feed (row_type_area wants `type(area): `), so it is no
+        // epic: a PR closes it and a lost close counts
         l.feed = Some(v(
-            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic: one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
+            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","text":"epic: one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "2");
     }
