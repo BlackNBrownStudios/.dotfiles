@@ -647,12 +647,26 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
 /// merges by hour for done's detail (None when the kept day record is not today's).
 pub type Flow<'a> = (&'a Rail, bool, Option<&'a hub_core::boards::HourGrid>);
 
-/// The rail, and under it the picked link's panel (intake or dispatch).
-fn rail(flow: Flow, v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The rail, and under it the picked link's panel (intake or dispatch); `q` gives Dispatch now its counts.
+fn rail(
+    flow: Flow,
+    q: &Queue,
+    v: &QueueView,
+    p: Palette,
+    now: i64,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out = flowline::lines(flow.0, &v.line, flow.1, flow.2, p, w);
     if let Some(link) = v.gates_open {
         out.push(Line::raw(""));
-        out.extend(crate::flowgates::lines(link, v.gates.as_ref(), p, w));
+        out.extend(crate::flowgates::lines(
+            link,
+            v.gates.as_ref(),
+            Some(q),
+            now,
+            p,
+            w,
+        ));
     }
     out
 }
@@ -673,7 +687,7 @@ pub fn page(
     w: usize,
     win: Option<(usize, usize)>,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut out = rail(flow, v, p, w);
+    let mut out = rail(flow, q, v, p, now, w);
     for e in &q.errors {
         out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }

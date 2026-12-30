@@ -33,8 +33,8 @@ const noInbox = () => {
   const { table, ...d } = noRows();
   return { ...d, page: [{ id: "inbox", parts: [{ kind: "table", pre: "i", id: "qi", hint: "", view: table, cols: [], rows: [], empty: { text: "Nothing waits." } }] }], projects: [], inboxes: [], errors: [], live: [] };
 };
-// What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
-const noPass = { last_pass: null, pass_error: null, held: null, limits: [], limits_error: null, counts: { ready: 0, held: 0, asks: 0 }, counts_error: null, waiting: [] };
+// What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::flow::controls::now).
+const noPass = { page: [{ id: "dispatch-now", head: { name: { role: "name", text: "Dispatch now" }, tone: "plain" }, parts: [{ kind: "line", runs: [{ text: { role: "note", text: "No dispatch pass is recorded in the dispatch store." }, tone: "dim" }] }] }] };
 // Timers are held; `typed()` runs them, the pause a search waits for (TBL_SEARCH_MS).
 const timers = [];
 const typed = () => { for (const f of timers.splice(0)) f?.(); };
@@ -53,7 +53,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow/stats") ? { ...noRows(), error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "setrow.js", "settings.js", "intake.js", "dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 

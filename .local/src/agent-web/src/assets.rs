@@ -87,11 +87,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("setrow.js", JS, include_bytes!("../static/setrow.js")),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
-    (
-        "flow-dispatch.js",
-        JS,
-        include_bytes!("../static/flow-dispatch.js"),
-    ),
+    ("dispatch.js", JS, include_bytes!("../static/dispatch.js")),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
@@ -1229,15 +1225,17 @@ mod tests {
 
     #[test]
     fn settings_js_loads_before_the_flow_panels_that_read_its_prefixes() {
-        // intake.js and flow-dispatch.js read GATES_PRE and CONTROLS_PRE, declared in
-        // settings.js, at load: either one listed first throws and drops its whole panel.
+        // intake.js and dispatch.js read GATES_PRE and CONTROLS_PRE, declared in settings.js, at
+        // load: either one listed first throws and drops its whole panel. dispatch.js reuses
+        // intake.js's section drawing, gate switch and registry control.
         let at = |s: &str| {
             INDEX
                 .find(&format!("/static/{s}?"))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
         assert!(at("settings.js") < at("intake.js"));
-        assert!(at("settings.js") < at("flow-dispatch.js"));
+        assert!(at("settings.js") < at("dispatch.js"));
+        assert!(at("intake.js") < at("dispatch.js"));
     }
 
     #[test]
@@ -1257,7 +1255,7 @@ mod tests {
                 .position(|x| x.ends_with(s))
                 .unwrap_or_else(|| panic!("{s} not loaded"))
         };
-        for script in ["/alerts.js", "/triage.js", "/intake.js"] {
+        for script in ["/alerts.js", "/triage.js", "/intake.js", "/dispatch.js"] {
             assert!(at("/page.js") < at(script), "page.js must precede {script}");
         }
     }

@@ -212,6 +212,9 @@ pub struct Ctl {
     /// A flag's switch: the value a click commits, and whether it asks first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip: Option<Flip>,
+    /// A pick's choices, worded, the one in force `on` (a project's focus).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opts: Vec<Opt>,
 }
 
 /// A triage control; the hubs supply its form and action-table execution.
@@ -265,6 +268,7 @@ impl Ctl {
             lead: false,
             intake: vec![],
             flip: None,
+            opts: vec![],
         }
     }
 }
@@ -343,7 +347,7 @@ pub struct Switch {
     pub hotkey: &'static str,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Opt {
     pub pick: String,
     pub name: Shown,

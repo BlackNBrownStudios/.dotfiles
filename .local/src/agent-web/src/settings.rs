@@ -12,9 +12,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags;
-use hub_core::flow::gates;
+use hub_core::flow::{controls, gates};
 use hub_core::layout;
-use hub_core::projects;
 use hub_core::session_actions::System;
 use hub_core::settings_live::{self, Live};
 use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
@@ -80,7 +79,7 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
 
 /// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
 /// and here: Settings' Fleet (settings.js), Flow's intake link (intake.js) and dispatch
-/// link (flow-dispatch.js), Settings' Holds (settings-live.js) and Recent changes
+/// link (dispatch.js), Settings' Holds (settings-live.js) and Recent changes
 /// (settings.js).
 const FLEET_PRE: &str = "f";
 const INTAKE_PRE: &str = "gb";
@@ -99,19 +98,50 @@ fn cut<R: Row + Serialize>(
     Keys::of(q, pre).page_json(rows, layout::page_rows(section))
 }
 
-/// Flow's gates, described once (`hub_core::flow::gates`): the boards cut to the view the `gb`
-/// keys ask for, in `page` (the table's view rides on it).
-fn gates_shown(g: &ProjectsGroup, rows: &[IntakeSwitches], q: &HashMap<String, String>) -> Value {
-    let keys = Keys::of(q, INTAKE_PRE);
-    let (mut kept, mut table) = keys.view::<IntakeSwitches>().summary(rows);
+/// A switch table cut to the view `pre`'s keys ask for and paged at `section`'s size, for a panel
+/// hub-core describes: the rows it keeps and the view that drew them.
+fn view_cut<'a, R: Row>(
+    rows: &'a [R],
+    q: &HashMap<String, String>,
+    pre: &str,
+    section: &str,
+) -> (Vec<&'a R>, hub_core::table::Summary) {
+    let keys = Keys::of(q, pre);
+    let (mut kept, mut table) = keys.view::<R>().summary(rows);
     hub_core::table::page(
         &mut kept,
         &mut table,
         keys.page(),
-        layout::page_rows("flow/gates"),
+        layout::page_rows(section),
     );
+    (kept, table)
+}
+
+/// Flow's gates, described once (`hub_core::flow::gates`): the boards cut to the view the `gb`
+/// keys ask for, in `page` (the table's view rides on it).
+fn gates_shown(g: &ProjectsGroup, rows: &[IntakeSwitches], q: &HashMap<String, String>) -> Value {
+    let (kept, table) = view_cut(rows, q, INTAKE_PRE, "flow/gates");
     let kept: Vec<_> = kept.iter().map(|r| &r.0).collect();
     let section = gates::gates(&kept, rows.len(), g.error.as_ref(), Some(table));
+    json!({ "page": [section] })
+}
+
+/// Flow's dispatch controls, described once (`hub_core::flow::controls`): each project's switch
+/// and focus cut to the view the `dp` keys ask for, in `page`.
+fn controls_shown(
+    g: &ProjectsGroup,
+    rows: &[DispatchSwitches],
+    q: &HashMap<String, String>,
+) -> Value {
+    let (kept, table) = view_cut(rows, q, DISPATCH_PRE, "flow/controls");
+    let kept: Vec<_> = kept.iter().map(|r| &r.0).collect();
+    let section = controls::controls(
+        &kept,
+        rows.len(),
+        g.error.as_ref(),
+        Some(table),
+        &g.focus_hours,
+    );
     json!({ "page": [section] })
 }
 
@@ -122,10 +152,8 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     let dispatch: Vec<_> = g.rows.iter().cloned().map(DispatchSwitches).collect();
     json!({
         "error": g.error,
-        "focus_hours": g.focus_hours,
-        "dispatch_words": projects::dispatch_words(),
         "intake": gates_shown(g, &intake, q),
-        "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
+        "dispatch": controls_shown(g, &dispatch, q),
     })
 }
 
@@ -360,7 +388,6 @@ mod tests {
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
         );
-        assert_eq!(g["dispatch_words"], serde_json::json!(["on", "off"]));
         let boards_part = &g["intake"]["page"][0]["parts"][1];
         let boards = &boards_part["rows"];
         assert_eq!(boards.as_array().map(Vec::len), Some(1));
@@ -369,7 +396,13 @@ mod tests {
             g["intake"].get("rows").is_none(),
             "the description owns the rows"
         );
-        assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
+        let dispatch_part = &g["dispatch"]["page"][0]["parts"][1];
+        assert_eq!(dispatch_part["rows"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            dispatch_part["rows"][0]["cells"][0]["v"],
+            "personal/dotfiles"
+        );
+        assert_eq!(dispatch_part["view"]["total"], 2);
         assert_eq!(boards_part["view"]["total"], 2);
     }
 

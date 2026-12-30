@@ -13,7 +13,7 @@
 // is every key's history on the shared table, read when asked.
 // Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (intake.js), and dispatch's settings with each project's dispatch
-// and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
+// and focus on Flow's dispatch link (dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
 // carries. While Flow shows, settingsRender repaints them. A project switch is the row
 // project-switch, which `notes projects` writes. The app flags moved to Releases, Flags.
@@ -108,7 +108,7 @@ function settingsRecent() {
 
 // Fleet's keys: one shared table of setting rows (hub_core::settings_rows::SettingRow), its view
 // under its own keys in the URL and in /api/settings (settings.rs FLEET_PRE), read with the registry. Intake's and dispatch's keys are Flow's link panels
-// (intake.js, flow-dispatch.js).
+// (intake.js, dispatch.js).
 const FLEET_PRE = "f";
 const SETTING_COLS = { setting: ["setting"], section: ["section"], value: ["value", "", true], source: ["source"], by: ["by", "", true], since: ["since", "n", true] };
 const settingsRegBody = (v, none) => (v.rows.length
@@ -146,7 +146,7 @@ function settingsRender() {
 }
 
 // /api/settings with the view of Fleet's table (fq, fs, ...), and /api/settings/projects
-// with those of Flow's two project tables (intake.js, flow-dispatch.js), whose view keys carry
+// with those of Flow's two project tables (intake.js, dispatch.js), whose view keys carry
 // these prefixes (gbq, dpq, ...) in the URL and in the API (settings.rs INTAKE_PRE, DISPATCH_PRE).
 // Declared here, not in those scripts: every landing read asks each tab for its reads, and one that
 // lands while the page still fetches a later script would find no name.
