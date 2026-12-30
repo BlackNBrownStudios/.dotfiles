@@ -74,8 +74,8 @@ const home = {
     { id: "needs", parts: [{ kind: "table", pre: "n", id: "home-need", hint: "search, or kind:ask project:dotfiles -kind:red",
       head: { name: shown("title", "Needs you"), count: String(NEEDS), tone: "plain" },
       view: { ...table(NEEDS, ["rank", "kind", "project", "waited", "holds", "what"], ["all", "Plan to approve", "Question", "Permission", "Your turn", "Blocked", "To do", "Failing", "Stopped"], { project: PROJECTS.slice(0, 3) }), pager: pager(NEEDS) },
-      cols: [vcol("rank", { num: true }), vcol("kind"), vcol("project"), vcol("waited", { num: true }), vcol("holds"), vcol("what", { lead: true, flex: 40 })],
-      rows: homeNeeds.slice(0, HOME_SHOWN).map((n, i) => ({ key: `${n.kind}:${n.id}`, cells: [{ v: String(i + 1) }, { v: n.label }, { v: n.project }, { v: `${i + 1}h` }, { v: `${3 - (i % 3)} waiting` }, { v: n.text.text }] })) }] },
+      cols: [vcol("rank", { num: true }), vcol("kind"), vcol("project"), vcol("waited", { num: true }), vcol("holds", { clamp: true }), vcol("what", { lead: true, flex: 40 })],
+      rows: homeNeeds.slice(0, HOME_SHOWN).map((n, i) => ({ key: `${n.kind}:${n.id}`, cells: [{ v: String(i + 1) }, { v: n.label }, { v: n.project }, { v: `${i + 1}h` }, { v: `${3 - (i % 3)} waiting`, tone: "dim" }, { v: n.text.text }] })) }] },
     propSection,
   ],
 };
@@ -84,8 +84,8 @@ const nightRows = rows(2, (i) => ({ name: pick(["dispatch", "ci"], i), link: "#f
 const briefing = {
   since: iso(ago(600)), since_label: { epoch: 0, text: "since last night" }, errors: [], ok_line: shown("note", "4 more lanes green"), rows: nightRows,
   page: [{ id: "night", head: { name: shown("title", "Since last night"), tone: "bad", says: shown("note", "since since last night") }, parts: [
-    { kind: "table", pre: "", id: "home-night", hint: "", cols: [vcol("area", { lead: true }), vcol("state", { name: "level", pill: true }), vcol("what", { flex: 20 }), vcol("fix")],
-      rows: nightRows.map((r) => ({ cells: [{ v: r.name, href: r.link }, { v: r.level, tone: r.level }, { v: r.line.text }, { v: "" }] })) },
+    { kind: "table", pre: "", id: "home-night", hint: "", cols: [vcol("area", { lead: true }), vcol("state", { name: "level", pill: true }), vcol("what", { flex: 20 }), vcol("fix"), vcol("details", { clamp: true })],
+      rows: nightRows.map((r) => ({ cells: [{ v: r.name, href: r.link }, { v: r.level, tone: r.level }, { v: r.line.text }, { v: "" }, { v: "" }] })) },
     { kind: "line", runs: [{ text: shown("note", "4 more lanes green"), tone: "dim" }] },
   ] }],
 };

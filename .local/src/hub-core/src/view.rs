@@ -542,6 +542,9 @@ pub struct Col {
     /// A table with no view's title column: the web stamps its rows as phone cards under it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
+    /// Long text the web clamps to two lines, the whole of it in the tip.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clamp: bool,
 }
 
 impl Col {
@@ -580,6 +583,14 @@ impl Col {
     /// The title of a table with no view (a view's summary names its own).
     pub fn lead(self) -> Col {
         Col { lead: true, ..self }
+    }
+
+    /// Clamped to two lines on the web.
+    pub fn clamp(self) -> Col {
+        Col {
+            clamp: true,
+            ..self
+        }
     }
 
     /// Takes the room the other columns leave, never under `least`.

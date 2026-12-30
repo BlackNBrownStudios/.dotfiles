@@ -44,14 +44,15 @@ pub fn errors(errs: &[Shown]) -> Section {
 }
 
 /// Needs you's columns (`Need`'s `COLUMNS`): the rank's two factors, WAITED and HOLDS, outlast
-/// PROJECT as the page narrows, and WHAT takes the room left.
-fn need_cols() -> Vec<Col> {
+/// PROJECT as the page narrows, and WHAT takes the room left. With no sort asked for (`ranked`)
+/// the rank is the order, and its header says so: `rank ^`.
+fn need_cols(ranked: bool) -> Vec<Col> {
     vec![
-        Col::new("rank", "rank", true, 4),
+        Col::new("rank", if ranked { "rank ^" } else { "rank" }, true, 4),
         Col::new("kind", "kind", false, 0),
         Col::new("project", "project", false, 3).capped(22),
         Col::new("waited", "waited", true, 1),
-        Col::new("holds", "holds", false, 2).capped(20),
+        Col::new("holds", "holds", false, 2).capped(20).clamp(),
         Col::new("what", "what", false, 0).lead().flex(40),
     ]
 }
@@ -80,7 +81,7 @@ fn need_row(n: &Need, now: i64) -> Row {
             Cell::tone(&format!("{mark}{}", n.need.label()), tone),
             Cell::new(&dash(&n.project)),
             Cell::new(&dur_since(n.since, now)),
-            Cell::new(&dash(&n.holds())),
+            Cell::tone(&dash(&n.holds()), Tone::Dim),
             Cell::tone(n.text.full(), if machine { Tone::Dim } else { Tone::Plain }),
         ])
     }
@@ -94,6 +95,7 @@ pub fn needs(rows: &[&Need], view: Summary, left: usize, now: i64) -> Section {
     } else {
         "No needs match."
     };
+    let ranked = view.sort.is_empty();
     // The head rides on the table, so its chips and typed query draw under it.
     Section {
         id: "needs",
@@ -107,7 +109,7 @@ pub fn needs(rows: &[&Need], view: Summary, left: usize, now: i64) -> Section {
                 ..Head::new("Needs you", Tone::Plain, None)
             }),
             view: Some(view),
-            cols: need_cols(),
+            cols: need_cols(ranked),
             rows: rows.iter().map(|n| need_row(n, now)).collect(),
             empty: Some(Shown::note(empty)),
             more: (left > 0).then(|| Shown::note_kept(&format!("+{left} more"))),
@@ -126,20 +128,11 @@ pub fn decide(rows: &[Need], now: i64) -> Option<Section> {
         }),
         parts: vec![Part::table(Table {
             id: "home-decide",
-            cols: need_cols(),
+            cols: need_cols(false),
             rows: rows.iter().map(|n| need_row(n, now)).collect(),
             ..Table::default()
         })],
     })
-}
-
-/// An area's WHAT: its line, its details after it.
-fn area_what(a: &briefing::Area) -> String {
-    if a.details.is_empty() {
-        return a.line.full().to_string();
-    }
-    let all: Vec<&str> = a.details.iter().map(Shown::full).collect();
-    format!("{} ({})", a.line.full(), all.join("; "))
 }
 
 /// An area's fix: what the queue holds, or the Queue a fix control (the web draws it alone),
@@ -203,8 +196,15 @@ pub fn night(n: Option<&Night>, fixes: &Fixes) -> Section {
                     ..Cell::new(a.name)
                 },
                 Cell::tone(a.level.word(), level),
-                Cell::new(&area_what(a)),
+                Cell::new(a.line.full()),
                 fix,
+                Cell::new(
+                    &a.details
+                        .iter()
+                        .map(Shown::full)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                ),
             ])
         });
         parts.push(Part::table(Table {
@@ -214,6 +214,7 @@ pub fn night(n: Option<&Night>, fixes: &Fixes) -> Section {
                 Col::new("state", "level", false, 1).pill(),
                 Col::new("what", "what", false, 0).flex(20),
                 Col::new("fix", "fix", false, 2).capped(34),
+                Col::new("details", "details", false, 3).capped(40).clamp(),
             ],
             rows: rows.collect(),
             ..Table::default()

@@ -63,7 +63,7 @@ const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) })
 const sum = (n, keys, o) => ({ q: "", state: "", sort: "", dir: "desc", total: n, shown: n, states: [{ name: "all", n }], facets: [],
   columns: keys.map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })), ...o });
 const col = (key, o = {}) => ({ key, name: o.name || key, ...o });
-const NEED_COLS = [col("rank", { num: true }), col("kind"), col("project"), col("waited", { num: true }), col("holds"), col("what", { flex: 40, lead: true })];
+const NEED_COLS = [col("rank", { num: true }), col("kind"), col("project"), col("waited", { num: true }), col("holds", { clamp: true }), col("what", { flex: 40, lead: true })];
 const LABELS = { ask: "Question", perm: "Permission", plan: "Plan to approve", turn: "Your turn", red: "Failing", blocked: "Blocked", todo: "To do", stopped: "Stopped" };
 const WHAT = { stopped: "dispatch", red: "nightly failed" };
 const ago = (t) => (t ? `${Math.floor((now() - t) / 3600)}h${String(Math.floor(((now() - t) % 3600) / 60)).padStart(2, "0")}m` : "-");
@@ -75,7 +75,7 @@ const ranked = (needs) => needs.map((n, i) => {
     text: { role: "note", text: n.text } };
 });
 const needRow = (n) => ({ key: `${n.kind}:${n.id}`, cells: [{ v: String(n.rank) }, { v: (n.score && !n.score.human ? "~" : "") + n.label, ...(n.score ? {} : { tone: "bad" }) },
-  { v: n.project || "-" }, { v: ago(n.since) }, { v: n.holds || "-" }, { v: n.text.text }] });
+  { v: n.project || "-" }, { v: ago(n.since) }, { v: n.holds || "-", tone: "dim" }, { v: n.text.text }] });
 const count = (v) => (v.shown === v.total ? String(v.total) : `${v.shown} of ${v.total}`);
 const head = (name, o) => ({ name: { role: "title", text: name }, tone: "plain", ...o });
 const STREAM_COLS = [col("stream", { lead: true, flex: 12 }), col("project"), col("newest", { num: true }), col("oldest", { num: true }), col("count", { num: true, named: true })];
@@ -148,8 +148,8 @@ test("Needs you is the shared table: its head, the server's chips, the rank as t
   assert.match(html, /id="home-need-q" data-tsearch placeholder="search, or kind:ask project:dotfiles -kind:red"/);
   assert.match(html, /<button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
   assert.match(html, /data-tsort="waited"[^>]*>waited<\/button>/);
-  assert.match(html, /<tr class="click" data-key="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n">1h05m<\/td><td>session, 2 phases<\/td><td class="wrap">Ship it\?<\/td><\/tr>/);
-  assert.match(html, /data-key="nightly:unity-core"><td class="n">2<\/td><td class="bad">Failing<\/td><td>-<\/td><td class="n">-<\/td><td>-<\/td>/, "an empty cell says so; a condition is red");
+  assert.match(html, /<tr class="click" data-key="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n">1h05m<\/td><td class="wrap muted"><div class="c2" title="session, 2 phases">session, 2 phases<\/div><\/td><td class="wrap">Ship it\?<\/td><\/tr>/);
+  assert.match(html, /data-key="nightly:unity-core"><td class="n">2<\/td><td class="bad">Failing<\/td><td>-<\/td><td class="n">-<\/td><td class="wrap muted">-<\/td>/, "an empty cell says so; a condition is red");
   assert.doesNotMatch(html, /class="kb-card need/, "a card is only an opened row");
 });
 
@@ -192,6 +192,9 @@ test("the opened record says what the row holds and how long it waited, exactly"
   assert.match(html, /<span class="nkind">To do<\/span>.*<span>#high<\/span>/s);
   assert.match(html, /need k-stopped.*<span class="nkind">Stopped<\/span><span>dispatch<\/span><span>13h05m<\/span><\/div><div class="ntitle">Dispatch stopped 13h/s);
   assert.doesNotMatch(html, /stopped:fleet-dispatch<\/span>/);
+  assert.match(html, /<tr class="sel click" data-key="queue:q1">.*?<td class="wrap muted"><div class="c2" title="2 queued">2 queued<\/div><\/td>/s, "an opened row is picked and its holds muted and clamped");
+  const shut = draw(home({ needs }));
+  assert.match(shut, /<tr class="click" data-key="queue:q1">/, "a shut one is not");
 });
 
 test("a need whose session is gone has no Open button, and no queue item is a need of its own", () => {
@@ -488,9 +491,10 @@ function night(o = {}) {
   const n = { at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: note("all 6 areas ok"), errors: [], ...o };
   const bad = n.rows.some((r) => r.level === "bad");
   const parts = n.errors.map((e) => ({ kind: "line", runs: [{ text: note(e), tone: "warn" }] }));
-  if (n.rows.length) parts.push({ kind: "table", pre: "", id: "home-night", hint: "", cols: [col("area", { lead: true }), col("state", { name: "level", pill: true }), col("what", { flex: 20 }), col("fix")],
-    rows: n.rows.map((r) => ({ cells: [{ v: r.name, href: r.link }, { v: r.level, tone: r.level }, { v: r.details.length ? `${r.line.text} (${r.details.map((d) => d.text).join("; ")})` : r.line.text },
-      r.fix ? (r.fix.queued ? { v: `queued ${r.fix.queued}`, tone: "dim" } : { v: "queue a fix", ctl: { ctl: "fix", target: r.name, sole: true } }) : { v: "" }] })) });
+  if (n.rows.length) parts.push({ kind: "table", pre: "", id: "home-night", hint: "", cols: [col("area", { lead: true }), col("state", { name: "level", pill: true }), col("what", { flex: 20 }), col("fix"), col("details", { clamp: true })],
+    rows: n.rows.map((r) => ({ cells: [{ v: r.name, href: r.link }, { v: r.level, tone: r.level }, { v: r.line.text },
+      r.fix ? (r.fix.queued ? { v: `queued ${r.fix.queued}`, tone: "dim" } : { v: "queue a fix", ctl: { ctl: "fix", target: r.name, sole: true } }) : { v: "" },
+      { v: r.details.map((d) => d.text).join("; ") }] })) });
   if (n.ok_line.text) parts.push({ kind: "line", runs: [{ text: n.ok_line, tone: "dim" }] });
   return { ...n, page: [{ id: "night", head: head("Since last night", { tone: bad ? "bad" : n.rows.length || n.errors.length ? "warn" : "plain", says: note(`since ${n.since_label.text}`) }), parts }] };
 }
@@ -511,8 +515,8 @@ test("Since last night shows only what is not ok, links each row and folds the o
     errors: ["watches: no such dir"],
   }));
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline bad">since Thu 18:00<\/div><div class="cline cbody"><span class="warn">watches: no such dir<\/span><\/div>/, "a bad area hues the title");
-  assert.match(html, /<td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip state bad">Bad<\/span><\/td><td class="wrap">Workers overnight line \(wave-roll failed 02:10\)<\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td>/);
-  assert.match(html, /<td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip state warn">Warn<\/span><\/td><td class="wrap">Sessions line<\/td><td><\/td>/, "a warn row has no fix");
+  assert.match(html, /<td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip state bad">Bad<\/span><\/td><td class="wrap">Workers overnight line<\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td class="wrap"><div class="c2" title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td>/);
+  assert.match(html, /<td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip state warn">Warn<\/span><\/td><td class="wrap">Sessions line<\/td><td><\/td><td class="wrap"><\/td>/, "a warn row has no fix");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
   // A red one leads the sections after Needs you, ahead of Parked.

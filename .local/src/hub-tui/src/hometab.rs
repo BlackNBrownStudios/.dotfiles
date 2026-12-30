@@ -5,6 +5,7 @@
 
 use hub_core::briefing::Night;
 use hub_core::cards::Card;
+use hub_core::chain::Chain;
 use hub_core::home::{Home, Level, Need, SHOWN};
 use hub_core::home_view::{self, Fixes};
 use hub_core::view::{Cell, Col, Part, Section};
@@ -28,11 +29,14 @@ impl HomeView {
     }
 }
 
-/// Home as `home_view` describes it: Needs you under `view` (a page of `SHOWN`, the rest
-/// counted), Decide, Since last night with the fixes queued here, and Proposals by stream (Enter
-/// opens the records).
+/// Home as `home_view` describes it, under its errors and the work chain (`chain_lines`, None
+/// while the queue is unread): Needs you under `view` (a page of `SHOWN`, the rest counted),
+/// Decide, Since last night with the fixes queued here, and Proposals by stream (Enter opens the
+/// records).
+#[allow(clippy::too_many_arguments)]
 pub fn page(
     h: &Home,
+    chain: Option<&Chain>,
     view: &HomeView,
     night: Option<&Night>,
     fixes: &Fixes,
@@ -44,7 +48,6 @@ pub fn page(
     let left = rows.len().saturating_sub(SHOWN);
     let streams = hub_core::proposals::by_stream(&h.proposals);
     let page: Vec<_> = [
-        (!h.errors.is_empty()).then(|| home_view::errors(&h.errors)),
         Some(with_ids(
             home_view::needs(&rows[..rows.len() - left], summary, left, now),
             &rows[..rows.len() - left],
@@ -62,7 +65,55 @@ pub fn page(
         typing: view.needs.typing.as_deref(),
         keys: "/ query  f state  s/S sort  x clear",
     });
-    draw.block(&page)
+    let mut out = if h.errors.is_empty() {
+        vec![]
+    } else {
+        draw.block(&[home_view::errors(&h.errors)])
+    };
+    out.extend(chain_lines(chain, p, w));
+    out.push(Line::raw(""));
+    out.extend(draw.block(&page));
+    out
+}
+
+/// The work chain as Home's head: one line of the six nodes (`hub_core::chain::Chain`, the count
+/// each state's own tab shows), each in its tone, then the worst node's words when one is off. None is a
+/// queue not read yet.
+pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let head = |rest: Vec<Span<'static>>| {
+        let mut spans = vec![Span::styled("CHAIN     ", p.head())];
+        spans.extend(rest);
+        clip_line(Line::from(spans), w)
+    };
+    let Some(c) = c else {
+        return vec![head(vec![Span::styled("reading", p.dim())])];
+    };
+    if let Some(e) = &c.error {
+        return vec![head(vec![Span::styled(e.full().to_string(), p.warn())])];
+    }
+    let mut spans = vec![];
+    for (i, n) in c.nodes.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" > ", p.dim()));
+        }
+        let sub = n
+            .sub
+            .as_ref()
+            .map(|s| format!(" ({s})"))
+            .unwrap_or_default();
+        spans.push(Span::styled(
+            format!("{} {}{sub}", n.said(), n.plain()),
+            p.hue(n.tone),
+        ));
+    }
+    let mut out = vec![head(spans)];
+    if let Some(why) = c.notice() {
+        out.push(clip_line(
+            Line::from(vec![Span::raw("          "), Span::styled(why, p.warn())]),
+            w,
+        ));
+    }
+    out
 }
 
 /// Needs you with the id each row acts on as a last column, which the terminal shows because it
@@ -242,11 +293,20 @@ mod tests {
     }
 
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
-        page(h, view, n, fixes, Palette { no_color: true }, 1_000, w)
-            .iter()
-            .map(plain)
-            .collect::<Vec<_>>()
-            .join("\n")
+        page(
+            h,
+            None,
+            view,
+            n,
+            fixes,
+            Palette { no_color: true },
+            1_000,
+            w,
+        )
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 
     /// Three rows: a question on `dodginballs`, your turn on `hub`, a failing `repo`.
@@ -357,10 +417,100 @@ mod tests {
         assert!(out.contains("Workers overnight"), "{out}");
     }
 
+    fn node(
+        key: &str,
+        chip: &str,
+        label: &str,
+        count: Option<&str>,
+        tone: hub_core::vocab::Level,
+    ) -> hub_core::chain::ChainNode {
+        hub_core::chain::ChainNode {
+            key: key.into(),
+            chip: hub_core::display::Shown::chip(chip),
+            label: hub_core::display::Shown::name(label),
+            count: count.map(str::to_string),
+            sub: None,
+            tone,
+            why: None,
+            summary: vec![],
+            rows: vec![],
+            more: 0,
+            to: None,
+            head: vec![],
+            table: vec![],
+            table_at: 0,
+        }
+    }
+
+    #[test]
+    fn the_chain_head_is_one_line_of_counts_and_the_worst_nodes_words() {
+        use hub_core::vocab::Level as L;
+        let mut stuck = node("running", "\u{f06a9}", "running", Some("5"), L::Warn);
+        (stuck.sub, stuck.why) = (
+            Some(hub_core::display::Shown::sub("2 stuck")),
+            Some(hub_core::display::Shown::note_kept("2 past the bound")),
+        );
+        stuck.rows = vec![hub_core::display::Shown::note_kept("ar-1 stalled 41m")];
+        let c = hub_core::chain::Chain {
+            nodes: vec![
+                node("backlog", "In", "inbox", Some("1448"), L::Ok),
+                node("queued", "Q", "queued", None, L::Bad),
+                stuck,
+            ],
+            ..Default::default()
+        };
+        let t: Vec<String> = chain_lines(Some(&c), Palette { no_color: true }, 100)
+            .iter()
+            .map(plain)
+            .collect();
+        assert_eq!(
+            t[0], "CHAIN     1.4k In > - Q > 5 Running (2 stuck)",
+            "{t:#?}"
+        );
+        // The red node outranks the amber one; its words are whatever it has, here none.
+        assert!(t[1].trim_start().starts_with("queued:"), "{t:#?}");
+        assert_eq!(
+            chain_lines(None, Palette { no_color: true }, 40)
+                .iter()
+                .map(plain)
+                .collect::<Vec<_>>(),
+            ["CHAIN     reading"]
+        );
+        let ok = hub_core::chain::Chain {
+            nodes: vec![node("backlog", "In", "inbox", Some("3"), L::Ok)],
+            ..Default::default()
+        };
+        assert_eq!(
+            chain_lines(Some(&ok), Palette { no_color: true }, 100).len(),
+            1
+        );
+    }
+
+    // A chain that could not be drawn says its whole error, cut only by the width.
+    #[test]
+    fn a_long_chain_error_is_drawn_whole() {
+        let why = format!(
+            "{}; the pipeline has no chip",
+            "queue read failed ".repeat(14)
+        );
+        let e = hub_core::display::Shown::note(&why);
+        assert_ne!(e.text(), why, "the note cuts it");
+        let c = hub_core::chain::Chain {
+            error: Some(e),
+            ..Default::default()
+        };
+        let t = plain(&chain_lines(Some(&c), Palette { no_color: true }, 400)[0]);
+        assert!(t.ends_with("the pipeline has no chip"), "{t}");
+    }
+
     #[test]
     fn needs_you_leads_and_home_draws_no_card_of_the_overviews() {
         let out = text(&home());
-        assert!(out.starts_with("NEEDS YOU (1)"), "{out}");
+        // The chain heads the page, then Needs you: every status card is the Overview's.
+        assert!(
+            out.starts_with("CHAIN     reading\n\nNEEDS YOU (1)"),
+            "{out}"
+        );
         for gone in [
             "BOARD", "PROJECTS", "FLOW", "SPEND", "HEALTH", "ALERTS", "COSTS",
         ] {

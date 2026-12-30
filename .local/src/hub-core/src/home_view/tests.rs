@@ -52,6 +52,11 @@ fn a_need_row_is_keyed_marks_a_machine_answerable_one_and_counts_the_rest() {
     );
     assert_eq!(values(&t.rows[1])[1], "~Question");
     assert_eq!(t.rows[1].cells[5].tone, Tone::Dim);
+    assert_eq!(t.rows[0].cells[4].tone, Tone::Dim, "holds reads muted");
+    assert_eq!(t.cols[0].name, "rank ^", "unsorted, the rank is the order");
+    let (_, by) = View::new::<Need>("", "", "waited", "desc").summary(&all);
+    let sorted = needs(&[&mine, &auto], by, 3, 1_000);
+    assert_eq!(table(&sorted, 0).cols[0].name, "rank");
     assert_eq!(t.more.as_ref().unwrap().full(), "+3 more");
     assert!(
         t.cols.iter().any(|c| c.lead),
@@ -129,8 +134,8 @@ fn since_last_night_names_what_is_not_ok_and_offers_f_on_the_next_fix() {
     );
     let t = table(&s, 1);
     assert_eq!(
-        values(&t.rows[0])[2],
-        "21 of 23 ok, $77 (shepherd failed 02:10)"
+        values(&t.rows[0])[2..],
+        ["21 of 23 ok, $77", "F queue a fix", "shepherd failed 02:10"]
     );
     assert_eq!(
         fix_words(&n, &Fixes::new()),

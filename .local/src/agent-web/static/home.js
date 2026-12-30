@@ -36,9 +36,12 @@ const STREAM_PRE = "t";
 
 // A table of Home's page (hub_core::home_view) by its id, in the newest read.
 function homeTable(id) {
-  for (const s of hst.data?.page || []) for (const p of s.parts) if (p.kind === "table" && p.id === id) return p;
+  for (const s of hst.data?.page || []) for (const p of s.parts) if (p.kind === "table" && p.id === id) return opened(p);
   return null;
 }
+
+// A table with the rows opened here marked picked (Kind::Sel), as the opened row reads on main.
+const opened = (t) => ({ ...t, rows: t.rows.map((r) => (r.key && hst.open.has(r.key) ? { ...r, kind: "sel" } : r)) });
 
 // What an opened row draws under it: a need its answer card (or its plain card), a proposal its
 // record: why, the evidence and what accept runs.
@@ -308,7 +311,7 @@ function drawHome() {
   const draw = (s, own = "") => (s ? viewSection(s, askst.open, own) : "");
   const gone = hst.gone ? `<div class="capline muted">Ask ${esc(hst.gone)} no longer waits on you: it was answered or withdrawn.</div>` : "";
   const d = sec("decide");
-  const decide = d ? cfold("decide", `Decide <span class="muted">${esc(d.head.count)}</span>`, `<div data-need-rows>${viewRows(d.parts[0], needUnder)}</div>`, askst.open) : "";
+  const decide = d ? cfold("decide", `Decide <span class="muted">${esc(d.head.count)}</span>`, `<div data-need-rows>${viewRows(opened(d.parts[0]), needUnder)}</div>`, askst.open) : "";
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
   const own = homeTable("home-prop") && VIEW_TABS.get("home-prop");
   paint(el, head + errs + draw(sec("errors")) + gone + draw(sec("needs")) + (red ? night : "") + decide + parkedSection() + (red ? "" : night) +
