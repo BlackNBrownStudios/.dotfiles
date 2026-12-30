@@ -14,6 +14,8 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
   HOME="$BATS_TEST_TMPDIR/home"
+  # Its own tickets: the suite shares one XDG_CACHE_HOME, and a build another test runs beside this one takes its room.
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
   BIN="$BATS_TEST_TMPDIR/bin"
   XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
   # The agent_cpus drop-ins build_cpus reads: a fixture dir, never the runner's /etc/systemd/user.
@@ -386,6 +388,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 
 @test "an installer build holds its ticket in the host's build admission while it builds, and lets it go after (ar-10550)" {
   command -v flock >/dev/null || skip 'no flock'
+  unset DOTFILES_AUTOPULL_BUILD_DIR # the default place, where every build of the host looks
   export XDG_CACHE_HOME="$HOME/.cache"
   runs="$XDG_CACHE_HOME/dotfiles-autopull/build/runs"
   # -E 9: a held ticket exits 9, so a missing one (another exit) cannot read as held.
