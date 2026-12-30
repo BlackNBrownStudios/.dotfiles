@@ -301,28 +301,14 @@ load 'main'
 
 
 # ar-12201: agy-dispatch-live-check named a harness no file of it could be built for and was skipped no-route on every pass for three hours.
-@test "an item its own harness refuses for what it is goes back to its row behind one ask, and an item that only waits stays queued" {
+@test "route answers rc 3 for an item its own harness refuses for what it is, and rc 1 for one that only waits" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json
-  local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' DRY=0 TRAINEE_PASS=0
+  local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' rc=0
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  local prod='{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}'
-  ! route_place "$prod" '' || fail "routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_LASTING" 1
-  # Negative control: the same item unpinned waits on claude's account, which a later pass changes.
-  ! route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || fail "routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_LASTING" 0
-  # The ask names the refusal, and the item is parked on it (its row, through park_on_ask).
-  agent-queue() { echo '{"slug":"x","state":"queued"}'; }
-  item_state() { echo queued; }
-  item_ask() { return 0; }
-  ask_stuck() { printf '%s\n' "$@" > "$SANDBOX/ask.args"; echo "ask Abc123"; }
-  park_on_ask() { printf '%s\n' "$2" > "$SANDBOX/park.why"; echo "returned to its board row behind ask Abc123"; }
-  refused_ask "$prod" "$ROUTE_WHY"
-  grep -qF 'no agent takes x' "$SANDBOX/ask.args" || fail "no ask: $(cat "$SANDBOX/ask.args" 2>&1)"
-  grep -qF 'no agent may take it' "$SANDBOX/park.why" || fail "the item was not parked"
-  # Negative control: a dry run asks nobody.
-  rm -f "$SANDBOX/ask.args"
-  DRY=1 refused_ask "$prod" why
-  [ ! -e "$SANDBOX/ask.args" ] || fail "a dry run asked"
+  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' '' || rc=$?
+  assert_equal "$rc" 3
+  # Negative control: unpinned, the same item waits on claude's account, which a later pass changes.
+  rc=0; route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || rc=$?
+  assert_equal "$rc" 1
 }

@@ -60,6 +60,17 @@ pub(super) struct Routed {
     pub lasting: bool,
 }
 
+impl Routed {
+    /// route_place's rc for an answer with no harness: 2 for claude alone, 3 for an item no pass starts, else 1.
+    pub fn rc(&self) -> i32 {
+        match (self.claude_only, self.lasting) {
+            (true, _) => 2,
+            (_, true) => 3,
+            _ => 1,
+        }
+    }
+}
+
 pub(super) struct Router {
     pub gate: Gate,
     pub sources: Sources,
@@ -667,6 +678,7 @@ mod tests {
         };
         // no model, and a max_tier the map does not make sense of: nothing a later pass changes
         assert!(lasting(&pin("codex", ""), &pass()));
+        assert_eq!(r.route(&v(&pin("codex", "")), &Value::Null, &pass()).rc(), 3);
         assert!(lasting(&pin("bad", "m"), &pass()));
         // NEGATIVE CONTROLS: a taker, a downed gateway, claude's account room and an unpinned item wait
         assert!(!lasting(&pin("codex", "sol"), &pass()));
@@ -681,6 +693,7 @@ mod tests {
         };
         assert!(!lasting(&pin("claude", ""), &full));
         assert!(!lasting(ITEM, &full));
+        assert_eq!(r.route(&v(ITEM), &Value::Null, &full).rc(), 2);
         let unpinned = r.route(&v(ITEM), &v(r#"{"candidates":[{"harness":"bad","model":"m","fit":0}]}"#), &pass());
         assert!(unpinned.ok.is_empty() && !unpinned.lasting);
     }
