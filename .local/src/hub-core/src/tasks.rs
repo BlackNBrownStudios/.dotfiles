@@ -173,8 +173,8 @@ pub struct Row {
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
     /// place, a board row's rank), the minutes in its state and running, what it waits on (an
-    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
-    /// done item's close status, how a board row would start, and a line's kept answer.
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item and
+    /// why it is stuck (`QueueRow::state_why`), a done item's close status, how a board row would start, and a line's kept answer.
     #[serde(skip_deserializing)]
     pub order: Option<u64>,
     #[serde(skip_deserializing)]
@@ -187,6 +187,8 @@ pub struct Row {
     pub ci: Option<String>,
     #[serde(skip_deserializing)]
     pub stuck: Option<String>,
+    #[serde(skip)]
+    pub stuck_why: Option<Shown>,
     #[serde(skip_deserializing)]
     pub status: Option<String>,
     #[serde(skip_deserializing)]
@@ -1410,8 +1412,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE,
-    LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
+    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;
