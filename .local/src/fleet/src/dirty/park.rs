@@ -9,7 +9,7 @@ use crate::wt::git_fed;
 use std::path::PathBuf;
 
 const TOOL: &str = "dirty-park";
-const STASH_DAYS: i64 = 30;
+const STASH_DAYS: i64 = 30; // mechanism: the default of --days, matching what dirty-mains trips on
 /// Each argument is a literal path, never a glob or pathspec magic, so the restore matches exactly
 /// what was parked.
 const LITERAL: [(&str, &str); 1] = [("GIT_LITERAL_PATHSPECS", "1")];

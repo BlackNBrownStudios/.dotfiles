@@ -26,8 +26,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const TOOL: &str = "dirty-mains";
 /// A change younger than this is someone mid-edit.
-const AGE_MIN: i64 = 60;
-const STASH_DAYS: i64 = 30;
+const AGE_MIN: i64 = 60; // mechanism: the probe's own definition of mid-edit; the watch trips on what is older
+const STASH_DAYS: i64 = 30; // mechanism: the probe's own age for a forgotten stash; dirty-park's default matches it
 const LOCK: &str = "Packages/packages-lock.json";
 
 const HELP: &str = "dirty-mains - name every project checkout that holds changes nobody is working on.\n\n\
@@ -109,6 +109,32 @@ fn map_paths(map: &str) -> Option<Vec<String>> {
     Some(keys)
 }
 
+/// The old tracked changes, and the info line when the lock Unity rewrites is left out of them.
+fn tracked_old(repo: &str, top: &str, cut: i64) -> (Vec<String>, Option<String>) {
+    let diff = git_bytes(repo, &["diff", "-z", "--name-only", "HEAD", "--"], &[])
+        .or_else(|| git_bytes(repo, &["diff", "-z", "--name-only", "--cached", "--"], &[]))
+        .unwrap_or_default();
+    let mut tracked = old_entries(repo, &nul_split(&diff), cut);
+    let mut info = None;
+    if tracked.iter().any(|p| p == LOCK) {
+        let links = linked_packages(top);
+        if links > 0 {
+            tracked.retain(|p| p != LOCK);
+            info = Some(format!(
+                "info: Packages/ holds {links} git-ignored package link(s) that Unity records in the lock, not counted: {LOCK}"
+            ));
+        }
+    }
+    (tracked, info)
+}
+
+/// The old non-ignored untracked files and directories.
+fn untracked_old(repo: &str, cut: i64) -> Vec<String> {
+    let args = ["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"];
+    let others = git_bytes(repo, &args, &[]).unwrap_or_default();
+    old_entries(repo, &nul_split(&others), cut)
+}
+
 /// What one checkout says: its trips (which count toward the exit code) and info lines (which only
 /// print); None when it is no clone's top or holds nothing to say.
 fn report(repo: &str, now: i64) -> Option<(Vec<String>, Vec<String>)> {
@@ -116,62 +142,23 @@ fn report(repo: &str, now: i64) -> Option<(Vec<String>, Vec<String>)> {
         return None;
     }
     // A path that names a subdirectory of a clone is reported once, at the clone.
-    let top = fs::canonicalize(repo).ok()?;
-    let top = top.to_string_lossy().into_owned();
+    let top = fs::canonicalize(repo).ok()?.to_string_lossy().into_owned();
     if git_text(repo, &["rev-parse", "--show-toplevel"], &[]).as_deref() != Some(top.as_str()) {
         return None;
     }
     let cut = now - AGE_MIN * 60;
     let (mut tree, mut trips, mut info) = (Vec::new(), Vec::new(), Vec::new());
-    let diff = git_bytes(repo, &["diff", "-z", "--name-only", "HEAD", "--"], &[])
-        .or_else(|| git_bytes(repo, &["diff", "-z", "--name-only", "--cached", "--"], &[]))
-        .unwrap_or_default();
-    let mut tracked = old_entries(repo, &nul_split(&diff), cut);
-    if tracked.iter().any(|p| p == LOCK) {
-        let links = linked_packages(&top);
-        if links > 0 {
-            tracked.retain(|p| p != LOCK);
-            info.push(format!(
-                "info: Packages/ holds {links} git-ignored package link(s) that Unity records in the lock, not counted: {LOCK}"
-            ));
-        }
-    }
+    let (tracked, lock_info) = tracked_old(repo, &top, cut);
+    info.extend(lock_info);
     if !tracked.is_empty() {
-        tree.push(format!(
-            "tracked changes older than {AGE_MIN}m: {}",
-            sample(&tracked)
-        ));
+        tree.push(format!("tracked changes older than {AGE_MIN}m: {}", sample(&tracked)));
     }
-    let others = git_bytes(
-        repo,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--exclude-standard",
-            "--directory",
-            "--no-empty-directory",
-        ],
-        &[],
-    )
-    .unwrap_or_default();
-    let untracked = old_entries(repo, &nul_split(&others), cut);
+    let untracked = untracked_old(repo, cut);
     if !untracked.is_empty() {
-        tree.push(format!(
-            "untracked older than {AGE_MIN}m: {}",
-            sample(&untracked)
-        ));
+        tree.push(format!("untracked older than {AGE_MIN}m: {}", sample(&untracked)));
     }
-    if !tree.is_empty() && Path::new(&top).join("Temp/UnityLockfile").exists() && editor_open(&top)
-    {
-        let mut held = format!(
-            "info: a live Unity editor holds it, not counted: {}",
-            tree[0]
-        );
-        if let Some(second) = tree.get(1) {
-            held = format!("{held}; {second}");
-        }
-        info.insert(0, held);
+    if !tree.is_empty() && Path::new(&top).join("Temp/UnityLockfile").exists() && editor_open(&top) {
+        info.insert(0, held_line(&tree));
     } else {
         trips.append(&mut tree);
     }
@@ -180,6 +167,15 @@ fn report(repo: &str, now: i64) -> Option<(Vec<String>, Vec<String>)> {
         trips.push(format!("{stashes} stash(es) older than {STASH_DAYS}d"));
     }
     (!trips.is_empty() || !info.is_empty()).then_some((trips, info))
+}
+
+/// The info line for a tree a live Unity editor holds: its first two findings.
+fn held_line(tree: &[String]) -> String {
+    let held = format!("info: a live Unity editor holds it, not counted: {}", tree[0]);
+    match tree.get(1) {
+        Some(second) => format!("{held}; {second}"),
+        None => held,
+    }
 }
 
 /// The stashes made at or before `cut`.

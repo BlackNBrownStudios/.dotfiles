@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 pub const GC_STATES: [&str; 5] = ["landed", "husk", "claimed", "held", "not-a-worktree"];
 
 /// The panel name wt's bash warns under (panel-lib.sh's PANEL_NAME for worktree.sh).
-const PANEL: &str = "worktree";
+pub(crate) const PANEL: &str = "worktree";
 
 /// The server `$TMUX` points at, by name (`default` outside tmux).
 pub fn current_server() -> String {

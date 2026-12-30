@@ -7,13 +7,12 @@
 //! cadence: nothing signals the exit of a process that is not our child, and a pane can end with its
 //! whole server. Exit 1 when one outlived its last signal, named by pid and project or scope.
 
+use super::state::PANEL;
 use super::{repo, state};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-const PANEL: &str = "worktree";
 
 /// What a closed pane's scope may hold that is not left over, matched against /proc/<pid>/comm: a tmux
 /// server started from a pane (its own panes have their own scopes, so ending it would end every
@@ -29,7 +28,7 @@ fn program(var: &str, default: &str) -> String {
 
 /// How many times a scope with a kept process is read and SIGKILLed by pid: a leftover that forks
 /// between the read and the kill leaves a child the next round ends.
-const KILL_ROUNDS: usize = 3;
+const KILL_ROUNDS: usize = 3; // mechanism: a bound on a retry that ends on its own once nothing forks
 
 /// The unit globs a pane's scope can match: tmux's own (`tmux-spawn-*`) and the one `claude-acct scope`
 /// moves an agent session into (`agent-*`), `AGENT_PANE_SCOPES` of `.local/lib/agent-units.sh`.
