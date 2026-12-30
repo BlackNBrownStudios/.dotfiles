@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 /// `WT_LOCK_WAIT`. Why a wait: dispatch starts items in parallel, and two starts in one repo met the
 /// repo lock, where the second died (ar-1282).
 const LOCK_POLL: Duration = Duration::from_secs(1);
-/// `WT_LOCK_WAIT`'s default, seconds. measured: dotfiles starts queued 34s on the slot scan (ar-11782).
+/// mechanism: `WT_LOCK_WAIT`'s default, seconds, an env bound and no operator row. measured: dotfiles starts queued 34s on the slot scan (ar-11782).
 const LOCK_WAIT_SECS: u64 = 300;
 /// A take-over guard older than this was left by a taker killed inside its three steps.
 const GUARD_STALE: Duration = Duration::from_secs(60);
