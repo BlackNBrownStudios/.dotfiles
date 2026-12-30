@@ -426,7 +426,26 @@ pub struct Unfiled {
 pub const NOT_TRIED: &str =
     "no filing tried: no fleet-dispatch pass has reached it (dispatch held, or its board read failed)";
 
-/// The last reason `record` (`<plan>\t<epoch>\t<why>` lines, plan_unfiled_note) gives for `plan`, by file
+/// `record` with `plan`'s lines dropped and, given a `why`, one `<plan>\t<now>\t<why>` line added (tabs and
+/// newlines in it made spaces, cut to 300 chars): reconcile_plans' failure record, read by [`failure`].
+pub fn noted(record: &str, plan: &str, why: Option<&str>, now: i64) -> String {
+    let mut out: String = record
+        .lines()
+        .filter(|l| l.split('\t').next() != Some(plan))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    if let Some(why) = why.filter(|w| !w.is_empty()) {
+        let why: String = why
+            .chars()
+            .map(|c| if c == '\t' || c == '\n' { ' ' } else { c })
+            .take(300)
+            .collect();
+        out.push_str(&format!("{plan}\t{now}\t{why}\n"));
+    }
+    out
+}
+
+/// The last reason `record` (`<plan>\t<epoch>\t<why>` lines, [`noted`]) gives for `plan`, by file
 /// name, with the day it was written.
 fn failure(record: &str, plan: &str) -> Option<String> {
     record
@@ -870,6 +889,26 @@ mod tests {
         ] {
             assert!(text.contains(&want), "{want}");
         }
+    }
+
+    #[test]
+    fn a_note_replaces_the_plans_line_and_a_filing_clears_it() {
+        let r = noted("", "/a/p.md", Some("exited 2: no\tsuch\nproject"), 7);
+        assert_eq!(r, "/a/p.md\t7\texited 2: no such project\n");
+        let r = noted(
+            &format!("{r}/b/q.md\t5\theld\n"),
+            "/a/p.md",
+            Some("held: waits"),
+            9,
+        );
+        assert_eq!(r, "/b/q.md\t5\theld\n/a/p.md\t9\theld: waits\n");
+        assert_eq!(noted(&r, "/a/p.md", None, 10), "/b/q.md\t5\theld\n");
+        // NEGATIVE CONTROL: another plan's note, even a near name, is kept
+        assert_eq!(noted(&r, "/a/p.mdx", None, 10), r);
+        assert_eq!(
+            noted("", "/a/p.md", Some(&"x".repeat(400)), 1).len(),
+            "/a/p.md\t1\t".len() + 301
+        );
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! The store ops of crate::planlinks, what plan-phases.sh's wrappers call: plan-unheld
 //! (`--ledger --quiet-min`), plan-orphaned (plan-unheld's lines on stdin), plan-board-rows (a board
 //! feed on stdin), plan-carried (`--filed`, a plan, plan-board-rows' lines on stdin) and plans-loose
-//! (`--ledger`, or one plan), and plan-tick-taken (plan-orphaned's lines on stdin; plantick::tick_taken).
+//! (`--ledger`, or one plan), plan-tick-taken (plan-orphaned's lines on stdin; plantick::tick_taken), and
+//! plan-unfiled-note (`--record`, a plan and why its filing failed; no why clears it: planlinks::noted).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a read that failed, so no answer, and plan-carried's no;
 //! 64 a bad call.
@@ -10,13 +11,14 @@ use crate::call::{emit, whole, Call};
 use crate::json::Value;
 use crate::planlinks::{self, Commands, Ledger, Plans};
 
-pub(crate) const OPS: [(&str, &[&str]); 6] = [
+pub(crate) const OPS: [(&str, &[&str]); 7] = [
     ("plan-unheld", &["--ledger", "--quiet-min"]),
     ("plan-orphaned", &[]),
     ("plan-board-rows", &[]),
     ("plan-carried", &["--filed"]),
     ("plans-loose", &["--ledger"]),
     ("plan-tick-taken", &[]),
+    ("plan-unfiled-note", &["--record"]),
 ];
 
 /// Each line and exit 0, or exit 1 for a read that failed.
@@ -76,6 +78,17 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
             plans.sort();
             plans.dedup();
             super::setverbs::synced(|_| answer(super::plantick::tick_taken(&plans, &Commands)))
+        }
+        "plan-unfiled-note" => {
+            let record = std::path::PathBuf::from(c.need("--record")?);
+            let old = std::fs::read_to_string(&record).unwrap_or_default();
+            let new = planlinks::noted(
+                &old,
+                w(0, "a plan file")?,
+                c.words.get(1).map(String::as_str),
+                agent_core::now(),
+            );
+            i32::from(new != old && agent_core::files::replace(&record, new).is_err())
         }
         _ => unreachable!("OPS lists only the ops above"),
     })

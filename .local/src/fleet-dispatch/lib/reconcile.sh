@@ -493,17 +493,9 @@ plan_filed_mark() {
   mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && plan_unfiled_note "$1"
 }
 
-# plan_unfiled_note <plan> [<why>] -- set the plan's one line in PLANS_UNFILED ("<plan><TAB><epoch><TAB><why>", the
-# reason its last filing failed, which fleet-bench's plans_unqueued names beside it), or with no why clear it. One line
-# a plan, so the record holds only the plans whose last try failed.
-plan_unfiled_note() {
-  local plan="$1" why="${2:-}" tmp
-  mkdir -p "$DIR" || return 0
-  tmp=$(mktemp "$PLANS_UNFILED.XXXXXX") || return 0
-  { [ ! -f "$PLANS_UNFILED" ] || awk -F'\t' -v p="$plan" '$1 != p' "$PLANS_UNFILED"
-    [ -z "$why" ] || printf '%s\t%s\t%s\n' "$plan" "$(date +%s)" "$(tr '\t\n' '  ' <<<"$why" | cut -c1-300)"
-  } > "$tmp" && mv "$tmp" "$PLANS_UNFILED" || rm -f "$tmp"
-}
+# plan_unfiled_note <plan> [<why>] -- the plan's one line in PLANS_UNFILED, the reason its last filing failed (fleet-bench's
+# plans_unqueued names it), or with no why cleared (crate::planlinks::noted).
+plan_unfiled_note() { mkdir -p "$DIR" && _pp_store plan-unfiled-note --record "$PLANS_UNFILED" -- "$@" >/dev/null 2>&1 || true; }
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan_loose_phase_text) to the plan's checklist for each loose row, then file them:
