@@ -302,6 +302,28 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   exec {HELD}>&-
 }
 
+@test "a holder of build.lock keeps no build out of the queue: the build polls, and takes its turn once the lock is free (ar-12259)" {
+  command -v flock >/dev/null || skip 'no flock'
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  T="$BATS_TEST_TMPDIR"
+  BUILD_SLOT="$T/build/build.lock" BUILD_MEMINFO="$T/meminfo" BUILD_LOCK_SECS=1
+  export PATH="$BIN:$PATH"
+  slice_fixture "$T/cg" max 0
+  mkdir -p "$T/build"
+  # A build on the code before tickets holds build.lock for its whole run.
+  exec {LOCK}>>"$BUILD_SLOT"
+  flock "$LOCK"
+  run build_slot 0
+  assert_failure 75
+  assert_output 'waiting for a build job: other builds were being admitted'
+  run ls -A "$T/build/runs"
+  assert_output ''
+  # Negative control: with the lock free the same build starts.
+  exec {LOCK}>&-
+  run build_slot 0
+  assert_success
+}
+
 @test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
   # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
   export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"

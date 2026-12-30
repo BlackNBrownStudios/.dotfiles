@@ -39,6 +39,10 @@ BUILD_LIGHT_MB=1024 # mechanism: a measured peak, not an operator choice
 # a cgroup's memory fell (memory.events counts rises to a limit, a PSI trigger fires on stalls).
 BUILD_ROOM_POLL=5 # mechanism: a few reads a minute, against builds of minutes
 
+# How long one admission waits for build.lock, which each admission holds for an instant; past it the build polls
+# again (a build on the code before tickets holds the lock for its whole run).
+BUILD_LOCK_SECS=10 # mechanism: a guard on a stuck holder, far past an admission's instant
+
 # How long a waiting build may be passed by younger builds that fit before each of them leaves it its need and a job
 # (build_admit), so a stream of light builds never starves a heavy one.
 BUILD_TURN_SECS=600 # mechanism: past a release build of one crate, so a pass is rare and its wait is bounded
@@ -248,14 +252,15 @@ build_slot() {
     mkdir -p "${BUILD_SLOT%/*}/runs" || return 1
     BUILD_UNIT="build-${BASHPID:-$$}-$RANDOM"
     BUILD_TICKET="${BUILD_SLOT%/*}/runs/$BUILD_UNIT"
-    # mechanism: a guard on a stuck holder of build.lock, which each admission holds for an instant
-    { flock -w 10 4 && exec 7>"$BUILD_TICKET" && flock -n 7 && printf 'wait %s %s\n' "$need" "$since" >&7; } 4>>"$BUILD_SLOT" || return 1
+    # Locked under a dot name the sweep skips, then renamed in, so no sweep sees it unlocked and no holder of build.lock
+    # (a build on the code before tickets holds it for its whole run) keeps it out of the queue.
+    exec 7>"${BUILD_TICKET%/*}/.$BUILD_UNIT" && flock -n 7 && printf 'wait %s %s\n' "$need" "$since" >&7 && mv "${BUILD_TICKET%/*}/.$BUILD_UNIT" "$BUILD_TICKET" || return 1
   fi
   while :; do
     rc=0 free=$(build_free_mb)
     if [ -n "$BUILD_TICKET" ]; then
       # A lock held past the guard is a busy admission, not a failure: the build waits one more poll.
-      { if flock -w 10 4; then build_admit "$need" "$since" "$free" || rc=$?; else rc=${said:-75} BUILD_ROOM_SHORT=${BUILD_ROOM_SHORT:-other builds were being admitted}; fi; } 4>>"$BUILD_SLOT"
+      { if flock -w "$BUILD_LOCK_SECS" 4; then build_admit "$need" "$since" "$free" || rc=$?; else rc=${said:-75} BUILD_ROOM_SHORT=${BUILD_ROOM_SHORT:-other builds were being admitted}; fi; } 4>>"$BUILD_SLOT"
     else
       build_admit "$need" "$since" "$free" || rc=$?
     fi
