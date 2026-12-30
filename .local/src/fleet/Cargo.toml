@@ -133,6 +133,21 @@ path = "src/bin/notes-roll.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "hub-figure"
+path = "src/bin/hub-figure.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-web-seat-check"
+path = "src/bin/agent-web-seat-check.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-web-deploy-check"
+path = "src/bin/agent-web-deploy-check.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "notes-version-summary"
 path = "src/bin/notes-version-summary.rs"
 required-features = ["front"]

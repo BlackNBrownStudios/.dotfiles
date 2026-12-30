@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-web's deploy check (.local/src/agent-web/deploy-check): the budgets from its conf, the port
+# agent-web's deploy check (agent-web-deploy-check, fleet src/web_check.rs): the budgets from its conf, the port
 # from the unit, a cold pass and a warm pass of agent-web-shot, and a last line naming each tab over
 # budget with its ms. systemctl, curl and agent-web-shot are stubs: no server, no Firefox.
 
@@ -7,7 +7,7 @@ setup() {
   bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  CHECK="$BATS_TEST_DIRNAME/../../.local/src/agent-web/deploy-check"
+  CHECK="$BATS_TEST_DIRNAME/../../.local/bin/agent-web-deploy-check"
   S="$BATS_TEST_TMPDIR"
   mkdir -p "$S/bin"
   printf 'COLD_MS=1000\nWARM_MS=300\n' >"$S/conf"
