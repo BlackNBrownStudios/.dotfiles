@@ -535,17 +535,10 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
         if let Some(why) = setops::check_field(k, v) {
             return Err(die(why));
         }
+        if let Some(why) = ends.field_refusal(k, v) {
+            return Err(die(why));
+        }
         match k {
-            "land_stop" if !v.is_empty() => {
-                if let Some(why) = ends.stop_refusal(v) {
-                    return Err(die(why));
-                }
-            }
-            "end_reason" if !v.is_empty() => {
-                if let Some(why) = ends.end_refusal(v) {
-                    return Err(die(why));
-                }
-            }
             "pr" => pr_checks(s, &c.slug, &me, &admit::pr_list(v))?,
             "open_pr" => pr_checks(s, &c.slug, &me, &open_pr_named(v).map_err(die)?)?,
             "project" => project_check(s, v)?,

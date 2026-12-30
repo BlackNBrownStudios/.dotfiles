@@ -1,0 +1,139 @@
+//! A back: a started item going back, to the queue (a requeue) or to its row (a return), each recorded on the
+//! item in `backs:` with its class from lib/end-reasons.conf, which fleet-bench counts as repeat starts by
+//! class (bench native/repeats.rs, ar-12393).
+
+use super::moveverbs::{deferred_cause, Ends, Move};
+use super::store;
+use crate::store::set::{pair, Pair};
+use std::path::Path;
+
+/// `backs:` with this back on it: the item's own list of `<kind>/<class>@<UTC Z>`, one per time it went back
+/// after a start (kind `requeue` with its requeue_cause:, `return` with its return_class:). None for an item
+/// not started now: it ran nothing to repeat.
+pub(super) fn backs_with(f: &Path, kind: &str, class: &str, now: &str) -> Option<String> {
+    if store::field(f, "started").is_empty() {
+        return None;
+    }
+    let mut v = store::field(f, "backs");
+    if !v.is_empty() {
+        v.push(' ');
+    }
+    v.push_str(&format!("{kind}/{class}@{now}"));
+    Some(v)
+}
+
+/// A requeue's header writes for its back: `requeue_cause:` and `backs:`, none for an item never started.
+/// `human` is asked only for a started item: it spawns the caller lookup.
+pub(super) fn requeue_pairs(
+    m: &Move,
+    f: &Path,
+    now: &str,
+    human: impl FnOnce() -> bool,
+) -> Vec<Pair> {
+    if store::field(f, "started").is_empty() {
+        return Vec::new();
+    }
+    let class = requeue_class(m, f, now, human());
+    match backs_with(f, "requeue", &class, now) {
+        Some(backs) => vec![pair("requeue_cause", &class), pair("backs", &backs)],
+        None => Vec::new(),
+    }
+}
+
+/// The class a requeue records (`requeue_cause:`): its --cause, else `deferred` behind an at: hold still ahead
+/// (deferred_cause), else its --end, else `hand` for the human's own, else `unclassed`: no class, the counted
+/// defect (fleet-bench repeat_starts_unclassed).
+fn requeue_class(m: &Move, f: &Path, now: &str, human: bool) -> String {
+    let tags = store::field(f, "tags");
+    let queued = store::field(f, "queued");
+    let cause = deferred_cause(&m.to, &m.cause, &tags, &queued, now);
+    let class = if !cause.is_empty() {
+        cause
+    } else if !m.end.is_empty() {
+        m.end.as_str()
+    } else if human {
+        "hand"
+    } else {
+        "unclassed"
+    };
+    class.to_string()
+}
+
+/// The back classes lib/end-reasons.conf lists, and their refusals.
+impl Ends {
+    /// field_refusal: a set of a header field a conf list bounds, end_reason (end_refusal) or land_stop
+    /// (stop_refusal), to a value not on it; clearing one is never refused.
+    pub(super) fn field_refusal(&self, k: &str, v: &str) -> Option<String> {
+        match k {
+            _ if v.is_empty() => None,
+            "end_reason" => self.end_refusal(v),
+            "land_stop" => self.stop_refusal(v),
+            _ => None,
+        }
+    }
+
+    /// RETURN_CLASSES: the classes a return records (return_class:).
+    pub(crate) fn returns(&self) -> &[String] {
+        &self.returns
+    }
+
+    /// class_refusal: a return class not in RETURN_CLASSES, refused with the list (return --class).
+    pub(super) fn class_refusal(&self, class: &str) -> Option<String> {
+        (!self.returns.iter().any(|r| r == class)).then(|| {
+            format!(
+                "--class is one of {} (lib/end-reasons.conf), not {class}",
+                self.returns.join(" ")
+            )
+        })
+    }
+
+    /// stop_refusal: a land_stop whose first word is not in LAND_STOPS (set land_stop=).
+    pub(super) fn stop_refusal(&self, stop: &str) -> Option<String> {
+        let word = stop.split_whitespace().next().unwrap_or_default();
+        (!self.land_stops.iter().any(|r| r == word)).then(|| {
+            format!(
+                "land_stop is `<stop> <head>`, the stop one of {} (lib/end-reasons.conf), not {stop}",
+                self.land_stops.join(" ")
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_requeue_of_a_started_item_is_a_classed_back() {
+        let f = std::env::temp_dir().join(format!("queue-backs-{}.q", std::process::id()));
+        let at = |head: &str| std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
+        let m = |cause: &str, end: &str| Move {
+            to: "queued".into(),
+            cause: cause.into(),
+            end: end.into(),
+            ..Move::default()
+        };
+        at("started: then\n");
+        assert_eq!(
+            backs_with(&f, "requeue", "fix-ci", "t1").as_deref(),
+            Some("requeue/fix-ci@t1")
+        );
+        assert_eq!(
+            requeue_class(&m("conflict", "cut"), &f, "t1", false),
+            "conflict"
+        );
+        assert_eq!(requeue_class(&m("", "cut"), &f, "t1", false), "cut");
+        assert_eq!(requeue_class(&m("", ""), &f, "t1", true), "hand");
+        assert_eq!(requeue_class(&m("", ""), &f, "t1", false), "unclassed");
+        assert_eq!(requeue_pairs(&m("", ""), &f, "t1", || false).len(), 2);
+        at("started: then\nbacks: requeue/land@t0\n");
+        assert_eq!(
+            backs_with(&f, "return", "hand", "t1").as_deref(),
+            Some("requeue/land@t0 return/hand@t1")
+        );
+        at("first_started: then\n");
+        assert_eq!(backs_with(&f, "requeue", "hand", "t1"), None);
+        assert!(requeue_pairs(&m("", ""), &f, "t1", || panic!("asked")).is_empty());
+        std::fs::remove_file(&f).unwrap();
+    }
+}

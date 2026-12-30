@@ -11,13 +11,14 @@
 
 use super::add::Setting;
 use super::addops::die;
+use super::backs::backs_with;
 use super::board::NOTES;
 use super::cancel::{cancel_answer, cancel_not, cancel_word, names, offers_cancel};
 use super::cli::options_of;
 use super::close::{cancel_refusal, cancel_why, row_refusal};
 use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
-use super::moveverbs::{backs_with, fatal, op_call, owned, stamp_outcome, world, Ends};
+use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{caller, env, exclusive, find, guarded, set_header, transition, who};
@@ -380,7 +381,7 @@ fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) ->
 
 /// Close an active item as cancelled: its window or session when it owns one, then status, cancelled_by:,
 /// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:, return_class: and, for an item that
-/// ran, its back on `backs:` (moveverbs.rs backs_with). The caller holds the lock and has checked the why. A
+/// ran, its back on `backs:` (backs.rs backs_with). The caller holds the lock and has checked the why. A
 /// shaped return says `shaped`: a preparation run that worked, whose status stays cancelled so its row still
 /// starts (addcheck finished).
 pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {

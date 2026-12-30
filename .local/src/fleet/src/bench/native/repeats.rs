@@ -1,7 +1,7 @@
 //! repeat_start_share and repeat_starts_<class>: how many of the fleet's starts in the last 7 days were an item
 //! going again, and why it went back (ar-12393). Each back is on the item that went back, in `backs:`
 //! (`requeue/<class>@<UTC Z>` for a requeue of a started item, `return/<class>@<UTC Z>` for a return of one;
-//! queue moveverbs.rs backs_with), its class from lib/end-reasons.conf.
+//! queue backs.rs backs_with), its class from lib/end-reasons.conf.
 //!
 //! A requeued item starts again as itself, keeping first_started, while a returned one's row starts again as a
 //! new item, whose first start is that repeat. So the starts are the items first started in the window plus the
@@ -16,7 +16,7 @@ use crate::json::{self, Value};
 use std::collections::BTreeMap;
 
 /// The window, as the other counted-now KPIs read theirs.
-const WINDOW_S: i64 = 7 * 86400;
+const WINDOW_S: i64 = 7 * 86400; // mechanism: the KPI is a 7-day share, the window its limit was measured over (ar-12393)
 
 /// The header keys read off the done items.
 const KEYS: &str = "slug,started,first_started,backs";

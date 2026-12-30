@@ -122,7 +122,37 @@ fn closed(
     for (i, l) in links.iter_mut().enumerate() {
         l.gates = gates(w, r, l, i == 0, &padded, keep_after)?;
     }
-    // Every class is read before any item closes, so a return that says none closes nothing.
+    let classes = link_classes(s, r, &links)?;
+    for (i, l) in links.iter().enumerate() {
+        let cause = close_cause(w, r, i == 0, l);
+        let shut = Close {
+            why: &why,
+            by: &by,
+            cause: &cause,
+            end: "returned",
+            class: classes[i],
+            as_: "",
+            aq_by: r.aq_by,
+        };
+        close(s, &l.file, &shut)?;
+    }
+    Ok((links, why))
+}
+
+/// The cause a link closes with: the root keeps the cause it was already dead by, if any; each follower names
+/// the item returned, or the failed item it waited on.
+fn close_cause(w: &World, r: &Ret, root: bool, l: &Link) -> String {
+    if !r.failed.is_empty() {
+        r.cause.to_string()
+    } else if root {
+        dead_cause(w, &l.file)
+    } else {
+        format!("returned with {}", r.slug)
+    }
+}
+
+/// Every link's class (link_class), read before any item closes, so a return that says none closes nothing.
+fn link_classes<'a>(s: &Setting, r: &Ret<'a>, links: &[Link]) -> Result<Vec<&'a str>, i32> {
     let mut classes = Vec::with_capacity(links.len());
     for (i, l) in links.iter().enumerate() {
         let root = i == 0 && r.failed.is_empty();
@@ -137,28 +167,7 @@ fn closed(
             }
         }
     }
-    for (i, l) in links.iter().enumerate() {
-        // The root keeps the cause it was already dead by, if any; each follower names the item returned, or
-        // the failed item it waited on.
-        let cause = if !r.failed.is_empty() {
-            r.cause.to_string()
-        } else if i == 0 {
-            dead_cause(w, &l.file)
-        } else {
-            format!("returned with {}", r.slug)
-        };
-        let shut = Close {
-            why: &why,
-            by: &by,
-            cause: &cause,
-            end: "returned",
-            class: classes[i],
-            as_: "",
-            aq_by: r.aq_by,
-        };
-        close(s, &l.file, &shut)?;
-    }
-    Ok((links, why))
+    Ok(classes)
 }
 
 /// The RETURN_CLASSES class (lib/end-reasons.conf) a link of the chain records as `return_class:`. The root:

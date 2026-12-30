@@ -290,6 +290,15 @@ fn closed_as(it: &Value) -> Option<&str> {
     })
 }
 
+/// The key a done item counts under in tally's `done`: how it closed (closed_as), else its status as it is,
+/// else unknown.
+fn done_as(it: &Value) -> Value {
+    match closed_as(it) {
+        Some(s) => Value::Str(s.into()),
+        None => it.or("status", &Value::Str("unknown".into())).clone(),
+    }
+}
+
 /// `outcomes`: a group of done items, counted.
 fn outcomes(g: &[&Value]) -> Result<Value, String> {
     let n = |s: &str| json::count(g.iter().filter(|it| status_is(it, s)).count());
@@ -764,7 +773,6 @@ fn tally(
         .copied()
         .filter(|it| it.at("state").as_str() != Some("done"))
         .collect();
-    let unknown = Value::Str("unknown".into());
     let w = waits(&all)?;
     Ok(Value::obj(vec![
         ("since", Value::Str(since.into())),
@@ -772,15 +780,7 @@ fn tally(
             "active",
             count_by(&active, |it| Ok(it.at("state").clone()))?,
         ),
-        (
-            "done",
-            count_by(&done, |it| {
-                Ok(match closed_as(it) {
-                    Some(s) => Value::Str(s.into()),
-                    None => it.or("status", &unknown).clone(),
-                })
-            })?,
-        ),
+        ("done", count_by(&done, |it| Ok(done_as(it)))?),
         ("wait_minutes_median", median(&waited(&all)?)),
         ("wait_minutes_p90", p90(waited(&all)?)),
         (
