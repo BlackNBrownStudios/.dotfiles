@@ -265,8 +265,9 @@ floor_gate() {
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
 cluster_words() { fleet-shepherd infra 2>/dev/null; }
 
-# The lease each item's start needs (fleet src/dispatch/lease.rs): the tools lease holder for one that needs the cluster login, ssh-es to a fleet-client-only host (no fleet worker is one:
-# hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
+# The lease each item's start needs (fleet src/dispatch/lease.rs): the tools lease holder for one that needs the cluster
+# login, ssh-es to a fleet-client-only host (no fleet worker is one: hc-2068 got Permission denied on hp-victus,
+# ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
 lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 
