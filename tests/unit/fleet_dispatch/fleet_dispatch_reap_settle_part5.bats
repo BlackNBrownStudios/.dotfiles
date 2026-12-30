@@ -6,8 +6,9 @@ load 'common'
 
 # ar-10197: on 2026-12-17, 20 queued items were held on an at: days out.
 # An item with its own PR returns too: the PR stays on its returned item (ar-11992).
-# An at: hours away returns as well (hc-2407, ar-12064). NEGATIVE CONTROLS: an item with no row, a red item, an
-# after-deploy step another item filed, and one whose row another live item shares stay queued.
+# An at: hours away returns as well (hc-2407, ar-12064). NEGATIVE CONTROLS: an item with no row a machine filer
+# files again when due (a hand add with none gets one filed, ar-12084), a red item, and one whose row another live
+# item shares stay queued.
 @test "reap: a queued item held on an at: goes back to its board row, however near; an item with a PR or one another item filed returns too; no row or red keeps it (ar-10197, ar-12145)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
@@ -21,6 +22,7 @@ load 'common'
   q later gm-2 "$fat"
   q soon gm-3 "$nat"
   q norow - "$fat"
+  agent-queue set norow from=auto:plans >/dev/null
   q owned gm-4 "$fat"
   agent-queue set owned open_pr=o/game#4 >/dev/null
   q redi gm-5 "red $fat"
@@ -41,6 +43,26 @@ load 'common'
   for s in norow redi shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
+
+# ar-12084: db-1034 sat queued after ar-12305, a board row no item had: the return carries that as the row's own
+# #after/ gate (writers.rs after_gates), but the reap only knew live items with a row. NEGATIVE CONTROL: after an
+# id no board row has stays queued.
+@test "reap: a queued item held after an open board row no item has goes back to its row gated #after/ on it (ar-12084)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-9 '- [ ] the ninth part <!-- id:gm-9 -->'
+  row game agent gm-3 '- [/] the third part <!-- id:gm-3 -->'
+  agent-queue add --project game --slug onrow "work onrow" >/dev/null
+  agent-queue set onrow row=game:gm-3 after=gm-9 >/dev/null
+  agent-queue add --project game --slug lone "work lone" >/dev/null
+  agent-queue add --project game --slug onlone "work onlone" >/dev/null
+  agent-queue set onlone after=lone >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_called 'tag --add after/gm-9 gm-3'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-onrow.md)" end_reason)" returned
+  [ -n "$(qitem queued onlone)" ] || fail "onlone left the queue"
+}
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
 @test "starved: a queued item with a row held over the window trips the held branch, and so does one with no row, since no step moves it (ar-10197, ar-12146)" {

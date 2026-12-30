@@ -22,18 +22,23 @@ pub mod claude_end;
 pub mod claude_status;
 pub mod clock;
 pub mod close_diff;
+pub mod cloud_run;
 pub mod columns;
+pub mod control_menu;
 pub mod coord_watch;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
 pub mod deploy;
+pub mod deploy_step;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
 pub mod docs_cleanup;
 pub mod ere;
 pub mod figure;
+pub mod fleet_agent;
+pub mod fleet_view;
 pub mod forge;
 pub mod hash;
 pub mod host_ssh;
@@ -46,9 +51,11 @@ pub mod kept;
 pub mod kinds;
 pub mod land;
 pub mod lane_runs;
+pub mod layout_check;
 pub mod lessons;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod lost_runner;
 pub mod machine;
 pub mod moved;
 pub mod node;
@@ -60,7 +67,10 @@ pub mod planlinks;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
+pub mod pr_viewer;
+pub mod presence;
 pub mod procs;
+pub mod projects_finder;
 pub mod prompt;
 pub mod promtext;
 pub mod proof;
@@ -69,6 +79,7 @@ pub mod questions;
 pub mod queue;
 pub mod release_state;
 pub mod request;
+pub mod retired;
 pub mod row_tags;
 pub mod run;
 pub mod runtypes;
@@ -77,6 +88,7 @@ pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod session_registry;
+pub mod session_snapshot;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
@@ -84,8 +96,10 @@ pub mod shepherd;
 pub mod signals;
 pub mod sms;
 pub mod stage_check;
+pub mod steps;
 pub mod stopped_line;
 pub mod store;
+pub mod store_fsck;
 pub mod streaks;
 pub mod switches;
 pub mod termux_lease;
@@ -97,6 +111,8 @@ pub mod usage;
 pub mod version_notes;
 pub mod voice;
 pub mod web_check;
+pub mod wind_down;
+pub mod wt;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
@@ -256,6 +272,16 @@ pub(crate) fn word(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// The user's runtime dir, as the bash libs name it: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` (cron and
+/// ssh set none), so a writer and its reader always meet, never in a shared /tmp.
+pub(crate) fn runtime_dir() -> std::path::PathBuf {
+    env_set("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(format!("/run/user/{}", agent_core::procmap::euid()))
+        })
 }
 
 /// The stdout a verb prints, written whole: a closed pipe is no error.

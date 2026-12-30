@@ -1439,7 +1439,10 @@ mod action_tests;
 #[cfg(test)]
 mod age_tests;
 pub mod backlog;
+pub mod controls;
 pub mod figures;
+pub mod gates;
+pub mod inbox;
 pub mod items;
 pub mod lanes;
 mod mark;

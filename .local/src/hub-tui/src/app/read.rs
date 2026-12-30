@@ -644,6 +644,11 @@ impl App {
         }
     }
 
+    /// Work read in line, for `hub --once`, which prints once and has no worker to wait for.
+    pub fn read_work_now(&mut self) {
+        self.work = Some(hub_core::worklog::read(self.runner.as_ref()));
+    }
+
     /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
     /// come with the board files).
     pub(super) fn read_log_tab(&mut self) {
@@ -671,7 +676,6 @@ impl App {
         self.log_inner = id;
         self.log.work = false;
         self.log.actions = false;
-        self.log_days = false;
         self.read_log_tab();
     }
 

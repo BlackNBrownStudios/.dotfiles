@@ -243,7 +243,7 @@ load 'common'
   command -v fuser >/dev/null || skip "no fuser"
   # Every notes call asks fuser who has .lock open. notes waits on its own lock with no bound, so the add's
   # ingest record must run with .lock let go: a dispatch pass promoting a batch held it 1s at a time against
-  # session-preflight's reads (ar-12129). No notes call may have .lock open at all, since an inherited fd 8 (and
+  # the preflight's reads (ar-12129). No notes call may have .lock open at all, since an inherited fd 8 (and
   # a detached child of it, such as lab-refresh) would keep .lock held after its holder let go.
   story_notes
   sed -i "2i printf '%s %s %s-%s :%s\\\\n' \"\$\$\" \"\$PPID\" \"\$1\" \"\${2-}\" \"\$(fuser \"\$AGENT_QUEUE_DIR/.lock\" 2>/dev/null)\" >> '$SANDBOX/holders'" "$SANDBOX/bin/notes"

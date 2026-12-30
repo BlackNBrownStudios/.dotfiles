@@ -484,7 +484,7 @@ plan_rows() {
   denied
   run write "$HOME/.agent/plans/dotfiles/ar-1.md"
   allowed
-  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Write") | .hooks[].command' "$REPO/.claude/settings.json"
+  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Write") | .hooks[].command' "$REPO/.claude/fleet/settings.json"
   assert_output 'python3 ~/.claude/hooks/hand_methods.py || true'
 }
 
