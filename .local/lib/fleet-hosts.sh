@@ -146,7 +146,7 @@ fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 # worker as <path> under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees
 # half of it, then each <stale path> (same root) removed. An empty stdin writes nothing and leaves the
 # worker's last copy. The one write path for a document pushed to a peer: fleet-sessions' state.json
-# (the fleet crate's src/sessions/driver/publish.rs) and fleet-bench's pipeline.json (pipeline_push). Rc is fleet_host_run's.
+# (the fleet crate's src/sessions/driver/publish.rs) and fleet-bench's pipeline.json (the fleet crate's src/bench/native/sample_run.rs). Rc is fleet_host_run's.
 fleet_put() {
   local h="$1"; shift
   # shellcheck disable=SC2016 # the worker's shell expands these

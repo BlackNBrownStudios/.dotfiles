@@ -4,7 +4,7 @@
 
 use super::conf;
 use super::io::{self, Cache, Temp};
-use crate::bench::{sources, sources_read, vals};
+use crate::bench::{board, sources, sources_read, vals};
 use crate::clock;
 use crate::hosts::lease_tool;
 use crate::json::{self, Value};
@@ -142,7 +142,7 @@ fn progress_files(dir: &Path) -> (PathBuf, Vec<PathBuf>) {
     (dir.join("progress.jsonl"), segs)
 }
 
-/// progress.sh `progress_newest`: the rows of the newest sample, read from the newest file alone (the
+/// progress_newest: the rows of the newest sample, read from the newest file alone (the
 /// live file, else the last sealed segment), one compact line each; none with no sample.
 pub fn progress_newest(dir: &Path) -> String {
     let (live, segs) = progress_files(dir);
@@ -180,29 +180,23 @@ pub fn progress_newest(dir: &Path) -> String {
         .collect()
 }
 
-/// sample.sh `live_now`: the newest sample's sessions with where each stands now; empty with no sample.
-pub fn live_now() -> String {
-    let Ok(dir) = conf::bench_dir() else {
-        return String::new();
-    };
-    let (live, segs) = progress_files(&dir);
-    if !fs::metadata(&live).is_ok_and(|m| m.len() > 0) && segs.is_empty() {
-        return String::new();
+/// The newest sample's sessions with where each stands now (sample.rs `live`, no phase history);
+/// none with no sample or one that does not read.
+pub fn live_now() -> Vec<json::Value> {
+    conf::bench_dir().map_or_else(|_| Vec::new(), |dir| live_now_in(&dir))
+}
+
+/// live_now over the bench store at `dir`.
+fn live_now_in(dir: &Path) -> Vec<json::Value> {
+    let newest = board::values_in(&progress_newest(dir), "progress").unwrap_or_default();
+    if newest.is_empty() {
+        return Vec::new();
     }
-    let Ok(rows) = Temp::new(progress_newest(&dir).as_bytes()) else {
-        return String::new();
-    };
-    let (_, text) = io::store(
-        &[
-            "live".into(),
-            "--progress".into(),
-            rows.arg(),
-            "--estimates".into(),
-            dir.join("estimates.jsonl").display().to_string(),
-        ],
-        b"",
-    );
-    text
+    let est = crate::bench::sample::rows(&dir.join("estimates.jsonl")).unwrap_or_default();
+    crate::bench::sample::live(&newest, &est, false).unwrap_or_else(|e| {
+        io::say(&e);
+        Vec::new()
+    })
 }
 
 /// What `agent-core state file` names: the fleet state document sample and kpi read.
@@ -287,4 +281,63 @@ pub fn kpi_limits() -> String {
         return "{}".into();
     }
     vals::kv_json(&vals::bars(Path::new(&file))).to_pretty() + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(s: &str, e: i64, d: i64) -> String {
+        format!(
+            r#"{{"epoch":{e},"session_id":"{s}","target":"{s}","project":"game","phases_done":{d},"phases_total":4,"finished":false}}"#
+        ) + "\n"
+    }
+
+    fn cells(dir: &Path) -> Vec<String> {
+        let f =
+            |v: &json::Value, k: &str| v.at(k).as_f64().map_or(String::new(), |n| n.to_string());
+        live_now_in(dir)
+            .iter()
+            .map(|v| {
+                format!(
+                    "{} {} {}",
+                    v.at("session_id").as_str().unwrap_or(""),
+                    f(v, "epoch"),
+                    f(v, "late_min")
+                )
+            })
+            .collect()
+    }
+
+    // ar-7871: the newest sample's file alone, a sealed one included, with the estimate's lateness
+    #[test]
+    fn live_now_reads_the_newest_sample_from_its_file_alone() {
+        let t = crate::test_util::Scratch::new("live-now");
+        let dir = &t.0;
+        let seg = dir.join("progress.d");
+        fs::create_dir_all(&seg).unwrap();
+        fs::write(
+            seg.join("1700000060.jsonl"),
+            row("a", 1700000060, 0) + &row("b", 1700000060, 1),
+        )
+        .unwrap();
+        fs::write(
+            seg.join("1700000120.jsonl"),
+            row("a", 1700000120, 1) + &row("b", 1700000120, 1),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("progress.jsonl"),
+            row("a", 1700000180, 2) + &row("b", 1700000180, 1),
+        )
+        .unwrap();
+        let est = r#"{"session_id":"a","made_epoch":1700000100,"eta_epoch":1700000150,"phases_done":1,"phases_total":4}"#;
+        fs::write(dir.join("estimates.jsonl"), format!("{est}\n")).unwrap();
+        assert_eq!(cells(dir), ["a 1700000180 0", "b 1700000180 "]);
+        // the live file just sealed and empty: the newest segment holds the newest sample
+        fs::rename(dir.join("progress.jsonl"), seg.join("1700000180.jsonl")).unwrap();
+        fs::write(dir.join("progress.jsonl"), "").unwrap();
+        assert_eq!(cells(dir), ["a 1700000180 0", "b 1700000180 "]);
+        assert!(live_now_in(&dir.join("none")).is_empty());
+    }
 }

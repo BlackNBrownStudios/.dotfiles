@@ -1,8 +1,7 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
 //! (the call graph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
 //! P145: waits, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
-//! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
-//! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
+//! chain, core, findings and scorecard; plan P147's are cli/band2.rs). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
 //! and ablate here in-process; canary-tasks, canary-source-why and canary-retire
 //! are what fleet-triage asks until it is ported (P23). The logic lives in its domain module; an
 //! arm here reads the flags and stdin and prints.
@@ -16,7 +15,7 @@ use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
 use crate::bench::waits;
-use crate::bench::{canary as can, kpi, prio, prom, sample, scorecard};
+use crate::bench::{canary as can, kpi, prio, prom, scorecard};
 use crate::json::{self, Value};
 
 /// The ops; false for an op that is not one.
@@ -107,21 +106,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
                     .filter(scorecard::claimed)
                     .collect::<Vec<_>>(),
             )?;
-        }
-        _ => return band2(c),
-    }
-    Ok(true)
-}
-
-/// P147's ops, each the jq, awk or sed of one band-2 or band-3 function whose reads stay bash.
-fn band2(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "sample-rows" => {
-            flags_only(c, &["--t", "--holds"])?;
-            let holds = json::parse(need(c, "--holds")?)
-                .ok_or_else(|| Fail::Usage("sample-rows: --holds is no JSON".into()))?;
-            let rows = sample::session_rows(whole(c, "--t")?, &holds, &stdin_values()?);
-            print_lines(&rows.map_err(Fail::Read)?)?;
         }
         _ => return Ok(false),
     }

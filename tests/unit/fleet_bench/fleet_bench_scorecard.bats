@@ -94,7 +94,7 @@ STUB
   refute_output --partial 't/h'
   assert_equal "$(jq -c 'select(.session_id == "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[true,"forgejo"]'
   assert_equal "$(jq -c 'select(.session_id != "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[false,null]'
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "select(.target == \"t/h\") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 3600))
+  run jq -r 'select(.target == "t/h") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv' <<<"$(window_stats $((T0 + 3600)))"
   assert_output "$(printf '60\t0\t0')"
   # the check asked with the item's grant names, as a caller of no session
   grep -qxF 'forgejo --no-caller --for ar-1 row-ar-1' "$SANDBOX/hold.args"
@@ -381,7 +381,7 @@ esac"
   rowj 'nudged: true' > "$SNAP"; sample_at 1200
   rowj 'nudged: false' > "$SNAP"; sample_at 1800
   rowj 'nudged: true' > "$SNAP"; sample_at 2400
-  run bash -c 'source "$1"; window_stats $2 | jq .nudges' _ "$SUBJECT_SRC" $((T0 + 2400))
+  run jq .nudges <<<"$(window_stats $((T0 + 2400)))"
   assert_output 2
 }
 

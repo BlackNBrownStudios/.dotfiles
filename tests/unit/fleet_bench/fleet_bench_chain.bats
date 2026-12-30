@@ -224,19 +224,18 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
-  source "$SUBJECT_SRC"
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   assert_line 'agent_bench_kpi_subject{kpi="prio_default",subject="agent-queue"} 1'
   # a row with no event is no filer, so a board that only has those names no subject
   : > "$BENCH_INGEST"
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   refute_line --partial 'kpi="prio_default",subject='
   # negative control: every row carries a priority and a reason, so the KPI reads 0, passes and names no filer
   cp "$BJSON.reasoned" "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   assert_output ''
-  run bench_prom "$T0" '{"steps": []}'
+  run bench_gauges
   refute_line --partial 'kpi="prio_default",subject='
 }
 

@@ -95,8 +95,17 @@ row() {
 }
 
 # sample_at <offset-seconds>: one sample of whatever $SNAP holds
-# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it (sample.sh's findings_run, sourced: no verb runs it)
-run_findings() { bash -c '. "$1"; findings_run "$(now)"' _ "$SUBJECT_SRC"; }
+# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it: a sample whose session rows are unreadable writes no progress line and still runs its findings step
+run_findings() { BENCH_SESSIONS_CMD=false "$SUBJECT" sample; }
+# bench_gauges: the fleet_bench.prom one sample at T0 writes, one session in $SNAP unless the test served its own
+bench_gauges() {
+  [ -s "$SNAP" ] || rowj 'phases_done: 0' > "$SNAP"
+  rm -f "$PROM_TEXTFILE_DIR/fleet_bench.prom"
+  BENCH_NOW=$T0 "$SUBJECT" sample >/dev/null 2>&1
+  cat "$PROM_TEXTFILE_DIR/fleet_bench.prom"
+}
+# window_stats <now>: the scorecard's per-session window at <now>, one object a line
+window_stats() { BENCH_NOW=$1 "$SUBJECT" store window-stats --now "$1"; }
 sample_at() { BENCH_NOW=$((T0 + $1)) "$SUBJECT" sample; }
 
 outcome() { cat "$AGENTCTL_STATE_DIR/fleet-bench/last-outcome"; }
