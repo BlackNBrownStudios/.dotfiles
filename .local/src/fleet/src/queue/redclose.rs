@@ -434,7 +434,7 @@ fn alert_clears(
     };
     let doc = p
         .rules(alert)
-        .and_then(|out| crate::json::parse(&out))
+        .and_then(|out| fleet_base::json::parse(&out))
         .ok_or_else(|| format!("Prometheus could not be asked for {alert}'s rule: if it counts a range window, triage may queue its red again before that window ages out"))?;
     let w = rule_window(&doc, alert);
     Ok((w > 0).then(|| {
