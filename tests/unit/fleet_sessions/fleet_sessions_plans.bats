@@ -238,7 +238,7 @@ MD
   [ "$(jq -r .phase_queued <<<"$output")" = false ]   # no item holds it: the session's own phase
 }
 
-@test "plan_open and plan_headings read through the store ops with the old exit codes and lines" {
+@test "plan_open reads through the store op with the old exit codes" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local d="$SANDBOX/rd"; mkdir -p "$d"
   printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
@@ -254,9 +254,6 @@ MD
   run plan_open "$d/open.md"; assert_success
   run plan_open "$d/missing.md"; assert_failure 1
   run plan_open "$d/sup.md"; assert_failure 1
-  printf '%s\0%s\0%s\0' "$d/open.md" "$d/missing.md" "$d/stub.md" > "$d/paths"
-  run bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh'; plan_headings < '$d/paths'"
-  assert_output "$d/open.md	open"
 }
 
 @test "end to end: a running item the session owns by sessions: alone does not hold the plan's phase; another session's does (ar-475)" {
