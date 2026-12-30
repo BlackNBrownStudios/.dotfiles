@@ -172,7 +172,7 @@ fn s(x: String) -> Value {
 }
 
 /// The first `n` characters of `t`.
-fn chars(t: &str, n: usize) -> String {
+pub(crate) fn chars(t: &str, n: usize) -> String {
     t.chars().take(n).collect()
 }
 
