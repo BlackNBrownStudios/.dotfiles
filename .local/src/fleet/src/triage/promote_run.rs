@@ -174,7 +174,7 @@ impl Pass {
         }
     }
 
-    fn read(&self, args: &[&str]) -> Result<Vec<Value>, String> {
+    fn read_items(&self, args: &[&str]) -> Result<Vec<Value>, String> {
         let mut argv = self.items_cmd.clone();
         argv.extend(args.iter().map(|a| a.to_string()));
         let (rc, out) = sources_read::read_cached(self.cache.as_deref(), &argv);
@@ -189,13 +189,13 @@ impl Pass {
     fn items(&self, from: Option<i64>) -> Result<Value, String> {
         let day = crate::clock::local_day(from.unwrap_or(self.now() - self.set.window));
         let old = crate::clock::local_day(self.now() - self.longest);
-        let mut all = self.read(&["--since", &day])?;
+        let mut all = self.read_items(&["--since", &day])?;
         if old < day {
             let start = crate::clock::epoch_of(&day).unwrap_or(0);
             let ran = self.now() - self.after;
             let ep = |i: &Value, k: &str| crate::clock::jq_epoch(i.str_at(k)).unwrap_or(0);
             all.extend(
-                self.read(&["--since", &old, "--keys", PROVES_KEYS])?
+                self.read_items(&["--since", &old, "--keys", PROVES_KEYS])?
                     .into_iter()
                     .filter(|i| {
                         i.str_at("state") == "done"
