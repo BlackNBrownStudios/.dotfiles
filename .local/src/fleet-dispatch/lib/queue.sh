@@ -72,7 +72,7 @@ run_queue() {
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m
 # (ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
+  local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 live_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
   # NO_ROUTE is the pass's and holds an earlier start_items' (the trainee floor's) too.
   local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced
@@ -99,12 +99,13 @@ start_items() {
     why="${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"; room_held=$why; settle BLOCKED "$why"
     return 0
   fi
-  # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, start_item_done):
-  # the work moved or waits, nothing failed.
+  # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, live_held, start_item_done):
+  # the work moved or waits, nothing failed. room_pick_back took each off the read's picks, so room_flush caps it to 0 naming this.
   if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
-    local other=$(( taken - late_held - slot_held ))
+    local other=$(( taken - late_held - slot_held - live_held ))
     why=''
-    [ "$late_held" -eq 0 ] || why="$late_held queue item(s) this pass picked wait on a hold set after the pick"
+    [ "$live_held" -eq 0 ] || why="$live_held queue item(s) this pass picked are still live in a run of their own"
+    [ "$late_held" -eq 0 ] || why+="${why:+, and }$late_held queue item(s) this pass picked wait on a hold set after the pick"
     [ "$slot_held" -eq 0 ] || why+="${why:+, and }$slot_held queue item(s) this pass picked wait for a free worktree slot"
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
     elif [ "$other" -gt 0 ]; then why+=", and another start took $other"; fi
@@ -342,7 +343,7 @@ round_slot_hold() {
   local i a; local -a keep=()
   for i in "${todo[@]}"; do
     if slot_full "${r_host[i]}" "$(project_repo_path "$(jq -r .project <<<"${r_it[i]}")")"; then
-      start_units "${r_it[i]}" "${r_host[i]}" 1; item_skip "${r_it[i]}" slot
+      start_units "${r_it[i]}" "${r_host[i]}" 1; item_skip "${r_it[i]}" slot; room_pick_back
       taken=$((taken + 1)) slot_held=$((slot_held + 1))
       say "queue item ${r_slug[i]} waits for a free worktree slot${r_host[i]:+ on ${r_host[i]}}; it stays queued, as a launch this round found none"
       for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced; do unset "${a}[$i]"; done
@@ -487,7 +488,7 @@ start_round_one() {
   start_item_done "$i" "$2"; rc=$?
   if [ "$rc" -ne 0 ]; then
     start_units "$PICKED" "$PLACE_HOST" 1
-    [ "$rc" -ne 4 ] || { taken=$((taken + 1)); return 0; }
+    [ "$rc" -ne 4 ] || { taken=$((taken + 1)); room_pick_back; return 0; }   # a hold, no start the read owed
     START_FAILED="${START_FAILED:+$START_FAILED }${r_slug[i]}"; fails=$((fails + 1)); launch_note "${PLACE_HOST:-local}" fail
     # Something started earlier in this process: the pass is WORKED, the failure said.
     [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY"
@@ -685,7 +686,7 @@ start_item_done() {
   elif [ "$rc" -eq 6 ]; then
     # cmd_start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
-    item_skip "$PICKED" live "$slug"; return 4
+    live_held=$((live_held + 1)); item_skip "$PICKED" live "$slug"; return 4
   elif [ "$rc" -eq 7 ]; then
     # cmd_start refused it: its hold:<resource> went pending after the pick (runnable leaves out one held before it).
     # A planned wait, not a failed launch: FAILED here paged fleet-liveness on hold:ar-8003-landings (ar-8741).
