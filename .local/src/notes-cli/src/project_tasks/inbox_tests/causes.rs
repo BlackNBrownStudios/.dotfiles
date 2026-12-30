@@ -139,24 +139,25 @@ fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
     let base = "## Tasks\n- [ ] fix(telemetry): gc keeps dying <!-- id:sc-7 cause:runner:gc origin:fleet-bench -->\n";
     let as_is = rows(&[]).how;
     assert_eq!(
-        dup_target(&as_is, true, None, base, &caused).as_deref(),
+        dup_target(&as_is, true, None, base, &caused, &[]).as_deref(),
         Some("sc-7")
     );
     let modelled = rows(&["fix(red): gc down"]).how;
     assert_eq!(
-        dup_target(&modelled, false, None, base, &caused).as_deref(),
+        dup_target(&modelled, false, None, base, &caused, &[]).as_deref(),
         Some("sc-7")
     );
     // NEGATIVE CONTROLS: another cause, or none, joins nothing by cause.
     let other = line("#agent fix(red): gc is down <!-- cause:runner:disk origin:fleet-bench -->");
-    assert_eq!(dup_target(&as_is, true, None, base, &other), None);
+    assert_eq!(dup_target(&as_is, true, None, base, &other, &[]), None);
     assert_eq!(
         dup_target(
             &as_is,
             true,
             None,
             base,
-            &line("#agent fix(red): gc is down")
+            &line("#agent fix(red): gc is down"),
+            &[]
         ),
         None
     );
@@ -202,14 +203,15 @@ fn a_caused_line_never_joins_another_causes_row_by_its_words() {
     // A title fallback never joins a row keyed by another cause; with no cause it does.
     let disk = "## Tasks\n- [ ] fix(red): gc is down <!-- id:sc-8 cause:runner:disk origin:fleet-bench -->\n";
     let modelled = rows(&["fix(red): gc is down"]).how;
-    assert_eq!(dup_target(&modelled, false, None, disk, &caused), None);
+    assert_eq!(dup_target(&modelled, false, None, disk, &caused, &[]), None);
     assert_eq!(
         dup_target(
             &modelled,
             false,
             None,
             disk,
-            &line("#agent fix(red): gc is down")
+            &line("#agent fix(red): gc is down"),
+            &[]
         )
         .as_deref(),
         Some("sc-8")

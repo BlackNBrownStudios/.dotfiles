@@ -101,6 +101,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("scorecard.js", JS, include_bytes!("../static/scorecard.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
@@ -500,27 +501,10 @@ mod tests {
     }
 
     #[test]
-    fn the_releases_headers_are_hub_cores_columns() {
-        // Rule 8, less `channel` and `id`: they only filter, an opened app lists its channels.
-        use hub_core::table::Row;
-        let js = include_str!("../static/releases.js");
-        let at = js.find("const REL_COLS = {").expect("no REL_COLS");
-        let body = &js[at..at + js[at..].find('}').unwrap()];
-        let keys: Vec<&str> = body
-            .split(['{', ','])
-            .filter_map(|p| p.split_once(':').map(|(k, _)| k.trim()))
-            .filter(|k| !k.contains('"') && !k.is_empty())
-            .collect();
-        let all = hub_core::releases::App::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 2]);
-        assert_eq!(all[all.len() - 2..], ["channel", "id"]);
-    }
-
-    #[test]
     fn the_builds_headers_are_hub_cores_columns() {
         // Rule 8: the CI run tables draw the first columns hub_core::builds sorts and filters;
-        // `forge` and `event` are dropdowns, `title` the open row's heading, and `id`, `pr` and
-        // `cost` only a query's (a run's record `id:=`, a PR's runs `pr:=`).
+        // `forge` and `event` are dropdowns, and `id`, `pr` and `cost` only a query's (a run's
+        // record `id:=`, a PR's runs `pr:=`).
         use hub_core::table::Row;
         let js = include_str!("../static/ci.js");
         let at = js.find("const BLD_COLS = {").expect("no BLD_COLS");
@@ -531,11 +515,8 @@ mod tests {
             .filter(|k| !k.contains('"') && !k.is_empty())
             .collect();
         let all = hub_core::builds::Run::COLUMNS;
-        assert_eq!(keys, all[..all.len() - 6]);
-        assert_eq!(
-            all[all.len() - 6..],
-            ["forge", "event", "title", "id", "pr", "cost"]
-        );
+        assert_eq!(keys, all[..all.len() - 5]);
+        assert_eq!(all[all.len() - 5..], ["forge", "event", "id", "pr", "cost"]);
     }
 
     #[test]

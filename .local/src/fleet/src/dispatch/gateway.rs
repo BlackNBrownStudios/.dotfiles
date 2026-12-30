@@ -251,20 +251,16 @@ impl Start<'_> {
     /// `cmd` inside the harness's timeout and what follows the run: the opening of the launch line,
     /// whose `{` replay closes, and its tail.
     ///
-    /// A trainee's run is followed by its review hand-off, which reads the diff the run left whatever
-    /// way it ended; a direct run's by its landing, given the run's exit status (`rc`, which replay
-    /// keeps), so a run that did not end clean lands nothing.
+    /// Every run, a trainee's (a pair model-lane has not promoted, whose PR waits on a review) and a
+    /// direct one's, is followed by its landing, given the run's exit status (`rc`, which replay
+    /// keeps), so a run that did not end clean lands nothing (direct.rs).
     ///
     /// The run's agent scope (run_head) holds the run alone, so an OOM kill ends the run, not the
     /// pane's tail.
     fn wrap(&self, cmd: &str) -> (String, String) {
         let slug = q(&self.slug);
         let timeout = format!("AGENT_QUEUE_ITEM={slug} {}", self.run_head());
-        let tail = if self.direct.is_empty() {
-            format!("fleet-dispatch trainee-review {slug}")
-        } else {
-            format!("fleet-dispatch direct-land {slug} --rc $rc")
-        };
+        let tail = format!("fleet-dispatch direct-land {slug} --rc $rc");
         (format!("{{ {timeout} {cmd}"), tail)
     }
 
@@ -557,19 +553,28 @@ fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
 }
 
 fn gateway_launch(c: &Call) -> Result<i32, String> {
-    let (it, router) = (item(c)?, Router::load()?);
+    Ok(match launch_of(c, &item(c)?)? {
+        Ok(l) => l.print(),
+        Err(rc) => rc,
+    })
+}
+
+/// The launch of `it` on the harness and model the call's flags name (`LAUNCH_FLAGS`), or the
+/// refusal's exit, said; Err when the harness map cannot be read.
+pub(super) fn launch_of(c: &Call, it: &Value) -> Result<Result<Launch, i32>, String> {
+    let router = Router::load()?;
     let (h, model) = (need(c, "--harness")?, need(c, "--model")?);
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let id = match model_id(&router, h, model) {
         Ok(id) => id,
-        Err(why) => return Ok(refuse(2, &why)),
+        Err(why) => return Ok(Err(refuse(2, &why))),
     };
     let start = Start {
         router: &router,
-        it: &it,
+        it,
         h,
         model,
-        slug: key_text(&it, "slug"),
+        slug: key_text(it, "slug"),
         id,
         cwd: need(c, "--cwd")?,
         host: of("--host"),
@@ -577,10 +582,7 @@ fn gateway_launch(c: &Call) -> Result<i32, String> {
         brief: of("--brief"),
         account: c.flag("--account"),
     };
-    Ok(match start.launch() {
-        Ok(l) => l.print(),
-        Err(rc) => rc,
-    })
+    Ok(start.launch())
 }
 
 const LAUNCH_FLAGS: &[&str] = &[
@@ -661,17 +663,17 @@ mod tests {
     }
 
     #[test]
-    fn a_run_is_followed_by_what_its_kind_owes() {
+    fn every_run_is_followed_by_its_landing() {
         let r = Router::of(MAP, "{}");
         let row = parse(r#"{"slug":"x"}"#).unwrap();
         let mut s = start(&r, &row, "go", "glm");
         let trainee = (
             "{ AGENT_QUEUE_ITEM=x claude-acct scope timeout 120m CMD".to_string(),
-            "fleet-dispatch trainee-review x".to_string(),
+            "fleet-dispatch direct-land x --rc $rc".to_string(),
         );
         assert_eq!(s.wrap("CMD"), trainee);
         s.direct = "go:glm";
-        assert_eq!(s.wrap("CMD").1, "fleet-dispatch direct-land x --rc $rc");
+        assert_eq!(s.wrap("CMD"), trainee);
     }
 
     #[test]

@@ -19,7 +19,7 @@ setup() {
   sandbox_init basic
 
   SESSIONIZER="$REPO_ROOT/.local/src/tmux/sessionizer.sh"
-  WORLD="$REPO_ROOT/.local/src/tmux/worlds.sh"
+  WORLD="$REPO_ROOT/.local/bin/tmux-world"
   export SESSIONIZER
 
   # A fixture tree with THREE candidate roots, so a test can tell "found the right one" from
@@ -591,7 +591,7 @@ real_repo_with_worktree() {
 }
 
 @test "a directive line declares no session" {
-  run "$REPO_ROOT/.local/src/tmux/worlds.sh" session @agents
+  run "$REPO_ROOT/.local/bin/tmux-world" session @agents
   assert_failure 1
 }
 

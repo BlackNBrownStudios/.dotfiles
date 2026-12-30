@@ -166,6 +166,16 @@ impl Draw<'_> {
         out.push(Line::raw(""));
     }
 
+    /// A whole page, each section's id at the line it starts on (the `n`/`N` anchors).
+    pub fn page(&self, page: &[Section]) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        let (mut out, mut at) = (vec![], vec![]);
+        for s in page {
+            at.push((s.id, out.len()));
+            self.section(s, &mut out);
+        }
+        (out, at)
+    }
+
     fn parts(&self, parts: &[Part], out: &mut Vec<Line<'static>>) {
         for part in parts {
             self.part(part, out);
@@ -354,20 +364,31 @@ impl Draw<'_> {
         fit::labelled(label, &text.join(" "), LABEL, width, self.p.dim())
     }
 
-    /// A section drawn as `section` does, less the tab's own table (pre "", with a search), which
-    /// it returns for the tab to window under its cursor and its own chips (`own_grid`).
+    /// A section's head and the parts before the tab's own table (pre "", with a search), drawn
+    /// as `section` does; it returns that table for the tab to window under its cursor and its own
+    /// chips (`own_grid`), and the parts after it are `under`'s. With no own table every part is
+    /// drawn here.
     pub fn around<'s>(&self, s: &'s Section, out: &mut Vec<Line<'static>>) -> Option<&'s Table> {
-        let mut own = None;
         if let Some(h) = &s.head {
             out.extend(self.head(h));
         }
         for part in &s.parts {
             match part {
-                Part::Table(t) if t.pre.is_empty() && !t.hint.is_empty() => own = Some(&**t),
+                Part::Table(t) if is_own(t) => return Some(&**t),
                 p => self.part(p, out),
             }
         }
-        own
+        None
+    }
+
+    /// The parts after the tab's own table, drawn as `section` does: what `around` leaves.
+    pub fn under(&self, s: &Section) -> Vec<Line<'static>> {
+        let after = s
+            .parts
+            .iter()
+            .position(|p| matches!(p, Part::Table(t) if is_own(t)))
+            .map_or(&[][..], |i| &s.parts[i + 1..]);
+        self.parts_lines(after)
     }
 
     /// The tab's own table, every row: its header line, then one line per row; with no row, the
@@ -576,6 +597,11 @@ impl Draw<'_> {
         }
         self.line(spans)
     }
+}
+
+/// The tab's own table: no prefix, and a search box.
+fn is_own(t: &Table) -> bool {
+    t.pre.is_empty() && !t.hint.is_empty()
 }
 
 /// `text` in `w` columns. A name with a `/` part gives up the part before it first: every workflow

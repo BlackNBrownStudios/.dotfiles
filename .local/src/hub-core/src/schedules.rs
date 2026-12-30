@@ -224,7 +224,8 @@ impl Row for Schedule {
     ];
     const FACETS: &'static [&'static str] = &["kind", "state", "repo", "result"];
     const LEAD: &'static str = "name";
-    const GLANCE: &'static [&'static str] = &["state", "last", "streak"];
+    // How often it runs and when it last did: a streak repeats across most rows that pass.
+    const GLANCE: &'static [&'static str] = &["state", "schedule", "last"];
     const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         (JobState::Failing.word(), JobState::Failing.means()),
