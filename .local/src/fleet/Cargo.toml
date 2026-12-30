@@ -90,6 +90,7 @@ required-features = ["front"]
 [[bin]]
 name = "project-stage-check"
 path = "src/bin/project-stage-check.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "agentctl-docs-cleanup"

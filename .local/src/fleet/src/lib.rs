@@ -742,4 +742,31 @@ mod tests {
             );
         }
     }
+
+    /// Every bin whose source calls `fleet::front` sets `required-features = ["front"]`, or a build
+    /// with no default features (hub-core's) fails on the missing `main`s (#7160's review).
+    #[test]
+    fn every_front_bin_requires_the_front_feature() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = include_str!("../Cargo.toml");
+        for bin in manifest.split("\n[[bin]]\n").skip(1) {
+            let bin = bin.split("\n[").next().unwrap_or_default();
+            let field = |k: &str| {
+                bin.lines()
+                    .find_map(|l| l.strip_prefix(k)?.trim().strip_prefix('=').map(str::trim))
+                    .map(|v| v.trim_matches('"').to_string())
+            };
+            let (Some(name), Some(path)) = (field("name"), field("path")) else {
+                continue;
+            };
+            let src = std::fs::read_to_string(dir.join(&path)).unwrap();
+            if src.contains("fleet::front::") {
+                assert_eq!(
+                    field("required-features").as_deref(),
+                    Some("[\"front\"]"),
+                    "[[bin]] {name} calls fleet::front, so it needs required-features = [\"front\"]"
+                );
+            }
+        }
+    }
 }
