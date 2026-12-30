@@ -260,11 +260,9 @@ impl Draw<'_> {
             None if !v.q.is_empty() => s.push(Span::raw(format!(" | /{}", v.q))),
             None => {}
         }
-        if let Some((k, asc)) = hub_core::costs::sort_mark(v) {
-            s.push(Span::raw(format!(
-                " | sort {k}{}",
-                if asc { " ^" } else { " v" }
-            )));
+        if !v.sort.is_empty() {
+            let mark = crate::datatable::dir_mark(v.dir);
+            s.push(Span::raw(format!(" | sort {}{mark}", v.sort)));
         }
         if let Some(k) = keyed {
             s.push(Span::styled(format!("   {}", k.keys), self.p.dim()));
@@ -384,14 +382,10 @@ impl Draw<'_> {
                 .filter(|(_, r)| pickable(r));
             at.nth(c).map(|(i, _)| i)
         });
-        let mark = t
-            .view
-            .as_ref()
-            .and_then(hub_core::costs::sort_mark)
-            .and_then(|(k, asc)| {
-                let at = t.cols.iter().position(|c| c.key == k)?;
-                Some((at, if asc { " ^" } else { " v" }))
-            });
+        let mark = t.view.as_ref().and_then(|v| {
+            let at = t.cols.iter().position(|c| c.key == v.sort)?;
+            Some((at, crate::datatable::dir_mark(v.dir)))
+        });
         let mut lines = fit::Table {
             header: t.cols.iter().map(|c| c.name).collect(),
             rows,

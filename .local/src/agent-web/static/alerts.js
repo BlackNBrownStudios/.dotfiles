@@ -184,7 +184,7 @@ function alertPages(a, said) {
   const rows = (a.pages || []).map((p) => `<tr><td>${statePill(p.sev, p.sev_level)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(shownFull(a.about))) + kvLine("What to do", esc(shownFull(a.action))) +
-    (rows ? tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) : "") + `</div></td></tr>`;
+    (rows ? tblTable(`<tr><th data-role="status">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) : "") + `</div></td></tr>`;
 }
 
 // Fixes: each red the triage queued as a fix in the window, open worst first; the table opens on

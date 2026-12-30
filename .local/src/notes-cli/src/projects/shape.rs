@@ -532,8 +532,9 @@ pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()
 }
 
 /// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
-/// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader.
-pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority"];
+/// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader;
+/// `#o` is the stub a mid-tag length cut left of `#of/<id>` (inbox-triage `clean`, ar-12175).
+pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "o"];
 
 /// The work and human-only types a row title starts with (README "The task row"), and
 /// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is

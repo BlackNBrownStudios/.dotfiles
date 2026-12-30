@@ -108,7 +108,7 @@ autoload -Uz add-zsh-hook
 # Passing through untouched whenever there are args, or whenever $TMUX is set,
 # keeps every other invocation honest.
 tmux() {
-    if [[ -z "$TMUX" && $# -eq 0 ]]; then
+    if [[ -z "$TMUX" && $# -eq 0 ]] && (( $+commands[tmx] )); then
         tmx hop hub
     else
         command tmux "$@"

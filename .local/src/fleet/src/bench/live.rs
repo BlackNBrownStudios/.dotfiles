@@ -3,9 +3,10 @@
 //! readers print. Each prints what the jq it replaced printed, byte for byte.
 
 use super::churn::{self, Churn};
-use super::kpi::{put, round_to, Obj};
+use super::kpi::{round_to, Obj};
 use super::kpi_why::{read, windows_of, Reads};
 use crate::clock::epoch;
+use crate::json::put_key as put;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;

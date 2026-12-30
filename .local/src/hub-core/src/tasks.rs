@@ -451,6 +451,17 @@ impl Row {
 
 /// The rows table on both surfaces: agent-web's Projects rows and the hub's. `profile` and `tag`
 /// are query keys, not drawn; `tag:` takes any of a row's tags.
+/// Log's Work table: the columns of `Row` a finished task is drawn with, and its phone card. Its outcome is its
+/// state (every row's `state` is done), and a list across projects tells its rows apart by project and time.
+pub const WORK: crate::table::PhoneTable = crate::table::PhoneTable {
+    columns: &[
+        "type", "title", "project", "pr", "status", "plan", "cost", "finished",
+    ],
+    lead: "title",
+    glance: &["status", "project", "finished"],
+    status: "status",
+};
+
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
@@ -485,6 +496,7 @@ impl crate::table::Row for Row {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["epic", "priority", "state"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());
