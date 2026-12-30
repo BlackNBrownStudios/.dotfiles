@@ -46,7 +46,7 @@ fn why(
         )
     } else if causes.contains(&SSH) {
         (
-            "it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh)"
+            "it needs a host that trusts only fleet clients, such as the fleet lease holder, the mac-mini or the Android emulator host (needs:fleet-ssh)"
                 .into(),
             ["which only ", ", the tools lease holder, may log in to"],
         )
