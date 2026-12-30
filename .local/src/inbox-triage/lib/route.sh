@@ -399,7 +399,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(blocker_row "$(row_checked "$(clean "$ROW_CHARS" <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
+            r="$(blocker_row "$(row_checked "$(clean "$ROW_CHARS" <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }

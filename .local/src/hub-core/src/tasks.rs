@@ -71,8 +71,6 @@ pub struct Row {
     pub worker: Option<String>,
     /// The row's `#size/<s|m|l>`, without the prefix.
     pub size: Option<String>,
-    /// The row's `#pts/<n>` estimate, None when unscored.
-    pub points: Option<u32>,
     pub requested: bool,
     /// The row's `<code>-<n>` id, when its project has a code.
     pub id: Option<String>,
@@ -454,7 +452,7 @@ impl Row {
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
-        "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "owner", "id", "version", "size", "tier", "since", "text", "profile", "tag", "rows",
         "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck",
         "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
         "lands",
@@ -498,7 +496,6 @@ impl crate::table::Row for Row {
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
             "size" => some(self.size.as_deref()),
-            "pts" => self.points.map_or(Val::None, |n| Val::Num(f64::from(n))),
             "tier" => self.tier.map_or(Val::None, |t| Val::Num(f64::from(t))),
             "since" => some(self.since.as_deref()),
             "when" => Val::word(&self.when()),

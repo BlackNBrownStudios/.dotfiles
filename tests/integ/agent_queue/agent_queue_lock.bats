@@ -209,7 +209,7 @@ load 'common'
   "$AQ" add --project game --slug two "two item" >/dev/null
   # A listing reads only the rows its items work (board_ids, ar-7521), so each item works one.
   sed -i '1a row: game:gm-1' "$(item queued one)" "$(item queued two)"
-  # Every reader stalls in `notes board`: a show in its sizes read (sizing_join, the --points join hub and agent-web
+  # Every reader stalls in `notes board`: a show in its sizes read (sizing_join, the --sizes join hub and agent-web
   # read), a list first in its row priorities (item-list --order, after the op lets the lock go), so all 16
   # overlap: the stub says it is in on a fifo the test holds open read-write (the open never blocks), then
   # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
@@ -220,9 +220,9 @@ load 'common'
   flock 6
   local i readers=()
   for i in $(seq 8); do
-    "$AQ" show one --json --points > "$SANDBOX/show.$i" 3>&- 5>&- 6>&- &
+    "$AQ" show one --json --sizes > "$SANDBOX/show.$i" 3>&- 5>&- 6>&- &
     readers+=($!)
-    "$AQ" list --json --points > "$SANDBOX/list.$i" 3>&- 5>&- 6>&- &
+    "$AQ" list --json --sizes > "$SANDBOX/list.$i" 3>&- 5>&- 6>&- &
     readers+=($!)
   done
   for i in $(seq 16); do read -t 60 -r -u 5 _ || { flock -u 6; fail "only $((i - 1)) of 16 readers reached their sizes read"; }; done

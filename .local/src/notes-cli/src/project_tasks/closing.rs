@@ -920,54 +920,22 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
         };
         return Ok(lane.owner_tag());
     }
-    if let Some(n) = t.strip_prefix("pts/") {
-        // Digits only, written back canonical: `+5` and `05` would parse but never match `#pts/5`.
-        let pts = Some(n)
-            .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|n| n.parse::<u32>().ok())
-            .filter(|&p| crate::epics::band(p).is_some());
-        let Some(pts) = pts else {
-            let scale: Vec<String> = crate::epics::POINTS
-                .iter()
-                .map(|(n, _)| n.to_string())
-                .collect();
-            bail!("#{t} is off the points scale: one of {}", scale.join(", "));
-        };
-        return Ok(format!("#pts/{pts}"));
-    }
     Ok(format!("#{t}"))
 }
 
 /// `line` with `remove` dropped and `add` added. A row has one size and one priority, so
 /// adding a `#size/<s>` or a `#urgent`/`#high`/`#normal`/`#low` replaces the one it had. It has one
-/// estimate too: adding a `#pts/<n>` replaces its old points and sets its `#size/` to the
-/// band they fall in ([`crate::epics::POINTS`]), over any `#size/` added beside them; adding a
-/// bare `#size/<s>` drops the points, which no longer hold. So the two never disagree. It has one
 /// created stamp too, its origin day, so an added `#cMMDD` lands only on a row with none:
 /// `--add c1105` on a `#c1104` row gave nc-71 both (nc-83).
 pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
     let stamped = md::split_created(line).1.is_some();
-    let band = add.iter().find_map(|t| {
-        t.strip_prefix("#pts/")
-            .and_then(|n| n.parse().ok())
-            .and_then(crate::epics::band)
-    });
-    let banded = band.map(|b| format!("#size/{b}"));
     let add: Vec<&String> = add
         .iter()
         .filter(|t| !(stamped && md::is_created_tag(&t[1..].to_lowercase())))
-        .filter(|t| banded.is_none() || !t.starts_with("#size/"))
-        .chain(banded.as_ref())
         .collect();
     let sized = add.iter().any(|t| t.starts_with("#size/"));
     let old = size_tag(line).filter(|t| sized && !add.iter().any(|a| *a == t));
-    // A new size, banded from new points or set bare, retires every points tag the row had.
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    let old_pts: Vec<String> = head
-        .split_whitespace()
-        .filter(|w| sized && w.starts_with("#pts/") && !add.iter().any(|a| a == w))
-        .map(str::to_string)
-        .collect();
     // A row has one reason and one owner: a new `#why/` or `#owner/` replaces the one it had.
     let replaced = |prefix: &str| -> Vec<String> {
         if !add.iter().any(|t| t.starts_with(prefix)) {
@@ -985,7 +953,6 @@ pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
     let mut l = old
         .into_iter()
         .map(str::to_string)
-        .chain(old_pts)
         .chain(old_why)
         .chain(old_owner)
         .chain(remove.iter().cloned())
@@ -1001,12 +968,6 @@ pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
 pub(crate) fn size_tag(line: &str) -> Option<&str> {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);
     head.split_whitespace().find(|w| w.starts_with("#size/"))
-}
-
-/// The row's `#pts/<n>` tag, read from its text before the marker comment.
-pub(crate) fn points_tag(line: &str) -> Option<&str> {
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    head.split_whitespace().find(|w| w.starts_with("#pts/"))
 }
 
 /// The marker text a `done` will stamp, or the error explaining that it needs one.

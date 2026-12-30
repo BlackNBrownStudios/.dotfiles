@@ -533,7 +533,35 @@ pub(crate) fn refuse_retired_priority(old: &str, new: &str) -> anyhow::Result<()
 
 /// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
 /// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader.
-pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority"];
+/// `pts` is a family (`#pts/<n>`): a row's size is its `#size/` tag alone (ar-12174).
+pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "pts"];
+
+/// Is `t` (a bare, lower-cased tag) retired: a [`RETIRED_TAGS`] word, or a value of a retired
+/// family (`pts/3`)?
+pub(crate) fn is_retired_tag(t: &str) -> bool {
+    let family = t.split_once('/').map_or(t, |(f, _)| f);
+    RETIRED_TAGS.contains(&family)
+}
+
+/// Why an edit from `old` to `new`, or a filing (`old` empty), is refused: `new` carries a
+/// [`RETIRED_TAGS`] tag, before its marker, that `old` did not. A row that already had one
+/// still takes an edit, so it can be fixed, stripped or closed.
+pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
+    let retired = |line: &str| -> Vec<String> {
+        let head = line.find("<!--").map_or(line, |i| &line[..i]);
+        md::find_hashtags(head)
+            .into_iter()
+            .filter(|t| is_retired_tag(t))
+            .collect()
+    };
+    let had = retired(old);
+    match retired(new).into_iter().find(|t| !had.contains(t)) {
+        Some(t) => anyhow::bail!(
+            "#{t} is retired (nothing reads it; a row's size is its #size/ tag), so nothing was written"
+        ),
+        None => Ok(()),
+    }
+}
 
 /// The work and human-only types a row title starts with (README "The task row"), and
 /// THE list of row kinds: `--stats --json` counts by it and `fleet-dispatch`'s kinds.json is
@@ -699,7 +727,7 @@ fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
             out.push(format!(
                 "line {n}: #{t} is not a priority (urgent, high, normal or low)"
             ));
-        } else if RETIRED_TAGS.contains(&t.as_str()) {
+        } else if is_retired_tag(t) {
             out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
         } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
             out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));

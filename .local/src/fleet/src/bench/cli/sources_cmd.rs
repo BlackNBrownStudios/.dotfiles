@@ -2,10 +2,9 @@
 //!
 //! - `sources-brief`: source_attr's object (sources_read.rs), read on stdin, without its per-session map; exit 1 when the
 //!   sources were unreadable. `sources-table`: the same, as the table.
-//! - `sizes --now EPOCH --days N --bands-days N --min N --items FILE --roadmap-cmd CMD
-//!   [--json|--check]`: the size table, or its JSON; `--check` prints the band row and exits 1 when
-//!   inverted, 2 when it is unreadable. The roadmaps are asked of CMD, once for each project the
-//!   items' `row:` names.
+//! - `sizes --now EPOCH --days N --min N --items FILE --roadmap-cmd CMD [--json]`: the size
+//!   table, or its JSON. The roadmaps are asked of CMD, once for each project the items' `row:`
+//!   names.
 
 use super::{flags_only, need, print, stdin_value, whole, Fail};
 use crate::bench::{board, sizes, sources};
@@ -34,34 +33,30 @@ fn sources_brief(c: &Call) -> Result<i32, Fail> {
     }
 }
 
-/// sizes: the table, or with `--json` the object; `--check` prints the band row and exits on its status.
+/// sizes: the table, or with `--json` the object.
 fn sizes_op(c: &Call) -> Result<i32, Fail> {
     flags_only(
         c,
         &[
             "--now",
             "--days",
-            "--bands-days",
             "--min",
             "--items",
             "--roadmap-cmd",
             "--json",
-            "--check",
         ],
     )?;
-    let check = c.flag("--check").is_some();
     let items = match board::values(Path::new(need(c, "--items")?)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("fleet-bench: store: sizes: the done queue items are unreadable ({e})");
-            return Ok(if check { 2 } else { 1 });
+            return Ok(1);
         }
     };
     let rows = sizes::fetch(need(c, "--roadmap-cmd")?, &items);
     let i = sizes::Inputs {
         now: whole(c, "--now")?,
         days: whole(c, "--days")?,
-        bdays: whole(c, "--bands-days")?,
         min: whole(c, "--min")?,
         items,
         rows,
@@ -70,13 +65,9 @@ fn sizes_op(c: &Call) -> Result<i32, Fail> {
         Ok(j) => j,
         Err(e) => {
             eprintln!("fleet-bench: store: sizes: {e}");
-            return Ok(if check { 2 } else { 1 });
+            return Ok(1);
         }
     };
-    if check {
-        print(&sizes::bands_line(&j))?;
-        return Ok(sizes::code(&j));
-    }
     if c.flag("--json").is_some() {
         print(&(j.to_json() + "\n"))?;
     } else {
@@ -100,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sizes_op_fails_on_unreadable_items_and_trips_only_on_a_bad_band() {
+    fn the_sizes_op_fails_on_unreadable_items() {
         let s = Scratch::new("bench-cli-sizes");
         let items = s.0.join("items").display().to_string();
         write(&s.0.join("items"), "{");
@@ -111,23 +102,16 @@ mod tests {
                 "1800000000",
                 "--days",
                 "28",
-                "--bands-days",
-                "7",
                 "--min",
                 "2",
             ];
             run_args(&[&a[..], &["--roadmap-cmd", "true", "--items", &items], more].concat())
         };
         assert_eq!(sizes(&[]), 1, "the items are unreadable");
-        assert_eq!(sizes(&["--check"]), 2);
         write(&s.0.join("items"), "");
         assert_eq!(sizes(&[]), 0);
         assert_eq!(sizes(&["--json"]), 0);
-        assert_eq!(
-            sizes(&["--check"]),
-            0,
-            "no items leaves every band thin, which is not a trip"
-        );
+        assert_eq!(sizes(&["--check"]), EX_USAGE, "the band check is gone");
         assert_eq!(sizes(&["--bogus"]), EX_USAGE);
     }
 }

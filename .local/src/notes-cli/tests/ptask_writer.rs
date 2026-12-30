@@ -499,14 +499,13 @@ fn doctor_lists_each_untyped_row_with_the_edit_that_types_it() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("0 untyped row(s)"));
 }
 
-// nc-86: `edit --text` keeps the old text's own tags (size, points); a typed one of the same
-// name replaces it.
+// nc-86: `edit --text` keeps the old text's own size tag; a typed one replaces it.
 #[test]
-fn edit_text_keeps_the_rows_size_and_points_tags() {
+fn edit_text_keeps_the_rows_size_tag() {
     let h = Home::new("edit-tags");
     ok(&agent(
         &h,
-        &["add", "fix(ui): menu flickers #size/s #pts/2"],
+        &["add", "fix(ui): menu flickers #size/s"],
     ));
     // A tag other than the sizing is what --text types: leaving #plan out clears it. The board's
     // door takes no `#plan` row, so the tag goes on once the row is there.
@@ -528,7 +527,7 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
     ));
     let row = h.sheet();
     assert!(
-        row.contains("menu blinks") && row.contains("#size/s") && row.contains("#pts/2"),
+        row.contains("menu blinks") && row.contains("#size/s"),
         "{row}"
     );
     ok(&agent(
@@ -542,7 +541,7 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
     ));
     let row = h.sheet();
     assert!(
-        row.contains("#size/m") && !row.contains("#size/s") && !row.contains("#pts/2"),
+        row.contains("#size/m") && !row.contains("#size/s"),
         "{row}"
     );
 }

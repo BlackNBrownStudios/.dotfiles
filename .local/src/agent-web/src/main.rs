@@ -291,8 +291,8 @@ async fn serve() -> Result<()> {
     // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
     const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
     actions::limit_children(CHILDREN_MAX);
-    // The queue table draws a `pts` column, so every list here joins the board rows' points.
-    hub_core::queue::join_points();
+    // The queue table draws a `size` column, so every list here joins the board rows' sizes.
+    hub_core::queue::join_sizes();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.

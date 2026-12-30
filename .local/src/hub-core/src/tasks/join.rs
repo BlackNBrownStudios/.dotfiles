@@ -180,7 +180,6 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         state: state_of(i.state).into(),
         priority: i.priority.clone(),
         size: i.size.clone(),
-        points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
         row_text: i.item_text.clone(),
         stage: stage_of(i).into(),

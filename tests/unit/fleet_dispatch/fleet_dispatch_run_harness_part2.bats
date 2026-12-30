@@ -6,17 +6,17 @@ load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
 
 
-@test "direct: a pair model-lane promoted for the class runs a tier-1 row of any #pts in its sandbox and lands it, logged under lane trainee; the trainee offer leaves it out" {
+@test "direct: a pair model-lane promoted for the class runs a tier-1 row of any size in its sandbox and lands it, logged under lane trainee; the trainee offer leaves it out" {
   trainee_ready
   export LANE=opus
   # Negative control: unpromoted, a three-point row is past the trainee lane and no fit the sandbox takes.
-  agent-queue add --project game --slug d-big --priority urgent --tags tier1 "Fix the menu layout #pts/3" >/dev/null
+  agent-queue add --project game --slug d-big --priority urgent --tags tier1 "Fix the menu layout #size/m" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item d-big on codex (sol), routed by model-lane'
   assert_not_called 'opencode run'
   # Promoted: the same kind of row runs direct on the pair, stamped direct: and not trainee:.
   export LANE_PROMOTED=gotrain:glm
-  agent-queue add --project game --slug d-two --priority urgent --tags tier1 "Fix the menu border #pts/3" >/dev/null
+  agent-queue add --project game --slug d-two --priority urgent --tags tier1 "Fix the menu border #size/m" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item d-two on gotrain (glm), a direct run (model-lane promoted it for the class) it lands on CI with no review'
   f=$(qitem running d-two)
@@ -27,12 +27,12 @@ load 'fleet_dispatch_run_harness_part2'
   assert_not_called 'fleet-dispatch trainee-review d-two'
   assert_called '--lane trainee --by rule'
   # A one-point row is a trainee row, and the offer leaves the promoted pair out: kimi trains on it.
-  agent-queue add --project game --slug d-one --priority urgent --tags tier1 "Fix the menu footer #pts/1" >/dev/null
+  agent-queue add --project game --slug d-one --priority urgent --tags tier1 "Fix the menu footer #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item d-one on gotrain (kimi), a trainee run'
   assert_equal "$(qfield "$(qitem running d-one)" trainee)" gotrain:kimi
   # Tier 2, a row a ladder run took before, and a lane promotion (not a trainee one) are no direct rows.
-  agent-queue add --project game --slug d-tier2 --priority low --tags tier2 "Fix the save layout #pts/3" >/dev/null
+  agent-queue add --project game --slug d-tier2 --priority low --tags tier2 "Fix the save layout #size/m" >/dev/null
   HARNESSES=$DISPATCH_HARNESSES
   run direct_why "$(agent-queue show d-tier2 --json)" gotrain glm '{"direct":["gotrain:glm"]}'
   assert_failure; assert_output 'it is tier 2, and a direct run takes tier 1 only'
@@ -41,7 +41,7 @@ load 'fleet_dispatch_run_harness_part2'
   run direct_why "$(agent-queue show d-tier2 --json)" gotrain glm '{"promoted":["gotrain:glm"],"direct":[]}'
   assert_failure; assert_output 'model-lane promoted gotrain:glm for no class of this item'
   # A harness whose source has no room (its direct run counted live there) takes no more.
-  agent-queue add --project game --slug d-three --priority low --tags tier1 "Fix the save border #pts/3" >/dev/null
+  agent-queue add --project game --slug d-three --priority low --tags tier1 "Fix the save border #size/m" >/dev/null
   run direct_why "$(agent-queue show d-three --json)" gotrain glm '{"direct":["gotrain:glm"]}'
   assert_success
   src_shut go 'go: its 2 live sessions are all it takes (max_live 2)'
@@ -56,17 +56,17 @@ load 'fleet_dispatch_run_harness_part2'
   trainee_ready
   export LANE=opus
   # Negative control: unheld, h-two's slug picks glm and it trains there.
-  agent-queue add --project game --slug h-two --priority urgent --tags tier1 "Fix the menu border #pts/1" >/dev/null
+  agent-queue add --project game --slug h-two --priority urgent --tags tier1 "Fix the menu border #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item h-two on gotrain (glm), a trainee run'
   # Held from the menu class: the same pick (h-four's slug lands on glm too) falls to the pair's other model.
   export LANE_HELD=gotrain:glm LANE_HELD_WHEN=menu
-  agent-queue add --project game --slug h-four --priority urgent --tags tier1 "Fix the menu footer #pts/1" >/dev/null
+  agent-queue add --project game --slug h-four --priority urgent --tags tier1 "Fix the menu footer #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item h-four on gotrain (kimi), a trainee run'
   assert_equal "$(qfield "$(qitem running h-four)" trainee)" gotrain:kimi
   # Another class (a headline the hold does not name): the held pair takes the row, on glm as its pick says.
-  agent-queue add --project game --slug h-five --priority urgent --tags tier1 "Fix the save border #pts/1" >/dev/null
+  agent-queue add --project game --slug h-five --priority urgent --tags tier1 "Fix the save border #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item h-five on gotrain (glm), a trainee run'
   assert_equal "$(qfield "$(qitem running h-five)" trainee)" gotrain:glm

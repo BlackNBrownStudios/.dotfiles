@@ -691,7 +691,7 @@ fn a_sprint_page_outcomes_sum_to_its_score() {
     write_sheet(
         &dir,
         "# demo\nVersion: v0.2.0\n\n## Tasks\n\
-         - [x] feat(ui): menu #pts/5 <!-- id:db-1 done:2026-11-20 -->\n\
+         - [x] feat(ui): menu #size/m <!-- id:db-1 done:2026-11-20 -->\n\
          - [x] fix(ui): hotfix #interrupt <!-- id:db-7 done:2026-11-21 -->\n",
         "- [x] fix(ci): flaky <!-- id:db-5 dropped: dup -->\n\
          - [ ] chore(docs): no id row #high\n\
@@ -738,7 +738,7 @@ fn a_sprint_page_outcomes_sum_to_its_score() {
             menu.title.as_str(),
             menu.pts
         ),
-        (Some("feat"), Some("ui"), "menu", 5)
+        (Some("feat"), Some("ui"), "menu", 3)
     );
     // NEGATIVE CONTROL: a version never recorded is an error, not an empty list.
     let err = page(&dir, (0, 2, 1)).unwrap_err().to_string();
