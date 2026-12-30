@@ -91,7 +91,7 @@ pub fn merged_inpr(state: &str, ahead: &str, based: &str) -> bool {
 /// (else `-`). merge-tree touches no checkout. The merge base moves only when the branch takes the
 /// base in, so it names one conflict across pushes and the base moving on. `head` is the commit read:
 /// an open PR's head when this clone holds it (`sync_head`), else HEAD, since GitHub judges the PR's
-/// head, not the worktree's (ar-12510: #7589 read no conflict while GitHub reported CONFLICTING).
+/// head, not the worktree's; `behind` and the fork are then the PR head's too (ar-12510: #7589 read no conflict while GitHub reported CONFLICTING).
 pub fn sync_facts(dir: &str, base: &str, head: &str) -> String {
     let Some(behind) = remote::git(dir, &["rev-list", "--count", &format!("{head}..{base}")])
     else {
@@ -126,7 +126,13 @@ pub fn sync_facts(dir: &str, base: &str, head: &str) -> String {
 
 /// The commit `sync_facts` reads: an open PR's head oid when this clone holds it, else HEAD.
 fn sync_head<'a>(dir: &str, pr_state: &str, oid: &'a str) -> &'a str {
-    if pr_state == "OPEN" && !oid.is_empty() && has_commit(dir, oid) {
+    // A HEAD that holds the store's oid is the newer head (a push the store has not seen yet).
+    if pr_state == "OPEN"
+        && oid.len() == 40
+        && oid.bytes().all(|b| b.is_ascii_hexdigit())
+        && has_commit(dir, oid)
+        && !is_ancestor(dir, oid, "HEAD")
+    {
         oid
     } else {
         "HEAD"

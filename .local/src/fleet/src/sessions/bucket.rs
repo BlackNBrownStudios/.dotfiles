@@ -577,14 +577,13 @@ fn pr_owned_elsewhere(f: &Facts) -> bool {
         || (f.wait_on() == "-" && pr_left(item, pr, f.ci(), dirty, in_pr, job))
 }
 
-/// An open PR that conflicts with its base and is otherwise ready (its CI green or absent, or unknown on
-/// a quiet session): the one test of the STALLED-conflict bucket (conflicts) and of its blocker (open_blockers).
+/// An open PR that conflicts with its base and is otherwise ready (its CI green, or none or unknown on a
+/// quiet session: a fresh PR reads NONE until its checks register): the one test of the STALLED-conflict bucket (conflicts) and of its blocker (open_blockers).
 fn conflict_ready(f: &Facts, rule: &Rule) -> bool {
     f.state() == "OPEN"
         && f.or_dash(16) == "yes"
         && match f.ci() {
-            // No checks will run on a PR that has none: nothing to wait on, the same as green.
-            "PASS" | "NONE" => true,
+            "PASS" => true,
             "FAIL" | "NOSTART" | "PENDING" => false,
             _ => f.status() == "idle" && ge(f.idle(), rule.idle_min),
         }
@@ -928,8 +927,13 @@ pub(crate) mod tests {
             session_bucket(&running, &r),
             "WORKING busy, conflicts with the default branch"
         );
-        // No checks (ar-12510): nothing to wait on, so a busy session reads it too.
-        let none = at(base, &[(11, "NONE")]);
+        // No checks (ar-12510): ready once the session is idle, as unknown CI is; a busy one waits.
+        let busy_none = at(base, &[(11, "NONE")]);
+        assert_ne!(
+            session_bucket(&busy_none, &r),
+            "STALLED PR #9 conflicts with the default branch"
+        );
+        let none = at(base, &[(1, "idle"), (5, "30"), (11, "NONE")]);
         assert_eq!(
             session_bucket(&none, &r),
             "STALLED PR #9 conflicts with the default branch"
