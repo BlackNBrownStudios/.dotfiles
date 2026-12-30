@@ -497,17 +497,23 @@ static PRS: ReadCache<Result<Arc<pr_live::Prs>, String>, 60> = ReadCache::new("p
 
 /// The review items' PRs as the PR store has them now, off the async workers: None when no review
 /// item names a PR.
-pub(crate) async fn review_prs(items: &[Item]) -> Result<Option<Arc<pr_live::Prs>>, String> {
+async fn review_prs(items: &[Item]) -> Result<Option<Arc<pr_live::Prs>>, String> {
     if !pr_live::wanted(items) {
         return Ok(None);
     }
+    kept_prs().await.map(Some)
+}
+
+/// The kept PR store answer, read whether or not a review item names a PR yet, so the warm fills
+/// it at start and the first item to reach review is not the request that waits on it.
+pub(crate) async fn kept_prs() -> Result<Arc<pr_live::Prs>, String> {
     let read = async {
         let r = crate::cache::off(|| pr_live::read_store(&hub_core::session_actions::System));
         let r = r.await.map_err(|e| format!("the read died: {e}"))?;
         Ok::<_, String>(r.map(Arc::new))
     };
     let kept = PRS.get_if((), read, Result::is_ok).await?;
-    kept.as_ref().clone().map(Some)
+    kept.as_ref().clone()
 }
 
 /// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`

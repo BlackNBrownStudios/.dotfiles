@@ -124,9 +124,7 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
     // Flow's review and active stages wait on it when cold: the PR store read, 4 s (2026-12-30).
-    step!(s, "pr-store", async {
-        tasks::review_prs(&s.queue.recent().await.unwrap_or_default()).await
-    });
+    step!(s, "pr-store", tasks::kept_prs());
     step!(s, "epics", epics::chains());
     step!(s, "stages", stages::current());
     step!(s, "jobs", s.jobs.get(jobs::JobsQuery::default()));
