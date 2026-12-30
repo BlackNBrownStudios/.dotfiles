@@ -898,7 +898,7 @@ fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
 /// names (`#owner/bob`) can come off with `tag --remove`; everything else as [`tag_token`].
 pub(crate) fn untag_token(t: &str) -> Result<String> {
     let w = t.trim().trim_start_matches('#');
-    let owner = crate::agent_sheet::OWNER;
+    let owner = agent_core::rows::OWNER;
     if w.len() > owner.len()
         && w[..owner.len()].eq_ignore_ascii_case(owner)
         && !w.contains(char::is_whitespace)
@@ -918,7 +918,7 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
     if md::is_version_tag(t) {
         bail!("#{t} is a release: use move, promote or demote");
     }
-    let owner = crate::agent_sheet::OWNER;
+    let owner = agent_core::rows::OWNER;
     if let Some(who) = t
         .get(..owner.len())
         .filter(|n| n.eq_ignore_ascii_case(owner))
@@ -955,7 +955,7 @@ pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
             .map(str::to_string)
             .collect()
     };
-    let owner_prefix = format!("#{}", crate::agent_sheet::OWNER);
+    let owner_prefix = format!("#{}", agent_core::rows::OWNER);
     let old_why = replaced("#why/");
     let old_owner = replaced(&owner_prefix);
     let mut l = old
