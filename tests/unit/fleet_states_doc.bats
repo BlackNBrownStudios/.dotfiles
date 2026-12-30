@@ -5,11 +5,11 @@
 # `@test`, or (d) a row whose actor is the shepherd is missing from fleet-shepherd's due functions.
 # The close table there drives the close flow's checks: (e) its Step ids and verdict words, in order,
 # must be the `// step:<id>` tagged branches of `verdict` in src/sessions/close.rs.
-# The Owners table names one writer per shared fact; `.local/bin/fact-owners check` reads it (g) its
-# forbidden copy matches nothing outside the writer file, (h) the writer functions (shell or Rust)
-# exist and take the lock the row names, (i) its pins exist (a bats @test, or a Rust test fn), (j) the
+# The Owners table names one writer per shared fact; `.local/bin/fact-owners check` reads it (f) its
+# forbidden copy matches nothing outside the writer file, (g) the writer functions (shell or Rust)
+# exist and take the lock the row names, (h) its pins exist (a bats @test, or a Rust test fn), (i) the
 # generated rules of .config/fact-owners/rules.json find no vocabulary list, raw two-field read or
-# untagged schema field outside a row's home, and (k) every known copy is Debt naming an open row,
+# untagged schema field outside a row's home, and (j) every known copy is Debt naming an open row,
 # with the count at or under `Debt pinned`. A writer or pin spelled `private:<...>` resolves in
 # the private repo ($DOTFILES_PRIVATE), and is skipped where that repo is not checked out (public CI).
 # Each check takes its files as arguments, so the negative controls run it on a broken copy.
@@ -118,7 +118,6 @@ check_steps() { # <doc> <close.rs>
   diff <(close_rows "$1") <(close_tags "$2") || { echo "close table (<) and close.rs step tags (>) differ"; return 1; }
 }
 
-
 # The Owners table is checked by .local/bin/fact-owners, the one checker (this file is its CI run). These wrappers hand it this test's PRIVATE (a stand-in repo in the negative controls) and
 # keep each check's output for the assertions below.
 FACT_OWNERS() { DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" "$@"; }
@@ -185,7 +184,7 @@ check_owner_copies() { # <doc> <file>...
   assert_success
 }
 
-@test "negative controls: an untagged branch, a renamed step, a moved verdict, all fail" {
+@test "negative controls: an untagged branch, a renamed step, a moved verdict and a doc with no close table all fail" {
   local t="$BATS_TEST_TMPDIR"
   sed '/\/\/ step:held$/d' "$CLOSE_RS" > "$t/untagged"
   run check_steps "$DOC" "$t/untagged"
@@ -199,6 +198,10 @@ check_owner_copies() { # <doc> <file>...
   run check_steps "$t/moved.md" "$CLOSE_RS"
   assert_failure
   assert_output --partial '< dialog now'
+  : > "$t/empty.md"
+  run check_steps "$t/empty.md" "$CLOSE_RS"
+  assert_failure
+  assert_output --partial 'no close table'
 }
 
 @test "every Owners row names a writer that exists, a lock it takes, and pinning tests that exist" {
