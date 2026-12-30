@@ -54,11 +54,21 @@ headless_land() {
 land_gate() {
   local -n into=$1
   local why
-  if why=$(fleet_paused); then into=(--held "$why"); return 0; fi
-  why=$(machine_why)
+  if why=$(land_held); then into=(--held "$why"); return 0; fi
   [ -n "$why" ] || return 0
   into=(--held "$why")
   [ -z "$(jq -r '.merged // ""' <<<"$2")" ] && { [ "${#HOST_PROBE[@]}" -gt 0 ] || probe_hosts; } && remote_open && into+=(--remote 1)
+  return 0
+}
+
+# land_held -> why a headless start waits, empty for none: rc 0 for a hold (fleet_paused), 1 for this machine's own load
+# (machine_why) or none. A merged PR has no lander to place on a worker, so reap_steps' queued-merged takes this alone.
+land_held() { fleet_paused && return 0; machine_why; return 1; }
+
+# land_started_lines <what a store op said> -- land_started for each item a line of it started headless.
+land_started_lines() {
+  local l
+  while IFS= read -r l; do [[ "$l" =~ ^landing\ queue\ item\ ([^ ]+)\ headless\ \( ]] && land_started "${BASH_REMATCH[1]}" "$l"; done <<<"$1"
   return 0
 }
 
