@@ -39,7 +39,7 @@ const relst = tblTab({
   // page opens (a read with no app closes it), so a reopened app shows its newest tags. The read
   // carries the app's page (hub_core::releases::page::app), its tables each under its own view.
   params: (p) => { if (relApp()) { p.set("app", relApp()); relParams(p, "channels", "history", "builds"); } },
-  got: (t) => { relDialog(); const a = t.data?.app && t.data.asked; if (!a) relOpened = null; else if (relOpened !== a) { relOpened = a; clOpen(relcl, a); } },
+  got: (t) => { relForm(t.data); const a = t.data?.app && t.data.asked; if (!a) relOpened = null; else if (relOpened !== a) { relOpened = a; clOpen(relcl, a); } },
   draw: (html) => relListRepaint() || paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
@@ -115,115 +115,23 @@ function loadChangelog(project, tag = "") {
   relst.render();
 }
 
+// The Queue build form the Apps page describes (hub_core::releases::build), mounted as its dialog
+// on each read: a queued build is the Queue tab's job item, so those reads go stale.
+const relFormOf = (d) => viewSplit(d).lead.find((p) => p.kind === "form");
+const relForm = (d) => { const f = relFormOf(d); if (f) viewFormSync(f, { invalidates: ["/api/tasks/queued", "/api/flow"], render: () => relst.render() }); };
+
 // The Apps page's head and the parts over the table (hub_core::releases::page): the section's head
-// drawn as the tab's pageHead with the Queue build button, then its question, the summary and what
+// drawn as the tab's pageHead with the form's button, then its question, the summary and what
 // could not be read.
 function releasesHead(d) {
   const s = viewSplit(d), h = d?.page?.find((x) => x.id === "table")?.head;
   if (!h) return viewParts(s.lead, REL_OPEN);
-  let html = pageHead("releases", "Apps", h.count, dialogButton(REL_DLG, "Queue build"), viewLevel(h) || "") + viewSays(h);
-  if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
+  const form = relFormOf(d);
+  let html = pageHead("releases", "Apps", h.count, form ? viewFormButton(form) : "", viewLevel(h) || "") + viewSays(h);
+  if (form && viewFormDone(form)) html += `<div class="cline muted">${esc(viewFormDone(form))}</div>`;
   return html + viewParts(s.lead, REL_OPEN);
 }
 
-// Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
-// (QUEUE.md "Job items"). The runner owns its grammar (`agentctl-game-build`: `cut <version> [<sha>]`,
-// `resend <tag> [<players>...]`), so the patterns and players below are its words, and its workflows own
-// every check (a cut reads the green Tests (all) run of its commit). The item keeps every queue hold:
-// `night`, `at/HHMM`, and `hold/unity`, so a build never starts while urgent game work holds the pool.
-const REL_BUILD_PROJECT = "unity-core-playground";
-const REL_BUILD_PLAYERS = ["linux", "windows", "server", "mac"];
-const REL_BUILD_VERSION = /^(\d+\.\d+\.\d+|0\.0\.0-test)$/, REL_BUILD_SHA = /^[0-9a-f]{7,40}$/, REL_BUILD_TAG = /^v\d+\.\d+\.\d+(-[a-z0-9]+)?$/;
-const relBuild = { action: "cut", version: "", sha: "", tag: "", players: [], when: "now", at: "", msg: "", done: "", key: null };
-const REL_DLG = "rel-new";
-
-// The words the runner starts with, or why the form is not ready. Players ticked none means every player.
-function relBuildRun(b) {
-  if (b.action === "cut") {
-    if (!REL_BUILD_VERSION.test(b.version)) return { err: "A version is X.Y.Z, or 0.0.0-test." };
-    if (b.sha && !REL_BUILD_SHA.test(b.sha)) return { err: "A sha is a commit of main, 7 to 40 hex digits." };
-    return { run: ["game-build", "cut", b.version, b.sha].filter(Boolean).join(" ") };
-  }
-  if (!REL_BUILD_TAG.test(b.tag)) return { err: "A tag is vX.Y.Z or vX.Y.Z-<game>1." };
-  return { run: ["game-build", "resend", b.tag, ...b.players].join(" ") };
-}
-// The queue holds the item waits on: a build never starts under urgent game work (hold/unity).
-function relBuildTags(b) {
-  const when = b.when === "night" ? ["night"] : b.when === "at" ? [`at/${b.at.replace(":", "")}`] : [];
-  return [...when, "hold/unity"].join(" ");
-}
-
-// The dialog's fields, from relBuild, so a close and reopen keeps what was typed. A cut asks for its
-// version and sha, a resend for its tag (the tags the page has seen offered) and players.
-function relBuildFields() {
-  const b = relBuild, cut = b.action === "cut";
-  const sel = (f, list, cur) => `<select data-bf="${f}">${list.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
-  const inp = (f, label, ph, more = "") => `<label>${label}<input data-bf="${f}" placeholder="${ph}" value="${esc(b[f])}" autocomplete="off"${more}></label>`;
-  const field = cut
-    ? `<div class="kb-dlg-row">${inp("version", "Version", "0.5.6", " autofocus")}${inp("sha", "Commit", "newest green main")}</div>`
-    : inp("tag", "Tag", "v0.5.5", ' list="rel-build-tags" autofocus') +
-      `<datalist id="rel-build-tags">${(relst.data?.tags || []).map((t) => `<option value="${esc(t)}">`).join("")}</datalist>` +
-      `<fieldset class="kb-dlg-checks"><legend>Players</legend>${REL_BUILD_PLAYERS.map((p) => `<label><input type="checkbox" data-bplayer="${p}"${b.players.includes(p) ? " checked" : ""}> ${p}</label>`).join("")}</fieldset>`;
-  const hint = cut
-    ? "A cut tags the newest green Tests (all) commit of main (or the commit), then builds every player and uploads."
-    : "Resend builds an existing tag again. Tick none for every player, which uploads; some players build only, with no upload.";
-  return `<div class="kb-dlg-row"><label>Build${sel("action", [["cut", "Cut a version"], ["resend", "Resend a tag"]], b.action)}</label>` +
-    `<label>When${sel("when", [["now", "As soon as it can"], ["night", "In the night window"], ["at", "At a time"]], b.when)}</label>` +
-    (b.when === "at" ? `<label>Time<input data-bf="at" type="time" value="${esc(b.at)}"></label>` : "") + `</div>` + field +
-    `<div class="muted">${esc(hint)} Held while urgent game work holds the pool. Queued builds are the Queue tab's job items (search mode:job).</div>`;
-}
-// Mount the dialog once; draw its fields again when the tags read change, never while it is open (a
-// change that came while it was open is drawn when it closes).
-function relDialog() {
-  const dlg = dialogMount(REL_DLG, "Queue build", "", { submit: "Queue" });
-  if (!dlg.dataset.wired) {
-    dlg.dataset.wired = "1";
-    $(REL_DLG + "-form").addEventListener("submit", (e) => { e.preventDefault(); relBuildQueue(); });
-    dlg.addEventListener("input", relBuildInput);
-    dlg.addEventListener("change", relBuildChange);
-    dlg.addEventListener("close", relDialog);
-  }
-  const key = (relst.data?.tags || []).join(",");
-  if ((key === relBuild.key && $(REL_DLG + "-body").innerHTML) || dlg.open) return;
-  relBuild.key = key;
-  $(REL_DLG + "-body").innerHTML = relBuildFields();
-}
-// The fields are kept as typed, so a close and reopen keeps them. A select that changes which fields
-// show draws them again in the open dialog, with focus back on it.
-function relBuildInput(e) {
-  const f = e.target.dataset?.bf;
-  if (f && e.target.tagName === "INPUT") { relBuild[f] = e.target.value.trim(); relBuild.done = ""; }
-}
-function relBuildChange(e) {
-  const d = e.target.dataset || {};
-  if (d.bplayer) { relBuild.players = REL_BUILD_PLAYERS.filter((p) => document.querySelector(`#${REL_DLG} [data-bplayer="${p}"]`)?.checked); return; }
-  if (d.bf && e.target.tagName === "SELECT") {
-    relBuild[d.bf] = e.target.value;
-    relSay("");
-    $(REL_DLG + "-body").innerHTML = relBuildFields();
-    document.querySelector(`#${REL_DLG} [data-bf="${d.bf}"]`)?.focus();
-  }
-}
-const relSay = (msg) => { relBuild.msg = msg; dialogSay(REL_DLG, msg); };
-// Queue from the dialog: a refusal stays in it, a success closes it and says so under the head.
-async function relBuildQueue() {
-  const b = relBuild, r = relBuildRun(b);
-  if (mutating(REL_DLG)) return;
-  if (!r.run) { relSay(r.err); return; }
-  if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
-  b.done = ""; relSay("");
-  try {
-    const out = await mutate({ action: "item-add", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
-    b.done = `Queued: ${((out && out.output) || r.run).split(" -> ")[0]}`;
-    // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
-    Object.assign(b, { version: "", sha: "", tag: "", players: [] });
-    $(REL_DLG + "-body").innerHTML = relBuildFields();
-    dialogClose(REL_DLG);
-  } catch (e) {
-    relSay(e.message);
-  }
-  relst.render();
-}
 // The Flow inner tab, the page hub_core::releases::page::flow describes from
 // /api/releases/lanes (hub_core::lanes): one project's CI and Release lanes over 24h, 7d, 30d or
 // a from-to day pair (`2026-11-10..2026-11-15`, clipped to the runs ledger's 30 days). A segment
