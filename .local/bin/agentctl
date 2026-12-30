@@ -287,19 +287,6 @@ systemd_show() {
 }
 
 unit_state() { systemd_show "agentctl@${1}.service" ActiveState; }
-# runner_busy NAME -> rc 0 while a run of NAME is in flight: active, starting, reloading, or stopping before its stop
-# report has run. A unit still deactivating once its stop report wrote this invocation's mark (_report_stop) is free:
-# its arguments are gone, and systemd queues a start behind the stop. The wake that report sends starts the next job
-# then, which a read of deactivating as busy left to the 15-minute pass (ar-12166 /code-review high).
-runner_busy() {
-    case "$(unit_state "$1")" in
-        active | activating | reloading) return 0 ;;
-        deactivating)
-            local inv; inv=$(systemd_show "agentctl@${1}.service" InvocationID)
-            [ -z "$inv" ] || [ "$(cat "$STATE_DIR/$1/stopped" 2>/dev/null)" != "$inv" ] ;;
-        *) return 1 ;;
-    esac
-}
 unit_substate() { systemd_show "agentctl@${1}.service" SubState; }
 unit_result() { systemd_show "agentctl@${1}.service" Result; }
 unit_restarts() { systemd_show "agentctl@${1}.service" NRestarts; }
@@ -543,13 +530,7 @@ _report_stop() {
     _outcome_promote "$name"
     # A skipped start is not a run, so it gets no ledger line.
     [ "${SERVICE_RESULT:-}" = exec-condition ] || _ledger_stop "$name"
-    # A run started with arguments is a queued job item's (cmd_start --): its end frees the runner for the next
-    # job, so cmd_report wakes a kick once the stop is written (job_freed; ar-12166). A skip ran nothing.
-    [ "${SERVICE_RESULT:-}" = exec-condition ] || [ ! -e "$STATE_DIR/$name/args" ] || job_freed=1
-    # This run's arguments (cmd_start --): the next start writes its own, and a skipped one's must not linger.
-    rm -f "$STATE_DIR/$name/args"
-    # The run's stop is written: past here the unit only reads deactivating until this hook exits (runner_busy).
-    [ -z "${INVOCATION_ID:-}" ] || printf '%s\n' "$INVOCATION_ID" > "$STATE_DIR/$name/stopped" 2>/dev/null || true
+    _stop_args "$name"   # this run's arguments go, and its stop is marked (run.sh)
 }
 
 cmd_report() {

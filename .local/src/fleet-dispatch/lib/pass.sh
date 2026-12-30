@@ -401,11 +401,10 @@ kick_start() {
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR event wakes a kick (schedules-sync): a merged, closed or red PR's parked session resumes here, a green one starts its reap (greenreap.rs).
-  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"
-  # A job item takes no run unit, so it starts before the room is read: a wake from a job's runner stopping
+  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"; start_jobs; pass_mark "${KICK_ROUND:-}jobs"
+  # A job item takes no run unit, so it starts above, before the room is read: a wake from a job's runner stopping
   # (agentctl's stop report) or a job queued starts the next one with every unit full. Three home-config deploys
   # sat behind one another for a pass each, 22 in 3 days waiting 12 min at p50 (2026-12-29, ar-12166).
-  start_jobs; pass_mark "${KICK_ROUND:-}jobs"
   # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
   # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
   # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
