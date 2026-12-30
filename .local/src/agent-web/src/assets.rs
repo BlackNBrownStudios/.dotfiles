@@ -1376,6 +1376,27 @@ mod tests {
     }
 
     #[test]
+    fn each_script_loads_once_and_page_js_before_the_tabs_that_register_its_controls() {
+        // A script listed twice redeclares its top-level consts and throws on every page; alerts.js
+        // adds to page.js's VIEW_CTL at load, so page.js comes first.
+        let srcs: Vec<&str> = INDEX
+            .split("<script src=\"")
+            .skip(1)
+            .filter_map(|s| s.split('?').next())
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for s in &srcs {
+            assert!(seen.insert(*s), "{s} is loaded twice");
+        }
+        let at = |s: &str| {
+            srcs.iter()
+                .position(|x| x.ends_with(s))
+                .unwrap_or_else(|| panic!("{s} not loaded"))
+        };
+        assert!(at("/page.js") < at("/alerts.js"));
+    }
+
+    #[test]
     fn card_pages_link_tokens_at_the_current_version() {
         // The sign-in and widget setup pages take their palette from the kit, never their own.
         let link = format!(r#"href="/static/tokens.css?v={}""#, built().version);
