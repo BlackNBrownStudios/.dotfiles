@@ -53,7 +53,7 @@ served_crates() {
   done | awk '!seen[$0]++'
 }
 
-# served_first -> the crate lines on stdin, the served ones (served_crates) first, so a round builds the live site before
+# served_first -> the crate lines on stdin, the served ones (served_crates) first (rust_crates, after class), so a round builds the live site before
 # the tools no process runs: razer-laptop's round of 2026-12-30 built agent-panel, then agent-web (ar-12448).
 served_first() {
   local all served
@@ -62,6 +62,22 @@ served_first() {
   [ -n "$served" ] || { printf '%s\n' "$all"; return 0; }
   printf '%s\n' "$served"
   grep -vxF -f <(printf '%s\n' "$served") <<<"$all" || true
+}
+
+# after_turn <ref> -> succeeds when build_at builds its current crate now, after after_head: a head that moved the Rust
+# inputs first puts the served crates the round built before this one ahead of it again (served_again), unless this crate
+# or the one before it is such a build, so another crate builds between two of them and none starves.
+# shellcheck disable=SC2034 # build_at reads again and once
+after_turn() {
+  local was=$key
+  after_head "$1"
+  if [ "$again" -gt 0 ]; then
+    again=$((again - 1)) once=1
+  elif [ "$key" != "$was" ] && [ -z "$once" ] && served_again "$i"; then
+    return 1
+  else
+    once=''
+  fi
 }
 
 # served_again <next> -> build_at's todo with the served crates it holds before the line at <next>-1 put again ahead of
@@ -78,7 +94,7 @@ served_again() {
   i=$at again=${#rq[@]}
 }
 
-# after_installed <targets> ->an after build's binaries (one path a line) put in place and their units restarted as the
+# after_installed <targets> -> an after build's binaries (one path a line) put in place and their units restarted as the
 # build ends, so a later crate's slow, failed or killed build holds none of it back: hp-victus's fleet fronts built at
 # 12:14 waited for a hub build oomd killed at 12:23 (ar-11420), and razer-laptop's agent-web built at 18:23 was restarted
 # at 18:48, when the round's last crate ended (ar-12217). The relink step (no unlinked tools on its stdin) goes first, so a link still into a member's old
