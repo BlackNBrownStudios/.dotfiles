@@ -161,7 +161,7 @@ test("Daily writes nothing to the outbox; #daily/outbox shows the outbox view in
   run(`st.tab = "daily"; st.arg = "outbox"; TABS.daily.show()`);
   assert.equal(box("d-note").hidden, true);
   assert.equal(box("outbox").hidden, false);
-  assert.match(box("outbox").innerHTML, /^<div class="kb-phead"><h2 class="sec" id="sec-outbox">Outbox<\/h2><div class="kb-pact"><button type="button" class="btn primary" id="o-send">Send<\/button><\/div><\/div><div class="cline muted" id="o-said"><\/div><textarea/, "the page head: the name and its one action, Send; the save's state under it");
+  assert.match(box("outbox").innerHTML, /^<div class="kb-phead"><h2 class="sec" id="sec-outbox">Outbox<\/h2><div class="kb-pact"><button type="button" class="btn primary" id="o-send">Send<\/button><\/div><\/div><div id="o-said"><\/div><textarea/, "the page head: the name and its one action, Send; the save's state under it");
   run(`st.arg = ""; TABS.daily.show()`);
   assert.equal(box("d-note").hidden, false);
   assert.equal(box("outbox").hidden, true);
