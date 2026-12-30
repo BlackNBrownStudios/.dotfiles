@@ -33,6 +33,8 @@ const NAME: &str = "inbox-triage";
 /// `agentctl-run`'s exit when a call stopped at its per-call cap (`calls.sh` CALLS_RC_CAPPED).
 const CALLS_RC_CAPPED: i32 = 76; // mechanism: the exit agentctl-run documents
 /// A batch function's return when a read of its own did not parse; only the asked-again retry keeps it.
+/// The notes CLI the sweep writes through (a test puts its own first on PATH).
+const NOTES: &str = "notes"; // mechanism: the binary's name on PATH
 const READ_RC: i32 = 77; // mechanism: distinct from every agentctl-run exit
 /// `notes outbox move`: the name matches no current project.
 const EX_NO_PROJECT: i32 = 3; // mechanism: notes EXIT_NO_PROJECT
@@ -166,6 +168,8 @@ pub(super) struct Pass {
     max: i64,
     env: fleet::proof::Env,
     cmd: Vec<String>,
+    /// This binary, whose change reloads the runner; its writes go through `notes` on PATH, as
+    /// every caller's do.
     exe: PathBuf,
     whys: Vec<String>,
     tagged: u32,
@@ -239,6 +243,14 @@ pub(crate) fn run(a: &Args) -> i32 {
             }
         }
     }
+}
+
+/// A whole number from the environment variable `n` (a test or a hand run sets it), else `dflt`.
+fn env_or<T: std::str::FromStr>(n: &str, dflt: T) -> T {
+    std::env::var(n)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(dflt)
 }
 
 /// A tunable of the runner's conf: a whole number from 1 to `max`, else the line saying why not.
@@ -404,9 +416,7 @@ impl Pass {
     /// `notes <args>` of this binary under the runner's name, with `stdin`.
     fn notes_in(&self, args: &[&str], stdin: Option<&str>) -> Out {
         run_cmd(
-            Command::new(&self.exe)
-                .args(args)
-                .env("AGENTCTL_NAME", NAME),
+            Command::new(NOTES).args(args).env("AGENTCTL_NAME", NAME),
             stdin,
         )
     }
@@ -439,8 +449,13 @@ impl Pass {
 
     /// Say `msg` and record it as the verdict's reason; 1, the failed call's exit.
     fn fail(&mut self, msg: &str) -> i32 {
+        self.fail_why(msg, msg)
+    }
+
+    /// Say `msg` and record `why`, its reason in the verdict's own words; 1.
+    fn fail_why(&mut self, msg: &str, why: &str) -> i32 {
         self.say(msg);
-        self.why(msg);
+        self.why(why);
         1
     }
 
@@ -461,7 +476,7 @@ impl Pass {
     /// `notes board --json [flags]`, rows of a profile with `automation = false` dropped; None
     /// (the reason said and recorded) when the read fails.
     fn board(&mut self, flags: &[&str]) -> Option<Value> {
-        let out = Command::new(&self.exe)
+        let out = Command::new(NOTES)
             .args(["board", "--json"])
             .args(flags)
             .output();
@@ -481,7 +496,10 @@ impl Pass {
             }
             Err(e) => format!("did not start: {e}"),
         };
-        self.fail(&format!("notes board --json {} {why}", flags.join(" ")));
+        let cmd = ["notes board --json"]
+            .into_iter()
+            .chain(flags.iter().copied());
+        self.fail(&format!("{} {why}", cmd.collect::<Vec<_>>().join(" ")));
         None
     }
 
@@ -500,7 +518,7 @@ impl Pass {
         }
         // The pass runs as a machine, so the chain event log names the runner, not a session:
         // judge-eval reads a tag by inbox-triage as the pass's, and fleet-bench finds the last pass by it.
-        let ok = Command::new(&self.exe)
+        let ok = Command::new(NOTES)
             .args(&argv)
             .env("AGENTCTL_NAME", NAME)
             .stdout(Stdio::null())

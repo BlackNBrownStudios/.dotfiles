@@ -1160,7 +1160,10 @@ impl Pass {
         ];
         let out = self.call_model("route.md", &vars, lines.len(), "route", None)?;
         let Some(block) = answer_lines(&out) else {
-            return Err(self.fail("route: model returned no answer block"));
+            return Err(self.fail_why(
+                "route: model returned no answer block",
+                "route: the model returned no answer block",
+            ));
         };
         let answers = unclaimed(&block);
         if self.dry {

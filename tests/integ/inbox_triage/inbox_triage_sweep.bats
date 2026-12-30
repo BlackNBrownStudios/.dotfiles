@@ -321,7 +321,7 @@ load 'common'
   notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
   answer '{"n": 1, "action": "file", "rows": ["fix(ui): the empty state crashes the lobby #size/s #high #why/runtime-fault"], "lane": "agent"}' \
     '{"n": 2, "action": "dup", "line": 1}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'scratch: left in its inbox, paused: scratch: '
   assert_output --partial 'is paused for intake'
@@ -332,12 +332,12 @@ load 'common'
   run jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl"
   [ "$(grep -c '^paused: scratch: ' <<<"$output")" = 2 ] || fail "both lines should wait on the pause: $output"
   # Still paused: neither line goes to the model again, though this script did not change.
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "a paused line was asked while its board stayed paused"
   # The board reopens: both are asked again, the line is filed and its repeat joins it.
   notes projects --intake scratch --set open >/dev/null
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the paused lines were not asked again once the board reopened"
   run inbox
@@ -351,7 +351,7 @@ load 'common'
   sheet '- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'left 0,'
   grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
@@ -365,7 +365,7 @@ load 'common'
   sheet '- [ ] feat(ui): a lobby filter and a nicer empty state #agent #from/ab12cd34\n' ''
   notes projects --intake scratch --set paused >/dev/null   # after sheet, which writes the page head
   answer '{"n": 1, "action": "file", "rows": ["feat(ui): a lobby filter #size/s #high #why/blocks-work", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'left 0,'
   grep -q 'a lobby filter and a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
@@ -377,7 +377,7 @@ load 'common'
   sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502 #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'improvements 1'
   run cat "$(agent_rows)"
@@ -394,7 +394,7 @@ load 'common'
   sheet '- [ ] fix(ci): the smoke job fails 3 of 23 runs on a transient 502, and a nicer empty state #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state and a lobby filter #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(ci): the smoke job survives a transient 5xx #size/s #normal", "chore(ui): a nicer empty state #size/s #normal"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["chore(ui): a nicer empty state #size/s #normal", "feat(ui): a lobby filter #size/s #normal"], "lane": "agent"}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   assert_output --partial 'filed 1'
   assert_output --partial 'improvements 1'
@@ -413,7 +413,7 @@ load 'common'
   sheet '- the gun sound is off\n- the menu is slow\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent", "why": "names the gun"}' \
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu is slow #high #size/s"]}'
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENT_CALLER_FAKE='{"kind":"machine"}' AGENTCTL_NAME=inbox-triage "$TRIAGE"
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENT_CALLER_FAKE='{"kind":"machine"}' AGENTCTL_NAME=inbox-triage notes inbox-triage --prompts "$REPO_ROOT/.config/inbox-triage"
   assert_success
   # Each filing names its writer and how it was decided; a sweep that handled lines says so.
   run jq -r 'select(.action == "filed" or .action == "sweep") | [.action, .by, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"

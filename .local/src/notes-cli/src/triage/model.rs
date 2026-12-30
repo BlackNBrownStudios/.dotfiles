@@ -94,7 +94,10 @@ impl Pass {
         let out = self.call_model(template, vars, items, label, None)?;
         match answer_lines(&out) {
             Some(l) => Ok(l.into_iter().map(String::from).collect()),
-            None => Err(self.fail(&format!("{label}: model returned no answer block"))),
+            None => Err(self.fail_why(
+                &format!("{label}: model returned no answer block"),
+                &format!("{label}: the model returned no answer block"),
+            )),
         }
     }
 
@@ -141,19 +144,28 @@ impl Pass {
             }
             fleet::EX_TEMPFAIL => {
                 self.budget_stop = true;
-                self.fail(&format!("{label}: stopped at its budget"));
+                self.fail_why(
+                    &format!("{label}: stopped at its budget"),
+                    "stopped at its budget",
+                );
                 return Err(rc);
             }
-            _ => {
-                let first = out
-                    .lines()
-                    .chain(err.lines())
-                    .find(|l| !l.trim().is_empty());
-                let first = clean(first.unwrap_or("no output"), 120);
-                return Err(self.fail(&format!("{label}: model call failed: {first}")));
-            }
+            _ => return Err(self.call_failed(label, &out, &err)),
         }
         Ok(out)
+    }
+
+    /// A call that failed: its first output line said and recorded; the sweep's exit back.
+    fn call_failed(&mut self, label: &str, out: &str, err: &str) -> i32 {
+        let first = out
+            .lines()
+            .chain(err.lines())
+            .find(|l| !l.trim().is_empty());
+        let first = clean(first.unwrap_or("no output"), 120);
+        self.fail_why(
+            &format!("{label}: model call failed: {first}"),
+            &format!("model call failed: {first}"),
+        )
     }
 
     /// A call stopped at its cap: said and recorded; its exit back.

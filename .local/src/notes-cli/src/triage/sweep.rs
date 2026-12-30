@@ -17,7 +17,8 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
 
-/// The most passes one sweep makes while saves keep coming or lines are over the batch.
+/// The most passes one sweep makes while saves keep coming or lines are over the batch, unless
+/// `INBOX_TRIAGE_PASSES` sets another.
 const PASSES: u32 = 3; // mechanism: a pass re-reads only what its own writes moved; a fourth finds nothing new
 
 /// A line's words as a board key: its leading `#tags` aside.
@@ -541,7 +542,7 @@ impl Pass {
     /// Up to PASSES passes, until one changes no switch and leaves nothing over its batch.
     fn passes(&mut self) -> bool {
         let mut ok = true;
-        for _ in 0..PASSES {
+        for _ in 0..super::env_or("INBOX_TRIAGE_PASSES", PASSES) {
             let before = self.flag_state();
             self.over = false;
             ok &= if self.apply {

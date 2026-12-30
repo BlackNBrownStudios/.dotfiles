@@ -17,7 +17,7 @@ pub(super) const ID_LINE_RE: &str = "^([a-z][a-z0-9]*-[0-9]+):[[:space:]]";
 pub(super) const GATE_RC: i32 = fleet::board_keys::NOTES_ADD_GATED; // mechanism: the exit notes documents
 /// `notes ptask file`: the board's door refused a row not ready (QUEUE.md "Board contract").
 pub(super) const DOOR_RC: i32 = fleet::board_keys::NOTES_ADD_OUTBOX; // mechanism: the exit notes documents
-/// The most "which project?" asks one sweep posts; provisional, revisit when a paste leaves lines over it.
+/// The most "which project?" asks one sweep posts (`INBOX_ASK_PROJECT_MAX` sets another); provisional, revisit when a paste leaves lines over it.
 const ASK_PROJECT_MAX: u32 = 5; // limit(order): the human answers a few asks a sweep; the rest wait their turn unrecorded
 /// The open rows a line is shown as possible twins.
 const SIMILAR_TOP: usize = 10; // mechanism: the twins a prompt shows, its size not an operator choice
@@ -543,7 +543,7 @@ impl Pass {
             self.left("outbox", text, or(why, "unclear which project"));
             return;
         };
-        if self.asked >= ASK_PROJECT_MAX {
+        if self.asked >= super::env_or("INBOX_ASK_PROJECT_MAX", ASK_PROJECT_MAX) {
             self.kept += 1;
             self.deferred.insert(text.to_string());
             return;

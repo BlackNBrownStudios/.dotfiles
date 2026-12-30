@@ -99,7 +99,7 @@ hash_of() { jq -r --arg t "$1" 'select(.text == $t) | .hash' "$(cache)"; }
   assert_failure 2
   run "$TRIAGE" --json
   assert_failure 2
-  run "$TRIAGE" --report --json
+  run "$TRIAGE" --report --json --priority
   assert_failure 2
   sheet '- the gun sound is off\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"]}'
