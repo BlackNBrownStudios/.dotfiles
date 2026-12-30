@@ -474,7 +474,7 @@ past_scores() {
   assert_output "$(printf 'session-median(1)\t10')"
 }
 
-@test "scorecard minutes: each sample owns the gap to the next, capped at two cadences" {
+@test "window minutes: each sample owns the gap to the next, capped at two cadences" {
   rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 0
   rowj 'bucket: "NEEDS"' > "$SNAP"; sample_at 600        # 10 min working
   rowj 'bucket: "STALLED"' > "$SNAP"; sample_at 1200     # 10 min waiting on you

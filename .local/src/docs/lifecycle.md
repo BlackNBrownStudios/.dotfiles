@@ -10,7 +10,7 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 | --- | --- | --- | --- |
 | idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/README.md` | `kblab inbox file <p>` |
 | brief | a file in `<lab>/docs/briefs/`, with an `Epic:` line once its epic is filed | `~/.claude/skills/one-pager/SKILL.md` | its head lines are present |
-| plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `~/.claude/hooks/plan-standard.sh` |
+| plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `agent-queue plan-standard` |
 | epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
 | rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask` |
 | landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `agent-core merge-proof` |
@@ -42,7 +42,7 @@ The first path that fits wins:
 
 Dispatch applies these paths when an epic row is started (the hub's Start, `fleet-dispatch start`, a pull after its gate clears; `take_epic`): a gate on the epic row itself, an open `decide(` leaf, or a plan of it not yet approved holds it for the human; a plan the human approved whose session is gone is queued as its chain; otherwise its stories stay on the board, and the human's Start tags the s and m ones `#requested`. It never queues the epic row as an item.
 
-Never one long-lived session holding the whole epic: its context grows until it loses the thread, so a chain starts a fresh session for each phase. What holds it: `go` and `one-shot` file a plan with more than one open phase with `add --plan` and stop, building none of it themselves, and `plan-standard.sh` denies a plan with more than one open phase that says it runs in this session or one session (`planning.md`, Chain:).
+Never one long-lived session holding the whole epic: its context grows until it loses the thread, so a chain starts a fresh session for each phase. What holds it: `go` and `one-shot` file a plan with more than one open phase with `add --plan` and stop, building none of it themselves, and `agent-queue plan-standard` denies a plan with more than one open phase that says it runs in this session or one session (`planning.md`, Chain:).
 
 ## One key up
 

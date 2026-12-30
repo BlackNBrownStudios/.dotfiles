@@ -667,7 +667,7 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
         ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
         (
             "[Changes]",
-            &["CHANGES", "show: [stage changes]"],
+            &["CHANGES (", "show: [stage changes]"],
             "ACTIONS",
         ),
     ];

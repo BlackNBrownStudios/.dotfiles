@@ -290,7 +290,7 @@ fn reason_key(why: &str) -> String {
 }
 
 /// Each row's take, the rows split over up to 8 threads: each runs git on its own, and 1,298 rows
-/// one at a time took 100 s in bash, past fleet-bench's BENCH_TRAINEE_CMD timeout (2026-11-19).
+/// one at a time took 100 s in bash, past the timeout fleet-bench's trainee section gave it (2026-11-19).
 fn takes(gate: &Gate, rows: &[Value], hs: &[String]) -> Vec<Take> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let size = rows.len().div_ceil(threads).max(1);

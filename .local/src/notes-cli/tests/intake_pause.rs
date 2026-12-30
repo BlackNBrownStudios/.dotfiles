@@ -494,7 +494,7 @@ fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
     let first = EXPORT.replacen("stalls", "stalls (P9)", 1);
     let second = MENU.replacen("resume", "resume (P94)", 1);
     ok(&h.split(&SESSION, &[&first, &second]));
-    // The line agent-land reads a closed row's phase by (plan-phases.sh task_plan_phases), first in the brief.
+    // The line agent-land reads a closed row's phase by (the fleet crate's owners::task_plan_phases), first in the brief.
     assert_eq!(h.brief("dm-3")[0], format!("Phase 9 of the plan {PORT}"));
     assert_eq!(h.brief("dm-4")[0], format!("Phase 94 of the plan {PORT}"));
     assert!(h

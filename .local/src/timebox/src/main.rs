@@ -151,7 +151,7 @@ enum OnOff {
 }
 
 /// Seconds before a lap boundary during which the bar blinks.
-const FINAL_SECS: i64 = 10;
+const FINAL_SECS: i64 = 10; // mechanism: the length of the end-of-lap blink cue config.toml describes, a display cue and no policy
 
 fn sound_on(cfg: &config::Config, snap: &Snapshot) -> bool {
     snap.alerts.sound.unwrap_or(cfg.sound)
