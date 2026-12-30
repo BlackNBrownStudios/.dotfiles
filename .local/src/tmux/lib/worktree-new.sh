@@ -100,7 +100,7 @@ cmd_new() {
     [ "$kind" = recycle ] || start="$main"
     # WT_NEW_CMD rides as an argument: the pane gets the SERVER's environment, not ours, and
     # `new-session -e` would leave it in the session's, where every later window inherits it.
-    # The argument is its `_run` (wt_pane_cmd), never the command itself, which can pass tmux's limit.
+    # The argument is its `wt run` (wt_pane_cmd), never the command itself, which can pass tmux's limit.
     wt_pane_cmd "$WT_NEW_CMD" || panel_die "could not stage the pane command for $name"
     tmux new-session -ds "$name" -c "$start" \
       "$(printf '%q ' "$SELF" _prepare "$main" "$path" "$n" "$kind" "$WT_PANE_RUN" "$pin")" ||

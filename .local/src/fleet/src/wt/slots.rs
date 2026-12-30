@@ -41,8 +41,16 @@ fn me() -> String {
     crate::env_set("WT_SELF_PID").unwrap_or_else(|| std::os::unix::process::parent_id().to_string())
 }
 
+/// Whether `pid` runs: by /proc where there is one, else `kill -0` (the mac-mini has no /proc).
 fn alive(pid: &str) -> bool {
-    agent_core::live::pid_alive(Path::new("/proc"), pid, None)
+    let proc = Path::new("/proc");
+    if proc.join("self").exists() {
+        return agent_core::live::pid_alive(proc, pid, None);
+    }
+    !pid.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && crate::status(std::process::Command::new("kill").args(["-0", pid]))
+            .is_ok_and(|s| s.success())
 }
 
 fn holder(link: &Path) -> String {
