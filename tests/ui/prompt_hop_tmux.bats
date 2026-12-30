@@ -21,16 +21,16 @@ setup() {
   # column 0, then the input box, whose mark is followed by a no-break space.
   local p i
   { for p in one two three; do
-      printf '\u276f prompt %s\n' "$p"
-      for i in $(seq 40); do printf 'answer %s %s, quoting \u276f prompt\n' "$p" "$i"; done
+      printf '❯ prompt %s\n' "$p"
+      for i in $(seq 40); do printf 'answer %s %s, quoting ❯ prompt\n' "$p" "$i"; done
     done
-    printf '\u276f\u00a0input box\n'; } > "$SANDBOX/talk"
+    printf '❯\302\240input box\n'; } > "$SANDBOX/talk"
   cp "$(command -v cat)" "$SANDBOX/bin/claude"
 
   t start-server \; set-option -g exit-empty off
   t source-file "$SANDBOX/hop.conf"
   t set-option -g mode-keys vi
-  t new-session -d -x 80 -y 12 -s one "$SANDBOX/bin/claude '$SANDBOX/talk' -"
+  t new-session -d -x 80 -y 12 -s one "exec '$SANDBOX/bin/claude' '$SANDBOX/talk' -"
   wait_until 'shows "input box"'
 }
 

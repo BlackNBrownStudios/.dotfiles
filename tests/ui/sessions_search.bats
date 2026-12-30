@@ -40,7 +40,7 @@ teardown() { ui_teardown; }
   wait_until 'screen_has "$TITLE"'
   tmux_keys C-t
   wait_until 'screen_has "move the agent chips left"'
-  screen_has 'enter jump to it in the pane | ctrl-r read from here | esc back'
+  screen_has 'enter or click: jump to it in the pane | ctrl-r read from here | esc back'
 }
 
 @test "typing in the prompts window matches each word as a substring, not scattered letters" {
