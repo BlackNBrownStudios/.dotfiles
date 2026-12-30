@@ -5,11 +5,11 @@
 //! [`prompts_page`] are what hub-core reads in process.
 
 use super::collect::{collect, registry};
-use super::say;
 use super::score::{tern, Build, Params, Sources};
 use super::{ask, calls_json, kpi, text, Confs, TOOL};
 use crate::call::answer;
 use crate::json::Value;
+use crate::said::say;
 
 /// What `--help` prints.
 const HELP: &str = include_str!("help.txt");
@@ -107,7 +107,7 @@ fn read(
     nverdicts: usize,
 ) -> Result<(Params, Sources), i32> {
     load(confs, src, want, nverdicts).map_err(|(rc, e)| {
-        e.lines().for_each(say);
+        e.lines().for_each(|l| say(TOOL, l));
         rc
     })
 }
@@ -147,7 +147,7 @@ pub(super) fn print(out: &str) -> i32 {
     match answer(out.trim_end_matches('\n')) {
         Ok(()) => 0,
         Err(e) => {
-            say(&e);
+            say(TOOL, &e);
             1
         }
     }
@@ -157,7 +157,7 @@ pub(super) fn print(out: &str) -> i32 {
 /// one is wrong, said.
 fn flags(args: &[String], agents: &[String]) -> Option<(Vec<String>, bool, Option<u64>, bool)> {
     let no = |m: String| {
-        say(&m);
+        say(TOOL, &m);
         None
     };
     let (mut want, mut any, mut days, mut json) = (Vec::new(), false, None, false);
@@ -221,7 +221,7 @@ fn kpi(args: &[String]) -> i32 {
         [] => false,
         [j] if j == "--json" => true,
         _ => {
-            say("usage: judge-eval kpi [--json]");
+            say(TOOL, "usage: judge-eval kpi [--json]");
             return 2;
         }
     };

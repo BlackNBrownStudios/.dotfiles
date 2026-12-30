@@ -3,13 +3,13 @@
 //! `--ask` posting one approval ask per candidate).
 
 use super::cli::{ask_report, print};
-use super::say;
 use super::score::tern;
 use super::text::{cut, lpad, p, pad};
 use super::{Confs, TOOL};
 use crate::clock;
 use crate::json::{sort_by, Value};
 use crate::queue::asktool::Post;
+use crate::said::say;
 use std::collections::HashMap;
 
 /// The rows `log` prints when no `--limit` is given.
@@ -41,7 +41,7 @@ fn count(w: Option<&String>) -> Option<u64> {
 
 /// Says `m`, exit 2.
 fn refuse(m: &str) -> i32 {
-    say(m);
+    say(TOOL, m);
     2
 }
 
@@ -474,9 +474,9 @@ pub fn promote(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(e) => {
             if !e.is_empty() {
-                say(&e);
+                say(TOOL, &e);
             }
-            say("could not read the sources or a bar");
+            say(TOOL, "could not read the sources or a bar");
             return 1;
         }
     };
@@ -502,25 +502,25 @@ fn post_asks(out: &[Value], demote_list: &str) -> i32 {
     {
         let task = format!("{}@{}", c.at("type").text(), c.at("level").text());
         if asked.contains(&task) {
-            say(&format!("{task}: already asked"));
+            say(TOOL, &format!("{task}: already asked"));
             continue;
         }
         match promote_ask(c, demote_list) {
             Ok(id) if !id.is_empty() => {
-                say(&format!("{task}: asked {id}"));
+                say(TOOL, &format!("{task}: asked {id}"));
                 posted += 1;
             }
             r => {
                 if let Err(e) = r {
-                    say(&e);
+                    say(TOOL, &e);
                 }
-                say(&format!("{task}: the ask did not post"));
+                say(TOOL, &format!("{task}: the ask did not post"));
                 failed += 1;
             }
         }
     }
     let fails = tern(failed == 0, String::new(), format!(", {failed} failed"));
-    say(&format!("posted {posted} promotion ask(s){fails}"));
+    say(TOOL, &format!("posted {posted} promotion ask(s){fails}"));
     i32::from(failed > 0)
 }
 

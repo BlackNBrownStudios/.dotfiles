@@ -4,10 +4,10 @@
 //! (where a lane's calls are made, this machine's calls, the prompts, a lease holder's calls) fails
 //! the run by name instead: scored without it, a lane reads quietly wrong.
 
-use super::say;
 use super::score::Sources;
-use super::{calls_of, calls_where_here, every_node, lane_shas, Confs};
+use super::{calls_of, calls_where_here, every_node, lane_shas, Confs, TOOL};
 use crate::json::{tsv_escape, Value};
+use crate::said::say;
 use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 
@@ -96,7 +96,7 @@ pub(crate) fn registry(confs: &Confs) -> Vec<(String, String)> {
                 by.insert(lane, s);
             }
             Ok(_) => {}
-            Err(e) => say(&format!("{e}, so {lane} is not scored")),
+            Err(e) => say(TOOL, &format!("{e}, so {lane} is not scored")),
         }
     }
     let mut out: Vec<(String, String)> = by.into_iter().collect();
@@ -164,9 +164,10 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
     };
     let hosts = hosts.unwrap_or_else(|e| {
         let why = format!("the fleet roster did not read ({e})");
-        say(&format!(
-            "{why}, so the calls of {lanes} are this machine's own"
-        ));
+        say(
+            TOOL,
+            &format!("{why}, so the calls of {lanes} are this machine's own"),
+        );
         unread.push(("roster".to_string(), Value::Str(why)));
         Vec::new()
     });
@@ -187,7 +188,7 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
                 calls.extend(c);
             }
             Err(why) => {
-                say(&format!("the calls of {lanes} on {h} could not be read ({why}), so the verdicts judged there read as under no prompt"));
+                say(TOOL, &format!("the calls of {lanes} on {h} could not be read ({why}), so the verdicts judged there read as under no prompt"));
                 crate::json::put_key(&mut unread, &h, Value::Str(why));
             }
         }
@@ -287,9 +288,10 @@ fn my_calls(here: &[String]) -> Result<Vec<Value>, String> {
     let (v, bad) = calls_of(&text, here);
     if bad > 0 {
         let log = log.display();
-        say(&format!(
-            "{bad} lines of {log}* are not JSON objects, so they were skipped"
-        ));
+        say(
+            TOOL,
+            &format!("{bad} lines of {log}* are not JSON objects, so they were skipped"),
+        );
     }
     Ok(v.items().to_vec())
 }
@@ -433,9 +435,10 @@ pub(crate) fn collect(
     for (h, l, ls, c) in r.holds {
         let ls = ls.join(" ");
         let c = c.map_err(|why| format!("the calls of {ls} are on {h}, which holds the {l} lease, and could not be read there ({why}): run judge-eval on {h}"))?;
-        say(&format!(
-            "the calls of {ls} are read on {h}, which holds the {l} lease"
-        ));
+        say(
+            TOOL,
+            &format!("the calls of {ls} are read on {h}, which holds the {l} lease"),
+        );
         calls.extend(c);
     }
     let ((peers, peer), (qok, queue), (cok, events)) = (r.peers, r.queue, r.chain);

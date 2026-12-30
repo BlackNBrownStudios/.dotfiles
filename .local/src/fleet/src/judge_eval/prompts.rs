@@ -7,10 +7,10 @@
 //! where its input is built. A PROMPT file that cannot be read, or a lane with no PROMPT, is an
 //! error (exit 1), never a skipped lane.
 
-use super::say;
-use super::{colon_list, Confs};
+use super::{colon_list, Confs, TOOL};
 use crate::ere::Ere;
 use crate::prompt::{blob_sha, expand};
+use crate::said::say;
 use crate::text::{cat, or_none};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -74,10 +74,13 @@ pub fn run(args: &[String]) -> i32 {
         .filter(|a| ["SCORE", "PROMPT"].iter().any(|k| confs.sets(a, k)))
         .collect();
     if lanes.is_empty() {
-        say(&format!(
-            "no runner conf in {} names a SCORE or a PROMPT",
-            confs.dir().display()
-        ));
+        say(
+            TOOL,
+            &format!(
+                "no runner conf in {} names a SCORE or a PROMPT",
+                confs.dir().display()
+            ),
+        );
         return 1;
     }
     let mut want = Vec::new();
@@ -86,11 +89,11 @@ pub fn run(args: &[String]) -> i32 {
             continue;
         }
         if a.starts_with('-') {
-            say(USAGE);
+            say(TOOL, USAGE);
             return 2;
         }
         if !lanes.contains(a) {
-            say(&format!("no lane '{a}' (lanes: {})", lanes.join(" ")));
+            say(TOOL, &format!("no lane '{a}' (lanes: {})", lanes.join(" ")));
             return 2;
         }
         want.push(a.clone());
@@ -100,14 +103,14 @@ pub fn run(args: &[String]) -> i32 {
     }
     let (ctx, note) = Ctx::from_env();
     if let Some(n) = note {
-        say(&n);
+        say(TOOL, &n);
     }
     let mut rc = 0;
     for a in &want {
         let (text, errs) = lane(&confs, &ctx, a);
         let _ = std::io::stdout().lock().write_all(text.as_bytes());
         for e in &errs {
-            say(e);
+            say(TOOL, e);
         }
         if !errs.is_empty() {
             rc = 1;
