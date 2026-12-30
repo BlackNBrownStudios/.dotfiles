@@ -81,11 +81,6 @@ fn window(t: i64) -> Result<(i64, i64), String> {
     ))
 }
 
-/// One JSON line a value.
-fn lines(vs: &[Value]) -> String {
-    vs.iter().map(|v| v.to_json() + "\n").collect()
-}
-
 /// `vs` appended to `f`, saying a write that failed.
 fn add_lines(f: &Path, vs: &[Value]) {
     use std::io::Write;
@@ -96,7 +91,7 @@ fn add_lines(f: &Path, vs: &[Value]) {
         .append(true)
         .create(true)
         .open(f)
-        .and_then(|mut h| h.write_all(lines(vs).as_bytes()));
+        .and_then(|mut h| h.write_all(io::json_lines(vs).as_bytes()));
     if let Err(e) = put {
         io::say(&format!("{}: {e}", f.display()));
     }
@@ -137,23 +132,14 @@ pub(super) fn sample_verb(_args: &[String]) -> i32 {
         Err(rc) => return rc,
     };
     // held to the end: the lock is what keeps a second pass from starting
-    let lock = fs::create_dir_all(&st.dir).and_then(|()| {
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(st.dir.join(".lock"))
-    });
-    let lock = match lock {
-        Ok(l) => l,
-        Err(e) => {
-            io::say(&format!("{}: {e}", st.dir.display()));
-            return 1;
+    let _lock = match pass_lock(&st.dir) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            io::say("another sample is running");
+            return 0;
         }
+        Err(rc) => return rc,
     };
-    if lock.try_lock().is_err() {
-        io::say("another sample is running");
-        return 0;
-    }
     let cache = match verbs::cache() {
         Ok(c) => c,
         Err(rc) => return rc,
@@ -167,20 +153,7 @@ pub(super) fn sample_verb(_args: &[String]) -> i32 {
             super::review::outcome("NOOP", "no live session");
             return 0;
         }
-        Err((rc, why)) => {
-            io::say(&format!(
-                "the session rows are unreadable ({why}); no progress line written"
-            ));
-            tail(&st, t, &cache);
-            if rc == 2 {
-                let words = format!("the session rows are unreadable: {why}");
-                super::review::outcome("BLOCKED", &words);
-                return 0;
-            }
-            let words = format!("the session rows step failed: {why}");
-            super::review::outcome("FAILED", &words);
-            return 1;
-        }
+        Err((rc, why)) => return unread(&st, t, &cache, rc, &why),
     };
     match record(&st, t, &rows) {
         Ok((e, s)) => {
@@ -200,6 +173,38 @@ pub(super) fn sample_verb(_args: &[String]) -> i32 {
     }
 }
 
+/// The sampler's lock on the store, taken; None when another pass holds it.
+fn pass_lock(dir: &Path) -> Result<Option<fs::File>, i32> {
+    let lock = fs::create_dir_all(dir)
+        .and_then(|()| {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(".lock"))
+        })
+        .map_err(|e| {
+            io::say(&format!("{}: {e}", dir.display()));
+            1
+        })?;
+    Ok(lock.try_lock().is_ok().then_some(lock))
+}
+
+/// A pass whose session rows did not read: no progress line, the steps that need none, then
+/// BLOCKED (exit 0) when the reader said why (`rc` 2), else FAILED (exit 1).
+fn unread(st: &Store, t: i64, cache: &Cache, rc: i32, why: &str) -> i32 {
+    io::say(&format!(
+        "the session rows are unreadable ({why}); no progress line written"
+    ));
+    tail(st, t, cache);
+    if rc == 2 {
+        let words = format!("the session rows are unreadable: {why}");
+        super::review::outcome("BLOCKED", &words);
+        return 0;
+    }
+    super::review::outcome("FAILED", &format!("the session rows step failed: {why}"));
+    1
+}
+
 /// The rows carried, appended, and the estimates and scores they make added: the counts of new
 /// estimates and scores, or the step that failed.
 fn record(st: &Store, t: i64, rows: &[Value]) -> Result<(usize, usize), &'static str> {
@@ -217,7 +222,7 @@ fn record(st: &Store, t: i64, rows: &[Value]) -> Result<(usize, usize), &'static
         io::say(&e);
     }
     // a sample's rows go in one write after the seal, so they never span two files
-    if let Err(e) = st.log.append(&lines(&rows)) {
+    if let Err(e) = st.log.append(&io::json_lines(&rows)) {
         io::say(&e);
     }
     let p = st.log.all();
@@ -442,7 +447,10 @@ fn after_merge_prom(t: i64, cache: &Cache) -> Result<String, String> {
         "--since".to_string(),
         crate::clock::day_of(since.div_euclid(86400)),
     ]);
-    let (_, text) = cache.read(&argv);
+    let (rc, text) = cache.read(&argv);
+    if rc != 0 {
+        return Err("the queue read failed".into());
+    }
     prom::after_merge(&board::values_in(&text, "the queue")?, since)
 }
 
@@ -642,7 +650,7 @@ pub(super) fn eta_verb(args: &[String]) -> i32 {
         }
     };
     let text = match args.first().map(String::as_str) {
-        Some("--json") => lines(&rows.iter().map(sample::eta_json).collect::<Vec<_>>()),
+        Some("--json") => io::json_lines(&rows.iter().map(sample::eta_json).collect::<Vec<_>>()),
         _ => rows
             .iter()
             .map(|r| sample::eta_line(r, false) + "\n")
@@ -806,7 +814,7 @@ pub(super) fn accuracy_verb(args: &[String]) -> i32 {
     let acc = sample::rows(&st.scores()).and_then(|s| sample::accuracy(&s, &cal()?));
     match acc {
         Ok(rows) => {
-            io::out(&lines(&rows));
+            io::out(&io::json_lines(&rows));
             0
         }
         Err(e) => {
