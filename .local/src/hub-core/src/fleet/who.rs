@@ -62,6 +62,7 @@ impl Row for Who {
     const FACETS: &'static [&'static str] = &["kind", "state"];
     const LEAD: &'static str = "doing";
     const GLANCE: &'static [&'static str] = &["who", "state", "for"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {

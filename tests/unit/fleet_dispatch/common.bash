@@ -422,9 +422,10 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      owner)   # owner <id> <agent|human> [--detail LINE]...: the open row goes to that owner's rows, id kept, an #owner/ tag it
+      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it, as notes' human_door does): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+        [ ! -f "$F/owner.fail.$Q" ] || { echo "$Q: it has no capability line, so it was not moved to the human sheet" >&2; exit 1; }
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"

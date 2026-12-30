@@ -1,6 +1,8 @@
 //! The ready check at the agent rows' door (plan mighty-dawn P2, ar-7752): every writer that makes
-//! an agent row refuses one with no brief, sized L or tagged `#plan`, and takes a ready one.
+//! an agent row refuses one with no brief, sized L or tagged `#plan`, and takes a ready one. The
+//! human sheet's door refuses a session's move of a row that names no capability key.
 
+use super::caller::as_writer;
 use super::{agent, err, ok, Home, CHECK, GOAL};
 use std::fs;
 use std::process::Output;
@@ -225,4 +227,57 @@ fn move_to_another_projects_sheet_refuses_an_unready_row() {
         moved.contains("fix(ui): ready") && !moved.contains("bare"),
         "{moved}"
     );
+}
+
+#[test]
+fn owner_human_from_a_session_takes_only_a_row_with_a_capability_key() {
+    let h = Home::new("ready-human");
+    h.queue("");
+    let docs = h.0.join(".local/src/docs");
+    fs::create_dir_all(&docs).unwrap();
+    fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/capabilities.md"),
+        docs.join("capabilities.md"),
+    )
+    .unwrap();
+    h.write_sheet(&format!(
+        "- [ ] fix(ui): bare #size/s #owner/agent <!-- id:dm-1 -->\n  {GOAL}\n  {CHECK}\n\
+         - [ ] fix(ui): keyed #size/s #owner/agent <!-- id:dm-2 -->\n  {GOAL}\n  {CHECK}\n  capability: physical\n\
+         - [ ] fix(ui): mine #size/s #owner/agent <!-- id:dm-3 -->\n  {GOAL}\n  {CHECK}\n"
+    ));
+    let to_human = |env: &[(&str, &str)], id: &str, details: &[&str]| {
+        let mut args = vec!["ptask", "demo", "owner", id, "human"];
+        for d in details {
+            args.extend(["--detail", d]);
+        }
+        let mut c = h.bare_cmd(&args);
+        as_writer(&mut c, env);
+        c.output().unwrap()
+    };
+    let session = [("AGENT_QUEUE_ITEM", "ar-9")];
+    let refused = |o: &Output, why: &str| {
+        assert!(!o.status.success(), "taken: {}", err(o));
+        assert!(err(o).contains(why), "{}", err(o));
+    };
+    let before = h.sheet();
+    refused(
+        &to_human(&session, "dm-1", &[]),
+        "no `capability: <key>` line",
+    );
+    refused(
+        &to_human(&session, "dm-1", &["capability: decide"]),
+        "`decide` is no key",
+    );
+    assert_eq!(h.sheet(), before);
+    // NEGATIVE CONTROLS: a key on the row or given with the move, and a person's own move, pass.
+    ok(&to_human(&session, "dm-2", &[]));
+    ok(&to_human(
+        &session,
+        "dm-1",
+        &["capability: pay; the $8 charge"],
+    ));
+    ok(&to_human(&[], "dm-3", &[]));
+    let sheet = h.sheet();
+    assert!(!sheet.contains("#owner/agent"), "{sheet}");
+    assert!(sheet.contains("capability: pay; the $8 charge"), "{sheet}");
 }
