@@ -624,9 +624,10 @@ STUB
   printf '%s\n' gm-1 gm-2 > "$NOTES_FIXTURE/waiting"
   run settle_answered_gates
   assert_success
+  local agent human; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent") human=$(cut -f2 "$NOTES_FIXTURE/rows.game.human")
   # NEGATIVE CONTROL: with `.rows` alone gm-1 kept #ask/sheet9/line, dead, and route put it on a new sheet each pass
-  cut -f2 "$NOTES_FIXTURE/rows.game.agent" | grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet9 <!-- id:gm-1 -->' || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
-  cut -f2 "$NOTES_FIXTURE/rows.game.human" | grep -q 'fix(game): row 2 ' || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q '^- \[ \] fix(game): row 1 .*#ask/sheet9 <!-- id:gm-1 -->' <<<"$agent" || fail "$agent"
+  grep -q 'fix(game): row 2 ' <<<"$human" || fail "$agent"
 }
 
 @test "reap moves an #after/ gate on a row sent to the human sheet to the sheet row, in either lane and across projects and profiles, and leaves every other gate (ar-3172, ar-4768)" {
