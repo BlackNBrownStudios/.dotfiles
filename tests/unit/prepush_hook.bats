@@ -523,7 +523,8 @@ PY
   stub sc 'exit 0'
   # The base's own faults: a bare sleep, a pipe into head, stderr silenced after the file opens.
   printf '@test "x" {\n  sleep 1\n  ls | head -1\n}\n' >"$W/tests/unit/old.bats"
-  printf '#!/usr/bin/env bash\nread -r x <"$f" 2>/dev/null\n' >"$W/old.sh"
+  late='2>/dev/null'  # apart, so this file holds no such line itself
+  printf '#!/usr/bin/env bash\nread -r x <"$f" %s\n' "$late" >"$W/old.sh"
   git -C "$W" add -A && git -C "$W" commit -qm old && git -C "$W" update-ref refs/remotes/origin/main HEAD
   LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
   [[ "$stderr" == *"tests/unit/old.bats:2:sleep 1"* && "$stderr" == *"tests/unit/old.bats:3:"*"head -1"* && "$stderr" == *"old.sh:2:"* ]] || fail "$stderr"
