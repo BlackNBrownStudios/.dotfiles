@@ -164,19 +164,22 @@ pub fn command_text(cmd: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// bash_left and its note from `lint-port-ratchet.py --bash-left`'s answer (tests/lint-port-ratchet.py
-/// holds the one definition of a bash code line): its `bash_left=` line when that is a whole number,
-/// and its `bash_left_note=` line; `bash_left=?` alone when the command failed or printed no count.
-pub fn bash_left_lines(text: Option<&str>) -> String {
+/// The port's figures from `lint-port-ratchet.py --bash-left`'s answer (tests/lint-port-ratchet.py
+/// holds the one definition of a code line): for bash_left and code_total, its `<key>=` line when that
+/// is a whole number, and its `<key>_note=` line; `<key>=?` alone when the command failed or printed no count.
+pub fn port_figure_lines(text: Option<&str>) -> String {
     let text = text.unwrap_or_default();
     let line = |key: &str| records(text).find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
-    match line("bash_left") {
-        Some(n) if agent_core::digits(n) => match line("bash_left_note") {
-            Some(note) => format!("bash_left={n}\nbash_left_note={note}\n"),
-            None => format!("bash_left={n}\n"),
-        },
-        _ => "bash_left=?\n".into(),
-    }
+    ["bash_left", "code_total"]
+        .iter()
+        .map(|k| match line(k) {
+            Some(n) if agent_core::digits(n) => match line(&format!("{k}_note")) {
+                Some(note) => format!("{k}={n}\n{k}_note={note}\n"),
+                None => format!("{k}={n}\n"),
+            },
+            _ => format!("{k}=?\n"),
+        })
+        .collect()
 }
 
 /// The FAIL lines of the last notes doctor run that doctor_fail counts, as written. A stage-gate
@@ -349,20 +352,28 @@ mod tests {
     }
 
     #[test]
-    fn bash_left_takes_the_count_and_its_note_and_reads_unread_as_a_question_mark() {
-        let out = "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\nunmarked 9 a.sh\n";
+    fn port_figures_take_each_count_and_its_note_and_read_unread_as_a_question_mark() {
+        let out = "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\ncode_total=442029\ncode_total_note=start 293083 on 2026-12-17\nunmarked 9 a.sh\n";
         assert_eq!(
-            bash_left_lines(Some(out)),
-            "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\n"
+            port_figure_lines(Some(out)),
+            "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\ncode_total=442029\ncode_total_note=start 293083 on 2026-12-17\n"
         );
-        assert_eq!(bash_left_lines(Some("bash_left=5\n")), "bash_left=5\n");
+        assert_eq!(
+            port_figure_lines(Some("bash_left=5\n")),
+            "bash_left=5\ncode_total=?\n",
+            "a figure the command did not print reads ?, never the other's"
+        );
         for unread in [
             None,
             Some(""),
-            Some("bash_left=\n"),
-            Some("bash_left=1.5\nbash_left_note=x\n"),
+            Some("bash_left=\ncode_total=\n"),
+            Some("bash_left=1.5\nbash_left_note=x\ncode_total=2.5\n"),
         ] {
-            assert_eq!(bash_left_lines(unread), "bash_left=?\n", "{unread:?}");
+            assert_eq!(
+                port_figure_lines(unread),
+                "bash_left=?\ncode_total=?\n",
+                "{unread:?}"
+            );
         }
     }
 

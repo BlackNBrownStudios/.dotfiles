@@ -67,10 +67,13 @@ The rules:
 
 --bash-left REV prints the port's one progress figure, which no rule gates: `bash_left=` the code lines (code_line) of
 every tracked bash file (is_shell) at REV whose `# Rust or bash:` line does not say "not agent system", tests and links
-left out; `bash_left_note=` its `start` line of RATIO_CONF at REV and how many bash files carry no verdict line; then one
-`unmarked <code lines> <path>` line for each of those, which are not counted and so are listed, so none can hide.
-fleet-bench reads it as the `bash_left` KPI (BENCH_BASH_LEFT_CMD). Why: every figure before it had its own base, so a
-different percentage each day said nothing (plan how-is-our-bash-misty-quasar P6).
+left out; `bash_left_note=` its `start` line of RATIO_CONF at REV and how many bash files carry no verdict line;
+`code_total=` the code lines of every tracked bash, Python and Rust file at REV (a Rust test file or test module, tests
+and links left out), and `code_total_note=` its `total` line of RATIO_CONF; then one `unmarked <code lines> <path>`
+line for each bash file with no verdict, which bash_left does not count and so lists, so none can hide. fleet-bench
+reads them as the `bash_left` and `code_total` KPIs (BENCH_BASH_LEFT_CMD). Why: every figure before bash_left had its
+own base, so a different percentage each day said nothing (plan how-is-our-bash-misty-quasar P6); and bash_left falls
+when one bash line becomes four of Rust, which code_total shows as growth (plan are-we-doing-propre-tingly-lighthouse P2).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -150,14 +153,19 @@ def crate_code_lines(root, files, rev=None, under=CRATE):
         if not path.startswith(under) or not path.endswith(".rs") or is_rust_test_file(path):
             continue
         text = read_at(root, path, rev)
-        if text is None:
-            continue
-        lines = text.splitlines()
-        for i, line in enumerate(lines):
-            if heads_test_module(lines, i):
-                break
-            if code_line(line):
+        if text is not None:
+            for line in rust_code_lines(text):
                 yield path, line
+
+
+def rust_code_lines(text):
+    """The code lines of a Rust file's text above its test module."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if heads_test_module(lines, i):
+            break
+        if code_line(line):
+            yield line
 
 
 def bridge_sites(root, files, rev=None):
@@ -249,8 +257,8 @@ def tool_cases(root, files, rev=None):
 
 def ratio_conf(text):
     """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)}, size,
-    (bash_left at the port's start, its date) or None)."""
-    ratio, floor, ports, size, start = None, 0, {}, None, None
+    (bash_left at the port's start, its date) or None, (code_total at the port's start, its date) or None)."""
+    ratio, floor, ports, size, start, total = None, 0, {}, None, None, None
     for raw in text.splitlines():
         w = raw.split("#", 1)[0].split()
         if w[:1] == ["ratio"] and len(w) == 2:
@@ -261,39 +269,54 @@ def ratio_conf(text):
             size = float(w[1])
         elif w[:1] == ["port"] and len(w) == 5 and w[1] in TOOLS:
             ports[w[1]] = (int(w[2]), int(w[3]), w[4].rstrip("/") + "/")
-        elif w[:1] == ["start"] and len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[2]):
-            start = (int(w[1]), w[2])
+        elif w[:1] in (["start"], ["total"]) and len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[2]):
+            if w[0] == "start":
+                start = (int(w[1]), w[2])
+            else:
+                total = (int(w[1]), w[2])
         elif w:
-            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>', 'start <lines> <YYYY-MM-DD>' "
-                             f"or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
-    return ratio, floor, ports, size, start
+            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'size <r>', 'floor <n>', 'start <lines> <YYYY-MM-DD>', "
+                             f"'total <lines> <YYYY-MM-DD>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
+    return ratio, floor, ports, size, start, total
 
 
-def bash_left(root, rev):
-    """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line)."""
-    left, unmarked = 0, []
+def port_figures(root, rev):
+    """(code lines of agent-system bash at <rev>, [(code lines, path)] of the bash files with no verdict line,
+    code lines of every bash, Python and Rust file at <rev>), tests left out of both counts."""
+    left, unmarked, total = 0, [], 0
     for path, text in texts_at(root, rev):
-        if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path or not is_shell(path, text):
+        if path.startswith("tests/") or path.endswith(".bats") or "/tests/" in path or "/test/" in path:
+            continue
+        if path.endswith(".rs"):
+            total += 0 if is_rust_test_file(path) else sum(1 for _ in rust_code_lines(text))
+            continue
+        shell = is_shell(path, text)
+        if not (shell or is_python(path, text)):
             continue
         n = sum(1 for ln in text.splitlines() if code_line(ln))
+        total += n
+        if not shell:
+            continue
         verdict = re.search(r"^# Rust or bash: (.*)$", text, re.M)
         if verdict is None:
             unmarked.append((n, path))
         elif "not agent system" not in verdict.group(1):
             left += n
-    return left, sorted(unmarked, key=lambda u: (-u[0], u[1]))
+    return left, sorted(unmarked, key=lambda u: (-u[0], u[1])), total
 
 
 def print_bash_left(root, rev):
     """--bash-left's lines; 2 when the tree or the conf at <rev> cannot be read."""
     try:
-        left, unmarked = bash_left(root, rev)
-        start = ratio_conf(read_at(root, RATIO_CONF, rev) or "")[4]
+        left, unmarked, total = port_figures(root, rev)
+        start, total_start = ratio_conf(read_at(root, RATIO_CONF, rev) or "")[4:]
     except (subprocess.CalledProcessError, ValueError) as e:
         print(f"port-ratchet: --bash-left {rev}: {e}", file=sys.stderr)
         return 2
     since = f"start {start[0]} on {start[1]}" if start else f"no start line in {RATIO_CONF}"
+    total_since = f"start {total_start[0]} on {total_start[1]}" if total_start else f"no total line in {RATIO_CONF}"
     print(f"bash_left={left}\nbash_left_note={since}; {len(unmarked)} bash files with no verdict line, not counted")
+    print(f"code_total={total}\ncode_total_note={total_since}")
     for n, path in unmarked:
         print(f"unmarked {n} {path}")
     return 0
@@ -339,7 +362,7 @@ def ratio_findings(root, base, files, now_c, then_c):
     if text is None:
         return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
     try:
-        ratio, floor, ports, size, _ = ratio_conf(text)
+        ratio, floor, ports, size, _, _ = ratio_conf(text)
     except ValueError as e:
         return out, f"{e} (at {base}), the ratio rule skipped"
     if ratio is None:
@@ -670,20 +693,29 @@ def oversize_cases(put, run, against, commit, checks):
 def bash_left_cases(put, run, commit, checks):
     """self_test's cases for --bash-left, on top of the tree the rules' cases left."""
     end = " | carried by: stays | system: dispatch\n"
-    put(RATIO_CONF, "ratio 7.5\nstart 900 2026-12-17\n")
+    put(RATIO_CONF, "ratio 7.5\nstart 900 2026-12-17\ntotal 5000 2026-12-17\n")
     commit("start")
     rc, before = run("--bash-left", "HEAD")
     base = int(before.split("\n", 1)[0].removeprefix("bash_left=")) if rc == 0 else -1
+    total = int(re.search(r"^code_total=(\d+)$", before, re.M).group(1)) if rc == 0 else -1
     put(".local/bin/glue", "#!/usr/bin/env bash\n# a comment\n\nx=1\n// a heredoc line is no code line\ny=2\n# Rust or bash: Bash: glue" + end)
     put(".local/bin/mine.sh", "x=1\ny=2\n# Rust or bash: Bash: not agent system (desktop)" + end)
     put(".config/unmarked.sh", "x=1\ny=2\nz=3\n")
     put(".local/src/t/tests/case.sh", "x=1\n# Rust or bash: Bash: glue" + end)
     put(".local/bin/notes.txt", "x=1\n# Rust or bash: Bash: glue" + end)
+    put(".local/bin/p.py", "#!/usr/bin/env python3\n# a comment\n\nx = 1\ny = 2\n")
+    put("tests/t.py", "x = 1\n")
+    put(".local/src/c/src/lib.rs", "// a comment\n\nfn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n")
+    put(".local/src/c/src/m/tests.rs", "fn t() {}\n")
+    put(".local/src/c/tests/it.rs", "fn t() {}\n")
     commit("bash left")
     rc, out = run("--bash-left", "HEAD")
     checks.append(("bash_left counts the glue file's code lines only, and lists the unmarked one",
                    rc == 0 and base >= 0 and out.startswith(f"bash_left={base + 2}\nbash_left_note=start 900 on 2026-12-17; ")
                    and "unmarked 3 .config/unmarked.sh\n" in out))
+    # bash 2 + 2 + 3 (glue, not agent system, unmarked), Python 2, Rust 1; tests, test modules, comments and blanks none
+    checks.append(("code_total counts the code lines of bash, Python and Rust only, beside its start",
+                   rc == 0 and total >= 0 and f"\ncode_total={total + 10}\ncode_total_note=start 5000 on 2026-12-17\n" in out))
     checks.append(("bash_left with no such revision exits 2", run("--bash-left", "nosuchrev")[0] == 2))
 
 
