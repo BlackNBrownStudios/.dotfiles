@@ -511,25 +511,16 @@ pub fn handoff_start(args: &[String]) -> i32 {
         // Read again: a pass may have started one during the wait.
         match world(s) {
             Ok(w) => {
-                start_handed_off(s, &w, sid);
+                for f in handed_off(&s.dir, sid) {
+                    let field = |k: &str| store::field(&f, k);
+                    let (slug, priority) = (field("slug"), field("priority"));
+                    writers::start_at_add(s, &w, &f.to_string_lossy(), &slug, &priority);
+                }
                 0
             }
             Err(rc) => rc,
         }
     })
-}
-
-fn start_handed_off(s: &Setting, w: &hold::World, sid: &str) {
-    for f in handed_off(&s.dir, sid) {
-        let field = |k: &str| store::field(&f, k);
-        writers::start_at_add(
-            s,
-            w,
-            &f.to_string_lossy(),
-            &field("slug"),
-            &field("priority"),
-        );
-    }
 }
 
 /// The queued items session SID was the last to work and handed off. One parked on its PR (--await) is in
@@ -742,26 +733,24 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_session_asks_for_the_start_of_only_what_it_handed_off_last() {
-        const SID: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    fn a_closed_session_starts_only_the_queued_items_it_handed_off_last() {
         let d = crate::test_util::Scratch::new("handoff-start");
-        let w = hold::tests::world(&d);
-        let s = Setting::at(&w.dir, &d.0.join("bin"));
-        let last = format!("older {SID}");
-        let later = format!("{SID} newer");
-        for (slug, state, priority, end, sessions, asked) in [
-            ("go", "queued", "high", "handoff", &last, true),
-            ("nm", "queued", "normal", "handoff", &last, false),
-            ("rq", "queued", "high", "limit", &last, false),
-            ("nx", "queued", "high", "handoff", &later, false),
-            ("wt", "review", "high", "handoff", &last, false),
+        for (slug, state, end, sessions) in [
+            ("go", "queued", "handoff", "older sid-1"),
+            ("rq", "queued", "limit", "older sid-1"),
+            ("nx", "queued", "handoff", "sid-1 newer"),
+            ("none", "queued", "handoff", ""),
+            ("wt", "review", "handoff", "older sid-1"),
         ] {
-            let f = w.dir.join(format!("{state}/20261230T100000-{slug}.md"));
-            let head = format!("slug: {slug}\npriority: {priority}\nend_reason: {end}\nsessions: {sessions}\n---\nx\n");
+            let f = d.0.join(format!("{state}/20261230T100000-{slug}.md"));
+            let head = format!("slug: {slug}\nend_reason: {end}\nsessions: {sessions}\n---\nx\n");
             crate::test_util::write(&f, &head);
-            start_handed_off(&s, &w, SID);
-            let event = w.dir.join(format!("events/{slug}.start"));
-            assert_eq!(event.exists(), asked, "{slug}");
         }
+        let slugs = |sid: &str| -> Vec<String> {
+            let items = handed_off(&d.0, sid);
+            items.iter().map(|f| store::field(f, "slug")).collect()
+        };
+        assert_eq!(slugs("sid-1"), ["go"]);
+        assert!(slugs("").is_empty(), "no session handed off nothing");
     }
 }

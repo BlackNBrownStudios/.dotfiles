@@ -131,18 +131,6 @@ pub(super) struct Setting {
 }
 
 impl Setting {
-    /// A queue at `dir` whose tools are in `bin`.
-    #[cfg(test)]
-    pub(super) fn at(dir: &Path, bin: &Path) -> Setting {
-        Setting {
-            dir: dir.into(),
-            entry: bin.join("agent-queue"),
-            bin: bin.into(),
-            map: bin.join("map.json"),
-            stale_pr: false,
-        }
-    }
-
     /// The agent-queue program ([`own_entry`]): the glue (`agent-queue glue <probe>`, glue.rs) a store
     /// op runs for a read it leaves to the shared libs.
     pub(super) fn entry(&self) -> &Path {
@@ -1041,7 +1029,13 @@ mod tests {
 
     #[test]
     fn the_add_run_call_holds_every_flag_the_steps_read() {
-        let s = Setting::at(Path::new("/q"), Path::new("/bin"));
+        let s = Setting {
+            dir: "/q".into(),
+            entry: "/src/target/release/agent-queue".into(),
+            bin: "/bin".into(),
+            map: "/map.json".into(),
+            stale_pr: false,
+        };
         let a = Args {
             mode: "oneshot".into(),
             priority: "high".into(),
