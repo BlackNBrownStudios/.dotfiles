@@ -69,6 +69,7 @@ inputs() {
 .local/src/fleet
 .local/src/fleet-bench
 .local/src/fleet-dispatch
+.local/src/fleet-triage
 .local/src/judge-eval
 .local/src/project-map
 .local/src/tmux/lib/worktree-repo.sh

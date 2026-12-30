@@ -157,6 +157,8 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // an item's names an agent-hold grant can give, and the check that exits 1 while a hold in force
     // holds them (session_holds)
     ("BENCH_GRANT_NAMES_CMD", "queue_grant_names"),
+    // fleet-triage improve (src/triage): the row and item record, given --days N
+    ("BENCH_LOG_CMD", "notes log --json"),
     ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     // what the Queue tab's pipeline line reads; pushed to the peers only from this default path
     (

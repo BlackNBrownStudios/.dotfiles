@@ -35,8 +35,11 @@ mod sample_run;
 mod throughput_run;
 mod verbs;
 
+pub use chain_run::profile;
 pub use close::close_to_start;
 pub(super) use io::time_arg;
+pub use io::{json_lines, now, words};
+pub use kpi_run::kpi_now;
 pub use ops::answer;
 pub use plan_links::plan_notes;
 pub use release::release_notes;

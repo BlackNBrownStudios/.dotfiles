@@ -291,7 +291,6 @@ BENCH_SIZES_MIN=10           # items with work_min a size needs before it is cal
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 BENCH_EFFECT_DAYS=14        # effect: the window on each side of a change
 BENCH_EFFECT_FLAT=0.1       # effect: a relative move inside this is flat
-: "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
 # TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check`
@@ -486,28 +485,6 @@ def kind: sub("\\(.*"; "");
 # BENCH_BRANCHES_CMD and BENCH_MERGEABLE_CMD (unset or empty reads the real thing).
 : "${BENCH_PRS_QUERY:=is:pr is:open author:@me archived:false}"
 : "${BENCH_MERGEABLE_BUDGET_S:=30}"   # mechanism: prs starts no mergeable read past this many seconds (measured: one read's p99 0.7s)
-
-
-# --- improve: one KPI past its threshold at a time, each with a check written before the work ---
-# effect.jsonl holds two kinds of line. A claim, {type: "claim", at, kpi, subject, from, bound,
-# threshold}, names the row (ar-N) or queue item (item:<slug>) that owns a KPI and the 7d value it
-# started from. A verdict, {type: "verdict", at, kpi, subject, verdict, from, after, pr, bound,
-# threshold}, ends it. A claim is live until its subject has a verdict after it: identity is the
-# subject, never a row's title. The verdict compares values, never the status, so an edit to
-# kpi-thresholds cannot turn a flat result into a pass.
-IMPROVE_JQ='
-def live: group_by([.subject, .kpi]) | map(sort_by(.at) | last | select(.type == "claim"));
-# the live claims whose row or item has not closed, by the closes improve_closes prints: the WIP cap
-# counts only these, as a shipped claim only waits out BENCH_EFFECT_DAYS for its verdict (ar-4768)
-def open_live($c): [$c[] | (select(.action | IN("done", "dropped", "dup")) | .id),
-    (select(.item != null and ((.action == "item-moved" and .to == "done") or .action == "item-cancelled")) | "item:\(.item)")] as $x
-  | live | map(select(.subject | IN($x[]) | not));
-def last_verdict($k): map(select(.type == "verdict" and .kpi == $k)) | sort_by(.at) | last
-  | if . == null then null else {subject, verdict} end;
-# how far past its threshold a KPI is, relative to the threshold
-def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
-  | (if .bound == "max" then .["7d"] - .threshold else .threshold - .["7d"] end) / $d;
-'
 
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming

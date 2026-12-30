@@ -63,6 +63,11 @@ path = "src/bin/judge-eval.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-triage"
+path = "src/bin/fleet-triage.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]
