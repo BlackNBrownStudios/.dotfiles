@@ -47,7 +47,7 @@ const table = {
 };
 // A display::Shown, a cell, a line and the section as hub_core::actions::page sends them.
 const sh = (text) => ({ role: "note", text });
-const COLS = ["when", "actor", "verb", "prio", "source", "text"].map((key) => ({ key, name: key, num: key === "when" }));
+const COLS = ["when", "actor", "verb", "prio", "source", "text"].map((key) => ({ key, name: key, num: key === "when", ...(key === "text" ? { flex: 20 } : {}) }));
 const act = (i, o = {}) => ({ cells: [{ v: "08:0" + (i % 10), tone: "dim" }, { v: o.actor || "shepherd" }, { v: o.verb || "nudge", tone: "head" }, { v: o.prio || "" }, { v: "shepherd", tone: "dim" }, { v: o.text || `agent-${i} <stalled>`, ...(o.href ? { href: o.href } : {}) }] });
 const sec = (rows, o = {}) => [{ id: "actions", parts: [...(o.errors || []).map((e) => ({ kind: "line", runs: [{ text: sh(`unread: ${e}`), tone: "warn" }] })),
   { kind: "table", pre: "", id: "actions", hint: "search, or actor:shepherd verb:nudge -actor:dispatch", view: o.table || table, cols: COLS, rows, empty: sh(o.empty || "No action matches.") }] }];
@@ -187,6 +187,7 @@ test("a triaged trip's cell reads trigger -> triage and opens its fix", () => {
   const trip = act(3, { actor: "sentinel", verb: "tripped", text: "nightly is red -> triage: route agent nightly-fix, PR o/r#7", href: "https://github.com/o/r/pull/7" });
   ast.data = answer([trip]);
   run("ast.render()");
+  assert.match(box.innerHTML, /<td class="wrap"><a href=/, "the text column wraps, as the column taking the room left");
   assert.match(box.innerHTML, /<a href="https:\/\/github.com\/o\/r\/pull\/7">nightly is red -&gt; triage: route agent nightly-fix, PR o\/r#7<\/a>/);
 });
 

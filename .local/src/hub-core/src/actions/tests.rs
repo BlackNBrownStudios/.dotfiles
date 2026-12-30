@@ -730,6 +730,12 @@ mod the_page {
     fn the_columns_are_the_rows_columns() {
         let keys: Vec<&str> = cols().iter().map(|c| c.key).collect();
         assert_eq!(keys, Action::COLUMNS);
+        let sent = serde_json::to_value(cols()).unwrap();
+        assert_eq!(
+            sent[5]["flex"], 20,
+            "the web wraps the text column by its flex"
+        );
+        assert!(sent[0].get("flex").is_none());
     }
 
     #[test]
