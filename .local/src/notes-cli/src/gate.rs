@@ -275,7 +275,7 @@ fn under_epic(row: &str, epic: &str) -> bool {
 /// reopens; only a session's own nice-to-have waits in its improve list.
 fn paused_why(project: &str) -> String {
     format!(
-        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words, a fault happening now (a #why/ at urgent) and work already on the board (a `ptask split`, a plan phase): a row the human asked for in this session files with `--want human`; a fault, security or broken-behaviour row is board work, which `notes improve` refuses (exit 3), so file it again once the board reopens; keep only a nice-to-have of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
+        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words, a fault happening now (a #why/ at urgent) and work already under way (a live queue item's follow-up, a `ptask split`, a plan phase): a row the human asked for in this session files with `--want human`; a fault, security or broken-behaviour row is board work, which `notes improve` refuses (exit 3), so file it again once the board reopens; keep only a nice-to-have of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
     )
 }
 

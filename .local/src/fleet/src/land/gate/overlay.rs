@@ -182,7 +182,7 @@ struct Trees<'a> {
     dir: PathBuf,
     vendor: PathBuf,
     suites: BTreeSet<String>,
-    /// The `.local/bin` names the landing adds or deletes (`calls::changed`), read for private callers at every pair.
+    /// The command paths the landing adds or deletes (`calls::changed`), read for private callers at every pair.
     changed: Vec<String>,
     seen: HashMap<(String, String), BTreeSet<String>>,
 }
@@ -278,6 +278,10 @@ impl<'a> Trees<'a> {
 
     /// The vendored bats of this checkout or the stowed one, else the ones the head's own setup steps vendor.
     // gate: none
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves the vendored tests and a built binary into the overlay"
+    )]
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["-C", &self.conf.dir, "rev-parse", "--show-toplevel"]).unwrap_or_default();
         let known = [

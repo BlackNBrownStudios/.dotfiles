@@ -35,6 +35,23 @@ pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The mark a clipped text ends in, on every screen.
+const CLIP_MARK: &str = "...";
+
+/// `text` at most `max` characters, the last three `...` when it was longer: the one clip every
+/// screen and log row uses, cut by characters, never in the middle of one. A `max` under the mark's
+/// width cuts with no mark.
+pub fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    if max < CLIP_MARK.len() {
+        return text.chars().take(max).collect();
+    }
+    let head: String = text.chars().take(max - CLIP_MARK.len()).collect();
+    format!("{head}{CLIP_MARK}")
+}
+
 /// An intake line's words without any `#tag`, case, spacing and punctuation folded, so the outbox
 /// line, the inbox line it moved to and the line the sweep filed are one subject. Triage tags a
 /// line as it moves it (`#of/<epic>`, a priority), so a key that kept the tags left every such
@@ -93,7 +110,17 @@ pub fn without_comments(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::fold_line;
+    use super::{clip, fold_line};
+
+    #[test]
+    fn a_clip_is_at_most_max_and_ends_in_one_mark() {
+        assert_eq!(clip("short", 10), "short");
+        assert_eq!(clip("exactly10!", 10), "exactly10!");
+        assert_eq!(clip("abcdefghijkl", 10), "abcdefg...");
+        assert_eq!(clip("h\u{e9}llo w\u{f6}rld", 8), "h\u{e9}llo...");
+        assert_eq!(clip("abcdef", 2), "ab");
+        assert_eq!(clip("", 0), "");
+    }
 
     #[test]
     fn a_marker_comment_folds_out_like_a_tag() {
