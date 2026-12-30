@@ -51,7 +51,7 @@ git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev
 const IN_DIR: &str = r#"cd "$1" && eval "$2""#; // mechanism: the host's shell script
 
 /// What the item's task asks for.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Job {
     pub repo: String,
     pub sha: String,
@@ -121,8 +121,7 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
             sha: sha.into(),
             step: step.into(),
             pull: format!(r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {pull}"#),
-            check: false,
-            check_only: false,
+            ..Default::default()
         });
     }
     if let Some((repo, sha, step)) = lines().find_map(after_merge) {
@@ -142,7 +141,7 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
 }
 
 /// One host of a PLAY RECAP.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Recap {
     pub host: String,
     pub changed: u64,
@@ -159,10 +158,9 @@ impl Recap {
     }
     /// A plain inventory name, the only kind put in the eval'd --limit.
     fn plain(&self) -> bool {
-        !self.host.is_empty()
-            && self
-                .host
-                .chars()
+        let h = &self.host;
+        !h.is_empty()
+            && h.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
     }
 }
@@ -184,9 +182,7 @@ pub fn recap(log: &str) -> Option<Vec<Recap>> {
         }
         let mut r = Recap {
             host: f[0].into(),
-            changed: 0,
-            failed: 0,
-            unreachable: 0,
+            ..Default::default()
         };
         for kv in &f[2..] {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
@@ -438,10 +434,8 @@ fn task_of(slug: &str) -> String {
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     );
-    if rc != 0 {
-        return String::new();
-    }
     crate::json::parse(&out)
+        .filter(|_| rc == 0)
         .map(|v| v.str_at("task").to_string())
         .unwrap_or_default()
 }
@@ -521,12 +515,7 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 /// What the check run leaves to do: the recap hosts it left unapplied, what runs after it, the WORKED text and its exit.
-struct Plan {
-    skipped: Vec<Recap>,
-    apply: String,
-    worked: String,
-    rc: i32,
-}
+struct Plan(Vec<Recap>, String, String, i32);
 
 /// Runs the check when the job has one and plans the apply from its recap; Err is the exit of a failed run.
 fn plan(run: &Run, dir: &str, job: &Job) -> Result<Plan, i32> {
@@ -576,12 +565,7 @@ fn plan(run: &Run, dir: &str, job: &Job) -> Result<Plan, i32> {
             apply = format!("{step} --limit {}", passed.join(","));
         }
     }
-    Ok(Plan {
-        skipped,
-        apply,
-        worked,
-        rc,
-    })
+    Ok(Plan(skipped, apply, worked, rc))
 }
 
 /// The job from its live check on.
@@ -600,12 +584,7 @@ fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
         ));
     }
     let step = &job.step;
-    let Plan {
-        skipped,
-        apply,
-        worked,
-        rc,
-    } = match plan(run, dir, job) {
+    let Plan(skipped, apply, worked, rc) = match plan(run, dir, job) {
         Ok(p) => p,
         Err(code) => return code,
     };
