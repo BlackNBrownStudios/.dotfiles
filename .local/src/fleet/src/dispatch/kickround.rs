@@ -100,17 +100,6 @@ pub struct Round {
     pub acct_pending: String,
     /// LAUNCHING_ACCT: the launches a kick serve's round still has running, in the same form.
     pub launching_acct: String,
-    /// NO_ROUTE and NO_ROOM: the items no source with room took, and the account words why.
-    pub no_route: Vec<String>,
-    pub no_room: String,
-    /// room_held, QUEUE_HELD and CHECKOUT_HELD: what held the room read's picks, a queue item the pass could
-    /// start, and a checkout this machine lacks.
-    pub room_held: String,
-    pub queue_held: String,
-    pub checkout_held: String,
-    /// room_picks and room_reads: the room read's starts and the account reads the picks kept.
-    pub room_picks: i64,
-    pub room_reads: String,
     /// HELD_FALLS_THROUGH, TRAINEE_PASS, BATCH_PASS and FLOOR_QUIET: the pass's floor and what it does with a held pick.
     pub held_falls_through: bool,
     pub trainee_pass: bool,
@@ -193,14 +182,15 @@ fn route_env(pass: &Pass) -> Vec<(&'static str, String)> {
 }
 
 /// lib/hosts.sh:19 `place_store` <store op> [args] -> an op over the machine table: the last probe_hosts, the
-/// pass's starts since, and the caller's own locals (place.rs). Err when the op refused the call or the
-/// table is unreadable; the op's own exit 1 is an answer, in the text.
+/// pass's starts since, and the caller's own locals (place.rs). Err when the op failed (any exit but its
+/// answers 0 and 1, so a caller's hold gate fails closed); the op's own exit 1 is an answer, in the text.
 pub fn place_store(pass: &mut Pass, args: &[&str]) -> Result<String, String> {
     let ran = place_call(pass, args).run();
-    if ran.rc == crate::EX_USAGE {
+    if !matches!(ran.rc, 0 | 1) {
         return Err(format!(
-            "store {}: {}",
+            "store {} exited {}: {}",
             args.first().unwrap_or(&""),
+            ran.rc,
             ran.err.trim()
         ));
     }
@@ -286,7 +276,7 @@ pub fn start_units(pass: &mut Pass, item: &str, host: &str, sign: i64) {
 /// it is BLOCKED now.
 pub fn held_settle(pass: &mut Pass, why: &str) -> Result<(), String> {
     if pass.round.held_falls_through {
-        pass.round.queue_held = why.to_owned();
+        pass.run.queue_held = why.to_owned();
         say("fleet-dispatch", why);
     } else {
         settle(pass, "BLOCKED", why)?;
@@ -298,11 +288,11 @@ pub fn held_settle(pass: &mut Pass, why: &str) -> Result<(), String> {
 /// has no launch pending, as startrows.rs pick_stop decides from the round's facts.
 pub fn pick_stop(pass: &mut Pass) -> Result<(), String> {
     let r = &pass.round;
-    let no_route: Vec<&str> = r.no_route.iter().map(String::as_str).collect();
+    let no_route: Vec<&str> = pass.run.no_route.iter().map(String::as_str).collect();
     let (act, why) = stop_for(&PickStop {
         why: &r.pick_why,
         unrouted: r.unrouted,
-        no_room: &r.no_room,
+        no_room: &pass.run.no_room,
         no_route: &no_route,
         started: r.n,
         quiet: r.floor_quiet,
@@ -314,14 +304,14 @@ pub fn pick_stop(pass: &mut Pass) -> Result<(), String> {
     } else {
         why.clone()
     };
-    pass.round.room_held = held.clone(); // what held the room read's picks (room_flush)
+    pass.run.room_held = held.clone(); // what held the room read's picks (room_flush)
     match act {
         Stop::Say => say("fleet-dispatch", &why),
         Stop::Noop => {
             settle(pass, "NOOP", &why)?;
         }
         Stop::Checkout => {
-            pass.round.checkout_held = why.clone();
+            pass.run.checkout_held = why.clone();
             say("fleet-dispatch", &why);
         }
         Stop::Held => held_settle(pass, &held)?,
@@ -342,7 +332,12 @@ pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
     if pass.dry || pass.round.trainee_pass || pass.round.items.is_empty() {
         return Ok(());
     }
-    let ttl = pass.pace.lane_ttl.parse::<i64>().unwrap_or(0);
+    let ttl = pass.pace.lane_ttl.parse::<i64>().map_err(|_| {
+        format!(
+            "LANE_FALLBACK_TTL {:?} is no number of seconds",
+            pass.pace.lane_ttl
+        )
+    })?;
     let drop = held::claude_only_of(
         &pass.round.items,
         &pass.pace.lane_cache,
@@ -387,12 +382,12 @@ pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
         ),
     );
     // One entry a pass: a pass's later start_items (the fill's) replaces an earlier one's.
-    let r = &mut pass.round;
-    r.no_route.retain(|e| !e.ends_with(CLAUDE_ONLY_NO_ROUTE));
-    r.no_route
+    let run = &mut pass.run;
+    run.no_route.retain(|e| !e.ends_with(CLAUDE_ONLY_NO_ROUTE));
+    run.no_route
         .push(format!("{k} item{pl}{CLAUDE_ONLY_NO_ROUTE}"));
-    r.no_room = why;
-    r.unrouted = true;
+    run.no_room = why;
+    pass.round.unrouted = true;
     Ok(())
 }
 
@@ -406,9 +401,16 @@ pub(crate) fn claude_only_skip(pass: &mut Pass) -> Result<(), String> {
 /// the trainee lane and the cluster. Each held item gets its item_skip record (and a dry pass's "waits" line),
 /// and one OOM-killed here that no worker takes asks the human once (oom_ask, ar-11286).
 pub fn pick_item(pass: &mut Pass, items: &[Value]) -> Result<i32, String> {
+    // SELF_PACE, PLACE_ITEM and PICK_ITEMS are pick_item's locals: no later op reads this pick's
     let kept = Acct::clear(pass);
+    let (own, pace) = (
+        pass.place.items.clone(),
+        std::mem::take(&mut pass.place.self_pace),
+    );
+    let item = std::mem::take(&mut pass.pace.place_item);
     let rc = pick_read(pass, items);
     kept.restore(pass);
+    (pass.place.items, pass.place.self_pace, pass.pace.place_item) = (own, pace, item);
     rc
 }
 
@@ -517,9 +519,13 @@ pub fn round_picks(pass: &mut Pass) -> Result<i32, String> {
     // START_PENDING and PICK_ACCT_ROWS are the round's own: the bash's locals.
     let pending = std::mem::take(&mut pass.pace.start_pending);
     let rows = std::mem::take(&mut pass.pace.pick_acct_rows);
-    pass.round.acct_pending = pass.round.launching_acct.clone();
+    let pending_acct = std::mem::replace(
+        &mut pass.round.acct_pending,
+        pass.round.launching_acct.clone(),
+    );
     pass.round.picks.clear();
     let rc = picks_loop(pass);
+    pass.round.acct_pending = pending_acct; // CLAUDE_ACCT_PENDING is `local -x`: gone with the round
     pass.pace.start_pending = pending;
     pass.pace.pick_acct_rows = rows;
     rc
@@ -630,7 +636,8 @@ fn start_picked(pass: &mut Pass, picked: &str) -> Result<Option<i32>, String> {
     let host = pass.round.picks[i].host.clone();
     pass.round.picks[i].it = picked.to_owned();
     start_units(pass, picked, &host, -1);
-    pass.round.room_picks += 1; // the room read's starts: what it owed (room_flush)
+    let owed: i64 = pass.run.room_picks.parse().unwrap_or(0);
+    pass.run.room_picks = (owed + 1).to_string(); // the room read's starts: what it owed (room_flush)
     pass.pace.start_pending += 1;
     let pick = &pass.round.picks[i];
     let line = format!("{}\t{}\n", pick.harness, pick.acct);
@@ -665,12 +672,12 @@ pub(crate) fn start_round_pick(pass: &mut Pass) -> Result<i32, String> {
     ));
     // none made: each read runs live
     pass.round.pick_share = std::fs::create_dir_all(&dir).ok().map(|()| dir.clone());
-    pass.pace.pick_share = Some(HashMap::new());
+    pass.pace.pick_share = pass.round.pick_share.is_some().then(HashMap::new);
     let rc = round_picks(pass);
     pass.pace.pick_share = None;
     if let Some(dir) = pass.round.pick_share.take() {
         let reads = std::fs::read_to_string(dir.join("acct-base.reads")).unwrap_or_default();
-        pass.round.room_reads += &format!("{reads}\n");
+        pass.run.room_reads += &format!("{}\n", reads.trim_end_matches('\n'));
         let _ = std::fs::remove_dir_all(&dir);
     }
     rc
@@ -706,7 +713,7 @@ mod tests {
         let mut pass = Pass::default();
         pass.round.held_falls_through = true;
         held_settle(&mut pass, "held").unwrap();
-        assert_eq!(pass.round.queue_held, "held");
+        assert_eq!(pass.run.queue_held, "held");
     }
 
     #[test]
