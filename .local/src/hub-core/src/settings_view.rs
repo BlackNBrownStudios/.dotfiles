@@ -146,7 +146,6 @@ pub fn keys(rows: &[&SettingRow], view: Option<Summary>) -> Vec<Part> {
         Col::new("source", "source", false, 2).capped(28).pill(),
         Col::new("by", "by", false, 6).named(),
         Col::new("since", "since", false, 5).named(),
-        // the web's view draws its columns alone, so the key rides in the setting's tip there
         Col::new("key", "key", false, 4).capped(44),
     ];
     let head = view.as_ref().map(|v| Head {
