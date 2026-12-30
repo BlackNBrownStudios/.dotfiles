@@ -11,13 +11,11 @@
 //!
 //! Exit 2, printing nothing, when stdin is not that JSON: no verdict, never a red or a green.
 //!
-//! Two more read GitHub beside the rollup ([`crate::pr_ci::jobs`]); `<owner/repo>` may be gh's
+//! One more reads GitHub beside the rollup ([`crate::pr_ci::jobs`]); `<owner/repo>` may be gh's
 //! `{owner}/{repo}`, read in the cwd's checkout:
 //!
 //! - `steps <owner/repo>`: the PR JSON on stdin with each failed Actions job given `stepCount` and
 //!   `pullCut`, for `infra`; exit 2, printing nothing, when a read fails or decides the verdict
-//! - `regate <owner/repo> <red job ids>`: exit 0 when every red is the merge gate's re-gate, 1 a
-//!   code red, 2 no verdict
 
 use super::usage;
 use crate::json;
@@ -31,16 +29,9 @@ pub fn run(args: &[String]) -> i32 {
     let verb = match args {
         [v] if VERBS.contains(&v.as_str()) => v.as_str(),
         [v, repo] if v == "steps" => return steps(repo, &crate::stdin()),
-        [v, repo, ids] if v == "regate" => {
-            return match jobs::regate("", repo, ids, &Settings::from_env()) {
-                Some(true) => 0,
-                Some(false) => 1,
-                None => 2,
-            }
-        }
         _ => {
             let verbs = VERBS.join(", ");
-            let more = "or steps <owner/repo>, or regate <owner/repo> <red job ids>";
+            let more = "or steps <owner/repo>";
             return usage(&format!("pr-ci: one verb of {verbs}, {more}"));
         }
     };

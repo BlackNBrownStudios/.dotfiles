@@ -1,17 +1,8 @@
 //! A repo's PR-store list read as a pass needs it: the rows `prs_for` prints and the files the
-//! PR-queue reads take (prs.rs), plus the cells over a session's own PRs. Each read is the jq the
+//! PR reads take (prs.rs), plus the cells over a session's own PRs. Each read is the jq the
 //! bash ran, so an item of a type jq would refuse fails the read as jq did.
 
-use crate::ere::Ere;
 use crate::json::{self, Value};
-
-/// The labels and train branch prefix a fill sorts open PRs by; an empty one skips its file.
-pub struct Labels<'a> {
-    pub train: &'a str,
-    pub queue: &'a str,
-    pub urgent: &'a str,
-    pub slot: &'a str,
-}
 
 /// Every JSON value in `text`, or why one is not JSON.
 pub(super) fn values(text: &str) -> Result<Vec<Value>, String> {
@@ -65,78 +56,6 @@ fn open(v: &Value) -> Vec<&Value> {
         .collect()
 }
 
-/// `(.labels // []) | index($l) != null`: an array holds it as an item, a string as a substring.
-fn has_label(pr: &Value, l: &str) -> Result<bool, String> {
-    match pr.at("labels") {
-        Value::Null | Value::Bool(false) => Ok(false),
-        Value::Arr(a) => Ok(a.iter().any(|x| x.as_str() == Some(l))),
-        Value::Str(s) => Ok(s.contains(l)),
-        other => Err(format!("cannot index {}", other.to_json())),
-    }
-}
-
-/// jq's `[scan("#([0-9]+)")[0]]`: the number of every `#N` in `title`.
-fn refs(title: &str) -> Vec<&str> {
-    let re = Ere::new("#([0-9]+)");
-    let (mut out, mut at) = (Vec::new(), 0);
-    while let Some(c) = re.captures(&title[at..]) {
-        let (Some((_, end)), Some((s, e))) = (c[0], c[1]) else {
-            break;
-        };
-        out.push(&title[at + s..at + e]);
-        at += end.max(1);
-    }
-    out
-}
-
-/// The open trains: `number TAB head TAB member numbers` of each open PR whose branch starts
-/// with the train prefix, the members read from its title.
-fn trains(vals: &[Value], prefix: &str) -> Result<Vec<String>, String> {
-    let (empty, dash) = (Value::Str(String::new()), Value::Str("-".into()));
-    let mut out = Vec::new();
-    for pr in vals.iter().flat_map(open) {
-        let b = pr
-            .or("branch", &empty)
-            .as_str()
-            .ok_or("startswith on a non-string")?;
-        if !b.starts_with(prefix) {
-            continue;
-        }
-        let title = pr
-            .or("title", &empty)
-            .as_str()
-            .ok_or("scan on a non-string")?;
-        out.push(format!(
-            "{}\t{}\t{}",
-            json::tsv_cell(pr.at("number"))?,
-            json::tsv_cell(pr.or("head_sha", &dash))?,
-            json::tsv_escape(&refs(title).join(" "))
-        ));
-    }
-    Ok(out)
-}
-
-/// The open PRs carrying the queue label, urgent first, then by number, within each store value.
-fn queued(vals: &[Value], l: &Labels) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for v in vals {
-        let mut keyed = Vec::new();
-        for pr in open(v) {
-            if has_label(pr, l.queue)? {
-                let urgent = !l.urgent.is_empty() && has_label(pr, l.urgent)?;
-                let key = Value::Arr(vec![Value::Bool(!urgent), pr.at("number").clone()]);
-                keyed.push((key, pr.at("number").text()));
-            }
-        }
-        out.extend(
-            json::sort_by(keyed, |(k, _)| k.clone())
-                .into_iter()
-                .map(|(_, n)| n),
-        );
-    }
-    Ok(out)
-}
-
 /// The number of each open PR `keep` holds for.
 fn numbers(
     vals: &[Value],
@@ -147,26 +66,6 @@ fn numbers(
         if keep(pr)? {
             out.push(pr.at("number").text());
         }
-    }
-    Ok(out)
-}
-
-/// `number TAB slug` of each open PR's first `Item:` slug (the store's `items`).
-fn items(vals: &[Value]) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for pr in vals.iter().flat_map(open) {
-        let first = match pr.at("items") {
-            Value::Arr(a) if a.is_empty() => continue,
-            Value::Arr(a) => &a[0],
-            Value::Null | Value::Bool(false) => continue,
-            v if !matches!(v, Value::Bool(_)) && v.len() == 0.0 => continue,
-            v => return Err(format!("cannot index {} with 0", v.to_json())),
-        };
-        out.push(format!(
-            "{}\t{}",
-            json::tsv_cell(pr.at("number"))?,
-            json::tsv_cell(first)?
-        ));
     }
     Ok(out)
 }
@@ -203,10 +102,9 @@ fn land(
 }
 
 /// The rows of a repo's PR list (`text`, the store's JSON), with its files written beside `key`:
-/// trains, queued, slot, mq, items and bases, the first three skipped when their label is empty.
-/// Err when the list is not the store's (then nothing is written); Ok carries the rows and the
+/// mq and bases. Err when the list is not the store's (then nothing is written); Ok carries the rows and the
 /// files it could not read, by the name `fills::store_fill` reports them.
-pub fn fill(key: &str, text: &str, l: &Labels) -> Result<(Vec<String>, Vec<&'static str>), String> {
+pub fn fill(key: &str, text: &str) -> Result<(Vec<String>, Vec<&'static str>), String> {
     let vals = values(text)?;
     let mut rows = Vec::new();
     for v in &vals {
@@ -215,23 +113,8 @@ pub fn fill(key: &str, text: &str, l: &Labels) -> Result<(Vec<String>, Vec<&'sta
         }
     }
     let mut bad = Vec::new();
-    if !l.train.is_empty() {
-        bad.extend(land(key, "trains", trains(&vals, l.train), "trains"));
-    }
-    if !l.queue.is_empty() {
-        bad.extend(land(key, "queued", queued(&vals, l), "labels"));
-    }
-    if !l.slot.is_empty() {
-        bad.extend(land(
-            key,
-            "slot",
-            numbers(&vals, |p| has_label(p, l.slot)),
-            "labels",
-        ));
-    }
     let mq = numbers(&vals, |p| Ok(p.at("merge_queue") == &Value::Bool(true)));
     bad.extend(land(key, "mq", mq, "merge queue"));
-    bad.extend(land(key, "items", items(&vals), "items"));
     bad.extend(land(key, "bases", merged_bases(&vals), "bases"));
     Ok((rows, bad))
 }
@@ -301,13 +184,6 @@ mod tests {
     use super::*;
     use crate::test_util::Scratch;
 
-    const LABELS: Labels = Labels {
-        train: "train/",
-        queue: "queued",
-        urgent: "urgent",
-        slot: "slot",
-    };
-
     fn read(s: &Scratch, ext: &str) -> String {
         std::fs::read_to_string(s.0.join(format!("k.{ext}"))).unwrap_or_else(|_| "absent".into())
     }
@@ -317,64 +193,33 @@ mod tests {
         let s = Scratch::new("prs-fill");
         let k = s.0.join("k").display().to_string();
         let list = r#"[
-          {"branch":"train/1","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","title":"train: #7 and #8"},
-          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","labels":["queued"],"merge_queue":true,"items":["ar-9"]},
-          {"number":7,"state":"OPEN","labels":["queued","urgent","slot"],"items":[]},
-          {"branch":"b","number":5,"state":"MERGED","base":"main","labels":["queued"],"items":["ar-5"]}
+          {"branch":"c","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":""},
+          {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","merge_queue":true},
+          {"number":7,"state":"OPEN"},
+          {"branch":"b","number":5,"state":"MERGED","base":"main"}
         ]"#;
-        let (rows, bad) = fill(&k, list, &LABELS).unwrap();
-        assert_eq!(rows[0], "train/1\t30\tOPEN\tPASS\th30\t");
+        let (rows, bad) = fill(&k, list).unwrap();
+        assert_eq!(rows[0], "c\t30\tOPEN\tPASS\th30\t");
         assert_eq!(
             rows[2], "-\t7\tOPEN\t\t-\t",
             "a missing branch and head read -"
         );
         assert!(bad.is_empty());
-        assert_eq!(read(&s, "trains"), "30\th30\t7 8\n");
-        assert_eq!(read(&s, "queued"), "7\n9\n", "urgent first, then by number");
-        assert_eq!(read(&s, "slot"), "7\n");
         assert_eq!(read(&s, "mq"), "9\n");
         assert_eq!(read(&s, "bases"), "5\tmain\n", "merged PRs only");
-        assert_eq!(
-            read(&s, "items"),
-            "9\tar-9\n",
-            "open PRs only, an empty list none"
-        );
     }
 
     #[test]
     fn a_list_jq_refuses_fails_whole_and_a_file_it_refuses_is_named_and_empty() {
         let s = Scratch::new("prs-fill-bad");
         let k = s.0.join("k").display().to_string();
+        assert!(fill(&k, "[1]").is_err(), "an item that is no object");
+        assert!(fill(&k, "[{}] {").is_err(), "a value that is not JSON");
         assert!(
-            fill(&k, "[1]", &LABELS).is_err(),
-            "an item that is no object"
-        );
-        assert!(
-            fill(&k, "[{}] {", &LABELS).is_err(),
-            "a value that is not JSON"
-        );
-        assert!(
-            fill(&k, r#"[{"number":[1]}]"#, &LABELS).is_err(),
+            fill(&k, r#"[{"number":[1]}]"#).is_err(),
             "a cell @tsv refuses"
         );
         assert_eq!(read(&s, "mq"), "absent", "a failed list writes nothing");
-        let skip = Labels {
-            train: "",
-            queue: "",
-            urgent: "",
-            slot: "",
-        };
-        let list = r#"[{"number":1,"state":"OPEN","items":"x"}]"#;
-        let (rows, bad) = fill(&k, list, &skip).unwrap();
-        assert_eq!((rows.len(), bad), (1, vec!["items"]));
-        assert_eq!(read(&s, "items"), "");
-        assert_eq!(
-            read(&s, "trains"),
-            "absent",
-            "an empty label skips its file"
-        );
-        let (_, bad) = fill(&k, r#"[{"number":1,"state":"OPEN","labels":7}]"#, &LABELS).unwrap();
-        assert_eq!(bad, vec!["labels", "labels"]);
     }
 
     #[test]

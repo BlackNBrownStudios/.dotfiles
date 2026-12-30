@@ -1,9 +1,9 @@
 # Test suite for the tmux and shell surfaces.
 #
-# Three tiers, cheapest first:
-#   unit   sourced bash functions, no subprocess          ~1s   host-safe
-#   integ  the `$SELF --verb` contract, as a subprocess    ~5s   host-safe
-#   ui     driven through a real tmux server               ~1-2min  CONTAINER ONLY
+# Three tiers, cheapest first (each one's cost bar: .config/test-tiers/cost.conf):
+#   unit   sourced bash functions, no subprocess          host-safe
+#   integ  the `$SELF --verb` contract, as a subprocess    host-safe
+#   ui     driven through a real tmux server               CONTAINER ONLY
 #
 # The first two tiers never start a tmux server, so they run anywhere -- they are CI's `fast`
 # job (an agent session runs one named file of them at most on the workstation). The ui tier starts

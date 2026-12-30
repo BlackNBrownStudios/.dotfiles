@@ -20,6 +20,8 @@
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
 #                                   dotfiles-drift gives a merge before it counts it as BEHIND
+#   dotfiles-autopull --passes      print the most passes a fetched merge waits on before its checkout moves:
+#                                   how many foreground --now passes deploy-step runs while a cut build holds it
 #
 # Stow serves the main checkouts, so a merged change is live only once its checkout moves, and a
 # file it adds or moves to the other repo only once it has a link: every pass, moved or not (another
@@ -134,6 +136,8 @@ export DOTFILES_AUTOPULL_BIN="$BIN_DIR" DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR"
 AUTOPULL_SELF=$(readlink -f "${BASH_SOURCE[0]}")
 # shellcheck source=../src/dotfiles-autopull/lib/after-round.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/after-round.sh"   # after_round, after_head, after_installed
+# shellcheck source=../src/dotfiles-autopull/lib/served.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/served.sh"   # served_first, after_turn
 # shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
@@ -144,7 +148,10 @@ LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long 
 # to one more pass (give_way), whose staged builds take one more budget, and a cut build holds the checkout
 # for up to HOLD_PASSES more passes (hold_checkout), each with a budget of its own, before the move.
 HOLD_PASSES=3 # measured: ctl-hel1 cut at most 2 pre-merge builds in a row (14 cuts, autopull.log 2026-12-16..19), plus one
-[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + (HOLD_PASSES + 2) * BUILD_SECS))"; exit 0; }
+# The most passes a fetched merge waits on before its checkout moves: its own, one it gave way to, and each held pass.
+PASSES=$((HOLD_PASSES + 2))
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + PASSES * BUILD_SECS))"; exit 0; }
+[ "${1:-}" = --passes ] && { echo "$PASSES"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
@@ -356,7 +363,8 @@ rust_crates() {
     [ -n "${bins[$key]+x}" ] || order+=("$key")
     bins[$key]+="${bins[$key]:+ }${t##*/}"
   done < <(rust_targets "$1" "$2")
-  for key in ${order[@]+"${order[@]}"}; do printf '%s\t%s\t%s\n' "${key%%$'\t'*}" "${bins[$key]}" "${key#*$'\t'}"; done
+  for key in ${order[@]+"${order[@]}"}; do printf '%s\t%s\t%s\n' "${key%%$'\t'*}" "${bins[$key]}" "${key#*$'\t'}"; done |
+    if [ "$2" = after ]; then served_first; else cat; fi
 }
 
 # sync_tree <sha> -> the build tree's sources ($BUILD_TREE/src) at <sha> of the public checkout, by
@@ -385,19 +393,19 @@ sync_tree() {
 # member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
 # 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
+  local rev crate bins member b rel out rc left deadline how key new crates pkgs='' synced='' i=0 again=0 once='' moved='' todo=()
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
   [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
+  mapfile -t todo <<<"$crates"
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   key=$(build_key "$rev") # after the PATH line: it reads rustc's version
-  local synced=''
-  while IFS=$'\t' read -r crate bins member; do
-    [ -n "$crate" ] || continue
-    [ "$2" != after ] || after_head "$1"
+  while [ "$i" -lt "${#todo[@]}" ]; do
+    IFS=$'\t' read -r crate bins member <<<"${todo[i++]}" && [ -n "$crate" ] || continue
+    [ "$2" != after ] || after_turn "$1" || continue
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -441,7 +449,7 @@ build_at() {
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
-  done <<<"$crates"
+  done </dev/null
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked

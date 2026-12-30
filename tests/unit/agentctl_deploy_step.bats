@@ -25,10 +25,14 @@ setup() {
 jq -n --rawfile t "$SANDBOX/task" '{task: $t}'
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
-  # dotfiles-autopull --now <dir>: logs its call and fast-forwards <dir> to $SANDBOX/pull.to when that is set.
+  # dotfiles-autopull --passes: 3. --now <dir>: logs its call, fetches when <dir> has a remote, and fast-forwards
+  # <dir> to $SANDBOX/pull.to when that is set, except in the first $SANDBOX/holds passes (a cut build held it).
   cat > "$SANDBOX/bin/dotfiles-autopull" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" = --passes ] && { echo 3; exit 0; }
 echo "$*" >> "$SANDBOX/pulls"
+[ -z "$(git -C "$2" remote)" ] || git -C "$2" fetch -q
+[ "$(wc -l < "$SANDBOX/pulls")" -gt "$(cat "$SANDBOX/holds" 2>/dev/null || echo 0)" ] || exit 0
 [ ! -e "$SANDBOX/pull.to" ] || git -C "$2" merge -q --ff-only "$(cat "$SANDBOX/pull.to")"
 EOF
   chmod +x "$SANDBOX/bin/dotfiles-autopull"
@@ -72,7 +76,7 @@ task() { printf 'Run the step.\n%s#42 (merge %s) left this step for once its cha
   assert_failure 1
   assert_output --partial 'FAILED: the change is not live on state'
   assert [ ! -e "$CHECKOUT/ran.txt" ]
-  # it pulled once before giving up
+  # it pulled once: no upstream holds the merge, so no pass could move the checkout to it
   assert_equal "$(cat "$SANDBOX/pulls")" "--now $CHECKOUT"
 }
 
@@ -89,6 +93,31 @@ task() { printf 'Run the step.\n%s#42 (merge %s) left this step for once its cha
   run "$STEP_BIN" after-deploy-42-x
   assert_success
   assert [ ! -e "$SANDBOX/pulls" ]
+}
+
+# ar-12450: #7619's step ran one pass and failed while a cut pre-merge build held ~/.dotfiles behind the merge.
+@test "a stowed checkout a cut build holds behind the merge runs pass after pass until it moves, then the step runs" {
+  tip=$(upstream)
+  echo "$tip" > "$SANDBOX/pull.to"
+  echo 2 > "$SANDBOX/holds"
+  task 'touch ran.txt' "$tip"
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  assert [ -e "$CHECKOUT/ran.txt" ]
+  assert_equal "$(wc -l < "$SANDBOX/pulls")" 3
+  assert_output --partial "short of merge $tip its upstream holds, after pass 1 of 3: running the next"
+  assert_output --partial "after pass 2 of 3: running the next"
+  run grep -c 'running the next' "$AGENTCTL_INBOX/after-deploy-42-x.log"
+  assert_output 2
+  # NEGATIVE CONTROL: held past --passes, the checkout is not live, nothing runs, and it stops at the count
+  rm "$SANDBOX/pulls" "$CHECKOUT/ran.txt"
+  git -C "$CHECKOUT" reset -q --hard "$MERGE"
+  echo 5 > "$SANDBOX/holds"
+  run "$STEP_BIN" after-deploy-42-x
+  assert_failure 1
+  assert_output --partial 'FAILED: the change is not live on state'
+  assert [ ! -e "$CHECKOUT/ran.txt" ]
+  assert_equal "$(wc -l < "$SANDBOX/pulls")" 3
 }
 
 # ar-10657: a command step of a repo that is not stowed was a session, home-config's and platform's included.

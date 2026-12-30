@@ -636,7 +636,7 @@ fn pair_set(
 
 /// The items a model ran: a start stamped its model, a session worked it, or the gateway metered
 /// it. One none of these marks (returned before it started, dropped as done by another PR, worked
-/// by a script such as a merge train) ran on no model, so it is in no pairing, where `unrecorded`
+/// by a script) ran on no model, so it is in no pairing, where `unrecorded`
 /// would read it as a model the record lost.
 fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
     items.iter().filter(|v| {

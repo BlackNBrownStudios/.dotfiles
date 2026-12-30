@@ -936,10 +936,9 @@ mod tests {
         )
     }
 
-    const PATTERNS: [(Wait, &str); 2] = [(Wait::Gate, "ci-gate.sh"), (Wait::Test, "run.sh")];
+    const PATTERNS: [(Wait, &str); 2] = [(Wait::Gate, "agent-land"), (Wait::Test, "run.sh")];
 
-    const GATE: &str =
-        r#"{"command":"cd x && scripts/test/ci-gate.sh --pr 1","run_in_background":true}"#;
+    const GATE: &str = r#"{"command":"cd x && agent-land 1 --item x","run_in_background":true}"#;
 
     const TEST: &str = r#"{"command":"scripts/test/run.sh Foo","run_in_background":true}"#;
 
@@ -1068,7 +1067,7 @@ mod tests {
     #[test]
     fn time_use_a_foreground_gate_counts_and_ends_with_its_result() {
         let got = buckets(&[
-            call(0, "g", "Bash", r#"{"command":"scripts/test/ci-gate.sh"}"#),
+            call(0, "g", "Bash", r#"{"command":"agent-land 1"}"#),
             at(
                 10,
                 r#""type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g","content":"ok"}]}"#,
@@ -1088,12 +1087,7 @@ mod tests {
     #[test]
     fn time_use_a_monitor_event_does_not_end_its_watch_but_an_expiry_does() {
         let got = buckets(&[
-            call(
-                0,
-                "m",
-                "Monitor",
-                r#"{"command":"scripts/test/ci-gate.sh --pr 1"}"#,
-            ),
+            call(0, "m", "Monitor", r#"{"command":"agent-land 1 --item x"}"#),
             launched(0, "m", "taskId", "tm"),
             // An event, by task id and with no status: the watch stays open, gate, 10 + 10.
             notified(
@@ -1391,7 +1385,7 @@ mod tests {
                 .find(|(_, t)| command.contains(t))
                 .map(|(w, _)| *w)
         };
-        assert!(kind("scripts/test/ci-gate.sh --pr 1") == Some(Wait::Gate));
+        assert!(kind("scripts/test/suite.sh --classes Foo") == Some(Wait::Gate));
         // The playground's whole-nightly runner, a phase's proof run (2026-11-12 agent-6 read STALLED on it).
         assert!(kind("agentctl-playground-night --only test > night.log 2>&1") == Some(Wait::Test));
         assert!(kind("gh pr checks 12 --watch") == Some(Wait::Gate));

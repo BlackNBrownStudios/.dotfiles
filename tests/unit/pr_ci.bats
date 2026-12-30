@@ -144,22 +144,6 @@ STUB
   PATH=$BATS_TEST_TMPDIR/bin:$PATH
 }
 
-# 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
-# gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
-@test "pr-ci regate: 0 when every red job is red only on the re-gate line, 1 beside a real failure, 2 unread" {
-  gh_stub
-  ann 51 're-gate: main changed Assets/A.cs since run 9 tested abc123'
-  ann 52 'Expected 3 but was 4'
-  run pr_ci regate o/r 51
-  assert_success
-  run grep -c '^gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate$' "$BATS_TEST_TMPDIR/calls.log"
-  assert_output 1
-  run pr_ci regate o/r 51,52
-  assert_failure 1
-  run pr_ci regate o/r 53
-  assert_failure 2
-}
-
 @test "pr-ci steps: a Forgejo job passes through with no gh read, and stdin that is no PR's JSON is no verdict" {
   bats_require_minimum_version 1.5.0
   gh_stub

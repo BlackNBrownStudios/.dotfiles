@@ -4,9 +4,10 @@
 //! Two task shapes, both run on the tools host (its lease holder: rbw, the cluster login and the checkouts are
 //! there, ar-7584) in the repo's checkout (project-map.json):
 //! - After deploy: the line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <step>"
-//!   (agent-land deploy_steps). The step runs once the checkout holds the merge, pulled once when it does not:
-//!   dotfiles-autopull --now for the two stowed repos, where the checkout moving is the deploy, a fast-forward to
-//!   its upstream for any other (ar-10657). A step that needs a service's rollout too waits on it in its own
+//!   (agent-land deploy_steps). The step runs once the checkout holds the merge, pulled when it does not:
+//!   dotfiles-autopull --now for the two stowed repos, where the checkout moving is the deploy, again while a cut
+//!   build holds the checkout behind its upstream ([`AUTOPULL`], ar-12450); a fast-forward to its upstream for any
+//!   other (ar-10657). A step that needs a service's rollout too waits on it in its own
 //!   command, or fails into a session.
 //! - after-merge: the line "<owner/repo>#<N> (merge <sha>) changed ... leaves this step for every merge that
 //!   changes <paths>: <step>" (agent-land after_merge_add). The checkout is fast-forwarded to its upstream, the
@@ -40,8 +41,24 @@ const DROPPED: &str =
 /// a session's. Never `git pull`: it merges what FETCH_HEAD lists, and a second fetch in the checkout meanwhile
 /// (release-state's) adds its own line, so pull read two heads and refused (ar-10942).
 const FF: &str = r#"{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-only "@{u}"; } 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }; }"#; // mechanism: the host's shell script
-/// The stowed checkouts' own pull, which is their deploy.
-const AUTOPULL: &str = r#"dotfiles-autopull --now "$1" >/dev/null"#; // mechanism: the host's shell script
+/// The stowed checkouts' own pull, which is their deploy: a foreground pass, run again while the checkout lacks the
+/// merge its fetched upstream holds, up to the passes autopull says a merge waits on (--passes). A pass
+/// whose pre-merge build its budget cut holds the checkout and files a backstop pass (hold_checkout); the next
+/// foreground pass waits on the pass lock behind it, then resumes the build, so each round waits on a pass ending,
+/// never on a timer. An upstream without the merge gives a pass nothing to move, so it stops there.
+/// One pass ran and failed the live check on #7619's step while a cut build held the checkout (ar-12450).
+const AUTOPULL: &str = r#"i=0 n=''
+until git merge-base --is-ancestor "$2" HEAD 2>/dev/null; do
+  [ -n "$n" ] || n=$(dotfiles-autopull --passes 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo "dotfiles-autopull --passes printed no count: '$n'"; exit 1; }
+  [ "$i" -lt "$n" ] || break
+  if [ "$i" -gt 0 ]; then
+    git merge-base --is-ancestor "$2" '@{u}' 2>/dev/null || break
+    echo "$1 is at $(git rev-parse --short HEAD), short of merge $2 its upstream holds, after pass $i of $n: running the next" >&2
+  fi
+  i=$((i + 1))
+  dotfiles-autopull --now "$1" >/dev/null
+done"#; // mechanism: the host's shell script
 /// Live first: the checkout holds the merge after its shape's pull. Its own call, so the step's exit code is never
 /// mistaken for this check's. $1 the checkout, $2 the merge, $3 the pull.
 const LIVE: &str = r#"cd "$1" || { echo "no checkout at $1"; exit 1; }
@@ -113,14 +130,14 @@ pub fn job(slug: &str, task: &str) -> Result<Job, String> {
             return Err(unreadable(l));
         }
         let pull = match agent_core::names::basename(repo) {
-            ".dotfiles" | ".dotfiles-private" => AUTOPULL,
-            _ => FF,
+            ".dotfiles" | ".dotfiles-private" => AUTOPULL.to_string(),
+            _ => format!(r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {FF}"#),
         };
         return Ok(Job {
             repo: repo.into(),
             sha: sha.into(),
             step: step.into(),
-            pull: format!(r#"git merge-base --is-ancestor "$2" HEAD 2>/dev/null || {pull}"#),
+            pull,
             ..Default::default()
         });
     }
@@ -573,11 +590,14 @@ fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
     let host = &run.host;
     let log = run.log.display();
     let (rc, out) = run.capture(LIVE, &[dir, &job.sha, &job.pull]);
-    if rc != 0 {
+    if !out.is_empty() {
+        // Also on success: the passes it waited on say why the step ran late.
         let mut f = run.append();
         for l in out.split('\n') {
             tee(&mut f, l);
         }
+    }
+    if rc != 0 {
         return run.fail(&format!(
             "the change is not live on {host}: {}",
             out.replace('\n', " ")

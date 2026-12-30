@@ -50,8 +50,6 @@ pub struct Settings {
     pub review: Option<String>,
     /// PR_CI_HOOK_CUT_S: the seconds a job ran for a `pullCut: "hook"` to count as a cut.
     pub hook_cut_s: String,
-    /// PR_CI_REGATE: an ERE over a red job's failure lines that marks the merge gate's own re-gate.
-    pub regate: String,
     /// PR_CI_PULL_CUT: an ERE over a red job's failure lines that marks a cut the runners made.
     pub pull_cut: String,
     /// PR_CI_HOOK_CUT: an ERE over a red job's failure lines, the container hook's cut exec.
@@ -74,7 +72,6 @@ impl Settings {
             no_verdict: set("PR_CI_NO_VERDICT"),
             review: Some(set("REVIEW_CONTEXT")),
             hook_cut_s: set("PR_CI_HOOK_CUT_S"),
-            regate: set("PR_CI_REGATE"),
             pull_cut: set("PR_CI_PULL_CUT"),
             hook_cut: set("PR_CI_HOOK_CUT"),
             exec_cut: set("PR_CI_EXEC_CUT"),
@@ -319,8 +316,7 @@ impl<'a> Checks<'a> {
         !self.checks.is_empty() && self.reds().next().is_none()
     }
 
-    /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job
-    /// (fleet-sessions' gate_ci reads their steps for a gate-line-only red); `-` for no red.
+    /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job; `-` for no red.
     pub fn red(&self) -> String {
         dash(self.reds().map(|c| url_id(c, "/job/").unwrap_or("-")))
     }
@@ -483,9 +479,8 @@ mod tests {
         assert_eq!(own.no_verdict, "^Drop closed gates$");
         assert_eq!(own.review.as_deref(), Some("review"));
         assert_eq!(own.hook_cut_s, "600");
-        assert_eq!(own.regate, "^re-gate:[ ]");
         assert_eq!(own.hook_cut_slack, "5");
-        for ere in [&own.regate, &own.pull_cut, &own.hook_cut, &own.exec_cut] {
+        for ere in [&own.pull_cut, &own.hook_cut, &own.exec_cut] {
             assert!(!ere.is_empty() && Ere::new(ere).ok(), "{ere}");
         }
         let off = Settings::of(|k| (k == "PR_CI_NO_VERDICT").then(String::new));

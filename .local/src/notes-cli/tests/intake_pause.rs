@@ -486,6 +486,60 @@ fn a_split_moves_its_after_gate_onto_the_new_rows() {
     }
 }
 
+// ar-12444: ar-12333 was split off ar-11652 with `#after/ar-11652` in its own text, so the gate
+// move above put `#after/ar-12333` on ar-12333 itself and it and every row behind it never started.
+// A part of the split loses the gate on its parent and gains none, and the tag verb refuses a
+// self-gate.
+#[test]
+fn a_split_part_gated_on_its_parent_is_never_gated_on_itself() {
+    let h = Home::new();
+    h.big_row();
+    let gated = EXPORT.replacen("#size/s", "#size/s #after/dm-2", 1);
+    ok(&h.split(&SESSION, &[&gated, MENU]));
+    let board = h.tasks();
+    let part = board
+        .lines()
+        .find(|l| l.contains("the export stalls") && l.contains("#from/dm-2"))
+        .unwrap_or_else(|| panic!("no split part: {board}"));
+    assert!(!part.contains("#after/"), "{part}");
+
+    let o = h.run(
+        &[
+            "ptask",
+            "demo",
+            "--owner",
+            "agent",
+            "tag",
+            "dm-3",
+            "--add",
+            "after/dm-3",
+        ],
+        &SESSION,
+    );
+    assert!(
+        !o.status.success(),
+        "a self-gate was written: {}",
+        h.tasks()
+    );
+    assert!(String::from_utf8_lossy(&o.stderr).contains("cannot wait on itself"));
+    assert!(!h.tasks().contains("#after/dm-3"), "{}", h.tasks());
+    // NEGATIVE CONTROL: a gate on another row is still written.
+    ok(&h.run(
+        &[
+            "ptask",
+            "demo",
+            "--owner",
+            "agent",
+            "tag",
+            "dm-3",
+            "--add",
+            "after/dm-4",
+        ],
+        &SESSION,
+    ));
+    assert!(h.tasks().contains("#after/dm-4"), "{}", h.tasks());
+}
+
 #[test]
 fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
     const PORT: &str = "~/.agent/plans/_live/port.md";
@@ -571,7 +625,7 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
     let mut table = table;
     let rows = table["exemptions"].as_array_mut().expect("admission rows");
     for r in rows.iter_mut() {
-        if r["id"] == "notes-pause-split" {
+        if r["id"] == "notes-continue" {
             r["active"] = serde_json::Value::Bool(false);
         }
     }
@@ -592,4 +646,73 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
         "{}",
         h.tasks()
     );
+}
+
+/// Plants queue item `slug` in the test HOME's queue under `state` (`done/<day>` for a finished one),
+/// as agent-queue files it: `<stamp>-<slug>.md` with its `slug:` header.
+fn plant_item(h: &Home, state: &str, slug: &str) {
+    let dir = h.0.join(".agent/queue").join(state);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(format!("20261201-100000-{slug}.md")),
+        format!("slug: {slug}\nstatus: ok\n---\nbody\n"),
+    )
+    .unwrap();
+}
+
+/// Six unrelated faults at high, so no row twins another and the evidence gate passes each: only the
+/// pause decides them.
+const FAULTS: [&str; 6] = [
+    "fix(a1): the export drops its last page #high #why/runtime-fault #size/s",
+    "fix(a2): the lobby timer skips a second #high #why/runtime-fault #size/s",
+    "fix(a3): a reaped item restarts twice #high #why/runtime-fault #size/s",
+    "fix(a4): the sync log grows unbounded #high #why/runtime-fault #size/s",
+    "fix(a5): the theme switch loses its accent #high #why/runtime-fault #size/s",
+    "fix(a6): the dock badge never clears #high #why/runtime-fault #size/s",
+];
+
+/// `row`'s title as the board shows it.
+fn title(row: &str) -> &str {
+    row.split(": ")
+        .nth(1)
+        .and_then(|t| t.split(" #").next())
+        .unwrap()
+}
+
+#[test]
+fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
+    let h = Home::new();
+    h.pause();
+    let done_today = format!("done/{}", chrono::Local::now().format("%Y-%m-%d"));
+    let items = [
+        ("running", "dm-10"),
+        ("review", "dm-11"),
+        (done_today.as_str(), "dm-12"),
+        ("done/2020-01-01", "dm-13"),
+    ];
+    for (state, slug) in items {
+        plant_item(&h, state, slug);
+    }
+    let queue = h.0.join(".agent/queue").to_string_lossy().to_string();
+    let q = ("AGENT_QUEUE_DIR", queue.as_str());
+    // A follow-up of an item running, in review or landed today continues work under way:
+    // `notes-continue` passes it, the item read off the writer.
+    for (row, item) in FAULTS.iter().zip(["dm-10", "dm-11", "dm-12"]) {
+        ok(&h.add(&[("AGENT_QUEUE_ITEM", item), q, TRIAGE_OFF], &[], row));
+        assert!(h.tasks().contains(title(row)), "{item}: {}", h.tasks());
+    }
+    // NEGATIVE CONTROLS: an item done before today, an item the queue does not hold, and a session
+    // with no item each file a new want, which the pause still holds.
+    let writers = [
+        [("AGENT_QUEUE_ITEM", "dm-13"), q, TRIAGE_OFF],
+        [("AGENT_QUEUE_ITEM", "dm-99"), q, TRIAGE_OFF],
+        [SESSION[0], q, TRIAGE_OFF],
+    ];
+    for (row, env) in FAULTS[3..].iter().zip(writers) {
+        let o = h.add(&env, &[], row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("paused for intake"), "{err}");
+        assert!(!h.tasks().contains(title(row)), "{}", h.tasks());
+    }
 }

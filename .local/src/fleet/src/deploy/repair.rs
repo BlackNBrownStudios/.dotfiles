@@ -70,6 +70,10 @@ impl State {
     }
 
     /// A stow-unfolded submodule dir becomes one directory link; the per-file links go.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn collapse_unfold(&mut self, d: &str, src: &str, path: &str) -> bool {
         if !stow_unfold(d, src) {
             eprintln!(
@@ -158,6 +162,10 @@ impl State {
 
     /// FOLDED: the directory link at ~/<lp> becomes a directory of per-file links; runtime
     /// entries move out of the checkout, a build cache stays, twins of the other repo go.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn unfold(&mut self, lp: &str, repo: &str) -> bool {
         let h = home();
         let new = format!("{h}/{lp}.unfold-{}", self.stamp);
@@ -263,6 +271,10 @@ impl State {
     }
 
     /// RUNTIME: a directory link to an untracked checkout dir; the dir moves to where the link stood.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a deployed path aside and swaps the built one in"
+    )]
     fn move_runtime(&mut self, lp: &str, repo: &str) -> bool {
         let rd = format!("{repo}/{lp}");
         let spec = format!(":(literal){lp}");
@@ -308,43 +320,45 @@ impl State {
         self.fail()
     }
 
-    /// The repair of every finding, in order.
-    pub fn apply_all(&mut self) {
+    /// The repair of every finding, in order. True when one moved a SHARED entry of `~/.claude`
+    /// (a link row relinking settings.json): the account homes link one hop to the file main
+    /// resolved to when they were shared, so the caller re-shares them (ar-12446).
+    pub fn apply_all(&mut self) -> bool {
+        let mut reshare = false;
         for f in self.findings.clone() {
             let dir = self.dir_of(&f.owner);
             let src = self.src_of(&dir, &f.path);
-            match f.status {
+            let moved = match f.status {
                 "FOLDED" => {
                     let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
-                    self.unfold(&f.path, &repo);
+                    self.unfold(&f.path, &repo)
                 }
-                "MIRROR" => {
-                    self.convert(&f.phys, &src, &f.path);
+                "MIRROR" => self.convert(&f.phys, &src, &f.path),
+                "MISSING" => self.attach(&f.phys, &src, &f.path),
+                "ABSLINK" | "MISLINKED" => self.relink(&f.phys, &src, &f.path),
+                "STALE" => self.prune(&f.phys, &f.path),
+                "RUNTIME" => self.move_runtime(&f.path, &dir),
+                "UNBUILT" => {
+                    println!(
+                        "  unbuilt   ~/{}: only a build makes it run (dotfiles-autopull --now)",
+                        f.path
+                    );
+                    false
                 }
-                "MISSING" => {
-                    self.attach(&f.phys, &src, &f.path);
-                }
-                "ABSLINK" | "MISLINKED" => {
-                    self.relink(&f.phys, &src, &f.path);
-                }
-                "STALE" => {
-                    self.prune(&f.phys, &f.path);
-                }
-                "RUNTIME" => {
-                    self.move_runtime(&f.path, &dir);
-                }
-                "UNBUILT" => println!(
-                    "  unbuilt   ~/{}: only a build makes it run (dotfiles-autopull --now)",
-                    f.path
-                ),
-                _ => {}
-            }
+                _ => false,
+            };
+            reshare |= moved && crate::acct::link::shares(&f.path);
         }
+        reshare
     }
 }
 
 /// `mv from to` onto nothing; a relative link that would break on the move is pointed at its
 /// target absolutely.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a deployed path aside and swaps the built one in"
+)]
 fn move_entry(from: &str, to: &str) -> bool {
     if present(to) || !mkdir_parent(to) {
         return false;
@@ -545,6 +559,10 @@ fn build_unfolded(
 }
 
 /// The built directory replaces the directory link at `at`; the link is restored on failure.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "moves a deployed path aside and swaps the built one in"
+)]
 fn swap_in(at: &str, old: &str, new: &str) -> bool {
     if fs::rename(at, old).is_err() {
         return false;

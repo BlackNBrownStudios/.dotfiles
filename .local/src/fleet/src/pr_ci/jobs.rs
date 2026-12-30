@@ -1,8 +1,8 @@
 //! The gh reads beside a PR's rollup that its reading needs: a red job's failure annotations
-//! ([`failures`]), whether a red is only the merge gate's re-gate ([`regate`]), and each failed
+//! ([`failures`]), and each failed
 //! job's step count and pull verdict ([`steps`]), which [`super::Checks::infra`] reads as a cut.
 //! fleet-dispatch's own_parked_pr (dispatch/prreds.rs) and ci-lost-runner call them in process;
-//! `agent-core pr-ci steps|regate` is the same for anything else. `repo` may be gh's
+//! `agent-core pr-ci steps` is the same for anything else. `repo` may be gh's
 //! `{owner}/{repo}`, which gh resolves in `dir` (empty: this process's cwd).
 
 use super::{Checks, Settings};
@@ -93,31 +93,6 @@ fn compiled(pattern: &str) -> Result<Option<Ere>, ()> {
     }
     let e = Ere::new(pattern);
     e.ok().then_some(Some(e)).ok_or(())
-}
-
-/// Whether every red check (`ids`, the job ids pr-ci red prints, comma separated) is an Actions job
-/// whose failure annotations are all PR_CI_REGATE's: a re-gate red and nothing else, which only the
-/// merge gate's next run clears. Some(false), a code red, for a check that is no job (`-`), a job
-/// with no such line, any other line beside it, or PR_CI_REGATE off; None, no verdict, when gh
-/// cannot read a job's annotations or PR_CI_REGATE is no ERE.
-pub fn regate(dir: &str, repo: &str, ids: &str, set: &Settings) -> Option<bool> {
-    let Some(re) = compiled(&set.regate).ok()? else {
-        return Some(false);
-    };
-    let ids: Vec<&str> = ids.split([',', ' ']).filter(|s| !s.is_empty()).collect();
-    if ids.is_empty() {
-        return Some(false);
-    }
-    for id in ids {
-        if id == "-" {
-            return Some(false);
-        }
-        let msgs = failures(dir, repo, id)?;
-        if msgs.is_empty() || !msgs.iter().all(|m| re.is_match(m)) {
-            return Some(false);
-        }
-    }
-    Some(true)
 }
 
 /// What a failed job's annotations say of its red.
@@ -337,78 +312,6 @@ mod tests {
             json_values(r#"[{"m":"a ] \" ["}][] [{"m":"b"}]"#),
             [r#"[{"m":"a ] \" ["}]"#, "[]", r#"[{"m":"b"}]"#]
         );
-    }
-
-    // 2026-11-29: 21 of the last 40 playground heads fleet-dispatch gave a fix-ci try were red only on the merge
-    // gate's "re-gate: main changed" line, which the train's next gate clears and no fix can (ar-6427).
-    #[test]
-    fn a_job_red_only_on_the_merge_gates_re_gate_line_is_a_re_gate_across_pages() {
-        let set = settings();
-        let s = Script::new();
-        let line = "re-gate: main changed Assets/A.cs since run 9 tested abc123";
-        s.ok("check-runs/51/", &ann(&[line]));
-        // a page of notices first, the gate line on the next
-        let notices = format!(
-            "[{}]",
-            vec![r#"{"annotation_level":"notice","message":"n"}"#; 100].join(",")
-        );
-        s.ok("check-runs/52/", &format!("{notices}\n{}", ann(&[line])));
-        assert_eq!(regate("", "o/r", "51", &set), Some(true));
-        assert_eq!(regate("", "o/r", "51,52", &set), Some(true));
-        assert!(s.log().contains(
-            &"gh api repos/o/r/check-runs/51/annotations?per_page=100 --paginate".to_string()
-        ));
-    }
-
-    #[test]
-    fn a_re_gate_beside_a_real_failure_a_check_that_is_no_job_or_an_unread_job_is_no_re_gate() {
-        let set = settings();
-        let s = Script::new();
-        let line = "re-gate: main changed Assets/A.cs since run 9 tested abc123";
-        // NEGATIVE CONTROL: a test job red too, and the gate's aggregate line naming it
-        s.ok(
-            "check-runs/50/",
-            &ann(&[line, "a Checks job ended failure"]),
-        );
-        s.ok("check-runs/51/", &ann(&[line]));
-        s.ok("check-runs/52/", &ann(&["Expected 3 but was 4"]));
-        s.ok("check-runs/53/", &ann(&[]));
-        // a real failure on the second page, behind a page of re-gate lines
-        let gates = format!(
-            "[{}]",
-            vec![
-                r#"{"annotation_level":"failure","message":"re-gate: main changed Assets/A.cs"}"#;
-                100
-            ]
-            .join(",")
-        );
-        s.ok(
-            "check-runs/54/",
-            &format!("{gates}{}", ann(&["Expected 3 but was 4"])),
-        );
-        s.on("check-runs/99/", 1, "", "");
-        for (ids, want) in [
-            ("50", Some(false)),
-            ("51,52", Some(false)),
-            ("54", Some(false)),
-            ("53", Some(false)),
-            ("51,-", Some(false)),
-            ("-", Some(false)),
-            ("", Some(false)),
-            ("99", None),
-        ] {
-            assert_eq!(regate("", "o/r", ids, &set), want, "{ids}");
-        }
-        let off = Settings {
-            regate: String::new(),
-            ..settings()
-        };
-        assert_eq!(regate("", "o/r", "51", &off), Some(false));
-        let bad = Settings {
-            regate: "(".into(),
-            ..settings()
-        };
-        assert_eq!(regate("", "o/r", "51", &bad), None);
     }
 
     // ar-8164: a job GitHub failed having run no step (its runner lost before it began) read as a code red,
