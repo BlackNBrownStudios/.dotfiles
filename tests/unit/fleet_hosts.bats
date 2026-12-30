@@ -143,14 +143,14 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   assert_output hp-victus
 }
 
-@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue identity for a command that names no queue tool" {
+@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue item for a command that names no queue tool" {
   export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   mkdir -p "$HOME/.local/bin"
   printf '#!/bin/sh\necho "aq $CLAUDE_CODE_SESSION_ID $AGENT_QUEUE_ITEM"\n' > "$HOME/.local/bin/agent-queue"
   chmod +x "$HOME/.local/bin/agent-queue"
   run fleet_host_run razer-laptop sh -c 'cat; printf "[%s][%s] %s" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" "${PATH%%:*}"; exit 4' <<<'kept?'
   assert_failure 4
-  assert_output "[][] $HOME/.local/bin"
+  assert_output "[caller-session][] $HOME/.local/bin"
   run fleet_host_run razer-laptop agent-queue
   assert_success
   assert_output 'aq caller-session caller-item'
@@ -249,18 +249,48 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
     assert_output '[caller-session][caller-item] drop x'
     run fleet_host_run "$host" 'X=1; agent-queue drop x'
     assert_output '[caller-session][caller-item] drop x'
-    # NEGATIVE CONTROL: a longer name that holds one is another program.
+    # NEGATIVE CONTROL: a longer name that holds one is another program, and gets no item.
     run fleet_host_run "$host" sh -c 'echo "[${CLAUDE_CODE_SESSION_ID:-}][${AGENT_QUEUE_ITEM:-}]"' dotfiles-agent-queue-x kblab-menu
-    assert_output '[][]'
+    assert_output '[caller-session][]'
   done
 }
 
-@test "a worker command that names no queue tool gets no queue identity" {
+@test "a worker command that names no queue tool gets the caller's session but never its item" {
   stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
   assert_success
-  assert_output "[][]"
+  assert_output "[caller-session][]"
+}
+
+@test "an agent's script file, bash -s on stdin and agent-land reach agent-queue unnamed and record the agent, on a worker and here (ar-11256)" {
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  local aq="$REPO_ROOT/.local/bin/agent-queue" host slug
+  # No word of any call below names agent-queue or kblab: each reaches it from inside.
+  printf '#!/bin/sh\nexec "%s" add --running --project game --slug "$1" "Probe $1"\n' "$aq" > "$SANDBOX/probe.sh"
+  printf '#!/bin/sh\nexec "%s" add --running --project game --slug "$2" "Probe $2"\n' "$aq" > "$SANDBOX/bin/agent-land"
+  chmod +x "$SANDBOX/bin/agent-land"
+  for host in hp-victus razer-laptop; do   # over ssh (host_ssh.rs ssh_argv), then this machine (here_argv)
+    run fleet_host_run "$host" sh "$SANDBOX/probe.sh" "file-$host"
+    assert_success
+    printf '"%s" add --running --project game --slug "stdin-%s" "Probe stdin"\n' "$aq" "$host" > "$SANDBOX/stdin.sh"
+    FLEET_SSH_STDIN=1 run fleet_host_run "$host" bash -s < "$SANDBOX/stdin.sh"
+    assert_success
+    run fleet_host_run "$host" agent-land 7 "land-$host"
+    assert_success
+    for slug in "file-$host" "stdin-$host" "land-$host"; do
+      run "$aq" show "$slug"
+      assert_success
+      assert_line 'from: session'
+    done
+  done
+  # NEGATIVE CONTROL: the same call from a caller with no session records the human.
+  unset CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
+  run fleet_host_run hp-victus sh "$SANDBOX/probe.sh" file-none
+  assert_success
+  run "$aq" show file-none
+  refute_line 'from: session'
 }
 
 @test "remote running queue records belong to the caller with either identity variable" {

@@ -186,11 +186,7 @@ fn refresh(only: &[String]) -> Result<String, String> {
     let snap = facts::merged(snap, &since, run.fetched.take())
         .map_err(|e| format!("cannot write the facts: {e}"))?;
     let summary = summary(snap.at("rows").items());
-    let out = dir.join(format!(".state.{}", std::process::id()));
-    let written = std::fs::write(&out, format!("{}\n", snap.to_pretty()))
-        .and_then(|()| std::fs::rename(&out, &state));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&out);
+    if agent_core::files::replace(&state, format!("{}\n", snap.to_pretty())).is_err() {
         return Err(format!("cannot replace {}", state.display()));
     }
     Ok(summary)

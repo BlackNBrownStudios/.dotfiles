@@ -175,7 +175,7 @@ pub(crate) fn stage_held(env: &Env, name: &str) -> Option<String> {
     if stage.is_empty() || raw("KIND") == "persistent" {
         return None;
     }
-    crate::dispatch::verbs::stage_line(&hold_bin(), &stage, &["--no-caller"])
+    crate::stage_hold::stage_line(&hold_bin(), &stage, &["--no-caller"])
 }
 
 /// `fleet-lease ARGS`: its exit (127 when it cannot run) and its output, stdout then stderr, as the bash
