@@ -765,7 +765,7 @@ pub fn pr_project(pr: &Value) -> String {
 }
 
 /// A day's merges per project per local hour, the one grid the Log tabs of both surfaces draw.
-#[derive(Serialize, Debug, PartialEq, Default)]
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
 pub struct HourGrid {
     /// Local hours of the day, first to last hour with a merge; empty when nothing merged.
     pub hours: Vec<u32>,
@@ -775,7 +775,7 @@ pub struct HourGrid {
     pub total: Vec<usize>,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct HourRow {
     pub project: String,
     /// Merges per hour, in `hours` order.
