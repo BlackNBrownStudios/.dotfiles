@@ -362,6 +362,7 @@ fn log_routes() -> Router<Shared> {
         .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
+        .route("/api/log/changes", get(log_changes))
         .route("/api/outbox/handled", get(outbox::handled))
 }
 
@@ -890,6 +891,29 @@ async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map(Json)
     .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no day-log record for that day"))
+}
+
+#[derive(Deserialize)]
+struct ChangesQuery {
+    #[serde(default)]
+    noisy: String,
+}
+
+/// Log's Changes: `hub_core::changes::feed` over watch.log's last lines, as `page`.
+async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json::Value>> {
+    let noisy = q.noisy == "1";
+    tokio::task::spawn_blocking(move || {
+        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
+        let now = chrono::Local::now().naive_local();
+        let kept = hub_core::changes::kept(&all, noisy, now);
+        let today = now.date().to_string();
+        let vocab = hub_core::vocab::Vocab::read();
+        let sec = hub_core::changes::feed(&kept, noisy, &today, &vocab);
+        serde_json::json!({ "page": [sec] })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 #[derive(Deserialize)]
