@@ -5,10 +5,9 @@
 // the view in the URL. A row opens the app's page, `#releases/apps/<name>`
 // (links::Kind::App), in place of the table. Its channels, history and builds, a release's page
 // and a version's are described by hub-core too (releases::page::app, release and version) and
-// drawn by page.js, each of their tables through its own tblTab (relPageTable); the app's status
-// (Gatus checks, uptime, incidents), changelog and flags are drawn here, the incidents and flags
-// lists through relTable (hub_core::release_lists). Each list's view keys carry its own prefix
-// (REL_TABLES).
+// drawn by page.js, each of their tables through its own tblTab (relPageTable), and so is the
+// app's status (Gatus checks, uptime, incidents; releases::page::status); its changelog is drawn
+// here. Each list's view keys carry its own prefix (REL_TABLES).
 // A new snapshot pushes the `releases` event.
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the table or an
 // app's page), Flow (swimlanes, hub_core::lanes) and Flags, the strip above them; each draws its own
@@ -47,7 +46,9 @@ const relst = tblTab({
   body: (t) => { const m = viewSplit(t.data).table; return m ? viewRows(m) : ""; },
   // The parts under the apps: Coverage, then the Release runs count linking to Infra's Runs.
   wrap: (html) => innerWrap("releases", "table", html + viewParts(viewSplit(relst.data).rest, REL_OPEN)),
-  tail: () => innerWrap("releases", "swimlanes", relFlowBlock()) + innerWrap("releases", "flags", relFlagsBlock()),
+  // Flow and Flags under the apps; a detail page draws neither (draw replaces the html), and the
+  // flags table's rows are the open app's there (flagsData), so they are not drawn at all.
+  tail: () => (relDetail() ? "" : innerWrap("releases", "swimlanes", relFlowBlock()) + innerWrap("releases", "flags", relFlagsBlock())),
 });
 // The sections needing a look, the strip's counts: Releases::needs_look on the apps table.
 const relFlagged = () => [relst.data?.look && "table"].filter(Boolean);
@@ -72,57 +73,16 @@ function relMainView() {
   return p.toString();
 }
 
-// One list's rows under its served head (Row::COLUMNS order); `tr(r, cells, n)` wraps a row
-// whose tr carries more than its cells (a click target, a detail or a message row under it).
-function relBody(d, labels, cells, empty, tr) {
-  if (!d) return "";
-  const t = d.table;
-  if (!d.rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
-  const keys = t.columns.map((c) => c.key).filter((k) => labels[k]);
-  return tblPanel(tblHead(t, labels), d.rows.map((r, i) => {
-    const html = keys.map((k) => cells[k](r, tblLinks(t, i))).join("");
-    return tr ? tr(r, html, keys.length) : `<tr>${html}</tr>`;
-  }));
-}
-
-// One list as a tblTab drawn inside the tab's page: `src()` is the read that carries it under
-// `tables`, `read()` reads it again with the view, and the page draws its html() where it goes.
-// `labels` may be a function, for a column a page leaves out (the app on one app's page).
-function relTable(name, src, read, labels, cells, hint, empty, tr) {
-  const pre = REL_TABLES[name], data = () => src()?.tables?.[name];
-  const t = tblTab({
-    tab: "releases", id: "rel-" + pre, el: "releases", pre, hint,
-    refresh: () => read(), render: () => relst.render(), table: () => data()?.table,
-    wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
-    body: () => relBody(data(), typeof labels === "function" ? labels() : labels, cells, empty, tr),
-  });
-  t.list = data;
-  return t;
-}
-// A list where its page draws it: nothing until its read is in, `none` with no bar when it has no
-// rows at all, else the table.
-function relList(name, none) {
-  const t = REL_T[name], d = t.list();
-  if (!d?.table) return "";
-  return d.table.total ? t.html() : `<div class="panel muted">${esc(none)}</div>`;
-}
-// A list's count for its heading, "N of M" while its view hides some.
-const relN = (name) => { const t = REL_T[name].list()?.table; return t ? tblCount(t) : null; };
 // With focus in a list's search box or dropdown, only that list repaints around it and the others
 // drawn redraw (renderInfra does the same); false when focus is elsewhere, so the page draws whole.
 function relListRepaint() {
-  const pages = viewTables(relSections()).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
-  const lists = [...Object.values(REL_T).filter((t) => t.list()?.table), ...pages], busy = lists.find((t) => t.repaint());
+  const pages = viewTables([...relSections(), ...flagsPage()]).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
+  const busy = pages.find((t) => t.repaint());
   if (!busy) return false;
-  for (const t of lists) if (t !== busy && $(`${t.id}-body`)) t.redraw();
+  for (const t of pages) if (t !== busy && $(`${t.id}-body`)) t.redraw();
   return true;
 }
 
-// The flags' and incidents' headers by column, in hub_core::release_lists' Row::COLUMNS order (assets.rs checks it).
-const REL_FLAG_COLS = { app: ["app"], name: ["flag"], value: ["value", "", true], gates: ["gates"] };
-const REL_INC_COLS = { check: ["check"], from: ["from"], to: ["to"], fails: ["failed"] };
-// A page about one app leaves its app column out.
-const relOneApp = (cols) => Object.fromEntries(Object.entries(cols).filter(([k]) => k !== "app"));
 
 // An app's page (hub_core::releases::page::app): the way back to the table and to its Projects
 // card, its word and stage, its status (appStatus), its channels, releases and builds, then the
@@ -264,20 +224,17 @@ async function relBuildQueue() {
   }
   relst.render();
 }
-// The Flow inner tab: one project's CI lanes (its runs tied to no release, one lane a workflow)
-// and Release lanes (each app's tags, build runs and the channels a tag reached) over 24h, 7d, 30d
-// or a from-to day pair (`2026-11-10..2026-11-15`, clipped to the runs ledger's 30 days, the read
-// says when it is),
-// from /api/releases/lanes (hub_core::lanes). A segment opens its run's record or its app's page.
-// The project and window are the ones picked ("" is the server's default), and from and to the
-// days of the window the answer drew; the read is its own, made only while Flow shows.
+// The Flow inner tab, the page hub_core::releases::page::flow describes from
+// /api/releases/lanes (hub_core::lanes): one project's CI and Release lanes over 24h, 7d, 30d or
+// a from-to day pair (`2026-11-10..2026-11-15`, clipped to the runs ledger's 30 days). A segment
+// opens its run's record or its app's page. The project and window are the ones picked ("" is
+// the server's default), and from and to the days of the window the answer drew; the read is its
+// own, made only while Flow shows.
 const relFlow = { project: "", window: "", from: "", to: "", data: null, err: null };
-const REL_FLOW_COLOR = { green: "var(--idle)", red: "var(--wait)", running: "var(--accent)", queued: "var(--busy)", tag: "var(--c5)", reached: "var(--c6)" };
-const relFlowColor = (k) => REL_FLOW_COLOR[k] || OTHER;
 const relFlowAsked = () => new URLSearchParams({ project: relFlow.project, window: relFlow.window }).toString();
 const relFlowOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flow";
-// An answer missing a list relFlowBlock draws is a failed read, never drawn: drawing it throws.
-const REL_FLOW_LISTS = ["projects", "windows", "keys", "ci", "release", "errors"];
+// An answer missing a list the page or its pickers draw is a failed read, never drawn: drawing it throws.
+const REL_FLOW_LISTS = ["projects", "windows", "page"];
 const relFlowBad = (d) => {
   const missing = REL_FLOW_LISTS.filter((k) => !Array.isArray(d?.[k]));
   return missing.length ? `${NOT_READ}: the Flow lanes, the answer has no ${missing.join(", ")}. Retry, or check the agent-web log.` : "";
@@ -289,12 +246,11 @@ function relFlowPick(o) {
   Object.assign(relFlow, { project: relFlow.project || d?.project || "", window: relFlow.window || d?.window || "" }, o);
   relTab.read();
 }
-const relFlowLanes = (d, lanes) => swimlanes(lanes.map((l) => ({ ...l, label: shownFull(l.label), sub: shownFull(l.sub), segs: l.segs.map((s) => ({ ...s, title: shownFull(s.title), a: s.a * 1e3, b: s.b * 1e3 })) })), d.t0 * 1e3, d.t1 * 1e3, relFlowColor);
 // The day pair a window names (`2026-11-10..2026-11-12`, or one day), else two empty days.
 const relFlowDays = (w) => (/^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/.test(w) ? [w.slice(0, 10), w.slice(-10)] : ["", ""]);
-function relFlowBlock() {
+// The pickers (the page's `rel-flow` control): the project, the window and the day pair.
+VIEW_CTL["rel-flow"] = () => {
   const d = relFlow.data;
-  if (!d) return pageHead("", "Timeline") + readPanel(relFlow.err, "reading...");
   const pick = `<select class="rel-flow" aria-label="project">${d.projects.concat(d.projects.includes(d.project) ? [] : [d.project]).map((p) => `<option${p === d.project ? " selected" : ""}>${esc(p)}</option>`).join("")}</select>`;
   const [from, to] = relFlowDays(d.window);
   // The ledger's days are the only ones with runs: the pickers reach no further back.
@@ -303,10 +259,12 @@ function relFlowBlock() {
   const lim = d.keep_days ? ` min="${ymd(lo)}" max="${ymd(hi)}"` : "";
   const days = `<span class="muted">or</span> <input type="date" class="tdate" data-flow-from value="${esc(from)}"${lim} title="from day" aria-label="from day"> <span class="muted">to</span> <input type="date" class="tdate" data-flow-to value="${esc(to)}"${lim} title="to day" aria-label="to day">`;
   const wins = `<div class="seg fseg"><span class="muted">window</span>` + d.windows.map((w) => `<button class="${w === d.window ? "on" : ""}" data-flow-win="${esc(w)}">${esc(w)}</button>`).join("") + days + `</div>`;
-  let h = pageHead("", "Timeline") + `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
-  h += stalePanel(relFlow.err) + errPanels([d.clipped, ...d.errors]);
-  const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(shownFull(empty))}</div>`);
-  return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
+  return `<div class="cline">${pick} ${wins}</div>`;
+};
+function relFlowBlock() {
+  const d = relFlow.data;
+  if (!d) return pageHead("", "Timeline") + readPanel(relFlow.err, "reading...");
+  return stalePanel(relFlow.err) + d.page.map((x, i) => (i ? viewSection : viewLead)(x, REL_OPEN)).join("");
 }
 // Flags: the flags of home-config's apps on Forgejo master (/api/settings/apps), which was Settings'
 // Apps until the sites split put it beside the apps' releases. A flip is a commit that Flux rolls
@@ -317,45 +275,29 @@ const REL_FLAGS_REFRESH_MS = 300e3;
 // One flip commits at a time: every flip locks on `flip` while one is pending, and the clicked one spins.
 const flst = { data: null, err: null, msg: {} };
 const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
-const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
 
-// One flag: its value with the switch beside it (a flag whose value is not a yes or no changes by
-// a PR), and a refused flip's words in a row under it.
-const flagKey = (f) => `${f.app}/${f.name}`;
-const REL_FLAG_CELLS = {
-  app: (f) => td("", esc(f.app)),
-  name: (f) => td("", esc(f.name)),
-  value: (f) => {
-    const key = flagKey(f);
-    const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
-      : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${pendingAttrs(`flip:${key}`, { lock: "flip" })}>${f.on ? "Turn off" : "Turn on"}</button>`;
-    return td("", `<b>${esc(f.value)}</b> ${flip}`);
-  },
-  gates: (f) => td("wrap", esc(shownFull(f.gates))),
-};
-const flagRow = (f, cells, n) => `<tr>${cells}</tr>` + (flst.msg[flagKey(f)] ? `<tr><td colspan="${n}">${errPanel(flst.msg[flagKey(f)])}</td></tr>` : "");
+// A flag's switch (the page's `rel-flip` control in its value cell): the value a click commits,
+// danger-styled when the flag guards auth or compliance, which asks first.
+VIEW_CTL["rel-flip"] = (c) => ` <button class="btn${c.flip.confirm ? " danger" : ""}" data-flip="${esc(c.target)}" data-to="${c.flip.to}"${c.flip.confirm ? " data-confirm" : ""}${pendingAttrs(`flip:${c.target}`, { lock: "flip" })}>${c.flip.to ? "Turn on" : "Turn off"}</button>`;
+// A refused flip's words, in a row under its flag's row.
+function flagUnder(r, n) {
+  const key = r.cells.find((c) => c.ctl?.ctl === "rel-flip")?.ctl.target, msg = key && flst.msg[key];
+  return msg ? `<tr><td colspan="${n}">${errPanel(msg)}</td></tr>` : "";
+}
 // Where the flags read is: an app's page reads its own, Releases > Flags every app's.
 const flagsData = () => (relPage() ? afst.data : flst.data);
-
-// One flag file: its app, whether the cluster holds what master says, the commit that last
-// changed it and its path.
-function flagsFile(a) {
-  return `<div class="cline"><span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(shownFull(a.commit_text))}</span> ` +
-    `<code>${esc(a.path)}</code> <span class="muted">${esc(shownFull(a.commit_what))}</span></div>`;
-}
-
-// A read's flags: how a flip lands, each flag file, the in-app flag screens, then every flag in
-// one table. Releases > Flags draws every app's, an app's page its own.
-function flagsBody(d) {
-  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(shownFull(l.label))}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
-  return `<div class="panel"><div class="muted fold">Flips commit to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}</div>` +
-    `${d.apps.map(flagsFile).join("")}${links}</div>${relList("flags", "No flag in these files.")}`;
+const flagsPage = () => flagsData()?.page || [];
+// A read's flags (hub_core::releases::page::flags): where a flip commits, each flag file, the
+// in-app flag screens, then every flag in one table, its bar the shared table's.
+// On Releases > Flags the first section's head is the page's; on an app's page it is a section's.
+function flagsBody(d, lead = viewSection) {
+  viewTables(d.page).forEach((x) => pageTable(x, "releases", "releases", (id) => viewTables(flagsPage()).find((t) => t.id === id), () => relTab.read(), () => relst.render(), flagUnder));
+  return d.page.map((x, i) => (i ? viewSection : lead)(x, REL_OPEN)).join("");
 }
 function relFlagsBlock() {
   const d = flst.data;
   if (!d) return pageHead("flags", "Flags") + readPanel(flst.err, "Reading the app flags...");
-  if (d.error) return pageHead("flags", "Flags", 0) + errPanel(shownFull(d.error), { card: true });
-  return pageHead("flags", "Flags", relN("flags")) + stalePanel(flst.err) + flagsBody(d);
+  return stalePanel(flst.err) + flagsBody(d, viewLead);
 }
 
 // After a flip, the flags (every app's, or the open app's: one key) are read again.
@@ -364,11 +306,10 @@ const flagsRefresh = () => queryStale("/api/settings/apps");
 // A flip is the `flag-set` action row, whose confirm is the click on a plain flag and a prompt on
 // a guarded one; then the commit is made and the page reads again (the row shows pending until
 // Flux applies it).
-async function flagsFlip(key, to) {
+async function flagsFlip(key, to, confirm) {
   const [app, name] = key.split("/");
-  const it = (flagsData()?.tables?.flags?.rows || []).find((f) => f.app === app && f.name === name);
-  if (!it || mutating("flip")) return;
-  const ask = it.confirm ? `${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?` : true;
+  if (mutating("flip")) return;
+  const ask = confirm ? `${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?` : true;
   flst.msg[key] = "";
   relst.render();
   try { await mutate({ action: "flag-set", ask, pending: `flip:${key}`, params: { target: key, value: to }, throws: true }); }
@@ -384,18 +325,13 @@ const appFlagsOn = () => st.tab === "releases" && !!relPage() && !relVer();
 const refreshAppFlags = flagsRefresh;
 
 function appFlags() {
-  const d = afst.data, all = `<a href="${esc(hrefTo("section", "releases/flags"))}">Releases &gt; Flags</a>`;
+  const d = afst.data;
   if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
-  if (d.error) return secHead("", "Flags", 0) + errPanel(shownFull(d.error), { card: true });
-  if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
-  return secHead("", "Flags", relN("flags")) + stalePanel(afst.err) + flagsBody(d);
+  return stalePanel(afst.err) + flagsBody(d);
 }
-// An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
-// on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
+// An app page's status (hub_core::app_status), above its channels. Gatus results reach the board
 // through Prometheus, which has no push, so the open page re-reads on this cadence.
 const APP_PAGE_REFRESH_MS = 60e3;
-// A day bar's colours by what the day saw (dayColor). A phone shows the newest 30 (app.css).
-const APP_DAY_COLOR = { none: "var(--c-other)", up: "var(--idle)", dip: "var(--busy)", down: "var(--wait)" };
 // The open page, by its hash (`apps/<app>`), and its last status read.
 const apst = { page: "", data: null, err: null };
 
@@ -405,9 +341,10 @@ const apst = { page: "", data: null, err: null };
 const rlst = { page: "", data: null, err: null };
 const vrst = { page: "", data: null, err: null };
 // The open app's, release's or version's sections.
-const relSections = () => (relVersion() ? vrst.data?.page : relVer() ? rlst.data?.page : relPage() ? relst.data?.app : null) || [];
+const relSections = () => (relVersion() ? vrst.data?.page : relVer() ? rlst.data?.page : relPage() ? [...(relst.data?.app || []), ...(apst.data?.page || [])] : null) || [];
 const relFind = (id) => viewTables(relSections()).find((x) => x.id === id);
-// A table of an app's, release's or version's page (channels, history, builds, cuts, rows, apps).
+// A table of an app's, release's or version's page (channels, history, builds, incidents, cuts,
+// rows, apps).
 const relPageTable = (x) => pageTable(x, "releases", "releases", relFind, () => relTab.read(), () => relst.render());
 // The page `s` read for `want`: the server echoes what it was asked, so an answer for another page
 // is never drawn, nor kept as this page's last read.
@@ -419,73 +356,19 @@ function relDescribed(s, want, title) {
 }
 const releasePage = () => relDescribed(rlst, relVer(), `${relApp()} / ${relVer()}`);
 const versionPage = () => relDescribed(vrst, relVersion(), relVersion());
-// A day's bar colour: no results grey, no failure green, under 1% failed amber, more red.
-function dayColor(d) {
-  if (!d.ok && !d.fail) return APP_DAY_COLOR.none;
-  if (!d.fail) return APP_DAY_COLOR.up;
-  return d.fail / (d.ok + d.fail) < 0.01 ? APP_DAY_COLOR.dip : APP_DAY_COLOR.down;
-}
-const dayLabel = (t) => new Date(t * 1e3).toLocaleDateString([], { month: "short", day: "numeric" });
-// Every bar the same height, its colour the day's word; the tip says the day and its uptime.
-const dayBars = (days) => `<div class="appdays">${columns(days.map((d) => ({
-  key: "d" + d.at, label: "", segs: [{ v: 1, color: dayColor(d) }],
-  tip: `${dayLabel(d.at)}: ${shownFull(d.text)}${d.fail ? `, ${d.fail} failed of ${d.ok + d.fail}` : ""}`,
-})), { height: 34, yfmt: () => "" })}<div class="appdx muted"><span class="appd90">${days.length} days ago</span><span class="appd30">30 days ago</span><span>today</span></div></div>`;
-// The last 24 whole hours' response time, one column an hour ending with the one before this, each
-// that hour's average result, keyed by its start (hub_core::app_status); an hour with none is empty.
-const LATENCY_HOURS = 24;
-function latencyBars(pts, now) {
-  if (!pts.length) return `<div class="muted">No response times in 24 hours.</div>`;
-  const last = Math.floor(now / 3600) * 3600 - 3600, hours = new Map();
-  for (const [t, ms] of pts) hours.set(Math.floor(t / 3600) * 3600, ms);
-  const cols = Array.from({ length: LATENCY_HOURS }, (_, i) => {
-    const h = last - (LATENCY_HOURS - 1 - i) * 3600, ms = hours.get(h);
-    return { key: "h" + h, label: i % 6 === 0 ? clock(h * 1e3) : "", segs: [{ v: ms || 0, color: "var(--c1)" }],
-      tip: `${clock(h * 1e3)}: ${ms === undefined ? "no result" : `average ${Math.round(ms)} ms`}` };
-  });
-  return columns(cols, { height: 70, yfmt: (v) => `${Math.round(v)} ms` });
-}
-function appCheck(c, now) {
-  const up = c.uptime.map(([w, v]) => `<span class="appup"><span class="muted">${esc(w)}</span> ${esc(v)}</span>`).join("");
-  return `<div class="panel appchk"><div class="bhead"><span><b>${esc(c.name)}</b> <span class="muted">${esc(c.group)}</span></span>` +
-    `<span class="chip sm" style="--c:${LEVEL_COLOR[c.level] || APP_DAY_COLOR.none}">${esc(pillWord(c.state))}</span></div>` +
-    `<div class="cline appups">${up}<span class="appup"><span class="muted">latency</span> ${esc(shownFull(c.latency_text))}</span></div>` +
-    dayBars(c.days) + `<div class="cline muted">Response time, hourly average, 24 hours</div>` + latencyBars(c.latency, now) + `</div>`;
-}
-const LEVEL_COLOR = { ok: "var(--idle)", warn: "var(--busy)", bad: "var(--wait)" };
-// An incident of the app's checks: when it began and ended, or ongoing in red.
-const REL_INC_CELLS = {
-  check: (i) => td("", esc(i.check)),
-  from: (i) => td("", stamp(i.from)),
-  to: (i) => td(i.to ? "" : "bad", i.to ? stamp(i.to) : "ongoing"),
-  fails: (i) => td("", esc(i.fails)),
-};
-// The open app's status section: what its Gatus checks say, each check's card, then its incidents.
+// The open app's status (releases::page::status): its banner, checks and incidents, or why it is
+// not read yet.
 function appStatus() {
   const d = apst.data;
   if (!d) return secHead("", "Status") + readPanel(apst.err, "reading...");
-  const checked = d.newest ? `checked ${clock(d.newest * 1e3)} (${ago(d.newest)} ago)` : "no result yet";
-  let h = secHead("", "Status") +
-    `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(shownFull(d.banner))}</span> <span class="muted">${esc(checked)}</span>` +
-    (d.monitor ? ` <a href="${esc(d.monitor)}" target="_blank" rel="noopener">Gatus</a>` : "") + `</div>` +
-    d.context.map(pagePart).join("") + pageRow("Read", clock(d.at * 1e3)) + `</div>`;
-  h += stalePanel(apst.err) + errPanels(d.errors);
-  h += secHead("", "Checks", d.checks.length || null);
-  if (d.checks.length && d.unchecked.length) h += `<div class="cline muted">No Gatus check yet: ${esc(d.unchecked.join(", "))}</div>`;
-  h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;
-  return h + secHead("", "Incidents", relN("incidents")) + relList("incidents", "No incidents in 7 days.");
+  viewTables(d.page).forEach(relPageTable);
+  return stalePanel(apst.err) + d.page.map((x) => viewSection(x, REL_OPEN)).join("");
 }
-
-// Every list on the tab's pages, with the read that carries it.
-const REL_T = {
-  incidents: relTable("incidents", () => apst.data, () => relTab.read(), REL_INC_COLS, REL_INC_CELLS, "search, or check:home"),
-  flags: relTable("flags", flagsData, () => relTab.read(), () => (relPage() ? relOneApp(REL_FLAG_COLS) : REL_FLAG_COLS), REL_FLAG_CELLS, "search, or app:site", "", flagRow),
-};
 
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
   const flip = t.closest("[data-flip]");
-  if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to); return; }
+  if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to, "confirm" in flip.dataset); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlowPick({ window: win.dataset.flowWin, from: "", to: "" }); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select")) return;

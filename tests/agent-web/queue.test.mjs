@@ -29,6 +29,10 @@ let reply = {};
 let beforeWrite = () => false;
 // What /api/settings/projects answers for a project switch table with no projects (settings.rs cut).
 const noRows = () => ({ rows: [], table: { q: "", state: "", sort: "", dir: "desc", total: 0, shown: 0, facets: [], states: [{ name: "all", n: 0 }], columns: [] } });
+const noInbox = () => {
+  const { table, ...d } = noRows();
+  return { ...d, page: [{ id: "inbox", parts: [{ kind: "table", pre: "i", id: "qi", hint: "", view: table, cols: [], rows: [], empty: { text: "Nothing waits." } }] }], projects: [], inboxes: [], errors: [], live: [] };
+};
 // What /api/dispatch/now answers when no pass is recorded and nothing waits (hub_core::dispatch_now).
 const noPass = { last_pass: null, pass_error: null, held: null, limits: [], limits_error: null, counts: { ready: 0, held: 0, asks: 0 }, counts_error: null, waiting: [] };
 // Timers are held; `typed()` runs them, the pause a search waits for (TBL_SEARCH_MS).
@@ -49,7 +53,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: (h) => (h === "x-before-write" ? (beforeWrite(url) ? "1" : null) : "application/json") }, json: async () => (url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow/stats") ? { ...noRows(), error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : url === "/api/settings" ? { groups: [] } : url === "/api/settings/projects" ? { intake: noRows(), dispatch: noRows() } : url === "/api/dispatch/now" ? noPass : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "page.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-dispatch.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -359,7 +363,7 @@ test("the Stats button counts Stats' red and amber lines, red when one is red, s
 
 test("Stats reads the stages and the lanes and none of Work's panels; Work reads its picked panel and neither", async () => {
   load();
-  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noRows() : data);
+  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noInbox() : data);
   try {
     const reads = async (inner) => {
       // Cleared first: queryStale already fires the open tab's reads (queryTab restale).
@@ -381,7 +385,7 @@ test("Stats reads the stages and the lanes and none of Work's panels; Work reads
 });
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
-// ones the state's table describes (flow::items; triage.js TRI_COLS).
+// ones the state's table describes (flow::items; flow::inbox).
 const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished", "lands"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
@@ -857,9 +861,16 @@ test("the inbox's panel is the waiting lines with their triage, and no queue tab
   load(data, {}, "");
   try {
     const line = { from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false };
+    const view = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: QCOLS.map((k) => col(k)) };
+    const cols = ["title", "project", "source", "since", "hold", "answer"].map((key) => ({ key, name: key === "title" ? "line" : key }));
+    const cells = [
+      { v: "a want", ctl: { ctl: "inbox-approve", target: "0", lead: true } },
+      { v: "outbox", tone: "dim" }, { v: "human" }, { v: "-" }, { v: "", tone: "warn" },
+      { v: "no kept answer yet: Propose keeps one", tone: "dim", ctl: { ctl: "inbox-actions", target: "0", intake: [{ key: "edit", label: "Edit" }, { key: "drop", label: "Drop" }] } },
+    ];
     run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ stage: "inbox", runner_on: true, projects: [], errors: [], inboxes: [], live: [],
       rows: [{ key: "l1", stage: "inbox", title: { role: "title", text: "a want" }, source: "human", detail: line }],
-      table: { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, states: [{ name: "all", n: 1 }], facets: [], columns: QCOLS.map((k) => col(k)) } })}`);
+      page: [{ id: "inbox", parts: [{ kind: "table", pre: "i", id: "qi", hint: "search a waiting line", view, cols, rows: [{ cells }], empty: { text: "Nothing waits." } }] }] })}`);
     const h = draw();
     assert.match(h, /<h3 class="sec">inbox <span class="n">1<\/span><\/h3>/);
     assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the inbox");
@@ -1573,7 +1584,7 @@ test("a page opened on #flow/inbox is marked drawn only after the waiting lines 
     location: { pathname: "/", hash: "#flow/inbox" },
     history: { url: "", replaceState(a, b, u) { this.url = u; } },
     // Each read answers when the test says; /api/flow and the inbox's are the two it holds.
-    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow/stats") ? { ...noRows(), error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? { rows: [], table: tab(0), projects: [], inboxes: [], errors: [], live: [] } : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
+    fetch: (url) => { urls.push(url); return new Promise((done) => waits.set(url, () => done(reply(url.startsWith("/api/flow/lanes") ? { ...noRows(), cols: [], unrecorded: 0, error: null } : url.startsWith("/api/flow/stats") ? { ...noRows(), error: null } : url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/tasks/inbox") ? noInbox() : url.startsWith("/api/tasks/") ? answer([]) : [])))); },
   });
   const page = readFileSync(new URL("../src/index.html", dir), "utf8");
   for (const [, f] of page.matchAll(/<script src="\/static\/([\w-]+\.js)/g)) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), c, { filename: f });

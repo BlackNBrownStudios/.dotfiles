@@ -541,7 +541,7 @@ pub fn pull_closed_after(pass: &mut Pass) -> Result<i32, String> {
 // --- restore ---------------------------------------------------------------------------------------------------
 
 /// lib/restore.sh:19 `wound_down`: it asked to close: armed, or fired since its window last showed in a record.
-/// wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.
+/// wind-down disarm clears both on the next prompt, so a conversation taken up again is reopened.
 fn wound_down(id: &str, spin: &Path) -> bool {
     let Ok(rd) = fs::read_dir(spin) else {
         return false;

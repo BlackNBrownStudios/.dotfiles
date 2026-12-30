@@ -4,7 +4,7 @@
 
 load 'common'
 
-# wrap_up <name> <line>: a session on that machine appends its wrap-up block with wind-down.sh,
+# wrap_up <name> <line>: a session on that machine appends its wrap-up block with wind-down,
 # as the wind-down skill does; prints the note's path inside the store.
 wrap_up() {
   mkdir -p "$SANDBOX/home-$1" "$SANDBOX/proj"
@@ -16,7 +16,7 @@ wrap_up() {
   printf '#!/bin/sh\n[ "$1" = +%%Y-%%m-%%d ] && { echo 2026-01-02; exit; }\nexec %s "$@"\n' "$(command -v date)" > "$SANDBOX/datebin/date"
   chmod +x "$SANDBOX/datebin/date"
   f=$(PATH="$SANDBOX/datebin:$PATH" HOME="$SANDBOX/home-$1" CLAUDE_PROJECT_DIR="$SANDBOX/proj" \
-    bash "$REPO_ROOT/.local/src/tmux/wind-down.sh" note "$draft") || return 1
+    "$REPO_ROOT/.local/bin/wind-down" note "$draft") || return 1
   echo "${f#"$SANDBOX/home-$1/.agent/"}"
 }
 

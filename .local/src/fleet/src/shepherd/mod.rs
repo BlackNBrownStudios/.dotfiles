@@ -43,7 +43,7 @@ pub struct Ctx {
     pub name: String,
     pub ledger: PathBuf,
     pub state: PathBuf,
-    /// `.local/bin` of the checkout: its `../lib` holds the bash libs, `../src/tmux` wind-down.sh.
+    /// `.local/bin` of the checkout: its `../lib` holds the bash libs, `../src/tmux` wind-down.
     pub bin: PathBuf,
     pub lease_min: i64,
     pub idle_close_min: i64,

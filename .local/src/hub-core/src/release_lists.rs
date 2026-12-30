@@ -329,11 +329,6 @@ impl Row for Incident {
         }
     }
 
-    /// A bare word searches the check and what the incident says.
-    fn text(&self) -> String {
-        format!("{}\n{}", self.check_name, self.text.full()).to_lowercase()
-    }
-
     fn in_state(&self, state: &str) -> bool {
         match state {
             "ongoing" => self.to.is_none(),
@@ -512,17 +507,16 @@ mod tests {
     }
 
     #[test]
-    fn incidents_chip_on_ongoing_and_search_what_they_say() {
+    fn incidents_chip_on_ongoing_and_search_their_check() {
         let inc = |check: &str, to: Option<i64>| Incident {
             check_name: check.into(),
             from: 10,
             to,
             fails: 3,
-            text: crate::display::Shown::note("503 from the edge"),
         };
         let rows = vec![inc("home", None), inc("api", Some(20))];
         assert_eq!(kept(&rows, "", "ongoing"), 1);
         assert_eq!(kept(&rows, "check:api", ""), 1);
-        assert_eq!(kept(&rows, "edge", ""), 2);
+        assert_eq!(kept(&rows, "hom", ""), 1);
     }
 }

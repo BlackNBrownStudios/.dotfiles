@@ -1,11 +1,13 @@
 //! Infra's Machines inner tab described once (`view`): the headline tiles, the Space table, the
 //! machines table and the job kinds table, and Runners' waiting jobs, in `layout.rs`'s order. A
 //! word, a figure or a column of these sections is written here; hub-tui's `pagedraw.rs` and
-//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`), and
-//! Providers is its own read's (`providers_section`).
+//! agent-web's `page.js` only draw it. A pool page's two tables are the same two (`pool_page_of`),
+//! Providers is its own read's (`providers_section`), a machine page's lists are `machine`'s and the
+//! CI runners section is `ci.rs`.
 
 use crate::machine_page::GIB;
 use agent_core::fmt::{counted, dur_secs, pct};
+use fleet_tools::text::dash;
 
 use super::Infra;
 use crate::ci::Queued;
@@ -36,42 +38,50 @@ pub struct Opts {
     pub machines: View,
     pub pools: View,
     pub queued: View,
+    pub runners: View,
+    /// The CI runs that went red in the last day: the runs read's `Counts::recent_red`, none
+    /// before that read lands (the CI head then says neither failed nor green).
+    pub failed: Option<usize>,
 }
+
+mod ci;
+pub use ci::PODS;
 
 /// The sections this module describes, by layout id: the rest of Infra is drawn by its own code
 /// until its phase moves it here.
-pub const SECTIONS: [&str; 3] = ["machines", "pools", "waiting"];
+pub const SECTIONS: [&str; 4] = ["machines", "pools", "ci", "waiting"];
 
 /// The named sections of Infra this module describes, in the given order; an id it does not
 /// describe is left out, so a hub passes its inner tab's sections as they are.
 pub fn page_of(i: &Infra, o: &Opts, now: i64, ids: &[&'static str]) -> Vec<Section> {
     ids.iter()
         .filter_map(|id| {
-            let parts = match *id {
-                "machines" => machines(i, o, now),
-                "pools" => vec![Part::table(pools_table(&i.pools, &o.pools))],
-                "waiting" => vec![Part::table(queued_table(
-                    &i.ci.queue,
-                    &o.queued,
-                    "Waiting for a runner",
-                ))],
+            let (head, parts) = match *id {
+                "machines" => (None, machines(i, o, now)),
+                "pools" => (None, vec![Part::table(pools_table(&i.pools, &o.pools))]),
+                "ci" => (Some(ci::ci_head(&i.ci, o.failed)), ci::parts(i, o)),
+                "waiting" => (
+                    None,
+                    vec![Part::table(queued_table(
+                        &i.ci.queue,
+                        &o.queued,
+                        "Waiting for a runner",
+                    ))],
+                ),
                 _ => return None,
             };
-            Some(Section {
-                id,
-                head: None,
-                parts,
-            })
+            Some(Section { id, head, parts })
         })
         .collect()
 }
 
 /// The element id of each table this module describes, by `TABLES` name: the web's bar routes its
 /// events by it, and the terminal marks the table with the keys by it.
-const IDS: [(&str, &str); 5] = [
+const IDS: [(&str, &str); 6] = [
     ("space", "infra-sp"),
     ("machines", "infra-m"),
     ("pools", "infra-p"),
+    ("runners", "infra-r"),
     ("queued", "infra-w"),
     ("providers", "infra-v"),
 ];
@@ -97,15 +107,8 @@ fn link(t: &Summary, i: usize, key: &str) -> Option<String> {
 /// A table's head: its name, how many rows it shows of how many, and its tone and line.
 fn head(name: &str, t: &Summary, tone: Tone, says: Option<&str>) -> Option<Head> {
     Some(Head {
-        name: Shown::title(name),
-        count: Some(if t.shown == t.total {
-            t.total.to_string()
-        } else {
-            format!("{} of {}", t.shown, t.total)
-        }),
-        tone,
-        says: says.filter(|s| !s.is_empty()).map(Shown::note_kept),
-        fold: None,
+        count: Some(t.count()),
+        ..Head::new(name, tone, says)
     })
 }
 
@@ -493,7 +496,6 @@ fn queued_can(q: &Queued) -> String {
 
 /// One waiting job's row; `pool_href` links its pool cell.
 fn queued_row(q: &Queued, pool_href: Option<String>) -> Row {
-    let dash = |s: String| if s.is_empty() { "-".into() } else { s };
     let tone = if q.stuck { Tone::Bad } else { Tone::Plain };
     let can = queued_can(q);
     let starts = match q.starts {
@@ -505,12 +507,12 @@ fn queued_row(q: &Queued, pool_href: Option<String>) -> Row {
         Cell::tone(&q.job, tone),
         Cell {
             href: pool_href,
-            ..Cell::new(&dash(q.pool.clone()))
+            ..Cell::new(dash(&q.pool))
         },
-        Cell::new(&dash(q.reference())),
+        Cell::new(dash(&q.reference())),
         Cell::new(&q.n.to_string()),
         Cell::new(&dur_secs(q.wait as f64)),
-        Cell::new(&dash(q.labels.join(", "))),
+        Cell::new(dash(&q.labels.join(", "))),
         Cell::tone(&can, tone),
         Cell::new(&starts),
     ])
@@ -590,8 +592,12 @@ pub fn pool_page_of(
     ]
 }
 
+mod machine;
 mod providers;
+pub use machine::{machine_page_of, MachineOpts, MACHINE_TABLES};
 pub use providers::providers_section;
+pub mod quarantine;
+pub mod suites;
 
 #[cfg(test)]
 mod tests;
