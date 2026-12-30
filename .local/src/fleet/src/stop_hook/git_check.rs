@@ -138,6 +138,30 @@ impl Check<'_> {
         if self.lost(true) {
             return;
         }
+        let rc = crate::output(&mut self.push_cmd(remote, branch, track))
+            .map_or(127, |o| crate::rc_of(o.status));
+        if rc != 0 {
+            let cut = match rc {
+                124 => format!(
+                    ", cut by the Stop check time limit after {PUSH_SECS}s: push it by hand"
+                ),
+                _ => String::new(),
+            };
+            return self.unpushed(&format!(
+                "{what}, and pushing it to {remote}/{branch} failed (git push exit {rc}{cut})"
+            ));
+        }
+        let item = self.stop.item.clone();
+        self.lines.push(format!(
+            "Pushed {what} to {remote}/{branch} for queue item {item}"
+        ));
+        if remote == "origin" && !self.lost(false) {
+            self.record(branch);
+        }
+    }
+
+    /// The push: no prompt, no hang, its output to the log file.
+    fn push_cmd(&self, remote: &str, branch: &str, track: bool) -> Command {
         let ssh = crate::env_set("GIT_SSH_COMMAND")
             .or_else(|| git(&["config", "core.sshCommand"]))
             .unwrap_or_else(|| crate::quoted(&crate::var_or("GIT_SSH", "ssh")));
@@ -171,25 +195,12 @@ impl Check<'_> {
                 c.stderr(e);
             }
         }
-        let rc = crate::output(&mut c).map_or(127, |o| crate::rc_of(o.status));
-        if rc != 0 {
-            let cut = match rc {
-                124 => format!(
-                    ", cut by the Stop check time limit after {PUSH_SECS}s: push it by hand"
-                ),
-                _ => String::new(),
-            };
-            return self.unpushed(&format!(
-                "{what}, and pushing it to {remote}/{branch} failed (git push exit {rc}{cut})"
-            ));
-        }
+        c
+    }
+
+    /// Record the pushed head on the item as its branch (and salvage, when it has one).
+    fn record(&mut self, branch: &str) {
         let item = self.stop.item.clone();
-        self.lines.push(format!(
-            "Pushed {what} to {remote}/{branch} for queue item {item}"
-        ));
-        if remote != "origin" || self.lost(false) {
-            return;
-        }
         let at = format!(
             "{branch}@{}",
             git(&["rev-parse", "HEAD"]).unwrap_or_default()

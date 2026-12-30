@@ -5,6 +5,7 @@
 use super::{prune, Stop, Verdict, DAY};
 use crate::json::{self, Value};
 use std::fs;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Whether a pending ask names this session, or the queue item when one is given.
@@ -126,7 +127,7 @@ fn own_window() -> (String, String) {
         return Default::default();
     }
     let server =
-        agent_core::paths::base_name(std::path::Path::new(tmux.split(',').next().unwrap_or("")));
+        agent_core::paths::base_name(Path::new(tmux.split(',').next().unwrap_or("")));
     (format!("{server}:{name}"), win.to_string())
 }
 
@@ -144,36 +145,13 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
     {
         return None;
     }
-    let why = |reason: &str| {
-        let log = marks.join(format!("why-{}.log", crate::clock::today()));
-        let entry = format!(" {sid} {i} {reason}");
-        if fs::read_to_string(&log).is_ok_and(|t| t.contains(&entry))
-            || fs::create_dir_all(&marks).is_err()
-        {
-            return;
-        }
-        let line = format!("{}{entry}\n", crate::clock::utc_z(agent_core::now()));
-        let _ = agent_core::files::append(&log, line.as_bytes());
-        prune(
-            &marks,
-            |n| n.starts_with("why-") && n.ends_with(".log"),
-            DAY * 7,
-        );
-    };
+    let why = |reason: &str| why_log(&marks, &sid, &i, reason);
     let (own, win) = own_window();
     let (rc, v) = show(&i, &sid);
     if rc != 0 {
         return None;
     }
-    let window = v.str_at("window");
-    let by = if names(&v, &sid) {
-        "sid"
-    } else if !own.is_empty() && v.str_at("session") == own && (window.is_empty() || window == win)
-    {
-        "session"
-    } else {
-        "-"
-    };
+    let by = closed_by(&v, &sid, &own, &win);
     match (v.str_at("state"), by) {
         ("review", "-") => return None,
         ("review", _) => {
@@ -181,13 +159,7 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
             return None;
         }
         ("done", "-") => {
-            let dash = |s: &str| {
-                if s.is_empty() {
-                    "-".to_string()
-                } else {
-                    s.to_string()
-                }
-            };
+            let dash = |s: &str| if s.is_empty() { "-" } else { s }.to_string();
             why(&format!(
                 "item is done but names neither this id nor session {} {}",
                 dash(&own),
@@ -198,27 +170,13 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
         ("done", _) => {}
         _ => return None,
     }
-    let mut c = Command::new(crate::var_or("FLEET_SESSIONS_BIN", "fleet-sessions"));
-    c.args(["close", "--self", &sid]);
-    let (ok, verdict) = match crate::output(c.stdin(Stdio::null())) {
-        Ok(o) => (
-            o.status.success(),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (false, String::new()),
+    let first = match close(&sid) {
+        Ok(first) => first,
+        Err(first) => {
+            why(&format!("close --self: {first}"));
+            return None;
+        }
     };
-    let first = verdict.lines().next().unwrap_or("").to_string();
-    if !ok {
-        why(&format!(
-            "close --self: {}",
-            if first.is_empty() {
-                "no verdict"
-            } else {
-                &first
-            }
-        ));
-        return None;
-    }
     if by == "session" {
         let mut c = Command::new(crate::var_or("AGENT_QUEUE_BIN", "agent-queue"));
         c.args(["claim", &i, "--sid", &sid]);
@@ -229,6 +187,56 @@ pub(super) fn self_close(stop: &mut Stop) -> Verdict {
     }
     prune(&marks, |_| true, DAY * 7);
     Some(format!("self-close: your queue item {i} is closed and your close verdict reads {first}. Your report is already written, so do not repeat it: run /wind-down auto now, in this turn, so the shepherd does not type it an hour from now into a cold context."))
+}
+
+/// How the item names this session: "sid", "session" (its tmux session and window), or "-".
+fn closed_by(v: &Value, sid: &str, own: &str, win: &str) -> &'static str {
+    let window = v.str_at("window");
+    if names(v, sid) {
+        "sid"
+    } else if !own.is_empty() && v.str_at("session") == own && (window.is_empty() || window == win)
+    {
+        "session"
+    } else {
+        "-"
+    }
+}
+
+/// `fleet-sessions close --self`: the verdict's first line, Err when the close refused.
+fn close(sid: &str) -> Result<String, String> {
+    let mut c = Command::new(crate::var_or("FLEET_SESSIONS_BIN", "fleet-sessions"));
+    c.args(["close", "--self", sid]);
+    let (ok, verdict) = match crate::output(c.stdin(Stdio::null())) {
+        Ok(o) => (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
+        Err(_) => (false, String::new()),
+    };
+    let first = verdict.lines().next().unwrap_or("").to_string();
+    match (ok, first.is_empty()) {
+        (true, _) => Ok(first),
+        (false, true) => Err("no verdict".to_string()),
+        (false, false) => Err(first),
+    }
+}
+
+/// Log once a day why a Stop could not self-close; the why logs keep a week.
+fn why_log(marks: &Path, sid: &str, item: &str, reason: &str) {
+    let log = marks.join(format!("why-{}.log", crate::clock::today()));
+    let entry = format!(" {sid} {item} {reason}");
+    if fs::read_to_string(&log).is_ok_and(|t| t.contains(&entry))
+        || fs::create_dir_all(marks).is_err()
+    {
+        return;
+    }
+    let line = format!("{}{entry}\n", crate::clock::utc_z(agent_core::now()));
+    let _ = agent_core::files::append(&log, line.as_bytes());
+    prune(
+        marks,
+        |n| n.starts_with("why-") && n.ends_with(".log"),
+        DAY * 7,
+    );
 }
 
 #[cfg(test)]
