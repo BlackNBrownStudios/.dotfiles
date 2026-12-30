@@ -104,7 +104,9 @@ fn scopes(app: &Path) -> Vec<PathBuf> {
 /// session live the slice's active file pages stay charged: hp-victus's 9G slice read 6 free with
 /// them netted off, then thrashed to load 175 (ar-8758); with none live an idle build cache must not
 /// stall dispatch. A session is an agent-*.scope, aged from its start as `starts` reads it from
-/// systemd (`scope_starts`), which owns it; a scope with no start is named on stderr and has no line.
+/// systemd (`scope_starts`), which owns it. A scope with no start (systemctl failed, or no timestamp
+/// yet) is named on stderr and reads 0 s old, so it is charged as young: dropping it would let a pass
+/// start into memory its sessions are about to take (ar-12171 /code-review high).
 /// Its cgroup directory's mtime is no start: cgroupfs moves it long after, and on cachyos-x8664-main
 /// all 33 scopes read 31 s old at once while systemd showed the youngest 534 s old, so dispatch
 /// charged each as young and gave 0 of 34 slots with 87 GiB available (2026-12-29, ar-12171).
@@ -157,10 +159,12 @@ fn section(
     };
     for dir in &live {
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let Some(born) = born.get(name) else {
-            eprintln!("fleet-dispatch mem: systemd has no start for {name}");
-            continue;
-        };
+        let born = born.get(name).copied().unwrap_or_else(|| {
+            eprintln!(
+                "fleet-dispatch mem: systemd has no start for {name}, so it reads as just started"
+            );
+            now
+        });
         if let Some(kb) = cg_kb(dir, false) {
             out += &format!("s {kb} {}\n", now - born);
         }
@@ -690,9 +694,11 @@ mod tests {
         assert!(mem.ends_with("s 4096 31\ns 4096 534\n"), "{mem}");
         // The one started 534 s ago is settled; only the 31 s one is young in a 300 s window.
         assert_eq!(young_sessions(&mem, 2_795_520.0, 300.0).0, 1);
-        // NEGATIVE CONTROL: a scope systemd gives no start has no line, never an age of 0.
+        // NEGATIVE CONTROL: a scope systemd gives no start (systemctl failed) reads just started,
+        // so it is charged as young, never dropped from the count.
         let mem = section(&t.0, MEMINFO, "7", now, 0, HashMap::new);
-        assert!(!mem.contains("\ns "), "{mem}");
+        assert!(mem.ends_with("s 4096 0\ns 4096 0\n"), "{mem}");
+        assert_eq!(young_sessions(&mem, 2_795_520.0, 300.0).0, 2);
     }
 
     #[test]
