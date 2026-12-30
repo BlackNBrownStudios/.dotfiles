@@ -110,6 +110,7 @@ fn cells(l: &Line, i: usize, approved: &BTreeSet<String>, now: i64) -> Vec<Cell>
     ctl.count = Some(usize::from(
         l.hash.as_ref().is_some_and(|h| approved.contains(h)),
     ));
+    ctl.lead = true;
     title.ctl = Some(ctl);
     let mut from = Cell::new(&l.from);
     if l.owner.is_some() {

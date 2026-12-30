@@ -63,7 +63,7 @@ const REVIEW = {
 const cols = ["title", "project", "source", "since", "hold", "answer"].map((key, i) => ({ key, name: ["line", "project", "source", "age", "why held", "kept answer"][i], num: key === "since" }));
 const fixtureTable = () => ({ kind: "table", pre: "i", id: "qi", hint: "search, or project:dotfiles source:red -owner:agent", view: TABLE, cols,
   empty: { text: "Nothing waits in the outbox or a project's inbox." }, rows: LINES.map((l, i) => ({ cells: [
-    { v: l.words, ctl: { ctl: "inbox-approve", target: String(i) } },
+    { v: l.words, ctl: { ctl: "inbox-approve", target: String(i), lead: true } },
     { v: l.from, ...(l.owner == null ? { tone: "dim" } : { href: `#projects/${l.from}` }) },
     { v: l.source }, { v: l.since == null ? "-" : i === 0 ? "3h00m" : "10m" },
     { v: l.held?.text || "", tone: "warn" },
@@ -195,6 +195,7 @@ test("a line acts only as far as it can: no kept answer moves or drops, an inbox
   assert.match(inbox, /data-t="drop" data-i="2"[^>]*>Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
   assert.match(off, /data-t="approve" data-i="3" aria-label="approve"[^>]* disabled/);
+  assert.match(off, /<td[^>]*><input type="checkbox" data-t="approve"/, "the tick box leads the line's cell");
   assert.match(off, /data-t="drop" data-i="3"[^>]*>Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
