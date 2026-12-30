@@ -131,7 +131,9 @@ load 'fleet_dispatch_run_trainee'
   # The other-source pass may start these rows on codex; the trainee takes none of them.
   refute_output --regexp 'started queue item (e-pr|f-held[0-9]*) on gotrain'
   # The harness started a row, so the floor names neither row as a cause: no slug heads its line pass after pass.
-  ! grep -qE '(e-pr|f-held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
+  [ -f "$FLEET_DISPATCH_JOURNAL" ] || fail "the dispatch journal is missing"
+  run grep 'trainee floor:' "$FLEET_DISPATCH_JOURNAL"
+  refute_output --regexp '(e-pr|f-held[0-9]*)'
 }
 
 # 2026-12-22: ar-11188 and ar-11156, approved and waiting on CI with open_pr: set, held agy-claude at max_waiting and
