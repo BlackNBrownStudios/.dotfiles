@@ -547,3 +547,11 @@ fn check_names_each_bad_project_file_and_passes_a_good_tree() {
     );
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn a_review_prompt_needs_the_stage_that_can_post_its_proof() {
+    refused(
+        json!({"stages": {"plan": {"prompt": "review"}}}),
+        "review prompt belongs",
+    );
+}

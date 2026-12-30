@@ -374,7 +374,10 @@ impl Land {
                 ));
             }
             self.own_head()?;
-            review::verdict(&mut self.c, self.k.queue_poll)?;
+            let Some(def) = &self.def else {
+                return die("no factory definition for a review verdict");
+            };
+            review::verdict(&mut self.c, self.k.queue_poll, def)?;
             self.item_again()?;
         }
         self.c.done_as = self.item_pr_gate()?;

@@ -11,7 +11,7 @@ use agent_core::merge_proof::evidence_proof;
 use super::record::{lane_words, notes, row_closed, Row};
 use super::{dry, Gate, Land};
 use crate::dispatch::adopt::row_key;
-use crate::dispatch::validate::validate_slug;
+use crate::dispatch::stage::validate_slug;
 use crate::land::gate::ctx::run;
 use crate::land::gate::{fail, item, ledger};
 use crate::land::plumb::lastline;

@@ -853,7 +853,7 @@ fn claude_sid(caller: &Caller, env: Option<String>) -> String {
 /// to wait on) may wait in queued/ on a gate; anyone else's held add, a plan's phase included, goes to its board row
 /// (addsteps::Admit queue_holds, ar-10197).
 fn queue_holds(a: &Args, caller: &Caller) -> bool {
-    caller.kind == "dispatch" || a.from == "auto:validate"
+    caller.kind == "dispatch" || matches!(a.from.as_str(), "auto:validate" | "auto:stage")
 }
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {

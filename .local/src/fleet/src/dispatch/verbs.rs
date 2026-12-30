@@ -1,7 +1,7 @@
 //! fleet-dispatch's native verbs. The front (bin/fleet-dispatch.rs) runs one after its skew check.
 //! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
-//! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
+//! computes. adopt-prs and validate (adopt.rs, stage.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
 //! runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
@@ -24,7 +24,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
-    ("validate", crate::dispatch::validate::verb),
+    ("validate", crate::dispatch::stage::verb),
+    ("stage-finish", crate::dispatch::stage_finish::verb),
     // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, whose
     // read of the last probe's snapshot is native and whose live read is the bash entry's.
     ("kit", crate::dispatch::worker::kit),

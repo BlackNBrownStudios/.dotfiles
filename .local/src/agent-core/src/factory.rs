@@ -247,7 +247,8 @@ pub struct Gates {
 }
 
 /// What a rule is judged on. A fact with no value holds for no rule that names it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Facts {
     pub project: Option<String>,
     pub tier: Option<u8>,
@@ -264,6 +265,42 @@ pub struct Facts {
     pub draw: Option<u32>,
     /// Whether the item's own run is its trainee's, a pair model-lane has not promoted for its class.
     pub unproven: Option<bool>,
+}
+
+impl Facts {
+    /// Persist known routing facts without turning unknown optional fields into explicit values.
+    pub fn json(&self) -> Result<String, String> {
+        let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        if let Some(fields) = value.as_object_mut() {
+            fields.retain(|_, v| !v.is_null());
+        }
+        serde_json::to_string(&value).map_err(|e| e.to_string())
+    }
+}
+
+/// Read routing facts through the factory's one typed fact schema.
+pub fn read_facts(text: &str) -> Result<Facts, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| format!("stage facts: {e}"))?;
+    if !value.is_object() {
+        return Err("stage facts must be a JSON object".into());
+    }
+    let facts: Facts = serde_json::from_value(value).map_err(|e| format!("stage facts: {e}"))?;
+    if facts.tier.is_some_and(|tier| !(1..=3).contains(&tier)) {
+        return Err("stage facts: tier must be 1, 2 or 3".into());
+    }
+    for (key, value) in [
+        ("project", facts.project.as_ref()),
+        ("kind", facts.kind.as_ref()),
+        ("verdict", facts.verdict.as_ref()),
+    ] {
+        if value.is_some_and(String::is_empty) {
+            return Err(format!("stage facts: {key} must be a nonempty string"));
+        }
+    }
+    if facts.paths.iter().any(String::is_empty) {
+        return Err("stage facts: paths must contain nonempty strings".into());
+    }
+    Ok(facts)
 }
 
 impl When {
@@ -631,6 +668,23 @@ fn stage(f: &Factory, name: &str, s: &Stage) -> Result<(), String> {
     }
     if let Some(p) = s.prompt.as_ref().filter(|p| !PROMPTS.contains(&p.as_str())) {
         return Err(format!("prompt {p:?} is not one of {PROMPTS:?}"));
+    }
+    if s.prompt.as_deref() == Some("review") && name != REVIEW {
+        return Err(
+            "the review prompt belongs to the review stage, whose commit status proves its verdict"
+                .into(),
+        );
+    }
+    if name == REVIEW
+        && (s.prompt.as_deref() != Some("review")
+            || !["pass", "fail"]
+                .iter()
+                .all(|o| s.outputs.iter().any(|v| v == o)))
+    {
+        return Err("review needs its review prompt and pass/fail outputs".into());
+    }
+    if name != LAND && s.worker.is_none() {
+        return Err("only land has an inline executor; another stage needs a worker".into());
     }
     if s.outputs.is_empty() {
         return Err("it has no outputs".into());
