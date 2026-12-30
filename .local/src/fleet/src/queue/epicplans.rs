@@ -63,7 +63,7 @@ fn files(dirs: &str) -> Vec<(String, String)> {
             .filter_map(|p| {
                 let f = p.to_string_lossy().into_owned();
                 let t = plans::read(&f)?;
-                let has = plans::records(&t).any(|l| l.starts_with("epic:"));
+                let has = crate::text::records(&t).any(|l| l.starts_with("epic:"));
                 has.then_some((f, t))
             })
             .collect();

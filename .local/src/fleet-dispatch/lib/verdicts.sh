@@ -532,16 +532,6 @@ candidates_end_write() {
   candidates_write
 }
 
-# latest verdict per row, as JSON lines, of those in force (in_force): a row its failures hold reads
-# `failed`, and one whose failure expired its verdicts reads none until it is judged again. An
-# `error` record does not replace an earlier verdict: a call that failed or named no rule says
-# nothing about the row, so its stale-but-usable verdict stays and the row is judged again
-# (judged_keys skips errors); with no other, the error shows.
-latest_verdicts() {
-  [ -f "$VERDICTS" ] || return 0
-  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
-}
-
 # cmd_judge_batch --why-file <file> [--nowait] -- judge the rows on stdin, for fill.rs (judge_once): the rows go to `judge`,
 # which stays here (P229), and its reason (JUDGE_WHY) lands in <file>. A pass's JUDGE_NOWAIT is no exported variable, so --nowait
 # carries it. The status is judge's.

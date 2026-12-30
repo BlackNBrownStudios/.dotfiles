@@ -301,26 +301,30 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     0
 }
 
-/// The precedents the prompt carries, up to runner.ask-judge.PRECEDENTS; a cap that cannot be
+/// The precedents the prompt carries, up to the judge conf's PRECEDENTS; a cap that cannot be
 /// read records an error verdict and ends the call with its exit.
 fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
     let cap = precedents_cap();
     let created = ask.get("created");
     let Some(cap) = cap.filter(|_| !created.is_empty()) else {
-        let why = "the precedents could not be read (runner.ask-judge.PRECEDENTS)";
+        let why = "the precedents could not be read (PRECEDENTS in ask-judge.conf)";
         record(env, f, "error", "", why, "", &[]);
         return Err(1);
     };
     Ok(learn::precedents(env, created, cap).join("\n"))
 }
 
-/// runner.ask-judge.PRECEDENTS as a count; a value that cannot be read is said and is None.
+/// The PRECEDENTS line of the judge's runner conf (ask-judge.conf) as a count; a value that cannot
+/// be read is said and is None.
 pub(crate) fn precedents_cap() -> Option<usize> {
-    fleet_base::checkout::settings()
-        .and_then(|s| s.require("runner.ask-judge.PRECEDENTS"))
-        .map_err(|e| agent_core::settings::say("agent-ask", &e))
+    agent_core::conf::runner_value("ask-judge", "PRECEDENTS")
+        .and_then(|c| {
+            c.trim()
+                .parse::<usize>()
+                .map_err(|_| format!("PRECEDENTS in ask-judge.conf is {c:?}, not a count"))
+        })
+        .map_err(|e| eprintln!("agent-ask: {e}"))
         .ok()
-        .and_then(|c| c.trim().parse::<usize>().ok())
 }
 
 /// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.

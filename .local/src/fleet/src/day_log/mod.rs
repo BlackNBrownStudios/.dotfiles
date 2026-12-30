@@ -126,11 +126,6 @@ fn load(path: impl AsRef<std::path::Path>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `.[k]` as an object's text, empty for null.
-fn field_str<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.at(key).as_str().unwrap_or("")
-}
-
 /// `v` says something: not null, false, zero, or an empty text, list or object. The sources write
 /// each of those for "none".
 fn filled(v: &Value) -> bool {
@@ -161,12 +156,6 @@ fn items_mut<'a>(record: &'a mut Value, key: &str) -> &'a mut [Value] {
         Some((_, Value::Arr(a))) => a,
         _ => &mut [],
     }
-}
-
-/// `x` to `places` decimals, the exact value rounded, a tie to the even digit. `* 10 | round / 10`
-/// instead lifts 0.285 to 0.29, because the product rounds before the round.
-fn round(x: f64, places: usize) -> f64 {
-    format!("{x:.places$}").parse().unwrap_or(x)
 }
 
 /// Epoch seconds of an ISO stamp, its fraction kept; a stamp with no zone is local time.

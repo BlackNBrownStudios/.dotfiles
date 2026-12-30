@@ -217,7 +217,7 @@ fn headings(stdin: &[u8]) -> Vec<String> {
 /// The checklist reads plan-phases.sh wraps (module header), each the answer its bash function gave.
 fn checklist(c: &Call) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
-    let home = || super::add::env("HOME").unwrap_or_default();
+    let home = || crate::env_set("HOME").unwrap_or_default();
     Ok(match c.op.as_str() {
         "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
         "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),

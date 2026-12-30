@@ -5,6 +5,7 @@
 //! the board row that stands for it, `<!-- row:<code>-<N> -->`, which `add --plan` writes
 //! (queue/planstamp.rs); it is no part of the phase's name.
 
+use crate::text::records;
 use fleet_base::ere::{self, Ere};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -53,12 +54,6 @@ pub(crate) fn read(file: &str) -> Option<String> {
     std::fs::read(p)
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
-/// The file's lines as awk reads its records: split on `\n` alone, so a `\r` stays in the line.
-pub(crate) fn records(text: &str) -> impl Iterator<Item = &str> {
-    let t = text.strip_suffix('\n').unwrap_or(text);
-    t.split('\n').filter(move |_| !text.is_empty())
 }
 
 /// POSIX `[[:space:]]`.
@@ -393,6 +388,7 @@ pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
         Some(r) => format!("{home}{r}"),
         None => path.to_string(),
     };
+    let path = agent_core::paths::plan_file(&path);
     if !Path::new(&path).is_file() {
         return None;
     }
@@ -844,9 +840,10 @@ pub fn rows_due(file: &str) -> Result<Vec<String>, i32> {
     Ok(ids)
 }
 
-/// The canonical plan a pointer stub names (pointer), else `file` itself: `open` and the closerows reads judge a stub as the plan it names.
+/// The canonical plan a pointer stub names (pointer), else `file` itself, each where it is now (`plan_file`): `open` and the closerows reads judge a stub as the plan it names.
 pub fn canon(file: &str, home: &str) -> String {
-    pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
+    let f = agent_core::paths::plan_file(file);
+    pointer(&f, home).map_or(f, |(c, _)| c)
 }
 
 /// plan_open: the plan is live work: a file (a pointer stub is judged as the plan it names), not
@@ -874,6 +871,23 @@ pub fn open(file: &str, home: &str) -> bool {
 mod tests {
     use super::*;
     use fleet_base::test_util::{write, Scratch};
+
+    #[test]
+    fn a_stub_follows_its_plan_into_the_archive() {
+        let s = Scratch::new("plans-archived-stub");
+        let root = std::fs::canonicalize(&s.0).unwrap();
+        let at = |r: &str| root.join(r).to_string_lossy().into_owned();
+        std::fs::create_dir_all(at("_live")).unwrap();
+        std::fs::create_dir_all(at("_archive/_live")).unwrap();
+        std::fs::write(at("_archive/_live/old.md"), "# Old\n").unwrap();
+        let stub = format!("# s\nPhase 2 of {}: x\n", at("_live/old.md"));
+        std::fs::write(at("_live/stub.md"), stub).unwrap();
+        let old = at("_archive/_live/old.md");
+        assert_eq!(pointer(&at("_live/stub.md"), "/h"), Some((old.clone(), 2)));
+        assert_eq!(canon(&at("_live/stub.md"), "/h"), old);
+        assert_eq!(canon(&at("_live/old.md"), "/h"), old);
+        assert_eq!(canon(&at("_live/none.md"), "/h"), at("_live/none.md"));
+    }
 
     fn plan(s: &Scratch, name: &str, body: &str) -> String {
         let p = s.0.join(name);

@@ -24,15 +24,6 @@ fn ev(at: &str, event: &str, detail: String) -> Option<Value> {
     })
 }
 
-/// `" (<note>)"` when there is a note.
-fn paren(note: &str) -> String {
-    if note.is_empty() {
-        String::new()
-    } else {
-        format!(" ({note})")
-    }
-}
-
 /// The posted event's detail: who asked, and the kind when it is not a plain question.
 fn posted(a: &Ask) -> String {
     let by = [a.get("session"), a.get("agent")]
@@ -114,12 +105,16 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
         ev(
             g("answered_at"),
             "answered",
-            format!("{} by {who}{}", g("answer"), paren(g("answer_note"))),
+            format!(
+                "{} by {who}{}",
+                g("answer"),
+                crate::text::paren(g("answer_note"))
+            ),
         ),
         ev(
             g("judge_override_at"),
             if ov == "kept" { "kept" } else { "overridden" },
-            format!("{ov}{}", paren(g("judge_override_note"))),
+            format!("{ov}{}", crate::text::paren(g("judge_override_note"))),
         ),
         ev(g("delivery_at"), dev, detail),
         ev(g("resumed_at"), "resumed", g("resume").into()),

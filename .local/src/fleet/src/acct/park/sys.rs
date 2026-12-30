@@ -491,7 +491,7 @@ pub fn ready_or_trusted(env: &Env, server: &str, pane: &str, text: &str) -> bool
 
 // --- the park lock ----------------------------------------------------------------------
 
-/// One park, move or unpark of a session's ledgers at a time. fleet-dispatch's preempt and its
+/// One park, move or unpark of a session's ledgers at a time. fleet-dispatch's PR-wait park and its
 /// unpark, fleet-shepherd's budget park, fleet-pace and the human each decide from their own read
 /// of the pane; two at once would type two resumes into one pane. A holder runs at most two waits
 /// (a move), so a wait of three sees its result. A dot file, so ledger readers skip it.

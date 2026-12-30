@@ -5,7 +5,8 @@
 //! task and the bucket falls back to transcript idle. Only the lines naming what is sought are
 //! parsed: a transcript runs to 100 MB.
 
-use super::facts::{lines, values};
+use super::facts::values;
+use crate::text::records;
 use agent_core::transcript::Commands;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -29,7 +30,7 @@ fn bash_commands<'a>(vals: impl Iterator<Item = &'a Value>, id: Option<&str>) ->
 /// naming the id are parsed, and the first that does not parse ends the read, as jq stops there.
 pub fn bash_command(tx: &str, id: &str) -> String {
     let needle = format!("\"id\":\"{id}\"");
-    let text: String = lines(tx)
+    let text: String = records(tx)
         .filter(|l| l.contains(&needle))
         .map(|l| format!("{l}\n"))
         .collect();
@@ -44,7 +45,7 @@ fn gate_text(cmd: &str, conf: &str) -> Option<String> {
     if cmd.is_empty() {
         return None;
     }
-    lines(conf)
+    records(conf)
         .find_map(|l| {
             let l = l.trim_matches([' ', '\t']);
             let (kind, text) = l.split_once([' ', '\t']).unwrap_or((l, ""));
@@ -78,7 +79,7 @@ pub fn open_tasks(tx: &str) -> Vec<(String, String)> {
     let files = Ere::new("<output-file>([^<]+)</output-file>");
     let mut started: Vec<(String, String)> = Vec::new();
     let mut closed = std::collections::HashSet::new();
-    let picked = lines(tx)
+    let picked = records(tx)
         .filter(|l| l.contains("Output is being written to: ") || l.contains("<output-file>"));
     for v in picked.filter_map(json::parse) {
         if !matches!(v, Value::Obj(_)) {
@@ -135,7 +136,7 @@ fn notices(tx: &str) -> Vec<Notice> {
         Ere::new("[Bb]ackground shell commands? didn.t finish before the previous session ended");
     let ids = Ere::new("<tool-use-id>([^<]+)</tool-use-id>");
     let mut out = Vec::new();
-    for (i, l) in lines(tx).enumerate() {
+    for (i, l) in records(tx).enumerate() {
         if !l.contains("finish before the previous session ended") {
             continue;
         }
@@ -185,7 +186,7 @@ fn notices(tx: &str) -> Vec<Notice> {
 /// prompt, and four sessions that had each lost a gate-and-land sat idle until they read STALLED
 /// (ar-1902).
 pub fn resume_killed_gate(tx: &str, conf: &str) -> Option<(String, String)> {
-    let all: Vec<&str> = lines(tx).collect();
+    let all: Vec<&str> = records(tx).collect();
     for notice in notices(tx).into_iter().rev() {
         for id in &notice.ids {
             let Some(g) = gate_text(&bash_command(tx, id), conf) else {

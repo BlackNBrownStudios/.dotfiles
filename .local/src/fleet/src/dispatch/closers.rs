@@ -11,13 +11,13 @@
 //! run-liveness --harnesses F --run-types F AGENT   panel, process or none (settle.sh run_liveness)
 //! process-run-live --harnesses F --run-types F --proc D SLUG AGENT   exit 0 while the item's run holds a process, or none can be told; 1 for no live one (settle.sh process_run_live)
 //!
-//! A row neither can settle is one line for settle.sh `settled` (`tell`): reap_stuck, which times and
-//! files the ask about it, is bash until P288.
+//! A row neither can settle goes to stuck.rs reap_stuck (`tell`), which times it and files the ask about it.
 
 use super::ladder::harness_launcher;
 use super::op::{item, lines, text_out, verdict, Ops};
+use super::stuck::reap_stuck;
 use super::sys::{self, TOOL};
-use super::{canary, candidates, key_text, verbs};
+use super::{candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::queue::itemevent::chain_event;
 use crate::runtypes::RunTypes;
@@ -95,23 +95,15 @@ pub(super) enum Did {
     },
 }
 
-/// Print what a closer did, exit 0. A stuck row is `\x1f<slug>\x1f<reason>\x1f<title>\x1f<item>`, which
-/// settle.sh `settled` takes out of the output and hands to reap_stuck.
+/// Print what a closer did, exit 0; a row it could not settle goes to reap_stuck, which prints once it asked.
 pub(super) fn tell(slug: &str, it: &Value, did: Did) -> i32 {
     match did {
         Did::Nothing => 0,
         Did::Said(text) => text_out(&text),
-        Did::Stuck { reason, title } => text_out(&format!(
-            "\u{1f}{slug}\u{1f}{}\u{1f}{}\u{1f}{}",
-            one_line(&reason),
-            one_line(&title),
-            it.to_json()
-        )),
+        Did::Stuck { reason, title } => {
+            text_out(&reap_stuck(slug, it, &reason, &title, false).unwrap_or_default())
+        }
     }
-}
-
-fn one_line(s: &str) -> String {
-    s.replace('\n', " ")
 }
 
 /// The lane an item's row is on.
@@ -191,7 +183,7 @@ pub(super) fn started(line: &str) -> bool {
 }
 
 /// reap_unstuck: the item settled, so its stuck mark goes.
-fn unstuck(slug: &str) {
+pub(super) fn unstuck(slug: &str) {
     let _ = std::fs::remove_file(sys::dir().join("stuck").join(slug));
 }
 
@@ -464,7 +456,9 @@ fn counts_against_row(end: &str, line: &str) -> bool {
         return !Ere::new("(^|[[:space:]])#(at|after|ask|hold|pr|rbw|nightly|outbox)/")
             .is_match(words);
     }
-    !canary::ends().is_some_and(|e| e.unrated_end(end))
+    !sys::end_lists()
+        .map_err(|e| say(TOOL, &e))
+        .is_ok_and(|e| e.unrated_end(end))
 }
 
 /// The `failed` verdict the judge reads for the row.

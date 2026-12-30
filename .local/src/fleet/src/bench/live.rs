@@ -1,4 +1,4 @@
-//! fleet-bench's live KPIs (lib/kpi.sh kpi_live): the ask, sandbox, pool and churn
+//! fleet-bench's live KPIs (native/kpi_run.rs live gathers them): the ask, sandbox, pool and churn
 //! windows, merged in kpi_live's order with the objects the comms, judge, owners and unrecorded
 //! readers print. Each prints what the jq it replaced printed, byte for byte.
 

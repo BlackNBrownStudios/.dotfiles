@@ -39,7 +39,7 @@ const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers 
 /// launches a fresh session and records it, and until then a stale `session:` points shepherd and
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
 /// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here (queued_stamps keeps it as `ran_on:`), and pos, a place in the queue (ar-8246).
+/// run it here (queued_stamps keeps it as `ran_on:`, and origin as `last_origin:`), and pos, a place in the queue (ar-8246).
 pub(super) const REQUEUE_DROPS: [&str; 9] = [
     "session",
     "window",
@@ -144,6 +144,11 @@ impl Ends {
     /// unrated_end: an end that says nothing about the model (no end is none).
     pub(crate) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
+    }
+
+    /// UNRATED_ENDS: the ends that say nothing about the model.
+    pub(crate) fn unrated(&self) -> &[String] {
+        &self.unrated
     }
 
     /// END_SAID_<end>: the words for an end in a reject reason.
@@ -592,13 +597,19 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
 /// measures a chain handoff to it (ar-4436). An item never started gets neither. `ran_on` keeps the host
 /// its last run was on, which the requeue drops: a start on another machine asks that host whether the
 /// run still lives there (startload.rs remote_why). Why: ucp-4835's session lived on the workstation
-/// while razer-laptop, holding the lease, read only its own and started a second (ar-11526).
+/// while razer-laptop, holding the lease, read only its own and started a second (ar-11526). `last_origin`
+/// keeps who started that run the same way, for the window it left open (items.rs derive_by, `last_by`);
+/// caller.rs reads `origin` alone, so it lends no session the human's trust.
 pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
     let st = store::field(f, "started");
     let mut pairs = Vec::new();
     let host = store::field(f, "host");
     if !host.is_empty() {
         pairs.push(pair("ran_on", &host));
+    }
+    let origin = store::field(f, "origin");
+    if !origin.is_empty() {
+        pairs.push(pair("last_origin", &origin));
     }
     if !st.is_empty() {
         pairs.push(pair("requeued", now));
@@ -722,8 +733,8 @@ pub(super) fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32
 /// UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run carries its why: `(end
 /// <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup` files no "end
 /// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A canary
-/// closed failed with no end is the oracle's verdict (fleet-dispatch canary-close): its run is filed
-/// unrated, so a task every model fails never counts against the lane. A redo gets no why here:
+/// closed failed with no end is filed unrated, so a task every model fails never counts against the
+/// lane. A redo gets no why here:
 /// trainee-reject filed the reviewer's, which a why would replace. None: nothing to file. Ok is the outcome,
 /// its cause and its why.
 #[allow(clippy::too_many_arguments)]
@@ -1217,7 +1228,7 @@ mod tests {
     }
 
     #[test]
-    fn a_requeue_keeps_the_host_its_run_was_on_as_ran_on() {
+    fn a_requeue_keeps_its_runs_host_as_ran_on_and_its_origin_as_last_origin() {
         let f = std::env::temp_dir().join(format!("moveverbs-ran-on-{}.q", std::process::id()));
         let stamps = |head: &str| -> Vec<(String, String)> {
             std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
@@ -1228,9 +1239,10 @@ mod tests {
         };
         let p = |k: &str, v: &str| (k.to_string(), v.to_string());
         assert_eq!(
-            stamps("host: cachyos-x8664-main\nstarted: then\n"),
+            stamps("host: cachyos-x8664-main\norigin: run\nstarted: then\n"),
             [
                 p("ran_on", "cachyos-x8664-main"),
+                p("last_origin", "run"),
                 p("requeued", "now"),
                 p("first_started", "then")
             ]

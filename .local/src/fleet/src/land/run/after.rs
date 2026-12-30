@@ -514,7 +514,7 @@ impl Land {
     /// Each queued item of PROJECT that never started, with the roles its task says it applies, and the slugs of
     /// those that are all items which only check (a Command: line).
     fn queued_roles(&self, project: &str) -> (Vec<(String, String)>, Vec<String>) {
-        let r = self.c.aq(&["list", "--json", "--state", "queued"]);
+        let r = self.c.aq(&["list", "--json", "--state", "queued,held"]);
         if r.rc != 0 {
             eprintln!("after-merge: could not read the queue, so a {ROLE} step still queued may be added again");
             return (Vec::new(), Vec::new());

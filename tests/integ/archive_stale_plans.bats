@@ -57,16 +57,18 @@ finished_plan() {
   [[ -f "$LIVE/open.md" && -f "$LIVE/young.md" && -f "$LIVE/old.md" ]]   # old.md has no checklist
 }
 
-@test "an archived _live plan takes its links: a project's goes, an archived project's and an alias still reach it" {
+@test "an archived _live plan takes its links: a project's goes (_unscoped's too), an archived project's and an alias still reach it" {
   finished_plan done '- [x] P1 ship it (#1)'
-  mkdir -p "$ROOT/proj" "$ROOT/_archive/gone"
+  mkdir -p "$ROOT/proj" "$ROOT/_unscoped" "$ROOT/_archive/gone"
   ln -s ../_live/done.md "$ROOT/proj/done.md"
+  ln -s ../_live/done.md "$ROOT/_unscoped/done.md"
   ln -s ../_live/fresh.md "$ROOT/proj/fresh.md"
   ln -s ../../_live/done.md "$ROOT/_archive/gone/done.md"
   ln -s done.md "$LIVE/alias.md"
   run "$SCRIPT" --yes
   assert_success
   [[ ! -e "$ROOT/proj/done.md" && ! -L "$ROOT/proj/done.md" && -L "$ROOT/proj/fresh.md" ]]
+  [[ ! -L "$ROOT/_unscoped/done.md" ]]
   [[ "$(readlink "$ROOT/_archive/gone/done.md")" == ../_live/done.md && -f "$ROOT/_archive/gone/done.md" ]]
   [[ ! -L "$LIVE/alias.md" && "$(cat "$ROOT/_archive/_live/alias.md")" == "$(cat "$ROOT/_archive/_live/done.md")" ]]
 }

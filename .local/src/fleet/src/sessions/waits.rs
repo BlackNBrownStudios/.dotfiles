@@ -5,8 +5,8 @@
 //! gate's process, so these read `ps` and /proc; a row's processes come in from
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
-use super::facts::lines;
 use super::tasks::{bash_command, open_tasks};
+use crate::text::records;
 use agent_core::cmd::stdout_of;
 use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
@@ -117,7 +117,7 @@ pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
                 format!("{}\t{}", at(0), at(2))
             })
             .collect(),
-        None if wait.is_empty() => lines(procs).map(str::to_string).collect(),
+        None if wait.is_empty() => records(procs).map(str::to_string).collect(),
         None => Vec::new(),
     };
     worker
@@ -147,7 +147,7 @@ const ARGV_START: &str = "^[[:space:]]*(([^[:space:]]*/)?(env|sh|bash|zsh|python
 /// start of an argv past the wrappers, then a boundary; so `vim x.bats` and `grep make test` are
 /// not a test run.
 fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
-    lines(conf)
+    records(conf)
         .filter_map(|l| {
             let (kind, text) = l.trim().split_once(char::is_whitespace)?;
             let text = text.trim_start();
@@ -225,7 +225,7 @@ fn pgrep_pattern(cmd: &str) -> Option<String> {
 fn ps_args() -> Vec<(String, String)> {
     let out = stdout_of(Command::new("ps").args(["-e", "-o", "pid=,args="])).unwrap_or_default();
     let me = std::process::id().to_string(); // this store call's argv holds the gate texts
-    lines(&out)
+    records(&out)
         .map(|l| {
             let l = l.trim();
             let (pid, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
@@ -323,7 +323,7 @@ pub fn self_wait(root: &str) -> Option<&'static str> {
         stdout_of(Command::new("ps").args(["-e", "-o", "pid=,ppid=,args="])).unwrap_or_default();
     let mut up = HashMap::new();
     let mut args = HashMap::new();
-    for l in lines(&out) {
+    for l in records(&out) {
         let mut w = l.split_whitespace();
         let (Some(p), Some(pp)) = (w.next(), w.next()) else {
             continue;

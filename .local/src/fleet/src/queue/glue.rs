@@ -21,7 +21,7 @@
 //! keeps one home: `forge` runs them as the `forge-pr` program. The roster is read in process
 //! (crate::hosts), the tools lease holder from `fleet-lease`, and its ssh path is `fleet-host-run`.
 
-use super::add::{self, env, Setting};
+use super::add::{self, Setting};
 use super::addops::die;
 use super::reads::own_session;
 use crate::hosts::{lease_holder, this_host};
@@ -209,7 +209,7 @@ fn listed_open(s: &Setting, r: &str, dir: &str) -> Option<PathBuf> {
         .is_some_and(|age| age.as_secs() < ttl);
     if !fresh {
         fs::create_dir_all(&cache).ok()?;
-        if list.is_file() && env("AQ_PR_STALE_OK").is_some() {
+        if list.is_file() && crate::env_set("AQ_PR_STALE_OK").is_some() {
             refresh_bg(s, repo, &list);
         } else if !refresh(repo, &list, false) {
             return None;
@@ -292,7 +292,7 @@ fn rbw_listing(s: &Setting) -> i32 {
     };
     let (read, at) = if host.is_empty() {
         // AGENT_QUEUE_RBW names a binary on this machine.
-        let rbw = env("AGENT_QUEUE_RBW").unwrap_or_else(|| "rbw".into());
+        let rbw = crate::env_set("AGENT_QUEUE_RBW").unwrap_or_else(|| "rbw".into());
         let r = ran(Command::new("sh")
             .args(["-c", script, "rbw-list", &rbw, RBW_TIMEOUT_S])
             .stdin(Stdio::null()));
@@ -355,7 +355,7 @@ fn hand_start() -> (String, String) {
     }
     let mut cmd = Command::new("tmux");
     cmd.arg("display-message").arg("-p");
-    if let Some(pane) = env("TMUX_PANE") {
+    if let Some(pane) = crate::env_set("TMUX_PANE") {
         cmd.args(["-t", &pane]);
     }
     let w = ran(cmd.arg("#{window_id}").stderr(Stdio::null()));
@@ -413,7 +413,7 @@ fn class_cfg_verb(mix: bool) -> i32 {
 /// be on or off and its window must hold order.rs `STARVE_DAYS`. Only mix checks that, so a short
 /// window never turns the order off. None for any other file.
 pub(super) fn class_cfg(mix: bool) -> Option<Value> {
-    let file = env("AGENT_QUEUE_CLASSES").map_or_else(
+    let file = crate::env_set("AGENT_QUEUE_CLASSES").map_or_else(
         || agent_core::session::home().join(".config/fleet-dispatch/classes.json"),
         PathBuf::from,
     );

@@ -1,11 +1,10 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_floors.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 139 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_floors.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_floors'
 
 
-# ar-3471: the human floor and the preempt only saw a QUEUED fresh ask, and the board fill does not run behind
+# ar-3471: the human floor only saw a QUEUED fresh ask, and the board fill does not run behind
 # a gate or a full target, so a #requested row asked today sat on the board. the pass's one promote queues it first.
 @test "ask floor: a #requested row asked inside DISPATCH_ASK_FRESH_H is queued and starts past the weekly pace; an old one, an agent's and a plain one wait" {
   pace_shut

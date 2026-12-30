@@ -41,8 +41,6 @@ use std::process::{Command, Stdio};
 
 use agent_core::{priority, sheet_rows};
 
-use super::plumb::lastline;
-
 const REVIEW_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A what or a why that says nothing.
 const SAYS_NOTHING: [&str; 6] = ["n/a", "na", "none", "-", "tbd", "todo"];
@@ -205,14 +203,7 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str>
 }
 
 pub(crate) fn git(args: &[&str]) -> Result<String, String> {
-    let fail = |why: &str| format!("git {}: {why}", args.join(" "));
-    let out = fleet_base::output(Command::new("git").args(args).stdin(Stdio::null()))
-        .map_err(|e| fail(&e.to_string()))?;
-    let err = String::from_utf8_lossy(&out.stderr);
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-        .ok_or_else(|| fail(lastline(&err)))
+    super::gate::ctx::git(args).map_err(|why| format!("git {}: {why}", args.join(" ")))
 }
 
 /// The extensions of a code file.
@@ -724,7 +715,7 @@ mod tests {
             "src/a b.rs",
             "\"src/\\303\\251.py\"",
             "Assets/Latest.cs",
-            "lib/test-pick.sh",
+            "lib/area.sh",
         ] {
             assert!(got("100644", p), "{p}");
         }

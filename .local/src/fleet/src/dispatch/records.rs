@@ -2,7 +2,7 @@
 //! the hour's moves and starts.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! latest-verdicts --file F --tries N --skip-cut C   the newest usable verdict of each row in force in the verdicts file F, one JSON line each (verdicts.sh latest_verdicts; C is epoch seconds or empty)
+//! latest-verdicts --file F --tries N --skip-cut C   the newest usable verdict of each row in force in the verdicts file F, one JSON line each (the bats helper latest_verdicts; C is epoch seconds or empty)
 
 use super::op::{lines, Ops};
 use super::runnow::slurp;
@@ -15,7 +15,7 @@ fn verdict_is(v: &Value, word: &str) -> bool {
     v.at("verdict").as_str() == Some(word)
 }
 
-/// IN_FORCE_JQ's `in_force($tries; $skip_cut)` of one row's records in file order: a run of
+/// The records in force (`tries`, `skip_cut`) of one row's records in file order: a run of
 /// `tries` failures since the last `cleared` (or one marked `hold`) holds the row on the newest;
 /// else the records after the last failure, less the skips past `skip_cut`'s age that a human lane
 /// or a missing `at` does not exempt.
@@ -58,7 +58,7 @@ fn in_force<'a>(
     Ok(out)
 }
 
-/// verdicts.sh `latest_verdicts`: the lines of the file that are JSON objects, grouped by
+/// The lines of the file that are JSON objects, grouped by
 /// project, owner and key; of each group's records in force, the last that is no error, else the
 /// last of them.
 pub fn latest_verdicts(

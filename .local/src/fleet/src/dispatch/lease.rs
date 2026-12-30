@@ -3,17 +3,16 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), each reading the item on stdin
 //! and its settings from what route_store exports (trainee.sh):
-//! lease-causes        what ties the item to a holder, a line each: fleet lease, cluster login, fleet ssh, bot grant; exit 1 with none
 //! lease-why --host H  why machine H (empty: here) cannot start the item, nothing when it can
 
-use super::op::{item, line, lines, Ops};
+use super::op::{item, line, Ops};
 use super::pace::{cluster_login, has_tag, words_name};
 use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
+use crate::dispatch_constants::setting;
 use crate::hosts::lease_holder;
 use fleet_base::call::need;
 use fleet_base::json::Value;
-use fleet_base::var;
 
 const FLEET: &str = "fleet lease";
 const CLUSTER: &str = "cluster login";
@@ -128,10 +127,10 @@ impl Lease {
 impl Lease {
     pub fn load() -> Lease {
         Lease {
-            projects: var("DISPATCH_CLUSTER_PROJECTS"),
-            cluster_words: var("DISPATCH_CLUSTER_WORDS"),
-            ssh_words: var("DISPATCH_FLEET_SSH_WORDS"),
-            bot: var("DISPATCH_FORGE_BOT"),
+            projects: setting("DISPATCH_CLUSTER_PROJECTS"),
+            cluster_words: setting("DISPATCH_CLUSTER_WORDS"),
+            ssh_words: setting("DISPATCH_FLEET_SSH_WORDS"),
+            bot: setting("DISPATCH_FORGE_BOT"),
             map: sys::project_map(),
             holder: Box::new(lease_holder),
             grant: Box::new(grants::below_write),
@@ -179,18 +178,10 @@ impl Lease {
     }
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("lease-causes", &[], 0, |c| {
-        let causes = Lease::load().ties(&item(c)?).causes;
-        let tied = !causes.is_empty();
-        lines(causes.into_iter().map(String::from).collect())?;
-        Ok(i32::from(!tied))
-    }),
-    ("lease-why", &["--host"], 0, |c| {
-        let (l, host) = (Lease::load(), need(c, "--host")?);
-        Ok(line(l.why(&l.ties(&item(c)?), host)))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("lease-why", &["--host"], 0, |c| {
+    let (l, host) = (Lease::load(), need(c, "--host")?);
+    Ok(line(l.why(&l.ties(&item(c)?), host)))
+})];
 
 #[cfg(test)]
 mod tests {

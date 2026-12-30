@@ -1,17 +1,16 @@
 //! The cleanup holds: a red now that counts against a merged cleanup. main's red streak counts
-//! against the merges the failed bats files pick (else every merge since the last green), and a
-//! fleet-liveness trip against a merge that changed a file a runner the probe names runs from. The
-//! math is holds.rs's; this keeps the reads: the run ledger, the run logs, a merge's files and the
-//! liveness probe's reach. A read that fails says so and counts as nothing, and the caller learns
-//! it (unread), so "not red" and "unknown" stay apart.
+//! against the merges whose changes reach the failed bats files (else every merge since the
+//! last green), and a fleet-liveness trip against a merge that changed a file a runner the probe
+//! names runs from. The math is holds.rs's; this keeps the reads: the run ledger, the run logs, a
+//! merge's files and the liveness probe's reach. A read that fails says so and counts as nothing,
+//! and the caller learns it (unread), so "not red" and "unknown" stay apart.
 
 use super::super::{conf, io};
 use super::live;
 use crate::bench::{holds, triage};
-use crate::test_pick::{Config, Judge};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// `schedules-sync repos`, read once: the one list of watched repos; None when it cannot be read.
@@ -218,52 +217,44 @@ fn paths_of(repo: &str, sha: &str) -> Option<String> {
     })
 }
 
-/// The test picker this checkout's own tests/pick.sh uses (test-pick.sh's settings, embedded at
-/// build), judging the change `paths`.
-fn picks(root: &Path, paths: &str, bodies: &BTreeMap<String, String>) -> bool {
-    let env = |k: &str, d: &str| {
-        std::env::var(k)
-            .ok()
-            .filter(|v| !v.is_empty())
-            .unwrap_or(d.into())
+/// Whether a merge's changed `paths` (one a line) reach the failed bats file `file` with `body`: the file itself, the shared harness (any path under tests/ that is no bats
+/// file), or a path whose basename or stem the body names, bounded by a non-name character on
+/// both sides. That is the reach a red can be held against without a test graph: a test runs what
+/// it names.
+fn reaches(file: &str, body: &str, paths: &str) -> bool {
+    let word = |n: &str| {
+        let (b, n) = (body.as_bytes(), n.as_bytes());
+        let mut from = 0;
+        while let Some(at) = crate::text::find(&b[from..], n) {
+            let (s, e) = (from + at, from + at + n.len());
+            let edge = |i: Option<&u8>| {
+                i.is_none_or(|&c| !crate::text::ident(c) && c != b'-' && c != b'.')
+            };
+            if edge(s.checked_sub(1).and_then(|i| b.get(i))) && edge(b.get(e)) {
+                return true;
+            }
+            from = s + 1;
+        }
+        false
     };
-    let base = std::env::var("TEST_PICK_BASE").unwrap_or_default();
-    let cfg = Config {
-        base: base.as_bytes(),
-        hot: env("_TEST_PICK_HOT", env!("FLEET_TEST_PICK_HOT"))
-            .trim()
-            .parse()
-            .ok(),
-        hop_max: env("_TEST_PICK_HOP_MAX", env!("FLEET_TEST_PICK_HOP_MAX"))
-            .trim()
-            .parse()
-            .unwrap_or(0),
-        harness: env!("FLEET_TEST_PICK_HARNESS_RE").as_bytes(),
-        entry: env!("FLEET_TEST_PICK_ENTRY_RE").as_bytes(),
-    };
-    let repo = root.display().to_string();
-    crate::core_cli::pick::with_repo(&repo, |r| {
-        let judge = Judge::new(r, root, &cfg, paths.as_bytes());
-        bodies
-            .iter()
-            .any(|(f, body)| judge.picked(f.as_bytes(), body.as_bytes()))
+    let file = file.strip_prefix("tests/").unwrap_or(file);
+    paths.lines().any(|p| {
+        if p.strip_prefix("tests/")
+            .is_some_and(|t| t == file || !t.ends_with(".bats"))
+        {
+            return true;
+        }
+        let base = p.rsplit('/').next().unwrap_or(p);
+        let stem = base.split('.').next().unwrap_or(base);
+        [base, stem].iter().any(|n| !n.is_empty() && word(n))
     })
-}
-
-/// The dotfiles checkout this binary was built in: the picker reads its graph.
-fn checkout() -> PathBuf {
-    fleet_base::checkout::local()
-        .ok()
-        .and_then(|l| l.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// The record for main's red streak, if it counts against a merge: one landed at or before the
 /// first red and within HOLD_HOURS of it, each at its own push run (the item finishes after the
-/// push). The failed bats files narrow that to the merges whose area they are, the ones the picker
-/// takes for what each changed; a red that names none (lint, rust, a timeout) leaves the merges
-/// since the last green. Err when the streak's own reads fail; the bool is a merge or file that
-/// could not be read.
+/// push). The failed bats files narrow that to the merges whose changes reach them; a red
+/// that names none (lint, rust, a timeout) leaves the merges since the last green. Err when the
+/// streak's own reads fail; the bool is a merge or file that could not be read.
 fn streak(
     ledger: &Ledger,
     repo: &str,
@@ -287,7 +278,7 @@ fn streak(
         holds::since_green(&near, streak)?
     } else {
         let sha8 = json::head(&sha, 8);
-        let mut bodies = BTreeMap::new();
+        let mut bodies = Vec::new();
         for f in failed.lines() {
             let key = format!("test_{}_{sha}_{}", slug_key(repo), slug_key(f));
             let raw = format!("repos/{repo}/contents/{f}?ref={sha}");
@@ -298,9 +289,8 @@ fn streak(
                 io::say(&format!("hold: cannot read {f} on {repo} at {sha8}"));
                 unread = true;
             }
-            bodies.insert(f.to_string(), body.unwrap_or_default());
+            bodies.push((f, body.unwrap_or_default()));
         }
-        let root = checkout();
         let mut hits = Vec::new();
         for m in near {
             let msha = m.at("sha").text();
@@ -312,7 +302,7 @@ fn streak(
                 unread = true;
                 continue;
             };
-            if picks(&root, &paths, &bodies) {
+            if bodies.iter().any(|(f, b)| reaches(f, b, &paths)) {
                 hits.push(m);
             }
         }

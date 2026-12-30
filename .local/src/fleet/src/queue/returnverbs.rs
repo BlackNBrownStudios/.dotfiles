@@ -33,7 +33,7 @@ use super::humanwork::return_files_row;
 use super::moveverbs::{op_call, world};
 use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
-use super::setverbs::{env, exclusive, find, synced, transition, who};
+use super::setverbs::{caller, env, exclusive, find, synced, transition, who};
 use super::story::Real;
 use super::{owners, store, tags, takes, waitpath};
 use fleet_base::call::emit;
@@ -206,12 +206,12 @@ fn gate_state(w: &World, t: &str) -> (Option<State>, String) {
 fn held_check(s: &Setting, a: &ReturnArgs, f: &Path, gates: &str) -> Result<String, i32> {
     let (slug, fs) = (a.slug.as_str(), f.to_string_lossy());
     let row = hold::item_row(&fs);
-    let boarded = !row.is_empty() || return_files_row(s, &fs);
+    let boarded = !row.is_empty() || return_files_row(s, &fs, hold::ask_gated(gates));
     if !gates.is_empty() && !boarded {
         let from = store::field(f, "from");
         return Err(die(format!("cannot return {slug} behind {gates}: it has no board row to carry a gate, and none is filed for it (its project has no lab sheet, or its filer {from} files it again)")));
     }
-    if a.drop || !gates.is_empty() || env("AGENT_QUEUE_ITEM") != slug {
+    if a.drop || !gates.is_empty() || caller().works(&env("AGENT_QUEUE_ITEM")) != slug {
         return Ok(String::new());
     }
     let shaping = format!(" {} ", store::field(f, "tags")).contains(" shaping ");

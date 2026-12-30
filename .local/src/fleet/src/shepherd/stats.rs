@@ -1,18 +1,16 @@
 //! The shepherd's read verbs: `stats` (one JSON object of its numbers, the object the MQTT feed
 //! publishes and the hub reads in process through [`Reader`]), `stuck` (the Sentinel watch
 //! shepherd-stuck's check), `passes [n]` and `budget <task text>`. Each reads the ledger as it is
-//! and writes nothing. The settings, the live sessions and tmux are read through their own homes:
-//! agent_core::settings, agent-core's `live` and the tmux server.
+//! and writes nothing. The debounce, the live sessions and tmux are read through their own homes:
+//! the shepherd's runner conf, agent-core's `live` and the tmux server.
 
 use super::budget::size_of;
 use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::env_set;
-use agent_core::settings::{Paths, Settings};
 use fleet_base::json::{count as num, str_or_null, Value};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 /// Minutes a due line may wait for its pass before the shepherd reads as stuck.
 const STUCK_MIN: i64 = 60; // mechanism: the watch shepherd-stuck trips past an hour with no pass
@@ -32,12 +30,9 @@ pub fn urgent_re() -> String {
     env_set("FLEET_SHEPHERD_URGENT_RE").unwrap_or_else(|| URGENT_RE.to_string())
 }
 
-/// The ledger and where the settings layer lives, its registry read once, on the first setting a
-/// verb needs.
+/// The ledger a verb reads.
 pub struct Reader {
     ledger: PathBuf,
-    settings_at: Paths,
-    settings: OnceLock<Result<Settings, String>>,
 }
 
 /// `.pass`: `<id> <start epoch> <due count> <pane>`, split as `read -r` splits it.
@@ -62,20 +57,14 @@ pub(super) fn read_pass(ledger: &Path) -> Pass {
 }
 
 impl Reader {
-    pub fn new(local: PathBuf, ledger: PathBuf) -> Reader {
-        let settings_at = Paths::from_env(&agent_core::settings::checkout(&local));
-        Reader {
-            ledger,
-            settings_at,
-            settings: OnceLock::new(),
-        }
+    pub fn new(ledger: PathBuf) -> Reader {
+        Reader { ledger }
     }
 
     /// The ledger the shepherd writes: FLEET_SHEPHERD_DIR, else the shepherd store
     /// (shepherd-stores.sh's LEDGER).
-    pub fn at(local: PathBuf) -> Reader {
-        let ledger = agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd");
-        Reader::new(local, ledger)
+    pub fn at() -> Reader {
+        Reader::new(agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"))
     }
 
     pub fn ledger(&self) -> &Path {
@@ -86,20 +75,15 @@ impl Reader {
         self.ledger.join(name)
     }
 
-    /// The setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN, read when a verb needs it. Its error is
-    /// one line: it lands in a one-line field of the hub's shepherd card.
+    /// The debounce, the shepherd's runner conf line [`conf::DEBOUNCE`], read when a verb needs it.
+    /// Its error is one line: it lands in a one-line field of the hub's shepherd card.
     fn debounce_min(&self) -> Result<i64, String> {
-        const KEY: &str = "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN";
-        let v = self
-            .settings
-            .get_or_init(|| Settings::load(self.settings_at.clone()))
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|s| s.get(KEY))
-            .map_err(|e| format!("no readable value for {KEY}: {}", e.replace('\n', "; ")))?;
+        let key = conf::DEBOUNCE;
+        let v = agent_core::conf::runner_value("shepherd", key)
+            .map_err(|e| format!("no readable value for {key}: {e}"))?;
         v.trim()
             .parse()
-            .map_err(|_| format!("{KEY} is {v:?}, not whole minutes"))
+            .map_err(|_| format!("{key} is {v:?}, not whole minutes"))
     }
 
     fn pass(&self) -> Pass {
@@ -196,11 +180,11 @@ impl Reader {
             .iter()
             .filter(|(_, l)| l.starts_with("unhandled: "))
             .count();
-        let streak = split_lines(&sys::slurp(&self.file(".unhandled")))
+        let streak = crate::text::records(&sys::slurp(&self.file(".unhandled")))
             .map(|l| awk_num(l.split('\t').nth(1).unwrap_or("")))
             .fold(0.0, f64::max);
         let cut = f_hm(now - 86_400);
-        let passes_24h = split_lines(&passes)
+        let passes_24h = crate::text::records(&passes)
             .filter(|l| !l.is_empty() && l.split('\t').next().unwrap_or("") >= cut.as_str())
             .count();
         let start = pstart.or(lstart);
@@ -333,7 +317,7 @@ impl Reader {
                 show(s.at("attach"))
             );
         }
-        for l in split_lines(&sys::slurp(&self.file(".due"))).take(5) {
+        for l in crate::text::records(&sys::slurp(&self.file(".due"))).take(5) {
             out += cut4(l);
             out.push('\n');
         }
@@ -356,7 +340,7 @@ impl Reader {
         } else if tsv.is_empty() {
             return "no passes yet: the runner starts one when something is due (agentctl status shepherd)\n".into();
         }
-        let rows: Vec<&str> = split_lines(&tsv).collect();
+        let rows: Vec<&str> = crate::text::records(&tsv).collect();
         for l in rows.iter().rev().take(n) {
             out += l;
             out.push('\n');
@@ -374,22 +358,14 @@ fn head8(s: &str) -> String {
     s.chars().take(8).collect()
 }
 
-/// The text's lines, as a line-reading tool sees them: a last line without its newline counts.
-fn split_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .filter(move |_| !text.is_empty())
-}
-
 /// `grep -c .`: the lines with anything on them.
 fn lines(text: &str) -> usize {
-    split_lines(text).filter(|l| !l.is_empty()).count()
+    crate::text::records(text).filter(|l| !l.is_empty()).count()
 }
 
 /// `tail -n 1`.
 fn last_line(text: &str) -> &str {
-    split_lines(text).last().unwrap_or("")
+    crate::text::records(text).last().unwrap_or("")
 }
 
 /// `cut -f4`: the fourth tab field, the whole line when it has no tab.
@@ -403,7 +379,7 @@ pub(super) fn cut4(l: &str) -> &str {
 
 /// Each `.due` row with something on it as its first-seen epoch (0 when it has none) and its line.
 fn due_rows(text: &str) -> Vec<(f64, &str)> {
-    split_lines(text)
+    crate::text::records(text)
         .filter(|l| !l.is_empty())
         .map(|l| (l.split('\t').nth(2).map_or(0.0, awk_num), cut4(l)))
         .collect()
@@ -496,7 +472,7 @@ fn awk_num(s: &str) -> f64 {
 fn log_verbs(log: &str, now: i64) -> Vec<String> {
     let (to, from) = (md_hm(now), md_hm(now - 86_400));
     let d = |c: u8| c.is_ascii_digit();
-    split_lines(log)
+    crate::text::records(log)
         .filter_map(|l| {
             let b = l.as_bytes();
             let ok = b.len() >= 19
@@ -533,18 +509,9 @@ fn log_verbs(log: &str, now: i64) -> Vec<String> {
         .collect()
 }
 
-fn reader() -> Result<Reader, i32> {
-    fleet_base::checkout::local()
-        .map(Reader::at)
-        .map_err(|e| die(&e))
-}
-
 /// `fleet-shepherd stats`.
 pub fn stats_verb(_: &[String]) -> i32 {
-    let r = match reader() {
-        Ok(r) => r,
-        Err(rc) => return rc,
-    };
+    let r = Reader::at();
     match r.stats() {
         Ok(v) => {
             println!("{}", v.to_json());
@@ -556,10 +523,7 @@ pub fn stats_verb(_: &[String]) -> i32 {
 
 /// `fleet-shepherd stuck`: what the Sentinel watch shepherd-stuck pages with.
 pub fn stuck_verb(_: &[String]) -> i32 {
-    let r = match reader() {
-        Ok(r) => r,
-        Err(rc) => return rc,
-    };
+    let r = Reader::at();
     match r.stuck() {
         Ok((rc, text)) => {
             print!("{text}");
@@ -582,13 +546,8 @@ pub fn passes_verb(words: &[String]) -> i32 {
         },
         _ => return die("usage: fleet-shepherd passes [n]"),
     };
-    match reader() {
-        Ok(r) => {
-            print!("{}", r.passes(n));
-            0
-        }
-        Err(rc) => rc,
-    }
+    print!("{}", Reader::at().passes(n));
+    0
 }
 
 /// `fleet-shepherd budget <task text>`: `<size> <usd>`, for the session page.

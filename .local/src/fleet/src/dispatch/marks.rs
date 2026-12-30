@@ -58,7 +58,7 @@ fn curl(url: &str) -> Option<String> {
 }
 
 fn queued_items() -> Vec<Value> {
-    json::values(&sys::queue_read(&["list", "--json", "--state", "queued"]).out)
+    json::values(&sys::queue_read(&["list", "--json", "--state", "queued,held"]).out)
 }
 
 /// `agent-queue set <slug> <pairs>`, silent: whether it took.

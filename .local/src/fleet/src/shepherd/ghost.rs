@@ -198,15 +198,15 @@ fn ghost_log(
 }
 
 /// `fleet-shepherd ghost-runs`: judge each ghost run once a GHOST_AGE_H, and end it when the
-/// setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is 1 (a dry run logs what it would do). The
-/// setting is the switch's one home, so a hand run reads what the timer run reads. GitHub's last
+/// shepherd conf's FLEET_SHEPHERD_GHOST_CANCEL is 1 (a dry run logs what it would do). The
+/// conf line is the switch's one home, so a hand run reads what the timer run reads. GitHub's last
 /// refusal goes in the ledger, the verdict line and the first log line, so a run that keeps failing
 /// names its cause: 822 cancel-failed lines on 16 runs carried none (ar-244).
 pub fn ghost_runs(ctx: &Ctx) -> i32 {
     if let Err(e) = ledger::mkdir_ledger(ctx) {
         return ledger::die(&e);
     }
-    let live = ghost_switch(ctx);
+    let live = ghost_switch();
     let Ok(cand) = ghost_candidates(ctx) else {
         println!("ghost-runs: the runner exporter is unreadable, so no run was judged");
         return 1;
@@ -243,24 +243,21 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
     0
 }
 
-/// Whether ghost-runs ends runs: the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL, read in
-/// process (agent_core::settings); anything but 0 or 1 is a dry run, said once.
-fn ghost_switch(ctx: &Ctx) -> bool {
-    let key = "runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL";
-    let local = ctx.bin.join("..");
-    let setting = agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local))
-        .and_then(|s| s.get(key))
-        .map_err(|e| agent_core::settings::say("fleet-shepherd", &e))
-        .ok();
-    match setting.as_deref() {
-        Some("1") => true,
-        Some("0") => false,
-        _ => {
-            println!("ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run");
-            false
-        }
-    }
+/// Whether ghost-runs ends runs: the FLEET_SHEPHERD_GHOST_CANCEL line of the shepherd's runner conf;
+/// anything but 0 or 1 is a dry run, said once with why.
+fn ghost_switch() -> bool {
+    let why = match agent_core::conf::runner_value("shepherd", GHOST_CANCEL) {
+        Ok(v) if v == "1" => return true,
+        Ok(v) if v == "0" => return false,
+        Ok(v) => format!("{v:?} is not 0 or 1"),
+        Err(e) => e,
+    };
+    println!("ghost-runs: {GHOST_CANCEL} in the shepherd's conf is unreadable ({why}), so this is a dry run");
+    false
 }
+
+/// The ghost-runs cancel switch's line in the shepherd's runner conf.
+const GHOST_CANCEL: &str = "FLEET_SHEPHERD_GHOST_CANCEL";
 
 /// A judged run's verdict: the log line when it is news, the ledger's ghost-runs.tsv row and the
 /// stdout line, each carrying GitHub's refusal when it refused.

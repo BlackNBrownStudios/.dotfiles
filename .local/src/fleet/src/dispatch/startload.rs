@@ -6,8 +6,8 @@
 //! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
-//! The first two print what the closer did with the row as `closers::tell` does, so the bash calls them through
-//! settle.sh `settled`.
+//! The first two print what the closer did with the row as `closers::tell` does, and a stuck row goes to
+//! stuck.rs reap_stuck.
 
 use super::closers::{self, close_row, tell, Did};
 use super::op::{item, text_out, Ops};
@@ -68,12 +68,6 @@ struct Runs<'a> {
     host_secs: &'a str,
 }
 
-/// Say why a start stops, and its exit.
-fn stop(rc: i32, why: &str) -> i32 {
-    say(TOOL, &format!("start: {why}"));
-    rc
-}
-
 fn start_load(c: &Call) -> Result<i32, String> {
     let slug = c.word(0, "the item's slug")?;
     let wait = need(c, "--watch-wait")?;
@@ -87,20 +81,23 @@ fn start_load(c: &Call) -> Result<i32, String> {
     let flag = |name: &str| c.flag(name).unwrap_or("");
     let (resume, session) = (flag("--resume"), flag("--session"));
     let Some(it) = sys::show_points(slug) else {
-        return Ok(stop(2, &format!("no queue item: {slug}")));
+        return Ok(super::claude_start::refuse(
+            2,
+            &format!("no queue item: {slug}"),
+        ));
     };
     if let Some(why) = self_why(&it, resume, session, sys::show) {
-        return Ok(stop(2, &format!("{slug} {why}")));
+        return Ok(super::claude_start::refuse(2, &format!("{slug} {why}")));
     }
     if !resume.is_empty() {
         if let Err((rc, why)) = resume_check(slug, &it, resume, &runs) {
-            return Ok(stop(rc, &why));
+            return Ok(super::claude_start::refuse(rc, &why));
         }
         return Ok(text_out(&it.to_json()));
     }
     if !flag("--row").is_empty() || !session.is_empty() {
         let why = "--item is a launch of its own: no --row or --session";
-        return Ok(stop(2, why));
+        return Ok(super::claude_start::refuse(2, why));
     }
     fresh_load(slug, it, wait, &runs)
 }
@@ -110,7 +107,10 @@ fn start_load(c: &Call) -> Result<i32, String> {
 fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32, String> {
     let state = key_text(&it, "state");
     if state != "queued" {
-        return Ok(stop(1, &format!("{slug} is {state}, not queued")));
+        return Ok(super::claude_start::refuse(
+            1,
+            &format!("{slug} is {state}, not queued"),
+        ));
     }
     // agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
     // refused start leaves no session working an item still queued. Its own exit: a pass that picked
@@ -118,7 +118,7 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     let hold = key_text(&it, "hold");
     if !hold.is_empty() {
         let why = format!("{slug} waits on {hold}; it starts once that clears");
-        return Ok(stop(HELD, &why));
+        return Ok(super::claude_start::refuse(HELD, &why));
     }
     // One read of the PR gives the merge start_merged looks for and the head the brief names.
     let line = match tagged(&it, "validate") || key_text(&it, "pr").is_empty() {
@@ -138,12 +138,17 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     if stale_try(&it) {
         match sys::show_points(slug) {
             Some(fresh) => it = fresh,
-            None => return Ok(stop(2, &format!("no queue item: {slug}"))),
+            None => {
+                return Ok(super::claude_start::refuse(
+                    2,
+                    &format!("no queue item: {slug}"),
+                ))
+            }
         }
     }
     if let Some(why) = runs.live_why(&it).or_else(|| runs.remote_why(&it)) {
         let why = format!("{slug} {why}; it stays queued until that run ends");
-        return Ok(stop(LIVE, &why));
+        return Ok(super::claude_start::refuse(LIVE, &why));
     }
     if let Some(head) = pr_head(&waited(&it), &line) {
         it.put("pr_head", Value::Str(head));
@@ -407,13 +412,13 @@ pub(super) fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &st
             return Merged::GoOn;
         }
         sys::logline(&format!("start: queue item {slug} not started: its PR {pr} merged, and its close found a lock busy (exit 75, waited {wait}s); it stays queued for the next pass"));
-        stop(0, &format!("{slug} not started: its PR {pr} merged but its close found a lock busy; it stays queued"));
+        super::claude_start::refuse(0, &format!("{slug} not started: its PR {pr} merged but its close found a lock busy; it stays queued"));
         return Merged::Busy;
     }
     sys::logline(&format!(
         "start: queue item {slug} not started: its PR {pr} merged; closed done"
     ));
-    stop(
+    super::claude_start::refuse(
         0,
         &format!("{slug} not started: its PR {pr} already merged; closed done"),
     );

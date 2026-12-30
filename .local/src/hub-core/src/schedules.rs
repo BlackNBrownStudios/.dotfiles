@@ -22,6 +22,7 @@ use crate::tasks;
 use crate::vocab::Level;
 
 mod ci_state;
+pub mod page;
 use agent_core::fmt::age;
 pub use ci_state::{
     ci_state, layers, state_path, CiJob, CiRepo, CiRun, CiState, CiWorkflow, NightSet,

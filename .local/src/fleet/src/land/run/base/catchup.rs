@@ -3,9 +3,9 @@
 //! gh stubs on PATH for the same verdicts.
 
 use super::super::checks::flow::{
-    checks_failed, HEAD_RUNS, LISTED, NEWER_RUNS, OPEN_COUNT, STALE_READ, WATCH,
+    checks_failed, LISTED, NEWER_RUNS, OPEN_COUNT, STALE_READ, WATCH,
 };
-use super::super::tests::{scripted, HEAD};
+use super::super::tests::{green, scripted, HEAD};
 use super::super::Land;
 use super::CATCHUP_WAITS;
 use crate::land::gate::Stop;
@@ -63,11 +63,6 @@ pub(super) fn files(s: &Script, head: &str, base: &str) {
 /// re-checked on any base (own_lines_move).
 pub(super) fn own_lines_move(s: &Script) {
     files(s, ".local/bin/agent-land", ".local/bin/agent-land");
-}
-
-/// A watch that ends green on a head with no check listed and no open run.
-pub(super) fn green(s: &Script) {
-    s.ok(WATCH, "").ok(LISTED, "[]").ok(HEAD_RUNS, "[]");
 }
 
 /// A landing of PR 42 from its head branch pr-42 on a base with POLICY.

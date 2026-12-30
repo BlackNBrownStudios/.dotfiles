@@ -41,7 +41,7 @@ fn ledger(c: &Call) -> Result<Ledger, String> {
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
-    let home = || super::add::env("HOME").unwrap_or_default();
+    let home = || crate::env_set("HOME").unwrap_or_default();
     Ok(match c.op.as_str() {
         "plan-unheld" => {
             let recent = planlinks::recent_transcripts(&home(), whole(c, "--quiet-min")?);

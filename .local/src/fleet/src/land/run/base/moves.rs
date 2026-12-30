@@ -3,10 +3,10 @@
 //! agent_land_head_catchup*.bats cases.
 
 use super::super::checks::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
+use super::super::tests::green;
 use super::super::Land;
 use super::catchup::{
-    behind, files, green, land, landing, own_lines_move, recorded, repo, LOOSE, MB, MERGE, PUSH,
-    TRIAL,
+    behind, files, land, landing, own_lines_move, recorded, repo, LOOSE, MB, MERGE, PUSH, TRIAL,
 };
 use crate::land::gate::Stop;
 use fleet_base::test_util::calls::Script;

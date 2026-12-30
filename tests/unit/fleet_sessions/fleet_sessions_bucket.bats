@@ -6,7 +6,6 @@
 # The end-to-end cases whose logic a Rust test pins went to those tests (ar-11941: tail/tests.rs, board.rs, facts.rs, row.rs, stops.rs,
 # bucket/classifier_tests.rs); what stays drives a process, a worker over ssh, git or gh across passes, or is named in fleet-states.md.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

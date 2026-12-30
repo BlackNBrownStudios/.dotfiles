@@ -35,7 +35,7 @@ pub(super) fn unit_property(unit: &str, name: &str) -> String {
 /// sessions: like a hold, nothing else matters until it ends. It is read from systemd, so a walk that
 /// dies holds nothing. session-snapshot up releases its dispatch hold once it hands the walk over, so
 /// the two keep this order.
-fn hold_why() -> String {
+pub(super) fn hold_why() -> String {
     if let Some(held) = held_line("dispatch") {
         let who = hold_who(&held);
         let sp = if who.is_empty() { "" } else { " " };
@@ -52,7 +52,7 @@ fn hold_why() -> String {
 /// whole day. No account room (`room` 1) is no stop while another source a harness spends has room
 /// (`other`; start_item routes there); unreadable usage (2) always is. The cluster is no gate here: a
 /// red one holds only cluster work and starts that spend the gateway. What cannot be read refuses.
-fn gate_why(room: &str, acct: &str, other: impl Fn() -> bool, machine: &str) -> String {
+pub(super) fn gate_why(room: &str, acct: &str, other: impl Fn() -> bool, machine: &str) -> String {
     let mut why = Vec::new();
     match room {
         "0" => {}

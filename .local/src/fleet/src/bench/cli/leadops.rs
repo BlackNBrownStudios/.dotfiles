@@ -11,10 +11,9 @@
 //! - `oldest-requested --now EPOCH`: the board feed on stdin, its oldest open `#requested` agent
 //!   row as compact `{project, id, since, h}`; nothing when there is none.
 
-use super::{flags_only, need, print, stdin_values, whole, Fail};
-use crate::bench::{board, lead, oldest_request};
+use super::{flags_only, print, stdin_values, whole, Fail};
+use crate::bench::{lead, oldest_request};
 use fleet_base::call::Call;
-use fleet_base::json;
 use std::path::Path;
 
 /// Runs a lead-time op or oldest-requested; false for an op that is neither.
@@ -38,8 +37,8 @@ fn lead_cmd(c: &Call) -> Result<(), Fail> {
             &known
         },
     )?;
-    let items = values_flag(c, "--items")?;
-    let graph = values_flag(c, "--graph")?;
+    let items = super::values_of(c, "--items")?;
+    let graph = super::values_of(c, "--graph")?;
     if c.op == "lead-queries" {
         let lines = lead::queries(&items, &graph).map_err(Fail::Read)?;
         return print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>());
@@ -62,9 +61,4 @@ fn oldest_cmd(c: &Call) -> Result<(), Fail> {
     let t = whole::<i64>(c, "--now")?;
     let rows = oldest_request::oldest(&stdin_values()?, t).map_err(Fail::Read)?;
     print(&rows.iter().map(|r| r.to_json() + "\n").collect::<String>())
-}
-
-/// The JSON values of the file a flag names.
-fn values_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
-    board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }

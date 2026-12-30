@@ -29,7 +29,7 @@
 //!
 //! overlaps and owner-check read the active items once, under one shared lock.
 
-use super::add::{self, Setting};
+use super::add::Setting;
 use super::addops::die;
 use super::lists::{self, How, Sel};
 use super::order::{self, Counts};
@@ -80,10 +80,10 @@ pub fn mix(args: &[String]) -> i32 {
 pub fn mix_now() -> Result<Value, i32> {
     let s = setting()?;
     let Some(cfg) = super::glue::class_cfg(true) else {
-        let file = add::env("AGENT_QUEUE_CLASSES").unwrap_or_else(|| {
+        let file = crate::env_set("AGENT_QUEUE_CLASSES").unwrap_or_else(|| {
             format!(
                 "{}/.config/fleet-dispatch/classes.json",
-                add::env("HOME").unwrap_or_default()
+                crate::env_set("HOME").unwrap_or_default()
             )
         });
         return Err(die(format!("{file} has no class list, a window_days that is not whole days of 3 or more, or a class min_live that is not a whole number of 0 or more")));
@@ -265,7 +265,7 @@ pub fn overlaps(args: &[String]) -> i32 {
     if ids.is_empty() {
         return die(OVERLAPS_USAGE);
     }
-    me.extend(add::env("AQ_OVERLAP_SELF"));
+    me.extend(crate::env_set("AQ_OVERLAP_SELF"));
     let me: Vec<&str> = me
         .iter()
         .flat_map(|m| m.split(' '))
@@ -279,7 +279,7 @@ pub fn overlaps(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(rc) => return rc,
     };
-    let plan = add::env("AQ_OVERLAP_PLAN").unwrap_or_default();
+    let plan = crate::env_set("AQ_OVERLAP_PLAN").unwrap_or_default();
     print(&owners::overlaps(&items, &me, &plan, &ids));
     0
 }

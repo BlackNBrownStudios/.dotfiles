@@ -1,7 +1,8 @@
 //! `agents`: the day's token usage, its sessions' outcomes, the asks open and their age, and last
 //! night's runner passes.
 
-use super::{epoch, filled, local, round, run_json, seam, settings};
+use super::{epoch, filled, local, run_json, seam, settings};
+use agent_core::fmt::round_to;
 use fleet_base::json::{self, count, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -75,7 +76,7 @@ pub(super) fn tally(rows: &[Value]) -> Value {
     let mut time_use = Value::Obj(Vec::new());
     for (key, minutes) in rows.iter().flat_map(|r| pairs(r.at("time_use"))) {
         let sum = time_use.at(&key).f() + minutes.f();
-        time_use.put(&key, Value::Num(round(sum, 1)));
+        time_use.put(&key, Value::Num(round_to(sum, 1)));
     }
     let interrupts = rows
         .iter()
@@ -95,7 +96,7 @@ pub(super) fn tally(rows: &[Value]) -> Value {
         ),
         (
             "no_pr_cost_usd",
-            Value::Num(round(total(&no_pr, "cost_usd"), 2)),
+            Value::Num(round_to(total(&no_pr, "cost_usd"), 2)),
         ),
         ("prs_merged", Value::Num(total(&all, "prs_merged"))),
         ("reverted_7d", Value::Num(total(&all, "reverted_7d"))),
@@ -118,13 +119,8 @@ pub(super) fn ask_ages(asks: &Value, now: f64) -> Result<Value, String> {
     }
     hours.sort_by(f64::total_cmp);
     // An age is a measure, so a whole one keeps its place: 2.0, as every record before it has.
-    let age = |x: f64| json::parse(&format!("{:?}", round(x, 1))).unwrap_or(Value::Null);
-    let n = hours.len();
-    let median = match n {
-        0 => Value::Null,
-        n if n % 2 == 1 => age(hours[n / 2]),
-        n => age((hours[n / 2 - 1] + hours[n / 2]) / 2.0),
-    };
+    let age = |x: f64| json::parse(&format!("{:?}", round_to(x, 1))).unwrap_or(Value::Null);
+    let median = agent_core::median(&hours).map_or(Value::Null, age);
     Ok(Value::obj(vec![
         ("open", count(asks.len())),
         ("age_h_p50", median),
@@ -234,7 +230,7 @@ fn cost(run: &Value, name: &str, calls: &[(f64, Value)], confs: &Confs) -> Value
     if mine.is_empty() {
         return Value::Null;
     }
-    Value::Num(round(mine.iter().sum(), 4))
+    Value::Num(round_to(mine.iter().sum(), 4))
 }
 
 /// Every agentctl runner pass that started in the night before the day, in time order: its verdict

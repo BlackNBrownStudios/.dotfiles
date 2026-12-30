@@ -12,7 +12,7 @@ The tmux cockpit (`.tmux.conf`, `.local/src/tmux/`, `.config/tmux-servers/`) has
 
 - Build: nothing for the scripts. The Rust parts (`agent-panel`, `hub`) are built by the installer, or `cargo build --release` in their crate under `.local/src/`.
 - Run: `stow --no-folding .`, then `tmx ensure hub` and `tmx hop hub`. `Prefix+r` re-reads the config.
-- Test: a PR's CI runs a fixed set (lint, the Rust crates, `tests/broad.txt`, the bats files it edits, `tests/pins.txt`'s files for the paths it changes) and the merge queue runs every test once, and an agent session runs no suite but those (one named file to iterate passes). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-pr` (the files `tests/pick.sh` picks for the change, host-safe; `test-fast` runs every file). The tmux ui tier runs only in the container: `make -C tests test-ui`.
+- Test: a PR's CI runs a fixed set (lint, the Rust crates, `tests/broad.txt`, the bats files it edits, `tests/pins.txt`'s files for the paths it changes) and the merge queue runs every test once, and an agent session runs no suite but those (one named file to iterate passes). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main | xargs)"` (the unit files the PR CI runs for the change, host-safe; `test-fast` runs every file). The tmux ui tier runs only in the container: `make -C tests test-ui`.
 - Standards: `.local/src/tmux/CONVENTIONS.md` (panel rules, each with the test that enforces it).
 
 ## Agent runtime
@@ -21,7 +21,7 @@ The agent fleet (`agentctl` runners, `agentctl-run`, `agent-queue`, `fleet-dispa
 
 - Build: nothing for the scripts. The views (`agent-web`, `hub`, `agent-panel`) are built by the installer, or `cargo build --release` in their crate under `.local/src/`.
 - Run: `stow --no-folding .` in both repos, then `agentctl reload` and `agentctl list`. `agent-hold set runners "<why>"` (from an agent session add `--until "+4 hours"`) stops every oneshot runner on every machine, `agent-hold release runners` lifts it.
-- Test: a PR's CI is the test run (an agent session runs at most one named file here). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-pr` for your change, or `make -C tests test-files FILES=unit/runner_contract.bats` for one file. `make -C tests test-rust` covers the crates.
+- Test: a PR's CI is the test run (an agent session runs at most one named file here). In your own terminal: `make -C tests bootstrap` once, then `make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main | xargs)"` for your change, or `make -C tests test-files FILES=unit/runner_contract.bats` for one file. `make -C tests test-rust` covers the crates.
 - Standards: [`.local/src/docs/standards.md`](.local/src/docs/standards.md) (each invariant with the test that holds it).
 
 ## Submodules
@@ -130,7 +130,6 @@ To type on an external keyboard set on top of the laptop, turn the laptop keyboa
 
 ## Filesystem conventions
 
-- `~/.bin` — apps
 - `~/src` — source
 - `~/dev` — projects
 - `~/.local/bin` — scripts

@@ -73,15 +73,6 @@ fn wait(a: &Ask) -> String {
     agent_core::fmt::age((a.age_min * 60.0) as i64)
 }
 
-/// A field shown as `-` when it is "".
-fn or_dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
-
 /// A question as a table cell: its pipes escaped, past 140 codepoints cut with "...".
 fn cell(q: &str) -> String {
     let q = q.replace('|', "\\|");
@@ -108,8 +99,8 @@ fn section(out: &mut String, asks: &[&Ask], head: &str, who: fn(&Ask) -> &str) {
             a.id,
             who(a),
             wait(a),
-            or_dash(&a.holds),
-            or_dash(&a.recommend),
+            crate::text::dash(&a.holds),
+            crate::text::dash(&a.recommend),
             cell(&a.question)
         );
     }

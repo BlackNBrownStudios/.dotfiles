@@ -177,6 +177,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub tests/integ
+  cp "$BATS_TEST_DIRNAME/../pr-files.sh" tests/
   # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
   mkdir -p tests/unit/pinned lib
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
@@ -468,19 +469,19 @@ shard_step() { awk '/^      - name: Fast tier shard$/ { s = 1 } s && /^        r
   assert_failure
   run grep -n '^    defaults:' "$WF"
   assert_failure
-  shard_step "$WF" >"$BATS_TEST_TMPDIR/shard.sh"
-  grep -q 'files=\$(<"\$RUNNER_TEMP/files")' "$BATS_TEST_TMPDIR/shard.sh" || fail "no shard script: $(cat "$BATS_TEST_TMPDIR/shard.sh")"
+  shard_step "$WF" >"$BATS_TEST_TMPDIR/fast-step.sh"
+  grep -q 'files=\$(<"\$RUNNER_TEMP/files")' "$BATS_TEST_TMPDIR/fast-step.sh" || fail "no shard script: $(cat "$BATS_TEST_TMPDIR/fast-step.sh")"
   # The whole step parses: an apostrophe in a quoted ${x:-word} once unbalanced it, and every shard with files exited 2.
-  run bash -n "$BATS_TEST_TMPDIR/shard.sh"
+  run bash -n "$BATS_TEST_TMPDIR/fast-step.sh"
   assert_success
   : >"$BATS_TEST_TMPDIR/files"
-  RUNNER_TEMP=$BATS_TEST_TMPDIR run bash -e "$BATS_TEST_TMPDIR/shard.sh"
+  RUNNER_TEMP=$BATS_TEST_TMPDIR run bash -e "$BATS_TEST_TMPDIR/fast-step.sh"
   assert_failure 1
   assert_output --partial '::error::this step read no files'
   # Negative control: under dash the same script reads a non-empty list as empty, so the guard trips.
   command -v dash >/dev/null || skip 'no dash to show the sh fallback'
   echo unit/a.bats >"$BATS_TEST_TMPDIR/files"
-  RUNNER_TEMP=$BATS_TEST_TMPDIR run dash -e "$BATS_TEST_TMPDIR/shard.sh"
+  RUNNER_TEMP=$BATS_TEST_TMPDIR run dash -e "$BATS_TEST_TMPDIR/fast-step.sh"
   assert_failure 1
   assert_output --partial "(shell: not bash)"
 }
@@ -1285,4 +1286,30 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_success
   assert_output --partial 'secret scan (gitleaks)'
+}
+
+# bash_entry_calls <dir>: each workflow or action line under <dir> that runs the bash file behind a
+# front whose .local/bin link points into target/release. The binary answers the native verbs and
+# hands the rest to that file, so the file alone answers a native verb with its usage and exit 2.
+bash_entry_calls() {
+  local root="$BATS_TEST_DIRNAME/../.." link name re=''
+  for link in "$root"/.local/bin/*; do
+    [[ $(readlink "$link") == ../src/target/release/* ]] || continue
+    name=${link##*/}
+    re+="${re:+|}\\.local/src/[a-z-]+/$name( |\$)"
+  done
+  [ -n "$re" ] || { echo "no .local/bin link points into target/release"; return 2; }
+  grep -rnE "$re" "$1" | grep -vE '^[^:]+:[0-9]+: *#'
+  return 0
+}
+
+@test "a workflow runs a native front by its .local/bin link, never the bash entry behind it (ar-12136)" {
+  run bash_entry_calls "$BATS_TEST_DIRNAME/../../.github"
+  assert_success
+  assert_output ''
+  # Negative control: the private overlay's ledger call before the fix is named.
+  mkdir -p "$BATS_TEST_TMPDIR/wf"
+  printf '%s\n' '      - run: |' '          rc=0; public/.local/src/fleet-bench/fleet-bench ledger --check || rc=$?' >"$BATS_TEST_TMPDIR/wf/ledger.yml"
+  run bash_entry_calls "$BATS_TEST_TMPDIR/wf"
+  assert_output --partial 'fleet-bench/fleet-bench ledger --check'
 }

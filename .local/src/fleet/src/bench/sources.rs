@@ -22,7 +22,7 @@
 //! by agentctl-session-outcomes, which `agent-usage budget` sums too. Each part that cannot be read
 //! is null.
 
-use super::kpi::{dash, in_win, ratio, round_to, string, Obj};
+use super::kpi::{dash, in_win, ratio, round_to, Obj};
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -119,7 +119,7 @@ fn dirkey(row: &Value) -> R<String> {
             Some(k) => ltrim_dot(k).to_string(),
             None => "null".into(),
         }),
-        d if !d.truthy() || *d == string("") => Ok("claude".into()),
+        d if !d.truthy() || *d == super::vals::s("") => Ok("claude".into()),
         _ => Err("a source dir that is not a path".into()),
     }
 }
@@ -161,7 +161,7 @@ impl Who<'_> {
 
     /// A session row's source: its account for claude, else its harness's.
     fn on(&self, row: &Value) -> R<Option<String>> {
-        let claude = string("claude");
+        let claude = super::vals::s("claude");
         let h = row.or("harness", &claude);
         if *h == claude {
             self.account(row.at("account"))
@@ -186,7 +186,7 @@ fn item_source(
     item: &Value,
     os: &BTreeMap<&str, Value>,
 ) -> R<(Option<String>, Option<&'static str>)> {
-    let claude = string("claude");
+    let claude = super::vals::s("claude");
     let h = item.or("agent", &claude);
     let ids = sids(item)?;
     let src = if *h != claude {
@@ -207,7 +207,7 @@ fn item_source(
         return Ok((src, None));
     }
     let account = item.at("account");
-    let why = if account.truthy() && *account != string("") {
+    let why = if account.truthy() && *account != super::vals::s("") {
         "unknown_account"
     } else if ids.is_empty() {
         "no_session"
@@ -293,7 +293,7 @@ fn session_points(ws: &[Ws], pts: &Option<Value>) -> R<Obj> {
             Some(p) if total != 0.0 => Value::Num(p * s.w / total),
             _ => Value::Null,
         };
-        let entry = Value::obj(vec![("source", string(&s.src)), ("points", points)]);
+        let entry = Value::obj(vec![("source", super::vals::s(&s.src)), ("points", points)]);
         // the ids are the keys of a map, so none repeats
         sessions.push((s.sid.clone(), entry));
     }
@@ -321,7 +321,7 @@ fn landed_items(who: &Who, items: &[Value], os: &BTreeMap<&str, Value>) -> R<Lan
         if !matches!(item, Value::Obj(_) | Value::Null) {
             return Err("a queue item that is not an object".into());
         }
-        if item.at("outcome") != &string("landed") {
+        if item.at("outcome") != &super::vals::s("landed") {
             continue;
         }
         let (src, reason) = item_source(who, item, os)?;
@@ -342,7 +342,7 @@ fn source_usd(i: &Inputs, r: &Value, p: Option<f64>, priced: Option<&f64>) -> R<
         p.map(|p| number(max, "usd_max").map(|m| p * m / 100.0))
             .transpose()?
     } else if kind == Some("claude") {
-        match (&i.usd, r.or("email", &string("")).as_str()) {
+        match (&i.usd, r.or("email", &super::vals::s("")).as_str()) {
             (Some(usd), Some(e)) if !e.is_empty() => Some(usd.at(e).as_f64().unwrap_or(0.0)),
             _ => None,
         }
@@ -388,7 +388,12 @@ fn source_row(
     let count = landed
         .iter()
         .filter(|s| match s {
-            Some(s) => s == n || parent.get(s.as_str()).is_some_and(|p| **p == string(n)),
+            Some(s) => {
+                s == n
+                    || parent
+                        .get(s.as_str())
+                        .is_some_and(|p| **p == super::vals::s(n))
+            }
             None => false,
         })
         .count() as f64;
@@ -399,14 +404,14 @@ fn source_row(
     let per = per_point(d, p, l);
     let hold = i.holds.as_ref().map(|h| h.at(n)).filter(|h| h.truthy());
     let usd_src = if *max != Value::Null {
-        string("gateway")
+        super::vals::s("gateway")
     } else if matches!(kind, Some("claude" | "codex" | "agy")) {
-        string("list")
+        super::vals::s("list")
     } else {
         Value::Null
     };
     Ok(Value::obj(vec![
-        ("name", string(n)),
+        ("name", super::vals::s(n)),
         ("kind", r.at("kind").clone()),
         ("parent", r.at("parent").clone()),
         ("used", r.at("week_used").clone()),
@@ -429,7 +434,10 @@ fn source_row(
 /// The claude rows' config dirs and names, each to its name.
 fn who<'a>(rows: &[Value], harnesses: &'a HashMap<String, Value>) -> R<Who<'a>> {
     let mut acct = HashMap::new();
-    for r in rows.iter().filter(|r| r.at("kind") == &string("claude")) {
+    for r in rows
+        .iter()
+        .filter(|r| r.at("kind") == &super::vals::s("claude"))
+    {
         let name = r.at("name").as_str().ok_or("a source with no name")?;
         acct.insert(dirkey(r)?, name.to_string());
         acct.insert(name.to_string(), name.to_string());
@@ -550,12 +558,12 @@ fn table_row(s: &Value, days: &str) -> R<String> {
         Value::Null => "-".to_string(),
         v => format!("{}%", json::num(number(v, "used")?.floor())),
     };
-    let hold = s.or("hold", &string("-")).text();
+    let hold = s.or("hold", &super::vals::s("-")).text();
     let usd = match s.at("usd") {
         Value::Null => "-".to_string(),
         u => {
             let text = format!("${} {}", u.text(), s.at("usd_src").text());
-            if s.at("usd_src") == &string("gateway") {
+            if s.at("usd_src") == &super::vals::s("gateway") {
                 pd(text)
             } else {
                 text
@@ -571,10 +579,10 @@ fn table_row(s: &Value, days: &str) -> R<String> {
         s.at("name").text(),
         s.at("kind").text(),
         pd(dash(s.at("points"))),
-        s.or("landed", &string("?")).text(),
+        s.or("landed", &super::vals::s("?")).text(),
         pd(dash(s.at("prs_per_point"))),
         pd(dash(s.at("points_per_pr"))),
-        s.or("parent", &string("-")).text(),
+        s.or("parent", &super::vals::s("-")).text(),
     ))
 }
 
@@ -689,8 +697,11 @@ mod tests {
             usd: Some(v(r#"{"m@x":50,"b@x":30}"#)),
             holds: Some(v(r#"{"bnb":"until 5pm"}"#)),
             harnesses: [
-                ("codex".to_string(), string("codex")),
-                ("lazer-reserve".to_string(), string("reserve")),
+                ("codex".to_string(), crate::bench::vals::s("codex")),
+                (
+                    "lazer-reserve".to_string(),
+                    crate::bench::vals::s("reserve"),
+                ),
                 ("claude-cloud".to_string(), Value::Null),
             ]
             .into(),
@@ -844,8 +855,14 @@ mod tests {
 
     #[test]
     fn the_default_account_and_a_path_account_resolve_to_their_source() {
-        assert_eq!(acct_key(&string("default")).unwrap(), "claude");
-        assert_eq!(acct_key(&string("/h/.claude-bnb/")).unwrap(), "claude-bnb");
+        assert_eq!(
+            acct_key(&crate::bench::vals::s("default")).unwrap(),
+            "claude"
+        );
+        assert_eq!(
+            acct_key(&crate::bench::vals::s("/h/.claude-bnb/")).unwrap(),
+            "claude-bnb"
+        );
         assert_eq!(acct_key(&Value::Null).unwrap(), "");
         assert_eq!(dirkey(&v(r#"{"dir":"/"}"#)).unwrap(), "null");
         assert_eq!(dirkey(&v(r#"{"dir":""}"#)).unwrap(), "claude");

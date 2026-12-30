@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// A program's exit and its stdout less the last newlines, stdin and stderr shut.
-fn quiet(prog: &str, args: &[&str]) -> (i32, String) {
+pub(crate) fn quiet(prog: &str, args: &[&str]) -> (i32, String) {
     let mut c = Command::new(prog);
     c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
     let (code, out) = fleet_base::code_and_out(&mut c);
@@ -52,17 +52,16 @@ impl Projects {
     }
 }
 
-/// `store telemetry <target>`: [{watch, state, since, severity}] for each watch the target names,
+/// The target's telemetry: [{watch, state, since, severity}] for each watch the target names,
 /// state OK|TRIP|pending|paused|missing. A watch set aside as `<name>.yaml.paused` is paused on
 /// purpose, not missing. severity is the manifest's, which the hub's colour reads (red only at
 /// urgent), empty for a paused or missing watch.
-pub fn telemetry(target: &str) -> Result<String, String> {
-    let t = json::parse(target).ok_or("telemetry: the target is not JSON")?;
+pub fn telemetry(t: &Value) -> Value {
     let decls = agent_core::store::env_dir("WATCH_DIR", "watches");
     let state = agent_core::paths::home_state_dir("WATCH_STATE_DIR", "watch-companion");
     let rows = t.at("telemetry").items().iter().map(Value::text);
     let rows = rows.filter(|w| !w.is_empty());
-    Ok(Value::Arr(rows.map(|w| watch_row(&decls, &state, &w)).collect()).to_json())
+    Value::Arr(rows.map(|w| watch_row(&decls, &state, &w)).collect())
 }
 
 fn watch_row(decls: &Path, state: &Path, w: &str) -> Value {
@@ -98,11 +97,14 @@ fn watch_row(decls: &Path, state: &Path, w: &str) -> Value {
     ])
 }
 
-/// `store facts <snapshot>`: the snapshot with every fact block added. `since` is the day the
-/// release notes start (RELEASE_NOTES_SINCE), `fetched` the `<dir>@<branch> TAB ok|fail` lines of
-/// the branches this refresh already fetched, so none is fetched twice.
-pub fn merged(snapshot: &str, since: &str, fetched: &str) -> Result<Value, String> {
-    let mut snap = json::parse(snapshot).ok_or("facts: the snapshot is not JSON")?;
+/// The snapshot with every fact block added. `since` is the day the release notes start
+/// (RELEASE_NOTES_SINCE), `fetched` whether each `<dir>@<branch>` this refresh already fetched
+/// came, so none is fetched twice.
+pub fn merged(
+    mut snap: Value,
+    since: &str,
+    fetched: HashMap<String, bool>,
+) -> Result<Value, String> {
     let since = fleet_base::clock::local_epoch(&format!("{since} 00:00"))
         .ok_or_else(|| format!("facts: --since {since} is not a day"))?;
     let projects = Projects::load();
@@ -114,19 +116,12 @@ pub fn merged(snapshot: &str, since: &str, fetched: &str) -> Result<Value, Strin
     let ladder: Vec<&str> = ladder.split_whitespace().collect();
     let stages = stage_facts(&projects, &ladder, labs.as_ref(), snap.at("rows").items());
     let labs = labs.as_ref().map(Value::items).unwrap_or_default();
-    let links = links::link_facts(&projects, labs, since, fetched_map(fetched));
+    let links = links::link_facts(&projects, labs, since, fetched);
     for (k, v) in stages.entries().iter().chain(links.entries()) {
         snap.put(k, v.clone());
     }
     name_next_versions(&mut snap, labs);
     Ok(snap)
-}
-
-fn fetched_map(text: &str) -> HashMap<String, bool> {
-    text.lines()
-        .filter_map(|l| l.rsplit_once('\t'))
-        .map(|(k, v)| (k.to_string(), v == "ok"))
-        .collect()
 }
 
 /// The last lab of that name.
@@ -276,13 +271,5 @@ mod tests {
             snap.to_json(),
             r#"{"releases":{"a":{"ahead":{"head":"abc","version":"v2"}},"b":{"ahead":{"head":null}},"c":{"ahead":null},"d":{"ahead":{"head":"def","version":null}}}}"#
         );
-    }
-
-    #[test]
-    fn a_fetched_line_is_its_dir_and_branch_then_the_verdict() {
-        let m = fetched_map("/a b@main\tok\n/c@dev\tfail\n");
-        assert_eq!(m.get("/a b@main"), Some(&true));
-        assert_eq!(m.get("/c@dev"), Some(&false));
-        assert_eq!(m.len(), 2);
     }
 }

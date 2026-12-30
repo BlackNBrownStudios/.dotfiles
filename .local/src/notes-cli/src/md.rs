@@ -205,7 +205,7 @@ where
     Some((joined, matched))
 }
 
-fn is_comment_only(line: &str) -> bool {
+pub fn is_comment_only(line: &str) -> bool {
     let t = line.trim();
     t.starts_with("<!--") && t.ends_with("-->")
 }

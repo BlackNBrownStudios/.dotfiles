@@ -59,7 +59,7 @@ const CARRY_SNAPSHOTS: usize = 14;
 const CARRY_UNFIT: &str = "too few priced tokens";
 /// A guard on a hung store, not a tuning. measured: 0.7s max over two 7d-window VictoriaMetrics
 /// reads (2026-12-15).
-const PROM_TIMEOUT: &str = "40";
+pub(super) const PROM_TIMEOUT: &str = "40";
 
 /// A map in first-insertion order: the float sums and the first label seen follow it, so the
 /// figures do not move with a hash seed.

@@ -1,4 +1,4 @@
-//! What the last pass held (headroom.sh's `headroom_now` reads both): the runnable items its
+//! What the last pass held (headroom.rs `now` reads both): the runnable items its
 //! PASS_HELD record counts by gate id and cause, and the count `pick_item` would start.
 //!
 //! Why a pass started nothing: the one line `pick_items` leaves in PICK_WHY when every queue item
@@ -6,19 +6,17 @@
 //! `<kind>\t<cause>\t<project>`, one a held item.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
 //! claude-only-items --cache LANE_CACHE --ttl S --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
 //! lane-cached SLUG                       the verdict LANE_CACHE keeps today for the item no source could take, or nothing (queue.sh lane_cached)
 //! lane-cache-sync                        re-key LANE_CACHE to the lanes.yaml and harnesses.json now in force, dropping its verdicts when they changed (queue.sh lane_cache)
-//! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
 use super::op::{int, line, lines, Ops};
-use fleet_base::call::{emit, need, Call};
+use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use fleet_base::sha256;
 
-/// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
+/// `pass_held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
 /// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of
 /// `[kind, cause]`. An item since started or gone is not in `items`, so its record is not
 /// counted; a record with no cause, or an empty one, is counted under its gate id.
@@ -112,10 +110,7 @@ fn lane_synced(cache: &str, key: &str) -> String {
 }
 
 fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
-    let path = fleet_base::var("LANE_CACHE");
-    if path.is_empty() {
-        return Err("lane-cache-sync: LANE_CACHE is not set".into());
-    }
+    let path = super::sys::lane_cache();
     let cache = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
     let synced = lane_synced(&cache, &config_key());
     if synced != cache {
@@ -129,11 +124,11 @@ fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
 
 /// lane_cached over this machine's LANE_CACHE, for today.
 pub(crate) fn lanes() -> impl Fn(&str) -> Value {
-    let cache = std::fs::read(fleet_base::var("LANE_CACHE")).unwrap_or_default();
+    let cache = std::fs::read(super::sys::lane_cache()).unwrap_or_default();
     let cache = lane_body(&String::from_utf8_lossy(&cache), &config_key()).to_string();
     let (now, ttl) = (
         fleet_base::clock::now(),
-        super::pace::num(&fleet_base::var("LANE_FALLBACK_TTL")),
+        super::pace::num(&crate::dispatch_constants::setting("LANE_FALLBACK_TTL")),
     );
     let day = fleet_base::clock::local_day(now);
     move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))
@@ -170,7 +165,7 @@ pub fn claude_only_items<'a>(
         .collect()
 }
 
-/// `could-start`: the room (`slots`) over the runnable items the last pass did not hold (`held`,
+/// `could_start`: the room (`slots`) over the runnable items the last pass did not hold (`held`,
 /// pass_held's answer; one that does not read holds none), never under 0.
 pub fn could_start(slots: i64, runnable: i64, held: Option<&Value>) -> i64 {
     let held: f64 = held.map_or(0.0, |h| h.items().iter().map(|r| r.at("n").f()).sum());
@@ -327,7 +322,6 @@ pub fn waits(text: &str, causes: &str) -> String {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("pass-held", &["--file"], 0, pass_held_op),
     (
         "claude-only-items",
         &["--cache", "--ttl", "--short-pass"],
@@ -339,35 +333,31 @@ pub(crate) const OPS: &Ops = &[
         Ok(line((verdict != Value::Null).then(|| verdict.to_json())))
     }),
     ("lane-cache-sync", &[], 0, lane_cache_sync_op),
-    ("could-start", &["--slots", "--runnable"], 0, could_start_op),
 ];
 
-fn pass_held_op(c: &Call) -> Result<i32, String> {
-    // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
-    let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
+fn claude_only_items_op(c: &Call) -> Result<i32, String> {
     let items = json::values(&c.stdin_text()?);
-    emit(pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
-    Ok(0)
+    let (ttl, short_pass) = (int(c, "--ttl")?, need(c, "--short-pass")? == "1");
+    let only = claude_only_of(&items, need(c, "--cache")?, ttl, short_pass);
+    lines(only.iter().map(Value::to_json).collect())
 }
 
-fn claude_only_items_op(c: &Call) -> Result<i32, String> {
+/// claude_only_items over the lane cache at `cache` today, its verdicts `ttl` seconds fresh.
+pub(super) fn claude_only_of(
+    items: &[Value],
+    cache: &str,
+    ttl: i64,
+    short_pass: bool,
+) -> Vec<Value> {
     // no cache yet is an empty one, as the bash's `awk 2>/dev/null` read it
-    let cache = std::fs::read(need(c, "--cache")?).unwrap_or_default();
-    let items = json::values(&c.stdin_text()?);
+    let cache = String::from_utf8_lossy(&std::fs::read(cache).unwrap_or_default()).into_owned();
     let now = clock::now_f64();
     let day = clock::local_day(now as i64);
-    let short_pass = need(c, "--short-pass")? == "1";
-    let at = (day.as_str(), now, int(c, "--ttl")? as f64);
-    let cache = String::from_utf8_lossy(&cache);
-    let only = claude_only_items(&items, lane_body(&cache, &config_key()), at, short_pass);
-    lines(only.into_iter().map(Value::to_json).collect())
-}
-
-fn could_start_op(c: &Call) -> Result<i32, String> {
-    let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
-    let held = json::parse(c.stdin_text()?.trim());
-    emit(could_start(slots, runnable, held.as_ref()).to_string());
-    Ok(0)
+    let at = (day.as_str(), now, ttl as f64);
+    claude_only_items(items, lane_body(&cache, &config_key()), at, short_pass)
+        .into_iter()
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! A day's record as markdown: Done by area and group, Doing, Next, Needs you, the sessions, who did
 //! what, the spend, the flow and the timeline.
 
-use super::{epoch, field_str};
+use super::epoch;
 use agent_core::fmt;
 use fleet_base::json::{self, Value};
 
@@ -146,7 +146,7 @@ fn spend(record: &Value) -> Option<&Value> {
         .at("usage")
         .items()
         .iter()
-        .find(|r| field_str(r, "project") == "TOTAL")
+        .find(|r| json::field(r, "project") == "TOTAL")
 }
 
 fn done(p: &mut Page, record: &Value) {
@@ -194,7 +194,7 @@ fn merged_line(pr: &Value) -> String {
 }
 
 fn recent(pr: &Value, now: i64) -> bool {
-    epoch(field_str(pr, "updated_at")).is_some_and(|t| t >= (now - OPEN_DAYS * 86_400) as f64)
+    epoch(json::field(pr, "updated_at")).is_some_and(|t| t >= (now - OPEN_DAYS * 86_400) as f64)
 }
 
 fn doing(p: &mut Page, open: &Value, now: i64) {
@@ -252,7 +252,7 @@ fn needs_you(p: &mut Page, waiting: &Value) {
         p.line("- Nothing.");
     }
     for m in main {
-        let reason = field_str(m, "reason");
+        let reason = json::field(m, "reason");
         let reason = match reason.split_once(" red: ") {
             Some((first, rest)) if !first.is_empty() && !first.contains(' ') => rest,
             _ => reason,
@@ -452,7 +452,7 @@ fn headline(passes: &[&Value]) -> String {
         .filter_map(|w| {
             let n = passes
                 .iter()
-                .filter(|r| field_str(r, "verdict") == w)
+                .filter(|r| json::field(r, "verdict") == w)
                 .count();
             (n > 0).then(|| format!("{n} {}", w.to_ascii_lowercase()))
         })
@@ -491,7 +491,7 @@ fn night(p: &mut Page, runners: &Value) {
     for of in json::sort_by(by_name, |g| g[0].at("at").clone()) {
         let mut verdicts = group(of.clone(), |r| r.at("verdict").clone());
         verdicts.sort_by_key(|g| {
-            let w = field_str(g[0], "verdict");
+            let w = json::field(g[0], "verdict");
             let flagged = agent_core::verdicts::is_bad(w) || agent_core::verdicts::is_wait(w);
             (!flagged, std::cmp::Reverse(g.len()))
         });
@@ -654,7 +654,7 @@ fn summary(record: &Value) -> String {
             )
         }
     };
-    let at = json::head(field_str(record, "gathered_at"), 16);
+    let at = json::head(json::field(record, "gathered_at"), 16);
     format!(
         "{} PRs merged in {} repos; {cards}{spent}. Gathered {} by `day-log` (deterministic: the PR store, the fleet state document, fleet-bench, agent-usage).",
         merged.len(),

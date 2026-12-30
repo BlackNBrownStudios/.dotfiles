@@ -151,7 +151,7 @@ fn time_at(s: &str) -> Option<String> {
 /// Why add --plan refuses open phase `n`'s line: an `#at/` that names no time, two times (its
 /// `(at ...)` marker's is `marker`), or a gate tag its item cannot carry. A line kept on a board row
 /// (`has_row`) leaves its gates to the row, which holds them.
-pub(super) fn refusal(n: u64, name: &str, marker: Option<&str>, has_row: bool) -> Option<String> {
+pub(super) fn refusal(n: &str, name: &str, marker: Option<&str>, has_row: bool) -> Option<String> {
     let two = || {
         Some(format!(
             "phase {n}: its line names two start times; hold the phase to one"
@@ -217,10 +217,10 @@ mod tests {
         // A tag still wins over the words when both name the same time; two times are refused.
         let both = "P2 b #at/2026-12-30/0915 not before 2026-12-30 09:15";
         assert_eq!(line_tags(both).at.as_deref(), Some("at:2026-12-30T09:15"));
-        assert_eq!(refusal(2, both, None, false), None);
+        assert_eq!(refusal("2", both, None, false), None);
         assert_eq!(
             refusal(
-                2,
+                "2",
                 "P2 b (at 2026-12-30 09:00) not before 2026-12-30 09:15",
                 Some("at:2026-12-30T09:00"),
                 true
@@ -241,7 +241,7 @@ mod tests {
             "P2 b cannot before 2026-12-29 22:00",
         ] {
             assert_eq!(prose_at(s), Ok(None), "{s}");
-            assert_eq!(refusal(2, s, None, false), None, "{s}");
+            assert_eq!(refusal("2", s, None, false), None, "{s}");
         }
     }
 
@@ -263,7 +263,7 @@ mod tests {
             ),
         ] {
             assert_eq!(line_tags(s).at, None, "{s}");
-            let e = refusal(2, s, None, true).unwrap();
+            let e = refusal("2", s, None, true).unwrap();
             assert!(
                 e.starts_with(&format!("phase 2: its line says \"{words}\"")),
                 "{e}"
@@ -303,37 +303,37 @@ mod tests {
         // NEGATIVE CONTROL: a PR number, an owner/repo#N, a code span and a tag that is no gate read as none.
         let s = "P2 b (#6784) o/r#12 `#needs/x #after/ar-1 #size/l` #why/fault";
         assert_eq!(line_tags(s), LineTags::default());
-        assert_eq!(refusal(2, s, None, false), None);
+        assert_eq!(refusal("2", s, None, false), None);
     }
 
     #[test]
     fn a_gate_it_cannot_carry_or_a_bad_time_is_refused_and_a_rows_gate_is_not() {
         for t in ["after/ar-7", "ask/A1", "pr/o/r/12", "hold/mac", "outbox/x"] {
             let line = format!("P2 b #{t}");
-            let e = refusal(2, &line, None, false).unwrap();
+            let e = refusal("2", &line, None, false).unwrap();
             assert!(
                 e.starts_with(&format!("phase 2: #{t} is a board gate")),
                 "{e}"
             );
             // A line kept on its board row: the row holds the gate.
-            assert_eq!(refusal(2, &line, None, true), None, "{t}");
+            assert_eq!(refusal("2", &line, None, true), None, "{t}");
         }
         assert_eq!(
-            refusal(2, "P2 b #at/tomorrow", None, true).unwrap(),
+            refusal("2", "P2 b #at/tomorrow", None, true).unwrap(),
             "phase 2: #at/tomorrow names no time the queue reads; write #at/YYYY-MM-DD/HHMM or (at YYYY-MM-DD HH:MM)"
         );
         let two = Some("phase 2: its line names two start times; hold the phase to one");
         assert_eq!(
-            refusal(2, "P2 b #at/0900 #at/1000", None, false).as_deref(),
+            refusal("2", "P2 b #at/0900 #at/1000", None, false).as_deref(),
             two
         );
         let marker = Some("at:2026-12-23T03:00");
         assert_eq!(
-            refusal(2, "P2 b #at/2026-12-24/0300", marker, false).as_deref(),
+            refusal("2", "P2 b #at/2026-12-24/0300", marker, false).as_deref(),
             two
         );
         assert_eq!(
-            refusal(2, "P2 b #at/2026-12-23/0300 #needs/x", marker, false),
+            refusal("2", "P2 b #at/2026-12-23/0300 #needs/x", marker, false),
             None
         );
     }

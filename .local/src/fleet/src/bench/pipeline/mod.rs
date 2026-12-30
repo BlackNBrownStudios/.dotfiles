@@ -65,8 +65,8 @@ pub mod view;
 
 pub use load::{json, Sources};
 
-use crate::bench::vals::{n as num, opt as or_null, s as st};
-use fleet_base::json::{self, Value};
+use crate::bench::vals::{n as num, s as st};
+use fleet_base::json::{self, num_or_null as or_null, Value};
 use std::cmp::Ordering;
 
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
@@ -102,27 +102,6 @@ fn tally(xs: Vec<Value>) -> Value {
             .map(|(r, n)| Value::obj(vec![("reason", r), ("n", num(n as f64))]))
             .collect(),
     )
-}
-
-/// pipeline_json's `pct($p)`: the value at rank ceil(n * p / 100), at least the first.
-fn pct_rank(xs: &[f64], p: f64) -> Value {
-    let mut v = xs.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    if v.is_empty() {
-        return Value::Null;
-    }
-    let i = ((v.len() as f64 * p / 100.0).ceil()).max(1.0) as usize - 1;
-    num(v[i])
-}
-
-/// The value at index floor((n - 1) * q).
-fn pct_index(xs: &[f64], q: f64) -> Value {
-    let mut v = xs.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    if v.is_empty() {
-        return Value::Null;
-    }
-    num(v[((v.len() - 1) as f64 * q).floor() as usize])
 }
 
 fn max_of(xs: &[f64]) -> Value {

@@ -23,11 +23,6 @@ pub const BAD_BY: &str = "agent-ask: --by is human, judge, shepherd or agent";
 const USAGE: &str =
     "usage: agent-ask answer [--by human|judge|shepherd|agent] [--quote words] <id> <answer...>";
 
-/// The first `n` characters of `s` (`cut -c1-n`).
-pub(crate) fn first(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
-
 /// The one option of `options` the text names, when it names exactly one (`named_option`).
 pub(crate) fn named_option(options: &str, text: &str) -> Option<String> {
     match named_options(options, text).as_slice() {
@@ -75,7 +70,10 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
     if pipe_fields(ask.get("set")).iter().all(|s| s.is_empty()) {
         return None;
     }
-    let (id, q) = (ask.get("id"), first(ask.get("question"), 120));
+    let (id, q) = (
+        ask.get("id"),
+        crate::store::text::cut(ask.get("question"), 120),
+    );
     Some(format!(
         "agent-ask: ask {id} (\"{q}\") stays pending: some of its options set a setting only the human applies, and the message just sent picks none. Answer the human in chat; the ask waits for their pick on agent-web."
     ))
@@ -522,6 +520,6 @@ mod tests {
     fn a_text_names_one_option_or_none() {
         assert_eq!(named_option("keep|drop", "drop"), Some("drop".into()));
         assert_eq!(named_option("keep|drop", "keep or drop"), None);
-        assert_eq!(first("abcdef", 3), "abc");
+        assert_eq!(crate::store::text::cut("abcdef", 3), "abc");
     }
 }

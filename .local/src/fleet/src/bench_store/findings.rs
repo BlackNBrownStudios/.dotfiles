@@ -3,7 +3,7 @@
 //! read them here.
 
 use super::{bench_dir, kv_json, now, stored};
-use crate::queue::add::env;
+use crate::env_set;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
@@ -94,9 +94,9 @@ pub fn kpi_limits(kpi: &str) -> Value {
 }
 
 fn kpi_file() -> PathBuf {
-    env("KPI_THRESHOLDS").map_or_else(
+    env_set("KPI_THRESHOLDS").map_or_else(
         || {
-            let home = env("HOME").unwrap_or_default();
+            let home = env_set("HOME").unwrap_or_default();
             Path::new(&home).join(".config/agentctl/kpi-thresholds")
         },
         PathBuf::from,

@@ -54,16 +54,6 @@ pub(crate) fn entry_key(v: &Value) -> String {
     }
 }
 
-/// A string field of a row or item, else "" (`.k // ""` on null or absent).
-pub(crate) fn str_or_empty<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.at(k).as_str().unwrap_or("")
-}
-
-/// A number, or null for none.
-pub(crate) fn opt(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, Value::Num)
-}
-
 /// One decimal, a half away from zero as jq's `round`.
 pub(crate) fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0

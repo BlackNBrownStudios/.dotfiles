@@ -7,8 +7,8 @@
 //! queued-merged --jobs N --watch-wait S --fields F   close each queued item whose own PRs all merged; exit 3 when a close found a lock busy
 //! settle-after                    agent-queue phases-resolve and settle-after, each one's lines to the journal
 //!
-//! The first two print what the closer did with each row as `closers::tell` does, so the bash calls them
-//! through settle.sh `settled`.
+//! The first two print what the closer did with each row as `closers::tell` does, and a stuck row goes
+//! to stuck.rs reap_stuck.
 
 use super::closers::{close_row, item_pr_state, pr_line, tell};
 use super::key_text;
@@ -282,11 +282,12 @@ fn pr_ref(s: &str) -> Option<Option<String>> {
 /// only review ones, so an item requeued onto its PR and then held by a start gate never read the merge:
 /// ucp-4534 sat 6 days after unity-core-playground#3821 merged (ar-10522).
 fn queued_merged(jobs: usize, wait: &str, fields: &str) -> bool {
-    let todo: Vec<(String, Value)> = sys::queue_items(&["list", "--json", "--state", "queued"])
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(own_prs)
-        .collect();
+    let todo: Vec<(String, Value)> =
+        sys::queue_items(&["list", "--json", "--state", "queued,held"])
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(own_prs)
+            .collect();
     let mut busy = false;
     for (slug, it, line) in merged_lines(&todo, jobs, fields) {
         let w = if busy { "0" } else { wait };

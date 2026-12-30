@@ -714,7 +714,7 @@ fn judge_failed(why: &str) -> String {
 /// The fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand (no AGENTCTL_NAME) it publishes nothing.
 fn outcome(verdict: &str, words: &str) {
     say(sys::TOOL, &format!("fill --wake: {words}"));
-    if let Some(name) = sys::var("AGENTCTL_NAME") {
+    if let Some(name) = crate::env_set("AGENTCTL_NAME") {
         crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
     }
 }

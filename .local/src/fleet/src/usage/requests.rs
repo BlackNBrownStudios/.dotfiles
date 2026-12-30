@@ -502,13 +502,8 @@ impl Parts {
     fn part_summary(&self, values: &[usize], cpt: Option<f64>) -> Value {
         let mut samples = values.to_vec();
         samples.resize(self.n.max(samples.len()), 0);
-        samples.sort_unstable();
-        let n = samples.len();
-        let median = if n == 0 {
-            0
-        } else {
-            (samples[(n - 1) / 2] + samples[n / 2]) / 2
-        };
+        let samples: Vec<f64> = samples.into_iter().map(|n| n as f64).collect();
+        let median = agent_core::median(&samples).unwrap_or(0.0) as usize;
         let total: usize = values.iter().sum();
         let mut out = Value::obj(vec![
             ("median_chars", json::count(median)),

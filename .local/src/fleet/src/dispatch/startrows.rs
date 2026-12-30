@@ -4,7 +4,7 @@
 //! agent-queue writes around them stay bash.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); an item op reads the item on stdin:
-//! start-harness                          the harness a start of the item runs: its pinned agent, else claude (start.sh)
+//! start-opens [--harness H --origin O]   `<harness>\x1f<origin>` a start of the item records, each the caller's word, else its default (start.sh)
 //! item-units                             the run units the item's start holds: 2 for heavy, else 1 (queue.sh, hosts.sh)
 //! pick-stop --why W --started N [--unrouted 1 --no-room T --quiet 1 --full 1 --falls 1]   `<act>\x1f<why>` of a round no pick could add to; stdin the NO_ROUTE entries (queue.sh pick_stop)
 //! no-route-list                          the NO_ROUTE entries on stdin as one clause, the first three and a count of the rest (queue.sh)
@@ -12,6 +12,7 @@
 use super::op::{text_out, Ops};
 use super::start::handoff_line;
 use super::{key_text, shell_text};
+use crate::store::caller::Caller;
 use fleet_base::call::{emit, need, Call};
 use fleet_base::json::{self, Value};
 
@@ -23,6 +24,17 @@ pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
         None
     } else {
         handoff_line(it)
+    }
+}
+
+/// The `origin:` a start records when its caller names none: `hand` only for the human, since it lends
+/// the session their trust (agent-core caller.rs). An agent's own start, or one whose caller cannot be
+/// read, is a `run`.
+fn start_origin(caller: &Caller) -> &'static str {
+    if caller.human() {
+        "hand"
+    } else {
+        "run"
     }
 }
 
@@ -170,7 +182,10 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
     };
     let mut task = format!("{}\n\nIts job item {slug} (runner {runner}) ended {ended}, so it is yours: find why, fix it, run the step and prove what it changed.", key_text(it, "task"));
     if !output.is_empty() {
-        task += &format!("\nThe run's output, last 40 lines:\n{output}");
+        task += &format!(
+            "\nThe run's output, last 40 lines:\n{}",
+            drop_diff_lines(output)
+        );
     }
     JobFix {
         project: shell_text(it.at("project")),
@@ -179,6 +194,70 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
         tags,
         task,
     }
+}
+
+/// A line with its leading color codes (CSI sequences) cut; None when one is cut short, so the
+/// caller treats the line as unreadable.
+fn uncolored(line: &str) -> Option<&str> {
+    let mut l = line;
+    while let Some(rest) = l.strip_prefix("\x1b[") {
+        let params = rest
+            .bytes()
+            .take_while(|b| (0x20..=0x3f).contains(b))
+            .count();
+        match rest.as_bytes().get(params) {
+            Some(0x40..=0x7e) => l = &rest[params + 1..],
+            _ => return None,
+        }
+    }
+    (!l.contains('\x1b')).then_some(l)
+}
+
+/// The output less every line that can quote a changed file: inside a diff block (from a
+/// `--- `/`+++ ` header pair or an `@@` hunk line to the first line that is not diff syntax) every
+/// body line, context included; outside one every line starting + or -; and any line whose color
+/// codes do not parse. Headers and hunk lines stay, and one line in place of the first dropped says
+/// how many went. Why: an after-merge --check --diff prints a templated secret on a diff line or as
+/// context beside one, and the -fix task is filed on the queue and read by a session; a templated
+/// password has no shape a pattern scrub could match, so the whole line goes (ar-10715).
+fn drop_diff_lines(output: &str) -> String {
+    let lines: Vec<Option<&str>> = output.split('\n').map(uncolored).collect();
+    let header = |i: usize| {
+        let (cur, next) = (lines[i], lines.get(i + 1).copied().flatten());
+        let pair = |a: Option<&str>, b: Option<&str>| {
+            a.is_some_and(|a| a.starts_with("--- ")) && b.is_some_and(|b| b.starts_with("+++ "))
+        };
+        pair(cur, next) || (i > 0 && pair(lines[i - 1], cur))
+    };
+    let (mut in_diff, mut kept, mut dropped, mut first) = (false, Vec::new(), 0, None);
+    for (i, (raw, line)) in output.split('\n').zip(&lines).enumerate() {
+        let drop = match line {
+            None => true,
+            Some(_) if header(i) => {
+                in_diff = true;
+                false
+            }
+            Some(l) if l.starts_with("@@") => {
+                in_diff = true;
+                false
+            }
+            Some(l) if in_diff && (l.is_empty() || l.starts_with([' ', '+', '-', '\\'])) => true,
+            Some(l) => {
+                in_diff = false;
+                l.starts_with(['+', '-'])
+            }
+        };
+        if drop {
+            dropped += 1;
+            first.get_or_insert(kept.len());
+        } else {
+            kept.push(raw.to_string());
+        }
+    }
+    if let Some(at) = first {
+        kept.insert(at, format!("[{dropped} diff lines dropped: a --diff can print a templated secret; re-run the step's check where it runs to read them]"));
+    }
+    kept.join("\n")
 }
 
 /// A doc+ask row's brief (kinds.json `exit: doc+ask`): it ends on a doc and an ask, never a PR.
@@ -339,10 +418,14 @@ fn pick_stop_op(c: &Call) -> Result<i32, String> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("start-harness", &[], 0, |c| {
+    ("start-opens", &["--harness", "--origin"], 0, |c| {
         // jq -e read a text that is no JSON as no pin
         let it = json::parse(c.stdin_text()?.trim()).unwrap_or(Value::Null);
-        Ok(text_out(&start_harness(&it)))
+        let said = |k: &str| c.flag(k).filter(|v| !v.is_empty()).map(String::from);
+        let harness = said("--harness").unwrap_or_else(|| start_harness(&it));
+        let origin = said("--origin").unwrap_or_else(|| start_origin(&Caller::load()).into());
+        emit(format!("{harness}\x1f{origin}"));
+        Ok(0)
     }),
     ("item-units", &[], 0, |c| {
         // jq read a text that is no JSON as no weight: one unit, never none
@@ -386,6 +469,19 @@ mod tests {
         // NEGATIVE CONTROL: a plain handoff, or an await with no handoff note, gives none
         assert_eq!(awaiting_line(&v(r#"{"handoff":"/n.md"}"#)), None);
         assert_eq!(awaiting_line(&v(r#"{"awaiting":"o/r#5"}"#)), None);
+    }
+
+    #[test]
+    fn a_start_is_a_hand_one_only_when_the_human_ran_it() {
+        let of = |c: &str| start_origin(&Caller::parse(c));
+        assert_eq!(of(r#"{"kind":"human"}"#), "hand");
+        for c in [
+            r#"{"kind":"session","claude":true}"#,
+            r#"{"kind":"machine"}"#,
+            "",
+        ] {
+            assert_eq!(of(c), "run", "{c}");
+        }
     }
 
     #[test]
@@ -546,6 +642,36 @@ mod tests {
         assert_eq!((quiet.priority.as_str(), quiet.tags.as_str()), ("low", ""));
         assert!(quiet.task.starts_with("\n\nIts job item j"));
         assert!(!quiet.task.contains("last 40 lines"));
+    }
+
+    #[test]
+    fn job_fail_item_drops_diff_body_lines_that_can_hold_a_templated_secret() {
+        // as an after-merge ansible --check --diff prints a changed template: a secret on a changed
+        // line, as context beside one, as a body line that looks like a header, behind color codes
+        let output = "TASK [app : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,4 +1,4 @@\n DB_PASS=context-s3cret\n-DB_HOST=old\n+DB_HOST=db\n---token=removed-s3cret\n+++key=added-s3cret\n\\ No newline at end of file\n\x1b[0;32m+API_KEY=colored-s3cret\x1b[0m\n\x1b[K\x1b[0;32m+ERASED=erase-s3cret\n\x1b[1K+NO_M=nom-s3cret\nfatal: [tools]: FAILED! => changed";
+        let fix = job_fail_item(
+            &v(r#"{"slug":"d","project":"p"}"#),
+            "deploy-step",
+            "failed",
+            output,
+        );
+        for secret in [
+            "context-s3cret",
+            "removed-s3cret",
+            "added-s3cret",
+            "colored-s3cret",
+            "erase-s3cret",
+            "nom-s3cret",
+        ] {
+            assert!(!fix.task.contains(secret), "{secret} leaked: {}", fix.task);
+        }
+        let tail = fix.task.split("last 40 lines:\n").nth(1).unwrap();
+        assert_eq!(tail, "TASK [app : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,4 +1,4 @@\n[9 diff lines dropped: a --diff can print a templated secret; re-run the step's check where it runs to read them]\nfatal: [tools]: FAILED! => changed");
+        // a +/- line outside any diff block (a set -x trace expands variables) goes too
+        assert_eq!(drop_diff_lines("+ curl -u me:trace-s3cret\nerror: exit 2"), "[1 diff lines dropped: a --diff can print a templated secret; re-run the step's check where it runs to read them]\nerror: exit 2");
+        // NEGATIVE CONTROL: output with no diff or +/- line is kept whole, with no dropped line
+        let plain = "PLAY RECAP ***\n  host : ok=3 changed=1\nerror: exit 2";
+        assert_eq!(drop_diff_lines(plain), plain);
     }
 
     #[test]

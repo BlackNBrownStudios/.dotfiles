@@ -1,4 +1,4 @@
-//! fleet-bench sizes (lib/kpi.sh gathers the done items): the size calibration and per-kind cycle
+//! fleet-bench sizes (native/verbs.rs gathers the done items): the size calibration and per-kind cycle
 //! time over the last BENCH_SIZES_DAYS, each done item (cancelled left out) joined through its
 //! `row:` to that row on its project's roadmap, which gives the size, the weight and the kind (the
 //! item's own `type:` when no row is found). A size is calibrated at `min` or more items with
@@ -11,7 +11,7 @@
 //! of order but a band is under that. The size rubric's minutes (.config/inbox-size/rubric.md) are
 //! provisional on that order. Each prints what the jq it replaced printed, byte for byte.
 
-use super::kpi::{dash, round_to, string};
+use super::kpi::{dash, round_to};
 use fleet_base::clock::epoch;
 use fleet_base::json::{self, pct, Value};
 use std::cmp::Ordering;
@@ -138,7 +138,7 @@ fn read(i: &Inputs) -> R<Vec<Row>> {
         if !matches!(item, Value::Obj(_) | Value::Null) {
             return Err("a done item that is not an object".into());
         }
-        if item.at("status") == &string("cancelled") {
+        if item.at("status") == &super::vals::s("cancelled") {
             continue;
         }
         let (started, finished, queued) = (
@@ -156,21 +156,21 @@ fn read(i: &Inputs) -> R<Vec<Row>> {
             .into_iter()
             .find(|v| v.truthy())
             .cloned()
-            .unwrap_or_else(|| string("untyped"));
+            .unwrap_or_else(|| super::vals::s("untyped"));
         let span = |a: Option<i64>| Some((finished? - a?) as f64);
         out.push(Row {
             fin: finished.unwrap_or(0) as f64,
-            ok: item.at("status") == &string("ok"),
-            size: r.or("size", &string("")).clone(),
+            ok: item.at("status") == &super::vals::s("ok"),
+            size: r.or("size", &super::vals::s("")).clone(),
             pts: r.at("pts").clone(),
             weight: r.at("weight").clone(),
-            kind: if kind == string("") {
-                string("untyped")
+            kind: if kind == super::vals::s("") {
+                super::vals::s("untyped")
             } else {
                 kind
             },
-            landed: item.at("outcome") == &string("landed"),
-            work: work(item.or("work_min", &string(""))),
+            landed: item.at("outcome") == &super::vals::s("landed"),
+            work: work(item.or("work_min", &super::vals::s(""))),
             cycle: span(started),
             lead: span(queued),
         });
@@ -225,7 +225,7 @@ fn size_groups(timed: &[&Row], min: f64) -> Vec<Sz> {
     let sized: Vec<&Row> = timed
         .iter()
         .copied()
-        .filter(|r| r.size != string(""))
+        .filter(|r| r.size != super::vals::s(""))
         .collect();
     let mut sz: Vec<Sz> = group_by(&sized, |r| &r.size)
         .iter()
@@ -234,8 +234,8 @@ fn size_groups(timed: &[&Row], min: f64) -> Vec<Sz> {
             weight: g[0].weight.clone(),
             n: g.len(),
             calibrated: g.len() as f64 >= min,
-            p50: pct(work_of(g), 0.5),
-            p75: pct(work_of(g), 0.75),
+            p50: pct(work_of(g), 50),
+            p75: pct(work_of(g), 75),
         })
         .collect();
     sz.sort_by(|a, c| json::cmp(&a.weight, &c.weight).then_with(|| json::cmp(&a.size, &c.size)));
@@ -283,7 +283,7 @@ fn size_rows(sz: &[Sz], base_p50: Option<&Value>) -> R<Vec<Value>> {
 
 /// Each kind's row, the most done first.
 fn kind_rows(all: &[&Row]) -> Vec<Value> {
-    let hours = |v: Vec<Value>, p: f64| match pct(v.iter().collect(), p).as_f64() {
+    let hours = |v: Vec<Value>, p: usize| match pct(v.iter().collect(), p).as_f64() {
         Some(x) => tenth(x / 3600.0),
         None => Value::Null,
     };
@@ -301,10 +301,10 @@ fn kind_rows(all: &[&Row]) -> Vec<Value> {
                     "landed",
                     Value::Num(g.iter().filter(|r| r.landed).count() as f64),
                 ),
-                ("work_p50", pct(work_of(g), 0.5)),
-                ("cycle_p50_h", hours(secs(g, |r| r.cycle), 0.5)),
-                ("cycle_p90_h", hours(secs(g, |r| r.cycle), 0.9)),
-                ("lead_p50_h", hours(secs(g, |r| r.lead), 0.5)),
+                ("work_p50", pct(work_of(g), 50)),
+                ("cycle_p50_h", hours(secs(g, |r| r.cycle), 50)),
+                ("cycle_p90_h", hours(secs(g, |r| r.cycle), 90)),
+                ("lead_p50_h", hours(secs(g, |r| r.lead), 50)),
             ]);
             (done, g[0].kind.clone(), row)
         })
@@ -324,10 +324,10 @@ fn band_stats(read: &[Row], bsince: f64) -> Vec<(&'static str, (usize, Value))> 
         .map(|k| {
             let w: Vec<&Value> = bt
                 .iter()
-                .filter(|r| r.size == string(k))
+                .filter(|r| r.size == super::vals::s(k))
                 .filter_map(|r| r.work.as_ref())
                 .collect();
-            (*k, (w.len(), pct(w, 0.5)))
+            (*k, (w.len(), pct(w, 50)))
         })
         .collect()
 }
@@ -366,12 +366,15 @@ fn bands_obj(i: &Inputs, b: &[(&'static str, (usize, Value))]) -> Value {
         .collect();
     bands.extend([
         ("days", Value::Num(i.bdays as f64)),
-        ("thin", Value::Arr(thin.iter().map(|k| string(k)).collect())),
+        (
+            "thin",
+            Value::Arr(thin.iter().map(|k| super::vals::s(k)).collect()),
+        ),
         (
             "out_of_order",
-            Value::Arr(out_of_order.iter().map(|k| string(k)).collect()),
+            Value::Arr(out_of_order.iter().map(|k| super::vals::s(k)).collect()),
         ),
-        ("status", string(status)),
+        ("status", super::vals::s(status)),
     ]);
     Value::obj(bands)
 }
@@ -386,7 +389,10 @@ pub fn report(i: &Inputs) -> R<Value> {
     let sz = size_groups(&timed, i.min as f64);
     let base = base_of(&sz);
     let sizes = size_rows(&sz, base.map(|b| &b.p50))?;
-    let unsized_n = timed.iter().filter(|r| r.size == string("")).count();
+    let unsized_n = timed
+        .iter()
+        .filter(|r| r.size == super::vals::s(""))
+        .count();
     Ok(Value::obj(vec![
         ("days", Value::Num(i.days as f64)),
         ("min_n", Value::Num(i.min as f64)),
@@ -481,7 +487,7 @@ pub fn tables(j: &Value) -> String {
         });
     }
     out.push(String::new());
-    let base = j.or("base", &string("none calibrated")).text();
+    let base = j.or("base", &super::vals::s("none calibrated")).text();
     out.push(format!(
         "- base size: {base}; items with work_min and no sized row: {}",
         j.at("unsized").text()

@@ -4,8 +4,8 @@
 //! tab-separated records (tail/mod.rs, 78 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
-use super::gitfacts::dash;
 use super::tick::cell;
+use crate::text::dash;
 use agent_core::{fmt, whole};
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-shepherd samples (src/shepherd/): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
-# shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -412,10 +411,10 @@ esac'
   refute_output --partial 'pace: parked'
   STUB_VERDICT=HOLD run "$SH" due
   assert_output 'pace: machine reads HOLD with no hold set'
-  # The ledger's why is its owner: fleet-dispatch resumes a preempt, and a budget park waits for the
+  # The ledger's why is its owner: fleet-dispatch resumes a pr wait, and a budget park waits for the
   # human it paged, so neither is a pace line; a why=park one still is, and so is r with no ledger.
   export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
-  printf 'session=p\ntarget=lab/p:1\nwhy=preempt\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
+  printf 'session=p\ntarget=lab/p:1\nwhy=pr\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
   printf 'session=q\ntarget=lab/q:1\nwhy=budget\n' > "$CLAUDE_ACCT_PARKED_DIR/q"
   run "$SH" due
   assert_output 'pace: parked lab/r:1 while the machine reads CLEAR with no hold; then: claude-acct unpark each'
@@ -724,7 +723,7 @@ esac'
   # A value that is not 0 or 1 says so and runs dry.
   agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL yes
   run "$SH" ghost-runs
-  assert_line "ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run"
+  assert_line "ghost-runs: FLEET_SHEPHERD_GHOST_CANCEL in the shepherd's conf is unreadable (\"yes\" is not 0 or 1), so this is a dry run"
   assert_line 'ghost-runs: would-cancel https://github.com/o/r/actions/runs/1 (48h)'
 }
 

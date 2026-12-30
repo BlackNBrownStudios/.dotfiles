@@ -1,6 +1,7 @@
 //! The gather's rules on hand-written input; tests/unit/day_log.bats runs the ops on stub sources.
 
-use super::{agents, board, ci, credits, epoch, filled, local, round, run_json, run_lines};
+use super::{agents, board, ci, credits, epoch, filled, local, run_json, run_lines};
+use agent_core::fmt::round_to;
 use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
 
@@ -29,10 +30,10 @@ fn an_empty_answer_of_any_kind_says_nothing() {
 #[test]
 fn a_round_takes_the_exact_value_and_a_tie_goes_to_the_even_digit() {
     // 0.285 is just under its name, and `* 100 | round` lifts it to 0.29.
-    assert_eq!(round(0.285, 2), 0.28);
-    assert_eq!(round(0.125, 2), 0.12);
-    assert_eq!(round(0.375, 2), 0.38);
-    assert_eq!(round(2.5, 0), 2.0);
+    assert_eq!(round_to(0.285, 2), 0.28);
+    assert_eq!(round_to(0.125, 2), 0.12);
+    assert_eq!(round_to(0.375, 2), 0.38);
+    assert_eq!(round_to(2.5, 0), 2.0);
 }
 
 #[test]

@@ -6,7 +6,7 @@ pub mod effect;
 mod tests;
 
 use crate::ask::sys::{run, with, Opt};
-use crate::dispatch::sys::var;
+use crate::env_set;
 use fleet_base::clock::day_shape;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
@@ -162,7 +162,7 @@ fn seen(dir: &Path) -> Result<Vec<Value>, String> {
 /// The `lessons` CLI, the one parser of where a lesson starts: `SO_LESSONS_CMD`, else the copy in this
 /// binary's checkout ([`beside`]), never one on PATH, which a runner may not have (ar-11631).
 fn parser() -> Result<String, String> {
-    if let Some(command) = var("SO_LESSONS_CMD") {
+    if let Some(command) = env_set("SO_LESSONS_CMD") {
         return Ok(command);
     }
     let exe = fleet_base::checkout::own_path()

@@ -15,6 +15,7 @@ use super::git::{self, git_ok, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
+use crate::text::dash;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, url_repo};
@@ -23,11 +24,6 @@ use fleet_base::json::{self, Value};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-/// `${s#*/}`: `s` without its first path part, as a default base `origin/main` is read as `main`.
-pub(super) fn after_slash(s: &str) -> &str {
-    s.split_once('/').map_or(s, |(_, rest)| rest)
-}
 
 /// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
@@ -150,7 +146,7 @@ pub(super) fn all_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
 fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
     let mut rows = all_rows(p, dir)?;
     let base = git::default_base(dir, &p.base());
-    rows.retain(|r| field(r, 0) != after_slash(&base));
+    rows.retain(|r| field(r, 0) != crate::text::after_slash(&base));
     Some(rows)
 }
 
@@ -187,7 +183,7 @@ pub fn pr_of_head(
             ],
         )
         .unwrap_or_default();
-        (head, after_slash(&up).to_string())
+        (head, crate::text::after_slash(&up).to_string())
     } else {
         (head.to_string(), up.to_string())
     };
@@ -269,7 +265,7 @@ pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
 fn merged_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
     let key = runs::prs_key(dir, p.cache)?;
     let base = git::default_base(dir, &p.base());
-    let base = after_slash(base.trim_end_matches('\n'));
+    let base = crate::text::after_slash(base.trim_end_matches('\n'));
     let bases = std::fs::read_to_string(format!("{key}.bases")).unwrap_or_default();
     let landed: Vec<&str> = bases
         .lines()
@@ -478,15 +474,6 @@ impl Pr {
                 chain,
             },
         )
-    }
-}
-
-/// `-` for an empty cell.
-pub(super) fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
     }
 }
 
@@ -735,7 +722,7 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
             continue;
         }
         let base = git::default_base(d, &p.base());
-        if cur != after_slash(base.trim_end_matches('\n')) {
+        if cur != crate::text::after_slash(base.trim_end_matches('\n')) {
             if let Ok(real) = std::fs::canonicalize(d) {
                 off.push(real.to_string_lossy().into_owned());
             }
@@ -1467,9 +1454,9 @@ mod tests {
 
     #[test]
     fn after_slash_drops_the_remote() {
-        assert_eq!(after_slash("origin/main"), "main");
-        assert_eq!(after_slash("origin/feat/x"), "feat/x");
-        assert_eq!(after_slash("main"), "main");
+        assert_eq!(crate::text::after_slash("origin/main"), "main");
+        assert_eq!(crate::text::after_slash("origin/feat/x"), "feat/x");
+        assert_eq!(crate::text::after_slash("main"), "main");
     }
 }
 

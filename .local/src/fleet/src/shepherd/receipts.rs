@@ -102,9 +102,7 @@ pub fn last_working(ctx: &Ctx) -> bool {
     if pass.id.is_empty() {
         return false;
     }
-    let st = fleet_base::checkout::local()
-        .map(|l| stats::Reader::new(l, ctx.ledger.clone()).status(&pass.id))
-        .unwrap_or_default();
+    let st = stats::Reader::new(ctx.ledger.clone()).status(&pass.id);
     match st.as_str() {
         "idle" | "gone" => false,
         "unknown" => (sys::now() - pass.start.parse().unwrap_or(0)) / 60 < ctx.pass_max_min,

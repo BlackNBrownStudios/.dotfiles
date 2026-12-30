@@ -22,7 +22,6 @@ mod flowgates;
 mod flowline;
 mod fmt;
 mod focustab;
-mod forecast;
 mod hometab;
 mod infrapage;
 mod infratables;
@@ -34,6 +33,7 @@ mod logtab;
 mod machinetab;
 mod outboxtab;
 mod overviewtab;
+mod pagedraw;
 mod pipetab;
 mod pooltab;
 mod printonce;
@@ -1017,6 +1017,10 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
     }
     a.open_named(section);
     a.proj_page = page;
+    // `--tab 'projects NAME/changelog'` reads the changelog here, the worker's read inline.
+    if let (projtab::CHANGELOG, Some((_, name))) = (a.pv.inner, &a.tv.project) {
+        a.pv.cl.read = Some(hub_core::releases::changelog(&sys, name, None));
+    }
     // `--tab 'projects ladder'` reads the Ladder here, the worker's read inline.
     if a.ladder_shown() {
         a.ladder = Some(hub_core::stages::read(

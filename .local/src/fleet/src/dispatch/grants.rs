@@ -7,6 +7,7 @@
 
 use super::op::Ops;
 use super::sys;
+use crate::dispatch_constants::setting;
 use crate::forge::client_for;
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use fleet_base::json::{self, Value};
@@ -114,8 +115,8 @@ fn repo_of(map: &Value, hosts: &Hosts, dir: &str) -> Option<String> {
 fn read(dirs: &[String]) -> Vec<Grant> {
     let map = sys::project_map();
     let hosts = Hosts::from_env();
-    let secs = sys::var("DISPATCH_GRANT_READ_S").unwrap_or_default();
-    let bot = sys::var("DISPATCH_FORGE_BOT").unwrap_or_default();
+    let secs = setting("DISPATCH_GRANT_READ_S");
+    let bot = setting("DISPATCH_FORGE_BOT");
     let listed: Vec<String> = map
         .at("paths")
         .entries()
@@ -143,7 +144,7 @@ fn read(dirs: &[String]) -> Vec<Grant> {
 }
 
 fn cache() -> PathBuf {
-    PathBuf::from(sys::var("DISPATCH_GRANT_CACHE").unwrap_or_default())
+    PathBuf::from(sys::grant_cache())
 }
 
 /// The item's repo and the bot's grant on it, `<repo> <permission>`, when that is less than write.

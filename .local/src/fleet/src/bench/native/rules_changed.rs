@@ -199,7 +199,7 @@ pub(super) fn verb(since: &str) -> i32 {
     };
     let (iso, rules) = (clock::utc_z(at), Rules::of_conf());
     let (hosts, state) = (Hosts::from_env(), remote::state_dir());
-    for dir in conf::get("BENCH_CANARY_CONFIG_REPOS").split(':') {
+    for dir in conf::get("BENCH_CONFIG_REPOS").split(':') {
         let done = remote::checkout_store_key(dir, &hosts, &state, &review::map_file())
             .ok_or_else(|| format!("{dir} lands on no repo the PR store keys"))
             .and_then(|key| repo(&key, &iso, &rules));

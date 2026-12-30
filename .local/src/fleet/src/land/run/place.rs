@@ -15,7 +15,7 @@ use crate::land::plumb::{head_worktree, lastline};
 use fleet_base::json::{self, Value};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
-/// What the gates read of a repo: tests/pick.sh, the workflows, its CI docs.
+/// What the gates read of a repo: tests/pr-files.sh, the workflows, its CI docs.
 const CONE: &str = ".github .agent-land config docs scripts tests";
 
 /// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.

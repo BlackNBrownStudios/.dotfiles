@@ -1,7 +1,7 @@
 //! `fleet-bench epics`' text view (native/epics_run.rs): epics_json's object, with the idle
 //! fields epic_idle.rs adds, as the lines the verb prints. A header of counts, then per project its
-//! flow, each epic's step, progress and ETA or score, and on an epic epic_idle_h counts how long it
-//! has sat still and what holds it.
+//! flow, each epic's step and progress, and on an epic epic_idle_h counts how long it has sat
+//! still and what holds it.
 
 use super::flow::hm;
 use fleet_base::json::{self, Value};
@@ -15,28 +15,8 @@ fn cut(s: &str, n: usize) -> String {
     }
 }
 
-/// An open epic's ETA, or why it has none.
-fn when(e: &Value) -> String {
-    let eta = e.at("eta");
-    if matches!(eta, Value::Null) {
-        return format!("no ETA: {}", e.or("no_eta", &Value::Str("-".into())).text());
-    }
-    let factor = match eta.at("factor") {
-        Value::Null => String::new(),
-        f => format!(" x{}", f.text()),
-    };
-    let p50 = eta.or("cal_p50", eta.at("p50"));
-    format!(
-        "ETA {} (slow {}) {}{factor}",
-        hm(p50),
-        hm(eta.at("slow")),
-        eta.at("basis").text()
-    )
-}
-
 /// One epic's line.
 fn epic_line(e: &Value) -> String {
-    let (state, step) = (e.at("state").as_str(), e.at("step").as_str());
     let title = e
         .at("title")
         .as_str()
@@ -48,21 +28,6 @@ fn epic_line(e: &Value) -> String {
         e.at("step").text(),
         e.at("done").text()
     );
-    let score = e.at("score");
-    if state == Some("open") && step != Some("landed") {
-        let track = match e.at("track") {
-            Value::Null => String::new(),
-            t => format!(", {}", t.text()),
-        };
-        l += &format!("  {}{track}", when(e));
-    } else if !matches!(score, Value::Null) {
-        let ratio = score.or("ratio", &Value::Str("-".into())).text();
-        l += &format!(
-            "  landed {}, ratio {ratio}, {}",
-            hm(score.at("landed_epoch")),
-            score.at("verdict").text()
-        );
-    }
     if e.at("idle_counts").truthy() {
         let by: Vec<String> = e.at("blocked_by").items().iter().map(Value::text).collect();
         l += &format!(
@@ -77,7 +42,7 @@ fn epic_line(e: &Value) -> String {
 /// One project's lines: a blank, its flow, its epics, its loose rows and plans.
 fn project_lines(p: &Value, out: &mut Vec<String>) {
     let f = p.at("flow");
-    let mut head = format!(
+    let head = format!(
         "{}  ideas {} | briefs {} | plans {} | epics {} | rows {} | landed {} | verified {}",
         p.at("project").text(),
         f.at("ideas").text(),
@@ -88,22 +53,12 @@ fn project_lines(p: &Value, out: &mut Vec<String>) {
         f.at("landed").text(),
         f.at("verified").text()
     );
-    let a = p.at("accuracy");
-    if a.at("scored").as_f64().is_some_and(|n| n > 0.0) {
-        head += &format!(
-            "  ETAs scored {}, median ratio {}, {} on time",
-            a.at("scored").text(),
-            a.at("median_ratio").text(),
-            a.at("on_time").text()
-        );
-    }
     out.extend([String::new(), head]);
     let key = |e: &&Value| {
-        let p50 = e.at("eta").or("p50", &Value::Num(0.0)).f();
         Value::Arr(vec![
             Value::Bool(e.at("state").as_str() != Some("open")),
             Value::Bool(e.at("step").as_str() == Some("landed")),
-            Value::Num(-p50),
+            Value::Num(-e.at("open").f()),
         ])
     };
     out.extend(
@@ -134,12 +89,11 @@ pub fn text(ej: &Value) -> String {
     let n = |f: &dyn Fn(&Value) -> bool| all.iter().filter(|e| f(e)).count();
     let step = |e: &Value, s: &str| e.at("step").as_str() == Some(s);
     let mut out = vec![format!(
-        "epics {}: {} open, {} landed, {} verified, {} scored",
+        "epics {}: {} open, {} landed, {} verified",
         hm(ej.at("made_epoch")),
         n(&|e| e.at("state").as_str() == Some("open") && !step(e, "landed")),
         n(&|e| step(e, "landed")),
         n(&|e| step(e, "verified")),
-        n(&|e| !matches!(e.at("score"), Value::Null)),
     )];
     for p in ps.iter().filter(|p| {
         !p.at("epics").items().is_empty() || !p.at("unlinked").at("plans").items().is_empty()

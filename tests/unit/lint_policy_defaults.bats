@@ -149,7 +149,7 @@ baserepo() {
   R="$D/repo"
   mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.local/lib" "$R/.config/fleet-dispatch"
   cp "$GATES" "$R/.config/fleet-dispatch/"
-  cp "$LINT" "$R/tests/"
+  cp "$LINT" "$BATS_TEST_DIRNAME/../ratchet_git.py" "$R/tests/"
   cp "$BATS_TEST_DIRNAME/../../.local/lib/rust_tests.py" "$R/.local/lib/"
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
   echo 'a="${OLD_TRIES:-1}"' >"$R/.local/bin/f1"

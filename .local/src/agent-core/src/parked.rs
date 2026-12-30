@@ -32,7 +32,7 @@ pub struct Parked {
     /// The registry status it had when it exited.
     pub status: String,
     /// The park's owner: `park`, `move` (a move whose resume did not finish), `human`,
-    /// `preempt`, `budget` or `pr`.
+    /// `budget` or `pr`.
     pub why: String,
     /// The queue item the park made room for.
     pub for_item: String,

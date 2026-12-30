@@ -7,7 +7,8 @@
 //! metric in both weeks: fewer would read as a drop.
 
 use super::credits::COLS;
-use super::{agents, filled, load, local, round, run, settings, words};
+use super::{agents, filled, load, local, run, settings, words};
+use agent_core::fmt::round_to;
 use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ fn float(x: f64) -> Value {
 
 /// `x` rounded to 4 places, an int staying one.
 fn rounded(x: f64, fractional: bool) -> Value {
-    let x = round(x, 4);
+    let x = round_to(x, 4);
     match fractional {
         true => float(x),
         false => Value::Num(x),
@@ -335,7 +336,7 @@ fn side(dir: &Path, span: &[String]) -> Result<(usize, Metrics), String> {
     if let (Some((prs, prs_days)), Some((cost, cost_days))) = (read("merged_prs"), read("cost_usd"))
     {
         if prs != 0.0 && prs_days == full && cost_days == full {
-            let each = float(round(cost / prs, 2));
+            let each = float(round_to(cost / prs, 2));
             out.insert("cost_per_merged_pr".into(), (each, full));
         }
     }
@@ -361,7 +362,7 @@ fn compare(now: &Metrics, before: &Metrics) -> Value {
                 false => Value::Null,
             };
             let pct = match like && prev.f() != 0.0 {
-                true => float(round(100.0 * delta.f() / prev.f(), 1)),
+                true => float(round_to(100.0 * delta.f() / prev.f(), 1)),
                 false => Value::Null,
             };
             let cell = Value::obj(vec![

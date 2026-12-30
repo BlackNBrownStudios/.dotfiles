@@ -8,9 +8,8 @@
 //! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
-use super::report::strings;
 use fleet_base::clock;
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, num_or_null, Value};
 
 /// What bash hands one row: the strings its sources-file reader and its lives awk produced, the
 /// reading, and the settings it owns (pace.conf, the machine-mode level).
@@ -62,10 +61,6 @@ fn number(v: &Value) -> Option<f64> {
         Value::Str(s) => s.trim().parse().ok(),
         other => other.as_f64(),
     }
-}
-
-fn num_or_null(n: Option<f64>) -> Value {
-    n.map_or(Value::Null, Value::Num)
 }
 
 /// A flag text as the row's `num` def read it: empty is null.
@@ -131,23 +126,6 @@ fn offset_in(rest: &str) -> i64 {
 
 fn pts(n: f64) -> String {
     agent_core::fmt::counted(n.ceil().max(0.0) as usize, "point")
-}
-
-/// A value `jq`'s `//` keeps (neither null nor false nor empty here), else null.
-fn kept(v: &Value) -> Value {
-    if v.truthy() {
-        v.clone()
-    } else {
-        Value::Null
-    }
-}
-
-fn text_or_null(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.to_string())
-    }
 }
 
 /// The usage reading's numbers: week and 5 hour use, the week's reset and how much of it is gone.
@@ -219,16 +197,16 @@ pub fn row(i: &Inputs) -> Value {
         ("paced", Value::Bool(r.paced)),
         ("window", Value::Num(r.window)),
         ("reserve", Value::Num(i.room_reserve)),
-        ("plan", kept(i.usage.at("plan"))),
+        ("plan", json::truthy_or_null(i.usage.at("plan"))),
         ("reached", Value::Bool(r.reached)),
-        ("parent", text_or_null(&i.parent)),
+        ("parent", json::str_or_null(&i.parent)),
         ("alert", Value::Bool(i.alert != "off")),
         ("max_live", max_live),
-        ("max_live_basis", text_or_null(&i.basis)),
+        ("max_live_basis", json::str_or_null(&i.basis)),
         ("run_usd", text_num(&i.run_usd)),
         ("rpd", text_num(&i.rpd)),
-        ("usd_used", kept(i.usage.at("usd_used"))),
-        ("usd_max", kept(i.usage.at("usd_max"))),
+        ("usd_used", json::truthy_or_null(i.usage.at("usd_used"))),
+        ("usd_max", json::truthy_or_null(i.usage.at("usd_max"))),
         ("five_hour", num_or_null(r.five)),
         ("five_hour_resets", at(r.five_resets)),
         ("week_used", num_or_null(r.used)),
@@ -477,14 +455,14 @@ pub fn fold(rows: Vec<Value>) -> Vec<Value> {
         rows.iter()
             .rev()
             .find(|r| r.at("name").as_str() == Some(name))
-            .map(|r| strings(r.at("room").at("reasons")))
+            .map(|r| json::texts(r.at("room").at("reasons")))
     };
     let first = |s: &String| matches!(s.as_str(), "unread" | "capped" | "reserve");
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
             let parent = row.at("parent").as_str().unwrap_or("").to_string();
-            let own = strings(row.at("room").at("reasons"));
+            let own = json::texts(row.at("room").at("reasons"));
             let pool = reasons_of(&parent);
             if !parent.is_empty() && pool.is_none() {
                 let mut reasons = vec!["parent".to_string()];
@@ -550,7 +528,7 @@ pub fn fleet(rows: &[Value], now: i64) -> Value {
         }
         m
     });
-    let rate = c.first().map(|r| kept(r.at("rate")));
+    let rate = c.first().map(|r| json::truthy_or_null(r.at("rate")));
     let runs_out = match burn {
         Some(b) if !p.is_empty() && b > 0.0 => steps
             .iter()

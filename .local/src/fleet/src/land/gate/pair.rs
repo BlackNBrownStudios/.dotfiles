@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::ctx::{aside, git, opt, out_or_why, run, Ctx};
+use super::ctx::{git, opt, out_or_why, run, Ctx};
 use super::{die, hold, Gate};
 use crate::land::plumb::lastline;
 use fleet_base::json::{self, Value};
@@ -39,7 +39,7 @@ pub fn gate(c: &Ctx) -> Gate {
         let prs = got.or_else(|e| {
             let from = store.as_ref().map(|_| format!("the PR store: {e}")).unwrap_or_default();
             hold::pair_held(c, &format!("reading the PRs of {pair}'s branch {b}"), &from)?;
-            let from = aside(&from);
+            let from = crate::text::paren(&from);
             // gate: al-split-gate
             die(format!("split: reading the PRs of {pair}'s branch {b} failed, nothing touched{from}; re-run"))
         })?;

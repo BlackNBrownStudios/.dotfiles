@@ -160,10 +160,6 @@ impl Setting {
     }
 }
 
-pub(crate) fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.is_empty())
-}
-
 fn flag(b: bool) -> String {
     if b { "1" } else { "" }.into()
 }
@@ -368,7 +364,7 @@ fn entry_of(exe: &Path) -> Result<(PathBuf, PathBuf), String> {
 
 /// The queue's directory: AGENT_QUEUE_DIR, else the store's.
 pub(crate) fn queue_dir() -> Result<PathBuf, String> {
-    match env("AGENT_QUEUE_DIR") {
+    match crate::env_set("AGENT_QUEUE_DIR") {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
     }
@@ -378,7 +374,8 @@ pub(crate) fn queue_dir() -> Result<PathBuf, String> {
 pub(super) fn settings() -> Result<Setting, String> {
     let dir = queue_dir()?;
     let (entry, bin) = own_entry()?;
-    let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
+    let map =
+        crate::env_set("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
         entry,
@@ -391,9 +388,9 @@ pub(super) fn settings() -> Result<Setting, String> {
 /// The open-PR list cache the PR holds read (AGENT_QUEUE_PR_CACHE, else the user cache's
 /// `agent-queue/pr`).
 pub(super) fn pr_cache() -> PathBuf {
-    env("AGENT_QUEUE_PR_CACHE").map_or_else(
+    crate::env_set("AGENT_QUEUE_PR_CACHE").map_or_else(
         || {
-            env("XDG_CACHE_HOME")
+            crate::env_set("XDG_CACHE_HOME")
                 .map_or_else(|| agent_core::session::home().join(".cache"), PathBuf::from)
                 .join("agent-queue/pr")
         },
@@ -403,7 +400,7 @@ pub(super) fn pr_cache() -> PathBuf {
 
 /// Seconds a PR state and an open-PR list stay fresh (AGENT_QUEUE_PR_TTL).
 pub(super) fn pr_ttl() -> String {
-    env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
+    crate::env_set("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
 }
 
 /// The lock's flags every store op takes (`cli::COMMON`): the store, the lock wait, the miss log
@@ -414,12 +411,12 @@ pub(super) fn common_args(s: &Setting) -> Vec<String> {
         ("--dir", path(s.dir.clone())),
         (
             "--wait",
-            env("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
+            crate::env_set("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
         ),
         ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
         (
             "--proc-locks",
-            env("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
+            crate::env_set("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
         ),
         ("--cmd-pid", std::process::id().to_string()),
         (
@@ -448,7 +445,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
         ("--hold-bin", path(s.bin.join("agent-hold"))),
         (
             "--presence",
-            env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
+            crate::env_set("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
         // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
@@ -459,7 +456,7 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
     ];
-    if let Some(now) = env("AGENT_QUEUE_NOW") {
+    if let Some(now) = crate::env_set("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
     }
     if s.stale_pr {
@@ -515,7 +512,7 @@ pub(super) fn guard(args: &[String], s: &Setting) -> Result<(), i32> {
 
 /// AGENT_QUEUE_BY, taken out of the environment: the add records it, no child needs it.
 pub(super) fn take_by() -> String {
-    let by = env("AGENT_QUEUE_BY").unwrap_or_default();
+    let by = crate::env_set("AGENT_QUEUE_BY").unwrap_or_default();
     std::env::remove_var("AGENT_QUEUE_BY");
     by
 }
@@ -619,7 +616,7 @@ fn starts_at_add(a: &Args, caller: &Caller, phase: &Phase, rec: &Record) -> bool
         || (caller.at_hand(&rec.from)
             && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
     !a.running
-        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
+        && crate::env_set("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
         && phase.plan.is_empty()
         && start
 }
@@ -840,7 +837,10 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--pull-ok", flag(x.pull_ok)),
         ("--queue-holds", flag(queue_holds(a, caller, phase))),
         ("--caller-item", caller.item.clone()),
-        ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
+        (
+            "--me",
+            crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        ),
         ("--plan", phase.plan.clone()),
         ("--phases", phase.phases.clone()),
         ("--item-takes", phase.takes.clone()),
@@ -851,7 +851,10 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
         ),
-        ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
+        (
+            "--sid",
+            crate::env_set("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
+        ),
         ("--aq-by", x.aq_by.clone()),
         ("--wake-lib", s.wake_lib()),
     ];

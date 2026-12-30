@@ -9,23 +9,18 @@
 //!   or a table of it; `--check` is one Sentinel watch's probe ([`pipeline_check`]).
 //! - `prio-defaults [--json]`: the open rows that rank by default, by the filer that wrote them.
 //!
-//! And the store ops `kpi --check` reads the same counts through:
-//!
-//! - `chain-snapshot --now T -- KEY...`: the chain counts' lines for those keys.
-//! - `chain-unread --counts FILE`, the KPI table on stdin: an `unreadable:` line naming each bounded
-//!   KPI of the table that FILE holds no reading of, exit 2.
+//! `kpi --check` reads the chain counts through [`snapshot`] and [`unread`].
 
 use super::io::{self, Cache, Temp};
 use super::verbs::cache;
 use super::{chain_run, conf, reads};
 use crate::bench::pipeline::{holds, view};
 use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
-use fleet_base::call::{strs, Call};
+use fleet_base::call::strs;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::fs;
-use std::io::Read;
 use std::path::Path;
 
 const CHAIN_USAGE: &str = "usage: fleet-bench chain [--json|--check] [--kpi <key>]";
@@ -199,7 +194,7 @@ fn unreadable<'a>(kpis: &'a Value, counts: &str) -> Vec<&'a str> {
         .collect()
 }
 
-fn unread(kpis: &Value, counts: &str) -> i32 {
+pub(super) fn unread(kpis: &Value, counts: &str) -> i32 {
     let keys = unreadable(kpis, counts);
     if keys.is_empty() {
         return 0;
@@ -323,7 +318,7 @@ fn oldest_requested(t: i64, cache: &Cache) -> String {
 /// differ by it, so a probe with a watermark reads those from chain.<since>.counts, counted alone, and
 /// any other key from the one full count: a full count per resolved watch held the Sentinel pass lock
 /// an hour (ar-7458, ar-8221).
-fn snapshot(t: i64, cache: &Cache, keys: &[&str]) -> Option<String> {
+pub(super) fn snapshot(t: i64, cache: &Cache, keys: &[&str]) -> Option<String> {
     let since = conf::fix_since();
     let (fix, rest): (Vec<&str>, Vec<&str>) = keys
         .iter()
@@ -508,7 +503,7 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         "mix" => joined(mix_lines()),
         "held" => read("BENCH_ITEMS_CMD")
             .and_then(|items| board::values_in(&items, "the queue").ok())
-            .map(|items| holds::held(&items, io::now()).unwrap_or_default())
+            .map(|items| holds::held(items).unwrap_or_default())
             .ok_or(Unread::Source),
         "owner" => chain_run::owned(cache)
             .map(|items| chain_view::ownerless_check(&items))
@@ -581,48 +576,6 @@ pub(super) fn prio_defaults(args: &[String]) -> i32 {
     }
     io::out(&out);
     0
-}
-
-/// The store ops `kpi --check` calls.
-pub(super) fn op(c: &Call) -> Option<i32> {
-    match c.op.as_str() {
-        "chain-snapshot" => Some(snapshot_op(c)),
-        "chain-unread" => Some(unread_op(c)),
-        _ => None,
-    }
-}
-
-fn snapshot_op(c: &Call) -> i32 {
-    let t = fleet_base::call::whole(c, "--now");
-    let (t, cache) = match t.and_then(|t| Ok((t, super::ops::cache(c)?))) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("fleet-bench: store: {e}");
-            return 1;
-        }
-    };
-    let keys: Vec<&str> = c.words.iter().map(String::as_str).collect();
-    match snapshot(t, &cache, &keys) {
-        Some(counts) => {
-            io::out(&counts);
-            0
-        }
-        None => 1,
-    }
-}
-
-fn unread_op(c: &Call) -> i32 {
-    let counts = c.flag("--counts").and_then(|f| fs::read_to_string(f).ok());
-    let mut table = String::new();
-    let read = std::io::stdin().read_to_string(&mut table);
-    let kpis = read.ok().and_then(|_| json::parse(table.trim()));
-    match (kpis, counts) {
-        (Some(kpis), Some(counts)) => unread(&kpis, &counts),
-        _ => {
-            io::out("unreadable: ? could not be counted\n");
-            2
-        }
-    }
 }
 
 #[cfg(test)]

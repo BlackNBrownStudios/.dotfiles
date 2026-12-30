@@ -155,31 +155,13 @@ pub fn spent(name: &str) -> (String, i64) {
 const KEYS: [&str; 3] = ["BUDGET_CALL_USD", "BUDGET_DAY_USD", "MAX_CALLS_HOUR"];
 
 /// The name's BUDGET_CALL_USD, BUDGET_DAY_USD and MAX_CALLS_HOUR, empty for a key it leaves out:
-/// its conf's line (`$AGENTCTL_CONF_DIR/<name>.conf`) under a live override of
-/// `runner.<name>.<KEY>`. A malformed override row closes the budget (0) rather than reverting to
-/// the conf's looser value; a registry that cannot be read is an empty one, as `agent-core settings
-/// override` reads it.
+/// its conf's line (`<runner_dir>/<name>.conf`), the budget's one home, changed by a PR.
 pub fn conf(name: &str) -> [String; 3] {
     let home = agent_core::session::home();
-    let dir = Some(var("AGENTCTL_CONF_DIR"))
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/agentctl/agents"));
-    let text = std::fs::read_to_string(dir.join(format!("{name}.conf"))).unwrap_or_default();
-    let kv = agent_core::conf::kv(&text, &KEYS, &home.to_string_lossy());
-    let repo = fleet_base::checkout::local()
-        .map(|l| agent_core::settings::checkout(&l))
-        .unwrap_or_default();
-    let paths = agent_core::settings::Paths::from_env(&repo);
-    let settings = agent_core::settings::Settings::load(paths.clone())
-        .unwrap_or_else(|_| agent_core::settings::Settings::empty(paths));
-    KEYS.map(
-        |k| match settings.override_of(&format!("runner.{name}.{k}")) {
-            Err(_) => "0".into(),
-            Ok(Some(v)) if !v.is_empty() => v,
-            Ok(_) => kv.get(k).cloned().unwrap_or_default(),
-        },
-    )
+    let path = agent_core::conf::runner_dir().join(format!("{name}.conf"));
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut kv = agent_core::conf::kv(&text, &KEYS, &home.to_string_lossy());
+    KEYS.map(|k| kv.remove(k).unwrap_or_default())
 }
 
 /// Why `name` is over its day or hour cap ([`caps`]), None when it may call.

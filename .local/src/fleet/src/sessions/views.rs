@@ -5,7 +5,7 @@
 //! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
 use crate::columns::aligned;
-use crate::shepherd::marks::{names, past_server};
+use crate::shepherd::marks::names;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -579,7 +579,7 @@ fn flat_row(bucket: Value, target: &Value, x: &Value) -> [Value; 9] {
 /// reason, then the nudged, dispatch and labels marks.
 fn table_line(r: &[Value; 9]) -> String {
     let c: Vec<String> = r[1..].iter().map(one_line).collect();
-    let target = past_server(&c[0]);
+    let target = crate::text::after_slash(&c[0]);
     let nudged = if c[5] == "true" { "  (nudged)" } else { "" };
     let mark = |name: &str, v: &str| match v {
         "-" => String::new(),

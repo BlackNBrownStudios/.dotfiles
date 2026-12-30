@@ -224,7 +224,7 @@ hint_lines() { jq -r .hookSpecificOutput.additionalContext <<<"$1" | grep '^Hub 
   assert_output -- "--json -n 20 -- - fix the flaky check on main"
 }
 
-@test "no page over the cut-off, a failed search and no conf add no hub page; a canary item gets none" {
+@test "no page over the cut-off, a failed search and no conf add no hub page; a queued item is searched on its title" {
   hub_fixture
   echo '[{"name":"core/ops/ci","score":15}]' > "$SANDBOX/search.json"
   run prompt h2 "set up the kubernetes ingress"
@@ -240,17 +240,11 @@ hint_lines() { jq -r .hookSpecificOutput.additionalContext <<<"$1" | grep '^Hub 
   rm "$DEPLOY/knowledge-hint.conf"
   run prompt h4 "set up the kubernetes ingress"
   assert_output ""
-  # A canary's full-condition run keeps the context the ablation scored, so it is shown no page.
+  # A queued item's run is searched on its title, not its brief.
   rm -f "$SANDBOX/queries"
   cp "$REPO_ROOT/.config/shared-hooks/knowledge-hint.conf" "$DEPLOY/"
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' "'{\"title\":\"check(canary): kubernetes ingress 2026w53\",\"from\":\"canary\"}'" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  AGENT_QUEUE_ITEM=canary-ci run prompt h5 "Phase 1 of the canary brief, run it"
-  assert_success
-  assert_output ""
-  [ ! -e "$SANDBOX/queries" ] || fail "searched: $(cat "$SANDBOX/queries")"
-  # The same item as real work is searched on its title.
   printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' "'{\"title\":\"x P2: fix the ci red\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   echo '[{"name":"core/ops/ci","score":16}]' > "$SANDBOX/search.json"
   AGENT_QUEUE_ITEM=x-p2 run prompt h6 "Phase 2 of the plan /home/x/ci.md: do it"
   run hint_lines "$output"

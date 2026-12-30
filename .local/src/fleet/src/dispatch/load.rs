@@ -2,15 +2,13 @@
 //!
 //! Its `fleet-dispatch store` ops, each taking the flags of `load_read` (the caller's own settings, so
 //! a shell's or a test's value is the one read):
-//! pace-load                  `<load> <load1> <busy> <load15>`: the load judged (Reading::busy_judged), then each reading (`-` for one unread)
-//! pending-load < record      `<starts> <cores>`: the sessions started in the last settle window and the headless land units running here (land_epochs), and the cores they hold until that reading shows them; exit 1, said, on a record it cannot read
 //! load-why < record          why the load holds a start, or nothing
 //! machine-why < record       fleet-assess's hold and load-why's, `; `-joined, or nothing
 
 use super::op::{text_out, Ops};
 use super::pace::{cpu_jiffies, num, over_pace, started_epochs};
 use crate::ask::sys::{run, Opt};
-use fleet_base::call::{emit, need, say, Call};
+use fleet_base::call::{need, Call};
 use fleet_base::clock;
 use fleet_base::json;
 
@@ -66,7 +64,7 @@ fn cpu_busy(samples: &str, jiffies: &str, now: i64, cores: f64) -> Option<(Strin
 
 /// The readings the pace judges: the 1-min and 15-min load averages, and the cores busy now with the
 /// age of the sample they were read against.
-struct Reading {
+pub(super) struct Reading {
     load1: Option<String>,
     load15: Option<String>,
     busy: Option<(String, i64)>,
@@ -94,27 +92,27 @@ impl Reading {
         self.busy.as_ref().filter(|(b, _)| spike && num(b) < load1)
     }
 
-    fn load(&self) -> &str {
+    pub(super) fn load(&self) -> &str {
         match self.busy_judged() {
             Some((b, _)) => b,
             None => self.load1.as_deref().unwrap_or("0"),
         }
     }
 
-    fn busy(&self) -> &str {
+    pub(super) fn busy(&self) -> &str {
         self.busy.as_ref().map_or("-", |(b, _)| b)
     }
 
-    fn load1(&self) -> &str {
+    pub(super) fn load1(&self) -> &str {
         self.load1.as_deref().unwrap_or("-")
     }
 
-    fn load15(&self) -> &str {
+    pub(super) fn load15(&self) -> &str {
         self.load15.as_deref().unwrap_or("-")
     }
 }
 
-fn reading(c: &Call) -> Result<Reading, String> {
+pub(super) fn reading(c: &Call) -> Result<Reading, String> {
     let read = |flag| Ok::<_, String>(std::fs::read_to_string(need(c, flag)?).unwrap_or_default());
     let avg = read("--loadavg")?;
     let mut avg = avg.split_whitespace().map(str::to_string);
@@ -244,13 +242,14 @@ fn land_epochs(c: &Call, now: i64) -> Result<Vec<i64>, String> {
 /// starts that each read the load sees the same low number; counting the starts closes that. A
 /// headless land runs agent-land's overlay gate here and holds a core as a session start does, so
 /// it is counted the same way: any number start while the load has room, none past it (ar-11873).
-fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> {
+pub(super) fn pending_load(
+    c: &Call,
+    r: &Reading,
+    record: Option<&str>,
+) -> Result<Option<(i64, String)>, String> {
     let win = super::op::int(c, "--settle-min")? * 60;
     let fresh = super::op::int(c, "--fresh")?;
-    if need(c, "--record")? != "ok" {
-        return Ok(None);
-    }
-    let Ok(rows) = json::slurp(&c.stdin_text()?, "pending-load record") else {
+    let Some(Ok(rows)) = record.map(|t| json::slurp(t, "pending-load record")) else {
         return Ok(None);
     };
     let now = clock::now();
@@ -263,20 +262,37 @@ fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> 
 
 /// Why the load holds a start, or nothing. Every start reads it: no floor goes past it (plan
 /// floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start).
-fn load_why(c: &Call) -> Result<Option<String>, String> {
+fn load_why(c: &Call, record: Option<&str>) -> Result<Option<String>, String> {
     let r = reading(c)?;
     let (cores, max) = (need(c, "--cores")?, need(c, "--max")?);
     let settle = need(c, "--settle-min")?;
+    Ok(load_hold(
+        &r,
+        cores,
+        max,
+        settle,
+        pending_load(c, &r, record)?,
+    ))
+}
+
+/// load_why's hold over a reading and its pending starts (pending_load's answer, None unread).
+fn load_hold(
+    r: &Reading,
+    cores: &str,
+    max: &str,
+    settle: &str,
+    pending: Option<(i64, String)>,
+) -> Option<String> {
     // Unknown starts hold the start (fail closed): read as none, a pass started into a load its starts
     // had not shown yet.
-    let Some((starts, pend)) = pending_load(c, &r)? else {
-        return Ok(Some(format!(
+    let Some((starts, pend)) = pending else {
+        return Some(format!(
             "load unknown: {UNREAD}, so the starts of the last {settle} min cannot be counted against the {max} pace"
-        )));
+        ));
     };
     let load = r.load();
     if !over_pace(load, cores, &pend, max) {
-        return Ok(None);
+        return None;
     }
     let lower = match r.busy.as_ref() {
         Some((busy, _)) => format!(
@@ -293,9 +309,9 @@ fn load_why(c: &Call) -> Result<Option<String>, String> {
             " plus {pend} it does not show yet of the {starts} started in the last {settle} min"
         )
     };
-    Ok(Some(format!(
+    Some(format!(
         "load {load}{lower}{plus} on {cores} cores is over the {max} pace"
-    )))
+    ))
 }
 
 /// fleet-assess's hold on this machine (load, memory, stall, temperature, a local load hold). A
@@ -317,13 +333,21 @@ fn assess_why(code: i32, verdict: &str) -> Option<String> {
     Some(format!("fleet-assess says {said}"))
 }
 
-fn machine_why(c: &Call) -> Result<String, String> {
+/// The record on stdin with `--record ok`, None (unread) with any other word.
+fn record(c: &Call) -> Result<Option<String>, String> {
+    (need(c, "--record")? == "ok")
+        .then(|| c.stdin_text())
+        .transpose()
+}
+
+/// fleet-assess's hold and load_why's over `record` (the chain record, None unread), `; `-joined.
+pub(super) fn machine_why(c: &Call, record: Option<&str>) -> Result<String, String> {
     let r = run(&["fleet-assess", "--watch-probe"], &Opt::quiet());
-    let whys = [assess_why(r.code, &r.out), load_why(c)?];
+    let whys = [assess_why(r.code, &r.out), load_why(c, record)?];
     Ok(whys.into_iter().flatten().collect::<Vec<_>>().join("; "))
 }
 
-const FLAGS: &[&str] = &[
+pub(super) const FLAGS: &[&str] = &[
     "--cores",
     "--record",
     "--max",
@@ -338,38 +362,14 @@ const FLAGS: &[&str] = &[
 ];
 
 pub(crate) const OPS: &Ops = &[
-    ("pace-load", FLAGS, 0, |c| {
-        let r = reading(c)?;
-        emit(format!(
-            "{} {} {} {}",
-            r.load(),
-            r.load1(),
-            r.busy(),
-            r.load15()
-        ));
-        Ok(0)
-    }),
-    ("pending-load", FLAGS, 0, |c| {
-        let r = reading(c)?;
-        Ok(match pending_load(c, &r)? {
-            Some((n, load)) => {
-                emit(format!("{n} {load}"));
-                0
-            }
-            None => {
-                let settle = need(c, "--settle-min")?;
-                say(
-                    "pending_load",
-                    &format!("{UNREAD}, so the starts of the last {settle} min are unknown"),
-                );
-                1
-            }
-        })
-    }),
     ("load-why", FLAGS, 0, |c| {
-        Ok(text_out(&load_why(c)?.unwrap_or_default()))
+        Ok(text_out(
+            &load_why(c, record(c)?.as_deref())?.unwrap_or_default(),
+        ))
     }),
-    ("machine-why", FLAGS, 0, |c| Ok(text_out(&machine_why(c)?))),
+    ("machine-why", FLAGS, 0, |c| {
+        Ok(text_out(&machine_why(c, record(c)?.as_deref())?))
+    }),
 ];
 
 #[cfg(test)]
@@ -479,11 +479,7 @@ mod tests {
         let call = |a: &[&str]| {
             Call::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
         };
-        assert!(land_epochs(
-            &call(&["pending-load", "--lands", "fleet-land-d.service"]),
-            0
-        )
-        .is_err());
+        assert!(land_epochs(&call(&["load-why", "--lands", "fleet-land-d.service"]), 0).is_err());
     }
 
     #[test]
@@ -501,6 +497,73 @@ mod tests {
         assert_eq!(
             assess_why(1, "HOLD tctl 80C (x)").as_deref(),
             Some("fleet-assess says HOLD")
+        );
+    }
+
+    // fleet_dispatch_headroom.bats "headroom counts a session just started against the load room by
+    // the part the 1-min load does not show yet" (ar-11951): starts now, 4 and 30 min ago, a 5-min window.
+    #[test]
+    fn a_session_just_started_holds_the_part_the_1_min_load_does_not_show_yet() {
+        let now = clock::epoch("2026-12-20T10:30:00Z").unwrap();
+        let rows = json::values(
+            r#"{"stage":"dispatch","action":"started","ts":"2026-12-20T10:30:00Z"}
+{"stage":"dispatch","action":"started","ts":"2026-12-20T10:26:00Z"}
+{"stage":"dispatch","action":"started","ts":"2026-12-20T10:00:00Z"}"#,
+        );
+        let epochs = started_epochs(&rows, now, now - 300);
+        let (n, held) = pending(&epochs, now, 300, None, 0);
+        // two in the window: the new one holds about a core, the 4-min one about nothing
+        assert_eq!(n, 2);
+        assert!((0.7..=1.1).contains(&held), "{held}");
+        // NEGATIVE CONTROL: the 30-min start is outside the window, and counts nothing on its own
+        assert_eq!(pending(&[now - 1800], now, 300, None, 0), (0, 0.0));
+    }
+
+    // The load hold's text, as the bats cases "headroom is 0 and names what holds" and "a loop of
+    // hand starts is held ..." read it through `fleet-dispatch headroom` (ar-11951).
+    #[test]
+    fn the_load_hold_names_the_reading_the_unseen_starts_and_the_pace() {
+        let read = |load1: &str, load15: &str, busy: Option<&str>| Reading {
+            load1: Some(load1.into()),
+            load15: Some(load15.into()),
+            busy: busy.map(|b| (b.to_string(), 60)),
+            limit15: 0.9 * 16.0,
+        };
+        let none = || Some((0, "0.0".to_string()));
+        assert_eq!(
+            load_hold(&read("99.0", "99.0", None), "40", "0.7", "5", none()).as_deref(),
+            Some("load 99.0 on 40 cores is over the 0.7 pace")
+        );
+        // a tenth of a core under the pace: open, and one start the load does not show yet fills it
+        assert_eq!(
+            load_hold(&read("27.90", "27.90", None), "40", "0.7", "5", none()),
+            None
+        );
+        assert_eq!(
+            load_hold(
+                &read("27.90", "27.90", None),
+                "40",
+                "0.7",
+                "5",
+                Some((1, "1.0".into()))
+            )
+            .as_deref(),
+            Some("load 27.90 plus 1.0 it does not show yet of the 1 started in the last 5 min on 40 cores is over the 0.7 pace")
+        );
+        // the busy cores judged in place of the 1-min load are named beside it
+        assert_eq!(
+            load_hold(&read("18", "14.4", Some("12.0")), "16", "0.7", "5", none()).as_deref(),
+            Some("load 12.0 (1-min load 18, 15-min 14.4, 12.0 cores busy; the pace reads the lower while the 15-min load is within it) on 16 cores is over the 0.7 pace")
+        );
+        // unread starts hold (fail closed), whatever the load
+        assert_eq!(
+            load_hold(&read("0.1", "0.1", None), "40", "0.7", "5", None).unwrap(),
+            format!("load unknown: {UNREAD}, so the starts of the last 5 min cannot be counted against the 0.7 pace")
+        );
+        // NEGATIVE CONTROL: a load under the pace holds nothing
+        assert_eq!(
+            load_hold(&read("0.10", "0.10", None), "40", "0.7", "5", none()),
+            None
         );
     }
 }

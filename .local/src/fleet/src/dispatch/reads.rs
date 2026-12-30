@@ -5,34 +5,16 @@
 //!
 //! The bash functions other bash still calls are one-line store wrappers over these ops
 //! (cli.rs routes each call to this table):
-//! stopped-line --min M [json]            the Stopped line (rc 1) when a hold has stood M minutes or more, else nothing (headroom.sh stopped_line)
 //! item-tier --cleanup LIST < item        the queue item's tier: its text, its `tier<N>` tag, a harness project, else 1 (core.sh item_tier)
 //! policy-sig --policy FILE --doc FILE    the 12-hex sig of the judge policy and the capabilities doc's acts (row-facts.sh policy_sig)
 
 use super::op::{item, Ops};
-use crate::stopped_line::stopped;
 use fleet_base::call::{emit as emit_line, need};
 use fleet_base::ere::collate;
 use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
-    ("stopped-line", &["--min"], 1, |c| {
-        let min = need(c, "--min")?
-            .parse()
-            .map_err(|_| "stopped-line: --min is a whole number".to_string())?;
-        let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-        let json = c.words.first().is_some_and(|w| w == "json");
-        Ok(
-            match stopped(held.as_deref(), fleet_base::clock::now(), min, json) {
-                Some(line) => {
-                    emit_line(line);
-                    1
-                }
-                None => 0,
-            },
-        )
-    }),
     ("item-tier", &["--cleanup"], 0, |c| {
         emit_line(item_tier(&item(c)?, need(c, "--cleanup")?).to_string());
         Ok(0)

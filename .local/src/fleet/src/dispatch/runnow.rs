@@ -1,15 +1,13 @@
 //! The queue reads of fleet-dispatch that ASK_JQ (lib/human-ask.sh's `fresh_ask`, plus `runs_now`) and
-//! the chain test decided in jq (plan P130): the order a pass starts items in, the sessions a run-now
-//! item may park, and the high items queued too long.
+//! the chain test decided in jq (plan P130): the order a pass starts items in and the high items queued too long.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); each reads the queue
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
 //! pass-order --now N --fresh-h H            the items in the order a pass tries them, one JSON line each (queue.sh pass_order)
-//! preempt-victims --now N --fresh-h H --me HOST --units U   `<slug> <server> <session> <sessions>` of each runner session a run-now item of U units may park (queue.sh)
 
 use super::op::{lines, Ops};
 use crate::queue::order::{chain_high, human_ask, str_or_empty};
-use fleet_base::call::{need, whole, Call};
+use fleet_base::call::{whole, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 
@@ -31,7 +29,7 @@ pub(crate) fn fresh_ask(it: &Value, now: i64, h: f64) -> Result<bool, String> {
     human_ask(it)
 }
 
-/// ASK_JQ's `runs_now`: what preempts and reserves run units: urgent, or a fresh ask.
+/// ASK_JQ's `runs_now`: what reserves run units: urgent, or a fresh ask.
 pub(crate) fn runs_now(it: &Value, now: i64, h: f64) -> Result<bool, String> {
     Ok(it.at("priority").as_str() == Some("urgent") || fresh_ask(it, now, h)?)
 }
@@ -124,66 +122,6 @@ pub fn pass_order(items: &[Value], now: i64, h: f64) -> Result<Vec<String>, Stri
         .collect())
 }
 
-/// The units a weight takes in a preempt's sort key: heavy is 2, any other weight 1.
-fn weight_key(it: &Value) -> f64 {
-    if it.or("weight", &Value::Str("light".into())).as_str() == Some("heavy") {
-        2.0
-    } else {
-        1.0
-    }
-}
-
-/// queue.sh `preempt_victims`: the runner sessions of this host's claude items (state past
-/// queued, started by dispatch, in a `<server>:<session>` form, not themselves run-now), biggest
-/// weight at or over `units` first, then the lowest priority, then the newest start.
-pub fn preempt_victims(
-    items: &[Value],
-    me: &str,
-    units: f64,
-    now: i64,
-    h: f64,
-) -> Result<Vec<String>, String> {
-    let mut mine = Vec::new();
-    for it in items {
-        let (empty, claude) = (Value::Str(String::new()), Value::Str("claude".into()));
-        let host = it.or("host", &empty);
-        let agent = it.or("agent", &claude);
-        let session = it.or("session", &empty).as_str();
-        if it.at("state").as_str() != Some("queued")
-            && it.at("by").as_str() == Some("dispatch")
-            && (host.as_str() == Some("") || host.as_str() == Some(me))
-            && agent.as_str() == Some("claude")
-            && !runs_now(it, now, h)?
-            && session.is_some_and(|s| s.contains(':'))
-        {
-            mine.push(it);
-        }
-    }
-    let rank = |it: &Value| match it.or("priority", &Value::Str("high".into())).as_str() {
-        Some("normal") => 2.0,
-        Some("low") => 3.0,
-        _ => 1.0,
-    };
-    let key = |it: &&Value| {
-        json::Value::Arr(vec![
-            Value::Bool(weight_key(it) >= units),
-            Value::Num(rank(it)),
-            it.or("started", &Value::Str(String::new())).clone(),
-        ])
-    };
-    let mut sorted = json::sort_by(mine, key);
-    sorted.reverse();
-    Ok(sorted
-        .into_iter()
-        .map(|it| {
-            let s = it.at("session").as_str().unwrap_or("");
-            let (server, session) = s.split_once(':').unwrap_or((s, ""));
-            let sessions = it.or("sessions", &Value::Str(String::new())).text();
-            format!("{} {server} {session} {sessions}", it.at("slug").text())
-        })
-        .collect())
-}
-
 /// The former bash `starved_items`: the urgent, high and run-now items whose `t` is before `cut`, oldest
 /// first, each as its slug, priority, the red or ask mark and its queued time.
 pub fn starved_items(
@@ -223,28 +161,10 @@ fn fresh(c: &Call) -> Result<(i64, f64), String> {
     Ok((whole(c, "--now")?, whole(c, "--fresh-h")?))
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("pass-order", &["--now", "--fresh-h"], 0, |c| {
-        let (now, h) = fresh(c)?;
-        lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
-    }),
-    (
-        "preempt-victims",
-        &["--now", "--fresh-h", "--me", "--units"],
-        0,
-        |c| {
-            let (now, h) = fresh(c)?;
-            let units = whole(c, "--units")?;
-            lines(preempt_victims(
-                &slurp(&c.stdin_text()?)?,
-                need(c, "--me")?,
-                units,
-                now,
-                h,
-            )?)
-        },
-    ),
-];
+pub(crate) const OPS: &Ops = &[("pass-order", &["--now", "--fresh-h"], 0, |c| {
+    let (now, h) = fresh(c)?;
+    lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
+})];
 
 #[cfg(test)]
 mod tests {
@@ -343,24 +263,6 @@ mod tests {
         assert!(!fresh_ask(&ask("2027-01-15", ""), NOW, 0.0).unwrap());
         assert!(!fresh_ask(&parse(r##"{"tags":"#requested"}"##).unwrap(), NOW, 24.0).unwrap());
         assert!(runs_now(&parse(r#"{"priority":"urgent"}"#).unwrap(), NOW, 0.0).unwrap());
-    }
-
-    #[test]
-    fn preempt_victims_take_the_big_low_and_newest_first() {
-        let q = items(&[
-            r#"{"slug":"a","state":"running","by":"dispatch","session":"s:a","priority":"normal","started":"1","sessions":"x y"}"#,
-            r#"{"slug":"b","state":"running","by":"dispatch","session":"s:b","priority":"low","started":"2","weight":"heavy"}"#,
-            r#"{"slug":"c","state":"running","by":"dispatch","session":"s:c","priority":"low","started":"3"}"#,
-            r#"{"slug":"q","state":"queued","by":"dispatch","session":"s:q"}"#,
-            r#"{"slug":"h","state":"running","by":"dispatch","session":"s:h","host":"other"}"#,
-            r#"{"slug":"u","state":"running","by":"dispatch","session":"s:u","priority":"urgent"}"#,
-            r#"{"slug":"n","state":"running","by":"dispatch","session":"nocolon"}"#,
-            r#"{"slug":"g","state":"running","by":"dispatch","session":"s:g","agent":"codex"}"#,
-            r#"{"slug":"m","state":"running","by":"hand","session":"s:m"}"#,
-        ]);
-        let out = preempt_victims(&q, "me", 2.0, NOW, 24.0).unwrap();
-        // heavy meets 2 units, so b first; then the light ones, low before normal
-        assert_eq!(out, ["b s b ", "c s c ", "a s a x y"]); // u is itself run-now, so no victim
     }
 
     #[test]

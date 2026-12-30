@@ -332,15 +332,8 @@ fn workers(state: &Path, doc: &Value, roster: &str) {
                     eprintln!("{line}");
                 }
                 let text: String = view.out.iter().map(|l| format!("{l}\n")).collect();
-                sys::shared(
-                    "lib/fleet-hosts.sh",
-                    &["put", name, "fleet/state.json", "fleet/holder-state.json"],
-                    &Opt {
-                        stdin: Some(&text),
-                        env: &[("FLEET_HOSTS_JSON", roster)],
-                        ..Opt::silent()
-                    },
-                );
+                let stale = ["fleet/holder-state.json"];
+                crate::hosts::put(name, "fleet/state.json", &stale, &text, roster);
             });
         }
     });

@@ -1,7 +1,8 @@
 //! `fleet-bench rules`: the register's rows measured against this machine, and what is wrong with them.
 //! `--new` and `--changed` are gate_rows.rs and rules_changed.rs, `--gates` is rules_gates.rs.
 //!
-//! - `store rules [--json]`: the plain and `--json` reads, for the kept answers bash still holds.
+//! - `store rules [--json]`: the plain and `--json` reads, which the scorecard's rules lines read; the
+//!   verb's own plain and `--json` reads are kept answers (kept_run.rs).
 //!
 //! The rule register: one JSON row per rule, its kind, the number it rests on, a confidence and a
 //! revisit trigger (~/.local/src/docs/standards.md, the last rule). A row with `measure` re-measures
@@ -310,7 +311,7 @@ fn print(lines: &[String]) {
 }
 
 /// The register's states, problems, or both. A register it could not read fails (2), never an empty pass.
-fn read(mode: &str) -> i32 {
+pub(super) fn read(mode: &str) -> i32 {
     let said = |e: &str, what: &str| {
         io::say(e);
         io::say(&format!("rules: the register's {what} could not be read"));
@@ -356,7 +357,7 @@ fn read(mode: &str) -> i32 {
 /// `fleet-bench rules`. The plain and `--json` reads are kept answers, which the bash entry holds.
 pub(super) fn verb(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
-        None | Some("--json" | "--live") => crate::front::ENTRY,
+        None | Some("--json" | "--live") => super::kept_run::kept("rules", args),
         Some(m @ ("--check" | "--scenarios")) => read(m),
         Some("--new") => gate_rows::new_rows(&args[1..]),
         Some("--gates") => rules_gates::verb(args.get(1).map_or("", String::as_str)),

@@ -374,10 +374,7 @@ fn outcome(ctx: &Ctx, sv: &str, trouble: Option<(String, i32)>, detail: &str) ->
 fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
     // Ghost runs first: deterministic, and owed every run whether or not a pass starts.
     ghost::ghost_runs(ctx);
-    let Some(local) = ctx.bin.parent() else {
-        return ledger::die(&format!("no checkout above {}", ctx.bin.display()));
-    };
-    let r = Reader::new(local.to_path_buf(), ctx.ledger.clone());
+    let r = Reader::new(ctx.ledger.clone());
     let (due, trouble) = match gate(ctx, &r, table) {
         Ok(d) => d,
         Err(rc) => return rc,

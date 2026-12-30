@@ -21,7 +21,7 @@
 //! `\s` `char::is_whitespace`, and ascii_downcase ASCII only.
 
 use super::story::tag_end;
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, truthy_text, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The words of `<!--`, `-->` and the dispatch template a body is cut at.
@@ -248,15 +248,6 @@ pub fn stamp(item: &Value) -> String {
     format!("({}, queued {day})", item.at("state").text())
 }
 
-/// `.key // ""` then tostring.
-fn field(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
-    }
-}
-
 /// An item that worked a row, as `$by` holds it.
 struct Worked<'a> {
     item: &'a Value,
@@ -352,10 +343,10 @@ fn row_record(r: &Value, by: &HashMap<String, Vec<Worked>>) -> Record {
     Record {
         kind: "row",
         key,
-        prof: field(r.at("profile")),
-        proj: field(r.at("project")),
+        prof: truthy_text(r.at("profile")),
+        proj: truthy_text(r.at("project")),
         text: raw.to_string(),
-        slug: field(w.item.at("slug")),
+        slug: truthy_text(w.item.at("slug")),
         stamp: st,
         brief: brief.join("\n"),
         prio: String::new(),
@@ -375,12 +366,12 @@ pub fn own_record(mode: &str, from: &str) -> bool {
 
 /// An open item that may need a row: none named, and not one whose origin or tags is its brief.
 fn rowless(i: &Value) -> bool {
-    let from = field(i.at("from"));
+    let from = truthy_text(i.at("from"));
     i.at("state").as_str() != Some("done")
         && !i.at("row").truthy()
-        && !own_record(&field(i.at("mode")), &from)
+        && !own_record(&truthy_text(i.at("mode")), &from)
         && from != "auto:epics"
-        && !tags_canary(&field(i.at("tags")))
+        && !tags_canary(&truthy_text(i.at("tags")))
 }
 
 /// `test("(^| )canary( |$)")`: `$` also matches before a final newline.
@@ -390,7 +381,7 @@ fn tags_canary(tags: &str) -> bool {
 }
 
 fn new_record(i: &Value) -> Record {
-    let key = field(i.at("slug"));
+    let key = truthy_text(i.at("slug"));
     if *i.or("intake", &Value::Str(String::new())) != Value::Str(String::new()) {
         return Record {
             kind: "intake",
@@ -402,9 +393,9 @@ fn new_record(i: &Value) -> Record {
         kind: "new",
         slug: key.clone(),
         key,
-        proj: field(i.at("project")),
+        proj: truthy_text(i.at("project")),
         brief: body(i).join("\n"),
-        prio: field(i.at("priority")),
+        prio: truthy_text(i.at("priority")),
         ..Record::default()
     }
 }

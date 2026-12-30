@@ -3,7 +3,7 @@
 
 use super::{has_word, head, Eval};
 use crate::queue::admit::pr_list;
-use crate::queue::{owners, store};
+use crate::queue::{gate, owners, store};
 use std::path::Path;
 
 impl Eval<'_> {
@@ -67,12 +67,25 @@ impl Eval<'_> {
             String::new()
         }
     }
+
+    /// The author item a review stack (`<author>=<PR>`) names, and the board rows it works. They close only once
+    /// the review passes, so an `after/` gate on one never holds the review's own row (validate-ar-9908).
+    pub(super) fn reviewed_rows(&mut self, stack: &str) -> Vec<String> {
+        let Some((author, _)) = stack.split_once('=') else {
+            return Vec::new();
+        };
+        let file = self.active_of(author).pop();
+        let rows = file.map(|f| gate::taken_keys(&f.to_string_lossy()));
+        let mut out = rows.unwrap_or_default();
+        out.push(author.to_string());
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::{item, world};
-    use super::super::{Eval, Hold};
+    use super::super::{gate, Eval, Hold};
     use fleet_base::test_util::{write, Scratch};
 
     // ar-11105: a failed review closes its validate item ok with the PR still open.
@@ -117,5 +130,31 @@ mod tests {
         write(&w.pr_cache.join("o_r_7"), "MERGED\n");
         let mut e = Eval::new(&w);
         assert_eq!(e.hold("v7", "", &land, "", false), Hold::default());
+    }
+
+    // validate-ar-9908: its row waited on the row of the work it reviews, which closes only once it passes.
+    #[test]
+    fn a_reviews_row_never_waits_on_the_row_of_the_work_it_reviews() {
+        let s = Scratch::new("hold-review-row");
+        let w = world(&s);
+        item(&w, "review", "work", "row: ar:ar-1\n");
+        let v = item(&w, "queued", "v", "row: ar:ar-2\nreview_pr: o/r#1\n");
+        let u = item(&w, "queued", "u", "row: ar:ar-3\nreview_pr: o/r#1\n");
+        let mut e = Eval::new(&w);
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[
+                ("ar-2", Some(&["after/ar-1"])),
+                ("ar-3", Some(&["after/ar-1", "after/ar-9"])),
+            ],
+            &[("ar-1", "open"), ("ar-9", "open")],
+        )));
+        let h = e.hold("work", "validate", &v, "", false);
+        assert_eq!((h.why.as_str(), h.stack.as_str()), ("", "work=o/r#1"));
+        // NEGATIVE CONTROL: a gate on any other row holds the review, and the same row holds an item that reviews nothing.
+        let other = "takes ar-3, whose gate #after/ar-9 waits: after ar-9 (open)";
+        assert_eq!(e.hold("work", "validate", &u, "", false).why, other);
+        let plain = "takes ar-2, whose gate #after/ar-1 waits: after ar-1 (open)";
+        assert_eq!(e.hold("", "", &v, "", false).why, plain);
     }
 }

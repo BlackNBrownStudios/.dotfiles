@@ -1,6 +1,6 @@
 //! What a project shipped and what owns its version number: project-name.sh's
 //! `project_release_version`, `project_version_owner` and `project_checkout_missing`. The shell keeps
-//! its own for agentctl-wave-roll, notes-roll and fleet-node: a change to one rule there changes it
+//! its own for agentctl-wave-roll and fleet-node: a change to one rule there changes it
 //! here in the same PR (tests/unit/project_name.bats pins the shell's).
 
 use super::{scope, tags};

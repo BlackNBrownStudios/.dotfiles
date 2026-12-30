@@ -37,8 +37,8 @@
 #       is not scored, so silence never counts as agreement.
 #
 #   judge-eval promote [--any-prompt] [--ask] [--json]
-#       each shadow cell of the answer judge against the bar for its level: the setting
-#       runner.ask-judge.PROMOTE_BAR_<LEVEL> (settings.md), the Wilson 95% lower bound, in percent,
+#       each shadow cell of the answer judge against the bar for its level: the line
+#       PROMOTE_BAR_<LEVEL> of ask-judge.conf, the Wilson 95% lower bound, in percent,
 #       its precision must reach.
 #       A level with no bar (fleet) and a hard-stop type are never candidates, and a
 #       cell is held while a narrower cell of its type is shadow with scored answers under its
@@ -242,7 +242,7 @@ eval_collect() {
     # A killed run leaves no rows: the lanes then show no verdicts, and kpi says the labels are unread.
     timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" || src_unread "$d" "review labels" &
   fi
-  # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (prompt-render.sh),
+  # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (`agent-core prompt sha`),
   # of the lanes this run scores: another lane's conf that cannot be read costs it nothing.
   # shellcheck disable=SC2086 # the lanes, one word each
   je_store shas $want > "$d/shas" & shas_pid=$!
@@ -744,14 +744,14 @@ cells() {
 }
 
 # promote_json <any-prompt 0|1>: every rated shadow cell of the answer judge with its bar, its
-# status (candidate, below, held) and why. A level's bar is the setting runner.ask-judge.PROMOTE_BAR_<LEVEL>;
-# a level with no such row (fleet) has none, and a cell with no bar is never a candidate. Exit 1 when a
-# bar's row is there but cannot be read.
+# status (candidate, below, held) and why. A level's bar is the PROMOTE_BAR_<LEVEL> line of ask-judge.conf
+# (fleet has none, so is never a candidate); exit 1 when another level's line is missing or not a whole percent.
 promote_json() {
   local bars='{}' l v
   for l in $JUDGE_LEVELS; do
-    agent-core settings has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
-    v="$(agent-core settings require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
+    [ "$l" = fleet ] && continue
+    v="$(agent-core conf get ask-judge "PROMOTE_BAR_${l^^}")" || return 1
+    [[ "$v" =~ ^(0|[1-9][0-9]*)$ ]] && [ "$v" -le 100 ] || { echo "judge-eval: PROMOTE_BAR_${l^^} in ask-judge.conf is '$v', not a whole percent" >&2; return 1; }
     bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
@@ -785,7 +785,7 @@ promote_ask() {
   else
     approve="a session sets the $type row in DELAY_RULES to $type@$level by PR, or adds a row at $level above the type's existing one (a new row waits 0 minutes, an existing one keeps its wait)"
   fi
-  ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
+  ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the PROMOTE_BAR_${level^^} line of ask-judge.conf, moved by a PR).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
     "$ASK" post --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \

@@ -5,9 +5,8 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
 //! cloud-routed SLUG                      exit 0 when the item is claude's, names no model but cloud, and is tagged cloud-ok (start.sh, queue.sh)
-//! resume-thread H                        "<thread id> <rollout file>" when a start of the item on stdin on H resumes its last run, or nothing (start.sh, hosts.sh)
 
-use super::op::{item, text_out, verdict, Ops};
+use super::op::{verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
@@ -39,12 +38,13 @@ pub(super) struct Pass {
 
 impl Pass {
     pub(super) fn load() -> Pass {
-        let is = |k: &str, v: &str| sys::var(k).is_some_and(|x| x == v);
+        let is = |k: &str, v: &str| crate::env_set(k).is_some_and(|x| x == v);
         Pass {
             account_room: is("ACCT_RC", "0"),
-            account_dir: sys::var("ACCT_DIR").unwrap_or_default(),
-            gateway_down: sys::var("GATEWAY_DOWN"),
-            floor: is("TRAINEE_PASS", "1").then(|| sys::var("TRAINEE_HARNESS").unwrap_or_default()),
+            account_dir: crate::env_set("ACCT_DIR").unwrap_or_default(),
+            gateway_down: crate::env_set("GATEWAY_DOWN"),
+            floor: is("TRAINEE_PASS", "1")
+                .then(|| crate::env_set("TRAINEE_HARNESS").unwrap_or_default()),
         }
     }
 }
@@ -119,7 +119,7 @@ pub(super) fn last_thread(
 
 impl Router {
     pub(super) fn load() -> Result<Router, String> {
-        let matrix_file = sys::var("BENCH_MATRIX").unwrap_or_else(|| {
+        let matrix_file = crate::env_set("BENCH_MATRIX").unwrap_or_else(|| {
             format!(
                 "{}/.config/fleet-bench/matrix.json",
                 fleet_base::var("HOME")
@@ -132,7 +132,7 @@ impl Router {
                 .ok()
                 .and_then(|t| json::parse(t.trim())),
             matrix_file,
-            lane_sandboxed: sys::var("DISPATCH_SANDBOX_PROFILE").is_some(),
+            lane_sandboxed: crate::env_set("DISPATCH_SANDBOX_PROFILE").is_some(),
         })
     }
 
@@ -497,19 +497,10 @@ fn cloud_routed(it: &Value) -> bool {
     own && matches!(key_text(it, "model").as_str(), "" | "cloud") && tagged(it, "cloud-ok")
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("cloud-routed", &[], 1, |c| {
-        let it = sys::show(c.word(0, "a queue item")?);
-        Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
-    }),
-    ("resume-thread", &[], 1, |c| {
-        let (it, h) = (item(c)?, c.word(0, "a harness")?);
-        let t = Router::resume_thread(&Sources::load(), &it, h);
-        Ok(text_out(&t.map_or(String::new(), |(id, f)| {
-            format!("{id} {}", f.display())
-        })))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("cloud-routed", &[], 1, |c| {
+    let it = sys::show(c.word(0, "a queue item")?);
+    Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
+})];
 
 #[cfg(test)]
 impl Router {

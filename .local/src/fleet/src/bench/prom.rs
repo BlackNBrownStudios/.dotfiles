@@ -74,7 +74,7 @@ pub fn vital_rows(spec: &str, k: &Value) -> Result<Value, String> {
     Ok(Value::Arr(rows.collect::<Result<_, _>>()?))
 }
 
-/// The front page (lib/kpi.sh vitals_table): the vital rows as the scorecard's first table.
+/// The front page (the scorecard and `kpi --vitals`): the vital rows as the scorecard's first table.
 pub fn vitals_table(rows: &Value) -> String {
     let mut out = String::from(
         "| Question | KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|---|\n",

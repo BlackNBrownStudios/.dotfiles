@@ -39,13 +39,9 @@ pub(super) fn is_null(v: &Value) -> bool {
     matches!(v, Value::Null)
 }
 
-pub(super) fn strings(v: &Value) -> Vec<String> {
-    v.items().iter().map(Value::text).collect()
-}
-
 /// The reasons a row's room is refused for, none when it has none.
 pub(super) fn reasons(r: &Value) -> Vec<String> {
-    strings(r.at("room").at("reasons"))
+    json::texts(r.at("room").at("reasons"))
 }
 
 pub(super) fn room_ok(r: &Value) -> bool {
@@ -398,15 +394,6 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     }
 }
 
-/// A string value, or null for the empty string.
-fn null_if_empty(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.to_string())
-    }
-}
-
 /// How many Opus sessions the pool carries: what it keeps per hour over one session's rate; null with no rate.
 fn carries(fleet: &Value) -> Value {
     let rate = fleet.or("rate", &Value::Num(0.0)).f();
@@ -466,8 +453,8 @@ fn rows_of(all: &[Value], claude: bool, keys: &[&str]) -> Value {
 pub fn room_json(all: &[Value], pick: &Pick, now: i64) -> Value {
     let fleet = usage::fleet(all, now);
     Value::obj(vec![
-        ("pick", null_if_empty(&pick.name)),
-        ("why", null_if_empty(&pick.why)),
+        ("pick", json::str_or_null(&pick.name)),
+        ("why", json::str_or_null(&pick.why)),
         ("accounts", rows_of(all, true, &ACCOUNT_KEYS)),
         ("sources", rows_of(all, false, &SOURCE_KEYS)),
         (
@@ -1167,11 +1154,11 @@ mod tests {
         refuse(&mut r, "route", "spent".into());
         assert_eq!(r.at("room").at("ok"), &Value::Bool(false));
         assert_eq!(r.at("room").at("reason").as_str(), Some("route"));
-        assert_eq!(strings(r.at("room").at("reasons")), ["pace", "route"]);
+        assert_eq!(json::texts(r.at("room").at("reasons")), ["pace", "route"]);
         assert_eq!(r.at("room").at("why").as_str(), Some("spent"));
         let mut ok = v(&ok_row("a", 1, ""));
         refuse(&mut ok, "route", "w".into());
-        assert_eq!(strings(ok.at("room").at("reasons")), ["route"]);
+        assert_eq!(json::texts(ok.at("room").at("reasons")), ["route"]);
     }
 
     #[test]

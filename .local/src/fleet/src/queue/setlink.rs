@@ -101,6 +101,7 @@ const SETTABLE: &[&str] = &[
     "status",
     "area",
     "origin",
+    "last_origin",
     "owner",
     "profile",
     "from",

@@ -2,21 +2,11 @@
 //! health_rows, and the loop summary and its briefing line over loop_episodes. The verbs keep the
 //! reads and their words.
 
-use super::kpi::median;
 use super::reds::key;
 use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 type R<T> = Result<T, String>;
-
-/// The records awk reads from text: none from none, else one per line, a last newline ending the
-/// last record rather than starting one.
-fn records(text: &str) -> Vec<&str> {
-    match text {
-        "" => Vec::new(),
-        t => t.strip_suffix('\n').unwrap_or(t).split('\n').collect(),
-    }
-}
 
 /// A tab-separated field, "" past the last.
 fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
@@ -26,8 +16,7 @@ fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
 /// The health table, one `part state detail` line per row (a `!` row a stale flows name), then
 /// its verdict line; true when a row is a TRIP or an ERROR, which the verb exits 1 on.
 pub fn health_text(rows: &str) -> (String, bool) {
-    let recs: Vec<Vec<&str>> = records(rows)
-        .iter()
+    let recs: Vec<Vec<&str>> = crate::text::records(rows)
         .map(|r| r.split('\t').collect())
         .collect();
     let w = recs
@@ -186,7 +175,7 @@ pub fn loop_text(rows: &[Value]) -> R<String> {
             firsts.push(first);
         }
     }
-    let med = match median(firsts) {
+    let med = match json::median(firsts) {
         Value::Null => "no act recorded".to_string(),
         m => format!("first response after {}m median", m.text()),
     };

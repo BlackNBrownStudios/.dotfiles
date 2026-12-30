@@ -7,8 +7,8 @@
 //! workers --file F --ceiling N [--reads LANE]
 //!                                        `rank TAB name TAB max TAB only TAB lane TAB untagged` per worker, "-" for empty; with --reads, exit 0 when an untagged worker reads LANE, else 1 (core.sh)
 //! walk-facts --lane L [--file F --ceiling N] < rows
-//!                                        per `key US text US t3tags US t3full US cleanup US details` row, RS-ended:
-//!                                        `owner US tier US t3tier US wrank US wname US wtier US nobody US authpr US line US dsig US prio US priority US size` (row-facts.sh)
+//!                                        per `key US text US t3tag US cleanup US details` row, RS-ended:
+//!                                        `owner US tier US t3tier US wrank US wname US wtier US nobody US line US dsig US prio US priority US size` (row-facts.sh)
 
 use super::op::{lines, verdict, Ops};
 use super::rowfacts::sig;
@@ -205,72 +205,48 @@ pub fn priority(rank: usize, cleanup: bool) -> &'static str {
         .unwrap_or_else(agent_core::priority::row_default)
 }
 
-/// Why no worker takes a row `take` turned down, with the line it reads instead
-/// when the walk (candidates.rs authpr) lets a held title word through (the auth-pr rule, which reads
-/// the verdicts): its tags or kind put it on the human-merge list; it is tier 3, or untiered where no
-/// untagged worker reads its lane, so the tier-3 gate takes it unless a skip word keeps it with the
-/// human; no untagged worker reads its lane; its tier is past the unattended ceiling; or its tags
-/// and tier fit none.
-pub fn nobody(
-    w: &Workers,
-    lane: &str,
-    text: &str,
-    t3: (&str, &str),
-    ceiling: i64,
-) -> (String, String) {
+/// Why no worker takes a row `take` turned down: its tag or kind (`t3tag`) puts it on the
+/// human-merge list; it is tier 3, or untiered where no untagged worker reads its lane, so the
+/// tier-3 gate takes it; no untagged worker reads its lane; its tier is past the unattended
+/// ceiling; or its tags and tier fit none.
+pub fn nobody(w: &Workers, lane: &str, text: &str, t3tag: &str, ceiling: i64) -> String {
     let (covers, t) = (w.reads_untagged(lane), tier(text));
-    let gate = t == Some(3) || (t.is_none() && !covers);
     if lane == "agent" {
-        let by_words = t3.0.is_empty() && gate && !t3.1.is_empty();
-        if by_words || !t3.0.is_empty() {
-            let (skip, via) = if by_words {
-                (t3.1, AUTH_PR)
-            } else {
-                (t3.0, "")
-            };
-            return (format!("tier3 skip: {skip}"), via.into());
+        if !t3tag.is_empty() {
+            return format!("tier3 skip: {t3tag}");
         }
         if t == Some(3) {
-            return ("tier3 only: the tier-3 gate takes it".into(), String::new());
+            return "tier3 only: the tier-3 gate takes it".into();
         }
-        if gate {
-            return (
-                format!("tier3 only: no day worker reads the {lane} lane"),
-                String::new(),
-            );
+        if t.is_none() && !covers {
+            return format!("tier3 only: no day worker reads the {lane} lane");
         }
     }
-    let why = match t {
+    match t {
         _ if !covers => format!("no untagged worker reads the {lane} lane"),
         Some(t) if t > ceiling => format!("tier {t}: past the unattended ceiling"),
         _ => "no worker takes its tags or tier".into(),
-    };
-    (why, String::new())
+    }
 }
-
-/// nobody's line for a row held by a title word that the auth-pr rule lets through.
-const AUTH_PR: &str =
-    "tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges";
 
 /// One `walk-facts` row's answer (the module doc's fields). `t3tier` is the row's tier as the
 /// tier-3 gate reads it: an untiered row on a lane no untagged worker reads is 3.
 pub(super) fn facts(w: &Workers, lane: &str, ceiling: i64, rec: &str) -> String {
     let f: Vec<&str> = rec.split('\x1f').collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
-    let (text, t3, cleanup, details) = (at(1), (at(2), at(3)), at(4) == "0", at(5));
+    let (text, t3tag, cleanup, details) = (at(1), at(2), at(3) == "0", at(4));
     let (own, t) = (owner(text, lane), tier(text));
     let t3tier = t.or((!w.reads_untagged(lane)).then_some(3));
-    let (wrank, wname, wtier, nobody, authpr) = match w.take(&own, text, t3.0) {
+    let (wrank, wname, wtier, nobody) = match w.take(&own, text, t3tag) {
         Some((x, wt)) => (
             x.rank.to_string(),
             x.name.clone(),
             wt.to_string(),
             String::new(),
-            String::new(),
         ),
         None => {
-            let (n, a) = nobody(w, &own, text, t3, ceiling);
-            ("99".into(), String::new(), String::new(), n, a)
+            let n = nobody(w, &own, text, t3tag, ceiling);
+            ("99".into(), String::new(), String::new(), n)
         }
     };
     let dsig = if details.is_empty() || details == "\"\"" {
@@ -288,7 +264,6 @@ pub(super) fn facts(w: &Workers, lane: &str, ceiling: i64, rec: &str) -> String 
         wname,
         wtier,
         nobody,
-        authpr,
         sig(sig_text(text).as_bytes()),
         dsig,
         rank.to_string(),
@@ -389,42 +364,37 @@ mod tests {
     #[test]
     fn nobody_names_the_first_reason_no_worker_takes_the_row() {
         let w = Workers::parse(r#"{"fleet": {"max_tier": 1}}"#, 2).unwrap();
-        let why = |lane, text, t3| nobody(&w, lane, text, t3, 2);
-        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let why = |lane, text, t3tag| nobody(&w, lane, text, t3tag, 2);
         assert_eq!(
-            why("agent", "- [ ] tidy", ("", "")),
-            s("tier3 only: no day worker reads the agent lane", "")
+            why("agent", "- [ ] tidy", ""),
+            "tier3 only: no day worker reads the agent lane"
         );
         assert_eq!(
-            why("agent", "- [ ] tidy #tier/3", ("", "")),
-            s("tier3 only: the tier-3 gate takes it", "")
+            why("agent", "- [ ] tidy #tier/3", ""),
+            "tier3 only: the tier-3 gate takes it"
         );
+        assert_eq!(
+            why("agent", "- [ ] tidy #tier/1", "#needs/human-merge"),
+            "tier3 skip: #needs/human-merge"
+        );
+        // NEGATIVE CONTROL: a title word the human-merge list once held is no skip (ask RZ6TvB)
         assert_eq!(
             why(
                 "agent",
-                "- [ ] tidy #tier/1",
-                ("#needs/human-merge", "#needs/human-merge")
+                "- [ ] logs disk, DNS and node with sudo #tier/3",
+                ""
             ),
-            s("tier3 skip: #needs/human-merge", "")
+            "tier3 only: the tier-3 gate takes it"
         );
         assert_eq!(
-            why("agent", "- [ ] run sudo #tier/3", ("", "sudo")),
-            s("tier3 skip: sudo", AUTH_PR)
-        );
-        assert_eq!(
-            why("agent", "- [ ] tidy #tier/1", ("", "")),
-            s("no untagged worker reads the agent lane", "")
+            why("agent", "- [ ] tidy #tier/1", ""),
+            "no untagged worker reads the agent lane"
         );
         let w = Workers::parse(r#"{"board": {"max_tier": 1, "untagged": true}}"#, 2).unwrap();
-        let why = |lane, text| nobody(&w, lane, text, ("", ""), 2).0;
+        let why = |lane, text| nobody(&w, lane, text, "", 2);
         assert_eq!(
             why("human", "- [ ] tidy #tier/3"),
             "tier 3: past the unattended ceiling"
-        );
-        // NEGATIVE CONTROL: a skip word on a row a day worker would read is no skip
-        assert_eq!(
-            nobody(&w, "agent", "- [ ] sudo #tier/2", ("", "sudo"), 2).0,
-            "no worker takes its tags or tier"
         );
     }
 
@@ -437,7 +407,7 @@ mod tests {
                 .map(str::to_string)
                 .collect::<Vec<_>>()
         };
-        let got = f("k\x1f- [ ] chore(box): tidy #low #size/m\x1f\x1f\x1f0\x1f\"\"");
+        let got = f("k\x1f- [ ] chore(box): tidy #low #size/m\x1f\x1f0\x1f\"\"");
         let line = sig(b"- [ ] chore(box): tidy #size/m");
         let want = [
             "agent",
@@ -447,7 +417,6 @@ mod tests {
             "board",
             "2",
             "",
-            "",
             line.as_str(),
             "none",
             "3",
@@ -455,9 +424,9 @@ mod tests {
             "M",
         ];
         assert_eq!(got, want);
-        let got = f("k\x1f- [ ] fix: x #owner/human #tier/3\x1f\x1f\x1f1\x1f[\"d\"]");
+        let got = f("k\x1f- [ ] fix: x #owner/human #tier/3\x1f\x1f1\x1f[\"d\"]");
         assert_eq!(
-            &got[..8],
+            &got[..7],
             [
                 "human",
                 "3",
@@ -466,9 +435,8 @@ mod tests {
                 "",
                 "",
                 "no untagged worker reads the human lane",
-                ""
             ]
         );
-        assert_eq!(got[9], sig(b"[\"d\"]"));
+        assert_eq!(got[8], sig(b"[\"d\"]"));
     }
 }

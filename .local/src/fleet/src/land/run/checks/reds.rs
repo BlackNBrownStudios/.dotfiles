@@ -2,7 +2,7 @@
 //! name, a failed read, and a watch that timed out, read by its rollup's conclusions. These were agent_land_checks.bats
 //! cases.
 
-use super::super::tests::{checkout, scripted};
+use super::super::tests::{checkout, green, scripted};
 use super::flow::{
     checks_failed, CANCELLED, HEAD_RUNS, LISTED, LOST_RUNNER, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT,
     ROLLUP, STALE_READ, WATCH,
@@ -30,11 +30,6 @@ fn red_watch(s: &Script, stale: &str, runs: &str) {
     s.ok(NEWER_RUNS, runs).ok(ROLLUP, NO_ROLLUP);
 }
 
-/// The second watch ends green on a head with no check listed and no open run.
-fn then_green(s: &Script) {
-    s.ok(WATCH, "").ok(LISTED, "[]").ok(HEAD_RUNS, "[]");
-}
-
 /// A red the head's runs do not replace stops at checks naming it, after one watch.
 fn red_stays(stale: &str, runs: &str) {
     let s = checkout();
@@ -54,7 +49,7 @@ fn a_failed_check_with_a_run_of_its_workflow_and_event_created_after_it_waits_th
         STALE,
         r#"[{"status":"queued","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-21T15:32:03Z","startedAt":"0001-01-01T00:00:00Z"}]"#,
     );
-    then_green(&s);
+    green(&s);
     assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
@@ -69,7 +64,7 @@ fn a_failed_check_with_a_higher_id_run_of_its_workflow_opened_before_it_failed_w
         STALE_LINKED,
         r#"[{"databaseId":44993676563,"status":"in_progress","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-22T06:25:44Z","startedAt":"2026-11-22T06:25:44Z"}]"#,
     );
-    then_green(&s);
+    green(&s);
     assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
 }
@@ -106,7 +101,7 @@ fn a_lost_read_of_the_runs_behind_a_failed_check_reads_again() {
     s.on(WATCH, 1, "Checks\tfail\t1m\n", "");
     s.ok(STALE_READ, STALE).ok(FAILED, "Checks");
     s.on(NEWER_RUNS, 1, "", LOST);
-    then_green(&s);
+    green(&s);
     let mut l = scripted(&s, "");
     l.k.poll = 0;
     assert_eq!(l.wait_checks(), Ok(()));
@@ -167,7 +162,7 @@ fn only_skipping_checks_wait_while_a_run_is_open_then_read_green_ar_2485() {
     let s = checkout();
     s.on(WATCH, 1, "Run Checks\tthe slot refused\tskipping\n", "");
     s.ok(FAILED, "").ok(SKIPPING, "true").ok(OPEN_COUNT, "1");
-    then_green(&s);
+    green(&s);
     assert_eq!(scripted(&s, "").wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
@@ -262,7 +257,7 @@ const RESET: &str = "Post \"https://api.github.com/graphql\": read tcp 10.0.0.1:
 fn a_watch_that_loses_its_api_connection_watches_again_and_reads_its_green_binks_1531() {
     let s = Script::new();
     s.on(WATCH, 1, RESET, "").ok(FAILED, "");
-    then_green(&s);
+    green(&s);
     let mut l = scripted(&s, "");
     l.k.poll = 0;
     assert_eq!(l.wait_checks(), Ok(()));

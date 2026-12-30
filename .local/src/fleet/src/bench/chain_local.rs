@@ -4,6 +4,7 @@
 
 use super::reds::key as idx;
 use super::vals::each;
+use crate::text::records;
 use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
 
@@ -59,14 +60,6 @@ pub fn prio_text(pd: &Value) -> Result<String, String> {
     Ok(out)
 }
 
-/// The lines of a text as awk reads them: a last line with no newline still counts.
-fn lines(text: &str) -> Vec<&str> {
-    match text {
-        "" => Vec::new(),
-        t => t.strip_suffix('\n').unwrap_or(t).split('\n').collect(),
-    }
-}
-
 /// A `key=value` line's key, as awk -F= reads `$1`.
 fn key_of(line: &str) -> &str {
     line.split('=').next().unwrap_or_default()
@@ -78,15 +71,12 @@ pub fn kv_overlay(keys: &str, over: &str, base: &str) -> String {
     let fix: Vec<&str> = keys.split_whitespace().collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = String::new();
-    for l in lines(over).into_iter().filter(|l| fix.contains(&key_of(l))) {
+    for l in records(over).filter(|l| fix.contains(&key_of(l))) {
         seen.insert(key_of(l));
         out.push_str(l);
         out.push('\n');
     }
-    for l in lines(base)
-        .into_iter()
-        .filter(|l| !seen.contains(key_of(l)))
-    {
+    for l in records(base).filter(|l| !seen.contains(key_of(l))) {
         out.push_str(l);
         out.push('\n');
     }
@@ -128,7 +118,7 @@ fn dup_pairs(text: Option<&str>) -> String {
 /// from before shape-grow printed it.
 fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     let at = text.and_then(|s| {
-        let first = *lines(s).first()?;
+        let first = records(s).next()?;
         let rest = first.strip_prefix("# scanned ")?;
         let (n, _) = rest.split_once(' ')?;
         n.bytes()
@@ -141,12 +131,9 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     if t - at > max_s {
         return "copy_stock_over=?\nfn_over_cap=?\n".into();
     }
-    let over = lines(text)
-        .iter()
-        .filter(|l| l.starts_with("over "))
-        .count();
+    let over = records(text).filter(|l| l.starts_with("over ")).count();
     let mut caps = None;
-    for l in lines(text) {
+    for l in records(text) {
         let Some((k, n)) = l.split_once('=') else {
             continue;
         };

@@ -1,5 +1,5 @@
 //! `agent-core wake <verb>`: the bulk-wake budget ([`agent_core::wake`]) for the bash callers
-//! (fleet-dispatch's restore, preempt unpark and PR waits).
+//! (fleet-dispatch's restore and PR waits).
 //!
 //! - `take WHO WHAT`: take one wake; exit 0 and one ledger line when the batch has room, 1 when it
 //!   has none (HOLD or spent), 2 and the fault on stderr when the budget cannot be read or recorded;

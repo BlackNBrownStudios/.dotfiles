@@ -20,7 +20,7 @@ pub struct Switch {
     pub from: String,
     /// The state it moves work into, as an id (`queued`).
     pub to: String,
-    /// The same in the states' words: `agent backlog -> up next`.
+    /// The same in the states' words: `agent board -> up next`.
     pub path: String,
     /// The agent-hold resource Hold and Release write; empty for a stage with no switch (intake).
     /// Sent as `hold`.
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(ids, want);
         let promote = s.rows.iter().find(|r| r.stage == "promote").unwrap();
         assert_eq!(promote.to, "queued");
-        assert_eq!(promote.path, "agent backlog -> up next");
+        assert_eq!(promote.path, "agent board -> up next");
         assert!(promote.held.is_some());
         assert_eq!(
             s.stop("promote").as_deref(),

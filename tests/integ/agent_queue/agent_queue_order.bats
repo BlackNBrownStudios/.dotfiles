@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue list and next: the order by priority and age, the class mix and its minimum, chain successors, focus, and the row priority.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 18 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 bats_require_minimum_version 1.5.0
 load 'common'
@@ -264,12 +263,12 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   # One add a second can share a queued time; each gets its own minute, in add order.
   n=0; for s in r1 f1 b1 h1 b2 c1 z1 u1; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
   mix_classes false
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug"
+  run bash -c "'$AQ' list --json --state queued,held | jq -r .slug"
   assert_success
   # Off: urgent first, then queued time.
   assert_output $'u1\nr1\nf1\nb1\nh1\nb2\nc1\nz1'
   mix_classes true
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug"
+  run bash -c "'$AQ' list --json --state queued,held | jq -r .slug"
   assert_success
   # Urgent u1 (a chore) heads its own bucket and carries cleanup to 1/10 into the next. There bug and
   # research start at 0 (the old bugs and the unstarted research do not count): b1, then z1. Bug's held
@@ -281,7 +280,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   [ "$(jq -r .slug <<<"$output")" = u1 ]
   # A window that is not a whole number of days is no mix, never a failed listing.
   jq '.window_days = "7 days"' "$SANDBOX/classes.json" > "$SANDBOX/c2.json" && mv "$SANDBOX/c2.json" "$SANDBOX/classes.json"
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug"
+  run bash -c "'$AQ' list --json --state queued,held | jq -r .slug"
   assert_success
   assert_output $'u1\nr1\nf1\nb1\nh1\nb2\nc1\nz1'
 }
@@ -298,7 +297,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   classes() { jq -n --argjson m "$1" '{on: true, window_days: 7, classes: [
     {name: "other", share: 10, default: true},
     {name: "gamework", share: 10, projects: ["game"], min_live: $m}]}' > "$SANDBOX/classes.json"; }
-  order() { run bash -c "'$AQ' list --json --state queued | jq -r '[.slug, (.short // false)] | join(\":\")' | paste -sd,"; assert_success; }
+  order() { run bash -c "'$AQ' list --json --state queued,held | jq -r '[.slug, (.short // false)] | join(\":\")' | paste -sd,"; assert_success; }
   # Negative control: no minimum, the tie goes to the first class in the file.
   classes 0; order
   assert_output 'o1:false,o2:false,g1:false,g2:false'
@@ -316,7 +315,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   [ "$(jq -c '.classes[] | select(.name == "gamework") | [.live, .min_live]' <<<"$output")" = '[0,2]' ]
   # A minimum that is not a whole number is no mix, never a failed listing.
   classes 1.5
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd,"
+  run bash -c "'$AQ' list --json --state queued,held | jq -r .slug | paste -sd,"
   assert_success
   assert_output 'o1,o2,g1,g2'
   run "$AQ" mix
@@ -334,7 +333,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   for i in 1 2; do "$AQ" add --project game --from shepherd --slug "b$i" "fix(game): bug $i"; done
   n=0; for s in r1 f1 f2 f3 f4 f5 f6 b1 b2; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
   mix_classes true
-  order() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  order() { "$AQ" list --json --state queued,held | jq -r .slug | paste -sd' '; }
   # 20 places over shares summing to 130: requested is cut to 0.15 above the lowest (0), so it waits only
   # for the features and bugs under that. With no bound, the week's history (0.5) would park it behind five features.
   run order
@@ -370,7 +369,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   "$AQ" add --project game --from shepherd --slug z1 "research(game): a question"
   legacy c1 "after: r1" --project game --from shepherd "chore(game): held"
   mix_classes false
-  off="$("$AQ" list --json --state queued | jq -r .slug)"
+  off="$("$AQ" list --json --state queued,held | jq -r .slug)"
   run "$AQ" mix --json
   assert_success
   run jq -c '[.on, .starve_days, (.classes[] | [.name, .runnable, .started, .recent, .pct]), .starved]' <<<"$output"
@@ -392,7 +391,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   run "$AQ" mix
   assert_failure
   assert_output --partial 'not whole days of 3 or more'
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug"
+  run bash -c "'$AQ' list --json --state queued,held | jq -r .slug"
   assert_success
   [ "$output" != "$off" ] || fail "a short window turned the order's mix off"
 }
@@ -424,7 +423,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   [ "$(jq -r .slug <<<"$output")" = b-app-red ]
 }
 
-@test "a listing that holds the mix window counts its own rows for the mix: its queued items come in the order --state queued gives, a done item older than the window adding no count (ar-7706)" {
+@test "a listing that holds the mix window counts its own rows for the mix: its queued items come in the order --state queued,held gives, a done item older than the window adding no count (ar-7706)" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)" five="$(date -d '5 days ago' +%F)" old="$(date -d '10 days ago' +%F)"
   # In the window: 2 requested and 1 bug started, 1 feature running. Ten days back, outside a 7-day window: 3 bugs.
@@ -444,7 +443,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   "$AQ" add --project game --from shepherd --priority urgent --slug r1 "do thing 3"
   "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
   n=0; for s in b1 b2 r1 f1; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
-  queued() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  queued() { "$AQ" list --json --state queued,held | jq -r .slug | paste -sd' '; }
   listed() { "$AQ" list --json --state all --since "$1" | jq -r 'select(.state == "queued") | .slug' | paste -sd' '; }
   mix_classes true
   in7="$(queued)"
@@ -454,7 +453,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   [ "$in7" != "$in14" ] || fail "the old bugs did not change the order, so the checks below prove nothing"
   assert_equal "$(listed 14d)" "$in14"
   mix_classes true
-  # Listings past the window (12d) and to its first day (7d) count the window alone; one short of it (3d) reads done/ as --state queued does.
+  # Listings past the window (12d) and to its first day (7d) count the window alone; one short of it (3d) reads done/ as --state queued,held does.
   assert_equal "$(listed 12d)" "$in7"
   assert_equal "$(listed 7d)" "$in7"
   assert_equal "$(listed 3d)" "$in7"
@@ -473,7 +472,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
   "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
   mix_classes true
-  queued() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  queued() { "$AQ" list --json --state queued,held | jq -r .slug | paste -sd' '; }
   live() { AGENT_QUEUE_MIX_CACHE='' queued; }
   # A day changed in the last second is never kept; these were written just now, so they are aged first.
   age() { touch -d '1 hour ago' "$AGENT_QUEUE_DIR/done/$two" "$AGENT_QUEUE_DIR/done/$five"; }

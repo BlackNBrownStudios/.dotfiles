@@ -63,7 +63,7 @@ case "${1:-}" in
     case "${2:-}" in
       # `notes projects --release <name> [--minor|--major]`. The real verb prints
       # `released <name>: <cur> -> <next> (froze <path>)`, and notes-roll parses the
-      # `(froze …)` tail to find the note it must append the agent changelog to -- so the
+      # `(froze ...)` tail to find the note it must append the agent changelog to -- so the
       # stub has to reproduce that exact shape or the test proves nothing.
       # `roll.frozen` names the path to claim was frozen; `roll.fail` makes it fail.
       --release)

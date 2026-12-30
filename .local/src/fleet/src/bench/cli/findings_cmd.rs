@@ -1,6 +1,6 @@
-//! The finding ops cli.rs documents (`finding-limits`, `findings-run`), over findings.rs.
+//! The finding ops cli.rs documents (`findings-run`), over findings.rs.
 
-use super::{flags_only, need, print_lines, text_of, values_of, whole, Fail};
+use super::{flags_only, need, text_of, values_of, whole, Fail};
 use crate::bench::{findings, verbs};
 use fleet_base::call::Call;
 use fleet_base::json;
@@ -9,7 +9,6 @@ use std::path::Path;
 /// The finding op `c` names, run; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "finding-limits" => op_limits(c)?,
         "findings-run" => op_run(c)?,
         _ => return Ok(false),
     }
@@ -19,12 +18,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
 /// The finding_* bars over the kpi-thresholds file `--kpi` names (verbs::kpi_limits_at).
 fn kpi_limits_of(c: &Call) -> Result<json::Value, Fail> {
     Ok(verbs::kpi_limits_at(Path::new(need(c, "--kpi")?)))
-}
-
-/// finding-limits: the finding_* bars, one object.
-fn op_limits(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--kpi"])?;
-    print_lines(&[kpi_limits_of(c)?])
 }
 
 /// findings-run: one evaluation of the rules, appended to the store. An evaluation that failed or
@@ -140,7 +133,6 @@ mod tests {
     #[test]
     fn a_finding_op_without_its_flags_is_a_usage_error() {
         assert_eq!(run_args(&["findings-run", "--now", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-limits", "--defaults", "{}"]), EX_USAGE);
     }
 
     #[test]
@@ -189,6 +181,12 @@ mod tests {
     fn a_missing_kpi_file_is_no_override() {
         let s = Scratch::new("bench-cli-findings");
         let missing = s.0.join("none").display().to_string();
-        assert_eq!(run_args(&["finding-limits", "--kpi", &missing]), 0);
+        let bars = crate::bench::verbs::kpi_limits_at(std::path::Path::new(&missing));
+        assert_eq!(
+            bars.to_json(),
+            fleet_base::json::parse(crate::bench_store::findings::DEFAULTS)
+                .unwrap()
+                .to_json()
+        );
     }
 }

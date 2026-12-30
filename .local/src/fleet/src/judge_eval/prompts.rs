@@ -7,9 +7,9 @@
 //! where its input is built. A PROMPT file that cannot be read, or a lane with no PROMPT, is an
 //! error (exit 1), never a skipped lane.
 
-use super::{blob_sha, colon_list, expand, Confs, TOOL};
+use super::{colon_list, Confs, TOOL};
+use crate::prompt::{blob_sha, expand};
 use crate::text::{cat, or_none};
-use agent_core::settings::Settings;
 use fleet_base::call::say;
 use fleet_base::ere::Ere;
 use std::io::Write;
@@ -113,11 +113,9 @@ pub fn run(args: &[String]) -> i32 {
     rc
 }
 
-/// What every lane's page reads besides its confs: the settings layer (None when it cannot be
-/// read, so no key has a row, as `agent-core settings has` answers then), the judge's hard stops and
-/// the directories a lane is called from.
+/// What every lane's page reads besides its confs: the judge's hard stops and the directories a lane
+/// is called from.
 struct Ctx {
-    settings: Option<Settings>,
     hard_stops: String,
     call_dirs: Vec<PathBuf>,
 }
@@ -138,19 +136,8 @@ impl Ctx {
             colon_list(&set).into_iter().map(PathBuf::from).collect()
         };
         Ctx {
-            settings: fleet_base::checkout::settings().ok(),
             hard_stops: agent_core::shlib::judge_words("HARD_STOPS"),
             call_dirs,
-        }
-    }
-
-    /// The setting runner.<id>.<NAME> when it has a registry row (an override or window over its
-    /// conf line; Err naming it when it cannot be read), else the conf line as the conf sets it.
-    fn lane_var(&self, confs: &Confs, id: &str, name: &str) -> Result<String, String> {
-        let key = format!("runner.{id}.{name}");
-        match &self.settings {
-            Some(s) if s.has(&key) => s.require(&key),
-            _ => confs.var(id, name),
         }
     }
 }
@@ -256,7 +243,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
     }
     let prompt = or_say(set, errs);
     for p in colon_list(&prompt) {
-        match expand(Path::new(&p), 0) {
+        match expand(Path::new(&p)) {
             Ok(body) => {
                 o += &format!("\n--- PROMPT {p} (sha {}) ---\n", blob_sha(&body));
                 o += &String::from_utf8_lossy(&body);
@@ -279,7 +266,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
 fn gates(confs: &Confs, ctx: &Ctx, a: &str, errs: &mut Vec<String>) -> String {
     let mut gates = Vec::new();
     for k in LANE_GATE_VARS {
-        match ctx.lane_var(confs, a, k) {
+        match confs.var(a, k) {
             Ok(v) if !v.is_empty() => gates.push(format!("{k}=\"{v}\"")),
             Ok(_) => {}
             Err(e) => {

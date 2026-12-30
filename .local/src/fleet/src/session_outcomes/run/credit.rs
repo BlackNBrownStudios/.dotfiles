@@ -3,7 +3,7 @@
 
 use super::rework::git;
 use crate::ask::sys::{run, Opt};
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::session_outcomes::env::Env;
 use crate::session_outcomes::inputs::prs::{Merged, Prs};
 use crate::session_outcomes::queue;
@@ -87,7 +87,7 @@ fn repo_projects(env: &Env, prs: &Prs) -> Option<HashMap<String, String>> {
 
 /// Each due session's delivery, from `fleet-bench stats`.
 pub fn bench(due: &[Value]) -> (HashMap<String, Value>, Option<String>) {
-    let program = var("SO_BENCH").unwrap_or_else(|| "fleet-bench".into());
+    let program = env_set("SO_BENCH").unwrap_or_else(|| "fleet-bench".into());
     let got = run(
         &[&program, "stats", "--json"],
         &Opt {

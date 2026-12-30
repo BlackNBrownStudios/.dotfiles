@@ -139,9 +139,15 @@ fn by_bucket(items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
 }
 
 /// The clock and step aging reads.
-struct Age {
-    step: i64,
-    now: i64,
+pub(crate) struct Age {
+    pub(crate) step: i64,
+    pub(crate) now: i64,
+}
+
+/// Whether `a` starts before `b` whenever each was queued: its bucket sorts first, and the class mix
+/// orders inside a bucket alone.
+pub(crate) fn starts_before(a: &Value, b: &Value, age: &Age) -> Result<bool, String> {
+    Ok(json::cmp(&bucket(a, age)?, &bucket(b, age)?).is_lt())
 }
 
 /// jq's `(.tags // "") | if type == "array" then join(" ") else tostring end`.

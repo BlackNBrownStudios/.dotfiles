@@ -1,6 +1,7 @@
 //! release-state's native verbs, each the bash it replaced: the same arguments, output, error
 //! lines and exit codes (2 for a refusal, as the bash `die` and `usage` exit).
 
+use super::board;
 use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
@@ -10,6 +11,7 @@ use fleet_base::call::emit;
 use fleet_base::json::{str_or_null, Value};
 
 pub const VERBS: &[(&str, Verb)] = &[
+    ("refresh", super::refresh::verb),
     ("provenance", provenance),
     ("changelog", changelog),
     ("released", released),
@@ -18,8 +20,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("check", view::check),
 ];
 
-/// Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section.
-const CHANGELOG_LINES: usize = 100; // mechanism: a display length, the list's cut for a reader, no operator choice
+/// Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section, and most rows
+/// of one kind a board version's does.
+pub(super) const CHANGELOG_LINES: usize = 100; // mechanism: a display length, the list's cut for a reader, no operator choice
 /// The cap on subjects a read collects before any cut, as the bash passed it.
 const ALL_SUBJECTS: usize = 100_000; // mechanism: git log -n's stand-in for no cap, every subject in range
 
@@ -28,32 +31,11 @@ pub(super) fn die(msg: &str) -> i32 {
     2
 }
 
-/// The bash entry's header, the one home of the usage text, as its `usage` prints it, then `code`.
+/// The usage text, then `code`.
 pub(super) fn usage(code: i32) -> i32 {
-    let text = fleet_base::checkout::own_exe()
-        .ok()
-        .and_then(|exe| crate::front::bash_dir(&exe, "release-state").ok())
-        .and_then(|d| std::fs::read_to_string(d.join("release-state")).ok())
-        .unwrap_or_default();
-    let text = header(&text);
-    emit(text.strip_suffix('\n').unwrap_or(&text));
+    let text = include_str!("usage.txt");
+    emit(text.strip_suffix('\n').unwrap_or(text));
     code
-}
-
-/// `sed -n '4,/^#$/p' | sed 's/^# \{0,1\}//'`: line 4 through the first bare `#` after it, each
-/// line's leading `#` and one space dropped.
-fn header(text: &str) -> String {
-    let mut out = String::new();
-    for l in text.lines().skip(3) {
-        let bare = l == "#";
-        let l = l.strip_prefix('#').unwrap_or(l);
-        out.push_str(l.strip_prefix(' ').unwrap_or(l));
-        out.push('\n');
-        if bare {
-            break;
-        }
-    }
-    out
 }
 
 /// The project's registry `branch`, else the checkout's default branch (merge_proof_branch).
@@ -140,7 +122,7 @@ fn placed(line: &Line, mode: &str, vals: &[String]) -> Result<Vec<Value>, &'stat
 /// The project's checkout fetches its remote's tags (the remote its default branch tracks),
 /// bounded by tags.rs PROBE_TIMEOUT; never forced, so a local tag is never moved. False when it
 /// has no checkout or the fetch failed.
-fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
+pub(super) fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
     let dir = scope::repo_path(reg, proj);
     if !tags::has_git(&dir) {
         return false;
@@ -172,8 +154,8 @@ fn cl_list(subjects: &[String]) -> String {
 }
 
 /// `changelog [--json|--list] <project> [tag]`: what a tag shipped (default: the newest release),
-/// its CHANGELOG.md section, else the merged PRs since the release before it; `--list` names every
-/// tag to pick from.
+/// its CHANGELOG.md section, else the merged PRs since the release before it. A project with no
+/// release tag ships by its board's versions, and reads those. `--list` names every tag to pick from.
 fn changelog(args: &[String]) -> i32 {
     let (mut json, mut list) = (false, false);
     let (mut proj, mut tag) = (String::new(), String::new());
@@ -191,51 +173,131 @@ fn changelog(args: &[String]) -> i32 {
     if proj.is_empty() {
         return usage(2);
     }
+    let read = if list {
+        list_of(&proj)
+    } else {
+        changelog_of(&proj, &tag, json)
+    };
+    match read {
+        Ok(out) => {
+            emit(out);
+            0
+        }
+        Err(msg) => die(&msg),
+    }
+}
+
+/// A project's tags as changelog reads them: the registry, its tag scope, its release tags newest
+/// first and the glob that read them.
+struct Tagged {
+    reg: project_map::Registry,
+    scope: scope::Scope,
+    all: Vec<String>,
+    glob: String,
+}
+
+/// The project's [`Tagged`], None when it has no release tag and ships by its board; Err is the
+/// refusal `changelog` dies with.
+fn read_tags(proj: &str) -> Result<Option<Tagged>, String> {
     let reg = scope::registry();
-    let Some(s) = scope::tag_scope(&reg, &proj) else {
-        return die(&format!("{proj} has no checkout, so no tags to read"));
+    let Some(scope) = scope::tag_scope(&reg, proj) else {
+        return Err(format!("{proj} has no checkout, so no tags to read"));
     };
-    let (all, glob) = match release_tags(&proj, &s) {
-        Ok(t) => t,
-        Err(msg) => return die(&msg),
+    Ok(release_tags(proj, &scope)?.map(|(all, glob)| Tagged {
+        reg,
+        scope,
+        all,
+        glob,
+    }))
+}
+
+/// `changelog --list`: every tag, or for a board-shipped project every version, newest first.
+fn list_of(proj: &str) -> Result<String, String> {
+    Ok(match read_tags(proj)? {
+        Some(t) => t.all,
+        None => board_versions(proj)?.1,
+    }
+    .join("\n"))
+}
+
+/// What `tag` (empty: the newest release) shipped, as `changelog [--json]` prints it.
+pub(super) fn changelog_of(proj: &str, tag: &str, json: bool) -> Result<String, String> {
+    let Some(Tagged {
+        reg,
+        scope: s,
+        all,
+        glob,
+    }) = read_tags(proj)?
+    else {
+        return board_changelog(json, proj, tag);
     };
-    if list {
-        all.iter().for_each(emit);
-        return 0;
-    }
-    if tag.is_empty() {
-        tag = tags::newest(&all).cloned().unwrap_or_default();
-    }
+    let tag = match tag {
+        "" => tags::newest(&all).cloned().unwrap_or_default(),
+        t => t.to_string(),
+    };
     // Only a tag of this project's line: the argument reaches git, so it is never taken as typed.
     if !all.contains(&tag) {
-        return die(&format!("{tag} is not a release tag of {proj}"));
+        return Err(format!("{tag} is not a release tag of {proj}"));
     }
-    let prev = tags::prev_tag(&s.repo, &proj, s.scoped, &glob, &tag);
-    let found = shipped(&reg, &proj, &s, &tag, &prev);
-    show_changelog(json, &proj, &s.repo, &tag, &prev, found, all);
-    0
+    let prev = tags::prev_tag(&s.repo, proj, s.scoped, &glob, &tag);
+    let found = shipped(&reg, proj, &s, &tag, &prev);
+    // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell a
+    // new one
+    let at = epoch_value(tags::at_field(&tags::tag_at(&s.repo, &tag), 1));
+    Ok(changelog_text(json, proj, at, &tag, &prev, found, all))
+}
+
+/// The board a project with no release tag ships by, and its shipped versions newest first.
+fn board_versions(proj: &str) -> Result<(board::Shipped, Vec<String>), String> {
+    let shipped = board::Shipped::read(proj)
+        .map_err(|why| format!("{proj} has no release tags, and {why}"))?;
+    let all = shipped.versions();
+    if all.is_empty() {
+        return Err(format!(
+            "{proj} has no release tags and no shipped board version"
+        ));
+    }
+    Ok((shipped, all))
+}
+
+/// [`changelog_of`] for a project with no release tag: a version its board shipped, by the rows
+/// it closed. `at` is null: the board keeps no time for a version.
+fn board_changelog(json: bool, proj: &str, version: &str) -> Result<String, String> {
+    let (shipped, all) = board_versions(proj)?;
+    let version = if version.is_empty() { &all[0] } else { version }.to_string();
+    if !all.contains(&version) {
+        return Err(format!("{version} is not a shipped version of {proj}"));
+    }
+    let found = ("board rows", shipped.text(&version));
+    let prev = shipped.prev(&version);
+    Ok(changelog_text(
+        json,
+        proj,
+        Value::Null,
+        &version,
+        &prev,
+        found,
+        all,
+    ))
 }
 
 /// The changelog as `--json` prints it (pretty, with every tag to pick from) or as text.
-fn show_changelog(
+fn changelog_text(
     json: bool,
     proj: &str,
-    repo: &str,
+    at: Value,
     tag: &str,
     prev: &str,
     (source, text): (&str, String),
     all: Vec<String>,
-) {
+) -> String {
     let range = tags::range(prev, tag);
     if json {
-        // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell
-        // a new one
-        let at = tags::tag_at(repo, tag);
         let v = Value::obj(vec![
             ("project", Value::Str(proj.into())),
             ("tag", Value::Str(tag.into())),
             ("prev", str_or_null(prev)),
-            ("at", epoch_value(tags::at_field(&at, 1))),
+            ("at", at),
             ("source", Value::Str(source.into())),
             ("range", Value::Str(range)),
             ("text", Value::Str(text)),
@@ -244,40 +306,49 @@ fn show_changelog(
                 Value::Arr(all.into_iter().map(Value::Str).collect()),
             ),
         ]);
-        emit(v.to_pretty());
+        v.to_pretty()
     } else {
         let text = if text.is_empty() {
             format!("no merged PRs in {range}")
         } else {
             text
         };
-        emit(format!("{proj} {tag} ({range}, from {source})\n\n{text}"));
+        format!("{proj} {tag} ({range}, from {source})\n\n{text}")
     }
 }
 
 /// The project's release tags newest first and the glob that read them: a game with no release
-/// family yet reads its per-build tags, as history does. Err says there are none.
-fn release_tags(proj: &str, s: &scope::Scope) -> Result<(Vec<String>, String), String> {
+/// family yet reads its per-build tags, as history does. None when it has neither and declares
+/// neither; Err when git does not list the checkout's tags, which is not the same as having none,
+/// or when a declared tagGlob or buildTags matches nothing (a checkout that has not fetched them).
+fn release_tags(proj: &str, s: &scope::Scope) -> Result<Option<(Vec<String>, String)>, String> {
     // Resolved here, so prev_tag reads the glob these tags came by without probing the ladder again.
     let glob = tags::tag_glob(&s.repo, proj, s.scoped, &s.glob);
     let all = tags::tags(&s.repo, proj, s.scoped, &glob);
     if !all.is_empty() {
-        return Ok((all, glob));
+        return Ok(Some((all, glob)));
     }
-    let builds = if s.builds.is_empty() {
-        Vec::new()
-    } else {
-        tags::tags(&s.repo, proj, s.scoped, &s.builds)
-    };
-    if builds.is_empty() {
+    if !s.builds.is_empty() {
+        let builds = tags::tags(&s.repo, proj, s.scoped, &s.builds);
+        if !builds.is_empty() {
+            return Ok(Some((builds, s.builds.clone())));
+        }
+    }
+    if !tags::git(&s.repo, &["tag", "--list"]).0 {
+        return Err(format!("{proj}: git did not list the tags of {}", s.repo));
+    }
+    // A project that names its tag line ships by tags, so zero is a checkout behind, not a board.
+    if !s.glob.is_empty() || !s.builds.is_empty() {
         let b = if s.builds.is_empty() {
             ""
         } else {
             " and no build tags"
         };
-        return Err(format!("{proj} has no release tags{b}"));
+        return Err(format!(
+            "{proj} has no release tags{b} though it declares them: fetch the checkout's tags"
+        ));
     }
-    Ok((builds, s.builds.clone()))
+    Ok(None)
 }
 
 /// What `tag` shipped and where that came from: its CHANGELOG.md section, the tag's own file first
@@ -490,14 +561,6 @@ fn place<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn usage_is_the_header_to_its_first_bare_hash() {
-        let text = "#!/bin/sh\n# tool\n#\n#   tool a\n#  b\n#\n# after\n";
-        assert_eq!(header(text), "  tool a\n b\n\n");
-        // NEGATIVE CONTROL: a header with no bare `#` prints to the end
-        assert_eq!(header("1\n2\n3\n# x\n"), "x\n");
-    }
 
     #[test]
     fn a_squash_subject_leads_with_its_pr() {

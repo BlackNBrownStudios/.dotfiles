@@ -12,7 +12,7 @@
 use super::super::{percent, whole_days};
 use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
@@ -256,6 +256,16 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
+/// `lessons --cached --json`, made in this process: the JSON fleet-bench's ledger reads (bench/own_reads.rs).
+pub fn lessons_cached_json() -> Result<String, String> {
+    report(&Ask {
+        days: DAYS,
+        as_json: true,
+        with_seen: false,
+        only_cached: true,
+    })
+}
+
 fn usage() -> i32 {
     eprintln!("usage: {NAME} {USAGE}");
     2
@@ -313,7 +323,7 @@ pub(super) fn report_in(env: &Env, dir: &Path, bar: &Bar, ask: &Ask) -> Result<S
 }
 
 fn setting(name: &str, default: f64) -> Result<f64, String> {
-    let Some(v) = var(name) else {
+    let Some(v) = env_set(name) else {
         return Ok(default);
     };
     v.parse().map_err(|_| format!("{name}='{v}' is no number"))

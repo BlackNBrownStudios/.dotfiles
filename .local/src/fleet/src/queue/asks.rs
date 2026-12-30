@@ -4,6 +4,7 @@
 //! is a pure function of the ask.
 
 use agent_core::asks::{find, Ask};
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
@@ -16,6 +17,28 @@ pub fn is_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
+/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
+pub fn item_asks(i: &Value) -> Vec<String> {
+    let tags = i
+        .str_at("tags")
+        .split(' ')
+        .filter_map(|t| t.strip_prefix("ask:"));
+    let mut v: Vec<String> = tags
+        .map(|t| t.split('=').next().unwrap_or("").into())
+        .collect();
+    v.extend(
+        i.str_at("merge_ask")
+            .split_whitespace()
+            .next()
+            .map(String::from),
+    );
+    if i.at("ask").truthy() {
+        v.insert(0, i.at("ask").text());
+    }
+    v
 }
 
 /// The ask `id` (no `=option`) under `root`, or None for no such ask or an id no ask has.
@@ -460,5 +483,14 @@ mod tests {
         assert_eq!(why(&s, "X1"), "pending");
         assert_eq!(why(&s, "X2"), "no such ask");
         assert!(read(&s.0, "../X1").is_none());
+    }
+
+    #[test]
+    fn item_asks_reads_the_field_then_each_tag_then_the_merge_ask() {
+        let i = fleet_base::json::parse(
+            r#"{"ask":"a1","tags":"x ask:b2=yes ask:c3","merge_ask":"d4 1ef8"}"#,
+        )
+        .unwrap();
+        assert_eq!(item_asks(&i), ["a1", "b2", "c3", "d4"]);
     }
 }

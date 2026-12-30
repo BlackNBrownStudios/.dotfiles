@@ -38,10 +38,6 @@ fn strs(v: &[String]) -> Value {
     Value::Arr(v.iter().cloned().map(Value::Str).collect())
 }
 
-fn str_list(v: &Value) -> Vec<String> {
-    v.items().iter().map(Value::text).collect()
-}
-
 impl Base {
     /// The row read for `name`, when the base has it.
     pub fn row(&self, name: &str) -> Option<&RowRead> {
@@ -105,9 +101,9 @@ impl Base {
         });
         Some(Base {
             key: v.get("key")?.text(),
-            scaled: str_list(v.get("scaled")?),
+            scaled: json::texts(v.get("scaled")?),
             spend: v.at("spend").clone(),
-            running: str_list(v.at("running")),
+            running: json::texts(v.at("running")),
             lives: lives.collect(),
             rows: rows.collect(),
         })

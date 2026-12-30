@@ -65,7 +65,7 @@ fn page_stage<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
 
 /// The stage ladder's words, `notes projects --stages`; None, said, when notes printed none.
 pub(super) fn ladder(who: &str) -> Option<String> {
-    let stages = sys::var("LAB_STAGES")
+    let stages = crate::env_set("LAB_STAGES")
         .unwrap_or_else(|| sys::read(&["notes", "projects", "--stages"], None).out);
     if stages.split_whitespace().next().is_none() {
         say(
@@ -98,7 +98,7 @@ pub fn verb(_: &[String]) -> i32 {
             return EX_CONFIG;
         }
     };
-    let file = sys::var("DISPATCH_WORKERS").map_or_else(
+    let file = crate::env_set("DISPATCH_WORKERS").map_or_else(
         || agent_core::session::home().join(".config/fleet-dispatch/workers.json"),
         Into::into,
     );
@@ -141,12 +141,12 @@ pub fn verb(_: &[String]) -> i32 {
 /// which lists only its stage rollup rows and the rows under them. A failed read is an Err, never
 /// "no lab stage" for a project that has one.
 pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>, String> {
-    let stages = sys::var("LAB_STAGES").unwrap_or_default();
+    let stages = crate::env_set("LAB_STAGES").unwrap_or_default();
     let ladder: Vec<&str> = stages.split_whitespace().collect();
     if ladder.is_empty() {
         return Err("unlisted_projects: no lab stages (notes projects --stages)".into());
     }
-    let profiles = sys::var("DISPATCH_PROFILES").unwrap_or_default();
+    let profiles = crate::env_set("DISPATCH_PROFILES").unwrap_or_default();
     let mut why: Vec<(String, String)> = names
         .iter()
         .map(|n| {

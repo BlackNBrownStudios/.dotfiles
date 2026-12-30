@@ -338,7 +338,7 @@ pub fn fleet_pace(text: &str) -> Vec<String> {
 }
 
 /// The parked rows on a CLEAR machine whose park has no other owner: a park file's `why=` other
-/// than `park` (budget, preempt, pr) names who resumes it.
+/// than `park` (budget, pr) names who resumes it.
 fn parked_free(ctx: &Ctx, doc: &Doc) -> String {
     let mut owned = HashSet::new();
     for f in std::fs::read_dir(&ctx.parked_dir)

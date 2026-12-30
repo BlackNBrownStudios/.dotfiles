@@ -168,7 +168,7 @@ pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, 
 /// core.sh vm_map: an instant query of VictoriaMetrics at `t` ([`agent_core::prom::api`], the reader
 /// prom.sh's vm_q wraps) as `{<label>: value}`, a series with no such label under `-`; none when the
 /// endpoint is unset, does not answer success, or answers a value that is no number.
-fn vm_map(base: Option<&str>, label: &str, q: &str, t: i64) -> Option<Value> {
+pub(crate) fn vm_map(base: Option<&str>, label: &str, q: &str, t: i64) -> Option<Value> {
     let base = base.filter(|b| !b.is_empty())?;
     let t = t.to_string();
     let body = agent_core::prom::api(base, "query", &[("query", q), ("time", &t)]).ok()?;

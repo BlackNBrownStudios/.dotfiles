@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split so CI shards can spread them (ar-5740, ar-8405).
 # The setup and fixtures all of them use are in fleet_dispatch_run_holds.bash beside it.
-# shard-seconds: 309 (the sum of its tests' times in main run 48312435948, split off a file the table weighed higher; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 
@@ -65,24 +64,6 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
-}
-
-@test "unpark of preempted sessions draws on the wake budget: 3 a settle window, the rest wait for a later pass" {
-  mkdir -p "$PARKED_DIR"
-  local i
-  for i in 1 2 3 4 5; do
-    printf '%s\n' "session=s$i" server=lab why=preempt "parked=$i" > "$PARKED_DIR/lab:s$i"
-  done
-  stub claude-acct 'echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"'
-  preempt_items() { :; }
-  item_sessions() { :; }
-  DRY=0
-  run unpark_preempted
-  assert_success
-  assert_equal "$(grep -c 'claude-acct unpark' "$NOTES_FIXTURE/calls.log")" 3
-  assert_called 'claude-acct unpark lab:s3'
-  assert_not_called 'claude-acct unpark lab:s4'
-  assert_output --partial 'unpark lab:s4 waits for the wake budget'
 }
 
 # 2026-12-18 (ar-4935, the human): load and cost are the only limits on how many start; the project share cap went.

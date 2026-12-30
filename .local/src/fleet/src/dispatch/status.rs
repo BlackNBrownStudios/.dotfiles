@@ -1,21 +1,12 @@
-//! headroom.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
+//! The depth 1 reads over the runner state (plan P217): the count of passes whose
 //! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
-//! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (headroom.sh)
+//! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs. The
+//! starved probe (starved.rs) reads `kept` and `row_state_failing` natively.
 
-use super::op::{int, lines, Ops};
-use fleet_base::call::need;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::path::Path;
-
-pub(super) const OPS: &Ops = &[("row-state-failing", &["--file", "--min"], 0, |c| {
-    let kept = kept(Path::new(need(c, "--file")?), int(c, "--min")?);
-    lines(kept.map(|t| row_state_failing(&t)).unwrap_or_default())
-})];
 
 /// kept_read: the snapshot's text while it is under `min` minutes old (`find -mmin -<min>`) and not
 /// empty; None when it is older, missing or empty, or `min` is 0.

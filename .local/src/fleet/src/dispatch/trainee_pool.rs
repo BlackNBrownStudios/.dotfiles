@@ -13,12 +13,12 @@
 use super::op::{json_of, lines, Ops};
 use super::rank::{rank_fields, Regs, Today};
 use super::startrows::start_harness;
-use super::suggest::{self, word, Facts};
+use super::suggest::{self, Facts};
 use super::trainee_gate::Gate;
 use super::{board, candidates, sys};
 use fleet_base::call::{emit, need, say, Call};
 use fleet_base::ere::Ere;
-use fleet_base::json::{self, Value};
+use fleet_base::json::{self, field, Value};
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -95,7 +95,7 @@ fn open_to_floor(
     let by = suggest::by_row(verdicts);
     walked
         .into_iter()
-        .filter(|c| word(c, "owner") == "agent" && !facts.triage_queued(c))
+        .filter(|c| field(c, "owner") == "agent" && !facts.triage_queued(c))
         .filter_map(|mut c| {
             let id = suggest::row_id(&c);
             let d = by.get(&id).copied();
@@ -123,7 +123,7 @@ fn first_of_each(rows: Vec<Value>) -> Vec<Value> {
 }
 
 fn title_of(row: &Value) -> String {
-    board::strip_box(word(row, "text")).to_string()
+    board::strip_box(field(row, "text")).to_string()
 }
 
 /// The queue item promote would make of a board row, as the gate reads one: its id the slug, its
@@ -133,7 +133,7 @@ fn title_of(row: &Value) -> String {
 /// too: promote would queue its phase chain under other slugs, never the one item the floor starts.
 fn row_item(row: &Value) -> Value {
     let title = title_of(row);
-    let brief = word(row, "brief");
+    let brief = field(row, "brief");
     let task = match brief.is_empty() {
         true => title.clone(),
         false => format!("{title}\n{brief}"),
@@ -168,7 +168,7 @@ fn row_take(gate: &Gate, row: &Value, hs: &[String]) -> Take {
     if let Some(why) = gate.why(&row_item(row), None) {
         return Take::Refused(why);
     }
-    let project = word(row, "project");
+    let project = field(row, "project");
     match hs.iter().any(|h| gate.harness_takes(h, project)) {
         true => Take::Yes,
         false => Take::NoHarness,
@@ -177,7 +177,7 @@ fn row_take(gate: &Gate, row: &Value, hs: &[String]) -> Take {
 
 /// Whether a harness's trainees may run the queued item.
 fn item_ok(gate: &Gate, it: &Value, h: &str) -> bool {
-    gate.why(it, None).is_none() && gate.harness_takes(h, word(it, "project"))
+    gate.why(it, None).is_none() && gate.harness_takes(h, field(it, "project"))
 }
 
 /// The first queued item, in queue order, the harness's trainees may run: unpinned, with points or a size (row, #pts/N or any #size/ tag; the gate judges the band).
@@ -190,7 +190,7 @@ fn queued_pick<'a>(gate: &Gate, h: &str, queued: &'a [Value], sized: &Ere) -> Op
         let has_size = it.at("size").truthy() && it.at("size").as_str() != Some("");
         let measured = (!points.is_empty() && points.bytes().all(|b| b.is_ascii_digit()))
             || has_size
-            || sized.is_match(word(it, "task"));
+            || sized.is_match(field(it, "task"));
         measured && start_harness(it) == "claude" && item_ok(gate, it, h)
     })
 }
@@ -204,7 +204,7 @@ fn board_pick<'a>(
     refused: &mut Vec<&'a Value>,
 ) -> Option<&'a Value> {
     let one = [h.to_string()];
-    for row in rows.iter().filter(|r| sized.is_match(word(r, "text"))) {
+    for row in rows.iter().filter(|r| sized.is_match(field(r, "text"))) {
         match row_take(gate, row, &one) {
             Take::Yes => return Some(row),
             Take::Refused(_) => refused.push(row),
@@ -220,7 +220,7 @@ fn know_rows(gate: &Gate, rows: &[Value]) {
         .iter()
         .map(row_item)
         .flat_map(|it| {
-            let (title, task) = (word(&it, "title"), word(&it, "task"));
+            let (title, task) = (field(&it, "title"), field(&it, "task"));
             [title.to_string(), format!("{title} {task}")]
         })
         .collect();
@@ -336,7 +336,7 @@ fn sources(
     held: &Value,
     nexts: Vec<(String, Value)>,
 ) -> Vec<Value> {
-    let source = |h: &str| word(harnesses.at(h), "source").to_string();
+    let source = |h: &str| field(harnesses.at(h), "source").to_string();
     json::group_by(nexts, |(h, _)| Value::Str(source(h)))
         .into_iter()
         .map(|group| {
@@ -440,7 +440,7 @@ fn passed(c: &Call) -> Result<Vec<(String, Option<String>)>, String> {
         .iter()
         .map(|p| {
             let why = p.at("why").as_str().map(str::to_string);
-            (word(p, "harness").to_string(), why)
+            (field(p, "harness").to_string(), why)
         })
         .collect())
 }
@@ -609,8 +609,8 @@ pub(crate) const OPS: &Ops = &[
                 .map(|r| {
                     format!(
                         "{}\t{}\n",
-                        json::tsv_escape(word(r, "project")),
-                        json::tsv_escape(word(r, "key"))
+                        json::tsv_escape(field(r, "project")),
+                        json::tsv_escape(field(r, "key"))
                     )
                 })
                 .collect();
@@ -644,9 +644,9 @@ mod tests {
         let it = row_item(&v(
             r##"{"key":"k1","project":"p","text":"- [ ] fix x","brief":"  see a.sh","cleanup":0,"tier":1}"##,
         ));
-        assert_eq!(word(&it, "slug"), "k1");
-        assert_eq!(word(&it, "task"), "fix x\n  see a.sh");
-        assert_eq!(word(&it, "tags"), "cleanup tier1");
+        assert_eq!(field(&it, "slug"), "k1");
+        assert_eq!(field(&it, "task"), "fix x\n  see a.sh");
+        assert_eq!(field(&it, "tags"), "cleanup tier1");
     }
 
     #[test]

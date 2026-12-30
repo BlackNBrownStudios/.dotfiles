@@ -11,7 +11,7 @@ mod tests;
 mod workers;
 
 use super::{harness_map, print, reads::time_use_row, warn};
-use crate::dispatch::{ladder, sys};
+use crate::dispatch::ladder;
 use agent_core::transcript::{prs, Commands};
 use fleet_base::json::{self, count, Value};
 use std::path::{Path, PathBuf};
@@ -37,15 +37,16 @@ impl Stores {
 
     fn of(map: &Value) -> Stores {
         let home = agent_core::session::home();
-        let at =
-            |name: &str, rel: &str| sys::var(name).map_or_else(|| home.join(rel), PathBuf::from);
+        let at = |name: &str, rel: &str| {
+            crate::env_set(name).map_or_else(|| home.join(rel), PathBuf::from)
+        };
         let shared = at("SO_OPENCODE_DB", ".local/share/opencode/opencode.db");
         let mut opencode = vec![shared.display().to_string()];
         opencode.extend(ladder::harness_run_dbs(map));
         Stores {
             opencode,
             codex: at("SO_CODEX_SESSIONS", ".codex/sessions"),
-            agy: match sys::var("SO_AGY_RUNS") {
+            agy: match crate::env_set("SO_AGY_RUNS") {
                 Some(d) => d.into(),
                 None => agent_core::store::path("agy").join("runs"),
             },

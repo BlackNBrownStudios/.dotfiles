@@ -5,17 +5,16 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! ask-home --tag T --state S --why W SLUG   where the item on stdin went; exit 1 when neither took it (settle.sh ask_home)
 //! queue-on-ask --tags TAGS --tag T --state S SLUG   exit 0 once the item waits queued on the ask (asks.sh queue_on_ask)
-//! reap-ask-held --hours H        send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, for settle.sh `settled` (settle.sh reap_ask_held)
+//! reap-ask-held --hours H        send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, (stuck.rs reap_stuck) (settle.sh reap_ask_held)
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
-use super::heldrows::{active, row_home, Queue, PENDING_ASK};
+use super::heldrows::{active, boards, row_home, Queue, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use crate::queue::close::note_over;
 use fleet_base::call::{need, say};
-use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 
@@ -48,12 +47,12 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
-const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued"];
+const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued,held"];
 
 /// The ask an item waits on, and the state the item was read in: a move is made only from that state.
-struct Wait<'a> {
-    tag: &'a str,
-    state: &'a str,
+pub(super) struct Wait<'a> {
+    pub(super) tag: &'a str,
+    pub(super) state: &'a str,
 }
 
 impl Wait<'_> {
@@ -62,11 +61,12 @@ impl Wait<'_> {
     }
 }
 
-/// ask_home: with a board row that can carry the wait (row_carries) the item goes back to it gated
+/// ask_home: with a board row that can carry the wait (row_carries; one the return files for an item
+/// with none counts) the item goes back to it gated
 /// `#ask/<id>[/<option>...]`, its PR, pushed branch or salvage kept on the returned item, which the
 /// row's promote reopens (ar-11992); else it is queued on the ask. None when neither took it, or when
 /// the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
-fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
+pub(super) fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
     let ask = wait.ask();
     if row_carries(it) {
         let gate = format!("ask:{}", wait.tag);
@@ -102,21 +102,21 @@ fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
 /// Whether the item's board row can carry its wait on the human: it has one (row_home), and each queued
 /// item after it, which the return takes along, may go back to its own (Queue::followers_carried).
 fn row_carries(it: &Value) -> bool {
-    if !row_home(it) {
+    if !row_home(it, &boards()) {
         return false;
     }
     // Fail closed: no slug or an unread queue counts as followers, so the item is never returned blind.
     let slug = key_text(it, "slug");
     let read = active();
     let items = json::values(&read.out);
-    !slug.is_empty() && read.ok() && Queue::of(&items, clock::now()).followers_carried(&slug)
+    !slug.is_empty() && read.ok() && Queue::of(&items).followers_carried(&slug)
 }
 
 /// queue_on_ask: the one writer of a wait on an ask in the queue. The tag is the hold: dispatch starts
 /// nothing held on a pending ask, and the answer releases it. False, the tag taken off again, when the
 /// move was refused (the item left its state meanwhile). Its cause is blocked, so the run files unrated:
 /// a wait on the human is no model's redo. The pipeline's ask loop matches the why on the ledger line.
-fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
+pub(super) fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
     let set = |tags: &str| {
         let tags = format!("tags={tags}");
         sys::call_ran(sys::queue(&["set", slug, &tags])).ok()
@@ -192,9 +192,17 @@ mod tests {
 
     #[test]
     fn a_row_carries_an_item_with_a_row_and_its_work() {
+        let row_home = |it: &Value| row_home(it, &|p| p != "nosheet");
         assert!(row_home(&v(r#"{"slug":"s","row":"p:1"}"#)));
         assert!(row_home(&v(r#"{"slug":"s","from":"board:p:1"}"#)));
         assert!(!row_home(&v(r#"{"slug":"s","from":"auto:red"}"#)));
+        // no row yet, but the return behind the ask files one (ar-12008)
+        assert!(row_home(&v(r#"{"slug":"s","from":"session"}"#)));
+        assert!(row_home(&v(r#"{"slug":"s","from":"auto:validate"}"#)));
+        assert!(row_home(&v(r#"{"slug":"s","from":"auto:adopt"}"#)));
+        // unless its project has no lab sheet
+        let nosheet = r#"{"slug":"s","from":"session","project":"nosheet"}"#;
+        assert!(!row_home(&v(nosheet)));
         // its PR, branch or salvage stays on the returned item (ar-11992)
         for kept in ["pr", "branch", "salvage"] {
             assert!(row_home(&v(&format!(r#"{{"row":"p:1","{kept}":"x"}}"#))));

@@ -469,4 +469,11 @@ mod tests {
         s.ok("git rev-parse HEAD", CHECKOUT);
         s
     }
+
+    /// A watch that ends green on a head with no check listed and no open run.
+    pub fn green(s: &fleet_base::test_util::calls::Script) {
+        s.ok(checks::flow::WATCH, "")
+            .ok(checks::flow::LISTED, "[]")
+            .ok(checks::flow::HEAD_RUNS, "[]");
+    }
 }

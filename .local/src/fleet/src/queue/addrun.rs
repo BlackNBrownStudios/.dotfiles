@@ -323,7 +323,7 @@ impl Add<'_> {
         if !why.is_empty() || !self.f("--plan").is_empty() {
             return why;
         }
-        let me = super::add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        let me = crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default();
         if me.is_empty() || me == self.r.slug {
             return why;
         }
@@ -415,7 +415,7 @@ impl Add<'_> {
     }
 
     /// A promote's row whose newest item went back to it holding work a new item would lose (a PR, a pushed
-    /// branch, a salvage): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
+    /// branch, a salvage, a reviewed PR): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
     /// for new work, so it files a new one.
     fn returned_work(&self) -> Option<Promoted> {
         let row = self.from.strip_prefix("board:")?;
@@ -424,7 +424,8 @@ impl Add<'_> {
         }
         let f = owners::row_last_done(self.dir, row)?;
         let field = |k: &str| store::field(&f, k);
-        let work = ["pr", "branch", "salvage"]
+        // review_pr: a validate item's work is the PR it reviews, kept with its verdict (ar-12008).
+        let work = ["pr", "branch", "salvage", "review_pr"]
             .iter()
             .any(|k| !field(k).is_empty());
         let returned = field("status") == "cancelled" && field("end_reason") == "returned";

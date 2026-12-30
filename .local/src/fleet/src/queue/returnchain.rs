@@ -153,7 +153,8 @@ fn link(s: &Setting, r: &Ret, slug: &str, f: &str) -> Link {
         lane: field("owner"),
         taken: takes::item_takes(f),
         after: real_after(&file, slug),
-        fresh: !r.drop && return_files_row(s, f),
+        // Only the root goes behind the ask the return names; its followers wait on its row.
+        fresh: !r.drop && return_files_row(s, f, slug == r.slug && hold::ask_gated(r.gates)),
         gates: String::new(),
         file,
     }

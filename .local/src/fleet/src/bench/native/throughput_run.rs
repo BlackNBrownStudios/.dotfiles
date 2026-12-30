@@ -10,7 +10,7 @@
 use super::io;
 use super::{conf, review};
 use crate::ask::sys::{run, Opt};
-use crate::bench::forecast_verbs;
+use crate::bench::flow_verbs;
 use crate::bench::throughput_view::{self, Reads};
 use crate::bench::{board, findings, merges, progress, prom, verbs};
 use crate::schedules;
@@ -53,7 +53,7 @@ pub fn throughput(args: &[String]) -> i32 {
         *slot = Some(t);
     }
     let live = to.is_none();
-    let (from, to) = match forecast_verbs::window(from, to, 7200) {
+    let (from, to) = match flow_verbs::window(from, to, 7200) {
         Ok(window) => window,
         Err(rc) => return rc,
     };

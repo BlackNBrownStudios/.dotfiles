@@ -1,4 +1,4 @@
-//! fleet-bench inflow (lib/kpi.sh): every open agent-owned row of a project attributed to the
+//! fleet-bench inflow (native/verbs.rs): every open agent-owned row of a project attributed to the
 //! source that filed it, and each source's arrivals per day, how its arrivals ended and the age
 //! of its open rows, over the events `events::read` returns and the board feed's rows. Prints
 //! what the jq it replaced printed, byte for byte, except the total row of a project with no rows
@@ -10,7 +10,7 @@
 
 use super::churn::{day, set};
 use super::events::{id_num, row_source, LINE_ID};
-use super::kpi::{median, round_to};
+use super::kpi::round_to;
 use super::vals::cnt;
 use fleet_base::clock;
 use fleet_base::clock::epoch;
@@ -224,7 +224,7 @@ fn sources_of(
             age_max: (ages.iter().filter_map(Value::as_f64))
                 .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))))
                 .map_or(Value::Null, Value::Num),
-            age_p50: median(ages.iter().collect()),
+            age_p50: json::median(ages.iter().collect()),
             open: c.iter().flatten().map(|o| o.id.clone()).collect(),
             // a source with no arrivals reads 0 as the jq's `$a.per_day // 0`, also when covered is 0
             per_day: if a.is_empty() {
