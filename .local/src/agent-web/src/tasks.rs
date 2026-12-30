@@ -626,7 +626,15 @@ mod tests {
             errors(json!({"why": "the record is 70 minutes old"})),
             json!(["the groups are not counted: the record is 70 minutes old"])
         );
-        assert_eq!(errors(json!({"sorted": {}})), json!([]));
+        let sorted = json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+        assert_eq!(errors(json!({ "sorted": sorted })), json!([]));
+        assert_eq!(
+            errors(json!({"sorted": {"working": 1}}))
+                .as_array()
+                .map(Vec::len),
+            Some(1),
+            "another build's groups are not counted"
+        );
     }
 
     #[test]

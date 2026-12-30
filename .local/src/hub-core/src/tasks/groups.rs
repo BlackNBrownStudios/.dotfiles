@@ -3,8 +3,9 @@
 //! the ones the holder publishes with its `hub projects --json`.
 
 use agent_core::board_count::{count, place, BoardCount, Counted, Entry, Record};
+use agent_core::board_feed::tiers;
 
-use super::Feed;
+use super::{Feed, Row};
 use crate::holder;
 use crate::session_actions::Runner;
 
@@ -85,6 +86,29 @@ pub(super) fn fill(
         }),
         Ok(record.as_of),
     ));
+    recount(f);
+}
+
+/// Open again, in the total, each org and each project, as notes counts it once its rows have groups.
+fn recount(f: &mut Feed) {
+    let open = |profile: &str, project: Option<&str>| {
+        let own = |r: &&Row| {
+            r.profile == profile && (project.is_none() || r.project.as_deref() == project)
+        };
+        f.rows.iter().filter(own).filter(|r| r.unstarted()).count()
+    };
+    for p in &mut f.projects {
+        p.agent_open = open(&p.profile, Some(&p.project));
+        let epics = (p.epic_open, p.epic_backlog);
+        p.tiers = Some(tiers(p.sprint.unwrap_or_default(), p.agent_open, epics));
+    }
+    if let Some(t) = &mut f.totals {
+        for o in &mut t.profiles {
+            o.agent = open(&o.profile, None);
+        }
+        t.agent = t.board.as_ref().map_or(t.agent, |b| b.open);
+        f.tiers = Some(tiers(t.sprint, t.agent, (t.epic_open, t.epic_backlog)));
+    }
 }
 
 #[cfg(test)]
@@ -122,6 +146,7 @@ mod tests {
     fn unsorted() -> Feed {
         serde_json::from_value(json!({
             "totals": {"board": {"open": 4, "why": "no record here"}},
+            "projects": [{"project": "ar"}],
             "rows": [
                 {"project": "ar", "id": "ar-1", "owner": "agent", "state": "open", "text": "one #size/s"},
                 {"project": "ar", "id": "ar-2", "owner": "agent", "state": "open", "text": "two"},
@@ -181,12 +206,18 @@ mod tests {
     #[test]
     fn a_machine_with_no_record_reads_the_holders_groups() {
         let (f, _) = filled(unsorted(), 1, holder(NOW - 60));
+        let project = &f.projects[0];
+        assert_eq!(
+            (project.agent_open, project.tiers.as_deref()),
+            (3, Some("Open 3 | Release epics 0 | Epic backlog 0")),
+            "a project's Open is counted by the same groups"
+        );
         let board = f.totals.unwrap().board.unwrap();
         assert_eq!(
             board.words().as_deref(),
             Some("1 ready, 2 blocked, 0 scheduled, 1 started")
         );
-        assert_eq!((board.open, board.why), (4, None));
+        assert_eq!((board.open, board.why), (3, None), "ar-3 is started");
         let groups: Vec<_> = (f.rows.iter())
             .map(|r| r.group.as_ref().map(|g| g.group.as_str()))
             .collect();

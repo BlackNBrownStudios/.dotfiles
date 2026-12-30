@@ -21,11 +21,11 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 /// The chip that lists each project's open rows as a tree, epic, story, subtask.
 pub const TREE: &str = "tree";
 
-/// The chip that lists every open agent row, what `Totals::board` counts and the bar shows.
+/// The chip that lists every agent row nobody has started, what `Totals::board` counts and the bar shows.
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{BLOCKED, GROUPS, READY, SCHEDULED, STARTED};
+use agent_core::board_count::{unstarted, BLOCKED, GROUPS, READY, SCHEDULED, STARTED};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -361,6 +361,11 @@ impl Row {
         self.who() == OWNERS[1] && self.state != "done" && !self.is_epic()
     }
 
+    /// An agent-board row nobody has started: the one open count ([`agent_core::board_count::unstarted`]).
+    pub fn unstarted(&self) -> bool {
+        self.on_agent_board() && unstarted(&self.state, self.group.as_ref())
+    }
+
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
@@ -482,7 +487,7 @@ impl crate::table::Row for Row {
         ("mine", "your open tasks"),
         (
             OPEN_ROWS,
-            "every open agent task: the next four add up to it",
+            "every agent task nobody has started: the next three add up to it",
         ),
         (
             READY,
@@ -580,7 +585,7 @@ impl crate::table::Row for Row {
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            OPEN_ROWS => self.on_agent_board(),
+            OPEN_ROWS => self.unstarted(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",

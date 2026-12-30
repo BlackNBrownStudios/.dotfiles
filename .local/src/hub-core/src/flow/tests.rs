@@ -17,12 +17,12 @@ pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
 }
 
-/// An agent board of `open` rows: 70 working, 5 next, the rest under a hold.
+/// An agent board of `open` rows, 5 ready and the rest under a hold, with 70 more started.
 pub(crate) fn agents(open: usize) -> BoardCount {
-    let blocked = open - 75;
+    let blocked = open - 5;
     serde_json::from_value(serde_json::json!({
         "open": open,
-        "sorted": {"as_of": 1, "started": 70, "ready": 5, "blocked": blocked,
+        "sorted": {"as_of": 1, "started": 70, "ready": 5, "blocked": blocked, "scheduled": 0,
             "reasons": [{"reason": "hold", "says": "under a hold", "n": blocked}]},
     }))
     .unwrap()

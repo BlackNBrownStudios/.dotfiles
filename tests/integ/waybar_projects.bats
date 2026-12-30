@@ -96,8 +96,8 @@ class() { jq -r .class <<< "$output"; }
   want="<b>Board</b>  0 open agent rows
 <tt>  ready$(sp 14)0
   blocked$(sp 12)0
-  scheduled$(sp 10)0
-  started$(sp 12)0</tt>
+  scheduled$(sp 10)0</tt>
+Worked on now: 0
 Your own rows: 0, epics: 0
 
 <b>Projects</b>  2 in flight, 7 total
@@ -227,12 +227,12 @@ Not running: done, base</tt>"
 # the org table `board_profiles`, and each project row a card's `agent_tiers.board` with its `net7d_cell`, amber when hub says it
 # grew; the flow is hub's `board_7d` in points. Negative control for a chip that recounts: a total
 # that differs from the rows and orgs prints as sent.
-@test "the board: the bar's ready, blocked and scheduled are hub's counts, and with started they add up to the hover's total; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
+@test "the board: the bar's ready, blocked and scheduled are hub's counts, they add up to the hover's open total, which leaves out the rows worked on now; it has each reason, the next dates, each org, the 7d flow and one row per project, the most first" {
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   set_doc() { jq "$1" "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
     "$(card idle dev - 0 0 0 | rows 0 - false)"
-  set_doc '.board = {open: 182, why: null, sorted: {as_of: 100000, started: 83, ready: 2, blocked: 79, scheduled: 18, ends_on_you: 62,
+  set_doc '.board = {open: 99, why: null, sorted: {as_of: 100000, started: 83, ready: 2, blocked: 79, scheduled: 18, ends_on_you: 62,
       reasons: [{reason: "ask", says: "waiting on your answer", n: 53}, {reason: "row", says: "waiting on another row", n: 20}, {reason: "gate", says: "on a gate that never clears", n: 6}],
       dates: [{project: "web", id: "w-1", title: "a <b> title that runs on well past the width the hover gives it", at: "12-31 09:00"}]}}
     | .board_human = 90 | .board_epics = 12
@@ -242,15 +242,15 @@ Not running: done, base</tt>"
   assert_equal "$(text)" "$ICON $(counts 2 79 18)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   # The dropdown opens on the counts the bar shows, above the fold; the open rows close it.
-  assert_line --index 0 "<b>Board</b>  182 open agent rows"
+  assert_line --index 0 "<b>Board</b>  99 open agent rows"
   assert_equal "$(grep -o '^<b>[A-Za-z ]*' <<< "$output" | tr '\n' ' ')" "<b>Board <b>Projects <b>Open rows "
   assert_line "<tt>  ready$(sp 14)2"
   assert_line "  blocked$(sp 11)79"
   assert_line "      62  of these wait on you, themselves or behind another row"
   assert_line "  scheduled$(sp 9)18"
-  assert_line "    12-31 09:00  w-1  a &lt;b&gt; title that runs on well past the wi..."
-  assert_line "  started$(sp 11)83</tt>"
-  assert_equal "$(grep -E '^(<tt>)?  (ready|blocked|scheduled|started) ' <<< "$output" | awk '{gsub(/[^0-9]/, ""); n += $0} END {print n}')" 182
+  assert_line "    12-31 09:00  w-1  a &lt;b&gt; title that runs on well past the wi...</tt>"
+  assert_line "Worked on now: 83"
+  assert_equal "$(grep -E '^(<tt>)?  (ready|blocked|scheduled) ' <<< "$output" | awk '{gsub(/[^0-9]/, ""); n += $0} END {print n}')" 99
   assert_line "<tt>      53  waiting on your answer"
   assert_line "      20  waiting on another row"
   assert_line "       6  on a gate that never clears</tt>"

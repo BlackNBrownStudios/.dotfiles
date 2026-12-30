@@ -33,7 +33,13 @@ fn the_open_chip_matches_the_shared_agent_board_fixture() {
             ..Row::default()
         };
         let on = View::new::<Row>("", OPEN_ROWS, "", "").apply(std::slice::from_ref(&row));
-        assert_eq!(on.len(), usize::from(want == "1"), "{l}");
+        let open = want == "1" && state != "doing";
+        assert_eq!(row.on_agent_board(), want == "1", "{l}");
+        assert_eq!(
+            on.len(),
+            usize::from(open),
+            "a row started is not open: {l}"
+        );
         // The Board stage lists the open rows no session is on: an open row is there exactly
         // when the chip lists it. A row being worked is running's.
         let listed = Row {
@@ -118,7 +124,7 @@ fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
         (BLOCKED, 3),
         (SCHEDULED, 1),
         (STARTED, 1),
-        (OPEN_ROWS, 6),
+        (OPEN_ROWS, 5),
     ] {
         let counted = chips.iter().find(|c| c.state == chip).map(|c| c.n);
         let listed = View::new::<Row>("", chip, "", "").apply(&rows);
@@ -181,7 +187,8 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
         )),
         [stats, why]
     );
-    assert_eq!(says(feed(serde_json::json!({"sorted": {}}))), [stats]);
+    let sorted = serde_json::json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+    assert_eq!(says(feed(serde_json::json!({ "sorted": sorted }))), [stats]);
 }
 
 #[test]

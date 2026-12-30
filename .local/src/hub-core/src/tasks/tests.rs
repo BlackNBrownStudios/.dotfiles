@@ -1355,8 +1355,8 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
     );
     assert_eq!(
         on("", OPEN_ROWS),
-        ["ar-4", "ar-5"],
-        "the agent board's open rows"
+        ["ar-4"],
+        "the agent rows nobody has started"
     );
     assert_eq!(on("", "epics"), ["ar-1"]);
     assert_eq!(

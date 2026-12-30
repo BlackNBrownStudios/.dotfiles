@@ -120,12 +120,10 @@ fn passes_at(p: Option<&Path>, t: i64) -> Option<Vec<(i64, Value)>> {
     )
 }
 
-/// The board feed's open agent rows with no session or PR on them (`BoardCount`: `open` less
-/// `started`); null while its groups are not known.
+/// The board feed's agent rows nobody has started (`BoardCount.open`); null while its groups are not known.
 fn not_worked(board: &Value) -> Value {
-    let n = |v: &Value| v.as_f64();
-    let rest = n(board.at("open")).zip(n(board.at("sorted").at("started")));
-    json::num_or_null(rest.map(|(open, started)| open - started))
+    let sorted = matches!(board.at("sorted"), Value::Obj(_));
+    json::num_or_null(board.at("open").as_f64().filter(|_| sorted))
 }
 
 /// The snapshot over `src`, or why the pipeline cannot be read.

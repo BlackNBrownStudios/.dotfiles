@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
 # The bar is the icon, then the agent rows not started, every org summed: `4 ready 60 blocked 14 scheduled`,
-# the three counts the human chose (2026-12-29). The hover leads with the Board, every open row in
-# four groups (those and started), with why rows are blocked and which start next by date, then the human's own
+# the three counts the human chose (2026-12-29). The hover leads with the Board, the open rows in
+# those three, then how many are worked on now, with why rows are blocked and which start next by date, then the human's own
 # rows, because the dropdown shows about 25 lines before it scrolls. Then one line per running sprint, the projects in flight, each with
 # its running work by category, one line naming the rest, and last the open rows: agent and human per
 # org, the 7-day flow, and each project's with its 7-day net.
@@ -96,8 +96,8 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
 read -r flying total errors ready blocked scheduled < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
   (.errors | length), (.board.sorted | .ready // "-", .blocked // "-", .scheduled // "-")] | @tsv' <<< "$raw")
 
-# The Board block: the open agent rows (what the OPEN columns add up to), then the groups that add
-# up to them, in hub's order, with the dated rows that start soonest, then why rows wait. The human's own rows and the epics are outside that total, so they come after it.
+# The Board block: the agent rows nobody has started (what the OPEN columns add up to), then the three groups that add
+# up to them, with the dated rows that start soonest, the rows worked on now, which are not open, then why rows wait. The human's own rows and the epics are outside that total, so they come after it.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
   def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
@@ -108,8 +108,8 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
       line("blocked"; $s.blocked),
       (if ($s.ends_on_you // 0) > 0 then "    " + ($s.ends_on_you | tostring | lpad(4)) + "  of these wait on you, themselves or behind another row" else empty end),
       line("scheduled"; $s.scheduled),
-      ($s.dates // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc)),
-      line("started"; $s.started)] | join("\n")) + "</tt>"),
+      ($s.dates // [] | .[] | "    " + (.at | esc) + "  " + (.id | esc) + "  " + (.title | cut(44) | esc))] | join("\n")) + "</tt>"),
+  "Worked on now: \(.board.sorted.started | n)",
   (.board.sorted.reasons // [] | select(length > 0)
     | "Why rows are blocked\n<tt>" + (map("    " + (.n | tostring | lpad(4)) + "  " + (.says | esc)) | join("\n")) + "</tt>"),
   "Your own rows: \(.board_human | n), epics: \(.board_epics | n)",
