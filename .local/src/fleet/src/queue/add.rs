@@ -521,7 +521,12 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         Ok(a) => a,
         Err(rc) => return rc,
     };
-    let sid = match running_sid(&a, &caller, crate::env_set("CLAUDE_CODE_SESSION_ID")) {
+    let sid = match running_sid(
+        &a,
+        &caller,
+        crate::env_set("CLAUDE_CODE_SESSION_ID"),
+        &crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default(),
+    ) {
         Ok(sid) => sid,
         Err(rc) => return rc,
     };
@@ -810,13 +815,18 @@ const EX_NO_SESSION: i32 = 2; // mechanism: the exit contract the item names
 /// --running add that is no board pull reads the calling claude (a pull started inside a claude would
 /// stamp that claude's session on the item it starts); a caller with no claude above it (a terminal, a script) has none to give.
 /// It runs first, so a plan's keep phase, its first write, is refused before anything is queued.
-fn running_sid(a: &Args, caller: &Caller, env: Option<String>) -> Result<String, i32> {
+fn running_sid(
+    a: &Args,
+    caller: &Caller,
+    env: Option<String>,
+    env_item: &str,
+) -> Result<String, i32> {
     if !a.running || caller.pull() {
         return Ok(env.unwrap_or_default());
     }
     let sid = claude_sid(caller, env);
     // A claude that works a queue item (its own, or AGENT_QUEUE_ITEM) has an owner to record, so it is no orphan.
-    let item = caller.works(&crate::env_set("AGENT_QUEUE_ITEM").unwrap_or_default());
+    let item = caller.works(env_item);
     if sid.is_empty() && caller.claude && item.is_empty() {
         addops::note("--running needs the calling agent's session (CLAUDE_CODE_SESSION_ID unset and none found above this process): run it from the session that works the item");
         return Err(EX_NO_SESSION);
@@ -1039,21 +1049,21 @@ mod tests {
             ..Args::default()
         };
         let agent = Caller::parse(r#"{"kind":"session","claude":true}"#);
-        assert_eq!(running_sid(&run, &agent, None), Err(2));
+        assert_eq!(running_sid(&run, &agent, None, ""), Err(2));
         assert_eq!(
-            running_sid(&run, &Caller::parse(""), None),
+            running_sid(&run, &Caller::parse(""), None, ""),
             Ok(String::new())
         );
         let held = Caller::parse(r#"{"kind":"session","claude":true,"item":"x"}"#);
-        assert_eq!(running_sid(&run, &held, None), Ok(String::new()));
+        assert_eq!(running_sid(&run, &held, None, ""), Ok(String::new()));
         let with = Caller::parse(r#"{"kind":"session","claude":true,"session":"c1"}"#);
-        assert_eq!(running_sid(&run, &with, None), Ok("c1".into()));
+        assert_eq!(running_sid(&run, &with, None, ""), Ok("c1".into()));
         let pull = Caller::parse(r#"{"kind":"dispatch"}"#);
-        assert_eq!(running_sid(&run, &pull, None), Ok(String::new()));
+        assert_eq!(running_sid(&run, &pull, None, ""), Ok(String::new()));
         let term = Caller::parse(r#"{"kind":"human"}"#);
-        assert_eq!(running_sid(&run, &term, None), Ok(String::new()));
+        assert_eq!(running_sid(&run, &term, None, ""), Ok(String::new()));
         let queued = Args::default();
-        assert_eq!(running_sid(&queued, &agent, None), Ok(String::new()));
+        assert_eq!(running_sid(&queued, &agent, None, ""), Ok(String::new()));
     }
 
     #[test]
