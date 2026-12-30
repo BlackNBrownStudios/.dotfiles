@@ -459,37 +459,36 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
-# ar-10535: the check counted every queued hold, so it paged on items no reap step moves (their own PR, stacked
-# after a PR, a plan chain with no rows). It now runs dispatch/heldrows.rs, the reap's own selection.
-# ar-11992: an item with its own PR goes back too, the PR kept on the item its row's promote reopens.
-@test "pipeline --check held: counts what a reap step returns, an item with its own PR or stacked after one included, and passes a chain with no rows (ar-10535, ar-12145)" {
+# ar-10535: the check once counted every queued hold, so it paged on items no reap step moves. ar-12145: that read an
+# exception in the reap as clean, so each exception stayed queued unseen. ar-12146: it counts every queued item with a hold.
+@test "pipeline --check held: counts every queued item with a hold, whatever its kind, and passes a desk turn and a running item (ar-10535, ar-12146)" {
   # r <slug> <hold> [extra json]: a queued item with a board row
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
-  # NEGATIVE CONTROLS: a plan chain with no rows, a desk turn, a running hold
-  items_stub "$(r base '' '{"open_pr":"o/game#3"}')" \
-    "$(item p1 queued high plan:x)" "$(item p2 queued high plan:x '{"hold":"after p1"}')" "$(item p3 queued high plan:x '{"hold":"after p2"}')" \
+  # NEGATIVE CONTROLS: no hold, a desk turn (it starts on the next release), a running hold
+  items_stub "$(r base '' '{"open_pr":"o/game#3"}')" "$(item p1 queued high plan:x)" \
     "$(r desk 'hold:unity (behind c, unity-build)')" \
     "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
-  # what a reap step returns: a wait after an item with an open PR (ar-12145), a far at:, a pending ask its row can carry,
-  # and each of the last two on an item with its own PR (ar-11992); the check names at most five
+  # what a reap step returns (a wait after an item with an open PR, a far at:, a pending ask its row can carry, each on an
+  # item with its own PR too), and what none does (a plan chain with no rows, a dated job); the check names at most five
   cat >> "$SANDBOX/items.jsonl" <<<"$(r stacked 'after base')
 $(r owned 'ask:k1=a+b (pending)' '{"pr":"o/game#1"}')
 $(r pr-at 'at:2099-01-01T09:00' '{"open_pr":"o/game#2"}')
 $(r far 'at:2099-01-01T09:00')
-$(r asked 'ask:k2=a+b (pending)')"
+$(r asked 'ask:k2=a+b (pending)')
+$(item p2 queued high plan:x '{"hold":"after p1"}')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '5 queued on the gate of its board row: stacked (after base), pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), owned (ask:k1=a+b (pending)), asked (ask:k2=a+b (pending))'
+  assert_output '6 queued with a hold: stacked (after base), owned (ask:k1=a+b (pending)), pr-at (at:2099-01-01T09:00), far (at:2099-01-01T09:00), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"
   slugs=$("$REPO_ROOT/.local/bin/fleet-dispatch" store held-queued --cut 4102444800 | sed 's/ .*//')
-  assert_equal "$(wc -l <<<"$slugs")" 5
-  for s in $slugs; do [[ $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
+  assert_equal "$(wc -l <<<"$slugs")" 6
+  for s in $slugs; do [[ $s == p2 || $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check held
   assert_failure 2
