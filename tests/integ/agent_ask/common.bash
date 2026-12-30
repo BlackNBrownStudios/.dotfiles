@@ -129,4 +129,3 @@ sheet_row() {
 
 # close_row <project>: the human ticks every row of the project's sheet.
 close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
-

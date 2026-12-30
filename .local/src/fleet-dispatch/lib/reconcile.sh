@@ -36,7 +36,7 @@ reap_reconcile() {
   return 0
 }
 
-# cancel_shaped_away -- a queued shaping item (route_rows `shape`) whose row reads closed by id (done, or dropped: a
+# cancel_shaped_away -- a queued shaping item (route's `shape`, routerows.rs) whose row reads closed by id (done, or dropped: a
 # split by hand, the human's drop) is cancelled as moot, its why the row's marker: its brief is to rewrite or split
 # a row no board shows open any more, so a start would only find that out, and left queued it reads as live work.
 # Only a queued one: a started item's session is the one shaping, and closes its own item. A row the id read does not
@@ -214,20 +214,6 @@ settle_other_answer() {
   # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet
   # (plan naur P4: no unfile on an answer).
   sheet_dead "$prof" "$p" "$id" "$g" "$why" "$board"
-}
-
-# sheet_dead <profile> <project> <row id> <dead gate> <why> <board json> -- a row on a dead #ask/ gate no answer will
-# settle joins its board's decision sheet, recommended sheet, the dead gate off in the same write, so the human decides
-# it with the rest: never a start, never a drop (only the human drops a row, P15), and never a row hidden for good on a
-# gate that cannot clear, which starved tripped on each pass (ar-1815, ar-7481, hc-1712, nc-175; ar-8874). A sheet that
-# will not take it leaves the gate for the next pass.
-sheet_dead() {
-  local prof=$1 p=$2 id=$3 g=$4 why=$5 board=$6
-  if sheet_join "$prof" "$p" "$id" sheet "$why" "$board" "$g"; then
-    logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
-  else
-    say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"
-  fi
 }
 
 settle_answered_gates() {
@@ -574,9 +560,6 @@ plan_fix_row() {
   # 3: an open twin, or the item that owns its cause holds it; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
-
-# inbox_plan_items -- queues a shaping item for each size L or #plan Inbox line (fleet src/dispatch/inboxplan.rs).
-inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :; }
 
 # epic_verify_task <profile> <project> <epic id> <title> <evidence dir> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.

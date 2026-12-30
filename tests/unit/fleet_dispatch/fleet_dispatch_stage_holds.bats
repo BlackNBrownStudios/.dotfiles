@@ -195,16 +195,23 @@ setup_rows() {
 @test "exits_pass: promote free, the pass routes its record, queues its Inbox plans and records the KPI after route; promote held, it does neither and records before (ar-8999)" {
   local calls="$SANDBOX/exits.calls"
   row_state_write() { echo "row_state_write $*" >> "$calls"; }
-  route_rows() { echo "route_rows $*" >> "$calls"; }
-  inbox_plan_items() { echo inbox_plan_items >> "$calls"; }
+  # route's moves and the Inbox plans are store ops (routerows.rs, inboxplan.rs): stand in for those two
+  local route_rc=0
+  dispatch_store() {
+    case "$1" in
+      route-rows) echo "route_rows ${*:2}" >> "$calls"; return "$route_rc" ;;
+      inbox-plan-items) echo inbox_plan_items >> "$calls" ;;
+      *) "$SPLIT_BIN/fleet-dispatch" store "$@" ;;
+    esac
+  }
   routed_record() { echo routed_record >> "$calls"; }
   hold_stages
   : > "$calls"
   run exits_pass
   assert_success
-  assert_equal "$(cat "$calls")" "row_state_write --no-record"$'\n'"route_rows $ROW_STATE"$'\ninbox_plan_items\nrouted_record'
+  assert_equal "$(cat "$calls")" "row_state_write --no-record"$'\n'"route_rows --file $ROW_STATE"$'\ninbox_plan_items\nrouted_record'
   # route's rc is the pass's, and the pass still records
-  route_rows() { echo "route_rows $*" >> "$calls"; return 1; }
+  route_rc=1
   : > "$calls"
   run exits_pass
   assert_failure

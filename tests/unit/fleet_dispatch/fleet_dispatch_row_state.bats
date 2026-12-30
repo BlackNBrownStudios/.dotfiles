@@ -343,19 +343,7 @@ route_board() {
   # NEGATIVE CONTROL: a shaping item for any other plan rule splits or rewrites the row and never drops it
   run grep -c 'agent-queue drop' "$(qitem queued gd-2)"
   assert_output 0
-  # a row an open row gates #after/ on keeps its id even as a duplicate: a drop would remove the id the gate reads
-  run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
-  assert_output --partial 'keep its id'
-  refute_output --partial 'agent-queue drop'
-  # agent-queue's clear_shaping_row (fleet src/queue/setrows.rs SHAPE_LEAD, ar-8899) finds the paragraph by this lead: reword one and the other with it
-  assert_output --regexp '^Shape agent row gd-1 of game, '
-  # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
-  assert_output --partial 'a split: agent-queue move gd-1 done --status ok'
-  # the judge reads a brief cut to the loaded DISPATCH_DETAIL_CHARS, so the session is told that limit, read from it, not copied (ar-11438)
-  assert_output --partial "The judge reads only the first $DISPATCH_DETAIL_CHARS characters of a brief, so put goal, do and check inside them"
-  # NEGATIVE CONTROL: the value is the loaded one, so a changed limit shows in the text
-  DISPATCH_DETAIL_CHARS=123 run shape_brief game gd-2 - 'judge: bundle: r' 'fix(game): two tasks in one'
-  assert_output --partial 'the first 123 characters of a brief'
+  # the brief of a gated duplicate, which keeps its id, is routerows.rs's test a_gated_row_is_shaped_in_place_and_an_ask_by_an_ask
 }
 
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {
@@ -396,8 +384,8 @@ route_board() {
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  grep -qxF 'agent-ask line sheet1 gr-5 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a second device run' "$NOTES_FIXTURE/calls.log" ||
-    fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qF ' - gr-5 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a second device run' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   grep -q '#ask/sheet1/line <!-- id:gr-5 -->' "$NOTES_FIXTURE/rows.game.agent"
   run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -953,15 +941,15 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
   assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
   [ ! -s "$calls" ] || fail "the dry run settled: $(cat "$calls")"
-  run cmd_route
+  # the settle move is the entry's route-settle (settle.sh route_settle), which route runs with the rows it settles
+  run route_settle ' game:gs-1 game:gs-2'
   assert_success
-  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
   # A sweep that settles nothing (a row inside its grace) says nothing.
   unstart_orphans() { echo unstart_orphans >> "$calls"; }
   : > "$calls"
-  run cmd_route
+  run route_settle ' game:gs-1 game:gs-2'
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
   refute_output --partial 'settled'
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
@@ -971,6 +959,7 @@ stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
   run cmd_route
   exec {held}>&-
   assert_success
+  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line --partial 'a reap holds '
   assert_line --partial ' game:gs-1 game:gs-2'
   [ ! -s "$calls" ] || fail "route settled under a held .reap: $(cat "$calls")"

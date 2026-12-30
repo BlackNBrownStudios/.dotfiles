@@ -208,15 +208,23 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
+  # capabilities.md's reader (capability_keys), which the entry no longer sources
+  source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
-# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
+# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs, routerows.rs, judging.rs), by the name a case calls: each
 # runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
 dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
 cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
 cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
+cmd_route() { "$REPO_ROOT/.local/bin/fleet-dispatch" route "$@"; }
+# latest_verdicts -> the verdict in force on each row, a JSON line each (records.rs, the `verdicts` read).
+latest_verdicts() { "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts; }
+# policy_sig -> the sig a verdict made now carries; judge <rows> -- the judge's calls for those rows (judging.rs).
+policy_sig() { dispatch_store policy-sig; }
+judge() { (walk_env; dispatch_store judge ${JUDGE_NOWAIT:+--nowait 1} <<<"$1"); }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -522,9 +530,8 @@ trainee_repo() {
 }
 
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
-# prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
-# ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
-# closes it; answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
+# prints an ask; post writes a pending ask from its flags, a "Decision sheet:" question as sheet<N> and any other as
+# rep<N>, and prints its id (line and drop run agent-ask's code in process, sheet.rs, over the same files); answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
 # the human's answer alone. Every call but show, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
@@ -538,10 +545,6 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
-drop) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) echo "agent-ask $*" >> "$L"; f="$d/$2.md"; shift 2
-  grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
@@ -856,15 +859,6 @@ picks() {
 
 # all_open -> candidates without the judged filter: every open, eligible row.
 all_open() { VERDICTS=/dev/null cmd_candidates; }
-
-# latest_verdicts -> the latest verdict in force per row, a JSON line each (`store latest-verdicts`): a
-# skip older than DISPATCH_SKIP_TTL_HOURS (0: none expires) and a row past its tries read as the walk reads them.
-latest_verdicts() {
-  [ -f "$VERDICTS" ] || return 0
-  local cut=''
-  [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || cut=$(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 ))
-  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$cut" 2>/dev/null
-}
 
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
 unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }
