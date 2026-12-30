@@ -130,7 +130,7 @@ fn a_state_lists_the_moves_that_leave_it_and_a_stale_snapshot_says_how_old() {
         (tiles[0].label.full(), tiles[0].value.full(), tiles[0].tone),
         ("Snapshot age", "3h", Tone::Bad)
     );
-    assert_eq!(tiles[0].sub[0].text.full(), "as of 09:41");
+    assert_eq!(tiles[0].sub[0].text.full(), "stale, as of 09:41");
     // NEGATIVE CONTROL: a rail that has not been read draws no snapshot note.
     r.reading = true;
     let words = said(&head(&r, Pick::Node(node_at(&r, "queued"))));

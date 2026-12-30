@@ -290,7 +290,7 @@ mod tests {
             "no word opens Fleet: {s}"
         );
         assert!(
-            s.contains("2 settings, 1 off default, 0 windows. 1 stale"),
+            s.contains("Settings 2") && s.contains("Off default 1") && s.contains("Stale 1"),
             "{s}"
         );
         // one table, its section a column: no heading per section

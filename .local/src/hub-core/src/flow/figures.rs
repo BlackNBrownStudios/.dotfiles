@@ -36,13 +36,20 @@ fn snapshot(r: &Rail) -> Option<Part> {
         }],
     };
     let Some(age) = &r.age else {
-        return r.stale.then(|| tile("unknown", Tone::Bad, vec![]));
+        return r
+            .stale
+            .then(|| tile("unknown", Tone::Bad, vec![Run::new("stale", Tone::Dim)]));
     };
-    let at = r
-        .as_of
-        .as_ref()
-        .map(|a| vec![Run::new(&format!("as of {a}"), Tone::Dim)])
-        .unwrap_or_default();
+    let said = match (&r.as_of, r.stale) {
+        (Some(a), true) => format!("stale, as of {a}"),
+        (Some(a), false) => format!("as of {a}"),
+        (None, true) => "stale".to_string(),
+        (None, false) => String::new(),
+    };
+    let at = (!said.is_empty())
+        .then(|| Run::new(&said, Tone::Dim))
+        .into_iter()
+        .collect();
     let tone = if r.stale { Tone::Bad } else { Tone::Plain };
     Some(tile(age.full(), tone, at))
 }
