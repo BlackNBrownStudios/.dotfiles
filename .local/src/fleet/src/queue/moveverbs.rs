@@ -805,9 +805,16 @@ fn trainee_outcome(
 }
 
 /// The cause a move files: the one its mover passed, else `deferred` for an item put back in the queue behind an
-/// `at:` hold (a timed wait the run chose, e.g. a proof chain: UNRATED_CAUSES, so no redo counts against the pair).
-fn deferred_cause<'a>(to: &str, cause: &'a str, tags: &str) -> &'a str {
-    if to == "queued" && cause.is_empty() && tags.split_whitespace().any(|t| t.starts_with("at:")) {
+/// `at:` hold still ahead of `now` (UTC `Z` stamp): a timed wait the run chose, e.g. a proof chain
+/// (UNRATED_CAUSES), so no redo counts against the pair. A stale or unreadable `at:` tag holds nothing, so a run
+/// that died on an item whose time has passed is still a redo.
+fn deferred_cause<'a>(to: &str, cause: &'a str, tags: &str, queued: &str, now: &str) -> &'a str {
+    let ahead = to == "queued"
+        && cause.is_empty()
+        && super::items::at_ready(tags, Some(queued))
+            .iter()
+            .any(|t| t.as_str() > now);
+    if ahead {
         "deferred"
     } else {
         cause
@@ -840,7 +847,13 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         .flatten()
         .unwrap_or_else(|| mv.dest.clone());
     println!("{}: {} -> {}", m.slug, mv.from, m.to);
-    let cause = deferred_cause(&m.to, &m.cause, &store::field(&dest, "tags"));
+    let cause = deferred_cause(
+        &m.to,
+        &m.cause,
+        &store::field(&dest, "tags"),
+        &store::field(&dest, "queued"),
+        &clock::utc_z(clock::now_f64() as i64),
+    );
     let filed = lane_outcome(
         ends,
         &mv.run,
@@ -1326,16 +1339,22 @@ mod tests {
     #[test]
     fn a_requeue_behind_an_at_hold_is_unrated() {
         let e = ends();
-        let cause = deferred_cause("queued", "", "urgent at:2026-12-31T09:00");
+        let now = "2026-12-30T08:00:00Z";
+        let dc = |to: &str, cause: &'static str, tags: &str| {
+            deferred_cause(to, cause, tags, "2026-12-30T07:59:00Z", now)
+        };
+        let cause = dc("queued", "", "urgent at:2099-12-31T09:00");
         assert_eq!(cause, "deferred");
         assert_eq!(
             lane_outcome(&e, "r1", "running", "queued", "", "", cause, "", ""),
             Some(("unrated".into(), "deferred".into(), String::new()))
         );
-        // no at: hold, a cause the mover named, or another destination: unchanged
-        assert_eq!(deferred_cause("queued", "", "urgent"), "");
-        assert_eq!(deferred_cause("queued", "fix-ci", "at:09:30"), "fix-ci");
-        assert_eq!(deferred_cause("review", "", "at:09:30"), "");
+        // no hold, a stale or unreadable hold (a run that died after its time), a named cause, another destination
+        assert_eq!(dc("queued", "", "urgent"), "");
+        assert_eq!(dc("queued", "", "at:2000-01-01T09:00"), "");
+        assert_eq!(dc("queued", "", "at:soon"), "");
+        assert_eq!(dc("queued", "fix-ci", "at:2099-12-31T09:00"), "fix-ci");
+        assert_eq!(dc("review", "", "at:2099-12-31T09:00"), "");
         assert_eq!(
             lane_outcome(&e, "r1", "running", "queued", "", "", "", "", ""),
             Some(("redo".into(), "requeue".into(), String::new()))
