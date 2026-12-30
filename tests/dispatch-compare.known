@@ -1,2 +1,3 @@
 # The differences between the bash and the Rust fleet-dispatch that are meant: <case regex> TAB <file regex> TAB <why>.
 # Read by tests/dispatch-compare.py, which fails on a line here that matches nothing. Deleted with it by P239.
+^fleet_dispatch_restore\.bats: restore keeps a record that grew during its walk	^(fixture/calls\.log|last command)$	the Rust walks the panes the record held when it began; a pane added mid-walk keeps the record and is reopened by the next walk, which is what the case asserts (the bash happened to reach it in the same one)

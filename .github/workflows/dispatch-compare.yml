@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # the judge downloads this run's captures
 
 concurrency:
   group: dispatch-compare-${{ github.ref }}
@@ -65,7 +66,7 @@ jobs:
           retention-days: 3
 
   compare:
-    name: bash against Rust (${{ matrix.part }}/6)
+    name: capture (${{ matrix.part }}/6)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -94,7 +95,7 @@ jobs:
           path: .compare/bin-head
       # In the container, so the base worktree's git paths are the ones its tests see. The head is a worktree too:
       # the capture appends its hook to common.bash, and this checkout stays as it is.
-      - name: Compare
+      - name: Capture both
         env:
           PART: ${{ matrix.part }}
         run: |
@@ -118,6 +119,30 @@ jobs:
             echo "== $run"
             python3 tests/dispatch-compare.py capture ".compare/$tree" ".compare/out-$run" "${files[@]}"
           done
-          python3 tests/dispatch-compare.py diff .compare/out-base .compare/out-again .compare/out-head tests/dispatch-compare.known
           RUN
           tests/docker.sh --run bash .compare/run.sh "$PART"
+          tar -C .compare -czf ".compare/captures-$PART.tgz" out-base out-again out-head
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        timeout-minutes: 5
+        with:
+          name: captures-${{ matrix.part }}
+          path: .compare/captures-${{ matrix.part }}.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  # One judge over every part's captures: a known line is stale only when it matches nothing in any of them.
+  judge:
+    name: the differences
+    needs: compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 2
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'captures-*' --dir .compare
+          for f in .compare/captures-*/*.tgz; do tar -C .compare -xzf "$f"; done
+          python3 tests/dispatch-compare.py diff .compare/out-base .compare/out-again .compare/out-head tests/dispatch-compare.known

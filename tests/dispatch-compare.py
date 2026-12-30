@@ -9,6 +9,10 @@
 A bats case asserts a few facts. This compares all of them: the last command's exit and output, every file the case
 left in its sandbox (the stores, the journal), and every call its stubs logged. BASE and AGAIN are two runs of main's
 tree, HEAD one of this branch's. A file that differs between BASE and AGAIN is unstable and not judged; the count is printed.
+A stub's read calls are left out (READS): how often a version reads is its own business, what it read shows in the rest.
+
+A case whose head ran into a function not ported yet (UNPORTED) has no answer to compare: it is counted under that
+function's name, and still fails the run.
 
 KNOWN holds the differences that are meant, one a line: `<case regex> TAB <file regex> TAB <why>`. A line that
 matches nothing fails too, so the list only holds what is true.
@@ -41,10 +45,16 @@ NORMAL = [
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"), "UUID"),
     (re.compile(r"\b20\d\d-\d\d-\d\d[T ]\d\d:\d\d(:\d\d)?(\.\d+)?(Z|[+-]\d\d:?\d\d)?"), "TIME"),
     (re.compile(r"\b20\d{6}-\d{6}\b"), "STAMP"),
-    (re.compile(r"\b1[789]\d{8}(\.\d+)?\b"), "EPOCH"),
+    (re.compile(r"(?<!\d)1[789]\d{8}(\d{3}|\d{6}|\d{9}|\.\d+)?(?!\d)"), "EPOCH"),
     (re.compile(r"\b\d\d:\d\d(:\d\d)?\b"), "CLOCK"),
     (re.compile(r"\btmp\.[A-Za-z0-9]{6,}\b"), "TMP"),
+    (re.compile(r"(?<=/sessions/)\d+(?=\.json)|(?<=\"pid\":)\d+"), "PID"),
+    (re.compile(r"(?<=\.agent/asks/)([\w-]+)/[A-Za-z0-9]{6}(?=\.md)"), r"\1/ASK"),
 ]
+
+READS = re.compile(r"notes (--profile \S+ )?(board --json|log --days|projects|ptask \S+ (--owner \S+ )?list)|"
+                   r"systemctl --user show |agentctl enabled ")
+UNPORTED = re.compile(r"(\w+): command not found|not yet implemented: (\S+ \w+)")
 
 
 def normal(text, roots):
@@ -76,7 +86,10 @@ def load_case(d):
             elif m.isfile():
                 data = tar.extractfile(m).read()
                 if b"\0" not in data:
-                    out[path] = out.get(path, []) + lines(normal(data.decode("utf-8", "replace"), roots))
+                    rows = lines(normal(data.decode("utf-8", "replace"), roots))
+                    if path == "fixture/calls.log":
+                        rows = [row for row in rows if not READS.match(row)]
+                    out[path] = out.get(path, []) + rows
     return name, out
 
 
@@ -84,6 +97,16 @@ def load_captures(root):
     dirs = [os.path.join(root, f, n) for f in sorted(os.listdir(root)) for n in os.listdir(os.path.join(root, f))]
     with concurrent.futures.ThreadPoolExecutor() as pool:
         return {(d.split("/")[-2], name): out for d, (name, out) in zip(dirs, pool.map(load_case, dirs))}
+
+
+def unported(head):
+    """{case: the first function its head side ran into that nobody ported yet}."""
+    out = {}
+    for case, files in head.items():
+        hits = (UNPORTED.search(row) for path in sorted(files) for row in files[path])
+        if hit := next(filter(None, hits), None):
+            out[case] = hit[1] or hit[2]
+    return out
 
 
 def compare(base, again, head):
@@ -128,7 +151,8 @@ def diff(base, again, head, known_path):
     known = read_known(known_path)
     sides = [load_captures(p) for p in (base, again, head)]
     found, unstable, alone = compare(*sides)
-    left, stale = unlisted(found, known)
+    waits = unported(sides[2])
+    left, stale = unlisted([x for x in found if x[0] not in waits], known)
     for (file, name), path, gone, new in left:
         print(f"\n{file}: {name}\n  {path}")
         for mark, rows in (("-", gone), ("+", new)):
@@ -143,11 +167,14 @@ def diff(base, again, head, known_path):
     by = collections.Counter(path for _, path, _, _ in left)
     print("\ndispatch-compare: " + ", ".join(f"{n} {p}" for p, n in by.most_common(15)))
     both = len(sides[0].keys() & sides[2].keys())
-    print(f"dispatch-compare: {both} cases on both, {len(found)} differences, {len(found) - len(left)} known, "
-          f"{len(left)} not, {unstable} unstable files not judged, {len(alone)} cases on one side only")
+    names = collections.Counter(waits.values()).most_common()
+    print(f"dispatch-compare: {len(waits)} cases wait on a function not ported yet: "
+          + (", ".join(f"{n} {name}" for name, n in names) or "none"))
+    print(f"dispatch-compare: {both} cases on both, {len({x[0] for x in left})} differ in {len(left)} files no known line "
+          f"covers, {unstable} unstable files not judged, {len(alone)} cases on one side only")
     if not both:
         sys.exit("dispatch-compare: no case ran on both sides, so nothing was compared")
-    return 1 if left or stale else 0
+    return 1 if left or stale or waits else 0
 
 
 def capture(tree, out, files):
@@ -171,7 +198,7 @@ def capture(tree, out, files):
         for f, r in zip(files, pool.map(run, files)):
             bad = [x for x in r.stdout.split("\n") if x.startswith("not ok")]
             print(f"{f}: {len(re.findall(r'^ok ', r.stdout, re.M))} ok, {len(bad)} not ok", *bad, sep="\n  ")
-            if not os.path.isdir(os.path.join(out, f)):
+            if "1..0" not in r.stdout.split("\n") and not os.path.isdir(os.path.join(out, f)):
                 sys.exit(f"dispatch-compare: {f} left no capture\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
 
 
@@ -187,6 +214,11 @@ def compare_self_test():
     known = [(re.compile("a case"), re.compile("^journal$"), "why", 1), (re.compile("gone"), re.compile("."), "why", 2)]
     left, stale = unlisted(found, known)
     assert [x[1] for x in left] == ["extra"] and [k[3] for k in stale] == [2]
+    assert unported({c: {"journal": ["x.sh: line 3: gate: command not found"]}, ("f", "b"): {"j": ["gate"]}}) == {c: "gate"}
+    assert unported({c: {"last command": ["not yet implemented: P231 cmd_reap"]}}) == {c: "P231 cmd_reap"}
+    assert READS.match("notes --profile bnb ptask game --owner agent list") and not READS.match("notes ptask game add x")
+    paths = "h/.agent/asks/game/p3Gvz3.md h/sessions/791.json srt-ses_eval1798660442589546320.json"
+    assert normal(paths, ["", ""]) == "h/.agent/asks/game/ASK.md h/sessions/PID.json srt-ses_evalEPOCH.json", normal(paths, ["", ""])
     text = "at 2026-12-30T10:00:00Z 1798647006 /sb/x 0015584f-4913-4b71-9881-61d52ecea953 10:22"
     assert normal(text, ["/sb", ""]) == "at TIME EPOCH SANDBOX/x UUID CLOCK", normal(text, ["/sb", ""])
     assert normal("exec /t/sb\\ x/bin/a", ["/t/sb x", ""]) == "exec SANDBOX/bin/a"
