@@ -111,7 +111,7 @@ impl Read1 {
     }
 }
 
-/// A header line's key and value, as fm_get reads one: the key up to the first colon (never empty),
+/// A header line's key and value, as the header reader reads one: the key up to the first colon (never empty),
 /// the value after it with its leading spaces dropped.
 fn hdr(line: &str) -> Option<(&str, &str)> {
     let i = line.find(':').filter(|&i| i > 0)?;

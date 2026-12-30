@@ -66,38 +66,43 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
     let Some(tmp) = ctx.scratch(true) else {
         return 1;
     };
-    let dir = &tmp.0;
-    // Each block collapses to one fixed line of its kind, so blocks that differ merge as unchanged text.
     let mut sides = Vec::new();
     for (n, f) in [("base", b), ("ours", o), ("theirs", t)] {
-        let s = read(f);
-        let mut out = Vec::new();
-        let mut skip = false;
-        for l in records(&s) {
-            if let Some(k) = block(l, "START") {
-                out.push(format!("<!-- {k}:BLOCK -->"));
-                skip = true;
-            } else if skip && block(l, "END").is_some() {
-                skip = false;
-            } else if !skip {
-                out.push(l.to_string());
-            }
-        }
-        let p = dir.join(n);
-        let _ = std::fs::write(
-            &p,
-            lines_of(&out.iter().map(String::as_str).collect::<Vec<_>>()),
-        );
+        let p = tmp.0.join(n);
+        let _ = std::fs::write(&p, collapse(&read(f)));
         sides.push(p);
     }
     let merged = clean(&sides[0], &sides[1], &sides[2]);
     drop(tmp);
     let Some(merged) = merged else { return 1 };
-    // Put the blocks back, in order: each kind's n-th block from this side, or from the other side when only it
-    // holds one (the first STATUS note written there); a placeholder neither side fills is a conflict.
-    let mut blk: HashMap<(usize, &str, usize), String> = HashMap::new();
     let (os, ts) = (read(o), read(t));
-    for (fi, s) in [(1, &os), (2, &ts)] {
+    match restore(&merged, &blocks_of([&os, &ts])) {
+        Some(out) => put(o, out.as_bytes()),
+        None => 1,
+    }
+}
+
+/// Each block collapsed to one fixed line of its kind, so blocks that differ merge as unchanged text.
+fn collapse(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for l in records(s) {
+        if let Some(k) = block(l, "START") {
+            out.push(format!("<!-- {k}:BLOCK -->"));
+            skip = true;
+        } else if skip && block(l, "END").is_some() {
+            skip = false;
+        } else if !skip {
+            out.push(l.to_string());
+        }
+    }
+    lines_of(&out.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// Each side's blocks, keyed by (side 1 or 2, kind, n-th block of that kind), each with its lines.
+fn blocks_of<'a>(sides: [&'a str; 2]) -> HashMap<(usize, &'a str, usize), String> {
+    let mut blk = HashMap::new();
+    for (fi, s) in [(1, sides[0]), (2, sides[1])] {
         let mut c: HashMap<&str, usize> = HashMap::new();
         let mut at = None;
         for l in records(s) {
@@ -107,7 +112,7 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
                 at = Some((fi, k, *n));
             }
             if let Some(id) = at {
-                let e = blk.entry(id).or_default();
+                let e: &mut String = blk.entry(id).or_default();
                 e.push_str(l);
                 e.push('\n');
                 if block(l, "END").is_some() {
@@ -116,9 +121,15 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
             }
         }
     }
+    blk
+}
+
+/// The blocks put back into the merge, in order: each kind's n-th block from this side, or from the other side when
+/// only it holds one (the first STATUS note written there); `None` when a placeholder neither side fills, a conflict.
+fn restore<'a>(merged: &'a str, blk: &HashMap<(usize, &'a str, usize), String>) -> Option<String> {
     let mut u: HashMap<&str, usize> = HashMap::new();
     let mut out = String::new();
-    for l in records(&merged) {
+    for l in records(merged) {
         let k = l
             .strip_prefix("<!-- ")
             .and_then(|r| r.strip_suffix(":BLOCK -->"));
@@ -126,10 +137,7 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
             Some(k) => {
                 let j = u.entry(k).or_default();
                 *j += 1;
-                match blk.get(&(1, k, *j)).or_else(|| blk.get(&(2, k, *j))) {
-                    Some(b) => out.push_str(b),
-                    None => return 1,
-                }
+                out.push_str(blk.get(&(1, k, *j)).or_else(|| blk.get(&(2, k, *j)))?);
             }
             None => {
                 out.push_str(l);
@@ -137,7 +145,7 @@ fn derived(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
             }
         }
     }
-    put(o, out.as_bytes())
+    Some(out)
 }
 
 /// The kind (`AUTO` or `STATUS`) of a line that opens with `<!-- <kind>:<edge>`.
@@ -158,31 +166,13 @@ fn block<'a>(l: &'a str, edge: &str) -> Option<&'a str> {
 /// syncs added one line each at the end, a text conflict. The row test is `agent-core settings row-ok`'s shape, less
 /// the type, which needs the registry.
 fn overrides(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
-    let digits =
-        |s: &str, empty: bool| (empty || !s.is_empty()) && s.bytes().all(|c| c.is_ascii_digit());
-    let key_ok = |k: &str| {
-        k.split_once('.').is_some_and(|(a, r)| {
-            a.bytes().next().is_some_and(|c| c.is_ascii_lowercase())
-                && a.bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
-                && !r.is_empty()
-                && r.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
-        })
-    };
     let texts = [read(b), read(o), read(t)];
     let mut rows: [HashMap<String, String>; 3] = Default::default();
     let mut raw: [HashSet<&str>; 3] = Default::default();
     let (mut ids, mut rawl) = (Vec::new(), Vec::new());
     for (f, s) in texts.iter().enumerate() {
         for l in records(s).filter(|l| !l.is_empty()) {
-            let x: Vec<&str> = l.split('|').collect();
-            if x.len() == 5 && key_ok(x[0]) && digits(x[2], false) && digits(x[3], true) {
-                let id = if x[3].is_empty() {
-                    format!("{}|", x[0])
-                } else {
-                    format!("{}|{}", x[0], x[2])
-                };
+            if let Some(id) = row_id(l) {
                 if f > 0 && !rows[1].contains_key(&id) && !rows[2].contains_key(&id) {
                     ids.push(id.clone());
                 }
@@ -220,7 +210,38 @@ fn overrides(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
         rawl.into_iter()
             .filter(|l| (raw[1].contains(l) && raw[2].contains(l)) || !raw[0].contains(l)),
     );
-    // LC_ALL=C sort -t'|' -k1,1 -k3,3n, then whole lines; then `awk NF` drops blank ones.
+    out.retain(|l| l.contains(|c| c != ' ' && c != '\t'));
+    sort_rows(&mut out);
+    put(o, &lines_of(&out))
+}
+
+/// A row's id: `<key>|` for a standing override, `<key>|<start>` for a window; `None` for a line that is no row.
+fn row_id(l: &str) -> Option<String> {
+    let digits =
+        |s: &str, empty: bool| (empty || !s.is_empty()) && s.bytes().all(|c| c.is_ascii_digit());
+    let key_ok = |k: &str| {
+        k.split_once('.').is_some_and(|(a, r)| {
+            a.bytes().next().is_some_and(|c| c.is_ascii_lowercase())
+                && a.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
+                && !r.is_empty()
+                && r.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+        })
+    };
+    let x: Vec<&str> = l.split('|').collect();
+    if !(x.len() == 5 && key_ok(x[0]) && digits(x[2], false) && digits(x[3], true)) {
+        return None;
+    }
+    Some(if x[3].is_empty() {
+        format!("{}|", x[0])
+    } else {
+        format!("{}|{}", x[0], x[2])
+    })
+}
+
+/// LC_ALL=C sort -t'|' -k1,1 -k3,3n, then whole lines.
+fn sort_rows(out: &mut [&str]) {
     let num = |l: &str| {
         let f = l.split('|').nth(2).unwrap_or("").trim_start();
         let (neg, f) = f.strip_prefix('-').map_or((false, f), |r| (true, r));
@@ -233,12 +254,10 @@ fn overrides(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, _path: &str) -> i32 {
             n
         }
     };
-    out.retain(|l| l.contains(|c| c != ' ' && c != '\t'));
     out.sort_by(|a, b| {
         let key = |l: &str| l.split('|').next().unwrap_or("").to_string();
         key(a).cmp(&key(b)).then(num(a).cmp(&num(b))).then(a.cmp(b))
     });
-    put(o, &lines_of(&out))
 }
 
 /// `note` (ar-4023, ar-6890): a day's wind-down note, or the notes store's continuous log (a `### <YYYY-MM-DD>`
@@ -252,21 +271,6 @@ fn note(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
         return put(o, m.as_bytes());
     }
     let day = path.starts_with("journal/summaries/continuous/");
-    let hdr = |l: &str| {
-        if !day {
-            return l.starts_with("# Session wrap-up");
-        }
-        let d = l.as_bytes();
-        l.starts_with("### ")
-            && d.len() >= 14
-            && d[4..14].iter().enumerate().all(|(i, c)| {
-                if i == 4 || i == 7 {
-                    *c == b'-'
-                } else {
-                    c.is_ascii_digit()
-                }
-            })
-    };
     let ours = read(o);
     let mut lead = records(&ours).last().is_some_and(live);
     let mut out = ours.clone();
@@ -279,16 +283,7 @@ fn note(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
         HashMap::<String, usize>::new(),
     );
     for (f, s) in [read(b), ours, read(t)].iter().enumerate() {
-        let mut blocks: Vec<String> = Vec::new();
-        for l in records(s) {
-            if blocks.is_empty() || hdr(l) {
-                blocks.push(String::new());
-            }
-            let cur = blocks.last_mut().expect("pushed above");
-            cur.push_str(l);
-            cur.push('\n');
-        }
-        for blk in blocks {
+        for blk in note_blocks(s, day) {
             let k = format!("{}\n", blk.trim_end_matches('\n'));
             if !live(&k) {
                 continue;
@@ -311,6 +306,35 @@ fn note(_ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> i32 {
         }
     }
     put(o, out.as_bytes())
+}
+
+/// A note's blocks, each opening at a header: `# Session wrap-up`, or `### <YYYY-MM-DD>` in the continuous log (`day`).
+fn note_blocks(s: &str, day: bool) -> Vec<String> {
+    let hdr = |l: &str| {
+        if !day {
+            return l.starts_with("# Session wrap-up");
+        }
+        let d = l.as_bytes();
+        l.starts_with("### ")
+            && d.len() >= 14
+            && d[4..14].iter().enumerate().all(|(i, c)| {
+                if i == 4 || i == 7 {
+                    *c == b'-'
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+    };
+    let mut blocks: Vec<String> = Vec::new();
+    for l in records(s) {
+        if blocks.is_empty() || hdr(l) {
+            blocks.push(String::new());
+        }
+        let cur = blocks.last_mut().expect("pushed above");
+        cur.push_str(l);
+        cur.push('\n');
+    }
+    blocks
 }
 
 /// `lesson` (ar-6684): every session appends a bullet to its project's lessons file, so two hosts' appends clash at

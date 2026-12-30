@@ -105,6 +105,26 @@ impl Sheet {
         field(&slugs.iter().map(|s| &s[6..]).collect::<Vec<_>>().join(" "))
     }
 
+    /// One line's part in a file's briefs: a row line makes it the current row (a box with no id under a row is a
+    /// step of it), and the first phase line under the current row is its brief, unless a plan phase took the row.
+    fn brief_line<'a>(&self, l: &'a str, cur: &mut &'a str, brief: &mut HashMap<&'a str, &'a str>) {
+        if self.boxed.is_match(l) {
+            match self.row_id(l) {
+                Some(id) => *cur = id,
+                None if l.starts_with('-') => *cur = "",
+                None => {}
+            }
+        }
+        if !cur.is_empty() && self.taken.is_match(l) {
+            brief.remove(*cur);
+        }
+        if !cur.is_empty() && l.starts_with([' ', '\t']) && !brief.contains_key(*cur) {
+            if let Some(Some((a, _))) = self.phase.captures(l).map(|g| g[0]) {
+                brief.insert(*cur, &l[a..]);
+            }
+        }
+    }
+
     /// The rows of one project file renumbered: a row of the first parent (`one`) that stands in the merge (`three`)
     /// under an id neither parent has, where the second parent took the old id too, in any file of the project
     /// (`two`, git grep's `--heading` output, each file after a `<head>` line). Ids anywhere on the line are masked
@@ -122,22 +142,7 @@ impl Sheet {
                     cur = "";
                     continue;
                 }
-                if self.boxed.is_match(l) {
-                    // A box with no id under a row is a step of it.
-                    match self.row_id(l) {
-                        Some(id) => cur = id,
-                        None if l.starts_with('-') => cur = "",
-                        None => {}
-                    }
-                }
-                if !cur.is_empty() && self.taken.is_match(l) {
-                    brief[fi].remove(cur);
-                }
-                if !cur.is_empty() && l.starts_with([' ', '\t']) && !brief[fi].contains_key(cur) {
-                    if let Some(Some((a, _))) = self.phase.captures(l).map(|g| g[0]) {
-                        brief[fi].insert(cur, &l[a..]);
-                    }
-                }
+                self.brief_line(l, &mut cur, &mut brief[fi]);
                 let Some(id) = self.row_id(l) else { continue };
                 let k = self.any_id.replace(l, "#", true);
                 match fi {

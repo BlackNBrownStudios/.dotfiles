@@ -149,10 +149,6 @@ fn item_state(p: &str) -> Option<(&str, &str)> {
     (name.len() > 3 && name.ends_with(".md")).then_some((state, name))
 }
 
-fn name_of(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
-}
-
 /// state_rank: queued 0, running 1, review 2 (the worker's move past dispatch's, ar-3439), done 3.
 fn state_rank(p: &str) -> Option<u8> {
     [
@@ -200,7 +196,7 @@ fn move_winner(ctx: &Ctx, rf: &str, mb: &str, name: &str, paths: &[String]) -> O
     if hp == rp
         || paths
             .iter()
-            .any(|q| name_of(q) == name && *q != hp && *q != rp && *q != bp)
+            .any(|q| agent_core::caller::base(q) == name && *q != hp && *q != rp && *q != bp)
     {
         return None;
     }
@@ -248,56 +244,10 @@ fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
     if paths.is_empty() {
         return None;
     }
-    // (name, side, path), in the order found: the closes kept whole.
-    let mut done_at: Vec<(String, String, String)> = Vec::new();
-    let has = |d: &[(String, String, String)], n: &str| d.iter().any(|(x, _, _)| x == n);
-    for p in &paths {
-        let (state, name) = item_state(p)?;
-        if state != "done" {
-            continue;
-        }
-        for side in ["HEAD", rf] {
-            if !ctx.exists(&format!("{side}:{p}")) {
-                continue;
-            }
-            // Two closes of one item are merge-item's call, made already: one it refused stays a conflict.
-            if has(&done_at, name) {
-                return None;
-            }
-            done_at.push((name.into(), side.into(), p.clone()));
-        }
-    }
-    let mut twin_names: Vec<String> = Vec::new();
-    for l in twins::conflict_twins(ctx, rf, &tree, &paths) {
-        let mut w = l.splitn(3, ' ');
-        let (Some(p), Some(side), Some(at)) = (w.next(), w.next(), w.next()) else {
-            continue;
-        };
-        twin_names.push(name_of(p).into());
-        if !has(&done_at, name_of(at)) {
-            done_at.push((name_of(at).into(), side.into(), at.into()));
-        }
-    }
-    let mut moves: Vec<(String, Move)> = Vec::new();
+    let mut done_at = closes(ctx, rf, &paths)?;
+    let twin_names = twin_closes(ctx, rf, &tree, &paths, &mut done_at);
     let mut mb: Option<String> = None;
-    for p in &paths {
-        let name = name_of(p);
-        if has(&done_at, name)
-            || moves.iter().any(|(n, _)| n == name)
-            || twin_names.iter().any(|n| n == name)
-        {
-            continue;
-        }
-        // One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
-        if mb.is_none() {
-            mb = Some(
-                ctx.text(&["merge-base", "--all", "HEAD", rf], None)
-                    .filter(|m| !m.contains('\n'))?,
-            );
-        }
-        let m = move_winner(ctx, rf, mb.as_deref()?, name, &paths)?;
-        moves.push((name.into(), m));
-    }
+    let moves = merged_moves(ctx, rf, &paths, &done_at, &twin_names, &mut mb)?;
     let idx = ctx.scratch(false)?;
     let i = idx.0.as_path();
     ctx.run(&["read-tree", &tree], Some(i))?;
@@ -322,26 +272,8 @@ fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
             if !put(ctx, i, &m.side, &m.win, &m.win) {
                 return None;
             }
-            continue;
-        }
-        let tmp = ctx.scratch(true)?;
-        let f = |n: &str| tmp.0.join(n);
-        let base = ctx
-            .cat(&format!("{}:{}", mb.as_deref()?, m.bp))
-            .unwrap_or_default();
-        let ours = ctx.cat(&format!("{}:{}", m.side, m.win))?;
-        let theirs = ctx.cat(&format!("{}:{}", m.other, m.lose))?;
-        for (n, b) in [("base", &base), ("ours", &ours), ("theirs", &theirs)] {
-            std::fs::write(f(n), b).ok()?;
-        }
-        if merge_item::merge(ctx, &f("base"), &f("ours"), &f("theirs"), &m.win) != 0 {
-            return None;
-        }
-        let ours = f("ours");
-        let blob = ctx.text(&["hash-object", "-w", "--", ours.to_str()?], None)?;
-        let mode = entry(ctx, &m.side, &m.win).map_or("100644".into(), |(mode, _)| mode);
-        if !add(ctx, i, &mode, &blob, &m.win) {
-            return None;
+        } else {
+            put_merged(ctx, i, m, mb.as_deref()?)?;
         }
     }
     let t = ctx.text(&["write-tree"], Some(i))?;
@@ -358,6 +290,111 @@ fn settle_closes(ctx: &Ctx, rf: &str, out: &str, msg: &str) -> Option<String> {
         .filter(|c| !c.is_empty())
 }
 
+/// A close kept whole: (item file name, side, path).
+type Close = (String, String, String);
+
+fn has(d: &[Close], n: &str) -> bool {
+    d.iter().any(|(x, _, _)| x == n)
+}
+
+/// The closes among the conflict `paths`, in the order found; `None` when a path is no queue item, or when both
+/// sides closed one item (merge-item's call, made already: one it refused stays a conflict).
+fn closes(ctx: &Ctx, rf: &str, paths: &[String]) -> Option<Vec<Close>> {
+    let mut done_at: Vec<Close> = Vec::new();
+    for p in paths {
+        let (state, name) = item_state(p)?;
+        if state != "done" {
+            continue;
+        }
+        for side in ["HEAD", rf] {
+            if !ctx.exists(&format!("{side}:{p}")) {
+                continue;
+            }
+            if has(&done_at, name) {
+                return None;
+            }
+            done_at.push((name.into(), side.into(), p.clone()));
+        }
+    }
+    Some(done_at)
+}
+
+/// The queued twins among the conflict paths (twins::conflict_twins): each moved copy joins `done_at` to stay whole;
+/// returns the dropped twins' names.
+fn twin_closes(
+    ctx: &Ctx,
+    rf: &str,
+    tree: &str,
+    paths: &[String],
+    done_at: &mut Vec<Close>,
+) -> Vec<String> {
+    let mut twin_names: Vec<String> = Vec::new();
+    for l in twins::conflict_twins(ctx, rf, tree, paths) {
+        let mut w = l.splitn(3, ' ');
+        let (Some(p), Some(side), Some(at)) = (w.next(), w.next(), w.next()) else {
+            continue;
+        };
+        twin_names.push(agent_core::caller::base(p).into());
+        let at_name = agent_core::caller::base(at);
+        if !has(done_at, at_name) {
+            done_at.push((at_name.into(), side.into(), at.into()));
+        }
+    }
+    twin_names
+}
+
+/// The move winner of each conflict path that is no close and no twin, by item file name; `mb` is set to the one
+/// merge base on the first. `None` on a criss-cross (merge-tree merges it against a virtual base this cannot read) or
+/// a conflict move_winner cannot settle.
+fn merged_moves(
+    ctx: &Ctx,
+    rf: &str,
+    paths: &[String],
+    done_at: &[Close],
+    twin_names: &[String],
+    mb: &mut Option<String>,
+) -> Option<Vec<(String, Move)>> {
+    let mut moves: Vec<(String, Move)> = Vec::new();
+    for p in paths {
+        let name = agent_core::caller::base(p);
+        if has(done_at, name)
+            || moves.iter().any(|(n, _)| n == name)
+            || twin_names.iter().any(|n| n == name)
+        {
+            continue;
+        }
+        if mb.is_none() {
+            *mb = Some(
+                ctx.text(&["merge-base", "--all", "HEAD", rf], None)
+                    .filter(|m| !m.contains('\n'))?,
+            );
+        }
+        let m = move_winner(ctx, rf, mb.as_deref()?, name, paths)?;
+        moves.push((name.into(), m));
+    }
+    Some(moves)
+}
+
+/// An open move's two copies merged by merge-item with the winner as ours, the result added at the winner's path to
+/// the index `i`.
+fn put_merged(ctx: &Ctx, i: &Path, m: &Move, mb: &str) -> Option<()> {
+    let tmp = ctx.scratch(true)?;
+    let f = |n: &str| tmp.0.join(n);
+    let base = ctx.cat(&format!("{mb}:{}", m.bp)).unwrap_or_default();
+    let ours = ctx.cat(&format!("{}:{}", m.side, m.win))?;
+    let theirs = ctx.cat(&format!("{}:{}", m.other, m.lose))?;
+    for (n, b) in [("base", &base), ("ours", &ours), ("theirs", &theirs)] {
+        std::fs::write(f(n), b).ok()?;
+    }
+    if merge_item::merge(ctx, &f("base"), &f("ours"), &f("theirs"), &m.win) != 0 {
+        return None;
+    }
+    let ours = f("ours");
+    let blob = ctx.text(&["hash-object", "-w", "--", ours.to_str()?], None)?;
+    let mode = entry(ctx, &m.side, &m.win).map_or("100644".into(), |(mode, _)| mode);
+    add(ctx, i, &mode, &blob, &m.win).then_some(())
+}
+
 /// record_kept_closes: one chain record line (item-moved to done) for each item whose open copy among `dropped` (one
 /// a line) the merge of HEAD and `rf` dropped beside its close, read from the newest close HEAD now holds. The dropped
 /// move was written to the record when it was made, often after the close it lost to, so without this line the
@@ -371,7 +408,10 @@ fn record_kept_closes(ctx: &Ctx, rf: &str, dropped: &str) {
     }
     let mut done = ctx.paths("HEAD", "queue/done");
     done.sort();
-    let closes: HashMap<&str, &str> = done.iter().map(|p| (name_of(p), p.as_str())).collect();
+    let closes: HashMap<&str, &str> = done
+        .iter()
+        .map(|p| (agent_core::caller::base(p), p.as_str()))
+        .collect();
     let Some(f) = ctx.scratch(false) else { return };
     let mut seen = HashSet::new();
     for p in dropped.lines() {

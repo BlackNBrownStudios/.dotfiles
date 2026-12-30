@@ -1257,17 +1257,6 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_output "after base-a base-b none"
 }
 
-@test "fm_get given no file returns at once, never reading the caller's stdin (ar-3455)" {
-  # An awk operand of "" reads stdin, and a tool shell's stdin never closes: a lookup that came back empty hung a local run.
-  # The stand-in is a fifo held open for read and write on fd 4: no writer process to outlive the test or hold bats' fd 3.
-  fns="$(sed -n '/^fm_get() {/,/^}/p' "$REPO_ROOT/.local/lib/frontmatter.sh")"
-  mkfifo "$BATS_TEST_TMPDIR/open-stdin"
-  exec 4<>"$BATS_TEST_TMPDIR/open-stdin"
-  run timeout 10 bash -c "$fns"'; declare -F fm_get >/dev/null && [ -z "$(fm_get "" slug)" ]' <&4
-  exec 4>&-
-  assert_success
-}
-
 @test "add --plan files each phase row with a #why/ reason: the plan's --why at its priority, else epic-turn at normal, else none (ar-9450)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   # phase_add <slug> [<title>]: the notes call that filed <slug>'s row: a queued phase's names its item, a held one's

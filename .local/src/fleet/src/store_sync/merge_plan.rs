@@ -26,7 +26,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use super::Ctx;
 
@@ -51,31 +50,17 @@ pub fn run(ctx: &Ctx, verb: &str, args: &[&str]) -> Option<i32> {
     })
 }
 
-/// `git merge-file -q -p [extra] <ours> <base> <theirs>`: its exit code and stdout.
-fn merge_file(extra: &[&str], base: &Path, ours: &Path, theirs: &Path) -> Option<(i32, Vec<u8>)> {
-    let mut c = Command::new("git");
-    c.args(["merge-file", "-q", "-p"])
-        .args(extra)
-        .arg(ours)
-        .arg(base)
-        .arg(theirs)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    let o = crate::output(&mut c).ok()?;
-    Some((o.status.code().unwrap_or(255), o.stdout))
-}
-
 /// The text merge; each conflicted hunk settles by [`settle_hunks`]. None for an error (a binary side, exit 128 and
 /// up) or a hunk that does not close.
-pub fn settle_merge(base: &Path, ours: &Path, theirs: &Path, board: bool) -> Option<Vec<u8>> {
-    let (rc, out) = merge_file(&[], base, ours, theirs)?;
+fn settle_merge(base: &Path, ours: &Path, theirs: &Path, board: bool) -> Option<Vec<u8>> {
+    let (rc, out) = super::merge_file_rc(&[], base, ours, theirs)?;
     if rc == 0 {
         return Some(out);
     }
     if rc >= 128 {
         return None;
     }
-    let (rc, d3) = merge_file(&["--diff3", "--marker-size=40"], base, ours, theirs)?;
+    let (rc, d3) = super::merge_file_rc(&["--diff3", "--marker-size=40"], base, ours, theirs)?;
     if rc >= 128 {
         return None;
     }
@@ -178,6 +163,14 @@ fn marks_in(l: &str) -> Vec<(usize, usize)> {
         }
     }
     v
+}
+
+/// A line count by bare text, as [`Settle::count`] makes it.
+type Counts = HashMap<String, i64>;
+
+/// The count of `k` in `c`, 0 when it is absent.
+fn cnt(c: &Counts, k: &str) -> i64 {
+    c.get(k).copied().unwrap_or(0)
 }
 
 /// A pass over one diff3 output.
@@ -337,6 +330,29 @@ impl Settle {
 
     /// One conflicted hunk: this side `o`, the base `b`, the other side `t`.
     fn settle(&mut self, o: &[&str], b: &[&str], t: &[&str]) {
+        let (pair, used) = if self.board {
+            (HashMap::new(), HashSet::new())
+        } else {
+            self.pairs(o, b, t)
+        };
+        let none = HashSet::new();
+        let (cb, co, ct) = (
+            self.count(b, &none),
+            self.count(o, &none),
+            self.count(t, &used),
+        );
+        self.keep_ours(o, b, t, &pair, (&cb, &co, &ct));
+        self.add_theirs(t, &used, (&cb, &co, &ct));
+    }
+
+    /// The phases of `o` and `t` that stand for one base phase: this side's line to the other side's and the base's,
+    /// and the other side's lines so paired.
+    fn pairs(
+        &self,
+        o: &[&str],
+        b: &[&str],
+        t: &[&str],
+    ) -> (HashMap<usize, (usize, usize)>, HashSet<usize>) {
         let phases = |v: &[&str]| {
             (0..v.len())
                 .filter(|&i| boxc(v[i]).is_some())
@@ -347,62 +363,67 @@ impl Settle {
         let (mut uo, mut ut) = (HashSet::new(), HashSet::new());
         let mut pair: HashMap<usize, (usize, usize)> = HashMap::new();
         let mut used = HashSet::new();
-        if !self.board {
-            for (k, &x) in bp.iter().enumerate() {
-                if self.bymark(b[x], b, &bp).is_none() {
-                    continue;
-                }
-                if let Some(i) = self
-                    .bymark(b[x], o, &op)
-                    .filter(|&i| !self.strayed(b, &bp, x, o, &op, i))
-                {
-                    bo[k] = Some(i);
-                    uo.insert(i);
-                }
-                if let Some(j) = self
-                    .bymark(b[x], t, &tp)
-                    .filter(|&j| !self.strayed(b, &bp, x, t, &tp, j))
-                {
-                    bt[k] = Some(j);
-                    ut.insert(j);
-                }
+        for (k, &x) in bp.iter().enumerate() {
+            if self.bymark(b[x], b, &bp).is_none() {
+                continue;
             }
-            for (k, &x) in bp.iter().enumerate() {
-                let i = bo[k].or_else(|| {
-                    op.iter().copied().find(|m| {
-                        !pair.contains_key(m) && !uo.contains(m) && self.same(b[x], o[*m])
-                    })
-                });
-                let j = bt[k].or_else(|| {
-                    tp.iter()
-                        .copied()
-                        .find(|m| !used.contains(m) && !ut.contains(m) && self.same(b[x], t[*m]))
-                });
-                if let (Some(i), Some(j)) = (i, j) {
-                    pair.insert(i, (j, x));
-                    used.insert(j);
-                }
+            if let Some(i) = self
+                .bymark(b[x], o, &op)
+                .filter(|&i| !self.strayed(b, &bp, x, o, &op, i))
+            {
+                bo[k] = Some(i);
+                uo.insert(i);
+            }
+            if let Some(j) = self
+                .bymark(b[x], t, &tp)
+                .filter(|&j| !self.strayed(b, &bp, x, t, &tp, j))
+            {
+                bt[k] = Some(j);
+                ut.insert(j);
             }
         }
-        let count = |v: &[&str], skip: &HashSet<usize>| {
-            let mut c: HashMap<String, i64> = HashMap::new();
-            for (i, l) in v.iter().enumerate() {
-                if live(l) && !skip.contains(&i) {
-                    *c.entry(self.bare(l)).or_default() += 1;
-                }
+        for (k, &x) in bp.iter().enumerate() {
+            let i = bo[k].or_else(|| {
+                op.iter()
+                    .copied()
+                    .find(|m| !pair.contains_key(m) && !uo.contains(m) && self.same(b[x], o[*m]))
+            });
+            let j = bt[k].or_else(|| {
+                tp.iter()
+                    .copied()
+                    .find(|m| !used.contains(m) && !ut.contains(m) && self.same(b[x], t[*m]))
+            });
+            if let (Some(i), Some(j)) = (i, j) {
+                pair.insert(i, (j, x));
+                used.insert(j);
             }
-            c
-        };
-        let none = HashSet::new();
-        let (cb, co, ct) = (count(b, &none), count(o, &none), count(t, &used));
-        let n = |c: &HashMap<String, i64>, k: &str| c.get(k).copied().unwrap_or(0);
+        }
+        (pair, used)
+    }
+
+    /// How many times each live line's bare text stands in `v`, the lines at `skip` left out.
+    fn count(&self, v: &[&str], skip: &HashSet<usize>) -> Counts {
+        let mut c: HashMap<String, i64> = HashMap::new();
+        for (i, l) in v.iter().enumerate() {
+            if live(l) && !skip.contains(&i) {
+                *c.entry(self.bare(l)).or_default() += 1;
+            }
+        }
+        c
+    }
+
+    /// This side's lines: a paired phase as [`Settle::better`] words it, less the lines the other side deleted.
+    fn keep_ours(
+        &mut self,
+        o: &[&str],
+        b: &[&str],
+        t: &[&str],
+        pair: &HashMap<usize, (usize, usize)>,
+        (cb, co, ct): (&Counts, &Counts, &Counts),
+    ) {
         let mut del: HashMap<&String, i64> = cb
             .keys()
-            .map(|k| (k, (n(&cb, k) - n(&ct, k)).min(n(&co, k))))
-            .collect();
-        let mut add: HashMap<&String, i64> = ct
-            .keys()
-            .map(|k| (k, n(&ct, k) - n(&cb, k).max(n(&co, k))))
+            .map(|k| (k, (cnt(cb, k) - cnt(ct, k)).min(cnt(co, k))))
             .collect();
         self.dead = false;
         for (i, l) in o.iter().enumerate() {
@@ -421,10 +442,23 @@ impl Settle {
             }
             self.put(l);
         }
+    }
+
+    /// The other side's lines this side lacks, the paired ones (`used`) already in.
+    fn add_theirs(
+        &mut self,
+        t: &[&str],
+        used: &HashSet<usize>,
+        (cb, co, ct): (&Counts, &Counts, &Counts),
+    ) {
+        let mut add: HashMap<&String, i64> = ct
+            .keys()
+            .map(|k| (k, cnt(ct, k) - cnt(cb, k).max(cnt(co, k))))
+            .collect();
         self.dead = false;
         for (i, l) in t.iter().enumerate() {
             let k = self.bare(l);
-            if !self.orphan(l, n(&cb, &k) > n(&co, &k))
+            if !self.orphan(l, cnt(cb, &k) > cnt(co, &k))
                 && !used.contains(&i)
                 && live(&k)
                 && add.get(&k).is_some_and(|&a| a > 0)
@@ -543,33 +577,35 @@ fn proj_hi(ctx: &Ctx, code: &str, dir: &str, revs: &[String]) -> u64 {
         .unwrap_or(0)
 }
 
-/// The board driver's three steps (module doc); the merged text, None for a conflict.
-fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Vec<u8>> {
-    let read =
-        |f: &Path| String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned();
-    let (base, ours, theirs) = (read(b), read(o), read(t));
-    // Each row's id and its line up to a tab, as the bash's tab-split id files held it.
-    let ids = |s: &str| -> Vec<(String, String)> {
-        let first = |l: &str| l.split('\t').next().unwrap_or("").to_string();
-        lines(s)
-            .into_iter()
-            .filter_map(|l| Some((row_id(l)?.to_string(), first(l))))
-            .collect()
-    };
-    let (ib, io, it) = (ids(&base), ids(&ours), ids(&theirs));
+/// Each row's id and its line up to a tab, as the bash's tab-split id files held it.
+fn row_ids(s: &str) -> Vec<(String, String)> {
+    let first = |l: &str| l.split('\t').next().unwrap_or("").to_string();
+    lines(s)
+        .into_iter()
+        .filter_map(|l| Some((row_id(l)?.to_string(), first(l))))
+        .collect()
+}
+
+/// Step 1's clashes: the ids this side added that the other side added as another row (none on a version file).
+fn clashes<'a>(
+    path: &str,
+    ib: &[(String, String)],
+    io: &'a [(String, String)],
+    it: &[(String, String)],
+) -> Vec<&'a String> {
+    if path.contains("/versions/") {
+        return Vec::new();
+    }
     let inb: HashSet<&String> = ib.iter().map(|x| &x.0).collect();
     let th: HashMap<&String, &String> = it.iter().map(|(i, l)| (i, l)).collect();
-    let clash: Vec<&String> = if path.contains("/versions/") {
-        Vec::new()
-    } else {
-        io.iter()
-            .filter(|(i, l)| !inb.contains(i) && th.get(i).is_some_and(|x| *x != l))
-            .map(|x| &x.0)
-            .collect()
-    };
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    let proj = project_dir(path);
-    let merge_ref = std::env::var("STORE_SYNC_MERGE_REF").unwrap_or_default();
+    io.iter()
+        .filter(|(i, l)| !inb.contains(i) && th.get(i).is_some_and(|x| *x != l))
+        .map(|x| &x.0)
+        .collect()
+}
+
+/// The revs a new id must clear: HEAD and the merge's other tips (STORE_SYNC_MERGE_REF, else every remote master).
+fn merge_revs(ctx: &Ctx, merge_ref: &str) -> Vec<String> {
     let mut revs = vec!["HEAD".to_string()];
     if merge_ref.is_empty() {
         let refs = ctx.text(
@@ -588,6 +624,19 @@ fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Ve
     } else {
         revs.extend(merge_ref.split_whitespace().map(String::from));
     }
+    revs
+}
+
+/// Each clash's new id, (old, new); None when an id has no `<code>-<n>` form.
+fn new_ids(
+    ctx: &Ctx,
+    path: &str,
+    clash: &[&String],
+    merge_ref: &str,
+) -> Option<Vec<(String, String)>> {
+    let proj = project_dir(path);
+    let revs = merge_revs(ctx, merge_ref);
+    let mut pairs: Vec<(String, String)> = Vec::new();
     for x in clash {
         let (code, num) = x.rsplit_once('-')?;
         let num: u64 = num.parse().ok()?;
@@ -596,7 +645,7 @@ fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Ve
         let hi = proj_hi(ctx, code, &proj, &revs);
         let mut base_hi = 0;
         if !merge_ref.is_empty() {
-            if let Some(mb) = ctx.text(&["merge-base", "HEAD", &merge_ref], None) {
+            if let Some(mb) = ctx.text(&["merge-base", "HEAD", merge_ref], None) {
                 base_hi = proj_hi(ctx, code, &proj, &[mb]);
             }
         }
@@ -609,22 +658,39 @@ fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Ve
             false,
             &format!("merge-board: {path}: {x} was taken on both hosts; this side's row is now {y} (its queue item follows once the merge lands)"),
         );
-        pairs.push((x.clone(), y));
+        pairs.push(((*x).clone(), y));
     }
-    if !pairs.is_empty() {
-        let kept: HashSet<&str> = lines(&base).into_iter().collect();
-        let mut renamed = String::new();
-        for l in lines(&ours) {
-            let mut l = l.to_string();
-            if !kept.contains(l.as_str()) {
-                for (a, b) in &pairs {
-                    l = rename(&l, a, b);
-                }
+    Some(pairs)
+}
+
+/// This side's text with each pair's id renamed on every line the base does not hold.
+fn rename_ours(base: &str, ours: &str, pairs: &[(String, String)]) -> String {
+    let kept: HashSet<&str> = lines(base).into_iter().collect();
+    let mut renamed = String::new();
+    for l in lines(ours) {
+        let mut l = l.to_string();
+        if !kept.contains(l.as_str()) {
+            for (a, b) in pairs {
+                l = rename(&l, a, b);
             }
-            renamed.push_str(&l);
-            renamed.push('\n');
         }
-        std::fs::write(o, renamed).ok()?;
+        renamed.push_str(&l);
+        renamed.push('\n');
+    }
+    renamed
+}
+
+/// The board driver's three steps (module doc); the merged text, None for a conflict.
+fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Vec<u8>> {
+    let read =
+        |f: &Path| String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned();
+    let (base, ours, theirs) = (read(b), read(o), read(t));
+    let (ib, io, it) = (row_ids(&base), row_ids(&ours), row_ids(&theirs));
+    let clash = clashes(path, &ib, &io, &it);
+    let merge_ref = std::env::var("STORE_SYNC_MERGE_REF").unwrap_or_default();
+    let pairs = new_ids(ctx, path, &clash, &merge_ref)?;
+    if !pairs.is_empty() {
+        std::fs::write(o, rename_ours(&base, &ours, &pairs)).ok()?;
     }
     let merged = String::from_utf8_lossy(&settle_merge(b, o, t, true)?).into_owned();
     let (out, dups) = one_copy(&ib, &merged);
@@ -637,14 +703,118 @@ fn merge_board(ctx: &Ctx, b: &Path, o: &Path, t: &Path, path: &str) -> Option<Ve
     Some(out.into_bytes())
 }
 
+/// A row line's box, lowercased: `x` in `- [X] ...`.
+fn box_of(s: &str) -> Option<String> {
+    let s = s.trim_start_matches([' ', '\t']);
+    let mut c = s.strip_prefix("- [")?.chars();
+    let b = c.next()?;
+    (c.next() == Some(']')).then(|| b.to_lowercase().to_string())
+}
+
+/// The rows of a merged board: per line (its row, the copy, is the row line), per row how many copies, per copy
+/// (changed from the base, its box, has a note).
+struct Copies<'a> {
+    who: Vec<Option<(&'a str, usize, bool)>>,
+    k: HashMap<&'a str, usize>,
+    copy: HashMap<(&'a str, usize), (bool, Option<String>, bool)>,
+}
+
+impl<'a> Copies<'a> {
+    fn scan(ls: &'a [&'a str], basefirst: &HashMap<&str, &str>) -> Self {
+        let mut c = Copies {
+            who: Vec::new(),
+            k: HashMap::new(),
+            copy: HashMap::new(),
+        };
+        let (mut cur, mut curk): (Option<&str>, usize) = (None, 0);
+        for l in ls {
+            if let Some(id) = row_id(l) {
+                cur = Some(id);
+                curk = *c.k.entry(id).and_modify(|n| *n += 1).or_insert(1);
+                let changed = basefirst.get(id) != Some(l);
+                c.copy.insert((id, curk), (changed, box_of(l), false));
+                c.who.push(Some((id, curk, true)));
+            } else if l.starts_with([' ', '\t']) || l.is_empty() {
+                c.who.push(cur.map(|x| (x, curk, false)));
+                if let (false, Some(x)) = (l.is_empty(), cur) {
+                    if let Some(e) = c.copy.get_mut(&(x, curk)) {
+                        e.2 = true;
+                    }
+                }
+            } else {
+                cur = None;
+                c.who.push(None);
+            }
+        }
+        c
+    }
+
+    /// The copy each doubled row keeps: the changed one whose box moved most, a close above all; a row the base
+    /// already held twice is left alone.
+    fn pick(
+        &self,
+        basefirst: &HashMap<&str, &str>,
+        bc: &HashMap<&str, usize>,
+    ) -> HashMap<&'a str, usize> {
+        let mut keep: HashMap<&str, usize> = HashMap::new();
+        for (&id, &n) in &self.k {
+            if n < 2 || bc.get(id).copied().unwrap_or(0) > 1 {
+                continue;
+            }
+            let bb = basefirst.get(id).and_then(|l| box_of(l));
+            let (mut best, mut kj) = (-1, 1);
+            for j in 1..=n {
+                let (changed, rb, _) = &self.copy[&(id, j)];
+                if *changed {
+                    let sc = i32::from(*rb != bb)
+                        + i32::from(rb.as_deref() == Some("x") && bb.as_deref() != Some("x"));
+                    if sc > best {
+                        (best, kj) = (sc, j);
+                    }
+                }
+            }
+            keep.insert(id, kj);
+        }
+        keep
+    }
+
+    /// The text with only the kept copies, and the ids it cut.
+    fn emit(&self, ls: &[&str], keep: &HashMap<&'a str, usize>) -> (String, Vec<String>) {
+        let note = |id: &str, j: usize| self.copy.get(&(id, j)).is_some_and(|c| c.2);
+        let (mut out, mut said) = (String::new(), Vec::new());
+        for (i, l) in ls.iter().enumerate() {
+            let Some((id, ord, row)) = self.who[i].filter(|w| keep.contains_key(w.0)) else {
+                out.push_str(l);
+                out.push('\n');
+                continue;
+            };
+            let kj = keep[id];
+            if ord != kj {
+                if row && !said.iter().any(|s| s == id) {
+                    said.push(id.to_string());
+                }
+                continue;
+            }
+            out.push_str(l);
+            out.push('\n');
+            // A settled hunk of two edits of one row puts its note after the last copy, which may be the dropped one.
+            if row && !note(id, kj) {
+                if let Some(j) = (1..=self.k[id]).find(|&j| j != kj && note(id, j)) {
+                    for (m, x) in ls.iter().enumerate() {
+                        if self.who[m] == Some((id, j, false)) {
+                            out.push_str(x);
+                            out.push('\n');
+                        }
+                    }
+                }
+            }
+        }
+        (out, said)
+    }
+}
+
 /// Step 3: each id standing twice after the merge keeps one copy (module doc); the text and the ids it cut.
 fn one_copy(ib: &[(String, String)], merged: &str) -> (String, Vec<String>) {
-    let bx = |s: &str| {
-        let s = s.trim_start_matches([' ', '\t']);
-        let mut c = s.strip_prefix("- [")?.chars();
-        let b = c.next()?;
-        (c.next() == Some(']')).then(|| b.to_lowercase().to_string())
-    };
     let mut basefirst: HashMap<&str, &str> = HashMap::new();
     let mut bc: HashMap<&str, usize> = HashMap::new();
     for (i, l) in ib {
@@ -652,79 +822,9 @@ fn one_copy(ib: &[(String, String)], merged: &str) -> (String, Vec<String>) {
         *bc.entry(i).or_default() += 1;
     }
     let ls = lines(merged);
-    // Per line: (its row, the copy, is the row line); per copy: changed, box, has a note.
-    let mut who: Vec<Option<(&str, usize, bool)>> = Vec::new();
-    let mut k: HashMap<&str, usize> = HashMap::new();
-    let mut copy: HashMap<(&str, usize), (bool, Option<String>, bool)> = HashMap::new();
-    let (mut cur, mut curk): (Option<&str>, usize) = (None, 0);
-    for l in &ls {
-        if let Some(id) = row_id(l) {
-            cur = Some(id);
-            curk = *k.entry(id).and_modify(|n| *n += 1).or_insert(1);
-            let changed = basefirst.get(id) != Some(l);
-            copy.insert((id, curk), (changed, bx(l), false));
-            who.push(Some((id, curk, true)));
-        } else if l.starts_with([' ', '\t']) || l.is_empty() {
-            who.push(cur.map(|c| (c, curk, false)));
-            if let (false, Some(c)) = (l.is_empty(), cur) {
-                if let Some(e) = copy.get_mut(&(c, curk)) {
-                    e.2 = true;
-                }
-            }
-        } else {
-            cur = None;
-            who.push(None);
-        }
-    }
-    let mut keep: HashMap<&str, usize> = HashMap::new();
-    for (&id, &n) in &k {
-        if n < 2 || bc.get(id).copied().unwrap_or(0) > 1 {
-            continue;
-        }
-        let bb = basefirst.get(id).and_then(|l| bx(l));
-        let (mut best, mut kj) = (-1, 1);
-        for j in 1..=n {
-            let (changed, rb, _) = &copy[&(id, j)];
-            if *changed {
-                let sc = i32::from(*rb != bb)
-                    + i32::from(rb.as_deref() == Some("x") && bb.as_deref() != Some("x"));
-                if sc > best {
-                    (best, kj) = (sc, j);
-                }
-            }
-        }
-        keep.insert(id, kj);
-    }
-    let note = |id: &str, j: usize| copy.get(&(id, j)).is_some_and(|c| c.2);
-    let (mut out, mut said) = (String::new(), Vec::new());
-    for (i, l) in ls.iter().enumerate() {
-        let Some((id, ord, row)) = who[i].filter(|w| keep.contains_key(w.0)) else {
-            out.push_str(l);
-            out.push('\n');
-            continue;
-        };
-        let kj = keep[id];
-        if ord != kj {
-            if row && !said.iter().any(|s| s == id) {
-                said.push(id.to_string());
-            }
-            continue;
-        }
-        out.push_str(l);
-        out.push('\n');
-        // A settled hunk of two edits of one row puts its note after the last copy, which may be the dropped one.
-        if row && !note(id, kj) {
-            if let Some(j) = (1..=k[id]).find(|&j| j != kj && note(id, j)) {
-                for (m, x) in ls.iter().enumerate() {
-                    if who[m] == Some((id, j, false)) {
-                        out.push_str(x);
-                        out.push('\n');
-                    }
-                }
-            }
-        }
-    }
-    (out, said)
+    let c = Copies::scan(&ls, &basefirst);
+    let keep = c.pick(&basefirst, &bc);
+    c.emit(&ls, &keep)
 }
 
 #[cfg(test)]
@@ -894,6 +994,11 @@ mod tests {
             &format!("- [ ] fix x {m}\n- [x] fix y {n} (#5)\n"),
             &format!("- [ ] mend x {m}\n- [x] fix y {n} (#5)"),
         );
+    }
+
+    #[test]
+    fn a_row_mark_moves_with_its_phase_and_a_crlf_or_code_span_line_keeps_it() {
+        let (m, n) = ("<!-- row:ar-7 -->", "<!-- row:ar-12 -->");
         both(
             "- [ ] fix x\n",
             &format!("- [ ] fix x {m}\n"),

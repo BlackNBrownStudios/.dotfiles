@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .local/lib/frontmatter.sh is the one reader and writer of a `key: value` header (agent-queue items,
-# asks, holds): fm_get, and fm_set, one atomic rewrite under flock. The lock tests hold the lock from
+# asks, holds): fm_set, one atomic rewrite under flock. The lock tests hold the lock from
 # the test and bound fm_set's wait with FM_LOCK_WAIT, so none sleeps or races.
 
 bats_require_minimum_version 1.5.0
@@ -16,6 +16,9 @@ setup() {
   printf 'slug: a\nrow: r1\nnote: old\n---\nbrief\nrow: in the body\nonly: body\n' > "$F"
 }
 
+# hdr <key>: the key's first value in $F's header, read the way the Rust reader (fleet queue/store.rs) does.
+hdr() { sed -n "/^---\$/q;/^$1: /{s///p;q}" "$F"; }
+
 # held_write <lib>: fm_set from <lib> on $F while this shell holds $F's lock; 0 when the write went through.
 held_write() {
   exec 7>>"$BATS_TEST_TMPDIR/.lock"
@@ -24,27 +27,6 @@ held_write() {
   bash -c '. "$1"; FM_LOCK_WAIT=1 fm_set "$2" locked yes' _ "$1" "$F" 2>/dev/null || rc=$?
   exec 7>&-
   return "$rc"
-}
-
-@test "fm_get reads a present key, nothing for a missing key, and never past the --- line" {
-  run fm_get "$F" slug
-  assert_output a
-  run fm_get "$F" nope
-  assert_output ''
-  # a key that only the body has
-  run fm_get "$F" only
-  assert_output ''
-  # the first line of the header wins over a body line of the same key
-  run fm_get "$F" row
-  assert_output r1
-}
-
-@test "fm_get with an empty operand returns at once and never reads the caller's stdin (ar-3455)" {
-  mkfifo "$BATS_TEST_TMPDIR/open-stdin"
-  exec 4<>"$BATS_TEST_TMPDIR/open-stdin"
-  run timeout 10 bash -c '. "$1"; [ -z "$(fm_get "" slug)" ]' _ "$LIB" <&4
-  exec 4>&-
-  assert_success
 }
 
 @test "fm_set replaces a key in place, adds a new one above the ---, and leaves the body alone" {
@@ -63,7 +45,7 @@ held_write() {
 
 @test "fm_set keeps a value with backslashes, a dollar sign and an ampersand as typed, and writes an empty value" {
   fm_set "$F" note 'a\nb \\ $x & "q"' row ''
-  run fm_get "$F" note
+  run hdr note
   assert_output 'a\nb \\ $x & "q"'
   run grep -c '^row: $' "$F"
   assert_output 1
@@ -121,7 +103,7 @@ held_write() {
   # released: the same write goes through
   run fm_set "$F" locked yes
   assert_success
-  run fm_get "$F" locked
+  run hdr locked
   assert_output yes
 }
 
@@ -148,9 +130,9 @@ held_write() {
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do fm_set "$F" "k$i" "$i" & done
   wait
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    run fm_get "$F" "k$i"
+    run hdr "k$i"
     assert_output "$i"
   done
-  run fm_get "$F" slug
+  run hdr slug
   assert_output a
 }

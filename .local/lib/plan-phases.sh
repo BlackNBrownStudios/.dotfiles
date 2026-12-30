@@ -168,24 +168,6 @@ plan_epic_verdicts() {
   _pp_store plan-epic-verdicts "${a[@]}" -- "$@"
 }
 
-# plan_row_follow <old id> <new id> <epics> <this side's row> <the other host's row>: a merge gave this side's row a new id
-# and the other host's keeps the old one (ar-10171), so each plan of the store that means this side's row names <new id>: on
-# the `epic:` line of a plan <epics> names (slugs, the `#plan/<slug>` tags of an epic row), and on each phase line marked
-# `<!-- row:<old id> -->` that stands for this side's row. A row is its words, then its brief on the next line. Prints
-# `follows\t<plan>`, `unsure\t<plan>` or `unread\t<plan> <why>`. Status 1 when a rewrite failed that a retry may mend, 2 when this host has no plan store to read
-# (plan_store_ready) or no agent-queue build to rewrite it, which no retry mends. Rust: queue/planfollow.rs.
-plan_row_follow() {
-  local fs slug
-  plan_store_ready && [ -x "$_PP_AQ" ] || return 2
-  # --null, never -Z: to the BSD grep of a mac that is --decompress, and the paths come one a line.
-  mapfile -d '' -t fs < <({
-    for slug in $3; do find "$PLAN_STORE" -type f -name "$slug.md" -print0; done
-    # The new id too: a plan an earlier run already moved says this side's row has its line.
-    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" -e "<!-- row:$2 -->" "$PLAN_STORE"
-  } 2>/dev/null | sort -zu)
-  [ "${#fs[@]}" -eq 0 ] || _pp_store plan-row-follow --epics "$3" --ours "$4" --theirs "$5" -- "$1" "$2" "${fs[@]}"
-}
-
 # plan_epic_propose <plan file> <project> <title>: files the plan's `epic: new` line through notes' one
 # intake path (plan-approved.sh at an approval, plan-epic-answer when the human approves an ask) and prints
 # one sentence on what happened: filed (the plan's line now reads `epic: <id>`), or sent to the outbox

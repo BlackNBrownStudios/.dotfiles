@@ -15,7 +15,7 @@ use crate::json::Value;
 
 /// Lines kept: about two days of moves and ledger lines (1000-1400 moves, 600 triage and 3400 dispatch-step ledger
 /// lines a day, 2026-12-17); trimmed once the feed is twice this.
-const KEEP: usize = 10000;
+const KEEP: usize = 10000; // mechanism: the feed file's own trim size, sized to the move rate above, no operator choice
 
 /// The verbs this module answers, `None` for any other.
 pub fn run(ctx: &Ctx, verb: &str, _args: &[&str]) -> Option<i32> {

@@ -15,7 +15,7 @@ pub fn field(file: &Path, key: &str) -> String {
     header(file, key).unwrap_or_default()
 }
 
-/// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
+/// The first `key:` line of `file`'s header, its value with the leading spaces cut; `None`
 /// for no such line or no readable file.
 pub fn header(file: &Path, key: &str) -> Option<String> {
     let f = fs::File::open(file).ok()?;

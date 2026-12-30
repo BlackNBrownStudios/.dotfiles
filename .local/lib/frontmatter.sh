@@ -3,13 +3,10 @@
 #
 # frontmatter.sh - the one reader and writer of a `key: value` header: an agent-queue item, an ask, a hold.
 #
-#   fm_get <file> <key>                         the first value of the key in the header; nothing when it is absent
 #   fm_set <file> <key> <value> [<key> <value>...]   those keys in one atomic, locked rewrite
 #
 # The header is every line up to the first `---` line, or the whole file when it has none (a caller whose
-# file is flat, an ask or a hold, sets FM_FLAT=1 so a value line of `---` ends nothing in fm_set). fm_get reads
-# the file by redirect, never as an awk operand: awk reads stdin for an empty operand, and a caller whose
-# lookup came back empty hung on the tool shell's open stdin (ar-3455).
+# file is flat, an ask or a hold, sets FM_FLAT=1 so a value line of `---` ends nothing in fm_set). A header is read in Rust (fleet queue/store.rs).
 #
 # fm_set replaces a key in place (the first line; a later repeat is dropped), appends a new key at the
 # end of the header, and keeps every other line. A value is taken as it is, a backslash included. It
@@ -23,11 +20,6 @@
 # FM_LOCKED=1: flock on a second descriptor of a file the caller holds would wait on the caller itself.
 # Such a caller may also set FM_GUARD to a function that fm_set runs with the file before the rewrite, and
 # whose nonzero status writes nothing: agent-queue's checks that this process holds its queue lock.
-
-fm_get() { # file key
-  awk -v k="$2" '$0 == "---" { exit }
-    index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^ +/, "", v); print v; exit }' 2>/dev/null <"$1"
-}
 
 _fm_fail() { echo "fm_set: $1" >&2; return 1; }
 

@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::{keep_ours, merge_file, Ctx};
+use crate::text::records;
 
 /// The driver: 0 with the merge in `ours`, 1 when it could not be written.
 pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> i32 {
@@ -24,31 +25,12 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     let read = |f: &Path| std::fs::read(f).unwrap_or_default();
     let (b, o, t) = (read(base), read(ours), read(theirs));
     let (bs, os, ts) = (text(&b), text(&o), text(&t));
-    let (sb, so, st) = (status_of(&bs), status_of(&os), status_of(&ts));
-    let (ro, rt) = (close_rank(&so), close_rank(&st));
-    if ro > 0 && rt > 0 && ro != rt && so != sb && st != sb {
-        if ro < rt && std::fs::write(ours, &t).is_err() {
-            return 1;
-        }
-        let kept = if ro > rt { &so } else { &st };
-        ctx.log(
-            false,
-            &format!(
-                "merge-item: {path} closed {so} here and {st} there; kept the {kept} close whole"
-            ),
-        );
-        return 0;
+    if let Some(rc) = two_closes(ctx, ours, &t, &bs, &os, &ts, path) {
+        return rc;
     }
-    let mk = if path.starts_with("queue/running/") {
-        "started"
-    } else if path.starts_with("queue/review/") {
-        "review"
-    } else {
-        ""
-    };
-    let fenced = |s: &str| lines(s).any(|l| l == "---");
+    let fenced = |s: &str| records(s).any(|l| l == "---");
     let h = (fenced(&os) && fenced(&ts) && (b.is_empty() || fenced(&bs)))
-        .then(|| header(&bs, &os, &ts, mk))
+        .then(|| header(&bs, &os, &ts, move_key(path)))
         .flatten();
     let Some(mut h) = h else {
         return keep_ours(ctx, theirs, path, "");
@@ -80,21 +62,51 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     }
 }
 
+/// Two closes with different statuses, both moved off the base: the higher kept whole in `ours` (`t` is the
+/// other side's bytes) and sync.log names it. None when that rule does not apply.
+fn two_closes(
+    ctx: &Ctx,
+    ours: &Path,
+    t: &[u8],
+    bs: &str,
+    os: &str,
+    ts: &str,
+    path: &str,
+) -> Option<i32> {
+    let (sb, so, st) = (status_of(bs), status_of(os), status_of(ts));
+    let (ro, rt) = (close_rank(&so), close_rank(&st));
+    if !(ro > 0 && rt > 0 && ro != rt && so != sb && st != sb) {
+        return None;
+    }
+    if ro < rt && std::fs::write(ours, t).is_err() {
+        return Some(1);
+    }
+    let kept = if ro > rt { &so } else { &st };
+    ctx.log(
+        false,
+        &format!("merge-item: {path} closed {so} here and {st} there; kept the {kept} close whole"),
+    );
+    Some(0)
+}
+
+/// The move stamp of the state dir `path` sits in: `started` in running/, `review` in review/, else none.
+fn move_key(path: &str) -> &'static str {
+    if path.starts_with("queue/running/") {
+        "started"
+    } else if path.starts_with("queue/review/") {
+        "review"
+    } else {
+        ""
+    }
+}
+
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-/// A file's lines as awk and sed read them: a last line with no newline is one.
-fn lines(s: &str) -> impl Iterator<Item = &str> {
-    s.strip_suffix('\n')
-        .unwrap_or(s)
-        .split('\n')
-        .filter(move |_| !s.is_empty())
-}
-
 /// Every `status: ` value before the first `---`, one a line (`sed -n '/^---$/q;s/^status: //p'`).
 fn status_of(s: &str) -> String {
-    let v: Vec<&str> = lines(s)
+    let v: Vec<&str> = records(s)
         .take_while(|l| *l != "---")
         .filter_map(|l| l.strip_prefix("status: "))
         .collect();
@@ -133,7 +145,7 @@ pub struct Header {
 /// One side's header: each key's whole line, and the keys in order. None on a repeated key or a bad line.
 fn keys(s: &str) -> Option<(HashMap<&str, &str>, Vec<&str>)> {
     let (mut v, mut order) = (HashMap::new(), Vec::new());
-    for l in lines(s).take_while(|l| *l != "---") {
+    for l in records(s).take_while(|l| *l != "---") {
         let k = l
             .split_once(':')
             .map(|(k, _)| k)
@@ -144,6 +156,92 @@ fn keys(s: &str) -> Option<(HashMap<&str, &str>, Vec<&str>)> {
         order.push(k);
     }
     Some((v, order))
+}
+
+/// The three headers by side: 1 base, 2 ours, 3 theirs; each key's whole line.
+struct Sides<'a>([HashMap<&'a str, &'a str>; 3]);
+
+impl<'a> Sides<'a> {
+    fn val(&self, s: usize, k: &str) -> Option<&'a str> {
+        self.0[s - 1].get(k).copied()
+    }
+    fn moved(&self, s: usize, k: &str) -> bool {
+        self.val(s, k).is_some_and(|x| Some(x) != self.val(1, k))
+    }
+    fn twoway(&self, k: &str) -> bool {
+        self.moved(2, k) && self.moved(3, k) && self.val(2, k) != self.val(3, k)
+    }
+}
+
+fn here(s: bool) -> &'static str {
+    if s {
+        "here"
+    } else {
+        "there"
+    }
+}
+
+/// The side rules 1 to 4 pick: whether one picked, which (2 ours, 3 theirs, 2 when none), the key rule 4
+/// went by, and whether this side is the mover.
+struct Pick {
+    picked: bool,
+    side: usize,
+    by: &'static str,
+    ro: bool,
+}
+
+/// Rules 1 to 4 of [`header`], each pick's sync.log words pushed on `won`.
+fn pick(s: &Sides, mk: &str, won: &mut Vec<String>) -> Pick {
+    let (mut ro, mut rt) = (s.moved(2, "requeued"), s.moved(3, "requeued"));
+    let mut e = 0;
+    if let (true, true, Some(x), Some(y)) = (ro, rt, s.val(2, "requeued"), s.val(3, "requeued")) {
+        if x != y && x.ends_with('Z') && y.ends_with('Z') && x.len() == y.len() {
+            e = if x > y { 2 } else { 3 };
+            won.push(format!(
+                "requeued on two hosts; kept the later requeued: stamp's keys, the one {}",
+                here(e == 2)
+            ));
+        }
+    }
+    if !ro && !rt {
+        (ro, rt) = (s.moved(2, "status"), s.moved(3, "status"));
+        if let (true, true, Some(x), Some(y)) = (ro, rt, s.val(2, "finished"), s.val(3, "finished"))
+        {
+            if s.val(2, "status") == s.val(3, "status") && x != y {
+                e = if x < y { 2 } else { 3 };
+            }
+        }
+    }
+    if let (false, false, Some(x), Some(y)) = (ro, rt, s.val(2, mk), s.val(3, mk)) {
+        if !mk.is_empty() && x != y {
+            e = if x > y { 2 } else { 3 };
+            won.push(format!(
+                "moved to one state on two hosts; kept the later {mk}: stamp's keys, the one {}",
+                here(e == 2)
+            ));
+        }
+    }
+    let mut by = "";
+    for k in ["review", "started", "session"] {
+        if e != 0 || ro != rt {
+            break;
+        }
+        if s.moved(2, k) != s.moved(3, k) {
+            (ro, rt, by) = (s.moved(2, k), !s.moved(2, k), k);
+        }
+    }
+    let picked = e != 0 || ro != rt;
+    let side = if !picked || (if e != 0 { e == 2 } else { ro }) {
+        2
+    } else {
+        3
+    };
+    Pick {
+        picked,
+        side,
+        by,
+        ro,
+    }
 }
 
 /// The header of a queue item merged by key. A key one side changed takes that value. One set two ways takes a
@@ -167,142 +265,141 @@ pub fn header(base: &str, ours: &str, theirs: &str, mk: &str) -> Option<Header> 
     let (b, _) = keys(base)?;
     let (o, oo) = keys(ours)?;
     let (t, to) = keys(theirs)?;
-    let sides = [&b, &o, &t];
-    let val = |s: usize, k: &str| sides[s - 1].get(k).copied();
-    let moved = |s: usize, k: &str| val(s, k).is_some_and(|x| Some(x) != val(1, k));
-    let twoway = |k: &str| moved(2, k) && moved(3, k) && val(2, k) != val(3, k);
-    let here = |s: bool| if s { "here" } else { "there" };
+    let s = Sides([b, o, t]);
     let mut won = Vec::new();
-    let (mut ro, mut rt) = (moved(2, "requeued"), moved(3, "requeued"));
-    let mut e = 0;
-    if let (true, true, Some(x), Some(y)) = (ro, rt, val(2, "requeued"), val(3, "requeued")) {
-        if x != y && x.ends_with('Z') && y.ends_with('Z') && x.len() == y.len() {
-            e = if x > y { 2 } else { 3 };
-            won.push(format!(
-                "requeued on two hosts; kept the later requeued: stamp's keys, the one {}",
-                here(e == 2)
-            ));
-        }
-    }
-    if !ro && !rt {
-        (ro, rt) = (moved(2, "status"), moved(3, "status"));
-        if let (true, true, Some(x), Some(y)) = (ro, rt, val(2, "finished"), val(3, "finished")) {
-            if val(2, "status") == val(3, "status") && x != y {
-                e = if x < y { 2 } else { 3 };
-            }
-        }
-    }
-    if let (false, false, Some(x), Some(y)) = (ro, rt, val(2, mk), val(3, mk)) {
-        if !mk.is_empty() && x != y {
-            e = if x > y { 2 } else { 3 };
-            won.push(format!(
-                "moved to one state on two hosts; kept the later {mk}: stamp's keys, the one {}",
-                here(e == 2)
-            ));
-        }
-    }
-    let mut by = "";
-    for k in ["review", "started", "session"] {
-        if e != 0 || ro != rt {
-            break;
-        }
-        if moved(2, k) != moved(3, k) {
-            (ro, rt, by) = (moved(2, k), !moved(2, k), k);
-        }
-    }
-    let picked = e != 0 || ro != rt;
-    let side = if !picked || (if e != 0 { e == 2 } else { ro }) {
-        2
-    } else {
-        3
-    };
-    let pair = twoway("pr") || twoway("merged");
-    let blank = |x: Option<&str>| {
-        x.is_none_or(|l| l.split_once(':').is_none_or(|(_, v)| v.trim().is_empty()))
-    };
-    fn words(x: Option<&str>) -> Vec<&str> {
-        x.map_or(Vec::new(), |l| l.split_whitespace().collect())
-    }
-    let has = |x: Option<&str>, w: &str| x.is_some_and(|l| format!("{l} ").contains(w));
-    let lists = |s: usize, r: &str| {
-        has(val(s, "pr"), &format!(" {r} ")) || has(val(s, "landed_by"), &format!("={r} "))
-    };
-    let lacks = |k: &str, from: usize, into: usize| {
-        words(val(from, k))
-            .iter()
-            .skip(1)
-            .any(|x| !has(val(into, k), &format!(" {x} ")))
-    };
-    let (mut out, mut lost, mut took, mut un) =
-        (String::new(), String::new(), String::new(), String::new());
+    let p = pick(&s, mk, &mut won);
+    let pair = s.twoway("pr") || s.twoway("merged");
+    let mut acc = Acc::default();
     let mut seen = std::collections::HashSet::new();
     for k in oo.into_iter().chain(to).filter(|k| seen.insert(*k)) {
-        let (bv, ov, tv) = (val(1, k), val(2, k), val(3, k));
-        let union = (k == "landed_by" || k == "sessions") && ov.is_some() && tv.is_some();
-        let r = if pair && (k == "pr" || k == "merged") {
-            if moved(5 - side, k) && lacks(k, 5 - side, side) && (!picked || k == "merged") {
-                lost += &format!(" {k}:");
-            }
-            val(side, k).map(str::to_string)
-        } else if ov == tv || tv == bv {
-            ov.map(str::to_string)
-        } else if ov == bv {
-            tv.map(str::to_string)
-        } else if (!picked || !by.is_empty()) && union {
-            un += &format!(" {k}:");
-            let mut all: Vec<&str> = Vec::new();
-            for x in [ov, tv]
-                .into_iter()
-                .flat_map(|l| l.unwrap().split_once(':').unwrap().1.split_whitespace())
-            {
-                if !all.contains(&x) {
-                    all.push(x);
-                }
-            }
-            Some(format!("{k}: {}", all.join(" ")))
-        } else if picked {
-            if !by.is_empty() {
-                took += &format!(" {k}:");
-            }
-            val(side, k).map(str::to_string)
-        } else if k == "open_pr" && blank(ov) != blank(tv) {
-            let c = if blank(ov) { 2 } else { 3 };
-            let mut r = val(5 - c, k);
-            let mut said = r
-                .map_or("", |l| l.split_once(':').map_or(l, |(_, v)| v).trim())
-                .to_string();
-            if lists(c, &said) {
-                r = val(c, k);
-                said = format!("the clear, as that side landed {said}");
-            }
-            won.push(format!(
-                "open_pr: cleared {} and set on the other side; kept {said}",
-                here(c == 2)
-            ));
-            r.map(str::to_string)
-        } else {
-            lost += &format!(" {k}:");
-            ov.map(str::to_string)
-        };
-        if let Some(r) = r {
-            out += &r;
-            out.push('\n');
+        if let Some(r) = key_line(&s, k, &p, pair, &mut acc, &mut won) {
+            acc.out += &r;
+            acc.out.push('\n');
         }
     }
-    if !took.is_empty() {
+    if !acc.took.is_empty() {
         won.push(format!(
-            "moved {} ({by}:) and edited on the other side; kept the move's{took}",
-            here(ro)
+            "moved {} ({}:) and edited on the other side; kept the move's{}",
+            here(p.ro),
+            p.by,
+            acc.took
         ));
     }
-    if !un.is_empty() {
-        won.push(format!("set{un} two ways; kept every entry of both sides"));
+    if !acc.un.is_empty() {
+        won.push(format!(
+            "set{} two ways; kept every entry of both sides",
+            acc.un
+        ));
     }
     Some(Header {
-        out,
+        out: acc.out,
         won,
-        clash: lost,
+        clash: acc.lost,
     })
+}
+
+/// The merged header so far, and the keys each kind of settle took (` key:` each).
+#[derive(Default)]
+struct Acc {
+    out: String,
+    lost: String,
+    took: String,
+    un: String,
+}
+
+/// Key `k`'s merged line, or None when it goes; what settled it is added to `acc` and `won`.
+fn key_line(
+    s: &Sides,
+    k: &str,
+    p: &Pick,
+    pair: bool,
+    acc: &mut Acc,
+    won: &mut Vec<String>,
+) -> Option<String> {
+    let (bv, ov, tv) = (s.val(1, k), s.val(2, k), s.val(3, k));
+    let union = (k == "landed_by" || k == "sessions") && ov.is_some() && tv.is_some();
+    if pair && (k == "pr" || k == "merged") {
+        let other = 5 - p.side;
+        if s.moved(other, k) && lacks(s, k, other, p.side) && (!p.picked || k == "merged") {
+            acc.lost += &format!(" {k}:");
+        }
+        s.val(p.side, k).map(str::to_string)
+    } else if ov == tv || tv == bv {
+        ov.map(str::to_string)
+    } else if ov == bv {
+        tv.map(str::to_string)
+    } else if (!p.picked || !p.by.is_empty()) && union {
+        acc.un += &format!(" {k}:");
+        Some(union_line(k, ov, tv))
+    } else if p.picked {
+        if !p.by.is_empty() {
+            acc.took += &format!(" {k}:");
+        }
+        s.val(p.side, k).map(str::to_string)
+    } else if k == "open_pr" && blank(ov) != blank(tv) {
+        open_pr(s, won)
+    } else {
+        acc.lost += &format!(" {k}:");
+        ov.map(str::to_string)
+    }
+}
+
+/// Both sides' entries of list key `k`, this side's first, each once.
+fn union_line(k: &str, ov: Option<&str>, tv: Option<&str>) -> String {
+    let mut all: Vec<&str> = Vec::new();
+    for x in [ov, tv]
+        .into_iter()
+        .flat_map(|l| l.unwrap().split_once(':').unwrap().1.split_whitespace())
+    {
+        if !all.contains(&x) {
+            all.push(x);
+        }
+    }
+    format!("{k}: {}", all.join(" "))
+}
+
+/// Rule 6: `open_pr:` cleared on one side and set on the other keeps the PR, unless the clearing side lists it.
+fn open_pr(s: &Sides, won: &mut Vec<String>) -> Option<String> {
+    let k = "open_pr";
+    let c = if blank(s.val(2, k)) { 2 } else { 3 };
+    let mut r = s.val(5 - c, k);
+    let mut said = r
+        .map_or("", |l| l.split_once(':').map_or(l, |(_, v)| v).trim())
+        .to_string();
+    if lists(s, c, &said) {
+        r = s.val(c, k);
+        said = format!("the clear, as that side landed {said}");
+    }
+    won.push(format!(
+        "open_pr: cleared {} and set on the other side; kept {said}",
+        here(c == 2)
+    ));
+    r.map(str::to_string)
+}
+
+fn blank(x: Option<&str>) -> bool {
+    x.is_none_or(|l| l.split_once(':').is_none_or(|(_, v)| v.trim().is_empty()))
+}
+
+fn words(x: Option<&str>) -> Vec<&str> {
+    x.map_or(Vec::new(), |l| l.split_whitespace().collect())
+}
+
+fn has(x: Option<&str>, w: &str) -> bool {
+    x.is_some_and(|l| format!("{l} ").contains(w))
+}
+
+/// Side `s`'s `pr:` or `landed_by:` names PR `r`.
+fn lists(s: &Sides, c: usize, r: &str) -> bool {
+    has(s.val(c, "pr"), &format!(" {r} ")) || has(s.val(c, "landed_by"), &format!("={r} "))
+}
+
+/// Side `from`'s value of `k` holds a word past the first that side `into`'s lacks.
+fn lacks(s: &Sides, k: &str, from: usize, into: usize) -> bool {
+    words(s.val(from, k))
+        .iter()
+        .skip(1)
+        .any(|x| !has(s.val(into, k), &format!(" {x} ")))
 }
 
 #[cfg(test)]

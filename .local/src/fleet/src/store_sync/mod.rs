@@ -154,15 +154,28 @@ fn hash_file(f: &Path) -> Option<String> {
 
 /// `git merge-file -q -p <ours> <base> <theirs>`: the merged text when it merges clean.
 fn merge_file(base: &Path, ours: &Path, theirs: &Path) -> Option<Vec<u8>> {
+    let (rc, out) = merge_file_rc(&[], base, ours, theirs)?;
+    (rc == 0).then_some(out)
+}
+
+/// `git merge-file -q -p [extra] <ours> <base> <theirs>`: its exit code (255 for a signal) and stdout; None when
+/// git cannot start.
+fn merge_file_rc(
+    extra: &[&str],
+    base: &Path,
+    ours: &Path,
+    theirs: &Path,
+) -> Option<(i32, Vec<u8>)> {
     let mut c = Command::new("git");
     c.args(["merge-file", "-q", "-p"])
+        .args(extra)
         .arg(ours)
         .arg(base)
         .arg(theirs)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let o = crate::output(&mut c).ok()?;
-    o.status.success().then_some(o.stdout)
+    Some((o.status.code().unwrap_or(255), o.stdout))
 }
 
 /// The value of the first `<key>: ` line of a file, as `sed -n '/^key: /{s///p;q;}'` reads it; empty when

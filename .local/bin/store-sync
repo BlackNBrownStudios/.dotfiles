@@ -89,8 +89,6 @@ BRANCH=master
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
-# shellcheck source=../lib/frontmatter.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/scratch.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
