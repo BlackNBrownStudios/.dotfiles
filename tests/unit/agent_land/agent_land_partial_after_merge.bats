@@ -202,7 +202,7 @@ step_cmds() {
 }
 
 # ar-4887: #3249 left `notes projects --migrate unity-core-playground` in a sentence for after its deploy, and nobody ran it.
-@test "deploy: each After deploy: line of the merged body is added as its own item, once; a failed add never fails the landing (ar-4887)" {
+@test "deploy: each After deploy: line of the merged body is added as its own item, once, waiting on the steps above it; a failed add never fails the landing (ar-4887)" {
   local s1 s2
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   s2=after-deploy-42-$(printf '%s' 'systemctl --user restart notes-web' | sha1sum | cut -c1-7)-dotfiles
@@ -218,13 +218,14 @@ step_cmds() {
   AGENT_QUEUE_ITEM=ship run "$LAND" 42
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): notes projects --migrate game"
-  assert_line "deploy: added $s2 as a job (deploy-step $s2): systemctl --user restart notes-web"
+  # the second waits on the first: deploy-step takes same-second items in slug order, and #7474's closing check ran before the step above it
+  assert_line "deploy: added $s2 as a job (deploy-step $s2), after $s1: systemctl --user restart notes-web"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # ar-7354: hc-1300, an untagged after-deploy apply, ran on razer-laptop, which has no ansible, age key or fleet ssh
   # ar-10195: a command step is a deploy-step job item, run with no Claude session
   assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster --mode job --run deploy-step $s2 check(deploy): systemctl --user restart notes-web (left by o/.dotfiles#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster --mode job --run deploy-step $s2 --after $s1 check(deploy): systemctl --user restart notes-web (left by o/.dotfiles#42)"
   # it goes in as agent-land's own pull: a board-only add went to the outbox and never ran (ar-5865)
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2
@@ -288,6 +289,8 @@ step_cmds() {
   # a time of day holds as well
   assert_line --index 1 --partial "--tags needs:cluster at:18:30 --mode job --run deploy-step after-deploy-42-"
   assert_equal "${#lines[@]}" 2
+  # NEGATIVE CONTROL: a held step is no wait for the steps below it, which would sit until its hold
+  [[ ${lines[1]} != *--after* ]] || fail "the 18:30 step waits on the held step above it: ${lines[1]}"
   # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line is kept whole and ungated, never lost: as no command, an outbox row (ar-12015)
   run grep '^notes outbox add -- ' "$LOG"
   assert_line --index 0 --regexp '^notes outbox add -- #agent #p:dotfiles check\(deploy\): at:  notes doctor \(left by o/.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
