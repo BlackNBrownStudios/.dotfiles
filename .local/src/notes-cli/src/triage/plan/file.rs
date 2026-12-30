@@ -6,8 +6,10 @@ use super::super::line::{DOOR_RC, GATE_RC};
 use super::super::model::{clean, jstr};
 use super::super::route::{blocker_of, shaped};
 use super::super::rows::line_words;
+use super::super::Out;
 use super::brief::{self, tail};
 use super::Plan;
+use agent_core::conf::shell_quote;
 use fleet::ere::Ere;
 use serde_json::Value;
 use std::process::{Command, Stdio};
@@ -113,12 +115,7 @@ impl Plan {
         let mut title = line_words(&title, text, self.reasons.as_deref());
         // A held row is split by the session that plans it with the person.
         let rows = if hold { vec![] } else { brief::split_rows(ans) };
-        let size = jstr(ans.get("size")).to_ascii_lowercase();
-        let size = if ["s", "m", "l"].contains(&size.as_str()) {
-            size
-        } else {
-            String::new()
-        };
+        let size = size_of(ans);
         if let Some(fault) = brief::split_fault(&size, &rows).filter(|_| !hold) {
             if size == "l" && row["requested"] != true {
                 return Err(self.line_refused(row, &fault, "l"));
@@ -136,26 +133,7 @@ impl Plan {
                 title = format!("{title} {tag}");
             }
         }
-        let mut args = vec!["--as".to_string(), title.clone()];
-        args.extend(
-            dets.iter()
-                .flat_map(|d| ["--detail".to_string(), d.clone()]),
-        );
-        args.extend([
-            "--why".into(),
-            format!("inbox-plan: {} plan lines", dets.len()),
-        ]);
-        let flags = [
-            (field(row, "owner") == "agent", "--owner", "agent"),
-            (p != from, "--project", p),
-            (row["requested"] == true, "--want", "human"),
-        ];
-        args.extend(
-            flags
-                .iter()
-                .filter(|f| f.0)
-                .flat_map(|f| [f.1.to_string(), f.2.to_string()]),
-        );
+        let args = file_args(row, &title, dets);
         Ok(Filing {
             args,
             rows,
@@ -184,7 +162,7 @@ impl Plan {
                 .args
                 .iter()
                 .chain(&f.rows)
-                .map(|a| agent_core::conf::shell_quote(a))
+                .map(|a| shell_quote(a))
                 .collect();
             let then = if hold { " then hold it for review" } else { "" };
             println!("would plan [{from}] {raw} -> {}{then}", q.join(" "));
@@ -204,62 +182,55 @@ impl Plan {
                 return 1;
             }
         }
-        let why = format!("{} plan lines", dets.len());
         // A written row's marker, or the open row a twin joined: then the work is already on the board.
-        let id_re = Ere::new("^  - \\[ \\] .*<!-- id:([a-z][a-z0-9]*-[0-9][0-9]*)");
-        let Some(id) = o
-            .out
-            .lines()
-            .map(|l| id_re.group(l, 1))
-            .find(|id| !id.is_empty())
-        else {
-            let twin_re = Ere::new("^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$");
-            let twin = o
-                .out
-                .lines()
-                .map(|l| twin_re.group(l, 1))
-                .find(|id| !id.is_empty())
-                .unwrap_or_default();
-            let shown = if twin.is_empty() { "?" } else { &twin };
-            self.say(&format!(
-                "{from}: joined open row {shown}, not planned again: {text}"
-            ));
-            let why = format!("twin of open row {shown}");
-            let mut args = vec!["ingest", "record", "--action", "planned", "--from", from];
-            args.extend(if twin.is_empty() {
-                vec![]
-            } else {
-                vec!["--id", &twin]
-            });
-            args.extend(["--why", &why, "--", text]);
-            if self.notes_rc(&args, true) != 0 {
-                self.say(&format!("{from}: not recorded as planned: {text}"));
-            }
-            return 0;
+        let Some(id) = first_group(
+            &o.out,
+            "^  - \\[ \\] .*<!-- id:([a-z][a-z0-9]*-[0-9][0-9]*)",
+        ) else {
+            return self.twin_joined(&o.out, from, text);
         };
         self.n.planned += 1;
         let split_why = self.add_splits(p, &id, field(row, "owner"), text, &f.rows);
-        let why = format!("{why}{split_why}");
-        if self.notes_rc(
-            &[
-                "ingest", "record", "--action", "planned", "--from", from, "--id", &id, "--why",
-                &why, "--", text,
-            ],
-            true,
-        ) != 0
-        {
+        let why = format!("{} plan lines{split_why}", dets.len());
+        if !self.record("planned", from, &id, &why, text) {
             self.say(&format!("{from} {id}: not recorded as planned"));
         }
         if !hold {
             return 0;
         }
-        let projects = self.board["projects"].as_array().into_iter().flatten();
-        let prof = projects
-            .into_iter()
-            .find(|r| field(r, "project") == p)
-            .map(|r| jstr(r.get("profile")))
+        self.hold_row(p, &id, &f.title, dets)
+    }
+
+    /// A filing notes joined to the open row it twins: recorded planned under that row, so no pass
+    /// plans the line again. 0.
+    fn twin_joined(&mut self, out: &str, from: &str, text: &str) -> i32 {
+        let twin = first_group(out, "^  twin of open row ([a-z][a-z0-9]*-[0-9][0-9]*)$")
             .unwrap_or_default();
-        self.hold_row(p, &id, &f.title, dets, &prof)
+        let shown = if twin.is_empty() { "?" } else { &twin };
+        self.say(&format!(
+            "{from}: joined open row {shown}, not planned again: {text}"
+        ));
+        if !self.record(
+            "planned",
+            from,
+            &twin,
+            &format!("twin of open row {shown}"),
+            text,
+        ) {
+            self.say(&format!("{from}: not recorded as planned: {text}"));
+        }
+        0
+    }
+
+    /// `notes ingest record --action <action> --from <from> [--id <id>] --why <why> -- <text>`;
+    /// false when it failed.
+    fn record(&self, action: &str, from: &str, id: &str, why: &str, text: &str) -> bool {
+        let mut args = vec!["ingest", "record", "--action", action, "--from", from];
+        if !id.is_empty() {
+            args.extend(["--id", id]);
+        }
+        args.extend(["--why", why, "--", text]);
+        self.notes_rc(&args, true) == 0
     }
 
     /// A filing that left the line in the Inbox (DOOR_RC). The door's own "not ready for the agent
@@ -273,80 +244,33 @@ impl Plan {
             } else {
                 format!(" ({err})")
             };
+            let (from, text) = (field(row, "from"), field(row, "text"));
             self.say(&format!(
-                "{}: row not ready for the board, waiting in the Inbox{said}: {}",
-                field(row, "from"),
-                field(row, "text")
+                "{from}: row not ready for the board, waiting in the Inbox{said}: {text}"
             ));
             self.n.kept += 1;
             return 3;
         }
-        self.line_refused(
-            row,
-            &format!("the board's door: {}", clean(tail(err, ""), 160)),
-            size,
-        )
+        let why = format!("the board's door: {}", clean(tail(err, ""), 160));
+        self.line_refused(row, &why, size)
     }
 
-    /// A filing the board held (GATE_RC). The gate's own rule (a session's row with no evidence)
-    /// holds these words for good, so the line is kept as an improvement of its project and leaves
-    /// the Inbox, as triage keeps a gate refusal; one `notes improve` refuses too (exit 3) is
-    /// refused. A paused board clears, so the line waits in the Inbox, recorded `paused: <board>:`
-    /// so no pass pays a model call to be turned away again. 3, or 1 when a write failed.
+    /// A filing the board held (GATE_RC). A session's row with no evidence is kept as an
+    /// improvement (improve_kept). A paused board clears, so the line waits in the Inbox, recorded
+    /// `paused: <board>:` so no pass pays a model call to be turned away again. 3, or 1 when a write failed.
     fn gate_kept(&mut self, row: &Value, err: &str, size: &str) -> i32 {
-        let (from, p, text, raw) = (
+        if err.contains("takes a session's row only as") {
+            return self.improve_kept(row, err, size);
+        }
+        let (from, p, text) = (
             field(row, "from"),
             field(row, "project"),
             field(row, "text"),
-            field(row, "raw"),
         );
         let why = clean(tail(err, "exit 6"), 120);
-        if err.contains("takes a session's row only as") {
-            let rc = self.notes_rc(
-                &[
-                    "improve",
-                    p,
-                    "--why",
-                    "intake gate: no evidenced fault, plan phase or ask",
-                    "--",
-                    text,
-                ],
-                false,
-            );
-            let kept = format!("improvement: kept in {p} improvements.md");
-            if rc == 0
-                && self.notes_rc(
-                    &[
-                        "ptask", from, "--exact", "inbox", "drop", "--why", &kept, "--", raw,
-                    ],
-                    true,
-                ) == 0
-            {
-                self.say(&format!("{from}: kept as an improvement of {p}, the intake gate refused its row: {text}"));
-                self.n.improved += 1;
-                return 3;
-            } else if rc != 3 {
-                self.say(&format!("{from}: not kept as an improvement of {p} (notes improve exit {rc}, or the drop failed); the next pass tries again: {text}"));
-                self.n.failed += 1;
-                return 1;
-            }
-            return self.line_refused(
-                row,
-                &format!("intake gate: {}", clean(tail(err, ""), 160)),
-                size,
-            );
-        }
         self.say(&format!("{from}: not filed now, the board's intake holds it ({why}); it waits in the Inbox: {text}"));
         let paused = format!("paused: {p}: {why}");
-        if err.contains("is paused for intake")
-            && self.notes_rc(
-                &[
-                    "ingest", "record", "--action", "left", "--from", from, "--why", &paused, "--",
-                    text,
-                ],
-                true,
-            ) != 0
-        {
+        if err.contains("is paused for intake") && !self.record("left", from, "", &paused, text) {
             self.say(&format!(
                 "{from}: not recorded as paused, so the next pass plans it again: {text}"
             ));
@@ -355,62 +279,48 @@ impl Plan {
         3
     }
 
-    /// Add each split row (`row<US>goal<US>check`, its brief the goal and check the door asks for)
-    /// under `id`, with the line's reason and gates (line_words; the gate refuses a critical row
-    /// that names no reason, ar-8462); then the plan's `split:` line, counting only rows added, and
-    /// a `held split:` line for each the board did not take (ar-6670). The record's words for it.
+    /// The gate's own rule (a session's row with no evidence) holds these words for good, so the
+    /// line is kept as an improvement of its project and leaves the Inbox, as triage keeps a gate
+    /// refusal; one `notes improve` refuses too (exit 3) is refused. 3, or 1 when a write failed.
+    fn improve_kept(&mut self, row: &Value, err: &str, size: &str) -> i32 {
+        let (from, p, text, raw) = (
+            field(row, "from"),
+            field(row, "project"),
+            field(row, "text"),
+            field(row, "raw"),
+        );
+        let gate = "intake gate: no evidenced fault, plan phase or ask";
+        let rc = self.notes_rc(&["improve", p, "--why", gate, "--", text], false);
+        let kept = format!("improvement: kept in {p} improvements.md");
+        let drop = [
+            "ptask", from, "--exact", "inbox", "drop", "--why", &kept, "--", raw,
+        ];
+        if rc == 0 && self.notes_rc(&drop, true) == 0 {
+            self.say(&format!(
+                "{from}: kept as an improvement of {p}, the intake gate refused its row: {text}"
+            ));
+            self.n.improved += 1;
+            return 3;
+        } else if rc != 3 {
+            self.say(&format!("{from}: not kept as an improvement of {p} (notes improve exit {rc}, or the drop failed); the next pass tries again: {text}"));
+            self.n.failed += 1;
+            return 1;
+        }
+        self.line_refused(
+            row,
+            &format!("intake gate: {}", clean(tail(err, ""), 160)),
+            size,
+        )
+    }
+
+    /// Add each split row (add_split) under `id`; then the plan's `split:` line, counting only rows
+    /// added, and a `held split:` line for each the board did not take (ar-6670). The record's words for it.
     fn add_splits(&mut self, p: &str, id: &str, lane: &str, line: &str, rows: &[String]) -> String {
-        let lanes: &[&str] = if lane == "agent" {
-            &["--owner", "agent"]
-        } else {
-            &[]
-        };
         let (mut n, mut waiting, mut after) = (0, 0, Vec::<String>::new());
         for r in rows {
-            let mut parts = r.splitn(3, '\x1f');
-            let (r, goal, check) = (
-                parts.next().unwrap_or(""),
-                parts.next().unwrap_or(""),
-                parts.next().unwrap_or(""),
-            );
-            let r = clean(r, 150);
-            if r.is_empty() {
-                continue;
-            }
-            let r = line_words(&r, line, self.reasons.as_deref());
-            let brief = [
-                format!("goal: {}", clean(goal, 200)),
-                format!("check: {}", clean(check, 200)),
-            ];
-            let mut argv: Vec<&str> = [&["ptask", p][..], lanes, &["add"]].concat();
-            if !goal.is_empty() && !check.is_empty() {
-                argv.extend(["--detail", &brief[0], "--detail", &brief[1]]);
-            }
-            let child = format!("{r} #of/{id}");
-            argv.extend(["--", &child]);
-            match self.notes_rc(&argv, false) {
-                0 => {
-                    n += 1;
-                    self.n.split += 1;
-                }
-                3 => self.say(&format!("{p} {id}: split row already open: {r}")),
-                DOOR_RC => self.say(&format!(
-                    "{p} {id}: split row not ready for the board, so it waits in the Inbox: {r}"
-                )),
-                GATE_RC => {
-                    // The board's intake did not take it now: the plan's goal stays on the row, and the split row is no fault.
-                    self.say(&format!(
-                        "{p} {id}: split row not taken by the board's intake now: {r}"
-                    ));
-                    after.extend(["--detail".into(), format!("held split: {r}")]);
-                    waiting += 1;
-                }
-                _ => {
-                    self.say(&format!("{p} {id}: split row not added: {r}"));
-                    self.n.failed += 1;
-                    after.extend(["--detail".into(), format!("held split: {r}")]);
-                }
-            }
+            let (added, held) = self.add_split([p, id, lane, line], r, &mut after);
+            n += usize::from(added);
+            waiting += usize::from(held);
         }
         if n > 0 {
             after.splice(
@@ -419,7 +329,7 @@ impl Plan {
             );
         }
         // By id: a bare id is an exact pick in notes, never the child whose text names #of/<id>.
-        let mut argv: Vec<&str> = [&["ptask", p][..], lanes, &["edit"]].concat();
+        let mut argv: Vec<&str> = [&["ptask", p][..], lanes(lane), &["edit"][..]].concat();
         argv.extend(after.iter().map(String::as_str));
         argv.extend(["--", id]);
         if !after.is_empty() && self.notes_rc(&argv, false) != 0 {
@@ -442,35 +352,79 @@ impl Plan {
         why
     }
 
+    /// One split row `row<US>goal<US>check` under `id` of project `p` (`at` is p, id, lane and the
+    /// line), its brief the goal and check the door asks for, with the line's reason and gates
+    /// (line_words; the gate refuses a critical row that names no reason, ar-8462). One the board
+    /// did not take is a `held split:` line in `after`. (added, held by the board's intake).
+    fn add_split(&mut self, at: [&str; 4], r: &str, after: &mut Vec<String>) -> (bool, bool) {
+        let [p, id, lane, line] = at;
+        let mut parts = r.splitn(3, '\x1f');
+        let (r, goal, check) = (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        );
+        let r = clean(r, 150);
+        if r.is_empty() {
+            return (false, false);
+        }
+        let r = line_words(&r, line, self.reasons.as_deref());
+        let brief = [
+            format!("goal: {}", clean(goal, 200)),
+            format!("check: {}", clean(check, 200)),
+        ];
+        let mut argv: Vec<&str> = [&["ptask", p][..], lanes(lane), &["add"][..]].concat();
+        if !goal.is_empty() && !check.is_empty() {
+            argv.extend(["--detail", &brief[0], "--detail", &brief[1]]);
+        }
+        let child = format!("{r} #of/{id}");
+        argv.extend(["--", &child]);
+        let rc = self.notes_rc(&argv, false);
+        match rc {
+            0 => self.n.split += 1,
+            3 => self.say(&format!("{p} {id}: split row already open: {r}")),
+            DOOR_RC => self.say(&format!(
+                "{p} {id}: split row not ready for the board, so it waits in the Inbox: {r}"
+            )),
+            // The board's intake did not take it now: the plan's goal stays on the row, and the split row is no fault.
+            GATE_RC => self.say(&format!(
+                "{p} {id}: split row not taken by the board's intake now: {r}"
+            )),
+            _ => {
+                self.say(&format!("{p} {id}: split row not added: {r}"));
+                self.n.failed += 1;
+            }
+        }
+        if ![0, 3, DOOR_RC].contains(&rc) {
+            after.extend(["--detail".into(), format!("held split: {r}")]);
+        }
+        (rc == 0, rc == GATE_RC)
+    }
+
     /// Queue the row as a plan item, for the person to review its plan; a dispatch pass starts its
     /// session when load, memory and account room allow. 3 when the row waits on a gate that clears.
-    fn hold_row(&mut self, p: &str, id: &str, text: &str, details: &[String], prof: &str) -> i32 {
+    fn hold_row(&mut self, p: &str, id: &str, text: &str, details: &[String]) -> i32 {
         if self.dry {
             println!("would hold [{p}] {id} in a plan session: {text}");
             self.n.held += 1;
             return 0;
         }
-        let mut brief = format!("Plan this board row before anything is built. The person asked for it and reviews the plan: {text}\n");
-        if !details.is_empty() {
-            brief += &format!("Its detail lines:\n{}\n", details.join("\n"));
-        }
-        brief += "\nRead the code you need, then write a phased plan to ~/.claude/plans/ that meets ~/.local/src/docs/planning.md, with what only the person can decide asked in it, and call ExitPlanMode: it waits there for their approval. Once approved, build it as ~/.claude/skills/one-shot/SKILL.md does; a plan of more than one phase queues its later phases with agent-queue add --plan.\n";
         let base =
             std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
         let f = base.join(format!("inbox-plan-hold-{}-{id}", std::process::id()));
-        if std::fs::write(&f, brief).is_err() {
-            let msg = format!("{p} {id}: not held: no scratch dir for its brief");
-            self.say(&msg);
-            self.why(&msg);
-            self.n.failed += 1;
-            return 1;
+        if std::fs::write(&f, hold_brief(text, details)).is_err() {
+            return self.failed(&format!("{p} {id}: not held: no scratch dir for its brief"));
         }
+        let projects = self.board["projects"].as_array().into_iter().flatten();
+        let mut projects = projects.filter(|r| field(r, "project") == p);
+        let prof = projects
+            .next()
+            .map(|r| jstr(r.get("profile")))
+            .unwrap_or_default();
         let mut argv = vec!["start", "--queue-only"];
-        argv.extend(if prof.is_empty() {
-            vec![]
-        } else {
-            vec!["--profile", prof]
-        });
+        if !prof.is_empty() {
+            argv.extend(["--profile", &prof]);
+        }
         argv.extend(["--project", p, "--row", id, "--brief"]);
         // One stream, stderr into stdout in order, as the dispatcher's lines read.
         let mut c = Command::new("sh");
@@ -480,12 +434,17 @@ impl Plan {
             .args(["--mode", "plan"]);
         let o = super::run_cmd(&mut c, None);
         let _ = std::fs::remove_file(&f);
+        self.held(p, id, text, &o)
+    }
+
+    /// What fleet-dispatch said of a held row: queued (0), settled (0, a refusal on the record),
+    /// waiting on a gate that clears (3) or failed (1).
+    fn held(&mut self, p: &str, id: &str, text: &str, o: &Out) -> i32 {
         let out = o.out.trim_end_matches('\n');
         // fleet-dispatch refuses a row whose own item already finished ok: the row is settled and
         // nothing broke, so the refusal is recorded (no pass tries it again) and the pass is BLOCKED.
         if let Some(l) = out.lines().find(|l| l.contains("already finished ok")) {
-            let why = format!("not held: {}", clean(l, 140));
-            self.refused(p, &why, text, "");
+            self.refused(p, &format!("not held: {}", clean(l, 140)), text, "");
             self.n.declined += 1;
             return 0;
         }
@@ -502,11 +461,10 @@ impl Plan {
             return 3;
         }
         if !o.ok() {
-            let msg = format!("{p} {id}: not held: {}", clean(tail(out, "no output"), 160));
-            self.say(&msg);
-            self.why(&msg);
-            self.n.failed += 1;
-            return 1;
+            return self.failed(&format!(
+                "{p} {id}: not held: {}",
+                clean(tail(out, "no output"), 160)
+            ));
         }
         self.say(&format!("{p} {id}: held for review, its plan item queued"));
         self.n.held += 1;
@@ -523,22 +481,17 @@ impl Plan {
         );
         let d: Vec<&str> = dets.iter().flat_map(|d| ["--detail", d.as_str()]).collect();
         if self.dry {
-            let q: Vec<String> = d.iter().map(|a| agent_core::conf::shell_quote(a)).collect();
+            let q: Vec<String> = d.iter().map(|a| shell_quote(a)).collect();
             println!("would brief [{p}] {id}: {}", q.join(" "));
             self.n.planned += 1;
             return 0;
         }
-        let lanes: &[&str] = if field(row, "owner") == "agent" {
-            &["--owner", "agent"]
-        } else {
-            &[]
-        };
         let argv = [
             &["ptask", p][..],
-            lanes,
-            &["--exact", "edit"],
-            &d,
-            &["--", raw],
+            lanes(field(row, "owner")),
+            &["--exact", "edit"][..],
+            &d[..],
+            &["--", raw][..],
         ]
         .concat();
         let o = Command::new(&self.notes)
@@ -553,29 +506,84 @@ impl Plan {
             Err(e) => Some(e.to_string()),
         };
         if let Some(err) = failed {
-            let msg = format!(
+            return self.failed(&format!(
                 "{p} {id}: not briefed: {}",
                 clean(tail(&err, "not edited"), 160)
-            );
-            self.say(&msg);
-            self.why(&msg);
-            self.n.failed += 1;
-            return 1;
+            ));
         }
         self.n.planned += 1;
-        let why = format!("backfill: {} brief lines", dets.len());
-        if self.notes_rc(
-            &[
-                "ingest", "record", "--action", "planned", "--from", p, "--id", id, "--why", &why,
-                "--", text,
-            ],
-            true,
-        ) != 0
-        {
+        if !self.record(
+            "planned",
+            p,
+            id,
+            &format!("backfill: {} brief lines", dets.len()),
+            text,
+        ) {
             self.say(&format!("{p} {id}: not recorded as briefed"));
         }
         0
     }
+}
+
+/// The plan's size when it is s, m or l, else empty.
+fn size_of(ans: &Value) -> String {
+    let size = jstr(ans.get("size")).to_ascii_lowercase();
+    if ["s", "m", "l"].contains(&size.as_str()) {
+        size
+    } else {
+        String::new()
+    }
+}
+
+/// The planned row's `ptask file` arguments past `--as <title>`: its plan lines, the why, and the
+/// lane, project and want flags.
+fn file_args(row: &Value, title: &str, dets: &[String]) -> Vec<String> {
+    let (p, from) = (field(row, "project"), field(row, "from"));
+    let mut args = vec!["--as".to_string(), title.to_string()];
+    args.extend(
+        dets.iter()
+            .flat_map(|d| ["--detail".to_string(), d.clone()]),
+    );
+    args.extend([
+        "--why".into(),
+        format!("inbox-plan: {} plan lines", dets.len()),
+    ]);
+    let flags = [
+        (field(row, "owner") == "agent", "--owner", "agent"),
+        (p != from, "--project", p),
+        (row["requested"] == true, "--want", "human"),
+    ];
+    args.extend(
+        flags
+            .iter()
+            .filter(|f| f.0)
+            .flat_map(|f| [f.1.to_string(), f.2.to_string()]),
+    );
+    args
+}
+
+/// The lane flags of a row owned by `owner`: `--owner agent` for an agent row.
+fn lanes(owner: &str) -> &'static [&'static str] {
+    if owner == "agent" {
+        &["--owner", "agent"]
+    } else {
+        &[]
+    }
+}
+
+/// The first line of `out` that `pattern` matches, its group 1.
+fn first_group(out: &str, pattern: &str) -> Option<String> {
+    let re = Ere::new(pattern);
+    out.lines().map(|l| re.group(l, 1)).find(|g| !g.is_empty())
+}
+
+/// A held row's session brief: plan it with the person, then build it as one-shot does.
+fn hold_brief(text: &str, details: &[String]) -> String {
+    let mut brief = format!("Plan this board row before anything is built. The person asked for it and reviews the plan: {text}\n");
+    if !details.is_empty() {
+        brief += &format!("Its detail lines:\n{}\n", details.join("\n"));
+    }
+    brief + "\nRead the code you need, then write a phased plan to ~/.claude/plans/ that meets ~/.local/src/docs/planning.md, with what only the person can decide asked in it, and call ExitPlanMode: it waits there for their approval. Once approved, build it as ~/.claude/skills/one-shot/SKILL.md does; a plan of more than one phase queues its later phases with agent-queue add --plan.\n"
 }
 
 #[cfg(test)]

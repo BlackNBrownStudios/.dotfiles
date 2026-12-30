@@ -2,15 +2,36 @@
 //! owner-tagged project's ship and prepare rows, and the promotion of a cut that reached beta.
 
 use super::forge::{budget_secs, fj, gh, RAW};
-use super::{each, json, run, say, split_fix, step_timeout, trim, Cut, Opt};
-use super::{CUT_HEADROOM, CUT_QUEUED_PASSES, CUT_RESENDS, CUT_WAIT_FACTOR, OWNER_BRANCH, QUEUE_FLOOR};
+use super::{json, run, say, step_timeout, trim, Cut, Opt};
+use super::{
+    CUT_HEADROOM, CUT_QUEUED_PASSES, CUT_RESENDS, CUT_WAIT_FACTOR, OWNER_BRANCH, QUEUE_FLOOR,
+};
+use crate::ask::answer::key_value;
 use crate::release_state::tags::sort_v;
+use crate::text::prefix;
 use std::cmp::Ordering;
 use std::process::Command;
 
-/// A sha's first 10 characters, as the log lines name a commit.
-fn short(sha: &str) -> &str {
-    sha.get(..10).unwrap_or(sha)
+/// How many characters of a sha the log lines name a commit by.
+const SHA_LEN: usize = 10;
+
+/// One cut's dispatch: the cut workflow, the tests workflow's title, the tag, the green sha, the
+/// version's cuts mark, and why the window cuts.
+struct Dispatch<'a> {
+    wf: &'a str,
+    tt: &'a str,
+    tag: &'a str,
+    sha: &'a str,
+    mark: &'a str,
+    why: &'a str,
+}
+
+/// The newest cut run's head sha, id and conclusion, each empty when there is none.
+#[derive(Default)]
+struct Last {
+    head: String,
+    id: String,
+    end: String,
 }
 
 /// The forge a repo lands on, as a line names it.
@@ -36,120 +57,215 @@ fn wait(repo: &str, secs: Option<i64>, args: &[&str]) -> i32 {
     crate::status(&mut cmd).map_or_else(|e| crate::exec_rc(&e), crate::rc_of)
 }
 
+/// The ids of NEED's `id=commit` rows whose commit is among UNPROMOTED's shas (one a line), each after
+/// a space: the rows a cut before its time is made for that OWNER_BRANCH does not hold yet.
+fn lacking(need: &str, unpromoted: &str) -> String {
+    let have = format!("\n{unpromoted}");
+    need.split_whitespace()
+        .map(key_value)
+        .filter(|(_, c)| have.contains(&format!("\n{c}")))
+        .map(|(id, _)| format!(" {id}"))
+        .collect()
+}
+
 impl Cut {
     /// Dispatch the cut workflow for the version, at most once per green sha, and wait on its run.
     pub(super) fn cut_release(&mut self, why: &str) {
-        let (nv, repo) = (self.nv(), self.repo.clone());
+        let nv = self.nv();
         self.note.clear();
         self.cutwait = None;
         // 0.0.0-test is the cut workflow's own proof version, never a release.
-        if super::bare(&self.ver).starts_with("0.0.0") {
-            return self.fail(&format!("{nv}: 0.0.0 is the cut workflow's proof version, not cut"));
+        if crate::text::unprefix(&self.ver, 'v').starts_with("0.0.0") {
+            return self.fail(&format!(
+                "{nv}: 0.0.0 is the cut workflow's proof version, not cut"
+            ));
         }
         let tests = self.cfg.at("tests").clone();
-        let (wf, tt) = (self.cfg.at("cut_workflow").text(), tests.or("title", tests.at("workflow")).text());
+        let (wf, tt) = (
+            self.cfg.at("cut_workflow").text(),
+            tests.or("title", tests.at("workflow")).text(),
+        );
         let tag = format!("{}{}", self.prefix, self.ver);
-        match self.tag_on_origin(&tag) {
-            0 => return self.tag_found(why),
-            rc @ (2 | 75) => {
-                let msg = format!("{nv}: cannot ask {} whether tag {tag} exists{}", forge_name(&repo), self.forge_said());
-                self.fail_rc(rc, &msg);
-                return;
-            }
-            _ => {}
-        }
-        if self.owner_waits(why, "", "") {
+        if !self.tag_missing(&tag, why) || self.owner_waits(why, "", "") {
             return;
         }
-        let Some(sha) = self.cut_at(why, &tt) else { return };
+        let Some(sha) = self.cut_at(why, &tt) else {
+            return;
+        };
         let mark = format!("cuts/{}@{}", self.name, self.ver);
-        let (mut lasthead, mut lastid, mut last) = (String::new(), String::new(), String::new());
-        match self.cut_runs(&wf) {
-            Ok(w) => {
-                if w[0].parse::<i64>().unwrap_or(0) > 0 {
-                    // Waited on only once this lane has dispatched the version (its mark); another run
-                    // in flight (another version, a re-send) is left alone, and a later pass decides.
-                    say(&format!("{nv}: a {wf} run is in flight, waiting on it ({why})"));
-                    if !self.dry && self.has(&mark) && self.bound_wait(&wf, why) {
-                        self.await_cut(&wf, &w[1], why);
-                    }
-                    return;
-                }
-                (lasthead, lastid, last) = (w[2].clone(), w[3].clone(), w[4].clone());
+        let d = Dispatch {
+            wf: &wf,
+            tt: &tt,
+            tag: &tag,
+            sha: &sha,
+            mark: &mark,
+            why,
+        };
+        let Some(last) = self.last_run(&d) else {
+            return;
+        };
+        if self.owner_waits(why, &last.id, &last.end) {
+            return;
+        }
+        let Some(resends) = self.resends(&d, &last) else {
+            return;
+        };
+        if self.bound_wait(&wf, why) {
+            self.send_cut(&d, resends);
+        }
+    }
+
+    /// True when TAG is not on origin yet, so the cut goes on. A tag found is reported (tag_found); a
+    /// forge that cannot say fails or defers the cut.
+    fn tag_missing(&mut self, tag: &str, why: &str) -> bool {
+        match self.tag_on_origin(tag) {
+            0 => self.tag_found(why),
+            rc @ (2 | 75) => {
+                let msg = format!(
+                    "{}: cannot ask {} whether tag {tag} exists{}",
+                    self.nv(),
+                    forge_name(&self.repo),
+                    self.forge_said()
+                );
+                self.fail_rc(rc, &msg);
             }
+            _ => return true,
+        }
+        false
+    }
+
+    /// The newest WF run's head sha, id and conclusion (empty when there is none, or a dry run cannot
+    /// list them, noted). None stops the cut: a run in flight, waited on once this lane sent the version
+    /// (its mark), or runs that cannot be listed, which fails and pages.
+    fn last_run(&mut self, d: &Dispatch) -> Option<Last> {
+        let (nv, repo, wf, why) = (self.nv(), self.repo.clone(), d.wf, d.why);
+        match self.cut_runs(wf) {
+            Ok(w) if w[0].parse::<i64>().unwrap_or(0) > 0 => {
+                // Another run in flight (another version, a re-send) is left alone; a later pass decides.
+                say(&format!(
+                    "{nv}: a {wf} run is in flight, waiting on it ({why})"
+                ));
+                if !self.dry && self.has(d.mark) && self.bound_wait(wf, why) {
+                    self.await_cut(wf, &w[1], why);
+                }
+                None
+            }
+            Ok(w) => Some(Last {
+                head: w[2].clone(),
+                id: w[3].clone(),
+                end: w[4].clone(),
+            }),
             Err(rc) if self.dry && rc != 75 => {
-                self.note = format!("; cannot list {wf} runs on {repo} (not on {} yet?)", self.branch);
+                self.note = format!(
+                    "; cannot list {wf} runs on {repo} (not on {} yet?)",
+                    self.branch
+                );
+                Some(Last::default())
             }
             Err(rc) => {
-                if self.fail_rc(rc, &format!("{nv}: cannot list {wf} runs on {repo} (is it on {}?) ({why})", self.branch)) {
-                    let msg = format!("{nv} is due to cut ({why}), but {wf} runs on {repo} cannot be listed.");
-                    self.notify(&format!("nowf-{}@{}", self.name, self.ver), &format!("release cut blocked: {nv}"), &msg);
+                let br = self.branch.clone();
+                let msg = format!("{nv}: cannot list {wf} runs on {repo} (is it on {br}?) ({why})");
+                if self.fail_rc(rc, &msg) {
+                    let msg = format!(
+                        "{nv} is due to cut ({why}), but {wf} runs on {repo} cannot be listed."
+                    );
+                    self.notify(
+                        &format!("nowf-{}@{}", self.name, self.ver),
+                        &format!("release cut blocked: {nv}"),
+                        &msg,
+                    );
                 }
-                return;
+                None
             }
         }
-        if self.owner_waits(why, &lastid, &last) {
-            return;
+    }
+
+    /// The re-send count the dispatch records: 0 for a sha not sent yet. A sha sent before with no tag
+    /// is sent again (one more) only when its run failed and BRANCH has since changed what the cut
+    /// reads, at most CUT_RESENDS times; else None: a newer green sha retries, and a failed run is news.
+    fn resends(&mut self, d: &Dispatch, last: &Last) -> Option<i64> {
+        let (nv, wf, why, br) = (self.nv(), d.wf, d.why, self.branch.clone());
+        let at = prefix(d.sha, SHA_LEN);
+        if self.cut_f(d.mark, 1) != d.sha {
+            return Some(0);
+        } else if last.end.is_empty() || last.end == "success" {
+            let tt = d.tt;
+            say(&format!("{nv}: {wf} already dispatched at {at} and no tag came; waits for a newer green {tt} ({why})"));
+            return None;
         }
-        let mut resends = 0;
-        if self.cut_f(&mark, 1) == sha {
-            // Dispatched at this sha and no tag: a newer green sha retries; a failed run is news,
-            // unless the branch has since changed what the cut reads.
-            if last.is_empty() || last == "success" {
-                say(&format!("{nv}: {wf} already dispatched at {} and no tag came; waits for a newer green {tt} ({why})", short(&sha)));
-                return;
-            }
-            // The cut checks out BRANCH, not the sha: a fix on BRANCH to what it reads retries at this sha.
-            let Ok(mut changed) = self.cut_inputs_changed(&wf, &lasthead) else {
-                self.fail_rc(75, &format!("{nv}: cannot compare {} since the failed {wf} run, so its re-send is read next pass ({why})", self.branch));
-                return;
-            };
-            resends = self.cut_f(&mark, 3).trim().parse::<i64>().unwrap_or(0);
-            if !changed.is_empty() && resends >= CUT_RESENDS {
-                self.log(&format!("{} changed {changed} since the failed {wf} run, but {nv} was already sent again {resends} time(s) at {}", self.branch, short(&sha)));
-                changed.clear();
-            }
-            if changed.is_empty() {
-                self.fail(&format!("{nv}: the {wf} run dispatched at {} ended {last} with no tag ({why})", short(&sha)));
-                let mut msg = format!("{wf} for {nv} at {} ended {last} and made no tag; the next green {tt}, or a fix on {} to what the cut reads, retries it.", short(&sha), self.branch);
-                if !self.unpromoted.is_empty() {
-                    msg += &format!(" A run at a commit {OWNER_BRANCH} lacks does not: once the cause is fixed, gh run rerun {lastid} -R {repo}.");
-                }
-                self.notify(&format!("cutfailed-{}@{}", self.name, self.ver), &format!("release cut failed: {nv}"), &msg);
-                return;
-            }
-            self.log(&format!("the {wf} run dispatched at {} ended {last}; {} changed {changed} since that run, so the cut is sent again at {} ({why})", short(&sha), self.branch, short(&sha)));
-            resends += 1;
+        // The cut checks out BRANCH, not the sha: a fix on BRANCH to what it reads retries at this sha.
+        let Ok(mut changed) = self.cut_inputs_changed(wf, &last.head) else {
+            self.fail_rc(75, &format!("{nv}: cannot compare {br} since the failed {wf} run, so its re-send is read next pass ({why})"));
+            return None;
+        };
+        let resends = self.cut_f(d.mark, 3).trim().parse::<i64>().unwrap_or(0);
+        if !changed.is_empty() && resends >= CUT_RESENDS {
+            self.log(&format!("{br} changed {changed} since the failed {wf} run, but {nv} was already sent again {resends} time(s) at {at}"));
+            changed.clear();
         }
-        if !self.bound_wait(&wf, why) {
-            return;
+        if changed.is_empty() {
+            let end = &last.end;
+            self.fail(&format!(
+                "{nv}: the {wf} run dispatched at {at} ended {end} with no tag ({why})"
+            ));
+            let mut msg = format!("{wf} for {nv} at {at} ended {end} and made no tag; the next green {}, or a fix on {br} to what the cut reads, retries it.", d.tt);
+            if !self.unpromoted.is_empty() {
+                msg += &format!(" A run at a commit {OWNER_BRANCH} lacks does not: once the cause is fixed, gh run rerun {} -R {}.", last.id, self.repo);
+            }
+            let key = format!("cutfailed-{}@{}", self.name, self.ver);
+            self.notify(&key, &format!("release cut failed: {nv}"), &msg);
+            return None;
         }
+        let end = &last.end;
+        self.log(&format!("the {wf} run dispatched at {at} ended {end}; {br} changed {changed} since that run, so the cut is sent again at {at} ({why})"));
+        Some(resends + 1)
+    }
+
+    /// Dispatch the cut (a dry run says it would), record it in the version's cuts mark with RESENDS,
+    /// and wait on the run the forge names.
+    fn send_cut(&mut self, d: &Dispatch, resends: i64) {
+        let (nv, repo, wf, why, sha) = (self.nv(), self.repo.clone(), d.wf, d.why, d.sha);
         if self.dry {
             let wait = self.cutwait.map_or("?".into(), |w| w.to_string());
-            self.log(&format!("would dispatch {wf} on {repo} at {}: tag {tag}, version={} sha={sha}, then wait {wait}s on it ({why}){}", self.branch, super::bare(&self.ver), self.note));
+            let v = crate::text::unprefix(&self.ver, 'v');
+            self.log(&format!("would dispatch {wf} on {repo} at {}: tag {}, version={v} sha={sha}, then wait {wait}s on it ({why}){}", self.branch, d.tag, self.note));
             self.actions.push(format!("would cut {nv}"));
             return;
         }
-        let id = match self.dispatch_cut(&wf, &self.ver.clone(), &sha) {
+        let id = match self.dispatch_cut(wf, &self.ver.clone(), sha) {
             Ok(id) => id,
             Err((rc, said)) => {
-                let what = if fj(&repo) { format!("the Forgejo dispatch of {wf} failed: {said}") } else { format!("gh workflow run {wf} failed") };
+                let what = if fj(&repo) {
+                    format!("the Forgejo dispatch of {wf} failed: {said}")
+                } else {
+                    format!("gh workflow run {wf} failed")
+                };
                 self.fail_rc(rc, &format!("{nv}: {what} ({why})"));
                 return;
             }
         };
-        self.put(&mark, &format!("{sha}\t{}\t{resends}\t{id}\n", self.now));
+        self.put(d.mark, &format!("{sha}\t{}\t{resends}\t{id}\n", self.now));
         self.dispatched += 1;
         self.actions.push(format!("cut {nv}"));
-        self.log(&format!("dispatched {wf} for {nv} at {} ({why})", short(&sha)));
-        let said = format!("{wf} dispatched at {}: {why}.", short(&sha));
-        run(&["agent-notify", "-t", &format!("release cut: {nv}"), &said], &Opt::silent());
+        let at = prefix(sha, SHA_LEN);
+        self.log(&format!("dispatched {wf} for {nv} at {at} ({why})"));
+        let said = format!("{wf} dispatched at {at}: {why}.");
+        run(
+            &["agent-notify", "-t", &format!("release cut: {nv}"), &said],
+            &Opt::silent(),
+        );
         // The forge names the run it created; with none to follow, the next pass waits on it in flight.
         if id.is_empty() {
-            let none = if fj(&repo) { "Forgejo returned no run_number" } else { "gh printed no run URL" };
-            return self.fail(&format!("{nv}: {none} for the {wf} dispatch, so this pass cannot wait on it ({why})"));
+            let none = if fj(&repo) {
+                "Forgejo returned no run_number"
+            } else {
+                "gh printed no run URL"
+            };
+            return self.fail(&format!(
+                "{nv}: {none} for the {wf} dispatch, so this pass cannot wait on it ({why})"
+            ));
         }
-        self.await_cut(&wf, &id, why);
+        self.await_cut(wf, &id, why);
     }
 
     /// Set `cutwait`, the seconds to wait on one WF run: CUT_WAIT_FACTOR times the sum of its jobs' p90
@@ -171,11 +287,20 @@ impl Cut {
                 return true;
             }
             self.fail(&format!("{nv}: {repo} has no {wf} budget in {b} on {}, so the wait on its run has no bound ({why})", self.branch));
-            let msg = format!("{nv} is due to cut ({why}), but {b} on {} has no {stem} row.", self.branch);
-            self.notify(&format!("nobudget-{}@{}", self.name, self.ver), &format!("release cut blocked: {nv}"), &msg);
+            let msg = format!(
+                "{nv} is due to cut ({why}), but {b} on {} has no {stem} row.",
+                self.branch
+            );
+            self.notify(
+                &format!("nobudget-{}@{}", self.name, self.ver),
+                &format!("release cut blocked: {nv}"),
+                &msg,
+            );
             return false;
         };
-        let Some((st, raw)) = step_timeout() else { return true };
+        let Some((st, raw)) = step_timeout() else {
+            return true;
+        };
         let left = st - self.secs() - CUT_HEADROOM;
         if cw <= left {
             return true;
@@ -185,7 +310,11 @@ impl Cut {
         }
         self.fail(&format!("{nv}: waiting on a {wf} run takes up to {cw}s, more than the {left}s STEP_TIMEOUT={raw}s leaves after {CUT_HEADROOM}s headroom; raise STEP_TIMEOUT in the runner's conf ({why})"));
         let msg = format!("{nv} is due to cut ({why}), but the {cw}s wait on its {wf} run does not fit STEP_TIMEOUT={raw}s.");
-        self.notify(&format!("nofit-{}@{}", self.name, self.ver), &format!("release cut blocked: {nv}"), &msg);
+        self.notify(
+            &format!("nofit-{}@{}", self.name, self.ver),
+            &format!("release cut blocked: {nv}"),
+            &msg,
+        );
         false
     }
 
@@ -194,34 +323,44 @@ impl Cut {
     /// STATE/queued/NAME@VER counts the passes in a row that found run ID still queued), then up to
     /// `cutwait` seconds. Logged a success only when the run succeeded and the tag is on origin.
     fn await_cut(&mut self, wf: &str, id: &str, why: &str) {
-        let (nv, repo, start) = (self.nv(), self.repo.clone(), self.secs());
+        let (repo, start) = (self.repo.clone(), self.secs());
         let cw = self.cutwait.unwrap_or(0);
         let qmark = format!("queued/{}@{}", self.name, self.ver);
-        let label = format!("{wf} {nv}");
-        let queued = step_timeout().map(|(st, _)| (st - self.secs() - CUT_HEADROOM - cw).max(QUEUE_FLOOR));
-        let mut rc = wait(&repo, queued, &["--started", id, &label]);
-        match rc {
+        let label = format!("{wf} {}", self.nv());
+        let queued =
+            step_timeout().map(|(st, _)| (st - self.secs() - CUT_HEADROOM - cw).max(QUEUE_FLOOR));
+        match wait(&repo, queued, &["--started", id, &label]) {
             0 => {
                 self.rm(&qmark);
-                rc = wait(&repo, Some(cw), &[id, &label]);
+                let rc = wait(&repo, Some(cw), &[id, &label]);
+                self.cut_ended(wf, id, why, rc);
             }
-            124 | 137 | 4 => {
-                let mut n = 1;
-                if self.cut_f(&qmark, 1) == id {
-                    n = self.cut_f(&qmark, 2).trim().parse::<i64>().unwrap_or(0) + 1;
-                }
-                self.put(&qmark, &format!("{id}\t{n}\n"));
-                if n >= CUT_QUEUED_PASSES {
-                    self.fail(&format!("{nv}: the {wf} run {id} is still queued, waiting for a runner, on {n} passes in a row; is its runner pool up? ({why})"));
-                } else {
-                    self.actions.push(format!("{nv} queued"));
-                    let min = (self.secs() - start) / 60;
-                    self.log(&format!("{nv}: the {wf} run {id} still queued after {min} min, waiting for a runner; the next pass waits on it ({why})"));
-                }
-                return;
-            }
-            _ => {}
+            124 | 137 | 4 => self.still_queued(wf, id, why, start),
+            rc => self.cut_ended(wf, id, why, rc),
         }
+    }
+
+    /// Run ID is still queued after this pass's wait, which began at START: counted in
+    /// STATE/queued/NAME@VER, and failed once CUT_QUEUED_PASSES passes in a row found it so.
+    fn still_queued(&mut self, wf: &str, id: &str, why: &str, start: i64) {
+        let (nv, qmark) = (self.nv(), format!("queued/{}@{}", self.name, self.ver));
+        let mut n = 1;
+        if self.cut_f(&qmark, 1) == id {
+            n = self.cut_f(&qmark, 2).trim().parse::<i64>().unwrap_or(0) + 1;
+        }
+        self.put(&qmark, &format!("{id}\t{n}\n"));
+        if n >= CUT_QUEUED_PASSES {
+            self.fail(&format!("{nv}: the {wf} run {id} is still queued, waiting for a runner, on {n} passes in a row; is its runner pool up? ({why})"));
+        } else {
+            self.actions.push(format!("{nv} queued"));
+            let min = (self.secs() - start) / 60;
+            self.log(&format!("{nv}: the {wf} run {id} still queued after {min} min, waiting for a runner; the next pass waits on it ({why})"));
+        }
+    }
+
+    /// The cut run ID's end, as gh-run-wait's exit RC says it: tagged, the owner's ship row, or failed.
+    fn cut_ended(&mut self, wf: &str, id: &str, why: &str, rc: i32) {
+        let (nv, cw) = (self.nv(), self.cutwait.unwrap_or(0));
         let tag = format!("{}{}", self.prefix, self.ver);
         match rc {
             0 => match self.tag_on_origin(&tag) {
@@ -257,7 +396,15 @@ impl Cut {
     /// A row on the project's sheet; else notes' exit. 0 filed, 4 waits in the outbox for
     /// inbox-triage, 3 an open twin holds it: each means the row exists.
     fn cut_row(&self, cause: &str, text: &str, flags: &[&str]) -> Result<(), i32> {
-        let mut args = vec!["notes", "--profile", &self.profile, "ptask", &self.name, "add", text];
+        let mut args = vec![
+            "notes",
+            "--profile",
+            &self.profile,
+            "ptask",
+            &self.name,
+            "add",
+            text,
+        ];
         args.extend(flags);
         args.extend(["--origin", "release-cut", "--cause", cause]);
         match run(&args, &Opt::silent()).code {
@@ -274,7 +421,10 @@ impl Cut {
     fn ship_row(&mut self, ran: &str, why: &str) {
         let (nv, name, ver) = (self.nv(), self.name.clone(), self.ver.clone());
         if self.cut_state() == "passed" {
-            return say(&format!("{nv}: {ran}; its ship row is filed, waiting on the owner's {}{ver} tag ({why})", self.prefix));
+            return say(&format!(
+                "{nv}: {ran}; its ship row is filed, waiting on the owner's {}{ver} tag ({why})",
+                self.prefix
+            ));
         } else if self.ship_cmd.is_empty() {
             return self.fail(&format!("{nv}: {ran}, but its config has tags_by owner and no ship_command, so no ship row is filed ({why})"));
         }
@@ -284,13 +434,17 @@ impl Cut {
             return self.actions.push(format!("would file {nv} ship row"));
         }
         if let Err(rc) = self.cut_row(&format!("release-cut:ship:{name}@{ver}"), &text, &[]) {
-            return self.fail(&format!("{nv}: {ran}, but notes ptask add of its ship row failed (exit {rc}) ({why})"));
+            return self.fail(&format!(
+                "{nv}: {ran}, but notes ptask add of its ship row failed (exit {rc}) ({why})"
+            ));
         } else if !self.set_cut_state("passed") {
             return self.fail(&format!("{nv}: {ran} and its ship row is filed, but its cuts mark could not record it, so the next pass files it again ({why})"));
         }
         self.filed += 1;
         self.actions.push(format!("filed {nv} ship row"));
-        self.log(&format!("{nv}: {ran} and the owner pushes the tag; filed the ship row: {text} ({why})"));
+        self.log(&format!(
+            "{nv}: {ran} and the owner pushes the tag; filed the ship row: {text} ({why})"
+        ));
     }
 
     /// Field 5 of the version's cuts mark (sha, time, resends, run id, state), the lane's durable
@@ -305,7 +459,9 @@ impl Cut {
     /// Write S as field 5 of the version's cuts mark, which the passed run's dispatch wrote.
     fn set_cut_state(&self, s: &str) -> bool {
         let p = self.state.join(format!("cuts/{}@{}", self.name, self.ver));
-        let Ok(text) = std::fs::read_to_string(&p) else { return false };
+        let Ok(text) = std::fs::read_to_string(&p) else {
+            return false;
+        };
         let lines = text.lines().map(|l| {
             let mut f: Vec<&str> = l.split('\t').collect();
             f.resize(f.len().max(5), "");
@@ -341,22 +497,37 @@ impl Cut {
     /// asks for that PR. A cut sent before the hold is forgotten: its failure is no news, and its sha
     /// can be cut again.
     fn hold(&mut self, reason: &str, why: &str) {
-        let (nv, name, ver, br) = (self.nv(), self.name.clone(), self.ver.clone(), self.branch.clone());
+        let (nv, name, ver, br) = (
+            self.nv(),
+            self.name.clone(),
+            self.ver.clone(),
+            self.branch.clone(),
+        );
         let mark = format!("unpromoted/{name}@{ver}");
         self.actions.push(format!("{nv} waits on its release PR"));
-        say(&format!("{nv}: {reason}, waiting on the release PR from {br} ({why})"));
+        say(&format!(
+            "{nv}: {reason}, waiting on the release PR from {br} ({why})"
+        ));
         let held = std::fs::read_to_string(self.state.join(&mark)).ok();
         if self.dry || held.is_some_and(|h| trim(&h) == reason) {
             return;
         }
         let text = format!("prepare {nv}: open and land its release PR from {br} to {OWNER_BRANCH}, up to the owner's ship command; {reason}");
-        if let Err(rc) = self.cut_row(&format!("release-cut:prepare:{name}@{ver}"), &text, &["--owner", "agent"]) {
-            return self.fail(&format!("{nv}: {reason}, and notes ptask add of its prepare row failed (exit {rc}) ({why})"));
+        if let Err(rc) = self.cut_row(
+            &format!("release-cut:prepare:{name}@{ver}"),
+            &text,
+            &["--owner", "agent"],
+        ) {
+            return self.fail(&format!(
+                "{nv}: {reason}, and notes ptask add of its prepare row failed (exit {rc}) ({why})"
+            ));
         }
         self.rm(&format!("cuts/{name}@{ver}"));
         self.put(&mark, reason);
         self.filed += 1;
-        self.log(&format!("{nv}: ready to cut, but {reason}: filed the row for its release PR from {br} ({why})"));
+        self.log(&format!(
+            "{nv}: ready to cut, but {reason}: filed the row for its release PR from {br} ({why})"
+        ));
     }
 
     /// An owner-tagged project released from another branch ships what its release PR put on
@@ -376,21 +547,20 @@ impl Cut {
             self.fail(&format!("{nv}: its config has tags_by owner and releases from {br}, but no version_file, so whether {OWNER_BRANCH} holds it is unknown ({why})"));
             return false;
         }
-        let (rc, have) = if fj(&repo) {
-            self.fget(&format!("raw/{file}?ref={OWNER_BRANCH}"), &[], false)
-        } else {
-            let r = gh(&["api", &format!("repos/{repo}/contents/{file}?ref={OWNER_BRANCH}"), "-H", RAW], &Opt::default());
-            (r.code, r.out)
-        };
-        let have = json::parse(&have).and_then(|v| json::index(&v, "version").ok().and_then(|v| v.as_str().map(String::from)));
-        let have = match (rc, have) {
-            (0, Some(h)) => h,
-            (rc, _) => {
-                self.fail_rc(if rc == 0 { 1 } else { rc }, &format!("{nv}: cannot read the version in {file} on {repo} {OWNER_BRANCH} ({why})"));
+        let have = match self.owner_version(&file) {
+            Ok(h) => h,
+            Err(rc) => {
+                let msg = format!(
+                    "{nv}: cannot read the version in {file} on {repo} {OWNER_BRANCH} ({why})"
+                );
+                self.fail_rc(rc, &msg);
                 return false;
             }
         };
-        let (h, v) = (super::bare(&have), super::bare(&self.ver));
+        let (h, v) = (
+            crate::text::unprefix(&have, 'v'),
+            crate::text::unprefix(&self.ver, 'v'),
+        );
         if h != v {
             if sort_v(h, v).then_with(|| h.cmp(v)) == Ordering::Greater {
                 self.fail(&format!("{nv}: {OWNER_BRANCH} is already at {h}, past the open version, so it can never be cut ({why})"));
@@ -399,27 +569,17 @@ impl Cut {
             }
             return false;
         }
-        let shas = if fj(&repo) {
-            let (rc, body) = self.fget(&format!("compare/{OWNER_BRANCH}...{br}"), &[], false);
-            let v = json::parse(&body).filter(|_| rc == 0);
-            let commits = v.as_ref().map(|v| json::index(v, "commits").map(|c| each(c).iter().map(|c| c.at("sha").text()).collect::<Vec<_>>()));
-            match commits {
-                Some(Ok(s)) => Ok(s.join("\n")),
-                _ => Err(if rc == 0 { 2 } else { rc }),
-            }
-        } else {
-            let r = gh(&["api", "--paginate", &format!("repos/{repo}/compare/{OWNER_BRANCH}...{br}?per_page=100"), "--jq", ".commits[].sha"], &Opt::default());
-            if r.ok() { Ok(trim(&r.out)) } else { Err(r.code) }
-        };
-        match shas {
+        match self.unpromoted_shas() {
             Ok(s) => self.unpromoted = s,
             Err(rc) => {
-                self.fail_rc(rc, &format!("{nv}: cannot list the {br} commits {OWNER_BRANCH} lacks on {repo} ({why})"));
+                let msg = format!(
+                    "{nv}: cannot list the {br} commits {OWNER_BRANCH} lacks on {repo} ({why})"
+                );
+                self.fail_rc(rc, &msg);
                 return false;
             }
         }
-        let have = format!("\n{}", self.unpromoted);
-        let lacks: String = self.need.split_whitespace().map(split_fix).filter(|(_, c)| have.contains(&format!("\n{c}"))).map(|(id, _)| format!(" {id}")).collect();
+        let lacks = lacking(&self.need, &self.unpromoted);
         if !lacks.is_empty() {
             self.hold(&format!("{OWNER_BRANCH} lacks{lacks}"), why);
             return false;
@@ -427,6 +587,60 @@ impl Cut {
             self.rm(&format!("unpromoted/{}@{}", self.name, self.ver));
         }
         true
+    }
+
+    /// The `version` the JSON FILE on OWNER_BRANCH holds; Err is the forge's exit, 1 when it answered
+    /// with no version.
+    fn owner_version(&mut self, file: &str) -> Result<String, i32> {
+        let repo = self.repo.clone();
+        let (rc, body) = if fj(&repo) {
+            self.fget(&format!("raw/{file}?ref={OWNER_BRANCH}"), &[], false)
+        } else {
+            let path = format!("repos/{repo}/contents/{file}?ref={OWNER_BRANCH}");
+            let r = gh(&["api", &path, "-H", RAW], &Opt::default());
+            (r.code, r.out)
+        };
+        let have = json::parse(&body).and_then(|v| {
+            json::index(&v, "version")
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+        });
+        match (rc, have) {
+            (0, Some(h)) => Ok(h),
+            (rc, _) => Err(if rc == 0 { 1 } else { rc }),
+        }
+    }
+
+    /// The BRANCH commits OWNER_BRANCH lacks, a sha a line; Err is the forge's exit, 2 for an answer
+    /// that does not parse.
+    fn unpromoted_shas(&mut self) -> Result<String, i32> {
+        let (repo, br) = (self.repo.clone(), self.branch.clone());
+        if fj(&repo) {
+            let (rc, body) = self.fget(&format!("compare/{OWNER_BRANCH}...{br}"), &[], false);
+            let v = json::parse(&body).filter(|_| rc == 0);
+            let commits = v.as_ref().map(|v| {
+                json::index(v, "commits").map(|c| {
+                    json::each(c)
+                        .iter()
+                        .map(|c| c.at("sha").text())
+                        .collect::<Vec<_>>()
+                })
+            });
+            return match commits {
+                Some(Ok(s)) => Ok(s.join("\n")),
+                _ => Err(if rc == 0 { 2 } else { rc }),
+            };
+        }
+        let path = format!("repos/{repo}/compare/{OWNER_BRANCH}...{br}?per_page=100");
+        let r = gh(
+            &["api", "--paginate", &path, "--jq", ".commits[].sha"],
+            &Opt::default(),
+        );
+        if r.ok() {
+            Ok(trim(&r.out))
+        } else {
+            Err(r.code)
+        }
     }
 
     /// The commit to cut the version at; None when there is none this pass: main does not hold the
@@ -442,11 +656,23 @@ impl Cut {
         };
         let (nv, br) = (self.nv(), self.branch.clone());
         let none = format!("no green {tests} run on {br}");
-        let among = if self.unpromoted.is_empty() { String::new() } else { format!(" among the commits {OWNER_BRANCH} has") };
+        let among = if self.unpromoted.is_empty() {
+            String::new()
+        } else {
+            format!(" among the commits {OWNER_BRANCH} has")
+        };
         if self.fail_rc(rc, &format!("{nv}: {none} to cut at{among} ({why})")) {
-            let more = if among.is_empty() { String::new() } else { format!("{among}; a new release PR brings it one") };
+            let more = if among.is_empty() {
+                String::new()
+            } else {
+                format!("{among}; a new release PR brings it one")
+            };
             let msg = format!("{nv} is due to cut ({why}), but there is {none}{more}.");
-            self.notify(&format!("nogreen-{}@{}", self.name, self.ver), &format!("release cut blocked: {nv}"), &msg);
+            self.notify(
+                &format!("nogreen-{}@{}", self.name, self.ver),
+                &format!("release cut blocked: {nv}"),
+                &msg,
+            );
         }
         None
     }
@@ -457,11 +683,16 @@ impl Cut {
     fn tag_found(&mut self, why: &str) {
         let nv = self.nv();
         if self.cut_state() != "passed" || self.dry {
-            return say(&format!("{nv}: tag already on origin, nothing to cut ({why})"));
+            return say(&format!(
+                "{nv}: tag already on origin, nothing to cut ({why})"
+            ));
         }
         self.set_cut_state("tagged");
         self.actions.push(format!("{nv} tagged"));
-        self.log(&format!("{nv}: the owner pushed its {}{} tag; the roll follows it ({why})", self.prefix, self.ver));
+        self.log(&format!(
+            "{nv}: the owner pushed its {}{} tag; the roll follows it ({why})",
+            self.prefix, self.ver
+        ));
     }
 
     /// True when the newest green full run on BRANCH contains every FIXES `id=commit` (closed #urgent
@@ -473,7 +704,7 @@ impl Cut {
             Ok(s) if !s.is_empty() => s,
             _ => return false,
         };
-        for (id, commit) in fixes.split_whitespace().map(split_fix) {
+        for (id, commit) in fixes.split_whitespace().map(key_value) {
             match self.compare(&sha, commit).as_deref() {
                 // ahead or identical: the green commit has the fix; behind or diverged: not yet.
                 Ok("ahead" | "identical") => {}
@@ -482,7 +713,13 @@ impl Cut {
                     return false;
                 }
                 Err(rc) => {
-                    self.fail_rc(*rc, &format!("{nv}: cannot compare #urgent fix {id} ({commit}) with green {}", short(&sha)));
+                    self.fail_rc(
+                        *rc,
+                        &format!(
+                            "{nv}: cannot compare #urgent fix {id} ({commit}) with green {}",
+                            prefix(&sha, SHA_LEN)
+                        ),
+                    );
                     return false;
                 }
             }
@@ -498,16 +735,37 @@ impl Cut {
     /// the newer cut replaces it on beta, and newest-wins keeps it there. Forgejo has no deployments
     /// API, so a Forgejo project gets no promotion.
     pub(super) fn promote(&mut self) {
-        let (name, repo) = (self.name.clone(), self.repo.clone());
+        let name = self.name.clone();
         let suffix = json::text_at(self.cfg.at("promote"), "deployment_suffix");
         if suffix.is_empty() {
             return;
-        } else if fj(&repo) {
+        } else if fj(&self.repo) {
             return say(&format!("{name}: Forgejo has no deployments API, so promote.deployment_suffix is skipped and no promotion is filed"));
         }
-        let pre = format!("{name}@");
-        let dir = std::fs::read_dir(self.state.join("cuts")).into_iter().flatten().flatten();
-        let mut vers: Vec<String> = dir.filter(|e| e.path().is_file()).filter_map(|e| e.file_name().into_string().ok()).filter(|f| f.starts_with(&pre)).filter_map(|f| f.rsplit_once('@').map(|(_, v)| v.to_string())).collect();
+        let Some((ver, tags)) = self.newest_cut_tags() else {
+            return;
+        };
+        for tag in tags {
+            if !self.has(&format!("promoted/{name}@{tag}")) {
+                self.promote_tag(&tag, &ver, &suffix);
+            }
+        }
+    }
+
+    /// The newest version this lane cut (a file under cuts/) that has tags on origin, and its tags;
+    /// with none tagged, the oldest version and no tags. None when a version's tags cannot be listed.
+    fn newest_cut_tags(&mut self) -> Option<(String, Vec<String>)> {
+        let pre = format!("{}@", self.name);
+        let dir = std::fs::read_dir(self.state.join("cuts"))
+            .into_iter()
+            .flatten()
+            .flatten();
+        let mut vers: Vec<String> = dir
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|f| f.starts_with(&pre))
+            .filter_map(|f| f.rsplit_once('@').map(|(_, v)| v.to_string()))
+            .collect();
         vers.sort_by(|a, b| sort_v(b, a));
         let (mut ver, mut tags) = (String::new(), vec![]);
         for v in vers {
@@ -515,65 +773,99 @@ impl Cut {
             match self.cut_tags(&format!("{}{ver}", self.prefix)) {
                 Ok(t) => tags = t,
                 Err(rc) => {
-                    let msg = format!("{name} {ver}: cannot list its tags on {repo}, so no promotion is checked{}", self.forge_said());
+                    let msg = format!(
+                        "{} {ver}: cannot list its tags on {}, so no promotion is checked{}",
+                        self.name,
+                        self.repo,
+                        self.forge_said()
+                    );
                     self.fail_rc(rc, &msg);
-                    return;
+                    return None;
                 }
             }
             if !tags.is_empty() {
                 break;
             }
         }
-        for tag in tags {
-            if self.has(&format!("promoted/{name}@{tag}")) {
-                continue;
-            }
-            // The tag's newest deployment to a beta environment names the target, and its latest status.
-            let q = format!(r#"first(.[] | select(.environment | endswith("{suffix}"))) | "\(.id) \(.environment) \(.payload.build? // "")""#);
-            let r = gh(&["api", &format!("repos/{repo}/deployments?ref={tag}&per_page=100"), "--jq", &q], &Opt::quiet());
-            let w = super::read_words(r.out.lines().next().unwrap_or(""), 3);
-            let (id, env, build) = (&w[0], &w[1], &w[2]);
-            if id.is_empty() {
-                continue;
-            }
-            let target = env.strip_suffix(suffix.as_str()).unwrap_or(env);
-            let r = gh(&["api", &format!("repos/{repo}/deployments/{id}/statuses"), "--jq", ".[0].state // empty"], &Opt::quiet());
-            let state = trim(&r.out);
-            if state == "failure" || state == "error" {
-                let mark = format!("unshipped/{name}@{tag}@{id}");
-                if self.has(&mark) {
-                    continue;
-                } else if !self.dry {
-                    self.put(&mark, "");
-                }
-                self.log(&format!("{name} {tag}: the {env} deployment {id} ended {state}: {target} is not shipped on {ver}, and no default promotion is filed"));
-                continue;
-            } else if state != "success" {
-                continue;
-            }
-            let item = self.cfg.at("promote").at("item").text();
-            let build = if build.is_empty() { "?" } else { build };
-            let item = item.replace("{tag}", &tag).replace("{build}", build).replace("{target}", target);
-            if self.dry {
-                self.log(&format!("would file for {name}: {item}"));
-                self.actions.push(format!("would file {name} {tag} promotion"));
-                continue;
-            }
-            // An automated filer: exit 0 queued, 5 filed as a board row (QUEUE.md "Admission"), 4 the
-            // slug already finished; each means the item exists, so the marker stops a second one.
-            let slug = format!("steam-default-{name}-{tag}");
-            let args = ["agent-queue", "add", "--project", &name, "--from", "auto:release-cut", "--slug", &slug, "--priority", "high", &item];
-            match run(&args, &Opt::silent()).code {
-                0 | 4 | 5 => {}
-                rc => {
-                    self.fail(&format!("{name} {tag}: agent-queue add of the promotion failed (exit {rc})"));
-                    continue;
-                }
-            }
-            self.put(&format!("promoted/{name}@{tag}"), "");
-            self.filed += 1;
-            self.actions.push(format!("filed {name} {tag} promotion"));
-            self.log(&format!("filed {name} {tag} promotion: {item}"));
-        }
+        Some((ver, tags))
     }
+
+    /// File TAG's promotion item once its newest beta deployment (environment <target>SUFFIX)
+    /// succeeded; a failed one is logged once as the target not shipped on VER.
+    fn promote_tag(&mut self, tag: &str, ver: &str, suffix: &str) {
+        let name = self.name.clone();
+        let Some(d) = beta_deploy(&self.repo, tag, suffix) else {
+            return;
+        };
+        let (id, env, state) = (&d[0], &d[1], &d[3]);
+        let target = env.strip_suffix(suffix).unwrap_or(env);
+        if state == "failure" || state == "error" {
+            let mark = format!("unshipped/{name}@{tag}@{id}");
+            if self.has(&mark) {
+                return;
+            } else if !self.dry {
+                self.put(&mark, "");
+            }
+            return self.log(&format!("{name} {tag}: the {env} deployment {id} ended {state}: {target} is not shipped on {ver}, and no default promotion is filed"));
+        } else if state != "success" {
+            return;
+        }
+        let build = if d[2].is_empty() { "?" } else { d[2].as_str() };
+        let item = self.cfg.at("promote").at("item").text();
+        let item = item
+            .replace("{tag}", tag)
+            .replace("{build}", build)
+            .replace("{target}", target);
+        if self.dry {
+            self.log(&format!("would file for {name}: {item}"));
+            return self
+                .actions
+                .push(format!("would file {name} {tag} promotion"));
+        }
+        // An automated filer: exit 0 queued, 5 filed as a board row (QUEUE.md "Admission"), 4 the
+        // slug already finished; each means the item exists, so the marker stops a second one.
+        let slug = format!("steam-default-{name}-{tag}");
+        let head = [
+            "agent-queue",
+            "add",
+            "--project",
+            &name,
+            "--from",
+            "auto:release-cut",
+        ];
+        let tail = ["--slug", &slug, "--priority", "high", &item];
+        match run(&[&head[..], &tail[..]].concat(), &Opt::silent()).code {
+            0 | 4 | 5 => {}
+            rc => {
+                return self.fail(&format!(
+                    "{name} {tag}: agent-queue add of the promotion failed (exit {rc})"
+                ))
+            }
+        }
+        self.put(&format!("promoted/{name}@{tag}"), "");
+        self.filed += 1;
+        self.actions.push(format!("filed {name} {tag} promotion"));
+        self.log(&format!("filed {name} {tag} promotion: {item}"));
+    }
+}
+
+/// TAG's newest deployment to an environment ending in SUFFIX on REPO, as its id, environment, build
+/// (the payload's) and latest status; None when there is none.
+fn beta_deploy(repo: &str, tag: &str, suffix: &str) -> Option<[String; 4]> {
+    let q = format!(
+        r#"first(.[] | select(.environment | endswith("{suffix}"))) | "\(.id) \(.environment) \(.payload.build? // "")""#
+    );
+    let path = format!("repos/{repo}/deployments?ref={tag}&per_page=100");
+    let r = gh(&["api", &path, "--jq", &q], &Opt::quiet());
+    let w = super::read_words(r.out.lines().next().unwrap_or(""), 3);
+    if w[0].is_empty() {
+        return None;
+    }
+    let path = format!("repos/{repo}/deployments/{}/statuses", w[0]);
+    let r = gh(
+        &["api", &path, "--jq", ".[0].state // empty"],
+        &Opt::quiet(),
+    );
+    let [id, env, build]: [String; 3] = w.try_into().ok()?;
+    Some([id, env, build, trim(&r.out)])
 }

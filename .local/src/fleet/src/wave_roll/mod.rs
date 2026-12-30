@@ -33,7 +33,7 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
-use crate::json::Value;
+use crate::json::{or_alt, Value};
 use crate::release_state::facts::quiet;
 use crate::release_state::{scope, tags, version, version::Owner};
 use project_map::Registry;
@@ -117,23 +117,14 @@ impl Pass {
             ));
             return;
         };
-        let st = stats
-            .items()
-            .iter()
-            .find(|s| {
-                s.at("profile").as_str() == Some(profile) && s.at("name").as_str() == Some(name)
-            })
-            .unwrap_or(&Value::Null);
+        let st = stats_of(stats, profile, name);
         // A profile with `automation = false` (client work tracked elsewhere) is no loop's to write.
         if matches!(st.at("automation"), Value::Bool(false)) {
             return;
         }
         self.fetch_tags(name);
         let shipped = version::shipped(&self.reg, name);
-        let parent = match st.at("version_parent") {
-            v if v.truthy() => v.text(),
-            _ => String::new(),
-        };
+        let parent = or_alt(st.at("version_parent"), "");
         let owner = version::owner(&self.reg, cuts, name, &shipped, !parent.is_empty());
         if owner == Owner::Parent {
             self.parented.push(name.to_string());
@@ -167,7 +158,11 @@ impl Pass {
             }
             return self.by_tag(profile, name, &shipped, &dir, &mut ver);
         }
-        let rel = st.at("release");
+        self.by_sheet(profile, name, st.at("release"), owner, &ver);
+    }
+
+    /// A sheet counter's pass: due, read, then backfilled or rolled on its cadence.
+    fn by_sheet(&mut self, profile: &str, name: &str, rel: &Value, owner: Owner, ver: &str) {
         if !matches!(rel.at("due"), Value::Bool(true)) {
             return;
         }
@@ -182,16 +177,16 @@ impl Pass {
             return;
         }
         if matches!(rel.at("backlog"), Value::Bool(true)) {
-            self.backfill(profile, name, rel, &ver);
+            self.backfill(profile, name, rel, ver);
             return;
         }
-        let bump = jq_or(rel.at("bump"), "patch");
+        let bump = or_alt(rel.at("bump"), "patch");
         // A version a feature closed in is cut as the minor above the last frozen one.
-        let cut_as = Some(jq_or(rel.at("cut"), "")).filter(|c| !c.is_empty() && *c != ver);
-        let next = patch_after(cut_as.as_deref().unwrap_or(&ver));
+        let cut_as = Some(or_alt(rel.at("cut"), "")).filter(|c| !c.is_empty() && *c != ver);
+        let next = patch_after(cut_as.as_deref().unwrap_or(ver));
         let as_cut = cut_as.map_or(String::new(), |c| format!(", cut as {c}"));
         let why = format!("cadence {}d, {bump}{as_cut}", rel.at("cadence_days").text());
-        self.roll(profile, name, "auto", &next, &why, "", &ver);
+        self.roll(profile, name, "auto", &next, &why, "", ver);
     }
 
     /// A tag owner's pass. Each tag since RELEASE_NOTES_SINCE plus the newest, lowest first, so a
@@ -337,20 +332,19 @@ impl Pass {
 }
 
 /// The lines of a program's output, none for an empty one.
+/// The `projects --stats --json` row of PROFILE/NAME, null when it has none.
+fn stats_of<'a>(stats: &'a Value, profile: &str, name: &str) -> &'a Value {
+    let hit = |s: &&Value| {
+        s.at("profile").as_str() == Some(profile) && s.at("name").as_str() == Some(name)
+    };
+    stats.items().iter().find(hit).unwrap_or(&Value::Null)
+}
+
 fn lines(s: &str) -> Vec<&str> {
     if s.is_empty() {
         return Vec::new();
     }
     s.split('\n').collect()
-}
-
-/// jq's `-r '.k // "alt"'`: a value but null or false as text, else ALT.
-fn jq_or(v: &Value, alt: &str) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        alt.to_string()
-    }
 }
 
 /// DIR keeps a versioned working sheet, the rule `notes` uses for one (projects/versions.rs

@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_or_ambiguous_why_is_completed_or_dropped_and_the_lines_reason_wins() {
+    fn a_cut_why_slug_is_completed_to_its_one_reason() {
         let line = "fix(ui): the cells flicker #agent";
         assert_eq!(
             rc("fix(ui): the cells flicker #why/runtim", "game", line),
@@ -504,6 +504,10 @@ mod tests {
         let cut = &long[..150];
         let head = &cut[..cut.rfind("#why/").unwrap()];
         assert_eq!(rc(cut, "game", line), format!("{head}#why/runtime-fault"));
+    }
+
+    #[test]
+    fn an_ambiguous_or_unknown_why_is_dropped_and_the_lines_reason_takes_its_place() {
         assert_eq!(
             rc(
                 "fix(ui): a #why/f",
@@ -544,6 +548,10 @@ mod tests {
             rc("fix(ui): a #why/quick-fault", "game", "fix(ui): a"),
             "fix(ui): a #why/quick-fault"
         );
+    }
+
+    #[test]
+    fn the_lines_reason_comes_back_with_its_priority_over_the_models() {
         let line = "#agent #from/hc-2207 fix(ci): unity trees go unscheduled #size/m #why/red-main #of/hc-182 #high";
         assert_eq!(
             rc(

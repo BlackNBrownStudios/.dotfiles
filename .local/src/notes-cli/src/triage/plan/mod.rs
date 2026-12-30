@@ -164,6 +164,11 @@ impl Plan {
                 _ => rc = 1,
             }
         }
+        self.finish(rc)
+    }
+
+    /// The pass's summary said, and unless a dry run or a backfill, its verdict on the record. rc.
+    fn finish(&self, rc: i32) -> i32 {
         let summary = self.summary();
         self.say(&summary);
         // A hand backfill leaves the runner's outcome as it was.
@@ -315,47 +320,13 @@ impl Plan {
     /// One model call and its writes: a backfill's brief of an open row, or a waiting Inbox line
     /// filed planned. 0 done, 3 refused or kept for a reason that is no failure, 1 failed, 75 the budget.
     fn plan_row(&mut self, row: &Value) -> i32 {
-        let (p, id, text) = (field(row, "project"), field(row, "id"), field(row, "text"));
+        let text = field(row, "text");
         // Where a refusal is recorded: the project whose Inbox holds the line, or the backfilled row's.
-        let who = row["from"].as_str().unwrap_or(p);
-        let at = if id.is_empty() {
-            format!("{p} ({})", text.chars().take(60).collect::<String>())
-        } else {
-            format!("{p} {id}")
+        let who = row["from"].as_str().unwrap_or(field(row, "project"));
+        let out = match self.ask(row) {
+            Ok(out) => out,
+            Err(rc) => return rc,
         };
-        let Some(prompt) = self.prompt_of(row) else {
-            self.say(&format!("{at}: {} did not render", self.prompt.display()));
-            self.why(&format!("{at}: its prompt did not render"));
-            self.n.failed += 1;
-            return 1;
-        };
-        let (repo, _) = self.code_of(p);
-        let mut cmd = self.cmd.clone();
-        if !repo.is_empty() {
-            cmd.extend(["--add-dir".into(), repo]);
-        }
-        let (rc, out, err) = model::call(&cmd, &self.prompt, &prompt);
-        err.lines().take(20).for_each(|l| eprintln!("{l}"));
-        let first = out
-            .lines()
-            .chain(err.lines())
-            .find(|l| !l.trim().is_empty())
-            .map(|l| clean(l, 120));
-        if rc == fleet::EX_TEMPFAIL {
-            self.say(&format!("{at}: stopped at its budget"));
-            self.why("stopped at its budget");
-            return rc;
-        }
-        if rc != 0 {
-            let msg = format!(
-                "{at}: model call failed: {}",
-                first.unwrap_or_else(|| "no output".into())
-            );
-            self.say(&msg);
-            self.why(&msg);
-            self.n.failed += 1;
-            return 1;
-        }
         let sig = if self.backfill {
             pick::sig(row)
         } else {
@@ -381,6 +352,44 @@ impl Plan {
             Ok(dets) if self.backfill => self.brief_row(row, &dets),
             Ok(dets) => self.file_planned(row, &ans, &dets),
         }
+    }
+
+    /// The model's output for `row`, its prompt rendered and the project's checkout added; Err is
+    /// the pass's exit: 1 when the prompt did not render or the call failed, 75 at the budget.
+    fn ask(&mut self, row: &Value) -> Result<String, i32> {
+        let (p, id, text) = (field(row, "project"), field(row, "id"), field(row, "text"));
+        let at = if id.is_empty() {
+            format!("{p} ({})", text.chars().take(60).collect::<String>())
+        } else {
+            format!("{p} {id}")
+        };
+        let Some(prompt) = self.prompt_of(row) else {
+            self.say(&format!("{at}: {} did not render", self.prompt.display()));
+            self.why(&format!("{at}: its prompt did not render"));
+            self.n.failed += 1;
+            return Err(1);
+        };
+        let (repo, _) = self.code_of(p);
+        let mut cmd = self.cmd.clone();
+        if !repo.is_empty() {
+            cmd.extend(["--add-dir".into(), repo]);
+        }
+        let (rc, out, err) = model::call(&cmd, &self.prompt, &prompt);
+        err.lines().take(20).for_each(|l| eprintln!("{l}"));
+        if rc == fleet::EX_TEMPFAIL {
+            self.say(&format!("{at}: stopped at its budget"));
+            self.why("stopped at its budget");
+            return Err(rc);
+        }
+        if rc != 0 {
+            let first = out
+                .lines()
+                .chain(err.lines())
+                .find(|l| !l.trim().is_empty());
+            let first = first.map_or_else(|| "no output".into(), |l| clean(l, 120));
+            return Err(self.failed(&format!("{at}: model call failed: {first}")));
+        }
+        Ok(out)
     }
 
     /// The project's checkout, when it is cloned here, and the code path under it.
@@ -492,6 +501,14 @@ impl Plan {
     /// A line of the log, on stderr like the runner's `say`.
     fn say(&self, msg: &str) {
         eprintln!("{NAME}: {msg}");
+    }
+
+    /// Say, give as a reason and count a failure of this pass. 1.
+    fn failed(&mut self, msg: &str) -> i32 {
+        self.say(msg);
+        self.why(msg);
+        self.n.failed += 1;
+        1
     }
 
     /// A reason for a verdict that is not a clean one (`proof_why`), once each.

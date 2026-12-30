@@ -190,7 +190,7 @@ pub(super) fn pr_open_at_filing(slug: &str, it: &Value, head: &str, fields: &str
 
 /// `${head:0:12}`.
 pub(super) fn short(head: &str) -> &str {
-    head.get(..12).unwrap_or(head)
+    crate::text::prefix(head, 12)
 }
 
 #[cfg(test)]

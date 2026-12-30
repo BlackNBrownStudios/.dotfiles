@@ -336,6 +336,14 @@ pub fn outcome(env: &Env, name: &str, verdict: &str, words: &str, whys: &[String
     }
 }
 
+/// [`outcome`] for the runner running this pass ($AGENTCTL_NAME), nothing outside agentctl.
+pub fn runner_outcome(verdict: &str, words: &str) {
+    let env = Env::from_env();
+    if !env.name.is_empty() {
+        outcome(&env, &env.name, verdict, words, &[]);
+    }
+}
+
 /// A FAILED or STALLED last-outcome with no bad_streak beside it was written before the count
 /// existed, or by another writer: it is at least one bad pass, so record 1. Callers: [`report`],
 /// and every writer of a pass's PENDING seed (agentctl's start, agentctl-steps), the last point that

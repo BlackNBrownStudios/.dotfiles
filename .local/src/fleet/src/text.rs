@@ -95,6 +95,16 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
     Some(line)
 }
 
+/// The first N bytes of S (a sha's short form, bash's `${s:0:N}`), all of S when shorter.
+pub fn prefix(s: &str, n: usize) -> &str {
+    s.get(..n).unwrap_or(s)
+}
+
+/// S without one leading C, bash's `${s#C}`: a version without its `v`, a tag without its `#`.
+pub fn unprefix(s: &str, c: char) -> &str {
+    s.strip_prefix(c).unwrap_or(s)
+}
+
 /// `blank` on a char: awk's `[[:space:]]`, jq's `\s`.
 pub fn is_space(c: char) -> bool {
     c.is_ascii() && blank(c as u8)
@@ -152,6 +162,15 @@ pub fn records(text: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_and_unprefix_cut_as_bash_did() {
+        assert_eq!(prefix("1234567890abcdef", 10), "1234567890");
+        assert_eq!(prefix("abc", 10), "abc");
+        assert_eq!(unprefix("v1.2.0", 'v'), "1.2.0");
+        assert_eq!(unprefix("1.2.0", 'v'), "1.2.0");
+        assert_eq!(unprefix("#urgent", '#'), "urgent");
+    }
 
     #[test]
     fn or_none_and_cat_read_as_the_shell_did() {

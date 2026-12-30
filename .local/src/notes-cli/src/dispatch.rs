@@ -108,9 +108,7 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Projects(a) => cmd_projects(prof, log, a)?,
         Cmd::Comms { sub } => cmd_comms(prof, log, sub)?,
-        Cmd::Row { .. } | Cmd::InboxTriage(_) | Cmd::InboxPlan(_) => {
-            unreachable!("handled before the profile")
-        }
+        Cmd::Row { .. } | Cmd::InboxTriage(_) | Cmd::InboxPlan(_) => unreachable!("run first"),
         Cmd::SheetSweep {
             path,
             stdin,

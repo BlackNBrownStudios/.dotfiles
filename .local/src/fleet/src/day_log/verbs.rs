@@ -392,11 +392,7 @@ fn report(day: &str, failed: &[&str]) -> Done {
         crate::call::say(TOOL, &format!("nightly {day} failed: {}", failed.join(" ")));
         why += &format!(", failed: {}", failed.join(" "));
     }
-    let env = crate::proof::Env::from_env();
-    if !env.name.is_empty() {
-        let verdict = if rc == 0 { "WORKED" } else { "FAILED" };
-        crate::proof::outcome(&env, &env.name, verdict, &why, &[]);
-    }
+    crate::proof::runner_outcome(if rc == 0 { "WORKED" } else { "FAILED" }, &why);
     match rc {
         0 => Ok(()),
         _ => Err(Exit(rc)),

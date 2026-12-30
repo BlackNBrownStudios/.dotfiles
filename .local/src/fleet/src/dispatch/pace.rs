@@ -53,25 +53,16 @@ pub fn short_item(it: &Value) -> bool {
     it.at("short") == &Value::Bool(true)
 }
 
-/// The values of an array or an object, jq's `.[]?`.
-fn each(v: &Value) -> Vec<&Value> {
-    match v {
-        Value::Arr(a) => a.iter().collect(),
-        Value::Obj(kv) => kv.iter().map(|(_, v)| v).collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// Whether a source some harness of the map spends (its `source`) has room in the `claude-acct room
 /// --json` answer (`rows`): a source of the answer whose `room.ok` is true and whose name a harness
 /// names. A map or an answer that does not parse has none.
 pub fn other_room(rows: &Value, map: &Value) -> bool {
-    let spent: Vec<&Value> = each(map.at("harnesses"))
+    let spent: Vec<&Value> = json::each(map.at("harnesses"))
         .into_iter()
         .map(|h| h.at("source"))
         .filter(|s| s.truthy())
         .collect();
-    each(rows.at("sources")).into_iter().any(|s| {
+    json::each(rows.at("sources")).into_iter().any(|s| {
         s.at("room").at("ok") == &Value::Bool(true) && spent.iter().any(|n| *n == s.at("name"))
     })
 }

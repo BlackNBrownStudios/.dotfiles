@@ -428,10 +428,24 @@ pub fn tsv_escape(s: &str) -> String {
 
 /// The value's text, "" for null or false.
 pub fn truthy_text(v: &Value) -> String {
+    or_alt(v, "")
+}
+
+/// jq's `.k // "alt"` as text: the value's text unless it is null or false, else ALT.
+pub fn or_alt(v: &Value, alt: &str) -> String {
     if v.truthy() {
         v.text()
     } else {
-        String::new()
+        alt.to_string()
+    }
+}
+
+/// jq's `.[]?`: an array's items or an object's values, nothing for any other value.
+pub fn each(v: &Value) -> Vec<&Value> {
+    match v {
+        Value::Arr(a) => a.iter().collect(),
+        Value::Obj(kv) => kv.iter().map(|(_, x)| x).collect(),
+        _ => vec![],
     }
 }
 
@@ -970,6 +984,17 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn or_alt_and_each_read_as_jq_did() {
+        let v = parse(r#"{"a":[1,"x"],"b":{"k":false},"n":null}"#).unwrap();
+        assert_eq!(or_alt(v.at("n"), "-"), "-");
+        assert_eq!(or_alt(v.at("b").at("k"), "0"), "0");
+        assert_eq!(or_alt(&v.at("a").items()[1], "-"), "x");
+        assert_eq!(each(v.at("a")).len(), 2);
+        assert_eq!(each(v.at("b")), vec![&Value::Bool(false)]);
+        assert!(each(v.at("n")).is_empty());
+    }
 
     #[test]
     fn fleet_names_no_other_json_model() {

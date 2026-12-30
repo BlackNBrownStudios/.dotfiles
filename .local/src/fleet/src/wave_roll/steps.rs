@@ -6,6 +6,7 @@ use crate::ere::Ere;
 use crate::json::Value;
 use crate::release_state::{facts::quiet, scope, tags};
 use agent_core::forge::remote::{self, Hosts};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// How long one tag fetch may take.
@@ -107,6 +108,12 @@ impl Pass {
             ]);
             return false;
         }
+        self.rolled(name, ver, next, why, open, &out);
+        true
+    }
+
+    /// Logs and pages a roll that worked, with the numbers notes-roll printed.
+    fn rolled(&mut self, name: &str, ver: &str, next: &str, why: &str, open: usize, out: &str) {
         self.rolled += 1;
         // The number notes cut and the one it opened: a cadence cut renumbers a version a feature
         // closed in as the minor above the last frozen one, and opens its patch.
@@ -149,7 +156,6 @@ impl Pass {
         };
         let body = format!("{name} {cut} closed by {why}; {next} is current, {open} task(s) carried.{page_win}{stale}");
         notify(&["-t", &format!("version released: {name}"), &body]);
-        true
     }
 
     /// The note of a tag below the open version VER, with no planned rows. False when it failed.
@@ -190,7 +196,7 @@ impl Pass {
     pub(super) fn backfill(&mut self, profile: &str, name: &str, rel: &Value, ver: &str) {
         let why = match rel.at("last_cut") {
             Value::Null => "never cut".to_string(),
-            _ => format!("due since {}", super::jq_or(rel.at("due_on"), "-")),
+            _ => format!("due since {}", crate::json::or_alt(rel.at("due_on"), "-")),
         };
         let mut repo = scope::repo_path(&self.reg, name);
         if self.reg.repo_name(name) != name
@@ -236,13 +242,18 @@ impl Pass {
             }
             return;
         }
+        self.backfill_failed(name, ver, &why, &out, &seen);
+    }
+
+    /// A refused backfill: logged and failed every pass, paged once per error text kept in SEEN.
+    fn backfill_failed(&mut self, name: &str, ver: &str, why: &str, out: &str, seen: &Path) {
         self.failed += 1;
         self.log(&format!(
             "FAILED to backfill {name} {ver} ({why}): {}",
-            tail_line(&out)
+            tail_line(out)
         ));
-        let last = tail(&out, 5);
-        let had = std::fs::read_to_string(&seen).unwrap_or_default();
+        let last = tail(out, 5);
+        let had = std::fs::read_to_string(seen).unwrap_or_default();
         if had.trim_end_matches('\n') != last {
             notify(&[
                 "-p",
@@ -252,7 +263,7 @@ impl Pass {
                 &last,
             ]);
         }
-        let _ = std::fs::write(&seen, format!("{last}\n"));
+        let _ = std::fs::write(seen, format!("{last}\n"));
     }
 }
 

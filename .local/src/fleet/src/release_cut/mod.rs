@@ -130,7 +130,10 @@ impl Cut {
             state: env_path("RELEASE_CUT_STATE")
                 .or_else(|| env_path("AGENTCTL_INBOX"))
                 .unwrap_or_else(|| home_state("agentctl/release-window")),
-            now: crate::var_or("RELEASE_CUT_NOW", &crate::clock::local_minute(crate::clock::now())),
+            now: crate::var_or(
+                "RELEASE_CUT_NOW",
+                &crate::clock::local_minute(crate::clock::now()),
+            ),
             start: Instant::now(),
             reg: scope::registry(),
             board: Value::Null,
@@ -178,7 +181,7 @@ impl Cut {
             eprintln!("release-cut: {e}");
             self.fail("cannot read the off switch (notes projects --switches): no project is cut while it is unknown");
             self.notify("offswitch", "release-cut holds every cut", "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads");
-            outcome("STALLED", "cannot read the off switch (notes projects --switches)");
+            crate::proof::runner_outcome("STALLED", "cannot read the off switch (notes projects --switches)");
             1
         })?;
         let mut names: Vec<&String> = conf.entries().iter().map(|(k, _)| k).collect();
@@ -187,7 +190,9 @@ impl Cut {
         names.dedup();
         for name in names {
             if off.split_whitespace().any(|p| p == name) {
-                say(&format!("{name}: off (#dispatch/off), no cut and no promotion"));
+                say(&format!(
+                    "{name}: off (#dispatch/off), no cut and no promotion"
+                ));
                 self.actions.push(format!("skipped {name}: off"));
             } else if self.project(name, conf.at(name).clone()) {
                 self.promote();
@@ -247,8 +252,9 @@ impl Cut {
         match remote::forge_remote(&dir, &Hosts::from_env(), &remote::state_dir()) {
             Ok((_, r)) => Ok(r),
             Err(NotForgejo::GitHub) => {
-                let github = remote::name_url(&dir)
-                    .is_some_and(|u| !u.is_empty() && remote::host_is_github(&remote::url_host(&u)));
+                let github = remote::name_url(&dir).is_some_and(|u| {
+                    !u.is_empty() && remote::host_is_github(&remote::url_host(&u))
+                });
                 Some(remote::origin_repo(&dir))
                     .filter(|r| github && !r.is_empty())
                     .ok_or(NotForgejo::GitHub)
@@ -266,15 +272,15 @@ impl Cut {
             summary = format!("dry run: {summary}");
         }
         if self.failed > 0 {
-            outcome("STALLED", &format!("{} failed; {summary}", self.failed));
+            crate::proof::runner_outcome("STALLED", &format!("{} failed; {summary}", self.failed));
             1
         } else if self.deferred > 0 {
             let d = self.deferred;
-            outcome("BLOCKED", &format!("the GitHub App's budget is spent: gh deferred {d} step(s) to the next pass; {summary}"));
+            crate::proof::runner_outcome("BLOCKED", &format!("the GitHub App's budget is spent: gh deferred {d} step(s) to the next pass; {summary}"));
             75
         } else {
             let worked = self.dispatched + self.filed > 0;
-            outcome(if worked { "WORKED" } else { "NOOP" }, &summary);
+            crate::proof::runner_outcome(if worked { "WORKED" } else { "NOOP" }, &summary);
             0
         }
     }
@@ -295,7 +301,10 @@ impl Cut {
         }
         let _ = std::fs::create_dir_all(&self.state);
         let at = crate::clock::local_is(crate::clock::now());
-        let _ = agent_core::files::append(&self.state.join("activity.log"), format!("[{at}] release-cut: {msg}\n"));
+        let _ = agent_core::files::append(
+            &self.state.join("activity.log"),
+            format!("[{at}] release-cut: {msg}\n"),
+        );
     }
 
     fn fail(&mut self, msg: &str) {
@@ -313,7 +322,9 @@ impl Cut {
             return true;
         }
         self.deferred += 1;
-        self.log(&format!("DEFERRED {msg} (gh deferred the read; the next pass retries it)"));
+        self.log(&format!(
+            "DEFERRED {msg} (gh deferred the read; the next pass retries it)"
+        ));
         false
     }
 
@@ -321,20 +332,35 @@ impl Cut {
     /// and not every pass.
     fn notify(&self, key: &str, title: &str, msg: &str) {
         if !self.dry {
-            run(&["agent-notify", "-p", "high", "-d", &format!("release-cut:{key}"), "-t", title, msg], &Opt::silent());
+            run(
+                &[
+                    "agent-notify",
+                    "-p",
+                    "high",
+                    "-d",
+                    &format!("release-cut:{key}"),
+                    "-t",
+                    title,
+                    msg,
+                ],
+                &Opt::silent(),
+            );
         }
     }
 
     /// "; the forge said: <its first stderr line>", or nothing when it said nothing.
     fn forge_said(&self) -> String {
-        let line = self.forge_err.lines().find(|l| l.bytes().any(|b| !crate::text::blank(b)));
+        let line = self
+            .forge_err
+            .lines()
+            .find(|l| l.bytes().any(|b| !crate::text::blank(b)));
         line.map_or(String::new(), |l| format!("; the forge said: {l}"))
     }
 
     /// Stop the pass, STALLED: the exit.
     fn stall(&mut self, why: &str) -> i32 {
         self.fail(why);
-        outcome("STALLED", why);
+        crate::proof::runner_outcome("STALLED", why);
         1
     }
 
@@ -354,7 +380,9 @@ impl Cut {
 
     fn put(&self, rel: &str, body: &str) {
         let p = self.state.join(rel);
-        if p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) {
+        if p.parent()
+            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        {
             let _ = agent_core::files::replace(&p, body);
         }
     }
@@ -390,46 +418,10 @@ fn say(msg: &str) {
     }
 }
 
-/// The runner's verdict for the pass, when an agentctl runner runs it ($AGENTCTL_NAME).
-fn outcome(verdict: &str, words: &str) {
-    let env = crate::proof::Env::from_env();
-    if !env.name.is_empty() {
-        crate::proof::outcome(&env, &env.name, verdict, words, &[]);
-    }
-}
-
 /// STEP_TIMEOUT (agentctl-steps exports it) as seconds and as written; None when unset.
 fn step_timeout() -> Option<(i64, String)> {
     let raw = crate::var("STEP_TIMEOUT");
     (!raw.is_empty()).then(|| (raw.trim().parse().unwrap_or(0), raw))
-}
-
-/// A version without its leading `v`.
-fn bare(ver: &str) -> &str {
-    ver.strip_prefix('v').unwrap_or(ver)
-}
-
-/// jq's `.[]?`: an array's items or an object's values, nothing for any other value.
-fn each(v: &Value) -> Vec<&Value> {
-    match v {
-        Value::Arr(a) => a.iter().collect(),
-        Value::Obj(kv) => kv.iter().map(|(_, x)| x).collect(),
-        _ => vec![],
-    }
-}
-
-/// `v // d` in a jq string: the value's text unless it is null or false.
-fn alt(v: &Value, d: &str) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        d.to_string()
-    }
-}
-
-/// An `id=commit` row's two halves (`${row%%=*}` and `${row#*=}`).
-fn split_fix(row: &str) -> (&str, &str) {
-    row.split_once('=').unwrap_or((row, row))
 }
 
 /// bash's `read -r` of N fields from one line: split on blanks, the last field the rest.
