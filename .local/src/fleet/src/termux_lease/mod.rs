@@ -17,7 +17,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const USAGE: &str = include_str!("usage.txt");
+const LEASE_USAGE: &str = include_str!("usage.txt");
 /// A host that does not answer in 6 s is skipped, so a sleeping laptop costs seconds. A connection that goes dead
 /// later (the phone changes network, the laptop sleeps) is dropped after two missed keepalives, and ssh exits 255.
 /// termux-bins, the bash that runs before this binary is here, passes the same options.
@@ -53,7 +53,7 @@ pub fn run(args: &[String]) -> i32 {
         [v] if v == "pin" => with_hosts(|h| pin(h, &mut input, &mut out)),
         [v] if v == "install" => install(&mut out),
         _ => {
-            eprint!("{USAGE}");
+            eprint!("{LEASE_USAGE}");
             2
         }
     }
