@@ -289,7 +289,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(css, /span\.bad, \.cline a\.bad \{ color: var\(--b-needs\); \}/);
   assert.match(act, /3h  PR      #7 opened: &lt;menu&gt;<\/div><div class="cline"><span class="muted">\+3 older<\/span><\/div>/);
   // The note is the card's: who wrote it, its headline, each labelled line with its uncut words.
-  assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="cline muted">model-written, 2026-11-05<\/div><div class="cline cbody">landed it<\/div><div class="cline"><b>Done<\/b> the arena \(#9\)\.<\/div>/);
+  assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="cline muted">model-written, 2026-11-05<\/div><div class="cline cbody">landed it<\/div><div class="cline cbody"><b>Done<\/b> the arena \(#9\)\.<\/div>/);
   assert.doesNotMatch(act, /cut at the cap\.\.\./, "the cap's cut is not drawn where the full text is");
 });
 

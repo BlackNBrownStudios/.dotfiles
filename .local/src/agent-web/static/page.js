@@ -97,7 +97,8 @@ const VIEW_PART = {
   switch: viewSwitch,
   table: viewTable,
   chart: viewChart,
-  field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
+  // A field's words are body text that wraps (hub-tui wraps them under the label column).
+  field: (p) => `<div class="cline cbody"><b>${esc(p.label)}</b> ${viewRuns(p.runs)}</div>`,
   fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
 };
 const viewPart = (p, open) => (Object.hasOwn(VIEW_PART, p.kind) ? VIEW_PART[p.kind](p, open) : "");
