@@ -13,11 +13,6 @@ declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || r
 # shellcheck source=fan-out.sh
 declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # fan_out, for so_forgejo_pages
 
-# project-name.sh (PROJECT_NAME_LIB names another, a test's): without project_map_file, so_map_forgejo read
-# no map, so a ref with no checkout went to gh and 'kblack0610/.dotfiles-private#801' read the mirror's PR (ar-12289).
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-declare -F project_map_file >/dev/null || . "${PROJECT_NAME_LIB:-$_FORGE_PR_LIB/../../.config/shared-hooks/project-name.sh}" || return 1
-
 # The Forgejo client is fleet-forge (fleet_forge, origin-repo.sh), agent-core's forge module; the
 # so_forgejo_* functions here are one-line calls of it, but for
 # so_forgejo_pages and so_branch_prs, which page in bash over so_forgejo_get (in parallel on fan_out, and
@@ -104,12 +99,12 @@ so_ref_forgejo() {
 }
 
 # so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
-# project-name.sh, which this lib sources) has that `forgejo` slug exactly, on its forges.forgejo
+# project-name.sh, which this function sources when the caller has not) has that `forgejo` slug exactly, on its forges.forgejo
 # host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
 # so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map out hosts
-  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  declare -F project_map_file >/dev/null || . "${PROJECT_NAME_LIB:-$_FORGE_PR_LIB/../../.config/shared-hooks/project-name.sh}" 2>/dev/null || return 1   # alone, a lib has no map: gh read the mirror's PR (ar-12289)
+  local map out hosts; map=$(project_map_file) && [ -f "$map" ] || return 1
   out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
     | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
   hosts=$(so_forgejo_hosts) || return 3
@@ -272,7 +267,7 @@ so_gh_pr_files() {
 # A mapped checkout none of whose remotes has the ref's repo name prints nothing, so the ref is read
 # with gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a
 # same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
-# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which this lib sources.
+# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
   local dir repo
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
