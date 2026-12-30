@@ -137,7 +137,7 @@ fn paged_ref() -> String {
     }
     out.lines()
         .filter_map(|l| crate::field(l, 4).strip_prefix("tmux:"))
-        .last()
+        .next_back()
         .unwrap_or("")
         .to_string()
 }
