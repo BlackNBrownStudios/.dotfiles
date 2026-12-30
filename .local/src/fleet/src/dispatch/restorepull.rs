@@ -11,7 +11,7 @@
 use super::op::Ops;
 use super::restore::{newest_owner, panes_dir, restore_defer_op, restore_page_op};
 use super::switch::{load_gates, Pass};
-use super::sys::{last_line, logline, queue_read, show, TOOL};
+use super::sys::{last_line, logline, own_tool, queue_read, show, TOOL};
 use super::{claude_start::resume_mode, record, verbs};
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say, Call};
@@ -57,7 +57,8 @@ fn words(c: &Call) -> Vec<&str> {
 
 /// One `fleet-dispatch store <op>` over `stdin`: its answer, its status and, on a refusal, the last line it said.
 fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::Ran {
-    let mut words = vec![TOOL, "store"];
+    let me = own_tool();
+    let mut words = vec![me.as_str(), "store"];
     words.extend(args);
     run(
         &words,
@@ -118,7 +119,7 @@ fn picks_store(pass: &mut Pass, op: &str) -> Result<i32, String> {
 
 /// lib/fill.sh:16 `promote`: one row of a walk or a board read into the queue (`store promote-row`). On success
 /// `pass.promoted` is the item it queued and `pass.epic_took` what an epic row took, both empty with none, and the
-/// answer is the op's lines after the first. A refusal is the Err, its why also said on stderr.
+/// op's lines after the first (`queued <project>: <id>`) are printed. A refusal is the Err, its why also said on stderr.
 pub fn promote(
     pass: &mut Pass,
     row: &str,
@@ -126,7 +127,7 @@ pub fn promote(
     task: &str,
     repeat: &str,
     mode: &str,
-) -> Result<String, String> {
+) -> Result<(), String> {
     let today = walk_env(pass)?;
     let routes = crate::env_set("TRIAGE_ROUTES").unwrap_or_default();
     let args = promote_flags(pass, tags, task, repeat, mode);
@@ -136,7 +137,8 @@ pub fn promote(
         format!("{}{GS}", pass.gates_out)
     };
     let input = format!("{gates}{row}");
-    let mut words = vec![TOOL, "store"];
+    let me = own_tool();
+    let mut words = vec![me.as_str(), "store"];
     words.extend(args.iter().map(String::as_str));
     let r = run(
         &words,
@@ -157,7 +159,8 @@ pub fn promote(
     let (item, took) = first.split_once(US).unwrap_or((first, ""));
     pass.promoted = item.to_string();
     pass.epic_took = took.to_string();
-    Ok(rest.to_string())
+    print!("{rest}");
+    Ok(())
 }
 
 /// The `store promote-row` words of one promote: the call's own, then the pass's.
