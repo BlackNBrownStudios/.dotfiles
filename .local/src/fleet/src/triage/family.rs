@@ -5,6 +5,7 @@
 
 use super::upsert::Row;
 use super::WRITER;
+use crate::bench::findings_text::field as col;
 use crate::clock::jq_epoch;
 use crate::json::{self, Value};
 use std::collections::HashSet;
@@ -403,10 +404,6 @@ pub(super) fn ask_id(s: &str) -> bool {
 /// The tab fields of a file line, awk -F'\t' style.
 fn cols(l: &str) -> Vec<&str> {
     l.split('\t').collect()
-}
-
-fn col<'a>(f: &[&'a str], i: usize) -> &'a str {
-    f.get(i).copied().unwrap_or("")
 }
 
 /// The ask recorded for `cause` in a spent (column 3) or held (column 2) file's text.

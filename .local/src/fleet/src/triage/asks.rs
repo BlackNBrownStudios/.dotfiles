@@ -10,6 +10,8 @@ use crate::bench::native::{self, conf};
 use crate::bench::routes;
 use crate::call::say;
 use crate::json::Value;
+use crate::shepherd::sys::slurp;
+use crate::sms::read::last_line;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -231,18 +233,14 @@ pub(super) struct Spent<'a> {
     pub route: &'a str,
 }
 
-fn read(p: &Path) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
-}
-
 /// triage_spent_ask: the id of the one ask a spent cause gets; "" when it gets none or the post failed, so the
 /// next pass posts it. A recorded ask is kept whatever the key reads now, and one agent-ask cannot show is
 /// kept, never posted twice. A post agent-ask routes instead of filing keeps the id "ask <id> stands for it"
 /// names, so no pass routes it twice.
 pub(super) fn spent_ask(s: &Set, a: &Spent) -> String {
-    let mut id = family::recorded(&read(&s.spent), a.cause, 2);
+    let mut id = family::recorded(&slurp(&s.spent), a.cause, 2);
     if id.is_empty() {
-        id = family::recorded(&read(&s.held), a.cause, 1);
+        id = family::recorded(&slurp(&s.held), a.cause, 1);
         if !id.is_empty() {
             if let Some(show) = s.show(&id).filter(|x| !x.is_empty()) {
                 if !held(s, &show, a.items) {
@@ -363,11 +361,6 @@ fn post(s: &Set, a: &Spent) -> String {
     String::new()
 }
 
-/// `tail -n 1` of a command's output.
-fn last_line(s: &str) -> &str {
-    s.trim_end_matches('\n').rsplit('\n').next().unwrap_or("")
-}
-
 /// The id in a line's last `[Aa]sk <id> stands for it`.
 fn stands_for(l: &str) -> Option<&str> {
     let mut best = None;
@@ -411,7 +404,7 @@ pub(super) fn spent_write(s: &Set, spent: &str, routed: &str) {
     if !parent_made(&s.spent) {
         return;
     }
-    let left = family::left(spent, &read(&s.spent));
+    let left = family::left(spent, &slurp(&s.spent));
     let mut done: Vec<&str> = Vec::new();
     for (_, id, kept) in &left {
         if id.is_empty() || *kept || done.contains(&id.as_str()) {
@@ -454,7 +447,7 @@ fn held_write(s: &Set, spent: &str, left: &[(String, String, bool)]) {
     if !parent_made(&s.held) {
         return;
     }
-    let text = family::held_text(spent, left, &read(&s.held), s.now, s.now - s.window);
+    let text = family::held_text(spent, left, &slurp(&s.held), s.now, s.now - s.window);
     if put(&s.held, &text).is_err() {
         say(
             super::WRITER,
@@ -475,7 +468,5 @@ mod tests {
         );
         assert_eq!(stands_for("mask Ab12 stands for it"), Some("Ab12"));
         assert_eq!(stands_for("ask  stands for it"), None);
-        assert_eq!(last_line("a\nb\n"), "b");
-        assert_eq!(last_line(""), "");
     }
 }
