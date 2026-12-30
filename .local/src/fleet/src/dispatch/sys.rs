@@ -278,11 +278,7 @@ pub fn last_line(r: &Ran) -> String {
 /// The project map dispatch reads (the entry's DISPATCH_PROJECT_MAP): `$DISPATCH_PROJECT_MAP`,
 /// else project_map_file's `$PROJECT_MAP_FILE`, else the stowed one.
 pub fn map_path() -> PathBuf {
-    let set = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    let set = |k: &str| crate::env_set(k).map(PathBuf::from);
     set("DISPATCH_PROJECT_MAP")
         .or_else(|| set("PROJECT_MAP_FILE"))
         .unwrap_or_else(|| {
@@ -294,6 +290,11 @@ pub fn map_path() -> PathBuf {
 pub(crate) fn project_map() -> crate::json::Value {
     let text = std::fs::read_to_string(map_path()).unwrap_or_default();
     crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+}
+
+/// The project's checkout (project_repo_path), None when the map names none.
+pub(super) fn checkout(project: &str) -> Option<String> {
+    Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
 }
 
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the

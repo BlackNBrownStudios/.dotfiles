@@ -323,6 +323,16 @@ pub(crate) fn put_in(content: &str, heading: &str, block: &[String]) -> String {
     out
 }
 
+/// `content` with `block` where `old` stands, its detail lines replaced with it. `old` is a line
+/// read from this same `content`.
+pub(crate) fn replace_line(content: &str, old: &InboxLine, block: &[String]) -> String {
+    let mut lines: Vec<&str> = content.lines().collect();
+    lines.splice(old.line - 1..old.last, block.iter().map(String::as_str));
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 /// `content` with the first inbox line `hits` accepts removed, its detail lines with it, and
 /// that line. None when nothing in `## Inbox` matches.
 pub(crate) fn take_inbox<P>(content: &str, hits: P) -> Option<(String, InboxLine)>
