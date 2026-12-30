@@ -170,6 +170,18 @@ impl Draw<'_> {
         out.push(Line::raw(""));
     }
 
+    /// Sections drawn as one block, with no blank line after the last.
+    pub fn block(&self, sections: &[Section]) -> Vec<Line<'static>> {
+        let mut out = vec![];
+        for s in sections {
+            self.section(s, &mut out);
+        }
+        if out.last().is_some_and(|l| l.width() == 0) {
+            out.pop();
+        }
+        out
+    }
+
     /// A whole page, each section's id at the line it starts on (the `n`/`N` anchors).
     pub fn page(&self, page: &[Section]) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let (mut out, mut at) = (vec![], vec![]);
