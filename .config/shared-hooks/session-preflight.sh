@@ -6,6 +6,9 @@
 set -euo pipefail
 
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
+# `agent-core project` names the project; a hook's PATH may lack ~/.local/bin, so this checkout's
+# own bin dir is appended (last, so a PATH that has it, or a test's launcher, still wins).
+PATH="$PATH:$(dirname "$(realpath "$0")")/../../.local/bin"
 # The ~/.agent stores resolve through agent-store.sh, guarded as the libs below are: without it,
 # said on stderr, no plan, lesson, anchor or hold is read.
 AGENT_STORE_LIB="${AGENT_STORE_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/agent-store.sh}"
