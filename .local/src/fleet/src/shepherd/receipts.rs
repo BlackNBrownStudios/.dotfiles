@@ -229,7 +229,7 @@ fn page_owed(ctx: &Ctx, k: &Keyer, line: &str, key: &str, mins: i64, paged: &mut
     }
     args.push(&text);
     sys::page(&args);
-    let _ = sys::append(&file(ctx, ".paged"), &format!("{key}\n"));
+    let _ = sys::append(&file(ctx, ".paged"), format!("{key}\n"));
     paged.insert(key.to_string());
 }
 

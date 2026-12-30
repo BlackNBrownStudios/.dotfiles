@@ -26,7 +26,7 @@
     "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold on a shared resource"},
     "intake": {"writers": [".local/src/notes-cli/src/gate.rs", ".local/src/notes-cli/src/config.rs"], "holds": "each host's daily intake cap ledger"},
     "lease-ready": {"writer": ".local/bin/fleet-node", "holds": "each host's lease-readiness record"},
-    "lessons": {"writers": [".local/bin/lessons", "private:.local/bin/agentctl-dream"], "holds": "each project's correction lessons"},
+    "lessons": {"writers": [".local/src/fleet/src/lessons/cli.rs", "private:.local/bin/agentctl-dream"], "holds": "each project's correction lessons"},
     "machine-mode.env": {"writer": ".local/bin/machine-mode", "holds": "the machine mode (full, reserved, open)"},
     "maintenance": {"writer": ".local/bin/session-snapshot", "holds": "the reboot maintenance marker, made on use", "lazy": true},
     "model-lane": {"writer": "private:.claude/skills/ops/model-lane/model-lane", "holds": "model-lane run, demotion and void logs"},

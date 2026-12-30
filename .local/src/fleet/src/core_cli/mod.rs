@@ -4,6 +4,7 @@
 //! `head` expects.
 
 mod audit;
+mod autopull;
 mod budget;
 mod calls;
 mod capabilities;
@@ -34,7 +35,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -58,6 +59,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let code = match group.as_str() {
         "audit" => audit::run(rest),
+        "autopull" => autopull::run(rest),
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
