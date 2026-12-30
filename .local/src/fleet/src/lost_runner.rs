@@ -159,30 +159,71 @@ fn boot_at(epoch: i64, now: i64) -> String {
     )
 }
 
-/// The line for one job id, None when it lost no runner. `last` holds every machine's last boot,
-/// read once.
-fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> Option<String> {
-    let lost = failures(repo, id)?.iter().any(|m| re.is_match(m));
-    if !lost {
-        return None;
-    }
+/// The job's name, runner, start and end, None when GitHub did not give the job.
+fn read_job(repo: &str, id: &str) -> Option<[String; 4]> {
     let job = gh_api(
         &format!("repos/{repo}/actions/jobs/{id}"),
         &[
             "--jq",
             r#"[.name, (.runner_name // ""), (.started_at // ""), (.completed_at // "")] | join("\u001f")"#,
         ],
-    )
-    .map(|s| s.trim_end_matches('\n').to_string())
-    .filter(|s| !s.is_empty());
-    let Some(job) = job else {
+    )?;
+    let job = job.trim_end_matches('\n');
+    if job.is_empty() {
+        return None;
+    }
+    let mut f = job.split('\u{1f}');
+    let mut next = || f.next().unwrap_or("").to_string();
+    Some([next(), next(), next(), next()])
+}
+
+/// The verdict once the runner's machine and its last boot are known.
+fn verdict(head: &str, m: &str, boot: i64, [started, ended]: [&str; 2], now: i64) -> String {
+    let start = clock::iso_epoch(started).filter(|_| !started.is_empty());
+    let end = clock::iso_epoch(ended).filter(|_| !ended.is_empty());
+    let Some(start) = start else {
+        return format!("{head} on {m}, which booted at {}", boot_at(boot, now));
+    };
+    if boot < start {
+        return format!(
+            "{head} on {m}, up since {}: the machine stayed up and the runner went",
+            boot_at(boot, now)
+        );
+    }
+    // The last boot is at or after the start, but a later reboot can hide the one that cut the job:
+    // the verdict is the first boot since the start.
+    let q = format!(
+        "min by (host, nodename) (min_over_time(({BOOT_SERIES} >= {start})[{}s:1m]))",
+        now - start + 60
+    );
+    let first = prom::q(&q, None).ok().and_then(|a| boot_epoch(&a, m));
+    match first {
+        None => format!(
+            "{head} on {m}, last booted at {}; its first boot since the job started was not read",
+            boot_at(boot, now)
+        ),
+        Some(first) if end.is_some_and(|e| first > e) => format!(
+            "{head} on {m}, which first booted after the job ended, at {}: no boot cut it",
+            boot_at(first, now)
+        ),
+        Some(first) => format!(
+            "{head} on {m}, which rebooted at {} while the job ran",
+            boot_at(first, now)
+        ),
+    }
+}
+
+/// The line for one job id, None when it lost no runner. `last` holds every machine's last boot,
+/// read once.
+fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> Option<String> {
+    if !failures(repo, id)?.iter().any(|m| re.is_match(m)) {
+        return None;
+    }
+    let Some([name, runner, started, ended]) = read_job(repo, id) else {
         return Some(format!(
             "job {id}: lost its runner; the job could not be read, so its runner is not known"
         ));
     };
-    let mut f = job.split('\u{1f}');
-    let mut next = || f.next().unwrap_or("").to_string();
-    let (name, runner, started, ended) = (next(), next(), next(), next());
     let name = if name.is_empty() { format!("job {id}") } else { name };
     if runner.is_empty() {
         return Some(format!("{name}: lost its runner, which GitHub did not name"));
@@ -196,45 +237,14 @@ fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> 
     if m.is_empty() {
         return Some(format!("{head}; its machine is not known (no kube_pod_info or github_runner_state names it)"));
     }
-    if last.is_none() {
+    let last = last.get_or_insert_with(|| {
         let q = format!("max by (host, nodename) ({BOOT_SERIES})");
-        *last = Some(prom::q(&q, None).unwrap_or_default());
-    }
-    let Some(boot) = last.as_deref().and_then(|l| boot_epoch(l, &m)) else {
+        prom::q(&q, None).unwrap_or_default()
+    });
+    let Some(boot) = boot_epoch(last, &m) else {
         return Some(format!("{head} on {m}, whose boot time was not read"));
     };
-    let start = clock::iso_epoch(&started).filter(|_| !started.is_empty());
-    let end = clock::iso_epoch(&ended).filter(|_| !ended.is_empty());
-    let Some(start) = start else {
-        return Some(format!("{head} on {m}, which booted at {}", boot_at(boot, now)));
-    };
-    if boot < start {
-        return Some(format!(
-            "{head} on {m}, up since {}: the machine stayed up and the runner went",
-            boot_at(boot, now)
-        ));
-    }
-    // The last boot is at or after the start, but a later reboot can hide the one that cut the job:
-    // the verdict is the first boot since the start.
-    let q = format!(
-        "min by (host, nodename) (min_over_time(({BOOT_SERIES} >= {start})[{}s:1m]))",
-        now - start + 60
-    );
-    let first = prom::q(&q, None).ok().and_then(|a| boot_epoch(&a, &m));
-    Some(match first {
-        None => format!(
-            "{head} on {m}, last booted at {}; its first boot since the job started was not read",
-            boot_at(boot, now)
-        ),
-        Some(first) if end.is_some_and(|e| first > e) => format!(
-            "{head} on {m}, which first booted after the job ended, at {}: no boot cut it",
-            boot_at(first, now)
-        ),
-        Some(first) => format!(
-            "{head} on {m}, which rebooted at {} while the job ran",
-            boot_at(first, now)
-        ),
-    })
+    Some(verdict(&head, &m, boot, [&started, &ended], now))
 }
 
 pub fn main(args: &[String]) -> i32 {

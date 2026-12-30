@@ -4,9 +4,9 @@
 //! Exit 2 is a usage error or a path that is not the root of a git repo. The rules it checks are
 //! numbered in layout.md; `usage.txt` lists the gaps.
 
+use agent_core::forge::remote::git;
 use crate::ere::{self, Ere};
 use std::collections::BTreeSet;
-use std::process::Command;
 
 const USAGE: &str = include_str!("layout_check_usage.txt");
 const TOOL: &str = "repo-layout-check";
@@ -21,16 +21,6 @@ fn usage(code: i32) -> i32 {
         eprint!("{USAGE}");
     }
     code
-}
-
-/// `git -C repo args`: stdout when it exits 0.
-fn git(repo: &str, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(repo).args(args);
-    let out = crate::output(&mut cmd).ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// The paths in the first column of the table under `## Layout`, trailing slash dropped.
@@ -70,29 +60,21 @@ fn has_row(rows: &[String], path: &str) -> bool {
     rows.iter().any(|r| row_is(r, path))
 }
 
-/// Every gap of the tree `files` against the table `rows`, in the order the rules run.
-fn gaps(files: &[&str], rows: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let cfg = Ere::icase(CONFIG_RE);
-    if rows.is_empty() {
-        out.push("no layout table: docs/architecture.md has no '## Layout' table with backticked paths in its first column".to_string());
-    }
-
-    // Rule 1: every top-level entry has a row.
+/// Rule 1: every top-level entry has a row.
+fn rule_tops(files: &[&str], rows: &[String]) -> Vec<String> {
     let tops: BTreeSet<&str> = files
         .iter()
         .map(|f| f.split('/').next().unwrap_or(""))
         .filter(|t| !t.is_empty())
         .collect();
-    for top in tops {
-        if !rows.is_empty() && !has_row(rows, top) {
-            out.push(format!(
-                "top-level entry '{top}' has no row in the layout table"
-            ));
-        }
-    }
+    tops.into_iter()
+        .filter(|t| !rows.is_empty() && !has_row(rows, t))
+        .map(|t| format!("top-level entry '{t}' has no row in the layout table"))
+        .collect()
+}
 
-    // Rule 8: every row names something tracked, a file or a folder above one.
+/// Rule 8: every row names something tracked, a file or a folder above one.
+fn rule_rows(files: &[&str], rows: &[String]) -> Vec<String> {
     let mut paths: BTreeSet<&str> = BTreeSet::new();
     for f in files {
         let mut p = *f;
@@ -102,50 +84,58 @@ fn gaps(files: &[&str], rows: &[String]) -> Vec<String> {
             paths.insert(p);
         }
     }
-    for row in rows {
-        if paths.contains(row.as_str()) {
-            continue;
-        }
-        let globbed = row.contains(['*', '?', '[']);
-        if !(globbed && paths.iter().any(|p| row_is(row, p))) {
-            out.push(format!(
-                "row '{row}' in the layout table matches nothing git tracks"
-            ));
-        }
-    }
+    rows.iter()
+        .filter(|row| !paths.contains(row.as_str()))
+        .filter(|row| !(row.contains(['*', '?', '[']) && paths.iter().any(|p| row_is(row, p))))
+        .map(|row| format!("row '{row}' in the layout table matches nothing git tracks"))
+        .collect()
+}
 
-    // Rules 2 and 4: tooling folders hold subsystems, and no config sits loose or in docs/.
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+/// The gap of one file under scripts/ or tools/, None when it is fine.
+fn tooling_gap(f: &str, rows: &[String], cfg: &Ere, seen: &mut BTreeSet<String>) -> Option<String> {
+    let parts: Vec<&str> = f.split('/').collect();
+    if parts.len() > 2 {
+        let sub = format!("{}/{}", parts[0], parts[1]);
+        let gap = !rows.is_empty() && !has_row(rows, &sub) && seen.insert(sub.clone());
+        return gap.then(|| format!("subsystem '{sub}/' has no row in the layout table"));
+    }
+    let name = parts[1];
+    if name.starts_with("README") || name.starts_with('.') {
+        return None;
+    }
+    Some(if cfg.is_match(f) {
+        format!("config file '{f}' at the top of {}/: move it to config/<topic>/ or into its subsystem folder", parts[0])
+    } else {
+        format!("loose file '{f}' at the top of {}/: move it into a subsystem folder", parts[0])
+    })
+}
+
+/// Rules 2 and 4: tooling folders hold subsystems, and no config sits loose or in docs/.
+fn rule_tooling(files: &[&str], rows: &[String]) -> Vec<String> {
+    let cfg = Ere::icase(CONFIG_RE);
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
     for f in files.iter().filter(|f| !f.is_empty()) {
         if f.starts_with("scripts/") || f.starts_with("tools/") {
-            let parts: Vec<&str> = f.split('/').collect();
-            if parts.len() > 2 {
-                let sub = format!("{}/{}", parts[0], parts[1]);
-                if !rows.is_empty() && !has_row(rows, &sub) && seen.insert(sub.clone()) {
-                    out.push(format!(
-                        "subsystem '{sub}/' has no row in the layout table"
-                    ));
-                }
-                continue;
-            }
-            let name = parts[1];
-            if name.starts_with("README") || name.starts_with('.') {
-                continue;
-            }
-            if cfg.is_match(f) {
-                out.push(format!("config file '{f}' at the top of {}/: move it to config/<topic>/ or into its subsystem folder", parts[0]));
-            } else {
-                out.push(format!(
-                    "loose file '{f}' at the top of {}/: move it into a subsystem folder",
-                    parts[0]
-                ));
-            }
+            out.extend(tooling_gap(f, rows, &cfg, &mut seen));
         } else if f.starts_with("docs/") && cfg.is_match(f) {
             out.push(format!(
                 "config file '{f}' under the docs folder: move it to config/<topic>/"
             ));
         }
     }
+    out
+}
+
+/// Every gap of the tree `files` against the table `rows`, in the order the rules run.
+fn gaps(files: &[&str], rows: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if rows.is_empty() {
+        out.push("no layout table: docs/architecture.md has no '## Layout' table with backticked paths in its first column".to_string());
+    }
+    out.extend(rule_tops(files, rows));
+    out.extend(rule_rows(files, rows));
+    out.extend(rule_tooling(files, rows));
     out
 }
 
@@ -209,6 +199,7 @@ fn check_repo(repo: &str, rev: Option<&str>) -> Result<Vec<String>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn rows(table: &str) -> Vec<String> {
         layout_rows(&format!("# A\n\n## Layout\n\n| Path | What |\n|---|---|\n{table}\n## Next\n| `ignored/` | x |\n"))

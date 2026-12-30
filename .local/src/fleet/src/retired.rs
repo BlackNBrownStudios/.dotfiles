@@ -18,7 +18,7 @@
 use crate::hosts;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use agent_core::forge::remote::git;
 use yaml_rust2::{Yaml, YamlLoader};
 
 const TOOL: &str = "knowledge-retired";
@@ -27,16 +27,6 @@ const INVENTORY: &str = "ansible/inventory.yml";
 fn fail(msg: &str) -> i32 {
     eprintln!("{TOOL}: {msg}");
     1
-}
-
-/// `git -C dir args`: stdout when it exits 0.
-fn git(dir: &str, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
-    let out = crate::output(&mut cmd).ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Every host name under a `hosts:` mapping anywhere in the inventory.
