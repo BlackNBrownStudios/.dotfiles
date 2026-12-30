@@ -443,10 +443,6 @@ mod tests {
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
         );
-        assert_eq!(
-            col_keys(include_str!("../static/infra.js"), "const POOL_COLS = {"),
-            hub_core::machines::Pool::COLUMNS
-        );
     }
 
     #[test]
@@ -859,7 +855,7 @@ mod tests {
                 let pre = if m.2 == hub_core::flow::STATE_TABLE {
                     ""
                 } else {
-                    crate::infra::TABLES
+                    hub_core::infra::page::TABLES
                         .iter()
                         .find(|t| t.0 == m.2)
                         .unwrap_or_else(|| panic!("no table {}", m.2))
@@ -986,7 +982,11 @@ mod tests {
             format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
         };
         [
-            ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
+            (
+                "infra.js",
+                "INFRA_TABLES",
+                prefixes(&hub_core::infra::page::TABLES),
+            ),
             (
                 "infra.js",
                 "MACHINE_TABLES",

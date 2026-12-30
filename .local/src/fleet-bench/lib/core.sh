@@ -137,10 +137,6 @@ usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
 
 main() {
   case "${1:-}" in
-    sample) cmd_sample ;;
-    eta) shift; cmd_eta "$@" ;;
-    report) cmd_report ;;
-    accuracy) shift; cmd_accuracy "$@" ;;
     headline) cmd_headline ;;
     scorecard) cmd_scorecard ;;
     sessions) shift; cmd_sessions "$@" ;;

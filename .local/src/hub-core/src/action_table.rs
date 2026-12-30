@@ -138,7 +138,7 @@ pub enum Kind {
     Body,
     /// A switch: present as `1`, else absent.
     Flag,
-    /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
+    /// An intake line's kept answer, as `notes inbox-triage --report` prints it: ten
     /// lowercase hex digits.
     Hash,
     /// One or more `Hash`es, comma separated.

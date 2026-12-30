@@ -187,7 +187,7 @@ fn json_of(t: i64, counts: &str, live: &str, past: bool) -> Option<Value> {
 
 /// The KPI object as of `t` and the ledger counts it graded, the counts and the live KPIs taken at
 /// once. `chain` is the chain section, counted with the rest when none.
-fn now_of(t: i64, cache: &Cache, chain: Option<String>) -> Option<(Value, String)> {
+pub(super) fn now_of(t: i64, cache: &Cache, chain: Option<String>) -> Option<(Value, String)> {
     let (counts, live) = std::thread::scope(|s| {
         let counts = s.spawn(move || ledger_run::counts(t, cache, chain));
         let live = s.spawn(move || live(t, cache));

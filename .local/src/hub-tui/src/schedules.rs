@@ -55,7 +55,7 @@ impl SchedulesView {
             _ => String::new(),
         };
         let shown = rows.len();
-        let d = Draw::whole(p, w);
+        let d = Draw::plain(p, w);
         let mut out = Drawn {
             top: vec![],
             list: vec![],

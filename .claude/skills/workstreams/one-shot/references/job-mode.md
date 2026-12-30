@@ -4,7 +4,7 @@ A work machine (`machine-role` prints `work`) carries no agent fleet: no `agent-
 
 - **Step 1a.** A plan with more than one open phase is built in this session, phase by phase in order, one PR each. There is no chain queue.
 - **Step 2.** Skip `schedules-sync` and every `agent-queue` call. `gh pr list --state open --search <words>` and `git worktree list` find work already in flight. The task's record is the plan file plus its PR; there is no item and no `Item:` line. A row on the job's sheet that the work delivers (`kblab board list <project>`, the project from `notes projects`) goes in the PR body as `Task: <id>`.
-- **Step 4.** A red you cannot fix goes on the job's sheet: `notes ptask <project> --agent add "<type(area): what is red> #p2"` (`inboxed` with exit 4 means it was sent, not refused), then step 7 in blocked mode.
+- **Step 4.** A red you cannot fix goes on the job's sheet: `notes ptask <project> --agent add "<type(area): what is red> #normal"` (`inboxed` with exit 4 means it was sent, not refused), then step 7 in blocked mode.
 - **Step 5.** No tier check and no `Item:` line. An `After deploy:` step is run by hand after the merge, or goes on the sheet as above.
 - **Step 6.** The landing command is `pr-land`:
   ```bash
