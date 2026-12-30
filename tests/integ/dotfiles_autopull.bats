@@ -725,6 +725,9 @@ git_spy() {
   assert_equal "$(cat "$SANDBOX/deploy.nice")" 19
 }
 
+# bg_pass <args...>: the pass a --bg request runs once it holds the pass lock (its fork, under run_locked).
+bg_pass() { DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_LOCKED=1 "$PULL" "$@"; }
+
 @test "a pass whose pre-merge build finds another pass waiting gives way, and the next pass never does: it builds and moves (hc-2234)" {
   command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
   rust_tool fleet agent-queue 500 front
@@ -733,14 +736,14 @@ git_spy() {
   local c="$XDG_CACHE_HOME/dotfiles-autopull"
   mkdir -p "$c"
   exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
-  run "$PULL" --now "$PUB"
+  run bg_pass --now "$PUB"
   assert_success
   assert_line --index 0 --regexp '^~/\.dotfiles: a newer pass is waiting, so main stays at [0-9a-f]{8} and that pass moves it past [0-9a-f]{8}$'
   refute_output --partial 'rebuilt'
   assert_not_called 'built agent-queue'
   assert_equal "$(cat "$PUB/f")" v1
   # Still a pass waiting, but this one follows a pass that gave way: it builds the head and moves.
-  run "$PULL" --now "$PUB"
+  run bg_pass --now "$PUB"
   assert_success
   assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
@@ -766,7 +769,7 @@ git_spy() {
   local c="$XDG_CACHE_HOME/dotfiles-autopull"
   mkdir -p "$c"
   exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
-  run "$PULL" --now "$PUB"
+  run bg_pass --now "$PUB"
   assert_line --index 0 --partial 'a newer pass is waiting'
   assert_equal "$(cat "$PUB/f")" v1
   # The waiter dies without taking the lock; the backstop request takes its place and runs the pass.
@@ -775,6 +778,33 @@ git_spy() {
   assert_equal "$(cat "$PUB/f")" v2
   run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
   assert_success
+}
+
+@test "a foreground --now pass never gives way to a waiting pass: its caller waits on it, so it builds and moves (after-deploy-7619)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  exec 7>&-
+  assert_success
+  refute_output --partial 'a newer pass is waiting'
+  assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v2
+  # Negative control: the same pass as a --bg request runs it gives way.
+  merge pub v3
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run bg_pass --now "$PUB"
+  exec 7>&-
+  assert_line --index 0 --partial 'a newer pass is waiting'
+  assert_equal "$(cat "$PUB/f")" v2
+  # Its backstop request moves the checkout once the place is free.
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v3
 }
 
 @test "an autopull build runs in its own scope with a MemoryMax of its budget, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
