@@ -1,5 +1,5 @@
 //! `fleet-bench guards [--days N] [--json]`: each guard's denials over the last N days (30), read from
-//! the one denial record every Claude and Codex hook appends to (`hooklib.py` `record`, BENCH_DENIALS):
+//! the one denial record every Claude and Codex hook appends to (`hooklib.py` `record_denial`, BENCH_DENIALS):
 //! denials, the sessions they fell in, and the last one. `since` is the record's first line, so a
 //! reader can tell a quiet guard from a record too young to say. A missing record reads as none.
 

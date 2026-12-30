@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# hooklib.record: every guard's denial lands in the one record, a line per guard the deny names, and an
+# hooklib.record_denial: every guard's denial lands in the one record, a line per guard the deny names, and an
 # allowed call adds nothing. fleet-bench guards reads it (src/bench/native/guards.rs pins the path).
 
 setup() {

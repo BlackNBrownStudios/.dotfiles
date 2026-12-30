@@ -130,7 +130,7 @@ def denials_path():
     return os.path.join(state, "guards", "denials.jsonl")
 
 
-def record(data, reason):
+def record_denial(data, reason):
     """Append one line per guard the reason names: {ts, guard, session, tool}. walker-guards joins its
     guards' reasons with a blank line, so each paragraph's lead is one guard; a reason with no lead is
     the hook file's. One write of whole lines with O_APPEND, so concurrent hooks never interleave.
@@ -166,7 +166,7 @@ def run(decide, emit=deny, refuses=None):
         if r:
             emit(r)
             if refuses or (refuses is None and emit is deny):
-                record(data, r)
+                record_denial(data, r)
     except Exception:
         pass
     sys.exit(0)
@@ -179,5 +179,5 @@ if __name__ == "__main__":
             payload = json.load(sys.stdin)
         except ValueError:
             payload = {}
-        record(payload if isinstance(payload, dict) else {}, sys.argv[2])
+        record_denial(payload if isinstance(payload, dict) else {}, sys.argv[2])
     sys.exit(0)
