@@ -57,6 +57,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("claim", handverbs::claim),
     ("requeue", handverbs::requeue),
     ("handoff", handverbs::handoff),
+    ("handoff-start", handverbs::handoff_start),
     ("handoff-prune", handoffprune::verb),
     ("set", setlink::set),
     ("tag", tagverb::tag),

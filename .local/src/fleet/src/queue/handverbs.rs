@@ -12,14 +12,15 @@ use super::moveverbs::{
     Judged, Move, Moved,
 };
 use super::ownstamps::add_session;
-use super::setverbs::{env, exclusive, find, item_set, transition};
+use super::setverbs::{env, exclusive, find, item_set, synced, transition};
 use super::{gate, hold, owners, ownstamps, store, writers};
 use crate::store::set::{pair, Pair};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const CLAIM_USAGE: &str = "usage: agent-queue claim <slug> [--sid id]";
 const REQUEUE_USAGE: &str = "usage: agent-queue requeue <slug> --hold <resource> [--class <class>]";
 const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]";
+const HANDOFF_START_USAGE: &str = "usage: agent-queue handoff-start <session id>";
 /// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
 const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
 
@@ -438,8 +439,8 @@ fn await_prs(pr: &str, merged: &str, wait: &str, partial: bool) -> (String, bool
 /// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (brief.rs pr_line). The
 /// note becomes `handoff:`, which the next brief names first (handoff_line). The item goes back to queued with
 /// end_reason: handoff, an unrated end (lib/end-reasons.conf), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2)
-/// per item, so a run that keeps handing off finishes where it is instead. Dispatch is asked to start it at
-/// once, through add's start guards (writers::start_at_add).
+/// per item, so a run that keeps handing off finishes where it is instead. Its start is
+/// asked for when this session's window closes (handoff_start).
 ///
 /// --await <owner>/<repo>#<N> (lever 1 of the same plan, ar-6496): the session is waiting on that open PR's
 /// checks and ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole
@@ -484,21 +485,62 @@ pub fn handoff(args: &[String]) -> i32 {
         } else {
             println!("{slug}: handed off ({n} of {max}) to wait on {} in review; end this session now with /wind-down, not auto (the PR is open): dispatch starts a lander or a fix-ci session when its checks finish, and it reads {note}", h.wait);
         }
-        // The move stands whatever comes of the ask: a start that cannot be asked for waits for a pass.
-        if let Ok(w) = world(s) {
-            ask_start(s, &w, &h, &mv.dest);
-        }
         0
     })
 }
 
-/// Dispatch is asked to start the handed-off item F now, through add's start guards. One parked on its PR
-/// (--await) is in review, with nothing to start.
-fn ask_start(s: &Setting, w: &hold::World, h: &Handoff, f: &Path) {
-    if h.wait.is_empty() {
-        let priority = store::field(f, "priority");
-        writers::start_at_add(s, w, &f.to_string_lossy(), &h.slug, &priority);
+/// `agent-queue handoff-start <session id>`: dispatch is asked to start each item that session handed off,
+/// through add's start guards. The window's close runs it behind the kill (wind_down fire.rs), once the
+/// conversation has exited: dispatch refuses a start while one the item records is live (startload.rs
+/// live_why), so an ask made by the handoff itself was spent on a refusal.
+pub fn handoff_start(args: &[String]) -> i32 {
+    let [sid] = args else {
+        return die(HANDOFF_START_USAGE);
+    };
+    synced(|s| {
+        if handed_off(&s.dir, sid).is_empty() {
+            return 0;
+        }
+        let pids: Vec<String> = agent_core::live::rows()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.sid == *sid)
+            .map(|r| r.pid)
+            .collect();
+        crate::wt::state::await_exit(&pids);
+        // Read again: a pass may have started one during the wait.
+        match world(s) {
+            Ok(w) => {
+                start_handed_off(s, &w, sid);
+                0
+            }
+            Err(rc) => rc,
+        }
+    })
+}
+
+fn start_handed_off(s: &Setting, w: &hold::World, sid: &str) {
+    for f in handed_off(&s.dir, sid) {
+        let field = |k: &str| store::field(&f, k);
+        writers::start_at_add(
+            s,
+            w,
+            &f.to_string_lossy(),
+            &field("slug"),
+            &field("priority"),
+        );
     }
+}
+
+/// The queued items session SID was the last to work and handed off. One parked on its PR (--await) is in
+/// review, with nothing to start.
+fn handed_off(dir: &Path, sid: &str) -> Vec<PathBuf> {
+    let mut items = store::items_in(&dir.join("queued"));
+    items.retain(|f| {
+        store::field(f, "end_reason") == "handoff"
+            && store::field(f, "sessions").split_whitespace().last() == Some(sid)
+    });
+    items
 }
 
 /// handoff under the lock: the move first, so one that is refused leaves the item as it was, its handoffs
@@ -700,23 +742,24 @@ mod tests {
     }
 
     #[test]
-    fn a_handoff_asks_for_its_start_unless_it_awaits_a_pr_or_waits_its_turn() {
+    fn a_closed_session_asks_for_the_start_of_only_what_it_handed_off_last() {
+        const SID: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
         let d = crate::test_util::Scratch::new("handoff-start");
         let w = hold::tests::world(&d);
         let s = Setting::at(&w.dir, &d.0.join("bin"));
-        for (slug, priority, wait, asked) in [
-            ("go", "high", "", true),
-            ("nm", "normal", "", false),
-            ("wt", "high", "o/r#5", false),
+        let last = format!("older {SID}");
+        let later = format!("{SID} newer");
+        for (slug, state, priority, end, sessions, asked) in [
+            ("go", "queued", "high", "handoff", &last, true),
+            ("nm", "queued", "normal", "handoff", &last, false),
+            ("rq", "queued", "high", "limit", &last, false),
+            ("nx", "queued", "high", "handoff", &later, false),
+            ("wt", "review", "high", "handoff", &last, false),
         ] {
-            let f = w.dir.join(format!("queued/20261230T100000-{slug}.md"));
-            crate::test_util::write(&f, &format!("slug: {slug}\npriority: {priority}\n---\nx\n"));
-            let h = Handoff {
-                slug: slug.into(),
-                wait: wait.into(),
-                ..Handoff::default()
-            };
-            ask_start(&s, &w, &h, &f);
+            let f = w.dir.join(format!("{state}/20261230T100000-{slug}.md"));
+            let head = format!("slug: {slug}\npriority: {priority}\nend_reason: {end}\nsessions: {sessions}\n---\nx\n");
+            crate::test_util::write(&f, &head);
+            start_handed_off(&s, &w, SID);
             let event = w.dir.join(format!("events/{slug}.start"));
             assert_eq!(event.exists(), asked, "{slug}");
         }
