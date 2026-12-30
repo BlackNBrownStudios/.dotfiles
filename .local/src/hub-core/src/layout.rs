@@ -543,9 +543,8 @@ pub const TABS: [Tab; 16] = [
     },
 ];
 
-/// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and the TUI's
-/// folded Log sections before "+N older". agent-web's `LOG_ROWS` (static/ui.js) is this number;
-/// its assets test checks.
+/// The rows a page of agent-web lists when its section has no `PAGE_ROWS` entry, and a folded Log
+/// section's rows on both hubs before "+N older" (`changes::feed`).
 pub const FOLD_ROWS: usize = 50;
 
 /// The sections whose page size comes from their data, read with `page_rows`; every other section

@@ -15,7 +15,7 @@ Tests: `bun test ./tests/hunk/task-tag.test.ts` from the repo root.
 
 ## Sending notes to an agent
 
-Point at lines while you browse, then send them all as one request. `agent-request` (`.local/bin/`) keeps one draft per repo at `~/.agent/requests/<project>/<repo>.md` and is its only writer. nvim and hunk both add to it, so notes from both go out together.
+Point at lines while you browse, then send them all as one request. `agent-request` (Rust, `.local/src/fleet/src/request/`; usage in its `usage.txt`) keeps one draft per repo at `~/.agent/requests/<project>/<repo>.md` and is its only writer. nvim and hunk both add to it, so notes from both go out together.
 
 In nvim, on a file or a visual selection:
 
