@@ -199,11 +199,7 @@ pub fn shell_kind(cmd: &str) -> Kind {
             .is_none_or(|c| c == '/' || c.is_whitespace())
             && cmd[i + 5..].chars().next().is_none_or(char::is_whitespace)
     });
-    if ["ci-gate.sh", "suite.sh", "run.sh"]
-        .iter()
-        .any(|n| bounded(cmd, n))
-        || unity
-        || cmd.contains("-batchmode")
+    if ["suite.sh", "run.sh"].iter().any(|n| bounded(cmd, n)) || unity || cmd.contains("-batchmode")
     {
         Kind::Local
     } else if bounded(cmd, "gh-run-wait")
@@ -624,12 +620,12 @@ mod tests {
             assert_eq!(shell_kind(c), Kind::Remote, "{c}");
         }
         for c in [
-            "scripts/test/ci-gate.sh --pr 9",
+            "scripts/test/suite.sh --pr 9",
             "scripts/test/suite.sh --retry",
             "./run.sh EditMode",
             "/opt/Unity/Editor/Unity -projectPath x",
             "unity-editor -batchmode -quit",
-            "until scripts/test/ci-gate.sh; do sleep 5; done",
+            "until scripts/test/suite.sh; do sleep 5; done",
             "gh run watch 1 && scripts/test/suite.sh",
         ] {
             assert_eq!(shell_kind(c), Kind::Local, "{c}");
@@ -668,11 +664,11 @@ mod tests {
         assert_eq!(shells_refusal(&[]), None);
         let local = shells(&[
             ("41", "tail -f x.log"),
-            ("42", "scripts/test/ci-gate.sh --pr 9"),
+            ("42", "scripts/test/suite.sh --pr 9"),
         ]);
         assert_eq!(
             shells_refusal(&local).unwrap(),
-            "a local gate or suite is running (42: scripts/test/ci-gate.sh --pr 9); stopping it throws the run away, so park it once the run ends"
+            "a local gate or suite is running (42: scripts/test/suite.sh --pr 9); stopping it throws the run away, so park it once the run ends"
         );
         let other = shells(&[("41", "gh run watch 1"), ("43", "npm run dev ")]);
         assert_eq!(
