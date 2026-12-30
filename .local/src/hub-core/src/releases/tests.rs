@@ -963,3 +963,23 @@ fn deploys_today_counts_the_ok_ones_since_midnight_per_app_busiest_first() {
     );
     assert!(Releases::default().deploys_today(0).is_empty());
 }
+
+#[test]
+fn a_whole_commit_hash_is_said_short_and_a_tag_whole() {
+    let sha = "62a8865007df8fa75e07d00ce3315ea5e7a4554b";
+    assert_eq!(short_version(sha), "62a8865");
+    assert_eq!(short_version("v0.6.3-apociseum1"), "v0.6.3-apociseum1");
+    assert_eq!(short_version("sha256:f6140a7b8e4f"), "sha256:f6140a7b8e4f");
+    let side = Side {
+        version: Some(sha.into()),
+        ..Side::default()
+    };
+    assert_eq!(side.text("none"), "62a8865");
+}
+
+#[test]
+fn a_status_word_has_one_level_whatever_sits_beside_it() {
+    assert_eq!(word_level("ok"), Level::Ok);
+    assert_eq!(word_level("drift"), Level::Bad);
+    assert_eq!(word_level("brand-new"), Level::Warn);
+}

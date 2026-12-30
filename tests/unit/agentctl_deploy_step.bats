@@ -3,7 +3,7 @@
 # checkout on the tools host once that checkout holds the merge, and reads WORKED or FAILED from the step's exit code;
 # an after-merge one (ar-10524) fast-forwards the checkout to its upstream and runs its Command: checked first.
 # The tools host is this machine (the sandbox's fleet-lease stub holds every lease), the item is an agent-queue stub,
-# and the checkout is a throwaway git repo that project-name maps every repo to.
+# and the checkout is a throwaway git repo that the project map gives both repos.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -15,9 +15,9 @@ setup() {
   git init -q "$CHECKOUT"
   git -C "$CHECKOUT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
   MERGE=$(git -C "$CHECKOUT" rev-parse HEAD)
-  # project-name: every repo is the one checkout.
-  export PROJECT_NAME_LIB="$SANDBOX/project-name.sh"
-  printf 'project_canonical() { echo "$1"; }\nproject_repo_path() { echo "%s"; }\n' "$CHECKOUT" > "$PROJECT_NAME_LIB"
+  # The project map: dotfiles (o/.dotfiles) and r (o/r) are both the one checkout.
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg c "$CHECKOUT" '{paths: {($c): "dotfiles"}, trackers: {r: {repo: "dotfiles"}}}' > "$PROJECT_MAP_FILE"
   # agent-queue show <slug> --json -> the item whose task $SANDBOX/task holds; no file, no item.
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/usr/bin/env bash

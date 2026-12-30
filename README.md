@@ -116,7 +116,7 @@ This dir is loaded by Claude Code as the project's harness layer:
 
   These counts are load-bearing only as a rough orientation — treat `ls ~/.claude/{agents,skills,commands}` as the truth, since the live registry merges this repo with the private overlay.
 - **`.claude/hooks/`** - Stop-hook gate runs `stop-checks.d/` (git health), then `stop-post.d/` (session register, plan sync to `~/.agent/plans/{project}/`, focus reconcile, anchor regen, ask-filed check, wind-down). Plus PreToolUse guards such as `walker-guards.py` (the Bash guards in one process) and `large-read-guard.py`. Topology and the per-script list: `.claude/hooks/README.md`.
-- **`.claude/settings.json` / `settings.local.json`** — permissions, env, hook wiring.
+- **`.claude/fleet/settings.json`** - the fleet's Claude settings (permissions, env, hook wiring); a personal machine's `~/.claude/settings.json` links to it by `.stow-local-links`. **`.claude/settings.json`** is this repo's work-safe project file, also the work machine's user settings.
 
 The Claude rules and the Codex `AGENTS.md` are deliberately kept in sync via the rulesync source — don't drift one from the other.
 

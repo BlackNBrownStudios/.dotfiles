@@ -198,11 +198,9 @@ fn row(a: &App) -> Row {
     } else {
         Cell::tone(checks, Tone::level(a.checks.level))
     };
-    // The app's word is its verdict: ok is green here, where every other cell's ok is plain.
-    let status = match Tone::level(a.level) {
-        Tone::Plain => Tone::Ok,
-        t => t,
-    };
+    // The app's word is its verdict, drawn by the word alone so `ok` is one hue on every card: a
+    // tripped watch or failed deploy says so in the cells beside it, never by recolouring it.
+    let status = verdict(crate::releases::word_level(&a.status));
     Row {
         go: Some(Go {
             key: OPEN,
@@ -509,7 +507,12 @@ fn channel(r: &Release, now: i64) -> Vec<Part> {
         out.extend(field("Deploys", &text, Tone::Warn));
     }
     for d in &r.deploys.history {
-        let text = format!("{} {} {}", clock(d.at, now), d.version, d.state);
+        let text = format!(
+            "{} {} {}",
+            clock(d.at, now),
+            super::short_version(&d.version),
+            d.state
+        );
         let mut runs = vec![Run::new(&text, Tone::warn_if(d.failed(), Tone::Plain))];
         let url = https(d.url.as_deref().unwrap_or(""));
         runs.extend((!url.is_empty()).then(|| run_to("run", url, Tone::Plain)));
