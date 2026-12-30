@@ -337,10 +337,11 @@ impl Land {
     /// releases check` name the PR: unity-core-playground #3792, #3795 and #3804 were named by no row (ar-10649). It is
     /// added on its project's agent board from the item's title, typed by `ptask propose`, under the vouched `--origin
     /// agent-land` that admission row notes-admit-landed lets past the outbox, and recorded as the item's row; the board
-    /// step closes it with the PR as proof. Left out: an item whose row waits in the outbox (`intake:`, which
-    /// inbox-triage files and links), and the work with a record of its own that add files no row for (queue/addrun.rs
-    /// story): a job, a board: or ask: item, a canary or a trainee. A twin (add exits 3) is not adopted: it is a word
-    /// match, and closing it with this PR would close an open row for other work.
+    /// step closes it with the PR as proof. An `intake:` item lands here with no row when inbox-triage folded its outbox
+    /// line into another row, and an ask's item has no board row, yet the check reads one for both (ar-5591: platform
+    /// #1786, unity-core-playground #3956 #4072 #4079 #4096). Left out: the work with a record of its own that add files
+    /// no row for (queue/addrun.rs story): a job, a board: item, a canary or a trainee. A twin (add exits 3) is not
+    /// adopted: it is a word match, and closing it with this PR would close an open row for other work.
     // gate: none
     pub(super) fn landed_row(&mut self) -> Gate {
         if self.row.is_some() || self.apart() {
@@ -411,10 +412,9 @@ impl Land {
         let of = |k: &str| self.c.of(k);
         let from = of("from");
         of("mode") == "job"
-            || ["board:", "ask:"].iter().any(|p| from.starts_with(p))
+            || from.starts_with("board:")
             || ["canary", "trainee"].contains(&from.as_str())
             || !of("takes").is_empty()
-            || !of("intake").is_empty()
     }
 
     /// The words of a new row for the item, as `ptask propose` types its title, else its task's first line; or why not.
@@ -569,6 +569,36 @@ mod tests {
     fn a_landed_rows_tags_have_their_defaults() {
         assert_eq!(row_tags("high", "#a #size/m"), "#high #size/m");
         assert_eq!(row_tags("odd", "#size/9"), "#normal #size/s");
+    }
+
+    /// ar-5591: an ask's item (platform #1786) and items whose outbox line inbox-triage folded into another row
+    /// (unity-core-playground #3956 #4072 #4079 #4096) landed with no row and were skipped, so the release check named
+    /// their PRs for weeks. Work with a record of its own still gets none.
+    #[test]
+    fn only_work_with_a_record_of_its_own_is_apart_from_a_landed_row() {
+        let c = fleet_base::test_util::calls::Script::new();
+        let apart = |it: &str| {
+            let mut l = super::super::tests::scripted(&c, "");
+            l.c.it = fleet_base::json::parse(it).unwrap();
+            l.apart()
+        };
+        for it in [
+            r#"{"from":"ask:yBpSPX"}"#,
+            r#"{"from":"session","intake":"2026-12-22T09:38:07Z"}"#,
+            r#"{"from":"human","intake":"2026-12-15T19:40:45Z"}"#,
+            r#"{"from":"item:dev-lane-steam","intake":"2026-12-22T20:09:01Z"}"#,
+        ] {
+            assert!(!apart(it), "{it} gets a row");
+        }
+        for it in [
+            r#"{"from":"board:game:gm-1"}"#,
+            r#"{"from":"canary"}"#,
+            r#"{"from":"trainee"}"#,
+            r#"{"from":"session","mode":"job"}"#,
+            r#"{"from":"session","takes":"game:gm-2"}"#,
+        ] {
+            assert!(apart(it), "{it} has a record of its own");
+        }
     }
 
     #[test]

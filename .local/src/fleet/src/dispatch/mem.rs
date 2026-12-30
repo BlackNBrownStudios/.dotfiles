@@ -7,8 +7,8 @@ use crate::ask::sys::{run, Opt};
 use crate::hosts::{lease_held, lease_tool};
 use agent_core::fmt::noun;
 use fleet_base::clock;
+use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// One settled session, kB, before any was measured on the fleet: 1 GiB.
@@ -103,12 +103,25 @@ fn scopes(app: &Path) -> Vec<PathBuf> {
 /// the container's own cgroup, whose memory.max is the limit and not the host's MemAvailable. With a
 /// session live the slice's active file pages stay charged: hp-victus's 9G slice read 6 free with
 /// them netted off, then thrashed to load 175 (ar-8758); with none live an idle build cache must not
-/// stall dispatch. A session is an agent-*.scope, aged by its cgroup's mtime, which is its start.
+/// stall dispatch. A session is an agent-*.scope, aged from its start as `starts` reads it from
+/// systemd (`scope_starts`), which owns it. A scope with no start (systemctl failed, or no timestamp
+/// yet) is named on stderr and reads 0 s old, so it is charged as young: dropping it would let a pass
+/// start into memory its sessions are about to take (ar-12171 /code-review high).
+/// Its cgroup directory's mtime is no start: cgroupfs moves it long after, and on cachyos-x8664-main
+/// all 33 scopes read 31 s old at once while systemd showed the youngest 534 s old, so dispatch
+/// charged each as young and gave 0 of 34 slots with 87 GiB available (2026-12-29, ar-12171).
 /// reserve is what the fleet lease's singleton units hold on the machine holding it, room for each
 /// to double: sessions filled razer-laptop and agent-web was OOM-killed 20 times on 2026-12-07
 /// (ar-7433). shmem is tmpfs already counted in the slice: with no swap it never pages out, and a
 /// leaked /tmp held 11 of razer's 20 GiB while every pass read 0 room (ar-10135).
-fn section(cg: &Path, meminfo: &str, uid: &str, now: i64, reserve: i64) -> String {
+fn section(
+    cg: &Path,
+    meminfo: &str,
+    uid: &str,
+    now: i64,
+    reserve: i64,
+    starts: impl FnOnce() -> HashMap<String, i64>,
+) -> String {
     let mut slice = cg.join(format!("user.slice/user-{uid}.slice"));
     let app = slice.join(format!("user@{uid}.service/app.slice"));
     let dash = |v: Option<i64>| v.map_or("-".to_string(), |n| n.to_string());
@@ -139,13 +152,61 @@ fn section(cg: &Path, meminfo: &str, uid: &str, now: i64, reserve: i64) -> Strin
             dash(shmem)
         );
     }
+    let born = if live.is_empty() {
+        HashMap::new()
+    } else {
+        starts()
+    };
     for dir in &live {
-        let born = fs::metadata(dir).map(|m| m.mtime());
-        if let (Some(kb), Ok(born)) = (cg_kb(dir, false), born) {
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let born = born.get(name).copied().unwrap_or_else(|| {
+            eprintln!(
+                "fleet-dispatch mem: systemd has no start for {name}, so it reads as just started"
+            );
+            now
+        });
+        if let Some(kb) = cg_kb(dir, false) {
             out += &format!("s {kb} {}\n", now - born);
         }
     }
     out
+}
+
+/// Each agent-*.scope's start epoch, by unit name, in `show` (`systemctl --user show
+/// 'agent-*.scope' -p Id,ActiveEnterTimestamp --timestamp=unix`, blank-line-separated blocks); a
+/// unit with no timestamp is left out.
+fn scope_starts(show: &str) -> HashMap<String, i64> {
+    show.split("\n\n")
+        .filter_map(|block| {
+            let get = |k: &str| super::load::show_field(block, k);
+            let at = get("ActiveEnterTimestamp")
+                .strip_prefix('@')?
+                .parse()
+                .ok()?;
+            Some((get("Id").to_string(), at)).filter(|(id, _)| !id.is_empty())
+        })
+        .collect()
+}
+
+/// This machine's agent-*.scope starts from systemd (`scope_starts`); none when the show fails.
+fn systemd_starts() -> HashMap<String, i64> {
+    let show = [
+        "systemctl",
+        "--user",
+        "show",
+        "agent-*.scope",
+        "-p",
+        "Id,ActiveEnterTimestamp",
+        "--timestamp=unix",
+    ];
+    let r = run(&show, &Opt::quiet());
+    if r.code != 0 {
+        eprintln!(
+            "fleet-dispatch mem: systemctl --user show agent-*.scope exited {}",
+            r.code
+        );
+    }
+    scope_starts(&r.out)
 }
 
 /// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
@@ -155,7 +216,14 @@ pub(crate) fn this_machine() -> String {
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
     let uid = agent_core::procmap::euid().to_string();
-    section(&cg, &meminfo, &uid, clock::now(), reserve(&cg))
+    section(
+        &cg,
+        &meminfo,
+        &uid,
+        clock::now(),
+        reserve(&cg),
+        systemd_starts,
+    )
 }
 
 /// What the lease's singleton units hold here, kB; 0 on a machine that does not hold the lease.
@@ -591,18 +659,46 @@ mod tests {
         group(&cg.join("kubepods"), 10_485_760, stat, "max");
         group(&slice, 20_971_520, stat, "1073741824");
         // None live: the active file cache nets off the slice.
+        let unasked = || -> HashMap<String, i64> { panic!("no session, so no systemd call") };
         assert_eq!(
-            section(&cg, MEMINFO, "7", 0, 5),
+            section(&cg, MEMINFO, "7", 0, 5, unasked),
             "mem 32536540 17162760 8191 1048576 18431 5 2\n"
         );
         // A session live keeps the slice's working set charged, and is a line of its own.
         let scope = slice.join("user@7.service/app.slice/agent-a.scope");
         group(&scope, 4_194_304, "", "max");
-        let now = fs::metadata(&scope).unwrap().mtime() + 40;
+        let starts = || HashMap::from([("agent-a.scope".to_string(), 1_000)]);
         assert_eq!(
-            section(&cg, MEMINFO, "7", now, 0),
+            section(&cg, MEMINFO, "7", 1_040, 0, starts),
             "mem 32536540 17162760 8191 1048576 19455 0 2\ns 4096 40\n"
         );
+    }
+
+    #[test]
+    fn a_session_is_aged_from_its_systemd_start_not_its_fresh_cgroup_mtime_ar_12171() {
+        let t = Scratch::new("dispatch-mem-age");
+        let app = t.0.join("user.slice/user-7.slice/user@7.service/app.slice");
+        group(&t.0.join("user.slice/user-7.slice"), 20_971_520, "", "max");
+        // Both directories are made now, so their mtimes read 0 s old.
+        group(&app.join("agent-old.scope"), 4_194_304, "", "max");
+        group(&app.join("agent-new.scope"), 4_194_304, "", "max");
+        let now = clock::now();
+        let show = format!(
+            "Id=agent-old.scope\nActiveEnterTimestamp=@{}\n\n\
+             Id=agent-new.scope\nActiveEnterTimestamp=@{}\n\n\
+             Id=agent-gone.scope\nActiveEnterTimestamp=\n",
+            now - 534,
+            now - 31
+        );
+        let mem = section(&t.0, MEMINFO, "7", now, 0, || scope_starts(&show));
+        assert!(mem.ends_with("s 4096 31\ns 4096 534\n"), "{mem}");
+        // The one started 534 s ago is settled; only the 31 s one is young in a 300 s window.
+        assert_eq!(young_sessions(&mem, 2_795_520.0, 300.0).0, 1);
+        // NEGATIVE CONTROL: a scope systemd gives no start (systemctl failed) reads just started,
+        // so it is charged as young, never dropped from the count.
+        let mem = section(&t.0, MEMINFO, "7", now, 0, HashMap::new);
+        assert!(mem.ends_with("s 4096 0\ns 4096 0\n"), "{mem}");
+        assert_eq!(young_sessions(&mem, 2_795_520.0, 300.0).0, 2);
     }
 
     #[test]
@@ -610,27 +706,27 @@ mod tests {
         let t = Scratch::new("dispatch-mem-container");
         group(&t.0, 2_097_152, "", "4294967296");
         assert_eq!(
-            section(&t.0, MEMINFO, "7", 0, 0),
+            section(&t.0, MEMINFO, "7", 0, 0, HashMap::new),
             "mem 32536540 17162760 - 4194304 2048 0 0\n"
         );
         // A user slice that reads wins over the root's memory.max.
         let slice = t.0.join("user.slice/user-7.slice");
         group(&slice, 3_145_728, "", "9663676416");
         assert_eq!(
-            section(&t.0, MEMINFO, "7", 0, 0),
+            section(&t.0, MEMINFO, "7", 0, 0, HashMap::new),
             "mem 32536540 17162760 - 9437184 3072 0 0\n"
         );
         fs::remove_dir_all(t.0.join("user.slice")).unwrap();
         // An unlimited container (memory.max is "max") reads its use and no limit.
         group(&t.0, 2_097_152, "", "max");
         assert_eq!(
-            section(&t.0, MEMINFO, "7", 0, 0),
+            section(&t.0, MEMINFO, "7", 0, 0, HashMap::new),
             "mem 32536540 17162760 - - 2048 0 0\n"
         );
         // NEGATIVE CONTROL: a root with no memory controller (the host's) reads no slice at all.
         let host = Scratch::new("dispatch-mem-host");
         assert_eq!(
-            section(&host.0, MEMINFO, "7", 0, 0),
+            section(&host.0, MEMINFO, "7", 0, 0, HashMap::new),
             "mem 32536540 17162760 - - - 0 -\n"
         );
     }

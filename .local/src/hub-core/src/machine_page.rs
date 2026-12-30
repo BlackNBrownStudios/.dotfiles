@@ -141,6 +141,7 @@ impl Row for RecentJob {
     const FACETS: &'static [&'static str] = &["repo", "runner", "conclusion"];
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["conclusion", "took"];
+    const STATUS: &'static str = "conclusion";
 
     fn val(&self, col: &str) -> Val {
         let text = Val::word;

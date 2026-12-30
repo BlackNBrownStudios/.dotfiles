@@ -3,9 +3,10 @@
 //! readers print. Each prints what the jq it replaced printed, byte for byte.
 
 use super::churn::{self, Churn};
-use super::kpi::{put, round_to, Obj};
+use super::kpi::{round_to, Obj};
 use super::kpi_why::{read, windows_of, Reads};
 use fleet_base::clock::epoch;
+use fleet_base::json::put_key as put;
 use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;

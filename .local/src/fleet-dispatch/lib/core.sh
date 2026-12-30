@@ -50,11 +50,12 @@ with_roster() {
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the classifier its
 # harness map entry or run type names (fleet src/dispatch/runend.rs); nothing when there is none or no record is found.
 # The paths are passed, so a caller's (a test's) shell value is the one read.
-item_end() {
-  dispatch_store item-end --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
+item_end() { end_store item-end <<<"$1"; }
+# end_store <op> [args] -- a store op that reads runs' ends by item_end's classifiers, given the record paths item_end reads.
+end_store() {
+  dispatch_store "$@" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
     --codex-sessions "$CODEX_SESSIONS" --codex-jq "$CODEX_ROLLOUT_JQ" --oc-db "$OC_DB" --oc-jq "$OC_SESSION_JQ" \
-    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
-}
+    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}"; }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh

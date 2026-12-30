@@ -10,10 +10,11 @@
 
 use super::board;
 use super::items::{landed as is_landed, sids};
-use super::kpi::{put, round_to, Obj};
+use super::kpi::{round_to, Obj};
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use fleet_base::clock::epoch;
+use fleet_base::json::put_key as put;
 use fleet_base::json::{self, count, text, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;

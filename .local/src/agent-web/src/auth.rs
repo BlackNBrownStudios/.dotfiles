@@ -194,11 +194,22 @@ pub struct OAuth {
     /// stays the widget's.
     base: String,
     allowed: Vec<String>,
+    /// `AGENT_WEB_VIEWERS`: logins that may sign in to read, every write refused (`Role::Viewer`).
+    viewers: Vec<String>,
+}
+
+/// What a session may do. A viewer reads (GET and HEAD) and signs out; every other request is a
+/// 403 (main.rs `reads_only`). A login on both lists is `Full`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Full,
+    Viewer,
 }
 
 impl OAuth {
     /// Reads `oauth.json` plus the required `AGENT_WEB_FORGEJO_URL` and
-    /// `AGENT_WEB_BASE_URL`, and the optional `AGENT_WEB_ALLOWED_USERS` (comma separated).
+    /// `AGENT_WEB_BASE_URL`, and the optional `AGENT_WEB_ALLOWED_USERS` and `AGENT_WEB_VIEWERS`
+    /// (comma separated; no viewers when unset).
     /// The URLs are env, not constants, because this source is public.
     pub fn load() -> Result<Self> {
         let path = config_dir().join("oauth.json");
@@ -226,10 +237,12 @@ impl OAuth {
             forgejo: required("AGENT_WEB_FORGEJO_URL")?,
             base: required("AGENT_WEB_BASE_URL")?,
             allowed: parse_allowed(&allowed),
+            viewers: parse_allowed(&std::env::var("AGENT_WEB_VIEWERS").unwrap_or_default()),
         })
     }
 
-    /// An app for a test of the router: no Forgejo, `kblack0610` the one allowed login.
+    /// An app for a test of the router: no Forgejo, `kblack0610` the one allowed login, `carol`
+    /// the one viewer.
     #[cfg(test)]
     pub(crate) fn for_test(base: &str) -> Self {
         Self {
@@ -238,6 +251,7 @@ impl OAuth {
             forgejo: "https://forgejo.invalid".into(),
             base: base.into(),
             allowed: parse_allowed(DEFAULT_ALLOWED),
+            viewers: parse_allowed("carol"),
         }
     }
 
@@ -251,8 +265,18 @@ impl OAuth {
         &self.base
     }
 
-    pub fn is_allowed(&self, login: &str) -> bool {
-        self.allowed.iter().any(|a| a.eq_ignore_ascii_case(login))
+    /// The role of `login`: `Full` on `AGENT_WEB_ALLOWED_USERS`, else `Viewer` on
+    /// `AGENT_WEB_VIEWERS`, else None (refused). Read on every request (main.rs `session`), never
+    /// stored with a session, so a list change applies to sessions already open.
+    pub fn role(&self, login: &str) -> Option<Role> {
+        let on = |list: &[String]| list.iter().any(|a| a.eq_ignore_ascii_case(login));
+        if on(&self.allowed) {
+            Some(Role::Full)
+        } else if on(&self.viewers) {
+            Some(Role::Viewer)
+        } else {
+            None
+        }
     }
 
     /// The callback of the site at `base`. Only the front site (or the one base with no site list)
@@ -632,6 +656,7 @@ mod tests {
             forgejo: "https://git.example".into(),
             base: "https://agents.example".into(),
             allowed: parse_allowed("alice, Bob ,"),
+            viewers: parse_allowed("carol, alice"),
         }
     }
 
@@ -671,12 +696,13 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_ignores_case_and_blanks() {
+    fn allowlist_ignores_case_and_blanks_and_the_full_list_wins() {
         let o = oauth();
-        assert!(o.is_allowed("ALICE"));
-        assert!(o.is_allowed("bob"));
-        assert!(!o.is_allowed("mallory"));
-        assert!(!o.is_allowed(""));
+        assert_eq!(o.role("ALICE"), Some(Role::Full), "on both lists");
+        assert_eq!(o.role("bob"), Some(Role::Full));
+        assert_eq!(o.role("Carol"), Some(Role::Viewer));
+        assert_eq!(o.role("mallory"), None);
+        assert_eq!(o.role(""), None);
     }
 
     #[test]

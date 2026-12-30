@@ -1,5 +1,5 @@
-//! Which lease's holder alone may start an item (pace.sh). The fleet lease holder has the live dispatch
-//! state; the tools lease holder has the cluster login, the fleet ssh aliases and the human's forge token.
+//! Which items only the tools lease holder may start (pace.sh): it has the cluster login, the fleet ssh
+//! aliases and the human's forge token.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), each reading the item on stdin
 //! and its settings from what route_store exports (trainee.sh):
@@ -14,7 +14,6 @@ use crate::hosts::lease_holder;
 use fleet_base::call::need;
 use fleet_base::json::Value;
 
-const FLEET: &str = "fleet lease";
 const CLUSTER: &str = "cluster login";
 const SSH: &str = "fleet ssh";
 const GRANT: &str = "bot grant";
@@ -40,20 +39,6 @@ fn why(
         "" => "this machine".to_string(),
         other => other.to_string(),
     };
-    if causes.contains(&FLEET) {
-        let need = "its proof reads the fleet lease holder's live dispatch state (needs:lease)";
-        let Some(login) = holder("fleet") else {
-            return Some(format!(
-                "{need}, and no machine is known to hold the fleet lease (fleet-lease status)"
-            ));
-        };
-        if host != login {
-            return Some(format!(
-                "{need}, which only {}, the fleet lease holder, answers locally",
-                named(&login)
-            ));
-        }
-    }
     let (need, tail): (String, [&str; 2]) = if causes.contains(&CLUSTER) {
         (
             "it needs the cluster login (needs:cluster)".into(),
@@ -61,7 +46,7 @@ fn why(
         )
     } else if causes.contains(&SSH) {
         (
-            "it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh)"
+            "it needs a host that trusts only fleet clients, such as the fleet lease holder, the mac-mini or the Android emulator host (needs:fleet-ssh)"
                 .into(),
             ["which only ", ", the tools lease holder, may log in to"],
         )
@@ -137,10 +122,9 @@ impl Lease {
         }
     }
 
-    /// What a tag or a word ties the item to, the fleet lease first.
+    /// What a tag or a word ties the item to.
     fn named(&self, it: &Value) -> Vec<&'static str> {
         [
-            (has_tag(it, "needs:lease"), FLEET),
             (
                 cluster_login(it, &self.projects, &self.cluster_words),
                 CLUSTER,
@@ -167,10 +151,9 @@ impl Lease {
         Ties { causes, grant }
     }
 
-    /// The holder of the lease the item needs.
-    pub fn host(&self, it: &Value) -> Option<String> {
-        let fleet = has_tag(it, "needs:lease");
-        (self.holder)(if fleet { "fleet" } else { "tools" })
+    /// The tools lease holder.
+    pub fn host(&self) -> Option<String> {
+        (self.holder)("tools")
     }
 
     pub fn why(&self, ties: &Ties, host: &str) -> Option<String> {
@@ -199,10 +182,7 @@ mod tests {
             ..Lease::held_by(None)
         };
         assert!(l.named(&v(r#"{"title":"Set the secret"}"#)).is_empty());
-        assert_eq!(
-            l.named(&v(r#"{"tags":"needs:lease needs:fleet-ssh"}"#)),
-            [FLEET, SSH]
-        );
+        assert_eq!(l.named(&v(r#"{"tags":"needs:fleet-ssh"}"#)), [SSH]);
         assert_eq!(
             l.named(&v(r#"{"task":"grep the Mac-Mini log with kubectl"}"#)),
             [CLUSTER, SSH]
@@ -224,12 +204,6 @@ mod tests {
             why(&[], "hp", "h/o/repo read", "bot", &held).unwrap(),
             "it lands on h/o/repo, where the forge bot bot has read access only, so only this machine, the tools lease holder, may push there"
         );
-        assert_eq!(
-            why(&[FLEET], "", "", "bot", &held).unwrap(),
-            "its proof reads the fleet lease holder's live dispatch state (needs:lease), which only razer, the fleet lease holder, answers locally"
-        );
-        // The fleet lease holder still needs the tools lease for the cluster login.
-        assert!(why(&[FLEET, CLUSTER], "razer", "", "bot", &held).is_some());
         assert!(why(&[SSH], "hp", "", "bot", &|_| None).unwrap().ends_with(
             "no machine is known to hold the tools lease (fleet-lease status --lease tools)"
         ));
