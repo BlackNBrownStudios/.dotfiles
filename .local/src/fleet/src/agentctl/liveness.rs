@@ -93,11 +93,11 @@ impl Streak<'_> {
         let _ = std::fs::remove_file(&f);
     }
 
-    /// Count ID's KEY for this pass; once it has stood FAULT_STREAK passes in a row, add LINE and say true.
+    /// Count ID's KEY for this pass; once it has stood FAULT_STREAK passes in a row, add LINE.
     /// A different fault, or a count older than PASS_STALE_S, restarts at one; a run within PASS_GAP_S of
     /// the last counted pass is that pass again. A count that cannot be written stands: liveness fails
     /// closed. A peek adds the line at once and counts nothing.
-    fn fault(&mut self, id: &str, key: &str, line: String) -> bool {
+    fn fault(&mut self, id: &str, key: &str, line: String) {
         let (mut n, mut t) = (1, self.now);
         if self.key == key && self.n > 0 && self.now - self.t <= PASS_STALE_S {
             (n, t) = (self.n, self.t);
@@ -106,10 +106,9 @@ impl Streak<'_> {
             }
         }
         if !self.peek && self.write(id, key, n, t) && n < FAULT_STREAK {
-            return false;
+            return;
         }
         self.out.push(line);
-        true
     }
 
     fn write(&self, id: &str, key: &str, n: i64, t: i64) -> bool {
@@ -117,7 +116,8 @@ impl Streak<'_> {
         let stamp = u64::try_from(t)
             .ok()
             .map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
-        f.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        f.parent()
+            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
             && std::fs::write(&f, format!("{key} {n}\n")).is_ok()
             && stamp.is_some_and(|s| {
                 std::fs::File::options()
@@ -207,9 +207,8 @@ fn fail_filed(env: &Env, name: &str) -> bool {
     if rc != 0 {
         return false;
     }
-    crate::json::parse(&out).is_some_and(|v| {
-        v.str_at("state") != "done" || v.str_at("status") == "ok"
-    })
+    crate::json::parse(&out)
+        .is_some_and(|v| v.str_at("state") != "done" || v.str_at("status") == "ok")
 }
 
 /// NAME's FAILED is a board row's: NAME has no SCHEDULE and no AUTOSTART, the run is UNSCHEDULED_FAIL_S
@@ -253,7 +252,9 @@ fn fail_handoff(env: &Env, name: &str, a: &Agent, now: i64, peek: bool) -> bool 
     let rc = crate::status(
         Command::new("notes")
             .args(["ptask", HANDOFF_BOARD, "--owner", "agent", "add", &title])
-            .args(["--detail", &detail, "--origin", "agentctl", "--cause", &cause])
+            .args([
+                "--detail", &detail, "--origin", "agentctl", "--cause", &cause,
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -271,7 +272,8 @@ fn running(name: &str) -> bool {
     }
 }
 
-/// `agentctl liveness [--peek]`: the fault lines and the exit (0 none, 1 any).
+/// `agentctl liveness [--peek]`: the fault lines and the exit (0 none, 1 any). A fault line prints only
+/// when it stands (Streak::fault), so any line printed is the exit 1.
 pub(crate) fn liveness(env: &Env, peek: bool) -> (Vec<String>, i32) {
     let mut st = Streak {
         env,
@@ -282,11 +284,61 @@ pub(crate) fn liveness(env: &Env, peek: bool) -> (Vec<String>, i32) {
         t: 0,
         out: Vec::new(),
     };
-    let now = st.now;
-    let mut rc = 0;
-    // A runners hold on: its starts are stopped.
+    let (stopped, held_line) = hold_state(&mut st);
+    let names = env.names();
+    let mut p = Pass {
+        stopped,
+        held: leases_here(&mut st, &names),
+        roster: 0,
+        reported: 0,
+        aged: Vec::new(),
+    };
+    for n in &names {
+        runner(&mut st, &mut p, n);
+    }
+    st.load(".liveness/held-skips");
+    if !p.aged.is_empty() {
+        let line = format!(
+            "fleet: {} runner(s) skipped every start for 2 days or more under a runners hold ({held_line}): {}",
+            p.aged.len(),
+            p.aged.join(", ")
+        );
+        st.fault(".liveness/held-skips", "held-skips", line);
+    }
+    st.load(".liveness/fleet");
+    if p.roster == 0 {
+        st.fault(
+            ".liveness/fleet",
+            "no-roster",
+            "fleet: no enabled runner on the roster: the config is broken".into(),
+        );
+    } else if p.reported == 0 {
+        st.fault(
+            ".liveness/fleet",
+            "none-reported",
+            "fleet: no runner has reported an outcome".into(),
+        );
+    }
+    let rc = i32::from(!st.out.is_empty());
+    (st.out, rc)
+}
+
+/// What a pass carries from runner to runner.
+struct Pass {
+    /// A runners hold is on: its starts are stopped.
+    stopped: bool,
+    /// Whether this machine holds each lease.
+    held: BTreeMap<&'static str, bool>,
+    roster: i64,
+    reported: i64,
+    /// The runners a runners hold has kept skipping SKIP_AGE_S, each with its age.
+    aged: Vec<String>,
+}
+
+/// Whether a runners hold is on, and its line; a hold check that failed is a fault and stops nothing.
+fn hold_state(st: &mut Streak) -> (bool, String) {
     st.load(".liveness/runners-hold");
-    let (stopped, held_line) = match unit::runners_held(false) {
+    match unit::runners_held(false) {
         Hold::Held { line, .. } => (true, line),
         Hold::Free => (false, String::new()),
         Hold::Failed => {
@@ -295,21 +347,22 @@ pub(crate) fn liveness(env: &Env, peek: bool) -> (Vec<String>, i32) {
                 unit::holds().join(" "),
                 unit::hold_bin()
             );
-            if st.fault(".liveness/runners-hold", "check-failed", line) {
-                rc = 1;
-            }
+            st.fault(".liveness/runners-hold", "check-failed", line);
             (false, String::new())
         }
-    };
-    // A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
-    // skipped fires and stopped units are the lease working. With no holder known, no machine may be
-    // running them: one fault says so. No fleet-lease (exit 127) checks every lane.
-    let names = env.names();
+    }
+}
+
+/// Whether this machine holds each lease. A singleton lane runs only on its lease's holder (fleet, or
+/// tools), so on any other machine its skipped fires and stopped units are the lease working. With no
+/// holder known, no machine may be running them: one fault says so. No fleet-lease (exit 127) checks
+/// every lane.
+fn leases_here(st: &mut Streak, names: &[String]) -> BTreeMap<&'static str, bool> {
     let confs: Vec<String> = names
         .iter()
-        .map(|n| std::fs::read_to_string(env.conf_path(n)).unwrap_or_default())
+        .map(|n| std::fs::read_to_string(st.env.conf_path(n)).unwrap_or_default())
         .collect();
-    let mut held: BTreeMap<&str, bool> = [("fleet", true), ("tools", true)].into();
+    let mut held: BTreeMap<&'static str, bool> = [("fleet", true), ("tools", true)].into();
     for (l, on) in held.iter_mut() {
         let id = format!(".liveness/lease-{l}");
         st.load(&id);
@@ -322,177 +375,191 @@ pub(crate) fn liveness(env: &Env, peek: bool) -> (Vec<String>, i32) {
             2 => {
                 *on = false;
                 let msg = out.strip_prefix("fleet-lease: ").unwrap_or(&out);
-                if st.fault(&id, "no-holder", format!("{l}: {msg}")) {
-                    rc = 1;
-                }
+                st.fault(&id, "no-holder", format!("{l}: {msg}"));
             }
             _ => {}
         }
     }
-    let (mut roster, mut reported) = (0, 0);
-    let mut aged: Vec<String> = Vec::new();
-    for n in &names {
-        let n = n.as_str();
-        st.load(n);
-        // Read raw first: a switched-off conf is out of scope even when it would not load.
-        if env.enabled(n) == "no" {
-            continue;
+    held
+}
+
+/// One runner's checks, in the order the bash ran them; the first fault ends them.
+fn runner(st: &mut Streak, p: &mut Pass, n: &str) {
+    let env = st.env;
+    st.load(n);
+    // Read raw first: a switched-off conf is out of scope even when it would not load.
+    if env.enabled(n) == "no" {
+        return;
+    }
+    let a = match conf::load(env, n) {
+        Ok(a) => a,
+        Err(e) => {
+            st.fault(
+                n,
+                "invalid-conf",
+                format!("{n}: invalid conf ({})", e.replace('\n', "; ")),
+            );
+            return;
         }
-        let a = match conf::load(env, n) {
-            Ok(a) => a,
-            Err(e) => {
-                if st.fault(n, "invalid-conf", format!("{n}: invalid conf ({})", e.replace('\n', "; "))) {
-                    rc = 1;
-                }
-                continue;
-            }
-        };
-        let (sched, auto) = (a.get("SCHEDULE"), a.get("AUTOSTART"));
-        let f = env.outcome_file(n);
-        if sched.is_empty() && auto != "yes" && !f.exists() {
-            continue;
-        }
-        roster += 1;
-        let lease = match a.get("LEASE") {
-            "" => "fleet",
-            l => l,
-        };
-        let lane_here = held.get(lease).copied().unwrap_or(false);
-        if a.get("SCOPE") == "singleton" && !(lane_here && !lease_skipped(env, n)) {
-            continue;
-        }
-        let up = running(n);
-        let timer = unit::timer(n);
-        let (mut fired, mut seed) = (None, None);
-        if !sched.is_empty() {
-            if unit::show(&timer, "ActiveState") != "active" {
-                let line = format!("{n}: timer not armed, it never fires (agentctl reload)");
-                if st.fault(n, "timer-not-armed", line) {
-                    rc = 1;
-                }
-                continue;
-            }
-            seed = unit::timer_seed(&timer);
-            if seed.is_none() {
-                fired = unit::epoch(&timer, "LastTriggerUSec");
-            }
-        }
-        if lane_here && !stopped {
-            if let Some(line) = skip_standing(env, n) {
-                if st.fault(n, "skip-streak", line) {
-                    rc = 1;
-                }
-                continue;
-            }
-        }
-        let skipped = result(n) == "exec-condition"
-            && (stopped
-                || unit::stage_held(env, n).is_some()
-                || fired.is_none_or(|f| now - f < HELD_SKIP_S));
-        if a.get("KIND") == "persistent" && auto == "yes" && !up {
-            if st.fault(n, "not-running", format!("{n}: persistent runner not running (agentctl start {n})")) {
-                rc = 1;
-            }
-            continue;
-        }
-        let Some(outcome) = std::fs::read_to_string(&f).ok() else {
-            if up || skipped {
-                continue;
-            }
-            // A seed is the first arming; ActiveEnterTimestamp restarts with every boot.
-            let armed = seed.or_else(|| unit::epoch(&timer, "ActiveEnterTimestamp"));
-            if !sched.is_empty()
-                && fired.is_none()
-                && armed.is_some_and(|t| now - t < ARMED_WAIT_S)
-                && unit::epoch(&unit::service(n), "InactiveExitTimestamp").is_none()
-            {
-                continue;
-            }
-            if st.fault(n, "never-reported", format!("{n}: never reported an outcome")) {
-                rc = 1;
-            }
-            continue;
-        };
-        reported += 1;
-        if let Some(age) = skip_aged(env, n, now) {
-            if stopped {
-                aged.push(format!("{n} ({age})"));
-            } else {
-                let line = format!(
-                    "{n}: every start skipped on exec-condition for {age} ({}; its start checks: {})",
-                    env.status_get(n, "detail"),
-                    env.log(n, "stderr").display()
-                );
-                if st.fault(n, "skip-aged", line) {
-                    rc = 1;
-                }
-            }
-            continue;
-        }
-        let outcome = outcome.trim_end_matches('\n');
-        match outcome {
-            // FAILED is a pass that ran and failed. bad_streak counts runs, so a runner firing every few
-            // minutes stands inside one pass: the pass count still applies (ar-8865). A bad verdict that
-            // does not stand is no fault itself, so it falls through to the fire check on purpose.
-            "STALLED" | "FAILED" => {
-                let owned = outcome == "FAILED"
-                    && (fail_filed(env, n) || fail_handoff(env, n, &a, now, peek));
-                if !owned && outcome_standing(env, n) {
-                    if st.fault(n, &outcome.to_lowercase(), format!("{n}: {outcome}")) {
-                        rc = 1;
-                    }
-                    continue;
-                }
-            }
-            // PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one seen with the
-            // unit down means the stop hook never ran.
-            "PENDING" => {
-                if !up && st.fault(n, "pending", format!("{n}: PENDING but not running")) {
-                    rc = 1;
-                }
-                continue;
-            }
-            _ => {}
-        }
-        // Every start rewrites last-outcome (PENDING in ExecStartPost, the verdict at the end), so an
-        // outcome older than the last fire means that fire never became a run.
-        if let (Some(fired), false, false) = (fired, up, skipped) {
-            let ran = mtime(&f).unwrap_or(0);
-            if fired - ran > FIRE_SLACK_S {
-                let line = format!(
-                    "{n}: timer fired {} but no run since (last run {} ago, result={})",
-                    crate::clock::local_hm(fired),
-                    fmt_dur(now - ran),
-                    result(n)
-                );
-                if st.fault(n, "no-run", line) {
-                    rc = 1;
-                }
-            }
+    };
+    let (sched, auto) = (a.get("SCHEDULE"), a.get("AUTOSTART"));
+    let f = env.outcome_file(n);
+    if sched.is_empty() && auto != "yes" && !f.exists() {
+        return;
+    }
+    p.roster += 1;
+    let lease = match a.get("LEASE") {
+        "" => "fleet",
+        l => l,
+    };
+    let lane_here = p.held.get(lease).copied().unwrap_or(false);
+    if a.get("SCOPE") == "singleton" && !(lane_here && !lease_skipped(env, n)) {
+        return;
+    }
+    let up = running(n);
+    let Some(fire) = fires(st, n, sched) else {
+        return;
+    };
+    if lane_here && !p.stopped {
+        if let Some(line) = skip_standing(env, n) {
+            st.fault(n, "skip-streak", line);
+            return;
         }
     }
-    st.load(".liveness/held-skips");
-    if !aged.is_empty() {
-        let line = format!(
-            "fleet: {} runner(s) skipped every start for 2 days or more under a runners hold ({held_line}): {}",
-            aged.len(),
-            aged.join(", ")
+    let skipped = result(n) == "exec-condition"
+        && (p.stopped
+            || unit::stage_held(env, n).is_some()
+            || fire.fired.is_none_or(|f| st.now - f < HELD_SKIP_S));
+    if a.get("KIND") == "persistent" && auto == "yes" && !up {
+        st.fault(
+            n,
+            "not-running",
+            format!("{n}: persistent runner not running (agentctl start {n})"),
         );
-        if st.fault(".liveness/held-skips", "held-skips", line) {
-            rc = 1;
+        return;
+    }
+    let Ok(outcome) = std::fs::read_to_string(&f) else {
+        if !(up || skipped || fire.first_wait(st.now, n)) {
+            st.fault(
+                n,
+                "never-reported",
+                format!("{n}: never reported an outcome"),
+            );
+        }
+        return;
+    };
+    p.reported += 1;
+    if aged_skip(st, p, n) || verdict(st, n, &a, outcome.trim_end_matches('\n'), up) {
+        return;
+    }
+    // Every start rewrites last-outcome (PENDING in ExecStartPost, the verdict at the end), so an
+    // outcome older than the last fire means that fire never became a run.
+    if let (Some(fired), false, false) = (fire.fired, up, skipped) {
+        let ran = mtime(&f).unwrap_or(0);
+        if fired - ran > FIRE_SLACK_S {
+            let line = format!(
+                "{n}: timer fired {} but no run since (last run {} ago, result={})",
+                crate::clock::local_hm(fired),
+                fmt_dur(st.now - ran),
+                result(n)
+            );
+            st.fault(n, "no-run", line);
         }
     }
-    st.load(".liveness/fleet");
-    if roster == 0 {
-        if st.fault(".liveness/fleet", "no-roster", "fleet: no enabled runner on the roster: the config is broken".into()) {
-            rc = 1;
-        }
-    } else if reported == 0
-        && st.fault(".liveness/fleet", "none-reported", "fleet: no runner has reported an outcome".into())
-    {
-        rc = 1;
+}
+
+/// A scheduled runner's timer: its last fire, unless the stamp is the seed of its first arming.
+struct Fire {
+    timer: String,
+    scheduled: bool,
+    fired: Option<i64>,
+    seed: Option<i64>,
+}
+
+impl Fire {
+    /// A runner with no outcome yet that is waiting on its first fire: scheduled, never fired or started,
+    /// armed within ARMED_WAIT_S.
+    fn first_wait(&self, now: i64, n: &str) -> bool {
+        // A seed is the first arming; ActiveEnterTimestamp restarts with every boot.
+        let armed = self
+            .seed
+            .or_else(|| unit::epoch(&self.timer, "ActiveEnterTimestamp"));
+        self.scheduled
+            && self.fired.is_none()
+            && armed.is_some_and(|t| now - t < ARMED_WAIT_S)
+            && unit::epoch(&unit::service(n), "InactiveExitTimestamp").is_none()
     }
-    (st.out, rc)
+}
+
+/// The runner's timer fire; None after a fault for a SCHEDULE whose timer is not armed.
+fn fires(st: &mut Streak, n: &str, sched: &str) -> Option<Fire> {
+    let mut fire = Fire {
+        timer: unit::timer(n),
+        scheduled: !sched.is_empty(),
+        fired: None,
+        seed: None,
+    };
+    if fire.scheduled {
+        if unit::show(&fire.timer, "ActiveState") != "active" {
+            st.fault(
+                n,
+                "timer-not-armed",
+                format!("{n}: timer not armed, it never fires (agentctl reload)"),
+            );
+            return None;
+        }
+        fire.seed = unit::timer_seed(&fire.timer);
+        if fire.seed.is_none() {
+            fire.fired = unit::epoch(&fire.timer, "LastTriggerUSec");
+        }
+    }
+    Some(fire)
+}
+
+/// Every start skipped SKIP_AGE_S: a fault of its own, or under a runners hold one name on the fleet
+/// line. True when it was.
+fn aged_skip(st: &mut Streak, p: &mut Pass, n: &str) -> bool {
+    let Some(age) = skip_aged(st.env, n, st.now) else {
+        return false;
+    };
+    if p.stopped {
+        p.aged.push(format!("{n} ({age})"));
+    } else {
+        let line = format!(
+            "{n}: every start skipped on exec-condition for {age} ({}; its start checks: {})",
+            st.env.status_get(n, "detail"),
+            st.env.log(n, "stderr").display()
+        );
+        st.fault(n, "skip-aged", line);
+    }
+    true
+}
+
+/// The outcome's own faults; true when the checks end here.
+fn verdict(st: &mut Streak, n: &str, a: &Agent, outcome: &str, up: bool) -> bool {
+    match outcome {
+        // FAILED is a pass that ran and failed. bad_streak counts runs, so a runner firing every few
+        // minutes stands inside one pass: the pass count still applies (ar-8865). A bad verdict that
+        // does not stand is no fault itself, so it falls through to the fire check on purpose.
+        "STALLED" | "FAILED" => {
+            let owned = outcome == "FAILED"
+                && (fail_filed(st.env, n) || fail_handoff(st.env, n, a, st.now, st.peek));
+            if !owned && outcome_standing(st.env, n) {
+                st.fault(n, &outcome.to_lowercase(), format!("{n}: {outcome}"));
+                return true;
+            }
+            false
+        }
+        // PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one seen with the
+        // unit down means the stop hook never ran.
+        "PENDING" => {
+            if !up {
+                st.fault(n, "pending", format!("{n}: PENDING but not running"));
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 /// A conf line `LEASE=L...`, quoted or not (bash's `grep -E "^LEASE=[\"']?L"`).
@@ -512,7 +579,10 @@ fn names_lease(conf: &str, l: &str) -> bool {
 /// first skip since the last start stamps skip_since, whatever skipped it but the lease or the runner's own
 /// switch; a start removes it. Liveness reads its age (ar-11646).
 pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
-    let (sf, ss) = (env.state(name, "skip_streak"), env.state(name, "skip_since"));
+    let (sf, ss) = (
+        env.state(name, "skip_streak"),
+        env.state(name, "skip_since"),
+    );
     let dir = env.state_dir.join(name);
     let _ = std::fs::remove_file(env.state(name, "lease_skip"));
     let on = env.enabled(name);
@@ -554,7 +624,10 @@ pub(crate) fn skip_kvs(env: &Env, name: &str) -> Vec<String> {
             let _ = std::fs::remove_file(&ss);
         }
         if lrc != 1 && lrc != 2 {
-            kvs.extend(["state=idle".to_string(), "detail=a start condition skipped it".to_string()]);
+            kvs.extend([
+                "state=idle".to_string(),
+                "detail=a start condition skipped it".to_string(),
+            ]);
         }
         return kvs;
     }
@@ -598,7 +671,10 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
     let mut started = 0;
     for n in dirs {
         let detail = env.status_get(&n, "detail");
-        let Some(d) = detail.strip_prefix("held: ").filter(|d| holds.iter().any(|h| h == d)) else {
+        let Some(d) = detail
+            .strip_prefix("held: ")
+            .filter(|d| holds.iter().any(|h| h == d))
+        else {
             continue;
         };
         // Only a timer's fire: a called or path-started runner's start carried its caller's arguments or
@@ -610,8 +686,9 @@ pub(crate) fn catch_up(env: &Env) -> i32 {
             continue;
         }
         let unit = unit::service(&n);
-        let ok = crate::status(Command::new("systemctl").args(["--user", "start", "--no-block", &unit]))
-            .is_ok_and(|s| s.success());
+        let ok =
+            crate::status(Command::new("systemctl").args(["--user", "start", "--no-block", &unit]))
+                .is_ok_and(|s| s.success());
         if ok {
             println!("catch-up: started {n}, its last start skipped by {d}");
             started += 1;

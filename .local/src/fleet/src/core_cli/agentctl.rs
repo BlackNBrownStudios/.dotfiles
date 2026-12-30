@@ -103,7 +103,11 @@ fn tail(head: &str, p: &Path) -> Vec<String> {
     let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<&str> = text.lines().collect();
     let mut out = vec![String::new(), format!("--- {head} (tail 10) ---")];
-    out.extend(lines[lines.len().saturating_sub(10)..].iter().map(|l| l.to_string()));
+    out.extend(
+        lines[lines.len().saturating_sub(10)..]
+            .iter()
+            .map(|l| l.to_string()),
+    );
     out
 }
 
@@ -116,7 +120,23 @@ fn status(env: &Env, name: &str) -> i32 {
     }
     let a = conf::load(env, name).ok();
     let field = |k: &str| a.as_ref().map(|a| a.get(k).to_string()).unwrap_or_default();
-    let (desc, kind, inbox) = (field("DESCRIPTION"), field("KIND"), field("INBOX"));
+    let inbox = field("INBOX");
+    let mut out = envelope(name, &field("KIND"), &field("DESCRIPTION"));
+    out.push(format!("  inbox:    {inbox}"));
+    out.extend(payload(env, name));
+    out.extend(tail("stdout", &env.log(name, "stdout")));
+    out.extend(tail("stderr", &env.log(name, "stderr")));
+    if !inbox.is_empty() {
+        out.extend(tail(
+            "inbox activity",
+            &Path::new(&inbox).join("activity.log"),
+        ));
+    }
+    print_lines(out)
+}
+
+/// systemd's view of the runner's unit, under its name, kind and purpose.
+fn envelope(name: &str, kind: &str, desc: &str) -> Vec<String> {
     let svc = unit::service(name);
     let state = unit::show(&svc, "ActiveState");
     let substate = unit::show(&svc, "SubState");
@@ -159,16 +179,28 @@ fn status(env: &Env, name: &str) -> i32 {
     if !nextrun.is_empty() {
         out.push(format!("  next_run: {nextrun}"));
     }
-    out.push(format!("  inbox:    {inbox}"));
+    out
+}
 
+/// What the runner reported it was doing, and its last verdict with that run's activity line.
+fn payload(env: &Env, name: &str) -> Vec<String> {
+    let mut out = vec![];
+    let now = agent_core::now();
     let r_state = env.status_get(name, "state");
     if !r_state.is_empty() {
         let updated = ac::count(&env.status_get(name, "updated"));
         match updated {
-            Some(u) => out.push(format!("  reported: {r_state} ({} ago)", ac::fmt_dur(now - u))),
+            Some(u) => out.push(format!(
+                "  reported: {r_state} ({} ago)",
+                ac::fmt_dur(now - u)
+            )),
             None => out.push(format!("  reported: {r_state}")),
         }
-        for (label, k) in [("project:  ", "project"), ("item:     ", "item"), ("detail:   ", "detail")] {
+        for (label, k) in [
+            ("project:  ", "project"),
+            ("item:     ", "item"),
+            ("detail:   ", "detail"),
+        ] {
             let v = env.status_get(name, k);
             if !v.is_empty() {
                 out.push(format!("  {label}{v}"));
@@ -192,12 +224,7 @@ fn status(env: &Env, name: &str) -> i32 {
             None => out.push(format!("  outcome:  {outcome}")),
         }
     }
-    out.extend(tail("stdout", &env.log(name, "stdout")));
-    out.extend(tail("stderr", &env.log(name, "stderr")));
-    if !inbox.is_empty() {
-        out.extend(tail("inbox activity", &Path::new(&inbox).join("activity.log")));
-    }
-    print_lines(out)
+    out
 }
 
 #[cfg(test)]

@@ -36,9 +36,7 @@ pub(crate) fn epoch(unit: &str, prop: &str) -> Option<i64> {
     super::count(v.trim_start_matches('@')).filter(|t| *t != 0)
 }
 
-pub(crate) fn service(name: &str) -> String {
-    format!("agentctl@{name}.service")
-}
+pub(crate) use crate::dispatch::jobs::runner_unit as service;
 
 pub(crate) fn timer(name: &str) -> String {
     format!("agentctl-{name}.timer")
@@ -73,9 +71,12 @@ pub(crate) fn next_run(name: &str) -> String {
 /// at its arming. A stamp still at its birth time is that seed; a filesystem with no birth time knows
 /// no seed, so it reads as a fire.
 pub(crate) fn timer_seed(timer: &str) -> Option<i64> {
-    let data = crate::env_set("XDG_DATA_HOME")
-        .map_or_else(|| agent_core::session::home().join(".local/share"), PathBuf::from);
-    let meta = std::fs::metadata(data.join("systemd/timers").join(format!("stamp-{timer}"))).ok()?;
+    let data = crate::env_set("XDG_DATA_HOME").map_or_else(
+        || agent_core::session::home().join(".local/share"),
+        PathBuf::from,
+    );
+    let meta =
+        std::fs::metadata(data.join("systemd/timers").join(format!("stamp-{timer}"))).ok()?;
     let secs = |t: std::time::SystemTime| {
         t.duration_since(std::time::UNIX_EPOCH)
             .ok()
@@ -89,7 +90,10 @@ pub(crate) fn timer_seed(timer: &str) -> Option<i64> {
 /// The agent-hold resources that stop oneshot runner starts (.local/lib/runners-hold.sh): `runners`
 /// for every machine, `runners.<host>` for this one.
 pub(crate) fn holds() -> [String; 2] {
-    ["runners".into(), format!("runners.{}", crate::hosts::short_name())]
+    [
+        "runners".into(),
+        format!("runners.{}", crate::hosts::short_name()),
+    ]
 }
 
 /// The agent-hold that reads them: RUNNERS_HOLD_BIN (agentctl sets it to its own checkout's), else the
@@ -102,7 +106,11 @@ pub(crate) fn hold_bin() -> String {
 pub(crate) enum Hold {
     /// One is held: agent-hold's `held: ...` line, the resource that line names (for `kblab hold
     /// release`) and the runners hold checked (bash's RUNNERS_HELD, the status detail's `held: <name>`).
-    Held { line: String, res: String, name: String },
+    Held {
+        line: String,
+        res: String,
+        name: String,
+    },
     Free,
     /// A check could not run (said on stderr when the caller asks).
     Failed,
@@ -173,7 +181,10 @@ pub(crate) fn lease(args: &[&str]) -> (i32, String) {
         Ok(o) => {
             let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&o.stderr));
-            (crate::rc_of(o.status), text.trim_end_matches('\n').to_string())
+            (
+                crate::rc_of(o.status),
+                text.trim_end_matches('\n').to_string(),
+            )
         }
         Err(_) => (127, String::new()),
     }

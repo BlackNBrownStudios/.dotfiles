@@ -113,7 +113,13 @@ fn calls_of(confs: &[(String, Result<Agent, String>)]) -> HashMap<String, (Strin
 
 /// The LAST column: "<verdict> <age>", or "-" with none. A call agent's comes from its last call (a
 /// verdict alone when its `at` does not parse), any other's from its last-outcome file.
-fn last(env: &Env, name: &str, kind: &str, now: i64, calls: &HashMap<String, (String, String)>) -> String {
+fn last(
+    env: &Env,
+    name: &str,
+    kind: &str,
+    now: i64,
+    calls: &HashMap<String, (String, String)>,
+) -> String {
     if kind == "call" {
         let Some((at, verdict)) = calls.get(name) else {
             return "-".into();
@@ -136,7 +142,13 @@ fn last(env: &Env, name: &str, kind: &str, now: i64, calls: &HashMap<String, (St
 }
 
 /// This machine's own STATE, LAST and NEXT for one runner, tab-separated.
-fn row(env: &Env, name: &str, a: &Agent, now: i64, calls: &HashMap<String, (String, String)>) -> String {
+fn row(
+    env: &Env,
+    name: &str,
+    a: &Agent,
+    now: i64,
+    calls: &HashMap<String, (String, String)>,
+) -> String {
     let mut state = unit::of(name, "ActiveState");
     match state.as_str() {
         "active" => state = "running".into(),
@@ -165,8 +177,71 @@ pub(crate) fn rows(env: &Env) -> Vec<String> {
     let now = agent_core::now();
     confs
         .iter()
-        .filter_map(|(n, a)| Some(format!("{n}\t{}", row(env, n, a.as_ref().ok()?, now, &calls))))
+        .filter_map(|(n, a)| {
+            Some(format!(
+                "{n}\t{}",
+                row(env, n, a.as_ref().ok()?, now, &calls)
+            ))
+        })
         .collect()
+}
+
+/// The singleton confs' names by the lease each names.
+fn lease_members(confs: &[(String, Result<Agent, String>)]) -> BTreeMap<String, Vec<String>> {
+    let mut members: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (n, a) in confs {
+        if let Ok(a) = a {
+            if a.get("SCOPE") == "singleton" {
+                members
+                    .entry(a.get("LEASE").to_string())
+                    .or_default()
+                    .push(n.clone());
+            }
+        }
+    }
+    members
+}
+
+/// Lease `l`'s check code and, when another machine holds it (code 1), its holder as fleet-lease names it.
+fn holder_of(l: &str) -> (i32, String) {
+    let (rc, _) = unit::lease_held(l);
+    if rc != 1 {
+        return (rc, String::new());
+    }
+    let (hrc, out) = crate::code_and_out(
+        Command::new("fleet-lease")
+            .args(["holder", "--lease", l])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    (
+        rc,
+        if hrc == 0 {
+            out.trim_end_matches('\n').to_string()
+        } else {
+            String::new()
+        },
+    )
+}
+
+/// `agentctl list --rows` on `holder`, None when it gives no rows.
+fn ask_holder(holder: &str) -> Option<String> {
+    let (rc, out) = crate::code_and_out(
+        Command::new("timeout")
+            .args([
+                "-k",
+                "2",
+                HOLDER_READ_S,
+                "fleet-host-run",
+                holder,
+                "agentctl",
+                "list",
+                "--rows",
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    (rc == 0 && out.contains('\t')).then(|| out.trim_end_matches('\n').to_string())
 }
 
 /// For each lease a singleton conf here names that another machine holds, its holder's rows for those
@@ -175,33 +250,16 @@ pub(crate) fn rows(env: &Env) -> Vec<String> {
 /// machine's copy is its last tenure's, days old after a handover (ar-7982). A holder that gives no rows
 /// reads `unread`, never this machine's copy. No holder known shows this machine's rows under a line
 /// saying so; no fleet-lease (a Mac) reads every row here.
-fn holder_rows(confs: &[(String, Result<Agent, String>)]) -> (Vec<String>, HashMap<String, String>) {
-    let mut members: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (n, a) in confs {
-        if let Ok(a) = a {
-            if a.get("SCOPE") == "singleton" {
-                members.entry(a.get("LEASE").to_string()).or_default().push(n.clone());
-            }
-        }
-    }
+fn holder_rows(
+    confs: &[(String, Result<Agent, String>)],
+) -> (Vec<String>, HashMap<String, String>) {
+    let members = lease_members(confs);
     let me = crate::hosts::this_host();
     let mut lead = vec![];
     let mut held_by: HashMap<String, String> = HashMap::new();
     let mut answers: HashMap<String, Option<String>> = HashMap::new();
     for (l, names) in &members {
-        let (rc, _) = unit::lease_held(l);
-        let mut holder = String::new();
-        if rc == 1 {
-            let (hrc, out) = crate::code_and_out(
-                Command::new("fleet-lease")
-                    .args(["holder", "--lease", l])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null()),
-            );
-            if hrc == 0 {
-                holder = out.trim_end_matches('\n').to_string();
-            }
-        }
+        let (rc, mut holder) = holder_of(l);
         // A holder named for this machine is its own lapsed record: no holder is known.
         if holder == me {
             holder.clear();
@@ -212,15 +270,9 @@ fn holder_rows(confs: &[(String, Result<Agent, String>)]) -> (Vec<String>, HashM
             }
             continue;
         }
-        let got = answers.entry(holder.clone()).or_insert_with(|| {
-            let (rc, out) = crate::code_and_out(
-                Command::new("timeout")
-                    .args(["-k", "2", HOLDER_READ_S, "fleet-host-run", &holder, "agentctl", "list", "--rows"])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null()),
-            );
-            (rc == 0 && out.contains('\t')).then(|| out.trim_end_matches('\n').to_string())
-        });
+        let got = answers
+            .entry(holder.clone())
+            .or_insert_with(|| ask_holder(&holder));
         lead.push(match got {
             Some(_) => format!("{l} lease: its singleton lanes run on {holder}; their rows are read there"),
             None => format!("{l} lease: {holder} holds it and gave no rows (no answer, or an agentctl with no list --rows), so its singleton lanes read unread"),
@@ -243,7 +295,10 @@ pub(crate) fn plain(env: &Env) -> Vec<String> {
     let confs = load_all(env);
     let mut out = hold_lead(&confs);
     if confs.is_empty() {
-        out.push(format!("(no agents configured at {})", env.conf_dir.display()));
+        out.push(format!(
+            "(no agents configured at {})",
+            env.conf_dir.display()
+        ));
         return out;
     }
     let w = confs
@@ -255,7 +310,9 @@ pub(crate) fn plain(env: &Env) -> Vec<String> {
     let calls = calls_of(&confs);
     let (lead, held_by) = holder_rows(&confs);
     out.extend(lead);
-    let fmt = |a: &str, b: &str, c: &str, d: &str, e: &str| format!("  {a:<w$}  {b:<8} {c:<14} {d:<13} {e}");
+    let fmt = |a: &str, b: &str, c: &str, d: &str, e: &str| {
+        format!("  {a:<w$}  {b:<8} {c:<14} {d:<13} {e}")
+    };
     out.push(fmt("NAME", "STATE", "LAST", "NEXT", "PURPOSE"));
     let cols: usize = crate::env_set("COLUMNS")
         .and_then(|c| c.parse().ok())
@@ -289,6 +346,13 @@ pub(crate) fn plain(env: &Env) -> Vec<String> {
             ));
         }
     }
+    out.extend(trailers(&confs, w));
+    out
+}
+
+/// The confs whose SKILL resolves to nothing, then the invalid ones, each under its heading.
+fn trailers(confs: &[(String, Result<Agent, String>)], w: usize) -> Vec<String> {
+    let mut out = vec![];
     let lost: Vec<String> = confs
         .iter()
         .filter_map(|(n, a)| {
@@ -319,17 +383,29 @@ pub(crate) fn plain(env: &Env) -> Vec<String> {
 pub(crate) fn md(env: &Env) -> Vec<String> {
     let confs = load_all(env);
     let mut out = vec![
-        "| Runner | Lane | Trigger | Role | Priority | Skill | Model | Effect | Purpose |".to_string(),
+        "| Runner | Lane | Trigger | Role | Priority | Skill | Model | Effect | Purpose |"
+            .to_string(),
         "|---|---|---|---|---|---|---|---|---|".to_string(),
     ];
-    let dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
+    let dash = |s: &str| {
+        if s.is_empty() {
+            "-".to_string()
+        } else {
+            s.to_string()
+        }
+    };
     for lane in &env.lanes {
         for (n, a) in &confs {
             let Ok(a) = a else { continue };
             if a.get("LANE") != lane {
                 continue;
             }
-            let (kind, sched, effect, role) = (a.get("KIND"), a.get("SCHEDULE"), a.get("EFFECT"), a.get("ROLE"));
+            let (kind, sched, effect, role) = (
+                a.get("KIND"),
+                a.get("SCHEDULE"),
+                a.get("EFFECT"),
+                a.get("ROLE"),
+            );
             let mut skill = a.get("SKILL").to_string();
             if a.get("SKILL_FOUND") == "no" {
                 skill.push_str(" (not found)");
@@ -372,7 +448,10 @@ pub(crate) fn md(env: &Env) -> Vec<String> {
         .collect();
     if !invalid.is_empty() {
         out.push(String::new());
-        out.push(format!("Invalid (see `agentctl list`): {}", invalid.join(" ")));
+        out.push(format!(
+            "Invalid (see `agentctl list`): {}",
+            invalid.join(" ")
+        ));
     }
     out
 }
@@ -384,13 +463,19 @@ mod tests {
     #[test]
     fn the_newest_call_by_at_wins_and_a_torn_line_is_skipped() {
         let t = concat!(
-            r#"{"agent":"j","at":"2026-12-01T10:00:00","exit":0}"#, "\n",
+            r#"{"agent":"j","at":"2026-12-01T10:00:00","exit":0}"#,
+            "\n",
             "{torn\n",
-            r#"{"agent":"j","at":"2026-12-01T09:00:00","exit":3}"#, "\n",
-            r#"{"agent":"k","at":"2026-12-01T09:00:00","exit":0,"is_error":true}"#, "\n",
-            r#"{"agent":"m","at":"2026-12-01T09:00:00","exit":2}"#, "\n",
-            r#"{"agent":"n","at":"2026-12-01T09:00:00"}"#, "\n",
-            r#"{"agent":7,"at":"2026-12-01T09:00:00"}"#, "\n",
+            r#"{"agent":"j","at":"2026-12-01T09:00:00","exit":3}"#,
+            "\n",
+            r#"{"agent":"k","at":"2026-12-01T09:00:00","exit":0,"is_error":true}"#,
+            "\n",
+            r#"{"agent":"m","at":"2026-12-01T09:00:00","exit":2}"#,
+            "\n",
+            r#"{"agent":"n","at":"2026-12-01T09:00:00"}"#,
+            "\n",
+            r#"{"agent":7,"at":"2026-12-01T09:00:00"}"#,
+            "\n",
         );
         let c = call_last(t);
         assert_eq!(c["j"], ("2026-12-01T10:00:00".into(), "OK".into()));
@@ -403,8 +488,10 @@ mod tests {
     #[test]
     fn an_equal_at_takes_the_later_line() {
         let t = concat!(
-            r#"{"agent":"j","at":"2026-12-01T10:00:00","exit":1}"#, "\n",
-            r#"{"agent":"j","at":"2026-12-01T10:00:00","exit":0}"#, "\n",
+            r#"{"agent":"j","at":"2026-12-01T10:00:00","exit":1}"#,
+            "\n",
+            r#"{"agent":"j","at":"2026-12-01T10:00:00","exit":0}"#,
+            "\n",
         );
         assert_eq!(call_last(t)["j"].1, "OK");
     }

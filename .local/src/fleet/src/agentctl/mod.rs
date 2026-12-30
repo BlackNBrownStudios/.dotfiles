@@ -11,6 +11,9 @@ pub(crate) mod list;
 pub(crate) mod liveness;
 pub(crate) mod unit;
 
+pub(crate) use crate::acct::route::digits as count;
+use crate::dispatch::ledgers::ledger_value;
+pub(crate) use crate::sessions::browsers::mtime;
 use agent_core::settings::{self, Paths, Settings};
 use std::path::{Path, PathBuf};
 
@@ -96,14 +99,13 @@ impl Env {
 
     /// yes, no or invalid: the runner's switch, its conf under a live override (settings).
     pub(crate) fn enabled(&self, name: &str) -> String {
-        self.settings
-            .runner_enabled(name, &self.conf_path(name))
+        self.settings.runner_enabled(name, &self.conf_path(name))
     }
 
     /// KEY's value in the runner's status file (the status contract in agentctl), empty when none.
     pub(crate) fn status_get(&self, name: &str, key: &str) -> String {
         let text = std::fs::read_to_string(self.state(name, "status")).unwrap_or_default();
-        kv_first(&text, key).unwrap_or_default().to_string()
+        ledger_value(&text, key).unwrap_or_default().to_string()
     }
 }
 
@@ -113,12 +115,6 @@ fn lanes_of(text: &str) -> Vec<String> {
         .filter(|l| !l.starts_with('#') && crate::field(l, 3) == "yes")
         .map(|l| crate::field(l, 0).to_string())
         .collect()
-}
-
-/// The first `KEY=value` line's value.
-pub(crate) fn kv_first<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines()
-        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
 }
 
 /// A span as `agentctl` prints one: 42s, 3m5s, 2h10m, 1d4h.
@@ -134,25 +130,11 @@ pub(crate) fn fmt_dur(s: i64) -> String {
     }
 }
 
-/// A file's mtime in epoch seconds.
-pub(crate) fn mtime(p: &Path) -> Option<i64> {
-    let m = std::fs::metadata(p).ok()?.modified().ok()?;
-    let d = m.duration_since(std::time::UNIX_EPOCH).ok()?;
-    i64::try_from(d.as_secs()).ok()
-}
-
 /// A file's text with its trailing newlines cut, as `$(cat f)` reads it; None when it cannot be read.
 pub(crate) fn read_trim(p: &Path) -> Option<String> {
     std::fs::read_to_string(p)
         .ok()
         .map(|t| t.trim_end_matches('\n').to_string())
-}
-
-/// A whole non-negative number, as bash's `^[0-9]+$` takes one.
-pub(crate) fn count(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
 }
 
 /// The bash `die`: the message behind `agentctl: ` on stderr, exit 1.
@@ -175,22 +157,8 @@ mod tests {
 
     #[test]
     fn a_lane_is_a_row_whose_fourth_column_is_yes() {
-        let t = "# lane\twhat\twho\tlane\ncoordinate\tx\ty\tyes\nold\tx\ty\tno\ndeliver\ta\tb\tyes\n";
+        let t =
+            "# lane\twhat\twho\tlane\ncoordinate\tx\ty\tyes\nold\tx\ty\tno\ndeliver\ta\tb\tyes\n";
         assert_eq!(lanes_of(t), ["coordinate", "deliver"]);
-    }
-
-    #[test]
-    fn kv_first_takes_the_first_line_of_a_key_and_no_longer_key() {
-        let t = "details=x\ndetail=held: runners\ndetail=late\n";
-        assert_eq!(kv_first(t, "detail"), Some("held: runners"));
-        assert_eq!(kv_first(t, "item"), None);
-    }
-
-    #[test]
-    fn count_takes_digits_alone() {
-        assert_eq!(count("12"), Some(12));
-        assert_eq!(count(""), None);
-        assert_eq!(count("1 2"), None);
-        assert_eq!(count("-1"), None);
     }
 }

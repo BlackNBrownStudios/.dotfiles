@@ -9,33 +9,6 @@
 use super::Env;
 use std::collections::HashMap;
 
-/// The keys a conf sets that the loader reads; none of them comes from the caller's environment.
-const KEYS: [&str; 23] = [
-    "NAME",
-    "KIND",
-    "COMMAND",
-    "LANE",
-    "DESCRIPTION",
-    "EFFECT",
-    "SKILL",
-    "MODEL",
-    "ROLE",
-    "ROUTE",
-    "PRIORITY",
-    "SCHEDULE",
-    "AUTOSTART",
-    "ENABLED",
-    "CRITICAL",
-    "HOLD_SELF",
-    "RANDOM_DELAY",
-    "RESTART",
-    "START_LIMIT",
-    "MAX_RUNTIME",
-    "INBOX",
-    "SCOPE",
-    "LEASE",
-];
-
 /// Each timer fires up to this long after its OnCalendar time, at an offset fixed per timer
 /// (FixedRandomDelay), so a runner keeps a steady cadence. Without it every runner on :00 and :30
 /// started in the same second: on 2026-11-02 that was 12 start failures at load 28. Kept well under
@@ -75,6 +48,12 @@ const OUT: [&str; 24] = [
     "SKILL",
     "SKILL_FOUND",
 ];
+
+/// Whether `k` is a key a conf sets (every printed one but SKILL_FOUND, which the loader works out);
+/// none of them comes from the caller's environment.
+fn is_key(k: &str) -> bool {
+    k != "SKILL_FOUND" && OUT.contains(&k)
+}
 
 /// A conf that loaded: every key of `OUT`, defaults filled.
 pub(crate) struct Agent {
@@ -128,8 +107,7 @@ fn runtime_ok(v: &str) -> bool {
 fn skill_name_ok(s: &str) -> bool {
     let part = |p: &str| {
         p.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-            && p
-                .bytes()
+            && p.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     };
     let mut it = s.splitn(2, ':');
@@ -154,20 +132,28 @@ pub(crate) fn load(env: &Env, name: &str) -> Result<Agent, String> {
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let lanes = env.lanes.join(" ");
-    check(name, &text, &|k| (!KEYS.contains(&k)).then(|| std::env::var(k).ok()).flatten(), &Ctx {
-        lanes: &env.lanes,
-        lanes_text: if lanes.is_empty() {
-            format!("no lanes.tsv rows with lane yes at {}", env.lanes_file.display())
-        } else {
-            lanes
+    check(
+        name,
+        &text,
+        &|k| (!is_key(k)).then(|| std::env::var(k).ok()).flatten(),
+        &Ctx {
+            lanes: &env.lanes,
+            lanes_text: if lanes.is_empty() {
+                format!(
+                    "no lanes.tsv rows with lane yes at {}",
+                    env.lanes_file.display()
+                )
+            } else {
+                lanes
+            },
+            enabled: env
+                .settings
+                .override_of(&format!("runner.{name}.ENABLED"))
+                .map(|o| o.filter(|o| !o.is_empty())),
+            inbox: env.state_dir.join(name).display().to_string(),
+            skill_found: &|s| skill_resolves(env, s),
         },
-        enabled: env
-            .settings
-            .override_of(&format!("runner.{name}.ENABLED"))
-            .map(|o| o.filter(|o| !o.is_empty())),
-        inbox: env.state_dir.join(name).display().to_string(),
-        skill_found: &|s| skill_resolves(env, s),
-    })
+    )
 }
 
 /// What `check` reads beside the conf text.
@@ -182,6 +168,27 @@ struct Ctx<'a> {
     skill_found: &'a dyn Fn(&str) -> bool,
 }
 
+/// The keys a conf set to a value, none empty.
+struct Set(HashMap<&'static str, String>);
+
+impl Set {
+    fn get(&self, k: &str) -> Option<String> {
+        self.0.get(k).cloned()
+    }
+
+    /// K's value, or `K: msg` as the reason the conf is invalid.
+    fn need(&self, k: &str, msg: &str) -> Result<String, String> {
+        self.get(k).ok_or_else(|| format!("{k}: {msg}"))
+    }
+
+    fn or(&self, k: &str, d: &str) -> String {
+        self.get(k).unwrap_or_else(|| d.to_string())
+    }
+}
+
+/// The checked values by key, as `check`'s steps fill them.
+type Vals = HashMap<&'static str, String>;
+
 /// The loader's rules over a conf's text, in the order the bash checked them.
 fn check(
     name: &str,
@@ -189,38 +196,68 @@ fn check(
     var: &dyn Fn(&str) -> Option<String>,
     cx: &Ctx,
 ) -> Result<Agent, String> {
+    let s = parse(text, var)?;
+    let mut v = Vals::new();
+    identity(name, &s, cx, &mut v)?;
+    guards(&s, cx, &mut v)?;
+    timing(&s, &mut v)?;
+    // SKILL is an owner link, not a prompt: one that resolves to nothing reads SKILL_FOUND=no (list
+    // shows it, fleet-triage counts it) and never makes the conf invalid.
+    let skill = s.or("SKILL", "");
+    let found = if skill.is_empty() {
+        "-"
+    } else if (cx.skill_found)(&skill) {
+        "yes"
+    } else {
+        "no"
+    };
+    v.insert("SKILL", skill);
+    v.insert("SKILL_FOUND", found.to_string());
+    for k in ["SCHEDULE", "MODEL", "ROUTE"] {
+        v.insert(k, s.or(k, ""));
+    }
+    v.insert("AUTOSTART", s.or("AUTOSTART", "no"));
+    v.insert("INBOX", s.or("INBOX", &cx.inbox));
+    Ok(Agent { vals: v })
+}
+
+/// The keys the conf text sets; Err for a command line or a value only a shell could read.
+fn parse(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<Set, String> {
     let c = agent_core::conf::read(text, var);
     if let Some(n) = c.command {
         return Err(format!(
             "line {n} is a command, not KEY=value: agentctl reads a conf without a shell"
         ));
     }
-    let mut set: HashMap<&'static str, String> = HashMap::new();
+    let mut set = HashMap::new();
     for a in c.set {
-        let Some(k) = KEYS.iter().find(|k| **k == a.key) else {
+        let Some(k) = OUT.iter().find(|k| **k == a.key && is_key(k)) else {
             continue;
         };
         if let Some(why) = a.unread {
-            return Err(format!("{k} is not a value agentctl can read without a shell ({why})"));
+            return Err(format!(
+                "{k} is not a value agentctl can read without a shell ({why})"
+            ));
         }
-        set.insert(k, a.value);
+        set.insert(*k, a.value);
     }
     set.retain(|_, v| !v.is_empty());
-    let get = |k: &str| set.get(k).cloned();
-    let need = |k: &str, msg: &str| get(k).ok_or_else(|| format!("{k}: {msg}"));
-    let or = |k: &str, d: &str| get(k).unwrap_or_else(|| d.to_string());
+    Ok(Set(set))
+}
 
-    let nm = need("NAME", "missing NAME")?;
-    let kind = need("KIND", "missing KIND")?;
+/// NAME, KIND, COMMAND, LANE, DESCRIPTION and EFFECT.
+fn identity(name: &str, s: &Set, cx: &Ctx, v: &mut Vals) -> Result<(), String> {
+    let nm = s.need("NAME", "missing NAME")?;
+    let kind = s.need("KIND", "missing KIND")?;
     // KIND=call is a model call another script makes (a judge): its caller starts it through
     // `agentctl-run --agent <name>`, so it has no COMMAND, unit or timer.
     let command = match kind.as_str() {
-        "oneshot" | "persistent" => need("COMMAND", "missing COMMAND")?,
+        "oneshot" | "persistent" => s.need("COMMAND", "missing COMMAND")?,
         "call" => {
-            if get("SCHEDULE").is_some() || or("AUTOSTART", "no") != "no" {
+            if s.get("SCHEDULE").is_some() || s.or("AUTOSTART", "no") != "no" {
                 return Err("KIND=call is started by its caller: no SCHEDULE or AUTOSTART".into());
             }
-            need("ROLE", "missing ROLE (KIND=call)")?;
+            s.need("ROLE", "missing ROLE (KIND=call)")?;
             format!("agentctl-run --agent {nm}")
         }
         _ => return Err(format!("invalid KIND={kind} (oneshot|persistent|call)")),
@@ -228,111 +265,115 @@ fn check(
     if nm != name {
         return Err(format!("NAME={nm} does not match filename {name}"));
     }
-    let lane = need("LANE", &format!("missing LANE ({})", cx.lanes_text))?;
+    let lane = s.need("LANE", &format!("missing LANE ({})", cx.lanes_text))?;
     if !cx.lanes.contains(&lane) {
         return Err(format!("invalid LANE={lane} ({})", cx.lanes_text));
     }
-    let description = need("DESCRIPTION", "missing DESCRIPTION (one line: what it is for)")?;
+    let description = s.need(
+        "DESCRIPTION",
+        "missing DESCRIPTION (one line: what it is for)",
+    )?;
     // What a run may change on its own: none (runs no model), draft (a report for the human), shadow
     // (a verdict nothing acts on yet), acts (model output changes state).
-    let effect = need("EFFECT", "missing EFFECT (none|draft|shadow|acts)")?;
+    let effect = s.need("EFFECT", "missing EFFECT (none|draft|shadow|acts)")?;
     one_of("EFFECT", &effect, &["none", "draft", "shadow", "acts"])?;
+    v.extend([
+        ("NAME", nm),
+        ("KIND", kind),
+        ("COMMAND", command),
+        ("LANE", lane),
+        ("DESCRIPTION", description),
+        ("EFFECT", effect),
+    ]);
+    Ok(())
+}
+
+/// ROLE, PRIORITY, ENABLED, CRITICAL and HOLD_SELF: what decides whether and when a runner may start.
+fn guards(s: &Set, cx: &Ctx, v: &mut Vals) -> Result<(), String> {
     // How much a runner that launches a model matters when money is short: must unless it says low. A
     // conf with no ROLE launches no model, so nothing reads one there.
-    let role = or("ROLE", "");
+    let role = s.or("ROLE", "");
     let priority = if role.is_empty() {
-        if let Some(p) = get("PRIORITY") {
+        if let Some(p) = s.get("PRIORITY") {
             return Err(format!(
                 "invalid PRIORITY={p} on a conf with no ROLE (it launches no model, so nothing reads it)"
             ));
         }
         String::new()
     } else {
-        let p = or("PRIORITY", "must");
+        let p = s.or("PRIORITY", "must");
         one_of("PRIORITY", &p, &["must", "low"])?;
         p
     };
-    let enabled = cx.enabled.clone()?.unwrap_or_else(|| or("ENABLED", "yes"));
+    let enabled = cx
+        .enabled
+        .clone()?
+        .unwrap_or_else(|| s.or("ENABLED", "yes"));
     one_of("ENABLED", &enabled, &["yes", "no"])?;
     // CRITICAL=yes starts even while a runners hold is set: infra the machine needs whatever the fleet
     // is doing. The holds are how model work is stopped, so only a runner that runs no model may.
-    let critical = or("CRITICAL", "no");
+    let critical = s.or("CRITICAL", "no");
     one_of("CRITICAL", &critical, &["yes", "no"])?;
-    if critical != "no" && effect != "none" {
+    if critical != "no" && v["EFFECT"] != "none" {
         return Err(format!(
-            "CRITICAL=yes needs EFFECT=none, not {effect}: the runners holds must stop model work"
+            "CRITICAL=yes needs EFFECT=none, not {}: the runners holds must stop model work",
+            v["EFFECT"]
         ));
     }
     // HOLD_SELF=yes starts through a runners hold and reads the hold itself: fleet-dispatch's alone,
     // whose pass under it only settles the sessions the pause ended (ar-11644).
-    let hold_self = or("HOLD_SELF", "no");
+    let hold_self = s.or("HOLD_SELF", "no");
     one_of("HOLD_SELF", &hold_self, &["yes", "no"])?;
-    if hold_self != "no" && nm != "fleet-dispatch" {
+    if hold_self != "no" && v["NAME"] != "fleet-dispatch" {
         return Err(format!(
-            "HOLD_SELF=yes is fleet-dispatch's alone, not {nm}: the runners holds must stop every other runner"
+            "HOLD_SELF=yes is fleet-dispatch's alone, not {}: the runners holds must stop every other runner",
+            v["NAME"]
         ));
     }
-    let delay = or("RANDOM_DELAY", RANDOM_DELAY);
+    v.extend([
+        ("ROLE", role),
+        ("PRIORITY", priority),
+        ("ENABLED", enabled),
+        ("CRITICAL", critical),
+        ("HOLD_SELF", hold_self),
+    ]);
+    Ok(())
+}
+
+/// RANDOM_DELAY, RESTART, START_LIMIT, MAX_RUNTIME, SCOPE and LEASE: how and where its unit runs.
+fn timing(s: &Set, v: &mut Vals) -> Result<(), String> {
+    let delay = s.or("RANDOM_DELAY", RANDOM_DELAY);
     if !delay_ok(&delay) {
-        return Err(format!("invalid RANDOM_DELAY={delay} (a span like 5min, or 0)"));
+        return Err(format!(
+            "invalid RANDOM_DELAY={delay} (a span like 5min, or 0)"
+        ));
     }
-    let restart = or("RESTART", "no");
+    let restart = s.or("RESTART", "no");
     one_of("RESTART", &restart, &["no", "on-abnormal"])?;
     // An event runner fires as often as its event does, which the template's start limit would refuse.
-    let start_limit = or("START_LIMIT", "on");
+    let start_limit = s.or("START_LIMIT", "on");
     one_of("START_LIMIT", &start_limit, &["on", "off"])?;
     // A persistent runner ignores MAX_RUNTIME, so only a oneshot's is checked.
-    let max_runtime = or("MAX_RUNTIME", MAX_RUNTIME);
-    if kind == "oneshot" && !runtime_ok(&max_runtime) {
+    let max_runtime = s.or("MAX_RUNTIME", MAX_RUNTIME);
+    if v["KIND"] == "oneshot" && !runtime_ok(&max_runtime) {
         return Err(format!(
             "invalid MAX_RUNTIME={max_runtime} (a span like 15min or 4h, or infinity)"
         ));
     }
     // singleton on the one machine that holds its lease (fleet, or tools), every-node on each.
-    let scope = or("SCOPE", "singleton");
+    let scope = s.or("SCOPE", "singleton");
     one_of("SCOPE", &scope, &["singleton", "every-node"])?;
-    let lease = or("LEASE", "fleet");
+    let lease = s.or("LEASE", "fleet");
     one_of("LEASE", &lease, &["fleet", "tools"])?;
-    // SKILL is an owner link, not a prompt: one that resolves to nothing reads SKILL_FOUND=no (list
-    // shows it, fleet-triage counts it) and never makes the conf invalid.
-    let skill = or("SKILL", "");
-    let skill_found = if skill.is_empty() {
-        "-"
-    } else if (cx.skill_found)(&skill) {
-        "yes"
-    } else {
-        "no"
-    };
-    let mut vals: HashMap<&'static str, String> = HashMap::new();
-    for (k, v) in [
-        ("NAME", nm),
-        ("KIND", kind),
-        ("COMMAND", command),
-        ("LANE", lane),
-        ("DESCRIPTION", description),
-        ("SCHEDULE", or("SCHEDULE", "")),
-        ("AUTOSTART", or("AUTOSTART", "no")),
-        ("ENABLED", enabled),
-        ("CRITICAL", critical),
-        ("HOLD_SELF", hold_self),
+    v.extend([
         ("RANDOM_DELAY", delay),
         ("RESTART", restart),
         ("START_LIMIT", start_limit),
         ("MAX_RUNTIME", max_runtime),
         ("SCOPE", scope),
         ("LEASE", lease),
-        ("INBOX", or("INBOX", &cx.inbox)),
-        ("EFFECT", effect),
-        ("ROLE", role),
-        ("MODEL", or("MODEL", "")),
-        ("ROUTE", or("ROUTE", "")),
-        ("PRIORITY", priority),
-        ("SKILL", skill),
-        ("SKILL_FOUND", skill_found.to_string()),
-    ] {
-        vals.insert(k, v);
-    }
-    Ok(Agent { vals })
+    ]);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -343,13 +384,18 @@ mod tests {
 
     fn run(text: &str) -> Result<Agent, String> {
         let lanes = ["deliver".to_string(), "observe".to_string()];
-        check("a", text, &|k| (k == "HOME").then(|| "/h".into()), &Ctx {
-            lanes: &lanes,
-            lanes_text: lanes.join(" "),
-            enabled: Ok(None),
-            inbox: "/s/a".into(),
-            skill_found: &|s| s == "real",
-        })
+        check(
+            "a",
+            text,
+            &|k| (k == "HOME").then(|| "/h".into()),
+            &Ctx {
+                lanes: &lanes,
+                lanes_text: lanes.join(" "),
+                enabled: Ok(None),
+                inbox: "/s/a".into(),
+                skill_found: &|s| s == "real",
+            },
+        )
     }
 
     fn err(extra: &str) -> String {
@@ -362,11 +408,30 @@ mod tests {
         assert_eq!(
             a.lines(),
             [
-                "NAME=a", "KIND=oneshot", "COMMAND=true", "LANE=deliver", "DESCRIPTION=it does a",
-                "SCHEDULE=", "AUTOSTART=no", "ENABLED=yes", "CRITICAL=no", "HOLD_SELF=no",
-                "RANDOM_DELAY=5min", "RESTART=no", "START_LIMIT=on", "MAX_RUNTIME=4h",
-                "SCOPE=singleton", "LEASE=fleet", "INBOX=/s/a", "EFFECT=none", "ROLE=", "MODEL=",
-                "ROUTE=", "PRIORITY=", "SKILL=", "SKILL_FOUND=-",
+                "NAME=a",
+                "KIND=oneshot",
+                "COMMAND=true",
+                "LANE=deliver",
+                "DESCRIPTION=it does a",
+                "SCHEDULE=",
+                "AUTOSTART=no",
+                "ENABLED=yes",
+                "CRITICAL=no",
+                "HOLD_SELF=no",
+                "RANDOM_DELAY=5min",
+                "RESTART=no",
+                "START_LIMIT=on",
+                "MAX_RUNTIME=4h",
+                "SCOPE=singleton",
+                "LEASE=fleet",
+                "INBOX=/s/a",
+                "EFFECT=none",
+                "ROLE=",
+                "MODEL=",
+                "ROUTE=",
+                "PRIORITY=",
+                "SKILL=",
+                "SKILL_FOUND=-",
             ]
         );
     }
@@ -375,29 +440,60 @@ mod tests {
     fn the_first_missing_key_is_the_reason_in_the_bash_order() {
         assert_eq!(run("").err().unwrap(), "NAME: missing NAME");
         assert_eq!(run("NAME=a\n").err().unwrap(), "KIND: missing KIND");
-        assert_eq!(run("NAME=a\nKIND=oneshot\n").err().unwrap(), "COMMAND: missing COMMAND");
-        assert_eq!(run("NAME=a\nKIND=x\n").err().unwrap(), "invalid KIND=x (oneshot|persistent|call)");
-        assert_eq!(run("NAME=b\nKIND=oneshot\nCOMMAND=t\n").err().unwrap(), "NAME=b does not match filename a");
         assert_eq!(
-            run("NAME=a\nKIND=oneshot\nCOMMAND=t\nLANE=\n").err().unwrap(),
+            run("NAME=a\nKIND=oneshot\n").err().unwrap(),
+            "COMMAND: missing COMMAND"
+        );
+        assert_eq!(
+            run("NAME=a\nKIND=x\n").err().unwrap(),
+            "invalid KIND=x (oneshot|persistent|call)"
+        );
+        assert_eq!(
+            run("NAME=b\nKIND=oneshot\nCOMMAND=t\n").err().unwrap(),
+            "NAME=b does not match filename a"
+        );
+        assert_eq!(
+            run("NAME=a\nKIND=oneshot\nCOMMAND=t\nLANE=\n")
+                .err()
+                .unwrap(),
             "LANE: missing LANE (deliver observe)"
         );
         assert_eq!(
-            run("NAME=a\nKIND=oneshot\nCOMMAND=t\nLANE=misc\n").err().unwrap(),
+            run("NAME=a\nKIND=oneshot\nCOMMAND=t\nLANE=misc\n")
+                .err()
+                .unwrap(),
             "invalid LANE=misc (deliver observe)"
         );
     }
 
     #[test]
     fn each_enum_names_its_values() {
-        assert_eq!(err("EFFECT=maybe\n"), "invalid EFFECT=maybe (none|draft|shadow|acts)");
+        assert_eq!(
+            err("EFFECT=maybe\n"),
+            "invalid EFFECT=maybe (none|draft|shadow|acts)"
+        );
         assert_eq!(err("ENABLED=maybe\n"), "invalid ENABLED=maybe (yes|no)");
         assert_eq!(err("CRITICAL=maybe\n"), "invalid CRITICAL=maybe (yes|no)");
-        assert_eq!(err("RESTART=always\n"), "invalid RESTART=always (no|on-abnormal)");
-        assert_eq!(err("START_LIMIT=bogus\n"), "invalid START_LIMIT=bogus (on|off)");
-        assert_eq!(err("SCOPE=all\n"), "invalid SCOPE=all (singleton|every-node)");
-        assert_eq!(err("RANDOM_DELAY=soon\n"), "invalid RANDOM_DELAY=soon (a span like 5min, or 0)");
-        assert_eq!(err("MAX_RUNTIME=soon\n"), "invalid MAX_RUNTIME=soon (a span like 15min or 4h, or infinity)");
+        assert_eq!(
+            err("RESTART=always\n"),
+            "invalid RESTART=always (no|on-abnormal)"
+        );
+        assert_eq!(
+            err("START_LIMIT=bogus\n"),
+            "invalid START_LIMIT=bogus (on|off)"
+        );
+        assert_eq!(
+            err("SCOPE=all\n"),
+            "invalid SCOPE=all (singleton|every-node)"
+        );
+        assert_eq!(
+            err("RANDOM_DELAY=soon\n"),
+            "invalid RANDOM_DELAY=soon (a span like 5min, or 0)"
+        );
+        assert_eq!(
+            err("MAX_RUNTIME=soon\n"),
+            "invalid MAX_RUNTIME=soon (a span like 15min or 4h, or infinity)"
+        );
     }
 
     #[test]
@@ -406,14 +502,22 @@ mod tests {
             err("PRIORITY=low\n"),
             "invalid PRIORITY=low on a conf with no ROLE (it launches no model, so nothing reads it)"
         );
-        assert_eq!(err("ROLE=r\nPRIORITY=high\n"), "invalid PRIORITY=high (must|low)");
-        assert_eq!(run(&format!("{BASE}ROLE=r\n")).unwrap().get("PRIORITY"), "must");
+        assert_eq!(
+            err("ROLE=r\nPRIORITY=high\n"),
+            "invalid PRIORITY=high (must|low)"
+        );
+        assert_eq!(
+            run(&format!("{BASE}ROLE=r\n")).unwrap().get("PRIORITY"),
+            "must"
+        );
     }
 
     #[test]
     fn critical_and_hold_self_keep_the_holds_on_model_work() {
         assert_eq!(
-            run(&BASE.replace("EFFECT=none", "EFFECT=acts\nCRITICAL=yes")).err().unwrap(),
+            run(&BASE.replace("EFFECT=none", "EFFECT=acts\nCRITICAL=yes"))
+                .err()
+                .unwrap(),
             "CRITICAL=yes needs EFFECT=none, not acts: the runners holds must stop model work"
         );
         assert_eq!(
@@ -427,10 +531,15 @@ mod tests {
         let call = "NAME=a\nKIND=call\nLANE=deliver\nDESCRIPTION=d\nEFFECT=shadow\n";
         assert_eq!(run(call).err().unwrap(), "ROLE: missing ROLE (KIND=call)");
         assert_eq!(
-            run(&format!("{call}AUTOSTART=yes\nROLE=r\n")).err().unwrap(),
+            run(&format!("{call}AUTOSTART=yes\nROLE=r\n"))
+                .err()
+                .unwrap(),
             "KIND=call is started by its caller: no SCHEDULE or AUTOSTART"
         );
-        assert_eq!(run(&format!("{call}ROLE=r\n")).unwrap().get("COMMAND"), "agentctl-run --agent a");
+        assert_eq!(
+            run(&format!("{call}ROLE=r\n")).unwrap().get("COMMAND"),
+            "agentctl-run --agent a"
+        );
     }
 
     #[test]
@@ -448,15 +557,33 @@ mod tests {
             assert!(!runtime_ok(bad), "{bad}");
         }
         // a persistent runner's MAX_RUNTIME is not read, so not checked
-        assert!(run(&BASE.replace("oneshot", "persistent").replace("EFFECT", "MAX_RUNTIME=x\nEFFECT")).is_ok());
+        assert!(run(&BASE
+            .replace("oneshot", "persistent")
+            .replace("EFFECT", "MAX_RUNTIME=x\nEFFECT"))
+        .is_ok());
     }
 
     #[test]
     fn a_skill_that_resolves_to_nothing_is_reported_not_invalid() {
-        assert_eq!(run(&format!("{BASE}SKILL=real\n")).unwrap().get("SKILL_FOUND"), "yes");
-        assert_eq!(run(&format!("{BASE}SKILL=gone\n")).unwrap().get("SKILL_FOUND"), "no");
+        assert_eq!(
+            run(&format!("{BASE}SKILL=real\n"))
+                .unwrap()
+                .get("SKILL_FOUND"),
+            "yes"
+        );
+        assert_eq!(
+            run(&format!("{BASE}SKILL=gone\n"))
+                .unwrap()
+                .get("SKILL_FOUND"),
+            "no"
+        );
         assert!(skill_name_ok("ns:cmd") && skill_name_ok("a_b-c"));
-        assert!(!skill_name_ok("-a") && !skill_name_ok("a:b:c") && !skill_name_ok("a/b") && !skill_name_ok("a:"));
+        assert!(
+            !skill_name_ok("-a")
+                && !skill_name_ok("a:b:c")
+                && !skill_name_ok("a/b")
+                && !skill_name_ok("a:")
+        );
     }
 
     #[test]
@@ -474,13 +601,18 @@ mod tests {
     fn a_live_override_wins_over_the_conf_and_a_malformed_one_is_the_reason() {
         let lanes = ["deliver".to_string()];
         let with = |enabled| {
-            check("a", &format!("{BASE}ENABLED=yes\n"), &|_| None, &Ctx {
-                lanes: &lanes,
-                lanes_text: String::new(),
-                enabled,
-                inbox: String::new(),
-                skill_found: &|_| false,
-            })
+            check(
+                "a",
+                &format!("{BASE}ENABLED=yes\n"),
+                &|_| None,
+                &Ctx {
+                    lanes: &lanes,
+                    lanes_text: String::new(),
+                    enabled,
+                    inbox: String::new(),
+                    skill_found: &|_| false,
+                },
+            )
         };
         assert_eq!(with(Ok(Some("no".into()))).unwrap().get("ENABLED"), "no");
         assert_eq!(with(Ok(None)).unwrap().get("ENABLED"), "yes");
