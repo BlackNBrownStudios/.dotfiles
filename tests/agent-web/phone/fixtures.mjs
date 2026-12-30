@@ -500,7 +500,7 @@ const vswitch = (label, key, picks, on) => ({ kind: "switch", label, key, hotkey
 // Alerts: the page hub_core::alerts::page describes, as agent-web's alerts.rs answers it; alerts.test.mjs
 // pins how alerts.js wires it. Firing's rows are a view of Alert, an Alertmanager rule in three places
 // one row with its count; each watch's name and quarantine cells carry its controls (`ctl`).
-const vctl = (ctl, target = "", arg = "") => ({ ctl, target, ...(arg ? { arg } : {}) });
+const vctl = (ctl, target = "", more = {}) => ({ ctl, target, ...more });
 const vhead = (name, count, tone = "plain", says) => ({ name: shown("title", name), count: String(count), tone, ...(says ? { says: shown("note", says) } : {}), fold: { key: name.toLowerCase() } });
 const ALERT_COLS = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
 const alertRows = [...rows(6, (i) => {
@@ -511,7 +511,7 @@ const alertRows = [...rows(6, (i) => {
   { go: { key: "sel", pick: "alertmanager\x1fHomelabCriticalVulnerability\x1f", how: "flip" } })];
 const WATCH_COLS = ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"];
 const watchRows = rows(4, (i) => {
-  const name = SLUGS[i], state = pick(["TRIP", "ERROR", "OK", "new"], i), flags = [i === 3 && "paused", i === 0 && "held", i === 1 && "can"].filter(Boolean).join(" ");
+  const name = SLUGS[i], state = pick(["TRIP", "ERROR", "OK", "new"], i), flags = { hold: { paused: i === 3, held: i === 0, can: i === 1 } };
   const hold = vctl("watch-hold", name, flags);
   return vrow([{ v: name, ctl: vctl("watch", name) }, { v: i === 3 ? `paused (was ${state})` : i === 0 ? `${state}/Q` : state, tone: i === 2 ? "ok" : i === 1 ? "bad" : "warn" }, { v: "high", tone: "dim" }, { v: pick(PROJECTS, i), tone: "dim" },
     { v: "-", tone: "dim" }, "10:20", "10:58", { v: TEXT[i], tone: "dim" },
@@ -545,7 +545,7 @@ const alerts = {
     ] },
     { id: "history", head: vhead("History", 3, "plain", "pages in 7 days"), parts: [
       { kind: "line", runs: [run("2 pages waiting for ntfy", "warn")] },
-      { kind: "ctl", ...vctl("flush", "", "2") },
+      { kind: "ctl", ...vctl("flush", "", { count: 2 }) },
       { kind: "table", pre: "p", id: "al-p", hint: "search, or priority:high", view: table(2, ["at", "priority", "title"], ["all", "page", "clear"], { priority: ["high", "default"] }),
         cols: vcols(["at", "priority", "title"], ["at"]), rows: rows(2, (i) => vrow([iso(ago(5 + i)), { v: pick(["high", "default"], i), tone: "dim" }, `Sentinel: ${TEXT[i]}`])), empty: shown("note", "No page matches.") },
       { kind: "table", pre: "h", id: "al-h", hint: "search, or verb:tripped", view: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),

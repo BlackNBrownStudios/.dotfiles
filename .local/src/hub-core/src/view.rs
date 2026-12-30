@@ -145,9 +145,23 @@ pub enum Part {
 pub struct Ctl {
     pub ctl: &'static str,
     pub target: String,
-    /// What else the control needs: a PR to fill a form with, the state a button turns on.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub arg: String,
+    /// The PR a form is filled with (a watch's Resolve).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
+    /// How many things the control acts on (Resend now's waiting pages).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// A watch's pause and quarantine, which pick its buttons.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<WatchHold>,
+}
+
+/// What a watch holds now: paused, quarantined, and whether it may be quarantined.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchHold {
+    pub paused: bool,
+    pub held: bool,
+    pub can: bool,
 }
 
 impl Ctl {
@@ -155,7 +169,9 @@ impl Ctl {
         Ctl {
             ctl,
             target: target.to_string(),
-            arg: String::new(),
+            pr: None,
+            count: None,
+            hold: None,
         }
     }
 }

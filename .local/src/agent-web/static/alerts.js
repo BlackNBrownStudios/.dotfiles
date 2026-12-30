@@ -77,14 +77,14 @@ function alertsHead(d) {
 }
 
 // The controls the page marks, by kind (hub_core::alerts::page): a watch's Recheck and Resolve (its
-// fix PR to fill Resolve in `arg`), its pause and quarantine, a standing hold's Release, Sentinel's
-// own, and Resend now (`arg` counts the waiting pages; with none only its last answer shows).
+// fix PR to fill Resolve in `pr`), its pause and quarantine (`hold`), a standing hold's Release,
+// Sentinel's own, and Resend now (`count` waiting pages; with none only its last answer shows).
 Object.assign(VIEW_CTL, {
-  watch: (c, cell) => alWatchActs(c.target, c.arg || "", cell),
-  "watch-hold": (c) => alWatchHold(c.target, new Set((c.arg || "").split(" ")), alst.data?.quarantine_hours || []),
+  watch: (c, cell) => alWatchActs(c.target, c.pr || "", cell),
+  "watch-hold": (c) => alWatchHold(c.target, c.hold, alst.data?.quarantine_hours || []),
   "hold-release": (c) => holdRelease(c.target),
   sentinel: () => alertsSentinel(),
-  flush: (c) => (c.arg && c.arg !== "0" ? `<div class="set-row">${alActButton("flush", "")}</div>` : "") + alActMsg("flush", ""),
+  flush: (c) => (c.count ? `<div class="set-row">${alActButton("flush", "")}</div>` : "") + alActMsg("flush", ""),
 });
 
 // A standing hold's one control (hub_core::action_table `hold-release`), on its opened row.
@@ -93,34 +93,17 @@ function holdRelease(r) {
   return `<div class="cline"><button class="btn sm" data-hrel="${esc(r)}"${pendingAttrs(`hold:${r}`)}>Release</button></div>${said}`;
 }
 
-// Release, through mutate: the hold's row leaves the table in the click (its read takes 15 s and
-// more, so the page does not wait for it), and a refusal puts the row back with the reason under it.
+// Release, through mutate: the button stays busy until the page is read again (15 s and more), so
+// the released row never offers it twice, and a refusal says why under it.
 function holdGo(btn) {
   const r = btn.dataset.hrel;
   alst.rel = null;
   return mutate({
     action: "hold-release", params: { target: r }, ask: `Release the hold on ${r}? Its work is done.`, pending: btn.dataset.pending,
-    patch: { "/api/alerts": (d) => alDrop(d, r) }, invalidates: ["/api/alerts"],
+    after: () => alst.refresh(),
     say: (m) => { alst.rel = { target: r, err: m }; alst.render(); },
   });
 }
-// The answer with the hold on `r` taken off Firing (a copy, mutate's patch): its row, the opened
-// row's words under the table, and one off Firing's head, its table's total and all tile, and the
-// strip; undefined to leave it. A hold's row key is "hold", "hold <resource>" and "" joined by \x1f
-// (hub_core::alerts `hold_rows`, page::key).
-function alDrop(d, r) {
-  const f = (d?.page || []).find((s) => s.id === "firing"), t = f?.parts.find((p) => p.kind === "table" && !p.pre);
-  if (!t) return undefined;
-  const rows = t.rows.filter((x) => !x.go?.pick.startsWith(`hold\x1fhold ${r}\x1f`));
-  if (rows.length === t.rows.length) return undefined;
-  const less = (n) => Math.max(0, Number(n || 1) - 1);
-  const head = f.head && { ...f.head, count: String(less(f.head.count)) };
-  const view = t.view && { ...t.view, total: less(t.view.total), shown: less(t.view.shown), states: (t.view.states || []).map((s) => (s.name === "all" ? { ...s, n: less(s.n) } : s)) };
-  const parts = [{ ...t, rows, view }, ...f.parts.filter((p) => p.kind === "keys")];
-  const strip = d.strip && { ...d.strip, firing: less(d.strip.firing) };
-  return { ...d, strip, page: d.page.map((s) => (s === f ? { ...f, head, parts } : s)) };
-}
-
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
 
 // The one action waiting on its asks ("name:target") and how many it had (one in flight is
@@ -190,17 +173,17 @@ function alHoldButton(kind, name, label) {
 
 // A watch's quarantine cell, after the quarantine the page states: End quarantine, or the form to
 // take one (how long, and what the red waits on: the CLI refuses one with no reason), then Pause or
-// Resume. `flags` is what the watch holds now (hub_core::alerts::page `watch_cells`): paused, held
+// Resume. `hold` is what the watch holds now (hub_core::view `WatchHold`): paused, held
 // (quarantined) and can (a live red a quarantine may take).
-function alWatchHold(name, flags, hours) {
+function alWatchHold(name, hold, hours) {
   let held = "";
-  if (flags.has("held")) held = alHoldButton("unquarantine", name, "End quarantine");
-  else if (flags.has("can") && alHold.qopen !== name) held = `<button class="btn sm" data-wq="${esc(name)}">Quarantine</button>`;
-  else if (flags.has("can")) {
+  if (hold?.held) held = alHoldButton("unquarantine", name, "End quarantine");
+  else if (hold?.can && alHold.qopen !== name) held = `<button class="btn sm" data-wq="${esc(name)}">Quarantine</button>`;
+  else if (hold?.can) {
     held = `<span class="set-row"><label class="muted">for <select data-wf="qHours">${hours.map((n) => `<option value="${n}"${String(n) === alHold.qHours ? " selected" : ""}>${n < 48 ? `${n} hours` : `${n / 24} days`}</option>`).join("")}</select></label>` +
       `<input type="text" data-wf="qWhy" value="${esc(alHold.qWhy)}" placeholder="what the red waits on" maxlength="200">${alHoldButton("quarantine", name, "Quarantine")} <button class="btn sm" data-wq="">Cancel</button></span>`;
   }
-  const pause = flags.has("paused") ? alHoldButton("resume", name, "Resume") : alHoldButton("pause", name, "Pause");
+  const pause = hold?.paused ? alHoldButton("resume", name, "Resume") : alHoldButton("pause", name, "Pause");
   const msg = alHold.msg[name] ? errPanel(alHold.msg[name]) : "";
   return ` ${held} ${pause}${msg}`;
 }

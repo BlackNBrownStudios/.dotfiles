@@ -53,7 +53,7 @@ const view = (n, keys, states = [{ name: "all", n }]) => ({ q: "", state: "", so
 const cols = (keys) => keys.map((key) => ({ key, name: key }));
 const cell = (v, o = {}) => ({ v, ...o });
 const head = (name, count, tone = "plain", says) => ({ name: sh(name, "title"), ...(count == null ? {} : { count: String(count) }), tone, ...(says ? { says: sh(says) } : {}), fold: { key: name.toLowerCase() } });
-const ctl = (c, target = "", arg = "") => ({ ctl: c, target, ...(arg ? { arg } : {}) });
+const ctl = (c, target = "", more = {}) => ({ ctl: c, target, ...more });
 
 // A firing row: its cells as hub_core::alerts::page `firing_cells` writes them, keyed by `page::key`.
 const FIRE = ["sev", "what", "project", "system", "source", "since", "owner", "state"];
@@ -69,7 +69,7 @@ const frow = (what, o = {}) => {
 // cell its pause and quarantine with what the watch holds now.
 const WATCH = ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"];
 const wrow = (name, state = "TRIP", o = {}) => {
-  const flags = [o.paused && "paused", o.quarantine && "held", (o.can ?? state === "TRIP") && "can"].filter(Boolean).join(" ");
+  const flags = { hold: { paused: !!o.paused, held: !!o.quarantine, can: o.can ?? state === "TRIP" } };
   const shown = o.paused ? `paused (was ${state})` : o.quarantine ? `${state}/Q` : state;
   const q = o.quarantine
     ? cell(`until ${o.quarantine.until} by ${o.quarantine.owner}`, { tone: "warn", more: [runOf(o.quarantine.why, "dim")], ctl: ctl("watch-hold", name, flags) })
@@ -96,7 +96,7 @@ function data(o = {}) {
     { id: "watches", head: head("Watches", watches.length, "warn", o.watchesSays ?? "2 of 3 need a look"), parts: [{ kind: "ctl", ...ctl("sentinel") }, { kind: "table", pre: "w", id: "al-w", hint: "search, or severity:high", view: view(watches.length, WATCH), cols: cols(WATCH), rows: watches, empty: sh("No watch matches.") }] },
     { id: "history", head: head("History", 4, "plain", "pages in 7 days"), parts: [
       ...(pending ? [line(runOf(`${pending} page${pending === 1 ? "" : "s"} waiting for ntfy`, "warn"))] : []),
-      { kind: "ctl", ...ctl("flush", "", String(pending)) },
+      { kind: "ctl", ...ctl("flush", "", { count: pending }) },
       ...(pending ? [{ kind: "table", pre: "p", id: "al-p", hint: "search, or priority:high", view: view(1, ["at", "priority", "title"]), cols: cols(["at", "priority", "title"]), rows: [{ cells: [cell("2026-11-30T20:01:02-08:00"), cell("high", { tone: "dim" }), cell("Sentinel: spend")] }] }] : []),
       { kind: "table", pre: "h", id: "al-h", hint: "search, or verb:tripped", view: view(1, ["when", "verb", "text"]), cols: cols(["when", "verb", "text"]), rows: [{ cells: [cell("10:00"), cell("tripped", { tone: "dim" }), cell("Sentinel: playground-nightly")] }] },
       line(runOf("+3 older on Log", "plain", "#log/actions")),
@@ -181,7 +181,7 @@ test("a firing row's click opens it by `sel` in the URL, which the server answer
   assert.equal(run("st.views.alerts"), "");
 });
 
-test("a standing hold's opened row has Release, which runs hold-release after a confirm and drops the row in the click", async () => {
+test("a standing hold's opened row has Release, which runs hold-release after a confirm and stays busy until the page is read again", async () => {
   const hold = frow("hold dispatch", { source: "hold", state: "firing" });
   const withHold = data({ firing: [hold], open: { key: hold.key, parts: [line({ text: sh("hold dispatch"), tone: "head" }), { kind: "ctl", ...ctl("hold-release", "dispatch") }] } });
   const shut = data({ firing: [hold] });
@@ -209,28 +209,21 @@ test("a standing hold's opened row has Release, which runs hold-release after a 
   click();
   assert.equal(attrs["aria-busy"], "true", "pending in the click");
   assert.ok(btn.disabled, "the button is disabled while the write runs");
-  assert.ok(!box.innerHTML.includes("data-hrel"), "the hold's row and its words leave before the action answers");
-  assert.ok(!box.innerHTML.includes("hold dispatch"));
-  assert.match(box.innerHTML, /<h2 class="sec[^"]*">Firing <span class="n">0<\/span>/, "one off Firing's count");
-  assert.equal(withHold.page[1].parts[0].rows.length, 1, "on a copy: the answer read keeps its row");
-  const cut = run("alDrop")(withHold, "dispatch"), cutView = cut.page[1].parts[0].view;
-  assert.deepEqual([cut.strip.firing, cutView.total, cutView.shown, cutView.states[0].n], [1, 0, 0, 0], "one off the strip, the total and the all tile too");
   assert.deepEqual(asked, [["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]]);
   assert.deepEqual(reads, [], "nothing is read before the write answers");
   server = data({ firing: [] });
   reply(200, { action: "hold-release", output: "" });
   await settle();
-  assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the list is read again, behind");
-  assert.ok(!box.innerHTML.includes("data-hrel"), "and the read agrees");
-  assert.ok(!btn.disabled && !attrs["aria-busy"], "the button is free once it answers");
-  // A refusal puts the row back and says why under it; the read after it still has the row.
+  assert.deepEqual(reads.map((u) => u.split("?")[0]), ["/api/alerts"], "the page is read again");
+  assert.ok(!box.innerHTML.includes("data-hrel"), "and the read has no hold row");
+  assert.ok(!btn.disabled && !attrs["aria-busy"], "the button is free once the read is in");
+  // A refusal says why under the row, which the server still holds.
   server = withHold;
   held();
   click();
-  assert.ok(!box.innerHTML.includes("data-hrel"), "gone in the click again");
   reply(409, "hold dispatch is not held");
   await settle();
-  assert.match(box.innerHTML, /data-hrel="dispatch"/, "the row is back");
+  assert.match(box.innerHTML, /data-hrel="dispatch"/, "the row stays");
   assert.match(box.innerHTML, /hold dispatch is not held/, "and the refusal says why");
   Object.assign(ctx, { fetch: was.fetch, confirm: was.confirm });
 });
@@ -325,7 +318,7 @@ test("Sentinel's and the pager's controls draw where the page marks them, each p
   ctx.actionRowsSet = ACTION_ROWS;
   run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
   const nightly = "sentinel\x1fplayground-nightly\x1f";
-  const opened = { key: nightly, parts: [{ kind: "ctl", ...ctl("watch", "playground-nightly", "Kblack0610-lab/.dotfiles#1170") }] };
+  const opened = { key: nightly, parts: [{ kind: "ctl", ...ctl("watch", "playground-nightly", { pr: "Kblack0610-lab/.dotfiles#1170" }) }] };
   const page = data({ pending: 1 });
   const posted = [];
   ctx.fetch = async (url, o) => {

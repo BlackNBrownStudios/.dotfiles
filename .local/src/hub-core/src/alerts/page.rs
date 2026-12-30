@@ -15,6 +15,7 @@ use crate::reds::Red;
 use crate::table::{self, Keys, View};
 use crate::view::{
     clock, Cell, Col, Ctl, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tone,
+    WatchHold,
 };
 
 /// The view keys' prefix of each table past Firing's (the plain keys, so old links stay valid).
@@ -276,20 +277,17 @@ fn said(label: &str, text: &str) -> Option<Part> {
 
 /// `OWNER/REPO#N` from a fix PR's page (GitHub's /pull/N, Forgejo's /pulls/N), which Resolve is
 /// filled with.
-fn pr_ref(url: &str) -> String {
+fn pr_ref(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next().unwrap_or("");
     let parts: Vec<&str> = path.split('/').collect();
-    parts
-        .windows(4)
-        .find_map(|w| match w {
-            [owner, repo, "pull" | "pulls", n]
-                if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
-            {
-                Some(format!("{owner}/{repo}#{n}"))
-            }
-            _ => None,
-        })
-        .unwrap_or_default()
+    parts.windows(4).find_map(|w| match w {
+        [owner, repo, "pull" | "pulls", n]
+            if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            Some(format!("{owner}/{repo}#{n}"))
+        }
+        _ => None,
+    })
 }
 
 /// The opened firing row: what it checks, where, what to do, its fix and its controls, then its
@@ -326,7 +324,7 @@ fn opened(r: &Alert, now: i64) -> Vec<Part> {
     }
     if r.source == "sentinel" {
         out.push(Part::Ctl(Ctl {
-            arg: r.pr_url.as_deref().map_or(String::new(), pr_ref),
+            pr: r.pr_url.as_deref().and_then(pr_ref),
             ..Ctl::new("watch", r.what.full())
         }));
     }
@@ -537,16 +535,12 @@ fn watch_cells(w: &Watch, now: i64) -> Vec<Cell> {
         (false, None) => Cell::tone(&w.state, Tone::level(w.level)),
     };
     // Its pause and quarantine: what it holds now, for the web's buttons.
-    let flags: Vec<&str> = [
-        w.paused.then_some("paused"),
-        w.quarantine.is_some().then_some("held"),
-        w.can_quarantine().then_some("can"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
     let hold = Ctl {
-        arg: flags.join(" "),
+        hold: Some(WatchHold {
+            paused: w.paused,
+            held: w.quarantine.is_some(),
+            can: w.can_quarantine(),
+        }),
         ..Ctl::new("watch-hold", &w.watch)
     };
     let quarantine = match &w.quarantine {
@@ -656,7 +650,7 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
         ));
     }
     parts.push(Part::Ctl(Ctl {
-        arg: n.to_string(),
+        count: Some(n),
         ..Ctl::new("flush", "")
     }));
     if n > 0 {

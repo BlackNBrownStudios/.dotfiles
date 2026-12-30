@@ -143,7 +143,8 @@ fn the_opened_row_reads_its_words_its_fix_and_its_watch_control() {
     let w = ctls(s);
     assert_eq!((w[0].ctl, w[0].target.as_str()), ("watch", "nightly"));
     assert_eq!(
-        w[0].arg, "Kblack0610-lab/.dotfiles#1170",
+        w[0].pr.as_deref(),
+        Some("Kblack0610-lab/.dotfiles#1170"),
         "Resolve is filled with the fix PR"
     );
 }
@@ -270,7 +271,7 @@ fn watches_list_every_one_with_its_controls_and_a_held_ones_state() {
     assert_eq!(col(t, 0, "name").ctl.as_ref().unwrap().ctl, "watch");
     let hold = col(t, 0, "quarantine").ctl.as_ref().unwrap();
     assert_eq!(hold.ctl, "watch-hold");
-    assert!(hold.arg.split(' ').any(|f| f == "paused"), "{}", hold.arg);
+    assert!(hold.hold.is_some_and(|h| h.paused), "{hold:?}");
 }
 
 #[test]
@@ -287,7 +288,7 @@ fn history_shows_the_spool_and_its_flush_only_where_the_spool_is_read() {
     let said = texts(s);
     assert_eq!(said[0], "2 pages waiting for ntfy");
     assert!(said[1].starts_with("+4 older on "), "{said:?}");
-    assert_eq!((ctls(s)[0].ctl, ctls(s)[0].arg.as_str()), ("flush", "2"));
+    assert_eq!((ctls(s)[0].ctl, ctls(s)[0].count), ("flush", Some(2)));
     let t = tables(s);
     assert_eq!((t[0].id, t[0].rows.len()), ("al-p", 2));
     let clocks = [clock(NOW - 5 * 60, NOW), clock(NOW - 9 * 60, NOW)];
@@ -325,9 +326,9 @@ fn a_fix_prs_ref_is_found_past_a_suffix_query_or_fragment() {
         "https://github.com/o/r/pull/9#event-1",
         "https://forge.example/o/r/pulls/9?tab=x",
     ] {
-        assert_eq!(pr_ref(url), "o/r#9", "{url}");
+        assert_eq!(pr_ref(url).as_deref(), Some("o/r#9"), "{url}");
     }
-    assert_eq!(pr_ref("https://github.com/o/r/issues/9"), "");
+    assert_eq!(pr_ref("https://github.com/o/r/issues/9"), None);
 }
 
 fn chips(cs: &[(&str, Level)]) -> Vec<crate::home::Chip> {
@@ -429,4 +430,31 @@ fn a_red_ntfy_line_tones_health_though_every_chip_is_green() {
     let (_, tone, said) = health_of(&a, &o);
     assert!(said[0].starts_with("ntfy warn "), "{said:?}");
     assert_eq!(tone, Tone::Warn, "a young page is amber");
+}
+
+/// alerts.js reads a control's `pr`, `count` and `hold.{paused,held,can}` by name, so a renamed
+/// field fails here and not as a dead button.
+#[test]
+fn a_control_sends_the_fields_alerts_js_reads() {
+    let hold = Ctl {
+        hold: Some(WatchHold {
+            paused: true,
+            held: false,
+            can: true,
+        }),
+        ..Ctl::new("watch-hold", "nightly")
+    };
+    assert_eq!(
+        serde_json::to_value(&hold).unwrap(),
+        serde_json::json!({"ctl": "watch-hold", "target": "nightly", "hold": {"paused": true, "held": false, "can": true}})
+    );
+    let flush = Ctl {
+        count: Some(2),
+        pr: Some("o/r#9".into()),
+        ..Ctl::new("flush", "")
+    };
+    assert_eq!(
+        serde_json::to_value(&flush).unwrap(),
+        serde_json::json!({"ctl": "flush", "target": "", "pr": "o/r#9", "count": 2})
+    );
 }
