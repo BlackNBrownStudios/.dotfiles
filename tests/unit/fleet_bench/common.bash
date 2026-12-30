@@ -100,7 +100,7 @@ run_findings() { BENCH_SESSIONS_CMD=false "$SUBJECT" sample; }
 # bench_gauges: the fleet_bench.prom one sample at T0 writes, one session in $SNAP unless the test served its own
 bench_gauges() {
   [ -s "$SNAP" ] || rowj 'phases_done: 0' > "$SNAP"
-  rm -f "$PROM_TEXTFILE_DIR/fleet_bench.prom"
+  mkdir -p "$PROM_TEXTFILE_DIR" && rm -f "$PROM_TEXTFILE_DIR/fleet_bench.prom"
   BENCH_NOW=$T0 "$SUBJECT" sample >/dev/null 2>&1
   cat "$PROM_TEXTFILE_DIR/fleet_bench.prom"
 }
