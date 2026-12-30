@@ -83,16 +83,6 @@ VIEW_TABS.set(gatesT.id, gatesT);
 // A section under the rail: its head as a sub-head, then its parts.
 const intakeSec = (s) => secHead("", shownFull(s.head.name), s.head.count, viewLevel(s.head), "h3") + viewParts(s.parts);
 
-// The registry rows of the `inner` panel, as Settings draws them, each group's rows in one table.
-const REGISTRY_CTL = "settings-group";
-VIEW_CTL[REGISTRY_CTL] = (c) => {
-  const d = sset.data;
-  if (!d) return readPanel(sset.err, "Reading the settings...");
-  if (d.error) return stalePanel(sset.err) + errPanel(errText(d.error), { card: true });
-  const items = d.groups.filter((g) => g.inner === c.target).flatMap((g) => g.items);
-  return stalePanel(sset.err) + setTable(items, settingsRowOpts());
-};
-
 // A board's switch: paused takes no new agent row, only your own words; inbox off leaves its inbox
 // lines waiting for inbox-triage. The click commits `flip.to`, as settings.js's settingsProjectSet writes it.
 const gateSwitch = (field, [on, off], [turnOn, turnOff]) => (c) => {
@@ -112,8 +102,7 @@ function intakeGates() {
   const s = gatesSec();
   // A refused switch click leaves its words here, as settingsProjectSet writes them.
   if (s) return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + intakeSec(s);
-  // The projects read failed or is not back: the registry rows come from /api/settings, so they stay.
-  return secHead("", "Gates", null, "", "h3") + VIEW_CTL[REGISTRY_CTL]({ target: "intake" }) + readPanel(sset.projectsErr, "Reading the projects...");
+  return secHead("", "Gates", null, "", "h3") + readPanel(sset.projectsErr, "Reading the projects...");
 }
 
 const intakeInner = () => intakeHours() + intakeGates();

@@ -4,11 +4,13 @@
 //! hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
-use chrono::NaiveDate;
+use agent_core::forge::OPEN_DAYS;
+use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
 use crate::display::Shown;
+use crate::links::{Kind, Link};
 use crate::log_bench;
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Head, Part, Row, Run, Section, Seg, Swatch, Table, Tile,
@@ -90,7 +92,7 @@ fn weekday(date: &str) -> String {
 
 /// The tiles, the bench's headline, the fleet's counts and its holds.
 fn figures(rec: &Value, now: i64) -> Vec<Part> {
-    let mut out = vec![tiles(rec)];
+    let mut out = vec![tiles(rec, now)];
     out.extend(Part::lines(
         [rec["bench"]["headline"].as_str().unwrap_or("")],
         Tone::Dim,
@@ -104,10 +106,27 @@ fn figures(rec: &Value, now: i64) -> Vec<Part> {
     out
 }
 
-/// The day's four tiles: merged, open, waiting and sessions.
-fn tiles(rec: &Value) -> Part {
+/// Whether the record is of the day `now` falls on, in the host's time as `day-log` dates it.
+fn is_today(rec: &Value, now: i64) -> bool {
+    let today = Local.timestamp_opt(now, 0).single();
+    today.is_some_and(|t| rec["date"].as_str() == Some(&t.format("%Y-%m-%d").to_string()))
+}
+
+/// How many of the open PRs were last touched over `OPEN_DAYS` before the record was gathered.
+fn older(rec: &Value, now: i64) -> usize {
+    let ts = |v: &Value| v.as_str().and_then(crate::fleet::ts);
+    let from = ts(&rec["gathered_at"]).unwrap_or(now) - OPEN_DAYS * 86_400;
+    let open = rec["open"].as_array().into_iter().flatten();
+    open.filter(|pr| ts(&pr["updated_at"]).is_some_and(|t| t < from))
+        .count()
+}
+
+/// The day's four tiles: merged, open and how many of them are old, waiting with the way to Home,
+/// which answers them, and sessions.
+fn tiles(rec: &Value, now: i64) -> Part {
     let n = boards::day_counts(rec);
     let waiting = boards::waiting_total(rec);
+    let old = older(rec, now);
     let tile = |key: &str, value: String, hue: &'static str, sub: String| Tile {
         label: Shown::title(crate::vocab::tile(key)),
         value: Shown::note_kept(&value),
@@ -118,6 +137,24 @@ fn tiles(rec: &Value) -> Part {
             .collect(),
     };
     let sessions = boards::total_sessions(rec).map_or("-".into(), |s| s.to_string());
+    // Home lists what waits now, so only today's count leads there.
+    let home = waiting > 0 && is_today(rec, now);
+    let mut waits = tile(
+        "waiting",
+        waiting.to_string(),
+        if waiting > 0 { "b-needs" } else { "b-done" },
+        // The hubs put a space between runs, so the comma belongs to the text before the link.
+        format!(
+            "{} nightly, {} asks{}",
+            n.nightly,
+            n.asks,
+            if home { "," } else { "" }
+        ),
+    );
+    if home {
+        let href = Link::to(Kind::Tab, "home").href();
+        waits.sub.push(Run::link("Home answers them", href));
+    }
     Part::Tiles {
         tiles: vec![
             tile(
@@ -126,13 +163,17 @@ fn tiles(rec: &Value) -> Part {
                 "c1",
                 format!("{} repo(s)", n.repos),
             ),
-            tile("open", n.open.to_string(), "b-working", String::new()),
             tile(
-                "waiting",
-                waiting.to_string(),
-                if waiting > 0 { "b-needs" } else { "b-done" },
-                format!("{} nightly, {} asks", n.nightly, n.asks),
+                "open",
+                n.open.to_string(),
+                "b-working",
+                if old > 0 {
+                    format!("{old} older than {OPEN_DAYS} days")
+                } else {
+                    String::new()
+                },
             ),
+            waits,
             tile("sessions", sessions, "c3", "with token use that day".into()),
         ],
     }

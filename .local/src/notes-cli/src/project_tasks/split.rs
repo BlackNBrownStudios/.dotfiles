@@ -257,7 +257,7 @@ struct PlanPhase {
 /// The first line of `details` (each may hold several) that opens "Phase 9 of the plan <plan>"
 /// or "Phases 6 and 7 of the plan <plan>", the line `agent-queue add --plan` writes on a phase's
 /// row. The path ends at the first ".md" followed by the line's end or one of `.,;:) `. The parse
-/// matches plan-phases.sh `task_plan_phases`, which agent-land reads a closed row's phase by.
+/// matches the fleet crate's `owners::task_plan_phases`, which agent-land reads a closed row's phase by.
 fn plan_phase(details: &[String]) -> Option<PlanPhase> {
     details.iter().flat_map(|d| d.lines()).find_map(|l| {
         let (head, rest) = l.split_once(" of the plan ")?;

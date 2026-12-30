@@ -5,7 +5,7 @@
 #
 # WHY THIS EXISTS
 # ---------------
-# The crates in this repo (notes-cli, agent-panel, agent-web, hub-core, hub-tui, timebox) carry
+# The crates in this repo (the members of the .local/src workspace) carry
 # in-tree tests between them, and until this file NONE of them ran anywhere. The CI
 # workflow had four jobs and zero cargo. The failure was silent in both directions:
 # nothing ran the tests, and build_local_rust_tools() in the installer treats a build
@@ -15,8 +15,7 @@
 #
 # THE GATES
 # ---------
-# cargo test and cargo fmt (--all for a workspace root, so timebox checks its member crates; a
-# member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut, and the
+# cargo test and cargo fmt (a member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut, and the
 # tests part of tests.yml's rust job, whose lint part runs clippy beside it, so a lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
 # one cargo test (cargo_runs); clippy and fmt take each member alone.
 CLIPPY="${CLIPPY:-1}"
@@ -48,7 +47,7 @@ if [ "${1:-}" = --toolchain-ready ]; then
 fi
 
 # build_unit_of <crate dir> -> the build unit the crate gates in: the nearest directory at or above it whose
-# Cargo.toml is a [workspace] (.local/src for its members, timebox for itself), else the crate's own
+# Cargo.toml is a [workspace] (.local/src for its members), else the crate's own
 # dir. The members of one unit share one Cargo.lock and one target/, so they gate in one job
 # of the pool: two cargo runs on one target/ wait on its lock (ar-10965).
 build_unit_of() {
