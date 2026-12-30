@@ -18,7 +18,10 @@ fn plan_phases(plan: &str) -> Vec<String> {
         .then(|| plans::read(plan))
         .flatten()
         .map_or_else(Vec::new, |t| {
-            plans::section_lines(&t).into_iter().map(str::to_string).collect()
+            plans::section_lines(&t)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
         })
 }
 
