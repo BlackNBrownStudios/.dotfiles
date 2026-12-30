@@ -228,7 +228,7 @@ fn firing(a: &Alerts, o: &Opts) -> Built {
         view: Some(summary),
         cols: vec![
             Col::new("sev", "sev", false, 0),
-            Col::new("what", "what", false, 1),
+            Col::new("what", "what", false, 0).flex(24),
             Col::new("project", "project", false, 6).capped(16),
             Col::new("system", "system", false, 8).capped(16),
             Col::new("source", "source", false, 7),
@@ -373,7 +373,7 @@ fn pages(r: &Alert, now: i64) -> Table {
         id: "al-pages",
         cols: vec![
             Col::new("sev", "sev", false, 0),
-            Col::new("alert", "alert", false, 1),
+            Col::new("alert", "alert", false, 0).flex(24),
             Col::new("place", "where", false, 3),
             Col::new("since", "since", true, 2),
         ],
@@ -418,7 +418,7 @@ fn fixes(a: &Alerts, o: &Opts) -> Built {
         cols: vec![
             Col::new("outcome", "outcome", false, 0),
             Col::new("row", "row", false, 2),
-            Col::new("red", "red", false, 1),
+            Col::new("red", "red", false, 0).flex(24),
             Col::new("project", "project", false, 3),
             Col::new("queued", "queued", true, 4),
         ],
@@ -592,7 +592,7 @@ fn history(a: &Alerts, o: &Opts) -> Built {
         cols: vec![
             Col::new("when", "when", true, 1),
             Col::new("verb", "verb", false, 2),
-            Col::new("text", "text", false, 0),
+            Col::new("text", "text", false, 0).flex(24),
         ],
         rows: rows
             .iter()
@@ -662,7 +662,7 @@ fn pending(spooled: &[Pending], o: &Opts) -> Vec<Part> {
             cols: vec![
                 Col::new("at", "raised", true, 1),
                 Col::new("priority", "priority", false, 2),
-                Col::new("title", "page", false, 0),
+                Col::new("title", "page", false, 0).flex(24),
             ],
             rows: rows
                 .iter()
