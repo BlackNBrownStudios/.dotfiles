@@ -659,7 +659,11 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     // Each inner tab in strip order, the headings it draws, and one it must not.
     let pages: [(&str, &[&str], &str); 4] = [
         ("[Work]", &["WORK ("], "No day record yet"),
-        ("[Day]", &["No day record yet"], "WORK ("),
+        (
+            "[Day]",
+            &["No day record yet", "HISTORY (0)  h lists the days"],
+            "WORK (",
+        ),
         ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES"),
         (
             "[Changes]",
@@ -872,10 +876,10 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("ACTIONS (0)  Enter filters"), "{s}");
     assert!(s.contains("Nothing recorded in the last 24h."), "{s}");
-    // The history's name opens Day, where its charts are.
+    // The history's name opens the day list itself, on Day.
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));
-    assert_eq!(a.log_inner, "day");
+    assert!(a.log.days && a.log_inner == "day");
     // What left Log opens its new home: Rundowns on Reports, Intake on Flow, the judges'
     // verdicts on their runner pages, Ranked on the Day.
     for (req, tab) in [
@@ -1315,6 +1319,7 @@ fn work_read_in_line_draws_its_rows() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
     a.runner = Arc::new(Done);
+    a.files.daylog = "/nonexistent".into();
     a.read_work_now();
     let s = screen(&mut a, 160, 60);
     assert!(

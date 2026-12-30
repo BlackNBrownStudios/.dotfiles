@@ -329,7 +329,7 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
     let groups = [
         group("capacity", "Capacity", "fleet", &["pace.A", "pace.B"]),
         group("hooks", "Hooks", "fleet", &["hook.y"]),
-        group("queue", "Queue", "intake", &["queue.z"]),
+        group("dispatch", "Dispatch", "dispatch", &["dispatch.z"]),
     ];
     let rows = setting_rows(&groups, "fleet");
     let got: Vec<_> = rows
