@@ -80,7 +80,7 @@ fn start_load(c: &Call) -> Result<i32, String> {
     };
     let flag = |name: &str| c.flag(name).unwrap_or("");
     let (resume, session) = (flag("--resume"), flag("--session"));
-    let Some(it) = sys::show_points(slug) else {
+    let Some(it) = sys::show_sized(slug) else {
         return Ok(super::claude_start::refuse(
             2,
             &format!("no queue item: {slug}"),
@@ -136,7 +136,7 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
     // start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief
     // reads the item it left.
     if stale_try(&it) {
-        match sys::show_points(slug) {
+        match sys::show_sized(slug) {
             Some(fresh) => it = fresh,
             None => {
                 return Ok(super::claude_start::refuse(

@@ -92,7 +92,7 @@ const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
 test("the inbox is the shared table: its bar, sortable headers, state tiles, and each line's project, source, age, why held and kept answer", async () => {
   const h = await shown();
-  assert.doesNotMatch(h, /<h2/, "the rail's panel head names it; the panel draws no head of its own");
+  assert.doesNotMatch(h.replace(/<dialog[^]*?<\/dialog>/g, ""), /<h2/, "the rail's panel head names it; the panel draws no head of its own (the Filters sheet's title is the kit's)");
   assert.match(h, /<div data-tbl="i">/, "its view keys are the i-prefixed ones");
   assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
   assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");

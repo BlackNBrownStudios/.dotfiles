@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+mod fields;
+
 pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
@@ -419,13 +421,7 @@ impl Registry {
     /// first in key order, which may not be `project_repo_path`'s (file order): compare two
     /// answers of this, never one with the shell's.
     pub fn repo_path(&self, name: &str) -> Option<&str> {
-        let repo = self
-            .tracker(name)
-            .and_then(|t| t.get("repo"))
-            .and_then(Value::as_str)
-            .filter(|r| !r.is_empty())
-            .unwrap_or(name);
-        self.paths_of(repo).next()
+        self.paths_of(self.repo_name(name)).next()
     }
 
     /// The host of forge `forge` (`forges.<forge>`); None when the
