@@ -2,7 +2,8 @@
 //! Why: #7484 deleted agentctl-inbox-triage while the private inbox-triage.conf COMMAND and agentctl-project-index
 //! still ran it, and the inbox sweep exited 127 from its merge until the private half landed (2026-12-29). #7562 did
 //! the same from `.config/shared-hooks`: it deleted archive-stale-plans.sh while plan-archive.conf ran it, and the
-//! 04:15 run exited 127 (2026-12-30, ar-12479), so every public dir a private file runs a command from is read. A
+//! 04:15 run exited 127 (2026-12-30, ar-12479), so both public command dirs are read, and every private file that can
+//! run one: a runner conf's COMMAND, a shell script under `.local`, `.config` or `.claude`, and a systemd unit. A
 //! crate's bin is a tracked `.local/bin` link into its target, so a path either repo still has is never missing. A path
 //! the PR adds is read too: a private PR that calls it is red at the public base, so the pair reads as checked both ways
 //! and the public PR lands first, its private half next, never the private half first onto a command not yet live.
@@ -12,9 +13,11 @@ use std::path::Path;
 
 use super::{cut, fail, git, Gate};
 
-/// The private paths read for callers: runner confs (their COMMAND lines) and the shell scripts under `.local`.
+/// The private paths read for callers: runner confs (their COMMAND lines), the shell scripts under SCRIPTS and the
+/// systemd units under UNITS (their Exec lines source and run shared-hooks scripts).
 const CONFS: &str = ".config/agentctl/";
-const SCRIPTS: &str = ".local/";
+const SCRIPTS: [&str; 3] = [".local/", ".config/", ".claude/"];
+const UNITS: &str = ".config/systemd/";
 
 /// The dirs a private file runs a public command from: `.local/bin` by PATH, `.config/shared-hooks` by `$HOME` path.
 const COMMANDS: [&str; 2] = [".local/bin/", ".config/shared-hooks/"];
@@ -73,12 +76,18 @@ pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate
     }
     let at = private.display().to_string();
     // gate: none
-    let files = git(&["-C", &at, "ls-files", "--", CONFS, SCRIPTS])
-        .or_else(|e| fail("overlay", format!("listing the private callers: {e}")))?;
+    let mut args = vec!["-C", &at, "ls-files", "--"];
+    args.extend(SCRIPTS);
+    let files =
+        git(&args).or_else(|e| fail("overlay", format!("listing the private callers: {e}")))?;
     let mut out = Vec::new();
     for rel in files.lines() {
         let conf = rel.starts_with(CONFS) && rel.ends_with(".conf");
-        if !conf && (!rel.starts_with(SCRIPTS) || is_doc(rel)) {
+        let unit = rel.starts_with(UNITS)
+            && [".service", ".timer", ".path"]
+                .iter()
+                .any(|x| rel.ends_with(x));
+        if !conf && is_doc(rel) {
             continue;
         }
         let text = match std::fs::read_to_string(private.join(rel)) {
@@ -88,7 +97,7 @@ pub(super) fn missing(public: &Path, private: &Path, changed: &[String]) -> Gate
             // gate: none
             Err(e) => return fail("overlay", format!("reading private {rel}: {e}")),
         };
-        if !conf && !shell(rel, &text) {
+        if !conf && !unit && !shell(rel, &text) {
             continue;
         }
         for path in &lost {

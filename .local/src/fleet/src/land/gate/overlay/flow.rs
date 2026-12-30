@@ -463,14 +463,26 @@ fn a_head_that_deletes_a_shared_hooks_script_a_private_conf_still_runs_is_refuse
         CONF,
         "COMMAND=\"$HOME/.config/shared-hooks/tool.sh --yes\"\n",
     );
+    // Review of ar-12479: a skill script and a systemd unit source shared-hooks scripts too.
+    let (skill, unit) = (
+        ".claude/skills/lab/regen.sh",
+        ".config/systemd/user/agentctl@.service",
+    );
+    f.private_main_has(skill, ". \"$HOME/.config/shared-hooks/tool.sh\"\n");
+    f.private_main_has(
+        unit,
+        "ExecStart=/bin/bash -c '. %h/.config/shared-hooks/tool.sh; exec x'\n",
+    );
     f.head_deletes(".config/shared-hooks/tool.sh");
     let why = f.refused();
-    assert!(
-        why.contains(&format!(
-            "calls: private {CONF} runs .config/shared-hooks/tool.sh"
-        )),
-        "{why}"
-    );
+    for caller in [CONF, skill, unit] {
+        assert!(
+            why.contains(&format!(
+                "calls: private {caller} runs .config/shared-hooks/tool.sh"
+            )),
+            "{why}"
+        );
+    }
 }
 
 #[test]
