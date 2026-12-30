@@ -229,8 +229,9 @@ archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C
 # hunks.<base|head>.<file's basename> beside them, that file's own (nothing when absent: no readable
 # hunk, which counts as near). The call must carry the merge base, or the diff fails.
 # --name-only (the files a reviewed head's merges moved: ancestry's reviewed_files_kept): the files of the PR, so a merge the
-# author resolved by hand changes a file the review read; base.diff: the files HEAD and the base differ by (nothing when absent)
-diff) case "$*" in *' --name-only '*)
+# author resolved by hand changes a file the review read; base.diff: the files HEAD and the base differ by (nothing when absent).
+# <merge base> HEAD is catch-up's own_files, which head.files below answers.
+diff) case "$*" in *' 5eedbase5eedbase HEAD') ;; *' --name-only '*)
   case "${*: -1}" in origin/main) cat "$NOTES_FIXTURE/base.diff" 2>/dev/null ;; *) echo .local/lib/judge.sh ;; esac; exit 0 ;; esac
   case "$*" in *' -U0 '*)
   case "$*" in *' 5eedbase5eedbase '*) ;; *) exit 1 ;; esac
