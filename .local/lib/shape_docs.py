@@ -51,7 +51,7 @@ def paragraphs(text):
     return [tuple(p) for p in out]
 
 
-def measure(text, para_cap):
+def doc_size(text, para_cap):
     """(words, words past the paragraph cap summed over every paragraph, line of the longest paragraph)."""
     paras = paragraphs(text)
     past = sum(max(0, n - para_cap) for _, n in paras)
@@ -67,8 +67,8 @@ def doc_hits(files, base, head, cwd, blob):
         caps = doc_caps(conf, path)
         if caps is None:
             continue
-        words, past, line = measure(blob(head, path, cwd), caps[1])
-        was_words, was_past, _ = measure(blob(base, was_path, cwd), caps[1])
+        words, past, line = doc_size(blob(head, path, cwd), caps[1])
+        was_words, was_past, _ = doc_size(blob(base, was_path, cwd), caps[1])
         if words > caps[0] and words > was_words:
             hits.append(('Doc', path, f'{path} doc {was_words}->{words} words, over {caps[0]}: cut as much as the change adds, '
                          'or move a topic to its own doc and link it'))
@@ -88,7 +88,7 @@ def over_docs(ref, cwd, git, blob):
     for path in r.stdout.split('\0'):
         caps = doc_caps(conf, path)
         if caps:
-            words, past, _ = measure(blob(ref, path, cwd), caps[1])
+            words, past, _ = doc_size(blob(ref, path, cwd), caps[1])
             if words > caps[0] or past:
                 out.append((words, past, path))
     return sorted(out, key=lambda o: (-o[0], o[2]))
