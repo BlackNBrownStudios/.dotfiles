@@ -486,6 +486,7 @@ mod tests {
         mapped(&s, &scratch, &dir);
         quiet(&s);
         s.real("git");
+        let once = |needle: &str| assert_eq!(s.count(needle), 1, "{:?}", s.log());
         let said = takeover_branch("t-tk-1", "lab:s1", &item(""), "running", "limit", 3);
         let short = &head[..12];
         assert_eq!(
@@ -494,32 +495,12 @@ mod tests {
                 "takeover queue item t-tk-1 (branch work at {short}, try 1 of 3)"
             )))
         );
-        assert_eq!(
-            s.count(&format!(
-                "agent-queue set t-tk-1 salvage=work@{head} takeover_tries=1"
-            )),
-            1,
-            "{:?}",
-            s.log()
-        );
-        assert_eq!(
-            s.count("agent-queue move t-tk-1 queued --end limit --cause takeover --if running"),
-            1,
-            "{:?}",
-            s.log()
-        );
-        assert_eq!(
-            s.count("not on origin/main; requeued from it (takeover 1 of 3)"),
-            1,
-            "{:?}",
-            s.log()
-        );
-        assert_eq!(
-            s.count(&format!("--item t-tk-1 --sha {head} --by fleet-dispatch")),
-            1,
-            "{:?}",
-            s.log()
-        );
+        once(&format!(
+            "agent-queue set t-tk-1 salvage=work@{head} takeover_tries=1"
+        ));
+        once("agent-queue move t-tk-1 queued --end limit --cause takeover --if running");
+        once("not on origin/main; requeued from it (takeover 1 of 3)");
+        once(&format!("--item t-tk-1 --sha {head} --by fleet-dispatch"));
         // NEGATIVE CONTROL: spent tries, or a head this checkout cannot see, take nothing over
         let n = s.count("agent-queue");
         assert_eq!(

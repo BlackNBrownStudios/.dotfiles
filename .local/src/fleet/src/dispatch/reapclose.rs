@@ -289,7 +289,7 @@ pub(super) fn settle_closed(
     };
     unstuck(slug);
     if let Some(decision) = decision {
-        return cancel_as_done(slug, sess, it, pr, st, end, &decision);
+        return cancel_as_done(slug, it, sess, pr, st, end, &decision);
     }
     let why = if end.is_empty() { "stopped" } else { end };
     let w = [slug, "done", "--status", "failed", "--end", why, "--if", st];
@@ -312,8 +312,8 @@ pub(super) fn settle_closed(
 /// settle_closed's decided close: the adopt item is cancelled as done, None when the queue refused the move.
 fn cancel_as_done(
     slug: &str,
-    sess: &str,
     it: &Value,
+    sess: &str,
     pr: &str,
     st: &str,
     end: &str,
