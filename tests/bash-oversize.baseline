@@ -55,7 +55,6 @@
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
 .local/bin/hub-figure 75
-.local/bin/lessons 596
 .local/bin/machine-mode 142
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
@@ -66,7 +65,6 @@
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
-.local/bin/quarantine-expiry 200
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
 .local/bin/sessions 725

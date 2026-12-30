@@ -158,10 +158,6 @@ fn empty_objects(objects: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn last_line(s: &str) -> &str {
-    s.trim_end().rsplit('\n').next().unwrap_or("")
-}
-
 /// None when `repo` is intact, else the line saying why.
 fn check(repo: &str) -> Option<String> {
     let mut cmd = Command::new("git");
@@ -176,7 +172,10 @@ fn check(repo: &str) -> Option<String> {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr).into_owned();
-            return Some(format!("{repo}: git cannot open it: {}", last_line(&err)));
+            return Some(format!(
+                "{repo}: git cannot open it: {}",
+                crate::sms::read::last_line(&err)
+            ));
         }
         Err(e) => return Some(format!("{repo}: git cannot open it: {e}")),
     };
