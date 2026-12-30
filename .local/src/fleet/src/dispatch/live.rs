@@ -94,21 +94,30 @@ fn parked(dir: &Path, sess: &str, sids: &str) -> bool {
 
 /// The rows that hold units or load, then the ones whose session is alive.
 fn live_held(c: &Call) -> Result<i32, String> {
+    let dispatch = match need(c, "--runner")? {
+        "dispatch" => true,
+        "other" => false,
+        r => return Err(format!("{}: --runner {r} is not dispatch or other", c.op)),
+    };
+    lines(live_lines(c, dispatch, &c.stdin_text()?)?)
+}
+
+/// live-held's lines over `sessions` (item_sessions' lines), the runner's own (`dispatch`) or the
+/// others', with the flags of live-held but `--runner`.
+pub(super) fn live_lines(c: &Call, dispatch: bool, sessions: &str) -> Result<Vec<String>, String> {
     let me = crate::hosts::this_host();
     let snap = c.flag("--snap").unwrap_or_default();
-    lines(
-        held_rows(c)?
-            .into_iter()
-            .filter(|r| {
-                let key = format!("{}|{}|{}", r.host, r.server, r.sess);
-                match (r.host.is_empty() || r.host == me, asked(snap, &key)) {
-                    (false, Some(rc)) => rc != 1,
-                    _ => super::hostlive::session_live(&r.server, &r.sess, &r.host),
-                }
-            })
-            .map(|r| r.line)
-            .collect(),
-    )
+    Ok(held_rows(c, dispatch, sessions)?
+        .into_iter()
+        .filter(|r| {
+            let key = format!("{}|{}|{}", r.host, r.server, r.sess);
+            match (r.host.is_empty() || r.host == me, asked(snap, &key)) {
+                (false, Some(rc)) => rc != 1,
+                _ => super::hostlive::session_live(&r.server, &r.sess, &r.host),
+            }
+        })
+        .map(|r| r.line)
+        .collect())
 }
 
 /// The rc a pass already asked for `key` (`<host>|<server>|<session>`), a line of `--snap`.
@@ -129,12 +138,7 @@ struct Row {
     line: String,
 }
 
-fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
-    let dispatch = match need(c, "--runner")? {
-        "dispatch" => true,
-        "other" => false,
-        r => return Err(format!("{}: --runner {r} is not dispatch or other", c.op)),
-    };
+fn held_rows(c: &Call, dispatch: bool, sessions: &str) -> Result<Vec<Row>, String> {
     let mut held = Held {
         dispatch,
         parked: Path::new(need(c, "--parked")?),
@@ -150,7 +154,7 @@ fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
         held.harnesses = harness_map(need(c, "--harnesses")?);
         held.freed = read(c)?.map(|d| freed_items(&d)).unwrap_or_default();
     }
-    Ok(c.stdin_text()?
+    Ok(sessions
         .lines()
         .filter_map(|l| held.row(l))
         .map(|r| {
@@ -165,6 +169,18 @@ fn held_rows(c: &Call) -> Result<Vec<Row>, String> {
         .collect())
 }
 
+/// live-held's flags, which headroom takes too.
+pub(super) const FLAGS: &[&str] = &[
+    "--runner",
+    "--parked",
+    "--profiles",
+    "--run-types",
+    "--harnesses",
+    "--file",
+    "--since",
+    "--snap",
+];
+
 pub(super) const OPS: &Ops = &[
     ("live-counts", &["--file", "--since"], 0, |c| {
         lines(
@@ -175,25 +191,11 @@ pub(super) const OPS: &Ops = &[
                 .collect(),
         )
     }),
-    (
-        "live-held",
-        &[
-            "--runner",
-            "--parked",
-            "--profiles",
-            "--run-types",
-            "--harnesses",
-            "--file",
-            "--since",
-            "--snap",
-        ],
-        0,
-        live_held,
-    ),
+    ("live-held", FLAGS, 0, live_held),
 ];
 
 /// The document a call names, unless it is older than the call's `--since`.
-fn read(c: &Call) -> Result<Option<Value>, String> {
+pub(super) fn read(c: &Call) -> Result<Option<Value>, String> {
     let since = c.flag("--since").map(|_| int(c, "--since")).transpose()?;
     Ok(document(Path::new(need(c, "--file")?), since))
 }

@@ -9,7 +9,6 @@ paths:
   - ".local/src/fleet/**"
   - ".local/src/agent-run/**"
   - ".config/systemd/user/**"
-  - ".config/fleet-bench/**"
   - ".config/claude-acct/**"
   - ".claude/hooks/stop-post.d/90-session-spend.sh"
   - ".claude/hooks/stop-post.d/91-item-open.sh"

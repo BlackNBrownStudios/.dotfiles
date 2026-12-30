@@ -1,4 +1,4 @@
-//! headroom.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
+//! The depth 1 reads over the runner state (plan P217): the count of passes whose
 //! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
 //! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs. The

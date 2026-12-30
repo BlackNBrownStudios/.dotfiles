@@ -3,7 +3,7 @@
 //! bash reaches them through `fleet-dispatch store <op>` (cli); a verb whose bash is gone runs
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
 //! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
-//! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
+//! tag a requeue stamps (scope); the ladder's verbs (ladder, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans, its asks' holds askhome and the items it cannot settle stuck; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
 //! Where an item runs: which repos the forge bot may push to (grants), the memory and thread room of a
@@ -19,7 +19,6 @@ pub mod approved;
 pub mod askhome;
 pub mod board;
 pub mod brief;
-pub mod canary;
 pub mod candidates;
 pub mod cli;
 pub mod closers;
@@ -31,6 +30,7 @@ pub mod feed;
 pub mod fill;
 pub(crate) mod grants;
 pub(crate) mod greenreap;
+pub mod headroom;
 pub mod held;
 pub mod heldrows;
 pub mod holding;

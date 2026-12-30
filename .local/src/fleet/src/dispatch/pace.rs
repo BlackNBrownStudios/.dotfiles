@@ -4,7 +4,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
-//! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
+//! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (row-facts.sh starved_run)
 //! units-on --host H < live_runs          the run units the `<item> <weight> [host]` lines hold on H, empty for this machine (pace.sh)
 //! acct-rows                               `claude-acct room --json`'s answer, empty when it gave none (pace.sh acct_rows)
 //! acct-pick [--floor NAME] < rows        the account a start spends from `claude-acct room --json`: `<past pace 0|1> <dir>`, else rc 1 and `<unread>\x1f<why>`, rc 2 when the rows have no accounts (pace.sh)

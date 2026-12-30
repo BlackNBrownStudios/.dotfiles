@@ -37,6 +37,15 @@ fn runs(status: &str, conclusion: &str) -> String {
     )
 }
 
+/// `gh run view --json jobs -q .jobs`: each (name, conclusion, the first step that did not succeed).
+fn jobs(list: &[(&str, &str, &str)]) -> String {
+    let each: Vec<String> = list
+        .iter()
+        .map(|(n, c, step)| format!(r#"{{"name":"{n}","conclusion":"{c}","steps":[{{"name":"Set up job","conclusion":"success"}},{{"name":"{step}","conclusion":"{c}"}}]}}"#))
+        .collect();
+    format!("[{}]", each.join(","))
+}
+
 /// The read of the head's earlier queue removals (headred), before the enqueue.
 const PRIOR: &str = "isInMergeQueue timelineItems";
 /// The head's first check suite, its push to the forge: removals from here on are this head's.
@@ -395,7 +404,10 @@ fn a_head_the_queue_removed_on_failed_checks_since_its_push_is_not_enqueued_agai
     let s = Script::new();
     s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
     s.ok(RUNS, &runs("completed", "failure"));
-    s.ok(JOBS, "shell tests (unit, 3)\n");
+    s.ok(
+        JOBS,
+        &jobs(&[("shell tests (unit, 3)", "failure", "Run tests")]),
+    );
     let (rc, line) = queued();
     assert_eq!(rc, 1);
     assert!(line.starts_with("#42 left main's merge queue on failed checks at this head (01234567, removed at 2026-12-15T00:30:00Z; run 9, failed: shell tests (unit, 3)): enqueued again it tests the same code"), "{line}");
@@ -403,7 +415,7 @@ fn a_head_the_queue_removed_on_failed_checks_since_its_push_is_not_enqueued_agai
     assert!(s
         .log()
         .iter()
-        .any(|l| l.starts_with("gh run view 9 ") && l.contains(RED_JOBS)));
+        .any(|l| l.starts_with("gh run view 9 ") && l.contains(".jobs")));
 }
 
 /// Every workflow on merge_group runs per entry: a passed skill-lint run newer than the failed tests run is no excuse.
@@ -413,7 +425,10 @@ fn a_removal_is_refused_on_any_of_its_entrys_runs_not_only_the_newest() {
     s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
     let runs = r#"[{"databaseId":12,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"success","createdAt":"2026-12-15T00:02:00Z"},{"databaseId":11,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure","createdAt":"2026-12-15T00:01:00Z"},{"databaseId":10,"headBranch":"gh-readonly-queue/main/pr-42-aaaa","status":"completed","conclusion":"failure","createdAt":"2026-12-14T23:00:00Z"}]"#;
     s.ok(RUNS, runs);
-    s.ok("gh run view 11 ", "shard (unit, 7)\n");
+    s.ok(
+        "gh run view 11 ",
+        &jobs(&[("shard (unit, 7)", "failure", "Run tests")]),
+    );
     let (rc, line) = queued();
     assert_eq!(rc, 1);
     assert!(
@@ -433,15 +448,44 @@ fn a_timed_out_job_is_read_as_red_not_infra() {
     let s = Script::new();
     s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
     s.ok(RUNS, &runs("completed", "failure"));
-    s.ok(JOBS, "shard (integ, 2)\n");
-    let (rc, _) = queued();
+    s.ok(
+        JOBS,
+        &jobs(&[("shard (integ, 2)", "timed_out", "Run tests")]),
+    );
+    let (rc, line) = queued();
     assert_eq!(rc, 1);
-    let read = s
-        .log()
-        .into_iter()
-        .find(|l| l.starts_with("gh run view 9 "))
-        .unwrap();
-    assert!(read.contains(r#".conclusion == "timed_out""#), "{read}");
+    assert!(line.contains("run 9, failed: shard (integ, 2)"), "{line}");
+}
+
+/// ar-12081: #7345 run 52595474957, job 162749126405 failed at checkout (a GitHub fetch stall), so it is no red of the
+/// code and the head gets its one more enqueue; a job that failed past checkout in the same run still refuses.
+#[test]
+fn a_job_that_failed_at_checkout_is_no_code_red_ar_12081() {
+    let stalled = [
+        (
+            "shell tests (unit, 3)",
+            "failure",
+            "Run actions/checkout@v4",
+        ),
+        ("lint", "failure", "Checkout code"),
+    ];
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    s.ok(RUNS, &runs("completed", "failure"));
+    s.ok(JOBS, &jobs(&stalled));
+    s.ok("gh pr merge", "");
+    reads(&s, &[MERGED]);
+    assert_eq!(queued(), (0, String::new()));
+    assert_eq!(s.count("gh pr merge"), 1);
+
+    let mixed = [stalled[0], ("shard (unit, 7)", "failure", "Run tests")];
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    s.ok(RUNS, &runs("completed", "failure"));
+    s.ok(JOBS, &jobs(&mixed));
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(line.contains("run 9, failed: shard (unit, 7))"), "{line}");
 }
 
 #[test]
@@ -470,7 +514,7 @@ fn one_removal_whose_run_failed_no_job_enqueues_once_more() {
     let s = Script::new();
     s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
     s.ok(RUNS, &runs("completed", "cancelled"));
-    s.ok(JOBS, "\n");
+    s.ok(JOBS, "[]");
     s.ok("gh pr merge", "");
     reads(&s, &[MERGED]);
     assert_eq!(queued(), (0, String::new()));

@@ -100,6 +100,7 @@ fn put_item(r: &mut Row, i: &Item) {
     r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
+    r.lands = i.lands_word(chrono::Utc::now().timestamp());
     if let Some((label, url)) = i.pr_link() {
         r.pr_ref = Some(label);
         r.pr_url = url;

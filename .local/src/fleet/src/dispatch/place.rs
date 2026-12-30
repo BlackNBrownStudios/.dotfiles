@@ -91,6 +91,11 @@ impl Table {
         })
     }
 
+    pub(crate) fn set(&mut self, map: &str, name: &str, value: &str) {
+        let m = self.maps.entry(map.into()).or_default();
+        m.insert(name.into(), value.into());
+    }
+
     pub fn get(&self, map: &str, name: &str) -> Option<&str> {
         self.maps.get(map)?.get(name).map(String::as_str)
     }
@@ -563,13 +568,6 @@ pub(crate) mod tests {
         t.set("room", "here", "3 0 40 1 its memory");
         t.set("kit", "here", "claude srt claude-lazer");
         t
-    }
-
-    impl Table {
-        pub(crate) fn set(&mut self, map: &str, name: &str, value: &str) {
-            let m = self.maps.entry(map.into()).or_default();
-            m.insert(name.into(), value.into());
-        }
     }
 
     #[test]

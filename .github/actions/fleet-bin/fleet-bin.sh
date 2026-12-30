@@ -40,7 +40,6 @@ inputs() {
 .config/agent-ask
 .config/agent-panel
 .config/agent-stores/stores.json
-.config/fleet-bench/canary-harvest.json
 .config/machine-mode/levels
 .config/machine-mode/modes
 .config/priority/priorities.json
