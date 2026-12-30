@@ -139,11 +139,10 @@ pub fn note(c: &Card) -> Section {
         .iter()
         .map(|h| Part::line(h.full(), Tone::Plain))
         .collect();
-    parts.extend(
-        s.rows
-            .iter()
-            .map(|f| Part::labelled(f.label.full(), f.value.full(), Tone::Plain)),
-    );
+    parts.extend(s.rows.iter().map(|f| Part::Field {
+        label: f.label.full().into(),
+        runs: vec![Run::new(f.value.full(), Tone::Plain)],
+    }));
     Section {
         id: NOTE,
         head: head("Agent note", None, Tone::Plain, &projects::note_says(c)),

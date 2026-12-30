@@ -64,7 +64,7 @@ pub fn page(
     for l in wrap(&unled, " ", w) {
         out.push(clip_line(Line::styled(l, p.warn()), w));
     }
-    out.extend(wrap_spans(t.status(&f.who, p), w, 0));
+    out.extend(wrap_spans(t.status(&f.who, p), w));
     // The table's head is its first line; the selected row is under it.
     let sel = (!rows.is_empty()).then(|| out.len() + 1 + t.sel.min(rows.len() - 1));
     out.extend(who_table(&rows, t, p, now, w, f.who.is_empty()));

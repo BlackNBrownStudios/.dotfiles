@@ -62,22 +62,15 @@ impl Draw<'_> {
         out
     }
 
-    /// A line as page.js draws it: one of dim runs is a caption, cut to one row; one with a
-    /// plain figure is body text, and one wider than the pane wraps between words, a labelled
-    /// line's further lines under its words. A line that fits keeps its own spacing.
+    /// A line as page.js draws it, one wider than the pane wrapped between words; a caption (all
+    /// dim runs) and a labelled line keep to one row (Flow's facts), as a `Field` wraps under its
+    /// label. A line that fits keeps its own spacing.
     fn body(&self, runs: &[Run]) -> Vec<Line<'static>> {
         let spans = self.runs(runs);
         let wide = spans.iter().map(|s| fit::len(&s.content)).sum::<usize>() > self.w;
-        if self.w == 0 || !wide || runs.iter().all(|r| r.tone == Tone::Dim) {
+        if self.w == 0 || !wide || runs[0].tone == Tone::Dim {
             return vec![self.line(spans)];
         }
-        let label = runs.len() > 1 && runs[0].tone == Tone::Dim;
-        let hang = if label {
-            fit::len(runs[0].text.full()) + 1
-        } else {
-            0
-        }
-        .min(self.w / 2);
         let words = runs.iter().flat_map(|r| {
             let style = self.style(r.tone);
             r.text
@@ -85,7 +78,7 @@ impl Draw<'_> {
                 .split_whitespace()
                 .map(move |w| Span::styled(format!(" {w}"), style))
         });
-        fit::wrap_spans(words.collect(), self.w, hang)
+        fit::wrap_spans(words.collect(), self.w)
     }
 
     /// A keyed fold opens by its reader's key; one with no key draws open.

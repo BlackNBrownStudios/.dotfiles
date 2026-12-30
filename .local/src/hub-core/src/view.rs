@@ -128,7 +128,7 @@ pub enum Part {
     /// A label and its words: the terminal wraps the words under a column of labels, the web
     /// draws a label-value line.
     Field {
-        label: &'static str,
+        label: String,
         runs: Vec<Run>,
     },
     /// The terminal's keys for the section; the web clicks instead.

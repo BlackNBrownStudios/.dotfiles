@@ -53,11 +53,12 @@ const NOTE = { headline: shown("note", "landed it"), rows: [{ label: shown("chip
 // hub_core::view's parts as serde sends them.
 const vrun = (text, tone = "plain", href) => ({ text: shown("note", text), tone, ...(href ? { href } : {}) });
 const vline = (...runs) => ({ kind: "line", runs });
+const vfield = (label, ...runs) => ({ kind: "field", label, runs });
 const vhead = (name, o = {}) => ({ name: shown("title", name), tone: "plain", ...o });
 const sec = (id, head, parts) => ({ id, head, parts });
 // The card's Agent note section (hub_core::page::view::note) for NOTE written 2026-11-05.
 const NOTE_SEC = sec("p-note", vhead("Agent note", { says: shown("note", "model-written, 2026-11-05") }), [
-  vline(vrun("landed it")), vline(vrun("Done", "dim"), vrun("the arena (#9).")), vline(vrun("Needs you", "dim"), vrun("cut at the cap and then the rest of the line"))]);
+  vline(vrun("landed it")), vfield("Done", vrun("the arena (#9).")), vfield("Needs you", vrun("cut at the cap and then the rest of the line"))]);
 
 const card = (o) => ({
   profile: "bnb", name: "demo", stage: "alpha", version: "v0.1.0", goal: shown("note", "ship the menu"),
@@ -288,7 +289,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(css, /span\.bad, \.cline a\.bad \{ color: var\(--b-needs\); \}/);
   assert.match(act, /3h  PR      #7 opened: &lt;menu&gt;<\/div><div class="cline"><span class="muted">\+3 older<\/span><\/div>/);
   // The note is the card's: who wrote it, its headline, each labelled line with its uncut words.
-  assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="cline muted">model-written, 2026-11-05<\/div><div class="cline cbody">landed it<\/div><div class="cline cbody"><span class="muted">Done<\/span> the arena \(#9\)\.<\/div>/);
+  assert.match(act, /id="sec-p-note">Agent note<\/h2><div class="cline muted">model-written, 2026-11-05<\/div><div class="cline cbody">landed it<\/div><div class="cline"><b>Done<\/b> the arena \(#9\)\.<\/div>/);
   assert.doesNotMatch(act, /cut at the cap\.\.\./, "the cap's cut is not drawn where the full text is");
 });
 

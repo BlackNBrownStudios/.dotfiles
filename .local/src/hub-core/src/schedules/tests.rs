@@ -914,7 +914,7 @@ mod the_page {
         );
         let runs = parts
             .iter()
-            .filter(|x| matches!(x, Part::Field { label: "Run", .. }))
+            .filter(|x| matches!(x, Part::Field { label, .. } if label == "Run"))
             .count();
         assert_eq!(runs, 2, "two runs open");
         assert!(

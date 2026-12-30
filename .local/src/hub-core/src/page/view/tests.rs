@@ -57,7 +57,7 @@ fn card() -> Card {
 /// Each line's runs as (words, tone, link).
 fn runs<'a>(s: &'a Section) -> Vec<Vec<(&'a str, Tone, Option<&'a str>)>> {
     let line = |p: &'a Part| match p {
-        Part::Line { runs } => runs
+        Part::Line { runs } | Part::Field { runs, .. } => runs
             .iter()
             .map(|r| (r.text.full(), r.tone, r.href.as_deref()))
             .collect(),
@@ -133,12 +133,10 @@ fn the_note_says_who_wrote_it_then_its_headline_and_labelled_lines() {
         runs(&s),
         [
             vec![("landed it", Tone::Plain, None)],
-            vec![
-                ("Done", Tone::Dim, None),
-                ("the arena (#9).", Tone::Plain, None)
-            ]
+            vec![("the arena (#9).", Tone::Plain, None)]
         ]
     );
+    assert!(matches!(&s.parts[1], Part::Field { label, .. } if label == "Done"));
     let empty = note(&Card::default());
     assert_eq!(empty.head.unwrap().says.unwrap().full(), "none");
     assert!(empty.parts.is_empty());

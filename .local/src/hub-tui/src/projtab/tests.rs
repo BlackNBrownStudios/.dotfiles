@@ -267,23 +267,25 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
 
 #[test]
 fn a_long_note_line_wraps_under_its_label() {
-    // The deleted hand-drawn Activity wrapped its lines; pagedraw wraps body text the same way.
+    // The deleted hand-drawn Activity wrapped its lines; a note row is a Field, so pagedraw
+    // wraps its words under the label column.
     let mut c = fixture().cards[0].clone();
     c.status.rows[0].value = Shown::note("one two three four five six seven eight nine ten");
-    let l: Vec<String> = described(&c, &a_page(), "activity", Palette { no_color: true }, 30)
+    let l: Vec<String> = described(&c, &a_page(), "activity", Palette { no_color: true }, 40)
         .iter()
         .map(plain)
         .collect();
     let at = l
         .iter()
-        .position(|x| x.starts_with("Done one"))
+        .position(|x| x.trim_start().starts_with("Done "))
         .expect("the Done line");
     assert_eq!(
-        l[at..at + 3],
+        l[at..at + 4],
         [
-            "Done one two three four five",
-            "     six seven eight nine ten",
-            "Needs you nothing."
+            "  Done           one two three four five",
+            "                 six seven eight nine",
+            "                 ten",
+            "  Needs you      nothing."
         ]
     );
 }
@@ -323,7 +325,7 @@ fn each_inner_tab_draws_its_own_part_and_rows_leaves_the_body_to_the_rows() {
     for s in [
         "SHIPPED  none yet",
         "  7d: 1 commit (1 red on CI)\nPRs: the origin is not GitHub\n14:02  commit  fix(web): keep the cart (#12)  CI red\n+3 older",
-        "AGENT NOTE  model-written, 2026-11-05\nlanded the cards\nDone the arena (#9).\nNeeds you nothing.",
+        "AGENT NOTE  model-written, 2026-11-05\nlanded the cards\n  Done           the arena (#9).\n  Needs you      nothing.",
     ] {
         assert!(act.contains(s), "{s} in {act}");
     }

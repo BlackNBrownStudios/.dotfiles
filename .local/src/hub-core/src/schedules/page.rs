@@ -166,13 +166,16 @@ fn ran(u: &Ran, now: i64) -> Part {
     if !u.url.is_empty() {
         runs.push(Run::link("Open run", u.url.clone()));
     }
-    Part::Field { label: "Run", runs }
+    Part::Field {
+        label: "Run".into(),
+        runs,
+    }
 }
 
 /// The open row: its status, then each part that has anything to say, the older runs folded.
 fn detail(r: &Schedule, now: i64) -> Section {
-    let field = |label, text: &str| Part::Field {
-        label,
+    let field = |label: &str, text: &str| Part::Field {
+        label: label.into(),
         runs: vec![Run::new(text, Tone::Plain)],
     };
     let mut parts = vec![];
