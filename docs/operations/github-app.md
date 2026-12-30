@@ -56,7 +56,7 @@ The hour the budget ran out (2026-11-13 05:35Z to 06:35Z, 4,651 calls, all on th
 | `fleet-sessions` | 300 | 287 of them `repo view` for the default branch, now kept an hour |
 | `gh-run-wait` | 202 | one `run view` a minute per waiting session |
 
-The gate pollers were the largest; unity-core-playground#4156 deleted them, and its PRs now land through `agent-land` on the Unity tests check.
+The gate pollers were the largest; unity-core-playground#4156 deleted them, and its PRs now land through `kblab land merge` on the Unity tests check.
 
 The reserve has held since it landed (2026-11-13 19:04Z): on 2026-11-14 the budget dipped under it once (03Z, 58 deferred reads) and no night logged a 403. The day still spent 3,000 to 5,100 an hour, so it runs close. The top callers on the user token that day:
 
