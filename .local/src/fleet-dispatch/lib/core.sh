@@ -405,7 +405,7 @@ reads_here() {
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
-# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one);
+# 2 and a line when `holder` names none, or this machine (its own lapsed record, as hosts::lease_holder reads one);
 # 2 and an `unreadable:` line when ssh to the holder fails (rc 255), naming the cause fleet_ssh_why reads
 # from fleet-hosts' or ssh's own line, which goes to stderr first. A one-way worker always fails: hp-victus
 # logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey refusal and rc 255

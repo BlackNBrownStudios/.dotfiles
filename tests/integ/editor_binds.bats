@@ -31,7 +31,7 @@ setup() {
   [ "$n" -ge 20 ] || fail "parsed only $n root bindings from .tmux.conf -- the parser broke"
   # And it must resolve a binding this file does not otherwise touch, so the parser is
   # proved against something stable rather than only against its own subject.
-  assert_equal "$(bind_for C-g)" 'display-popup -E -w 100% -h 100% "$HOME/.local/src/tmux/fleet.sh"'
+  assert_equal "$(bind_for C-g)" 'display-popup -E -w 100% -h 100% "$HOME/.local/bin/fleet-view"'
 }
 
 # ── The editor keys ──────────────────────────────────────────────────────────

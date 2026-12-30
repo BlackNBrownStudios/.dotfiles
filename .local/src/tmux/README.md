@@ -19,8 +19,8 @@ and `tests/unit/panel_lib.bats` enforce it, so a panel that skips the convention
 | `agent-panel` (Rust) | `Prefix+g` | View/select Claude agent windows (`agent-panel next` jumps to the next needing attention). `ctrl-n` starts a new Claude in a fresh worktree of the selected agent's repo (`wt new --claude`); `--query` opens it already filtered. Cross-platform binary; see `../agent-panel/`. |
 | `tags.sh` | `Prefix+t` / `Prefix+w` | Tag windows important/pinned/agent or group them, and favourite a session (`Prefix+t f`); also on PATH as `tmux-tags` |
 | `muxpoon` (submodule, `../muxpoon/`) | `Prefix+a` / `M-1`..`M-4` / `Prefix+e` | Window slots, its own public repo: `Prefix+a` pins this window to the next slot (again unpins), so two windows of one session take two slots. `M-1`..`M-4` jump to a slot on any server, and a slot whose window has closed lands on its session; `Prefix+e` opens the list in `$EDITOR` to reorder or unpin; `Esc` or `q` saves and closes. `.tmux.conf` keeps the list in `~/.local/state/tmx/harpoon`, and it survives a kill-server. Also on PATH as `muxpoon`. |
-| `projects.sh` | `Prefix+p` | Full screen, like `Prefix+g`. Every profile's projects, main ones first (drafts behind `d`), each with its stage, open count and urgent count. The selected project's card and open rows show on the right (`hub --once --tab 'projects <profile>/<name>'`); `ctrl-/` moves the preview below, hides it, brings it back. `1`-`9`, Enter or `o` opens that project's rows under its card on the hub Projects tab (`hub tab projects <profile>/<name>`), where its tasks are added, moved, edited, rewaved and closed. `e` opens the sheet in the hub notes nvim (`tmx open hub <sheet>`). `a`, `g` and `c` reach the repo the project lives in (`project_repo_path`, project-map.json): its agents (`agent-panel --query`), its session (`sessionizer.sh <repo>`), or a new Claude in a fresh worktree (`wt new --claude`); a notes-only project says it has no repo. `n` new, `s` stage, `x` archive. `/` searches. Also nvim `<leader>np`. |
-| `fleet.sh` | `Prefix+C-g` | The headless layer `agent-panel` structurally cannot see: agentctl runners, sentinel watches, pending asks, and agents living in OTHER sessions (agent-panel only finds agents owning a pane in the current session). It is the place to act (start, stop or restart a runner, answer an ask, open a journal); the hub board shows the same runners, watches and asks read-only, so it stays. |
+| `projects-finder` (Rust, `.local/src/fleet/src/projects_finder`) | `Prefix+p` | Full screen, like `Prefix+g`. Every profile's projects, main ones first (drafts behind `d`), each with its stage, open count and urgent count. The selected project's card and open rows show on the right (`hub --once --tab 'projects <profile>/<name>'`); `ctrl-/` moves the preview below, hides it, brings it back. `1`-`9`, Enter or `o` opens that project's rows under its card on the hub Projects tab (`hub tab projects <profile>/<name>`), where its tasks are added, moved, edited, rewaved and closed. `e` opens the sheet in the hub notes nvim (`tmx open hub <sheet>`). `a`, `g` and `c` reach the repo the project lives in (`project_repo_path`, project-map.json): its agents (`agent-panel --query`), its session (`sessionizer.sh <repo>`), or a new Claude in a fresh worktree (`wt new --claude`); a notes-only project says it has no repo. `n` new, `s` stage, `x` archive. `/` searches. Also nvim `<leader>np`. |
+| `fleet-view` (Rust, `.local/src/fleet/src/fleet_view/`) | `Prefix+C-g` | The headless layer `agent-panel` structurally cannot see: agentctl runners, sentinel watches, pending asks, and agents living in OTHER sessions (agent-panel only finds agents owning a pane in the current session). It is the place to act (start, stop or restart a runner, answer an ask, open a journal); the hub board shows the same runners, watches and asks read-only, so it stays. |
 | `hub` | `Prefix+i` (Home tab), window `hub:board` | Every hub board as one Rust app (`.local/src/hub-tui`), a tab per board in `hub_core::layout` order (`hub tabs` lists them; the TUI digits skip Daily, which `hub tab daily` opens, see the hub-tui README Keys table). `Prefix+i` lands on the Home tab: it runs `tmx board` (`hub tab home`, then `tmx goto hub hub:board`), which rebuilds the window if it was killed. Digits inside reach the other tabs. `q` in hub closes the window and shows the one before it. The board's data is written by systemd timers (`fleet-state.timer` runs `fleet-sessions tick` every minute, `day-log.timer` runs `day-log snapshot` every 5), so nothing depends on the window being open. Usage, keys and troubleshooting: `.local/src/hub-tui/README.md` |
 | `claude-status` | Status bar | Agent status in the tmux status line: a fleet crate front, `.local/src/fleet/src/claude_status.rs` |
 
@@ -58,7 +58,7 @@ tmux-tags protected -t @66             # exit 0 if pinned/important
 tmux-tags gather --tag group:work --into work   # a tag is a group
 ```
 
-`wind-down.sh` refuses to kill a window tagged `pinned` or `important`.
+`wind-down` refuses to kill a window tagged `pinned` or `important`.
 
 Tags are **server-lifetime only** - they do not survive `tmux kill-server` or a
 reboot. That is deliberate; for windows that should come back tagged, declare
@@ -377,7 +377,7 @@ breaking all three at once.
 | `wt --list` | every worktree on the machine, TSV |
 | `wt` (no verb) | an fzf picker over that list. Typed, not bound to a key. |
 
-**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `wt_state`, which runs the same two checks as `wt_reap_reason` each pass and stores nothing. `WT_GC_STATES` in `lib/worktree-state.sh` lists the same words, and `tests/unit/worktree/*.bats` fails when this table and that list differ.
+**Worktree states.** `wt gc` gives every entry under `~/.worktrees` one state word from `agent-core wt state`, which runs the same two checks as `agent-core wt reap-reason` each pass and stores nothing. `agent-core wt gc-states` (`GC_STATES` in `.local/src/fleet/src/wt/state.rs`) lists the same words, and `tests/unit/worktree/*.bats` fails when this table and that list differ.
 
 | state | what it is | gc does | left by |
 |---|---|---|---|
@@ -387,7 +387,7 @@ breaking all three at once.
 | `held` | nobody in it, and its work is not landed: dirty, unpushed, unmerged with no upstream, a submodule worktree lives off it, or `git status` fails there (a broken submodule `.git`) | keeps it and names it every night; a dispatched run whose session is gone is archived by `fleet-dispatch reap` once its item leaves running and waiting (a review item's tree is tried once per run); once it has gone `HOLD_DAYS` (7) unchanged the `gc` runner's `worktree-gc` step runs `wt archive` on it, up to `WORKTREE_CAP` a night (it keeps a tree whose bundle holds a foreign history, listed as `archive kept`) | `wt archive` (`wt revive <bundle>` restores it), or the human |
 | `not-a-worktree` | a symlink, a main checkout, a dir with no `.git` holding more than caches, or a `.git` git cannot resolve | skips it, and does not count it as held | the human |
 
-An idle prompt is not a claim. `wt new --detach` opens a session at a prompt, and an agent that works in the tree from its own window never closes it. `gc` closes a worktree's session through `tmux-close` when every pane is dead or a shell with no child, no client is attached, nothing was typed, printed or attached for `WT_IDLE_DAYS` (1), and neither a running queue item nor a park names it. Then it judges the tree again: landed work is reaped, unlanded work is `held`. `wt gc -n` lists these as `would close`.
+An idle prompt is not a claim. `wt new --detach` opens a session at a prompt, and an agent that works in the tree from its own window never closes it. `gc` closes a worktree's session through `tmux-close` when every pane is dead or a shell with no child, no client is attached, nothing was typed, printed or attached for a day (`IDLE_SECS` in `wt/state.rs`), and neither a running queue item nor a park names it. Then it judges the tree again: landed work is reaped, unlanded work is `held`. `wt gc -n` lists these as `would close`.
 
 Three shapes are not work, so they never make a tree `held`: a submodule left on an older commit its remote has, a submodule cloned but never checked out whose commit its remote has (a recycle checks it out), and srt placeholders, the empty files (`.profile`, `.mcp.json`, `.idea` ...) that srt (sandbox-runtime) makes as bwrap mount points and leaves behind when it dies uncleanly. The placeholder names are read from srt's own package; `reap` and a recycle delete placeholders before git removes or switches the tree.
 
@@ -418,7 +418,7 @@ waived. Its outcome lands in `~/.agent/wt/done.log`, since by then there is nowh
 print it.
 
 Run from a Claude session in its own worktree session, `wt done` does not schedule the kill
-itself: it arms the wind-down below (`wind-down.sh arm --session`), because a timed kill
+itself: it arms the wind-down below (`wind-down arm --session`), because a timed kill
 lands mid-turn, before that session's Stop hooks have run. The Stop pipeline fires it last
 and the outcome lands in `~/.agent/spin-down/fire.log`. A pane in another session, the
 keybinding and a plain shell take the timed kill above.
@@ -450,7 +450,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 
 - `git lfs checkout` with no paths walks every file in the tree, even when nothing changed. Given paths, it touches only those. Which files to pass comes from `git diff --name-only <old> HEAD` in each submodule, with the HEADs snapshotted before `submodule update`.
 - `git submodule update` counts a commit as present only when a ref reaches it (`rev-list <commit> --not --all`); having the object in the store is not enough. A local fetch into `FETCH_HEAD` changes nothing; it has to land on a ref.
-- That ref is `refs/wt/main` and never `refs/remotes/*`, because `wt_submodule_pushed` reads "on a remote ref" as "pushed", and a commit borrowed from the main checkout is not known to be pushed.
+- That ref is `refs/wt/main` and never `refs/remotes/*`, because `agent-core wt submodule-pushed` reads "on a remote ref" as "pushed", and a commit borrowed from the main checkout is not known to be pushed.
 - Every worktree has its own submodule object store (agent-1: 88 MB unity-core, 48 MB asset-library). Sharing one through `objects/info/alternates` would be faster still, but a `gc` in the main checkout could then delete objects the worktrees depend on, so step 7 copies instead.
 - In step 3 a slot with a live tmux session is skipped by asking tmux (45ms) before the git work check (~1s a slot, `git status` across the 150k-file submodule). With agent-1 to 9 live, that ordering was the whole silent wait.
 
@@ -459,8 +459,8 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | symptom | cause | fix |
 |---|---|---|
 | Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `wt_next_slot` (below) |
-| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`wt_merged_heads_warm`), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `wt_next_slot` on the worker (below) |
-| A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `wt_walk_heads`, the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
+| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`agent-core wt scan-warm`, into the scan file `WT_SCAN_FILE` names), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `wt_next_slot` on the worker (below) |
+| A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `walk_heads` (`.local/src/fleet/src/wt/merged.rs`), the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
 | Pane sits on `fetching and checking out...` for 20s or more | bare `git lfs checkout` over asset-library | fixed in #456 and #460 |
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |
 | `Pseudo-terminal will not be allocated because stdin is not a terminal.` | `RequestTTY yes` under `Host *` in `~/.ssh/config`; printed once per git-over-ssh connection | harmless and adds no time; still open |
@@ -475,7 +475,7 @@ Run these from the repo's main checkout. The slot search is read-only:
 
 ```bash
 bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
-main=$(wt_main_repo .); repo=$(wt_repo_name "$main")
+main=$(main_checkout .); repo=$(panel_session_name "$main")
 s=$(date +%s%3N); c=$(wt_slot_candidates "$repo" "$main"); echo "scan $(( $(date +%s%3N)-s ))ms"
 s=$(date +%s%3N); wt_next_slot "$repo" "$main" "$c"; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
 ```

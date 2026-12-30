@@ -29,11 +29,16 @@ const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.lab
 const VIEW_CTL = {};
 const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
 
+// A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed
+// the columns after it off a 1400px page: it may break after a dot inside it, never after a closing one.
+const dotted = (s) => esc(s).replace(/\.(?=\S)/g, ".<wbr>");
+
 // A pill's hue by its cell's tone: plain and dim are grey.
 const PILL_LEVEL = { ok: "ok", warn: "warn", bad: "bad" };
 
 // A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
-// hover when cut, then the runs and the control after it.
+// hover when cut, then the runs and the control after it (before it when it leads, alone when
+// sole). A column that wraps may break a dotted name after each dot.
 function viewCell(c, col) {
   // A state word (hub_core::view::Col::pill) is ui.md rule 4's soft pill in its tone's hue.
   if (col.pill) return `<td>${c.v && c.v !== "-" ? statePill(c.v, PILL_LEVEL[c.tone] || "") : esc(c.v)}</td>`;
@@ -41,10 +46,13 @@ function viewCell(c, col) {
   const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
-  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : esc(c.v);
+  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : col.flex ? dotted(c.v) : esc(c.v);
   const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
   const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
-  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}${more}${c.ctl ? viewCtl(c.ctl, true) : ""}</td>`;
+  const ctl = c.ctl ? viewCtl(c.ctl, true) : "";
+  // A sole control (a setting's editor) shows the value itself; a lead one goes before it.
+  const body = c.ctl?.sole ? ctl : c.ctl?.lead ? `${ctl} ${v}${more}` : `${v}${more}${ctl}`;
+  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${body}</td>`;
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
@@ -69,7 +77,7 @@ function viewRow(r, cols, order) {
 
 // A table's labels for tblHead. Its columns are drawn in the description's order (a cut puts its
 // key column first), each one the view's summary carries.
-const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : ""]]));
+const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : "", !!c.named]]));
 
 // A table's rows under its head, or its empty words, then what it leaves out. `under(r, n)` is
 // what the tab draws below a row across its n columns (an opened row's detail).
@@ -80,7 +88,7 @@ function viewRows(t, under = () => "") {
   if (!t.rows.length) return "";
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
-  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
+  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols.map((c) => ({ ...c, role: c.lead ? "lead" : "" })) };
   return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 
@@ -113,16 +121,19 @@ function viewTable(t) {
   return head + `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(viewSummary(t), () => viewRows(t))}</div></div>`;
 }
 
+// A chart's axis figure by its unit (hub_core::view::Unit; absent is usd).
+const VIEW_UNIT = { usd: (v) => usd(v), ms: (v) => `${Math.round(v)} ms`, count: String, hours: (v) => (v < 10 ? v.toFixed(1) : Math.round(v)) + " h", none: () => "" };
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
 // its key (data-vk on the chart).
 function viewChart(c) {
-  const cols = c.bars.map((b, i) => ({
-    key: b.key, tip: shownFull(b.tip), label: i % c.every === c.every - 1 || i === c.bars.length - 1 ? b.bar_label : "",
+  const bars = c.phone && isPhone() ? c.bars.slice(-c.phone) : c.bars;
+  const cols = bars.map((b, i) => ({
+    key: b.key, tip: shownFull(b.tip), label: i % c.every === c.every - 1 || i === bars.length - 1 ? b.bar_label : "",
     segs: b.none ? [] : b.segs.map((s) => ({ v: s.v, color: viewHue(s.hue) })),
   }));
   const key = c.legend.length ? " " + legend(c.legend.map((s) => [shownFull(s.name), viewHue(s.hue)])) : "";
   const go = c.go ? ` data-vchart="${esc(c.go)}"${c.seek ? ` data-vseek="${esc(c.seek)}"` : ""}` : "";
-  return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: usd })}</div></div>`;
+  return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: VIEW_UNIT[c.unit || "usd"] })}</div></div>`;
 }
 
 // A form part (hub_core::view::Form): its dialog, mounted once and drawn from the description, its

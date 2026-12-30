@@ -25,7 +25,7 @@ setup() {
 teardown() { ui_teardown; }
 
 @test "at 144 columns the widest row is one line with its urgent count whole, and every key shows" {
-  TM_WIDTH=144 TM_HEIGHT=31 tmux_start "$REPO_ROOT/.local/src/tmux/projects.sh"
+  TM_WIDTH=144 TM_HEIGHT=31 tmux_start "$REPO_ROOT/.local/src/target/release/projects-finder"
   wait_until 'screen_has "PROJECT-CARD"'
   screen_has '123 open  !11'
   screen_lacks '↳'
