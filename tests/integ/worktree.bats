@@ -423,7 +423,7 @@ EOS
   WT_NEW_CMD="$long" run "$WT" new --server lab --detach -c "$MAIN"
   assert_success
   assert_called 'tmux -L lab new-session -ds repo-agent-1'
-  assert_called 'wt\ run'
+  assert_called 'wt run'
   [ "$(wc -c < "$NOTES_FIXTURE/calls.log")" -lt 4000 ] || fail "the command rode on the tmux command line"
   f=$(ls "$HOME"/.local/state/wt/cmd/cmd.*)
   assert_equal "$(stat -c %a "$f")" 600
