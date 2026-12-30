@@ -6,8 +6,8 @@ login has no memory cap of its own, so the builds filled the worker's 6G user sl
 killed 12 logins and 2 agent sessions. 2026-12-29 15:15-15:21 (ar-11404): sessions on razer-laptop ran
 `cargo check` and `cargo test` of the hub crates in their own scopes at once, 3.7 GiB each, the 20G slice
 reached 14.5 GiB of agent scopes alone, and systemd-oomd killed agent-web, sentinel and one session.
-`.local/bin/build-run <cmd>` takes the host's one build slot, waits for room in the slice and caps the
-build at it (.local/lib/build-scope.sh).
+`.local/bin/build-run <cmd>` starts the build once the host has the room and a build job for it, and caps
+the build at its share (.local/lib/build-scope.sh).
 
 Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked as shell code (env,
 `sh -c`, `;`, `&&`, nested ssh, and the wrappers in WRAPPERS), runs a cargo verb in BUILDS or a rustc
@@ -32,20 +32,20 @@ RUSTC_READS = ("-V", "-vV", "--version", "-h", "--help", "--print", "--explain")
 # Commands that run the command after their own options. forge-guard's walker drops env, sudo and nohup itself.
 WRAPPERS = {"nice", "ionice", "chrt", "taskset", "timeout", "stdbuf", "setsid", "systemd-run", "systemd-inhibit"}
 MSG = (
-    "remote-build-guard: `{what}` on {host} would run outside the host's build slot with no memory cap, and "
+    "remote-build-guard: `{what}` on {host} would run outside the host's build admission with no memory cap, and "
     "builds sent there over ssh have filled its user slice and got agent sessions killed (2026-12-22). Put "
     "build-run right before the build: `~/.local/bin/build-run {use} ...`, with any `cd` before it and no "
-    "nice or systemd-run around it. It runs one build at a time per host, waits for memory and caps the build."
+    "nice or systemd-run around it. It starts a build when the host has memory and build jobs for it and caps it."
 )
 LOCAL_MSG = (
-    "remote-build-guard: `{what}` here would run in this session's own scope, outside the host's build slot, and "
+    "remote-build-guard: `{what}` here would run in this session's own scope, outside the host's build admission, and "
     "every session on this host shares one user slice capped at {cap} GiB: session builds side by side filled "
     "razer-laptop's slice and got agent sessions killed (2026-12-29). Put build-run right before the build: "
-    "`~/.local/bin/build-run {use} ...`, with any `cd` before it and no nice or systemd-run around it. It runs one "
-    "build at a time per host, waits for memory and caps the build."
+    "`~/.local/bin/build-run {use} ...`, with any `cd` before it and no nice or systemd-run around it. It starts a "
+    "build when the host has memory and build jobs for it and caps it."
 )
-# The slot is held until build-run's command exits, so a program left running under it would block every build there.
-RUN_MSG = " Then start the built binary without build-run, which holds the slot until its command exits."
+# A build's memory and jobs stay promised until build-run's command exits, so a program left running under it holds them.
+RUN_MSG = " Then start the built binary without build-run, which holds the build's memory and jobs until its command exits."
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 

@@ -531,7 +531,7 @@ pub fn srt_settings(profile: &Value, cwd: &Path, ro: &[String], rw: &[String]) -
     ])
 }
 
-/// The agy binary's name: harnesses/agy.sh runs it and it is jailed here.
+/// The agy binary's name: run/harness/agy.rs runs it and it is jailed here.
 pub fn agy_bin() -> String {
     env_set("AGY_BIN").unwrap_or_else(|| "agy".into())
 }
@@ -741,10 +741,7 @@ pub fn hold(cmd: &[String]) -> i32 {
     }
     let e = Command::new(program).args(args).exec();
     eprintln!("sandbox-hold: {program}: {e}");
-    match e.kind() {
-        std::io::ErrorKind::NotFound => 127,
-        _ => 126,
-    }
+    crate::exec_rc(&e)
 }
 
 #[cfg(test)]
