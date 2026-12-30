@@ -728,7 +728,7 @@ reap_steps() {
   # A queued item's merged GitHub PR goes to a headless agent-land, whose finish files its After deploy: steps (ar-12298).
   held=$(land_held) || :
   out=$(dispatch_store queued-merged --jobs "$REAP_PR_JOBS" --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --fields "$PR_STATE_JSON" ${held:+--held "$held"}) || rc=$?
-  [ -z "$out" ] || { printf '%s\n' "$out"; land_started_lines "$out"; }
+  [ -z "$out" ] || { printf '%s\n' "$out"; land_started "$out"; }
   [ "$rc" != 3 ] || REAP_WATCH_BUSY=0   # a close found a lock busy: the reap's next close waits for none
   pass_mark "reap queued-merged"
 }

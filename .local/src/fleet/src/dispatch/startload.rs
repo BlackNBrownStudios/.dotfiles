@@ -11,9 +11,9 @@
 
 use super::closers::{self, close_row, tell, Did};
 use super::headless::{self, Held, Land};
-use super::stuck::reap_stuck;
 use super::op::{item, text_out, Ops};
 use super::routing::{agent, last_thread, tagged};
+use super::stuck::reap_stuck;
 use super::sys::{self, split_ref, TOOL};
 use super::{key_text, ladder, locks, shell_text};
 use crate::call::{need, say, Call};
@@ -137,20 +137,9 @@ fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32,
         true => String::new(),
         false => closers::head_state(slug, &waited(&it)).unwrap_or_default(),
     };
-    // The start itself passed the load and hold gates, so a headless landing it hands off waits on none.
-    let ungated = Held {
-        why: "",
-        remote: false,
-    };
-    match start_merged(slug, &it, Some(&line), wait, &ungated) {
+    match start_merged(slug, &it, Some(&line), wait, &UNGATED) {
         Merged::GoOn => {}
-        Merged::Busy => return Ok(MERGED),
-        Merged::Landing(said) => {
-            if let Some(s) = said {
-                sys::logline(&format!("start: {s}"));
-            }
-            return Ok(MERGED);
-        }
+        Merged::Busy | Merged::Landing(_) => return Ok(MERGED),
         Merged::Closed(done, did) => {
             tell(slug, &done, did);
             return Ok(MERGED);
@@ -367,6 +356,12 @@ pub(super) enum Merged {
     Landing(Option<String>),
 }
 
+/// A start's gate for the headless landing it hands off: the start itself passed the load and hold gates.
+const UNGATED: Held<'static> = Held {
+    why: "",
+    remote: false,
+};
+
 /// reap_stuck's title for a merged PR agent-land never recorded; lib/settle.sh MERGE_UNRECORDED holds the same words,
 /// which its unstuck case matches (a test reads both).
 pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
@@ -443,6 +438,12 @@ pub(super) fn start_merged(
     if key_text(it, "state") != "held" && headless::takes(&pr, it) {
         return landed_merged(slug, it, &pr, &oid, held);
     }
+    close_merged(slug, it, &pr, &oid, wait)
+}
+
+/// start_merged's close of an item whose PR agent-land cannot take, or one held: `merged:` recorded, then done ok
+/// unless it moved since (`--if queued`), merged: put back on a refusal.
+fn close_merged(slug: &str, it: &Value, pr: &str, oid: &str, wait: &str) -> Merged {
     // Proven: the forge read each of these PRs merged just now.
     let set = ["set", slug, &format!("pr={pr}"), &format!("merged={oid}")];
     if sys::queue_quiet(sys::queue(&set).env("AQ_PR_PROVEN", "1")) != 0 {
@@ -638,11 +639,6 @@ mod tests {
         (s, it)
     }
 
-    const UNGATED: Held<'static> = Held {
-        why: "",
-        remote: false,
-    };
-
     /// ar-12298: the merge queue merged .dotfiles#6834 while its item sat requeued, the reap closed the item here, and
     /// agent-land's finish never filed its After deploy: step. A merged GitHub PR now goes to agent-land headless at
     /// its merge commit, whose finish records it, files its steps and closes the item; nothing here closes it.
@@ -655,7 +651,12 @@ mod tests {
             "{:?}",
             s.log()
         );
-        assert_eq!(s.count("agent-queue set x headless_land=abc "), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("agent-queue set x headless_land=abc "),
+            1,
+            "{:?}",
+            s.log()
+        );
         assert_eq!(
             s.count("agent-land 7 --repo o/r --item x"),
             1,
@@ -688,8 +689,18 @@ mod tests {
         s.on("agent-queue move x done", 1, "", "refused");
         let got = start_merged("x", &it, Some("MERGED abc"), "0", &UNGATED);
         assert!(matches!(got, Merged::GoOn), "{:?}", s.log());
-        assert_eq!(s.count("agent-queue set x pr=o/r#7 merged=abc"), 1, "{:?}", s.log());
-        assert_eq!(s.count("agent-queue move x done --status ok --if queued"), 1, "{:?}", s.log());
+        assert_eq!(
+            s.count("agent-queue set x pr=o/r#7 merged=abc"),
+            1,
+            "{:?}",
+            s.log()
+        );
+        assert_eq!(
+            s.count("agent-queue move x done --status ok --if queued"),
+            1,
+            "{:?}",
+            s.log()
+        );
         assert_eq!(s.count("systemd-run"), 0, "{:?}", s.log());
     }
 

@@ -30,7 +30,7 @@ own_parked_pr() {
   out=$(with_roster dispatch_store own-parked-pr --fields "$PR_STATE_JSON" --snap "$(pr_snap_line "$pr")" --validating "$val" "${gate[@]}" -- \
     "$1" "$2" "$4" "$5" "${6:-}" "${7:-}" "${8:-}" <<<"$3")
   [ -z "$pr" ] || unset 'PR_SNAP[$pr]'
-  land_started "$1" "$out"
+  land_started "$out"
   [ -z "$out" ] || printf '%s\n' "$out"
 }
 
@@ -41,7 +41,7 @@ headless_land() {
   local gate=() out rc=0
   land_gate gate "$2"
   out=$(dispatch_store headless-land "${gate[@]}" -- "$1" "$3" "$4" <<<"$2") || rc=$?
-  land_started "$1" "$out"
+  land_started "$out"
   [ -z "$out" ] || printf '%s\n' "$out"
   return "$rc"
 }
@@ -65,18 +65,9 @@ land_gate() {
 # (machine_why) or none. A merged PR has no lander to place on a worker, so reap_steps' queued-merged takes this alone.
 land_held() { fleet_paused && return 0; machine_why; return 1; }
 
-# land_started_lines <what a store op said> -- land_started for each item a line of it started headless.
-land_started_lines() {
-  local l
-  while IFS= read -r l; do [[ "$l" =~ ^landing\ queue\ item\ ([^ ]+)\ headless\ \( ]] && land_started "${BASH_REMATCH[1]}" "$l"; done <<<"$1"
-  return 0
-}
-
-# land_started <slug> <what the store op said> -- records a headless start in the pass's LAND_STARTED, which machine_why reads.
-land_started() {
-  [[ "$2" == *"landing queue item $1 headless ("* ]] && declare -p LAND_STARTED >/dev/null 2>&1 && LAND_STARTED[fleet-land-$1.service]=$EPOCHSECONDS
-  return 0
-}
+# land_started <what a store op said> -- records the headless start it names (one a call: queued-merged starts one a
+# pass) in the pass's LAND_STARTED, which machine_why reads.
+land_started() { [[ "$1" =~ landing\ queue\ item\ ([^ ]+)\ headless\ \( ]] && declare -p LAND_STARTED >/dev/null 2>&1 && LAND_STARTED[fleet-land-${BASH_REMATCH[1]}.service]=$EPOCHSECONDS; return 0; }
 
 # adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
 # A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
