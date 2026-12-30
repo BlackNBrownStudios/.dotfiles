@@ -90,10 +90,10 @@ const TASK_HEAVY = {
   },
 };
 
-// A heavy fold opened: read it once (a failed read reads again on the next open).
+// A heavy fold opened: read it once. The redraw that shows the answer fires `toggle` on the open
+// fold again, so a failed read stays until the reader shuts the fold (the toggle listener).
 async function taskOpen(k) {
-  const h = tkst.heavy[k];
-  if (h && !h.err) return;
+  if (tkst.heavy[k]) return;
   const at = k.indexOf(":"), kind = k.slice(0, at), ref = k.slice(at + 1);
   if (!TASK_HEAVY[kind]) return;
   tkst.heavy[k] = { wait: true };
@@ -129,7 +129,9 @@ const taskQ = queryTab("projects", {
 
 $("p-task").addEventListener("toggle", (e) => {
   const d = e.target, k = d.dataset?.k;
-  if (d.open && k && d.matches?.("details")) taskOpen(k);
+  if (!k || !d.matches?.("details")) return;
+  if (d.open) taskOpen(k);
+  else if (tkst.heavy[k]?.err) delete tkst.heavy[k];
 }, true);
 $("p-task").addEventListener("click", (e) => {
   const step = e.target.closest?.("[data-step]");

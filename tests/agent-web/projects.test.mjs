@@ -1482,3 +1482,17 @@ test("an opened transcript fold reads the session's newest events once", async (
   assert.match(vm.runInContext(`tkst.heavy["tx:s-1"].html`, ctx), /tkconvo/);
   vm.runInContext(`st.page = ""`, ctx);
 });
+
+test("a failed heavy read is not read again by the redraw's toggle, only after the fold is shut", async () => {
+  ctx.answers["/api/transcript?t=s-2&limit=60"] = "gone";
+  ctx.sent.length = 0;
+  vm.runInContext(`st.tab = "projects"; st.arg = "list"; st.page = "rows/ar-1"`, ctx);
+  const toggle = (open) => box("p-task").on.toggle[0]({ target: { open, dataset: { k: "tx:s-2" }, matches: () => true } });
+  const asked = () => ctx.sent.filter((r) => r.u.startsWith("/api/transcript?t=s-2")).length;
+  await vm.runInContext(`taskOpen("tx:s-2")`, ctx);
+  toggle(true); await settle();
+  assert.equal(asked(), 1, "the redrawn open fold does not read again");
+  toggle(false); toggle(true); await settle();
+  assert.equal(asked(), 2, "shut and opened again, it retries");
+  vm.runInContext(`st.page = ""`, ctx);
+});
