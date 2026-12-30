@@ -42,12 +42,15 @@ fn flags_ok(a: &Args) -> Result<(), i32> {
     Ok(())
 }
 
-/// `--phase P<n>[,P<m>]` as phase numbers: the commas spaces, a leading P cut.
+/// `--phase P<n>[,P<m>]` as phase numbers: the commas spaces, a leading P cut. A lettered sub-phase
+/// (`P236b`) keeps its letters.
 fn picked(raw: &str) -> Result<Vec<String>, i32> {
     let mut out = Vec::new();
     for w in raw.replace(',', " ").split_whitespace() {
         let n = w.strip_prefix(['P', 'p']).unwrap_or(w);
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        let digits = n.bytes().take_while(u8::is_ascii_digit).count();
+        let lettered = n.bytes().skip(digits).all(|b| b.is_ascii_lowercase());
+        if digits == 0 || !lettered {
             return Err(die(format!(
                 "--phase is a phase number, P<N> or <N>, not {w}"
             )));
@@ -83,6 +86,17 @@ fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
     };
     let body = hold::body(&f);
     hold::phase_brief(&body).is_some_and(|p| realpath_m(p) == realpath_m(plan))
+}
+
+/// The session's own plan file `~/.claude/plans/<item>.md` names `plan`'s path: it builds a phase of that
+/// plan though its item has no `plan:` field and no phase brief (ar-12109: a board-row brief "(P236)").
+fn own_plan_names(plan: &str) -> bool {
+    let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") else {
+        return false;
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    std::fs::read_to_string(format!("{home}/.claude/plans/{item}.md"))
+        .is_ok_and(|t| t.contains(plan))
 }
 
 /// Whether `plan` was modified after `started` (find -newermt).
@@ -268,9 +282,13 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     if let Err(rc) = run_retries(setup, &planf, &plan_row, &from, &picked) {
         return rc;
     }
-    // A --phase add from a session that works a phase of this plan is that session splitting its own
-    // phase, which it still works: its plan stays its own.
-    if !a.dry && !(!picked.is_empty() && own_phase_session(s, &planf)) {
+    // A session that works a phase of this plan and queues more of it is splitting its own phase, which it
+    // still works: its plan stays its own. It is that when its item says so (a --phase add) or its own plan
+    // file names the queued plan's path, with or without --phase.
+    if !a.dry
+        && !(!picked.is_empty() && own_phase_session(s, &planf))
+        && !own_plan_names(&realpath_m(&planf))
+    {
         own_plan_pointer(s, &realpath_m(&planf), &picked);
     }
     0
@@ -327,7 +345,9 @@ mod tests {
 
     #[test]
     fn a_phase_that_is_no_number_is_refused() {
+        assert_eq!(picked("P236b, 236c").unwrap(), ["236b", "236c"]);
         assert!(picked("PX").is_err());
+        assert!(picked("P2B").is_err());
         assert!(picked("P").is_err());
     }
 }
