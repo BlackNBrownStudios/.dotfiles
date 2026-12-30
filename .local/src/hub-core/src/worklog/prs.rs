@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::Gathered;
 use crate::boards;
 use crate::display::Shown;
-use crate::queue::{self, Item, State};
+use crate::queue::{self, Item};
 use crate::session_actions::Runner;
 use crate::tasks::{self, Row};
 
@@ -233,6 +233,7 @@ pub fn read(runner: &dyn Runner, daylog: &Path) -> Gathered {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::State;
     use crate::table::View;
     use crate::worklog::{within, Window};
     use chrono::Utc;

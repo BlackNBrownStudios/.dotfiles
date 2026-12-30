@@ -291,7 +291,6 @@ fn pr(r: &Row) -> Cell {
 mod tests {
     use super::*;
     use crate::display::Shown;
-    use crate::table::Row as _;
 
     fn row(slug: &str, stage: &str) -> Row {
         Row {
