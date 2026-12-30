@@ -69,11 +69,12 @@ fn pass_why(p: &Value) -> Value {
     }
 }
 
-/// The kind of a queued item's hold: `capture("^(hold:)?(?<k>[^ :(]+)").k // "held"`.
+/// The kind of a queued item's hold: `capture("^(hold[:/])?(?<k>[^ :/(]+)").k // "held"`, so a gate
+/// quoted in either spelling (`pr:o/r#7`, `pr/o/r/7`) is its kind.
 fn hold_kind(s: &str) -> &str {
     let run = |s: &str| -> usize {
         s.char_indices()
-            .find(|(_, c)| matches!(c, ' ' | ':' | '('))
+            .find(|(_, c)| matches!(c, ' ' | ':' | '/' | '('))
             .map_or(s.len(), |(i, _)| i)
     };
     if let Some(r) = s.strip_prefix("hold:").or_else(|| s.strip_prefix("hold/")) {
@@ -292,5 +293,9 @@ mod tests {
         assert_eq!(hold_kind("judge (2026)"), "judge");
         assert_eq!(hold_kind("hold: x"), "hold");
         assert_eq!(hold_kind("(x)"), "held");
+        // A gate quoted in the board spelling is its kind, as the colon one is.
+        assert_eq!(hold_kind("pr/o/r/7 not merged"), "pr");
+        assert_eq!(hold_kind("pr:o/r#7 not merged"), "pr");
+        assert_eq!(hold_kind("hold/gpu (since 2026)"), "gpu");
     }
 }
