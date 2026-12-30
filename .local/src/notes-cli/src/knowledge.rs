@@ -674,7 +674,6 @@ pub fn apply(
     let log_file = log_path(p, date);
     refuse_batch(&batch, gate, &log_file)?;
 
-    let mut changes = Vec::new();
     let mut out = Outcome {
         log: log_file.clone(),
         ..Default::default()
@@ -687,7 +686,7 @@ pub fn apply(
     // Domains first, so a page in the same batch can land in a domain it registers.
     let mut reg = registry::load(p)?;
     let domain_ops = batch.ops.iter().filter(|o| o.op == "domain");
-    for line in apply_domains(
+    let mut changes = apply_domains(
         p,
         log,
         domain_ops,
@@ -696,9 +695,7 @@ pub fn apply(
         dry_run,
         &mut out,
         &mut compiled,
-    )? {
-        changes.push(line);
-    }
+    )?;
 
     let rules = Rules {
         vocab: tag_vocab(reg.as_ref()),
@@ -710,6 +707,54 @@ pub fn apply(
     let mut warnings = Vec::new();
 
     let checked = verdicts(p, &batch.ops, started, &rules, &mut warnings);
+    changes.extend(apply_pages(
+        p,
+        checked,
+        &rules,
+        dry_run,
+        &mut out,
+        &mut compiled,
+        &mut warnings,
+    )?);
+
+    let items = items_of(&batch, gate);
+    let dispositions = settle(p, log, &items, &compiled, dry_run, &mut out)?;
+    let backfill = is_backfill(p, date);
+    let s = render_log(&batch, &changes, &warnings, &dispositions, &items, backfill);
+
+    if dry_run {
+        print!("{s}");
+    } else {
+        fs::create_dir_all(log_file.parent().unwrap())?;
+        md::write_atomic(&log_file, &s)?;
+        after_log(p, log, retired, &items, &compiled);
+        log.info("knowledge", &format!("{}: {}", batch.date, counts(&out)));
+    }
+    println!("{} -> {}", counts(&out), log_file.display());
+    Ok(out)
+}
+
+/// The batch's counts, as the log line and the closing line print them.
+fn counts(out: &Outcome) -> String {
+    format!(
+        "created {} updated {} rejected {} domains {} routed {}",
+        out.created, out.updated, out.rejected, out.domains, out.routed
+    )
+}
+
+/// Each checked page op: a rejection is counted and logged with its sources marked refused; an
+/// accepted one is recorded against its sources and, unless `dry_run`, written. Returns the
+/// log's change lines.
+fn apply_pages(
+    p: &Profile,
+    checked: Vec<(&Op, Result<PathBuf, String>)>,
+    rules: &Rules<'_>,
+    dry_run: bool,
+    out: &mut Outcome,
+    compiled: &mut Compiled<'_>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<String>> {
+    let mut changes = Vec::new();
     for (op, verdict) in checked {
         let file = match verdict {
             Ok(f) => f,
@@ -752,47 +797,22 @@ pub fn apply(
         } else {
             out.updated += 1;
         }
-        if dry_run {
-            continue;
+        if !dry_run {
+            write_page(p, op, &file)?;
         }
-        if op.op == "update" {
-            snapshot_original(p, &file)?;
-        }
-        if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        md::write_atomic(&file, &op.content)?;
     }
+    Ok(changes)
+}
 
-    let items = items_of(&batch, gate);
-    let dispositions = settle(p, log, &items, &compiled, dry_run, &mut out)?;
-    let backfill = is_backfill(p, date);
-    let s = render_log(&batch, &changes, &warnings, &dispositions, &items, backfill);
-
-    if dry_run {
-        print!("{s}");
-    } else {
-        fs::create_dir_all(log_file.parent().unwrap())?;
-        md::write_atomic(&log_file, &s)?;
-        after_log(p, log, retired, &items, &compiled);
-        log.info(
-            "knowledge",
-            &format!(
-                "{}: created {} updated {} rejected {} domains {} routed {}",
-                batch.date, out.created, out.updated, out.rejected, out.domains, out.routed
-            ),
-        );
+/// Write one accepted page, keeping the original of an updated one first.
+fn write_page(p: &Profile, op: &Op, file: &Path) -> Result<()> {
+    if op.op == "update" {
+        snapshot_original(p, file)?;
     }
-    println!(
-        "created {} updated {} rejected {} domains {} routed {} -> {}",
-        out.created,
-        out.updated,
-        out.rejected,
-        out.domains,
-        out.routed,
-        log_file.display()
-    );
-    Ok(out)
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    md::write_atomic(file, &op.content)
 }
 
 /// What follows a written log, each step a warning on failure: the log is the date's checkpoint, so

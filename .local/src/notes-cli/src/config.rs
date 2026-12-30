@@ -845,24 +845,40 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
             raw.profile.keys().cloned().collect::<Vec<_>>().join(", ")
         )
     })?;
+    let source = format!("{how} (config: {config_src})");
+    Ok(build_profile(&raw, rp, name, source))
+}
 
-    let root = expand_home(&rp.root);
-    let vault = expand_home(&raw.vault);
-    let join = |s: &str| -> PathBuf {
+/// A profile's path settings resolve against its root: `~` expands, an absolute path stays.
+struct Root(PathBuf);
+
+impl Root {
+    fn join(&self, s: &str) -> PathBuf {
         let p = expand_home(s);
         if p.is_absolute() {
             p
         } else {
-            root.join(s)
+            self.0.join(s)
         }
-    };
+    }
 
-    // An optional path setting, resolved as `join` does.
-    let opt = |v: &Option<String>| v.as_ref().map(|s| join(s));
-    let summaries = join(&rp.summaries);
+    /// An optional path setting, resolved as `join` does.
+    fn opt(&self, v: &Option<String>) -> Option<PathBuf> {
+        v.as_ref().map(|s| self.join(s))
+    }
+}
+
+/// Turn one raw profile into the resolved `Profile`.
+fn build_profile(raw: &RawConfig, rp: &RawProfile, name: String, source: String) -> Profile {
+    let at = Root(expand_home(&rp.root));
+    let root = at.0.clone();
+    let vault = expand_home(&raw.vault);
+    let summaries = at.join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
 
-    let backlog = opt(&rp.backlog).unwrap_or_else(|| join(&rp.daily).with_file_name("backlog.md"));
+    let backlog = at
+        .opt(&rp.backlog)
+        .unwrap_or_else(|| at.join(&rp.daily).with_file_name("backlog.md"));
 
     // The SCHEDULE: one file for every task with a time trigger, `[date]` (fires once,
     // consumed) or `(every:…)` (fires each cycle, kept).
@@ -870,20 +886,77 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     // It is its own file on purpose. A backlog is what has no time trigger; a
     // schedule is what does. Calling all three "backlogs" is what made the daily note's
     // footer list three links for two concepts.
-    let schedule =
-        opt(&rp.schedule).unwrap_or_else(|| join(&rp.daily).with_file_name("schedule.md"));
+    let schedule = at
+        .opt(&rp.schedule)
+        .unwrap_or_else(|| at.join(&rp.daily).with_file_name("schedule.md"));
 
-    // Which backlogs the daily-note footer links, in order. Known names map to their
-    // resolved paths; anything else is treated as a vault-relative path. Defaults to
-    // backlog + schedule.
-    // A label travels with each path. An unknown entry is a vault-relative path, and its
-    // label falls back to the file stem so a custom link is still self-describing.
+    Profile {
+        name,
+        source,
+        daily: at.join(&rp.daily),
+        refs: at.join(&rp.refs),
+        refs_rel: rp.refs.trim_end_matches('/').to_string(),
+        phone_heading: heading_name(&rp.phone_heading),
+        footer_links: footer_links(rp, &at, &backlog, &schedule),
+        // Sentinel watches (runtime paths OUTSIDE the vault; join honors absolute/~). Opt-in:
+        // `watches` unset disables the `## Watches` section. State dir defaults to the
+        // watch-companion runtime dir.
+        watches: at.opt(&rp.watches),
+        watches_state: at
+            .opt(&rp.watches_state)
+            .unwrap_or_else(|| home().join(".local/state/watch-companion")),
+        tag_scan: tag_scan(rp, &at, &backlog),
+        search_dirs: search_dirs(rp, &at, &vault),
+        backlog,
+        schedule,
+        rollup: rp.rollup.clone(),
+        index_orgs: rp.index_orgs.clone(),
+        continuous: summaries.join("continuous"),
+        monthly: summaries.join("monthly"),
+        summaries,
+        archive: at.join(&rp.archive),
+        zettel: at.join(&rp.zettel),
+        meetings: at
+            .opt(&rp.meetings)
+            .unwrap_or_else(|| root.join("meetings")),
+        index: at.join(&rp.index),
+        knowledge: at.join(&rp.knowledge),
+        projects: at.opt(&rp.projects),
+        // `<projects-dir>/../index.md` — e.g. lab/projects/current → lab/projects/index.md
+        project_index: at
+            .opt(&rp.projects)
+            .and_then(|d| d.parent().map(|p| p.join("index.md"))),
+        // Cross-org, so anchored to the vault rather than to this org's root. Every profile
+        // resolves the SAME two values.
+        board: vault.join(&raw.board),
+        ideas: vault.join(&raw.ideas),
+        outbox: vault.join(&raw.outbox),
+        vault,
+        captures: at.join(&rp.captures),
+        root,
+        log_file: state_dir.join("journal.log"),
+        state_dir,
+        intake_ledger: intake_ledger_dir(),
+    }
+}
+
+/// Which backlogs the daily-note footer links, in order. Known names map to their
+/// resolved paths; anything else is treated as a vault-relative path. Defaults to
+/// backlog + schedule.
+/// A label travels with each path. An unknown entry is a vault-relative path, and its
+/// label falls back to the file stem so a custom link is still self-describing.
+fn footer_links(
+    rp: &RawProfile,
+    at: &Root,
+    backlog: &Path,
+    schedule: &Path,
+) -> Vec<(String, PathBuf)> {
     let label_path = |n: &str| -> (String, PathBuf) {
         match n {
-            "backlog" => ("Backlog".into(), backlog.clone()),
-            "schedule" => ("Schedule".into(), schedule.clone()),
+            "backlog" => ("Backlog".into(), backlog.to_path_buf()),
+            "schedule" => ("Schedule".into(), schedule.to_path_buf()),
             other => {
-                let p = join(other);
+                let p = at.join(other);
                 let stem = p
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -893,91 +966,47 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
             }
         }
     };
-    let footer_links: Vec<(String, PathBuf)> = match &rp.footer_links {
+    match &rp.footer_links {
         Some(names) => names.iter().map(|n| label_path(n)).collect(),
         None => vec![label_path("backlog"), label_path("schedule")],
-    };
+    }
+}
 
-    // Sentinel watches (runtime paths OUTSIDE the vault; join honors absolute/~). Opt-in:
-    // `watches` unset disables the `## Watches` section. State dir defaults to the
-    // watch-companion runtime dir.
-    let watches = opt(&rp.watches);
-    let watches_state =
-        opt(&rp.watches_state).unwrap_or_else(|| home().join(".local/state/watch-companion"));
-
-    // Dirs scanned by `notes tags`. Explicit `tag_dirs` wins; otherwise derive a
-    // sensible default from existing paths (daily, captures, permanent, backlogs, knowledge).
-    let mut tag_scan: Vec<PathBuf> = if rp.tag_dirs.is_empty() {
-        let mut v = vec![join(&rp.daily), join(&rp.captures), join(&rp.zettel)];
-        v.push(backlog.clone()); // the FILE: its parent is the journal or org root
-        v.push(join(&rp.knowledge));
-        v
+/// Dirs scanned by `notes tags`. Explicit `tag_dirs` wins; otherwise derive a
+/// sensible default from existing paths (daily, captures, permanent, backlogs, knowledge).
+fn tag_scan(rp: &RawProfile, at: &Root, backlog: &Path) -> Vec<PathBuf> {
+    let dirs = if rp.tag_dirs.is_empty() {
+        vec![
+            at.join(&rp.daily),
+            at.join(&rp.captures),
+            at.join(&rp.zettel),
+            backlog.to_path_buf(), // the FILE: its parent is the journal or org root
+            at.join(&rp.knowledge),
+        ]
     } else {
-        rp.tag_dirs.iter().map(|s| join(s)).collect()
+        rp.tag_dirs.iter().map(|s| at.join(s)).collect()
     };
-    tag_scan.sort();
-    tag_scan.dedup();
-    tag_scan.retain(|d| d.exists());
+    existing_dirs(dirs)
+}
 
-    // Dirs searched by `notes find`. Explicit `search_dirs` wins; the default is the whole
-    // vault, so a note is found wherever it was filed. find.rs SKIP_DIRS drops the
-    // machine-written logs and boards, and its ranking keeps knowledge/ on top.
-    let mut search_dirs: Vec<PathBuf> = if rp.search_dirs.is_empty() {
-        vec![vault.clone()]
+/// Dirs searched by `notes find`. Explicit `search_dirs` wins; the default is the whole
+/// vault, so a note is found wherever it was filed. find.rs SKIP_DIRS drops the
+/// machine-written logs and boards, and its ranking keeps knowledge/ on top.
+fn search_dirs(rp: &RawProfile, at: &Root, vault: &Path) -> Vec<PathBuf> {
+    let dirs = if rp.search_dirs.is_empty() {
+        vec![vault.to_path_buf()]
     } else {
-        rp.search_dirs.iter().map(|s| join(s)).collect()
+        rp.search_dirs.iter().map(|s| at.join(s)).collect()
     };
-    search_dirs.sort();
-    search_dirs.dedup();
-    search_dirs.retain(|d| d.exists());
+    existing_dirs(dirs)
+}
 
-    Ok(Profile {
-        name,
-        source: format!("{how} (config: {config_src})"),
-        root: root.clone(),
-        daily: join(&rp.daily),
-        refs: join(&rp.refs),
-        refs_rel: rp.refs.trim_end_matches('/').to_string(),
-        backlog,
-        phone_heading: heading_name(&rp.phone_heading),
-        schedule,
-        footer_links,
-        watches,
-        watches_state,
-        rollup: rp.rollup.clone(),
-        index_orgs: rp.index_orgs.clone(),
-        continuous: summaries.join("continuous"),
-        monthly: summaries.join("monthly"),
-        summaries,
-        archive: join(&rp.archive),
-        zettel: join(&rp.zettel),
-        meetings: rp
-            .meetings
-            .as_ref()
-            .map(|s| join(s))
-            .unwrap_or_else(|| root.join("meetings")),
-        index: join(&rp.index),
-        knowledge: join(&rp.knowledge),
-        projects: rp.projects.as_ref().map(|s| join(s)),
-        // `<projects-dir>/../index.md` — e.g. lab/projects/current → lab/projects/index.md
-        project_index: rp
-            .projects
-            .as_ref()
-            .map(|s| join(s))
-            .and_then(|d| d.parent().map(|p| p.join("index.md"))),
-        // Cross-org, so anchored to the vault rather than to this org's root. Every profile
-        // resolves the SAME two values.
-        vault: vault.clone(),
-        board: vault.join(&raw.board),
-        ideas: vault.join(&raw.ideas),
-        outbox: vault.join(&raw.outbox),
-        captures: join(&rp.captures),
-        tag_scan,
-        search_dirs,
-        log_file: state_dir.join("journal.log"),
-        state_dir,
-        intake_ledger: intake_ledger_dir(),
-    })
+/// Sorted, deduplicated, and only the ones that exist.
+fn existing_dirs(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    dirs.sort();
+    dirs.dedup();
+    dirs.retain(|d| d.exists());
+    dirs
 }
 
 /// The per-host intake ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
