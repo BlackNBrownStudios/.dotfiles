@@ -638,10 +638,14 @@ mod tests {
         // the worktree wording (ar-12281): the main checkout was never trusted
         let repo = " Trust this repository?\n /home/u/dev/freelance\n Opened from /home/u/.worktrees/freelance-agent-1\n \u{276f} No, exit\n   Yes, I trust this repository\n";
         assert_eq!(trust_key(repo), Some("Down"));
-        let repo_picked = " Trust this repository?\n   No, exit\n \u{276f} Yes, I trust this repository\n";
+        let repo_picked =
+            " Trust this repository?\n   No, exit\n \u{276f} Yes, I trust this repository\n";
         assert_eq!(trust_key(repo_picked), Some("Enter"));
         // NEGATIVE CONTROL: a ready claude shows no prompt and takes no key
-        assert_eq!(trust_key("  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle)\n"), None);
+        assert_eq!(
+            trust_key("  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle)\n"),
+            None
+        );
     }
 
     fn stat(root: &Path, pid: &str, comm: &str, ppid: &str) {
