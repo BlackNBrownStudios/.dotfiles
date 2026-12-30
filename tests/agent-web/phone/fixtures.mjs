@@ -144,22 +144,34 @@ const flow = {
   },
 };
 
-// /api/flow/lanes: hub_core::flow::lanes, one row per live item with its minutes in each in-flight
-// step over 24h, longest in its current step first; a page of the shared table under the `l` keys.
-const FLOW_LANE_STEPS = ["queued", "running", "review"];
+// /api/flow/lanes: hub_core::flow::lanes `section`, one row per live item with its minutes in each
+// in-flight step over 24h, longest in its current step first, under a note on when the record was
+// read; a page of the shared table under the `l` keys.
 const LANE_TABLE = table(40, ["title", "project", "step", "here", "queued", "running", "review"], ["all"], { project: PROJECTS.slice(0, 3), step: ["on a PR", "running"] });
-const flowLanes = {
-  cols: ["up next", "running", "on a PR"].map((t) => shown("chip", t)), as_of: NOW - 600, unrecorded: 3, newer: 2, error: null,
-  ...paged({ rows: rows(LANE_TABLE.total, (i) => ({ slug: `item-${i}`, title: shown("title", TEXT[i % TEXT.length]), project: pick(PROJECTS, i), step: pick(FLOW_LANE_STEPS, i), label: shown("chip", pick(["up next", "running", "on a PR"], i)), here_min: 2000 - i * 40, min: [i * 7, 300 - i, i % 3 ? 900 : 0] })), table: LANE_TABLE }, "lanes"),
-};
+const fmin = (m) => (m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m` : `${Math.floor(m / 1440)}d${Math.floor((m % 1440) / 60)}h`);
+const LANE_COLS = [["title", "item", false, 24], ["project", "project"], ["step", "now"], ["here", "here", true], ["queued", "up next", true], ["running", "running", true], ["review", "on a PR", true]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+const flowLanes = (() => {
+  const p = paged({ rows: rows(LANE_TABLE.total, (i) => [
+    { v: TEXT[i % TEXT.length], href: `#flow/item-${i}` }, { v: pick(PROJECTS, i) }, { v: pick(["up next", "running", "on a PR"], i) }, { v: fmin(2000 - i * 40) },
+    ...[i * 7, 300 - i, i % 3 ? 900 : 0].map((m) => ({ v: m ? fmin(m) : "" }))]), table: LANE_TABLE }, "lanes");
+  const note = { kind: "line", runs: [{ text: shown("note", "As of 13:10: here is the whole stay, each stage the last 24h. 2 live items queued since then, 3 live items missing from the record."), tone: "dim" }] };
+  const t = { kind: "table", pre: "l", id: "flow-ln", hint: "search, or project:dotfiles step:running", view: p.table, cols: LANE_COLS, rows: p.rows.map((cells) => ({ cells })), empty: shown("note", "No live item in the record.") };
+  return { error: null, page: [{ id: "lanes", parts: [note, t] }] };
+})();
 
-// /api/flow/stats: hub_core::flow::stats, one row per main stage in rail order; a page of the
-// shared table under the `f` keys. A figure the snapshot lacks is null, drawn blank.
+// /api/flow/stats: hub_core::flow::stats `stages`, one row per main stage in rail order; a page of
+// the shared table under the `f` keys. A figure the snapshot lacks is blank.
 const STATS_TABLE = table(4, ["stage", "in", "out", "p50", "p90", "work", "share", "reason"]);
-const flowStats = {
-  error: null,
-  ...paged({ rows: rows(STATS_TABLE.total, (i) => ({ key: pick(["backlog", "queued", "running", "review"], i), label: shown("name", pick(["backlog", "up next", "running", "on a PR"], i)), in_24h: 40 - i * 3, out_24h: i ? 31 - i * 2 : null, wait_p50_min: 360 + i * 45, wait_p90_min: 1140 + i * 90, work_min: i ? 1500 * i : null, work_pct: i ? 30 + i * 5 : null, reason: i % 2 ? shown("note", pick(TEXT, i)) : null, reason_n: i % 2 ? 31 - i : null })), table: STATS_TABLE }, "stats"),
-};
+const STATS_COLS = [["stage", "stage"], ["in", "in 24h", true], ["out", "out 24h", true], ["p50", "wait p50", true], ["p90", "wait p90", true], ["work", "work held", true], ["share", "share", true], ["reason", "top reason", false, 20]]
+  .map(([key, name, num, flex]) => ({ key, name, ...(num && { num }), ...(flex && { flex }) }));
+const flowStats = (() => {
+  const p = paged({ rows: rows(STATS_TABLE.total, (i) => [
+    { v: pick(["backlog", "up next", "running", "on a PR"], i) }, { v: String(40 - i * 3) }, { v: i ? String(31 - i * 2) : "" }, { v: fmin(360 + i * 45) }, { v: fmin(1140 + i * 90) },
+    { v: i ? fmin(1500 * i) : "" }, { v: i ? `${30 + i * 5}%` : "" }, { v: i % 2 ? `${pick(TEXT, i)} ${31 - i}` : "", tone: "dim" }]), table: STATS_TABLE }, "stats");
+  const t = { kind: "table", pre: "f", id: "flow-st", hint: "search a stage or a reason", view: p.table, cols: STATS_COLS, rows: p.rows.map((cells) => ({ cells })), empty: shown("note", "No stage in the snapshot.") };
+  return { error: null, page: [{ id: "stages", parts: [t] }] };
+})();
 
 // Projects: hub_core::projects.
 const projects = {
