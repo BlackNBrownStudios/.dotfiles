@@ -9,7 +9,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  sandbox_agentctl_run   # the built Rust front, its data files linked beside it
+  RUN="$SANDBOX/bin/agentctl-run"
   mkdir -p "$HOME/.config/agentctl/roles" "$HOME/.config/agentctl/mcp" "$HOME/.config/agentctl/sandbox"
   printf '{"mcpServers":{}}\n' > "$HOME/.config/agentctl/mcp/none.json"
   role build yes yes yes none

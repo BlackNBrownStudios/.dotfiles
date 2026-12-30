@@ -75,53 +75,35 @@ const table = {
   facets: [],
 };
 const NOW = () => Math.round(Date.now() / 1e3);
-const drift = {
-  project: "binks", channel: "prod", id: "binks-prod", label: "prod binks-prod", where: "home-k3s", tag: "v2", status: "drift", status_text: { role: "chip", text: "drift" }, status_level: "bad", watch_level: "bad", level: "bad",
-  pinned: { value: "v2", source: "manifest" }, live: { value: "v1", source: "k8s", image: "reg/binks:v1", error: null },
-  pinned_text: { role: "sub", text: "v2" }, live_text: { role: "sub", text: "v1" }, telemetry_text: { role: "note", text: "0/1" }, deps_text: { role: "note", text: "unity-core v0.5.0" }, deps: ["unity-core"],
-  telemetry: [{ watch: "binks-probe", state: "TRIP", level: "bad", since: 1793942659 }], drift_since: 1793942659, probed_at: 1793942700,
-  prev_text: { role: "sub", text: "v0" }, last_deploy_text: { role: "note", text: "11-06 15:00 fail" }, deploy_level: "warn",
-  deploys: { source: "o/r", error: null, prev: "v0", last: { version: "v2", state: "fail", at: 1793942659 }, history: [
-    { version: "v2", state: "fail", at: 1793942659, url: "https://github.test/run/9" },
-    { version: "v1", state: "ok", at: 1793942000, url: "javascript:alert(1)" },
-  ] },
-};
-const unread = {
-  ...drift, channel: "beta", id: "binks-steam-beta", label: "beta binks-steam-beta", where: "steam", status: "unknown", status_text: { role: "chip", text: "not read" }, status_level: "warn", level: "warn",
-  pinned: { value: null, source: "tag" }, live: { value: null, source: "steam", image: null, error: { role: "note", text: "steam GetAppBetas failed" } },
-  pinned_text: { role: "sub", text: "-" }, live_text: { role: "sub", text: "?" }, telemetry: [], drift_since: null, deploys: { source: "o/r", error: null, prev: null, last: null, history: [] },
-};
-const binks = {
-  project: "binks", live_text: { role: "sub", text: "v1 prod" }, status: "drift", status_text: { role: "chip", text: "drift" }, level: "bad", checks: { says: { role: "note", text: "Partial outage: chat" }, level: "bad" }, channels_text: { role: "note", text: "1 drift, 1 not read" }, unread: 1,
-  last_deploy_text: { role: "note", text: "11-06 15:00 fail" }, deploy_level: "warn", channels: [drift, unread], lead: 1, others_text: { role: "note", text: "beta 1 not read" },
-  stage: "alpha", stage_text: { role: "note", text: "alpha: no alpha target deployed" }, stage_level: "warn", coverage_text: { role: "note", text: "prev 1/1, deployed 1/2 (1 none declared)" },
-  builds: [
-    { tag: "binks-v3", workflow: "Release builds", state_text: { role: "note", text: "in progress 12m" }, level: "ok", live: true, started_text: { role: "note", text: "11-11 16:20" }, ended_text: { role: "note", text: "-" }, url: "https://github.com/o/binks/actions/runs/30" },
-    { tag: "binks-v2", workflow: "Steam (binks)", state_text: { role: "note", text: "cancelled" }, level: "ok", live: false, started_text: { role: "note", text: "11-05 10:00" }, ended_text: { role: "note", text: "11-05 10:01" }, url: "javascript:alert(1)" },
-  ],
-  line: "release", released_text: { role: "note", text: "v2 11-05" }, history: [
-    { tag: "binks-v2", href: "#releases/apps/binks%2Fbinks-v2", version: "2", at: 1793900000, at_text: { role: "note", text: "11-05" }, prev: "binks-v1", prev_text: { role: "sub", text: "binks-v1" }, reached: [{ id: "binks-prod", channel: "prod", at: 1793942000, how: "deploy" }], reached_text: { role: "note", text: "binks-prod 11-06" }, prs: [12, 14], prs_text: { role: "note", text: "#12, #14" }, rows: ["agent-runtime:ar-7"], rows_text: { role: "note", text: "ar-7" } },
-    { tag: "binks-v1", href: "#releases/apps/binks%2Fbinks-v1", version: "1", at: 1793000000, at_text: { role: "note", text: "10-26" }, prev: null, prev_text: { role: "sub", text: "first tag" }, reached: [], reached_text: { role: "note", text: "not recorded" }, prs: [], prs_text: { role: "note", text: "none merged" }, rows: [], rows_text: { role: "note", text: "none merged" } },
-  ],
-};
 // A list as the server serves it (hub_core::table::Summary over one Row): every row on one page,
 // each column with the role its Row gives it.
 const served = (rows, keys, lead, glance = []) => ({ rows, table: {
   q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }],
   columns: keys.map((k) => ({ ...col(k), role: k === lead ? "lead" : glance.includes(k) ? "glance" : "" })), facets: [],
 } });
-// An app's three lists, as /api/releases?app= serves them (agent-web releases::TABLES).
-const tablesOf = (a) => ({
-  channels: served(a.channels, ["channel", "id", "live", "pinned", "status", "where"], "channel", ["live", "status", "where"]),
-  history: served(a.history, ["tag", "at", "prev", "reached", "prs", "rows"], "tag", ["at", "reached"]),
-  builds: served(a.builds, ["tag", "workflow", "state", "started", "ended"], "tag", ["state", "started"]),
-});
-const appData = (a) => data({ app: a, tables: tablesOf(a) });
 // The Apps page as hub_core::releases::page describes it (hub_core::view), tested in Rust for what
 // each line and cell says; these tests pin how releases.js wires it around the shared table.
 const note = (text) => ({ role: "note", text });
 const vrun = (text, tone = "plain", href) => ({ text: note(text), tone, ...(href ? { href } : {}) });
 const vline = (...runs) => ({ kind: "line", runs });
+// An app's page as /api/releases?app= serves it, hub_core::releases::page::app (tested in Rust for
+// what each line and cell says; these pin how releases.js wires it): its head, then its channels,
+// history and builds, each a table with its own view keys.
+const vtable = (pre, keys, lead, rows, title, says, empty) => ({ kind: "table", pre, id: "rel-" + pre, hint: "search",
+  head: { name: { role: "title", text: title }, count: String(rows.length), tone: "plain", ...(says ? { says: note(says) } : {}) },
+  view: served(rows, keys, lead).table, cols: keys.map((key) => ({ key, name: key })), rows: rows.map((cells) => ({ cells })), empty: note(empty) });
+const CHANNELS = vtable("rc", ["channel", "id", "live", "pinned", "status", "where"], "channel", [
+  [{ v: "prod" }, { v: "binks-prod" }, { v: "v1", tone: "bad" }, { v: "v2" }, { v: "drift", tone: "bad" }, { v: "home-k3s", tone: "dim" }],
+  [{ v: "beta" }, { v: "binks-steam-beta" }, { v: "?" }, { v: "-" }, { v: "not read", tone: "warn" }, { v: "steam GetAppBetas failed", tone: "warn" }],
+], "Channels", "1 drift, 1 not read", "No channel pins this app.");
+const APP_PAGE = [
+  { id: "app", head: { name: { role: "name", text: "binks" }, tone: "bad", says: note("v1 prod, drift") }, parts: [
+    { kind: "field", label: "Stage", runs: [vrun("alpha: no alpha target deployed", "warn")] }, { kind: "field", label: "Coverage", runs: [vrun("prev 1/1, deployed 1/2", "dim")] }] },
+  { id: "channels", parts: [CHANNELS, { kind: "fold", fold: { key: "rel-channel-detail" }, name: { role: "title", text: "Each channel's sides, deploys and watches" },
+    parts: [{ kind: "field", label: "Pinned", runs: [vrun("v2 from manifest")] }] }] },
+  { id: "history", parts: [vtable("rh", ["tag", "at", "prev", "reached", "prs", "rows"], "tag", [[{ v: "binks-v2", href: "#releases/apps/binks%2Fbinks-v2" }, { v: "11-05" }, { v: "binks-v1", tone: "dim" }, { v: "binks-prod 11-06" }, { v: "#12, #14" }, { v: "ar-7" }]], "History", "release tags", "No tags read.")] },
+  { id: "builds", parts: [vtable("rb", ["tag", "workflow", "state", "started", "ended"], "tag", [], "Builds", "", "No build run joined to a tag in the last 30 days.")] },
+];
 const VCOLS = [["project", "app"], ["stage", "stage"], ["live", "deployed"], ["status", "status"], ["checks", "checks"], ["channels", "channels"], ["released", "released"], ["last_deploy", "last deploy"]].map(([key, name]) => ({ key, name }));
 const binksRow = { go: { key: "app", pick: "binks", how: "set" }, cells: [
   { v: "binks", href: "#projects/binks" }, { v: "alpha", tone: "warn", tip: note("alpha: no alpha target deployed") }, { v: "v1 prod" }, { v: "drift", tone: "bad" },
@@ -136,12 +118,12 @@ const appsPage = ({ tone = "warn", count = "1", lead = LEAD, rows = [binksRow], 
 }];
 const data = (o = {}) => ({ errors: [], page: appsPage(o.apps), tags: ["binks-v2", "binks-v1"], ...o });
 
-const target = (attrs, tr = null, ch = null) => ({
+const target = (attrs, tr = null) => ({
   dataset: attrs,
-  closest: (sel) => (sel === 'tr[data-vk="app"]' ? tr : sel === "tr.rc" ? ch : sel === "[data-ts]" && "ts" in attrs ? { dataset: attrs } : null),
+  closest: (sel) => (sel === 'tr[data-vk="app"]' ? tr : sel === "[data-ts]" && "ts" in attrs ? { dataset: attrs } : null),
 });
 const show = (d = data()) => {
-  run("st.tab = 'releases'; st.page = ''; relCh = null");
+  run("st.tab = 'releases'; st.page = ''");
   Object.assign(relst, { data: d, err: null, sel: null });
   Object.assign(run("relcl"), { project: null, tag: "", data: null, err: null });
   run("relst.render()");
@@ -150,10 +132,10 @@ const APP = { dataset: { vk: "app", vv: "binks" } };
 const clickApp = () => fire("click", { type: "click", target: target({}, APP) });
 // The app's page as the router opens it (`#releases/apps/<name>`): the read asks for the app,
 // whose changelog is read once it lands.
-const PAGE = { app: binks, tables: tablesOf(binks), app_links: { project: "#projects/binks" } };
+const PAGE = { app: APP_PAGE, app_links: { project: "#projects/binks" } };
 const page = async (d = data(PAGE), name = "binks", log = changelog()) => {
   forget();
-  run(`st.tab = 'releases'; st.arg = 'apps'; st.page = 'apps/${name}'; relCh = null; relOpened = null`);
+  run(`st.tab = 'releases'; st.arg = 'apps'; st.page = 'apps/${name}'; relOpened = null`);
   Object.assign(run("relcl"), { project: null, tag: "", data: null, err: null });
   Object.assign(relst, { data: null, err: null });
   // The server echoes the app it was asked for (releases::Shown::asked).
@@ -162,7 +144,6 @@ const page = async (d = data(PAGE), name = "binks", log = changelog()) => {
   await run("TABS.releases.show()");
   await settled();
 };
-const clickChannel = (id) => fire("click", { type: "click", target: target({}, null, { dataset: { ch: `binks|${id}` } }) });
 
 test("the head is the page's with the Queue build action, then its question and the lines over the apps; Coverage and the runs count under them", () => {
   show();
@@ -226,17 +207,16 @@ test("an app's page reads its app, heads it with the way back and its Projects c
   assert.deepEqual([...asked].sort(), ["/api/releases/app?app=binks", "/api/releases/changelog?project=binks", "/api/releases?s=attention&app=binks", "/api/settings/apps?app=binks"].sort());
   const b = box.innerHTML;
   assert.match(b, /^<div class="seg fseg istrip kb-scroll" role="tablist">/, "the strip stays on top");
-  assert.match(b, /<div class="bhead"><span>Releases \/ <b>binks<\/b> <span class="cchip state bad">Drift<\/span><\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div>/);
+  assert.match(b, /<div class="bhead"><span>Releases \/ binks<\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div><h2 class="sec bad" id="sec-app">binks<\/h2><div class="cline bad">v1 prod, drift<\/div>/, "the way back, then the head hub-core describes");
   assert.doesNotMatch(b, /rel-q|data-vk="app"|Release runs:/, "no search bar, list or Release runs line under a page");
-  assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="cchip state warn">Alpha<\/span> <span class="muted">alpha: no alpha target deployed<\/span><\/div>/);
-  assert.match(b, /<b>Coverage<\/b> <span class="muted">prev 1\/1, deployed 1\/2 \(1 none declared\)<\/span>/);
+  assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="warn">alpha: no alpha target deployed<\/span><\/div><div class="cline"><b>Coverage<\/b> <span class="muted">prev 1\/1, deployed 1\/2<\/span><\/div>/);
   run("st.views.releases = ''");
 });
 
 test("an app the snapshot does not have says so, with its read errors, not a blank page", async () => {
   await page(data({ errors: ["release-state show: no snapshot yet"] }), "nope");
   const b = box.innerHTML;
-  assert.match(b, /<div class="bhead"><span>Releases \/ nope<\/span><a class="btn sm" href="#releases\/apps">All apps<\/a><\/div>/);
+  assert.match(b, /<div class="bhead"><span>Releases \/ nope<\/span><span><a class="btn sm" href="#releases\/apps">All apps<\/a><\/span><\/div>/);
   assert.match(b, /release-state show: no snapshot yet/);
   assert.match(b, /No such app: nope\./);
   assert.ok(!asked.some((u) => u.includes("changelog")), "no changelog read for an app that is not there");
@@ -284,22 +264,23 @@ test("reopening an app's page reads its changelog again once it is older than th
   assert.ok(asked.includes("/api/releases/changelog?project=binks"), asked.join(" "));
 });
 
-test("an app's page lists its channels in one table, the headline env's first", async () => {
+test("an app's page draws its channels, each one's detail in one fold, its history and builds, each a table with its own view keys, then the changelog", async () => {
   await page();
   const b = box.innerHTML;
-  assert.match(b, /<th data-role="glance" data-label="deployed" data-named><button class="thsort" data-tsort="live" data-tdir="desc" title="sort by deployed">deployed<\/button><\/th>/);
-  assert.match(b, /<div data-tbl="rc">/, "the channels are a table with their own view keys");
-  assert.match(b, /<tr class="rc" data-ch="binks\|binks-prod"><td>prod<\/td><td class="wrap">binks-prod<\/td><td class="bad">v1<\/td><td>v2<\/td><td><span class="cchip state bad">Drift<\/span><\/td><td class="wrap muted">home-k3s<\/td><\/tr>/);
-  assert.match(b, /<td><span class="cchip state warn">Not read<\/span><\/td><td class="wrap muted"><span class="warn">steam GetAppBetas failed<\/span>/);
-  assert.ok(b.indexOf("binks-prod") < b.indexOf("binks-steam-beta"), "the headline env's channel leads");
-  assert.match(b, /<h2 class="sec">Channels <span class="n">2<\/span><\/h2>/);
+  assert.match(b, /<div id="sec-channels"><h3 class="sec">Channels <span class="n">2<\/span><\/h3><div class="cline muted">1 drift, 1 not read<\/div>/);
+  assert.match(b, /<tr><td>prod<\/td><td>binks-prod<\/td><td class="bad">v1<\/td><td>v2<\/td><td class="bad">drift<\/td><td class="muted">home-k3s<\/td><\/tr>/);
+  assert.match(b, /<details class="cfold" data-k="rel-channel-detail"><summary>Each channel&#39;s sides, deploys and watches<\/summary><div class="cline"><b>Pinned<\/b> v2 from manifest<\/div><\/details>/, "shut until opened");
+  assert.match(b, /<td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/);
+  assert.match(b, /No build run joined to a tag in the last 30 days\./);
+  const at = ["rel-rc-body", "rel-channel-detail", "rel-rh-body", "rel-rb-body", "<b>Changelog</b>"].map((k) => b.indexOf(k));
+  assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), `in order: ${at}`);
 });
 
 test("a view change on an app's channels reads them again with its own keys, the other lists' left alone", async () => {
   await page();
   run("st.views.releases = ''");
   asked.length = 0;
-  run("REL_T.channels").view({ s: "drift" });
+  run("VIEW_TABS.get('rel-rc')").view({ s: "drift" });
   await settled();
   assert.ok(asked.includes("/api/releases?app=binks&rcs=drift"), asked.join(" "));
   run("st.views.releases = ''");
@@ -316,22 +297,6 @@ test("the strip is the first element of the page, before the first read and afte
   assert.match(box.innerHTML, /^<div id="rel-head"><div class="seg fseg istrip kb-scroll" role="tablist">/, "read");
 });
 
-
-test("clicking a channel opens its versions, every watch and its deps, and clicking again closes it", async () => {
-  await page();
-  clickChannel("binks-prod");
-  const b = box.innerHTML;
-  assert.match(b, /<b>Pinned<\/b> v2 <span class="muted">from manifest/);
-  assert.match(b, /image reg\/binks:v1/);
-  assert.match(b, /binks-probe <span class="cchip state bad">TRIP/);
-  assert.match(b, /<b>Deps<\/b> unity-core v0.5.0/);
-  assert.match(b, /<a href="https:\/\/github\.test\/run\/9"[^>]*>run<\/a>/);
-  assert.doesNotMatch(b, /javascript:/, "only an https run is a link");
-  assert.match(b, /<tr class="rcd"><td colspan="6">/);
-  clickChannel("binks-prod");
-  assert.doesNotMatch(box.innerHTML, /<b>Pinned/);
-  assert.match(box.innerHTML, /binks-prod/, "the page stays open");
-});
 
 const changelog = (o = {}) => ({
   project: "binks", tag: "binks-v2", prev: "binks-v1", source: "merged PRs", range: "binks-v1..binks-v2",
@@ -351,50 +316,6 @@ test("an app's page reads its newest changelog and draws it under a tag picker",
   assert.deepEqual(asked, ["/api/releases?app=binks"], "a re-read keeps the changelog picked");
 });
 
-test("an app's page lists its releases newest first with when, the one before and where each reached", async () => {
-  await page();
-  const b = box.innerHTML;
-  assert.match(b, /<details class="cfold" data-k="rel-hist:binks" open><summary><b>Releases<\/b> <span class="muted">2 release tags<\/span><\/summary>/);
-  assert.match(b, /<th class="n" data-role="glance" data-label="released" data-named><button class="thsort" data-tsort="at" data-tdir="desc" title="sort by released">released<\/button><\/th>/, "a date header aligns with its cells");
-  assert.match(b, /<tr class="rh sel" data-project="binks" data-tag="binks-v2"><td><a href="#releases\/apps\/binks%2Fbinks-v2" title="this release as a pipeline">binks-v2<\/a><\/td><td class="n">11-05<\/td><td class="muted">binks-v1<\/td><td class="wrap">binks-prod 11-06<\/td><td class="wrap">#12, #14<\/td><td class="wrap">ar-7<\/td><\/tr>/, "a release lists its PRs and their board rows");
-  assert.match(b, /<tr class="rh" data-project="binks" data-tag="binks-v1"><td><a href="#releases\/apps\/binks%2Fbinks-v1" title="this release as a pipeline">binks-v1<\/a><\/td><td class="n">10-26<\/td><td class="muted">first tag<\/td><td class="wrap muted">not recorded<\/td><td class="wrap muted">none merged<\/td><td class="wrap muted">none merged<\/td><\/tr>/);
-  assert.ok(b.indexOf("rel-hist:binks") < b.indexOf("<b>Changelog</b>"), "the history sits above the changelog");
-  asked.length = 0;
-  const rh = { dataset: { project: "binks", tag: "binks-v1" } };
-  fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "tr.rh" ? rh : null) } });
-  await settled();
-  assert.deepEqual(asked, ["/api/releases/changelog?project=binks&tag=binks-v1"]);
-  assert.match(box.innerHTML, /Releases \/ <b>binks<\/b>/, "the page stays open");
-});
-
-test("an app's page lists its build runs newest first, below its releases, and counts the one in progress", async () => {
-  await page();
-  const b = box.innerHTML;
-  assert.match(b, /<details class="cfold" data-k="rel-builds:binks" open><summary><b>Builds<\/b> <span class="muted">2 runs, 1 in progress<\/span><\/summary>/);
-  assert.match(b, /<th class="n" data-role="glance" data-label="started"><button[^>]*>started<\/button><\/th><th class="n" data-role="" data-label="finished"><button[^>]*>finished<\/button><\/th>/, "date headers align with their cells");
-  assert.match(b, /<tr><td>binks-v3 <a href="https:\/\/github.com\/o\/binks\/actions\/runs\/30" target="_blank" rel="noopener">run<\/a><\/td><td>Release builds<\/td><td><span class="cchip state ok">In progress 12m<\/span><\/td><td class="n">11-11 16:20<\/td><td class="n muted">-<\/td><\/tr>/, "the run link sits by its tag");
-  assert.match(b, /<tr><td>binks-v2<\/td><td>Steam \(binks\)<\/td><td><span class="cchip state ok">Cancelled<\/span><\/td><td class="n">11-05 10:00<\/td><td class="n">11-05 10:01<\/td><\/tr>/, "a link that is not https is dropped");
-  assert.ok(b.indexOf("rel-hist:binks") < b.indexOf("rel-builds:binks") && b.indexOf("rel-builds:binks") < b.indexOf("<b>Changelog</b>"));
-});
-
-test("an app no build run joined says so where its builds would be", async () => {
-  await page(appData({ ...binks, builds: [] }));
-  assert.match(box.innerHTML, /<b>Builds<\/b> <span class="muted">no build run joined to a tag in the last 30 days<\/span>/);
-});
-
-test("an app with no tags read says so where its history would be", async () => {
-  await page(appData({ ...binks, history: [], line: "none" }));
-  assert.match(box.innerHTML, /<b>Releases<\/b> <span class="muted">no tags read<\/span>/);
-});
-
-test("opening a channel inside the page does not read the changelog again", async () => {
-  await page();
-  asked.length = 0;
-  clickChannel("binks-prod");
-  await settled();
-  assert.equal(asked.length, 0);
-});
-
 test("picking another tag reads that tag, and a tag with nothing in it says so", async () => {
   await page();
   asked.length = 0;
@@ -411,7 +332,7 @@ test("picking another tag reads that tag, and a tag with nothing in it says so",
 });
 
 test("a changelog the collector refused is said on the page, not left reading", async () => {
-  run("st.tab = 'releases'; st.arg = 'apps'; st.page = 'apps/binks'; relCh = null");
+  run("st.tab = 'releases'; st.arg = 'apps'; st.page = 'apps/binks'");
   Object.assign(run("relcl"), { project: null, data: null, err: null });
   Object.assign(relst, { data: { asked: "binks", ...data(PAGE) }, err: null });
   const real = ctx.fetch;
@@ -558,7 +479,7 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   assert.equal(h.match(/background:var\(--c-other\)/g).length, 80, "a day with no results is grey, never green");
   assert.match(h, /data-tip="[^"]*: 99\.65%, 1 failed of 288"/);
   assert.match(h, /<td class="bad">ongoing<\/td>/);
-  assert.ok(h.indexOf("Partial outage") < h.indexOf('data-label="deployed"'), "the status leads, the channels follow");
+  assert.ok(h.indexOf("Partial outage") < h.indexOf('id="sec-channels"'), "the status leads, the channels follow");
   Object.assign(run("apst"), { page: "apps/other", data: null, err: null });
   run("relst.render()");
   assert.match(box.innerHTML, /<h2 class="sec">Status<\/h2><div class="empty">reading\.\.\.<\/div>/, "no status read yet says reading, never Operational");
@@ -642,50 +563,41 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   run("st.arg = ''");
 });
 
-test("a release's page draws its cut as a pipeline, then every cut with each workflow's result", async () => {
-  const job = (name, state, failing = "") => ({ id: 1, name, state, took_text: "1m", failing, log: "" });
-  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: { role: "note", text: "11-05 10:00" }, took_text: { role: "note", text: "4m" }, href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text: { role: "note", text: wait_text }, jobs_note: { role: "note", text: "" } });
-  relpage = { asked: "2", errors: [], page: {
-    project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: { role: "note", text: "11-05" }, app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
-    cut: { label: { role: "sub", text: "The cut" }, actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
-    stages: [
-      { label: { role: "sub", text: "Started by the tag" }, actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
-      { label: { role: "sub", text: "Started by a run" }, actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
-    ],
-    channels: [{ id: "binks-prod", channel: "prod", reached: false, text: { role: "note", text: "not reached, live binks-v1" } }], channels_note: { role: "note", text: "" },
-    workflows: ["Release builds", "iOS release"],
-    before_version: "1",
-    cuts: [
-      { tag: "binks-v2", at_text: { role: "note", text: "11-05" }, state: "red", level: "bad", results: ["red", "green"], wall_text: { role: "note", text: "14m" }, wall_vs_text: { role: "note", text: "+2m" }, wait_text: { role: "note", text: "40s" }, times: [{ took_text: { role: "note", text: "12m" }, wait_text: { role: "note", text: "10s" }, attempts: 2, vs_text: { role: "note", text: "+2m" } }, { took_text: { role: "note", text: "3m" }, wait_text: { role: "note", text: "10s" }, attempts: 1, vs_text: { role: "note", text: "-" } }], reached_text: { role: "note", text: "not recorded" }, prs_text: { role: "note", text: "#12" }, href: "#releases/apps/binks%2Fbinks-v2" },
-      { tag: "binks-v2b", at_text: { role: "note", text: "11-04" }, state: "green", level: "ok", results: ["green", "-"], wall_text: { role: "note", text: "12m" }, wall_vs_text: { role: "note", text: "-" }, wait_text: { role: "note", text: "10s" }, times: [{ took_text: { role: "note", text: "10m" }, wait_text: { role: "note", text: "10s" }, attempts: 1, vs_text: { role: "note", text: "-" } }, { took_text: { role: "note", text: "-" }, wait_text: { role: "note", text: "10s" }, attempts: 0, vs_text: { role: "note", text: "-" } }], reached_text: { role: "note", text: "binks-prod 11-04" }, prs_text: { role: "note", text: "none merged" }, href: "#releases/apps/binks%2Fbinks-v2b" },
-    ],
-    prs_text: { role: "note", text: "#12" }, rows_text: { role: "note", text: "ar-7" }, note: { role: "note", text: "" },
-  } };
-  relpage.tables = { cuts: served(relpage.page.cuts.map((c) => ({ app: "binks", ...c })), ["app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs"], "tag", ["at", "state", "wall"]) };
+// A release's and a version's page as hub_core::releases::page describes them (tested in Rust for
+// what each row says); these pin how releases.js reads, guards and wires them.
+const vhead = (text, tone = "plain", says) => ({ name: { role: "name", text }, tone, ...(says ? { says: note(says) } : {}) });
+const PIPE = { kind: "table", pre: "", id: "", hint: "", cols: [{ key: "stage", name: "stage" }, { key: "run", name: "run" }], rows: [{ cells: [{ v: "The cut", tone: "dim" }, { v: "Cut", href: "#infra/runs/binks%2F8" }] }] };
+const CUT_COLS = ["tag", "at", "state", "runs", "wall", "wait", "reached", "prs"];
+const cutsTable = (rows) => ({ kind: "table", pre: "rk", id: "rel-rk", hint: "search, or state:red", head: { name: { role: "title", text: "Cuts" }, count: String(rows.length), tone: "plain", says: note("the first timed against 1") },
+  view: served(rows, CUT_COLS, "tag", ["at", "state", "wall"]).table, cols: CUT_COLS.map((key) => ({ key, name: key })),
+  rows: rows.map((r) => ({ kind: r.sel ? "sel" : "plain", cells: [{ v: r.tag, href: `#releases/apps/binks%2F${r.tag}` }, { v: "11-05" }, { v: r.state, tone: r.state === "red" ? "bad" : "ok" }, { v: "Release builds red 12m" }, { v: "14m", more: [vrun("+2m", "bad")] }, { v: "40s" }, { v: "" }, { v: "#12" }] })) });
+const RELEASE = [
+  { id: "release", head: vhead("Release binks 2", "bad", "red, binks-v2 tagged 11-05"), parts: [vline(vrun("binks", "plain", "#releases/apps/binks"), vrun("every app's cut of 2, and its rows", "plain", "#releases/versions/binks%2F2")), PIPE] },
+  { id: "cuts", parts: [cutsTable([{ tag: "binks-v2", state: "red", sel: true }, { tag: "binks-v2b", state: "green" }])] },
+];
+
+test("a release's page draws the sections hub-core describes, its cuts a table with their own view keys", async () => {
+  relpage = { asked: "2", errors: [], page: RELEASE };
   await page(data(PAGE), "binks/2");
   assert.deepEqual(asked.filter((u) => u.startsWith("/api/releases/")), ["/api/releases/release?app=binks&version=2"], "the show reads the release, never the app's status");
   const b = box.innerHTML;
-  assert.match(b, /Releases \/ binks \/ <b>2<\/b> <span class="cchip state bad">Red<\/span><\/span><a class="btn sm" href="#releases\/apps\/binks">binks<\/a>/);
-  assert.match(b, /<div class="rgraph"><div class="rcol"><div class="muted">The cut<\/div><div class="rjob green"><a href="#infra\/runs\/binks%2F8"><b>Cut<\/b>.*?<\/div><\/div><\/div><div class="rcol"><div class="muted">Tag<\/div>/, "the cut run is drawn before the tag it made");
-  assert.match(b, /<div class="rcol"><div class="muted">Tag<\/div><div class="rjob"><b>binks-v2<\/b><div class="muted">tagged 11-05<\/div><div class="muted">abcdef012<\/div>/);
-  assert.match(b, /<div class="rjob red"><a href="#infra\/runs\/binks%2F9"><b>Release builds<\/b><\/a>/, "a stage box opens its run's page");
-  assert.match(b, /<div>Steam \/ Upload <span class="cchip state bad">Red<\/span> at Upload<\/div><div class="muted">1 job green<\/div>/, "the failing step shows, green jobs fold into a count");
-  assert.match(b, /forge<\/a><\/div><div class="muted">jobs queued 2h06: Pool &lt;linux&gt; 2h04, Build 2m<\/div><div>Steam/, "a run box names its jobs' runner waits, escaped, above its failing jobs");
-  assert.equal((b.match(/jobs queued/g) || []).length, 1, "a run with no wait line draws none");
-  assert.match(b, /<div class="muted">Started by a run<\/div><div class="rjob green">/);
-  assert.match(b, /<div class="rjob"><b>binks-prod<\/b><div class="muted">not reached, live binks-v1<\/div>/, "an unreached channel says what is live");
+  assert.match(b, /<h2 class="sec bad" id="sec-release">Release binks 2<\/h2><div class="cline bad">red, binks-v2 tagged 11-05<\/div>/);
+  assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app&#39;s cut of 2, and its rows<\/a>/, "a release page links up to its version page");
+  assert.match(b, /<a href="#infra\/runs\/binks%2F8">Cut<\/a>/, "a pipeline run opens its run's page");
   assert.match(b, /<div data-tbl="rk">/, "the cuts are a table with their own view keys");
-  assert.doesNotMatch(b, /data-label="app"/, "a release page is one app's, so its cuts name none");
-  assert.match(b, /<tr class="sel"><td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/, "the cut on show is picked in the cuts table");
-  assert.match(b, /<td class="wrap"><div>Release builds <span class="cchip state bad">Red<\/span> <span class="n">12m<\/span> <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/div><div>iOS release <span class="cchip state ok">Green<\/span> <span class="n">3m<\/span><\/div><\/td>/, "each workflow's result and time against the older cut; a re-run says so");
-  assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td>/, "a slower cut shows its change in red");
-  assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
-  assert.match(b, /Cuts, the first timed against 1 <span class="n">/, "the heading names the version the first cut is timed against");
+  assert.match(b, /<tr class="sel">/, "the cut on show is picked in the cuts table");
+  assert.match(b, /the first timed against 1/);
+  run("st.views.releases = ''");
+  asked.length = 0;
+  run("VIEW_TABS.get('rel-rk')").view({ s: "red" });
+  await settled();
+  assert.ok(asked.includes("/api/releases/release?app=binks&version=2&rks=red"), asked.join(" "));
+  run("st.views.releases = ''");
   relpage = {};
 });
 
 test("a release page whose first read failed says why, never that it shows the last read of another release", async () => {
-  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: { role: "note", text: "11-05" }, app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: { role: "note", text: "" }, workflows: [], cuts: [], prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, note: { role: "note", text: "" } } };
+  relpage = { asked: "2", errors: [], page: RELEASE };
   await page(data(PAGE), "binks/2");
   run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
   const b = box.innerHTML;
@@ -698,28 +610,14 @@ test("a release page whose first read failed says why, never that it shows the l
   relpage = {};
 });
 
-test("a version's page draws its status, the rows bar and table, then each app's pipeline", async () => {
-  const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: { role: "note", text: "11-19" }, stages: [], channels: [], channels_note: { role: "note", text: "the app declares no channel" },
-    workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: { role: "note", text: "11-19" }, state: "red", level: "bad", results: [], reached_text: { role: "note", text: "" }, prs_text: { role: "note", text: "" }, href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
-    prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
-  verpage = { errors: [], page: {
-    project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: { role: "sub", text: "v0.5.3-dodginballs5 11-19" }, opened_text: { role: "sub", text: "2026-11-18" }, due_text: { role: "sub", text: "2026-11-19" },
-    bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: { role: "note", text: "" }, errors: ["notes: slow"], project_href: "#projects/ucp",
-  } };
-  const rows = [
-      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#tasks?q=id:=ucp-3" },
-      { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#tasks?q=id:=ucp-1" },
-  ];
-  verpage.page.apps = [
-      { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: { role: "note", text: "" }, fixing: "", href: "", page: null },
-      { app: "dodginballs", state: "red", level: "bad", tag: "v0.5.3-dodginballs5", reached_text: { role: "note", text: "" }, fixing: "agent-31", href: "#releases/apps/dodginballs%2F0.5.3", page: pipe },
-  ];
-  // The lists the server serves beside the page: an app row without its page, every app's cuts.
-  verpage.tables = {
-    rows: served(rows, ["id", "title", "state", "priority", "assignee", "prs"], "title", ["id", "state", "assignee"]),
-    apps: served(verpage.page.apps.map(({ page, ...a }) => a), ["app", "tag", "state", "reached", "fixing", "cuts"], "app", ["tag", "state"]),
-    cuts: served(pipe.cuts.map((c) => ({ app: "dodginballs", ...c })), ["app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs"], "tag", ["at", "state", "wall"]),
-  };
+test("a version's page draws its sections, its rows and apps tables with their own view keys, and its read errors", async () => {
+  const ROW_COLS = ["id", "title", "state", "priority", "assignee", "prs"];
+  verpage = { asked: "ucp/0.5.3", errors: ["notes: slow"], page: [
+    { id: "version", head: vhead("Version ucp 0.5.3", "bad", "cut, v0.5.3-dodginballs5 11-19"), parts: [vline(vrun("ucp", "plain", "#projects/ucp")), { kind: "field", label: "Cut", runs: [vrun("v0.5.3-dodginballs5 11-19")] }] },
+    { id: "rows", parts: [{ kind: "table", pre: "rv", id: "rel-rv", hint: "search, or state:open assignee:agent-3", head: { name: { role: "title", text: "Rows" }, count: "1", tone: "plain" },
+      view: served([{}], ROW_COLS, "title").table, cols: ROW_COLS.map((key) => ({ key, name: key })),
+      rows: [{ cells: [{ v: "ucp-3", href: "#tasks?q=id:=ucp-3" }, { v: "wip" }, { v: "doing" }, { v: "low" }, { v: "agent-28", href: "#flow/ar-10", more: [vrun("running", "dim")] }, { v: "" }] }] }] },
+  ] };
   run("st.tab = 'releases'; st.arg = 'apps'; st.page = 'versions/ucp/0.5.3'");
   asked.length = 0;
   run("TABS.releases").show();
@@ -728,16 +626,11 @@ test("a version's page draws its status, the rows bar and table, then each app's
   assert.ok(asked.includes("/api/releases/version?project=ucp&version=0.5.3"), asked.join(" "));
   assert.ok(!asked.some((u) => u.startsWith("/api/releases/release")), "a version page reads no release page");
   const b = box.innerHTML;
-  assert.match(b, /Releases \/ <a href="#projects\/ucp">ucp<\/a> \/ <b>0.5.3<\/b> <span class="cchip state bad">Cut<\/span>/);
-  assert.match(b, /<b>Cut<\/b> v0.5.3-dodginballs5 11-19 <b>Opened<\/b> 2026-11-18 <b>Due<\/b> 2026-11-19/);
-  assert.match(b, /<div class="kbar"><i class="ok" style="flex:1" title="1 done"><\/i><i class="doing" style="flex:1" title="1 doing"><\/i><\/div>/, "an empty state draws no segment");
-  assert.match(b, /<td><a href="#flow\/ar-10">agent-28<\/a> <span class="muted">running<\/span><\/td>/, "the assignee opens its queue item");
-  assert.match(b, /<a href="https:\/\/github.com\/o\/ucp\/pull\/12" target="_blank" rel="noopener">#12<\/a> <span class="muted">merged<\/span>/);
-  assert.match(b, /<td><a href="#releases\/apps\/dodginballs%2F0.5.3">dodginballs<\/a><\/td><td>v0.5.3-dodginballs5<\/td><td><span class="cchip state bad">Red<\/span><\/td><td class="wrap muted">-<\/td><td>agent-31<\/td><td class="n">1<\/td>/, "a red cut names who fixes it and counts its cuts");
-  assert.match(b, /<tr class="sel"><td>dodginballs<\/td><td><a href="#releases\/apps\/dodginballs%2Fv0.5.3-dodginballs5">v0.5.3-dodginballs5<\/a><\/td>/, "every app's cuts are one table, each naming its app");
-  assert.match(b, /<h2 class="sec bad">dodginballs v0.5.3-dodginballs5<\/h2><h3 class="sec">Pipeline<\/h3>/, "each cut app gets its pipeline");
-  assert.ok(!/<h2 class="sec[^"]*">ucp /.test(b), "an app with no cut draws no pipeline");
-  assert.match(b, /notes: slow/, "a rows error shows, the rest still draws");
+  assert.match(b, /<h2 class="sec bad" id="sec-version">Version ucp 0.5.3<\/h2>/);
+  assert.match(b, /<a href="#projects\/ucp">ucp<\/a>/);
+  assert.match(b, /<div data-tbl="rv">/, "the rows are a table with their own view keys");
+  assert.match(b, /<a href="#flow\/ar-10">agent-28<\/a>/, "the assignee opens its queue item");
+  assert.match(b, /notes: slow/, "a read error shows, the rest still draws");
   verpage = {};
   run("st.page = ''");
 });
@@ -818,7 +711,7 @@ const flagData = (flags, o = {}) => ({
 const showFlags = async (d) => {
   appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
   body = data();
-  run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''; relCh = null");
+  run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''");
   Object.assign(run("flst"), { data: d, err: null, msg: {} });
   Object.assign(relst, { data: body, err: null, sel: null });
   run("relst.render()");
