@@ -6,6 +6,7 @@
 
 use crate::queue::planscan::realpath_m;
 use agent_core::cmd::stdout_of;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -60,13 +61,26 @@ fn text(dir: &str, args: &[&str]) -> String {
     out(dir, args).unwrap_or_default()
 }
 
+thread_local! {
+    /// A read in this thread's walk failed: a git that did not start, died, or exited non-zero
+    /// where it cannot by design, or a scratch file not written. `ahead_at` keeps no answer that
+    /// met one. A git that exits non-zero for an absent path (`rev-parse --verify`, `cat-file`)
+    /// reads as absent, as before.
+    static READ_FAILED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn read_failed() {
+    READ_FAILED.with(|f| f.set(true));
+}
+
+/// `c` exited 0; a command that did not start is also a failed read.
 fn ok(mut c: Command) -> bool {
-    crate::status(
+    let s = crate::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
+    );
+    s.inspect_err(|_| read_failed()).is_ok_and(|s| s.success())
 }
 
 /// `a` is an ancestor of `b` in `dir`, with no lazy fetch of a missing commit.
@@ -77,11 +91,19 @@ fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
     ok(c)
 }
 
-/// A command's raw stdout, whatever its exit (a pipe's left side).
+/// A command's raw stdout (a pipe's left side); a non-zero exit is a failed read.
 fn bytes(c: &mut Command) -> Vec<u8> {
-    crate::output(c.stdin(Stdio::null()).stderr(Stdio::null()))
-        .map(|o| o.stdout)
-        .unwrap_or_default()
+    match crate::output(c.stdin(Stdio::null()).stderr(Stdio::null())) {
+        Ok(o) if o.status.success() => o.stdout,
+        Ok(o) => {
+            read_failed();
+            o.stdout
+        }
+        Err(_) => {
+            read_failed();
+            Vec::new()
+        }
+    }
 }
 
 /// `input | git -C dir patch-id --stable`: "<patch id> <commit>" lines.
@@ -101,6 +123,7 @@ fn fed(mut c: Command, input: Vec<u8>) -> Vec<u8> {
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
     ) else {
+        read_failed();
         return Vec::new();
     };
     // Written on its own thread: git answers as it reads, so a long input would fill both pipes.
@@ -113,7 +136,9 @@ fn fed(mut c: Command, input: Vec<u8>) -> Vec<u8> {
     if let Some(mut o) = child.stdout.take() {
         let _ = o.read_to_end(&mut got);
     }
-    let _ = child.wait();
+    if !child.wait().is_ok_and(|s| s.success()) {
+        read_failed();
+    }
     if let Some(f) = feeder {
         let _ = f.join();
     }
@@ -240,6 +265,7 @@ fn unique() -> usize {
 /// `ahead_paths` of `head` against `base`, and whether the answer may be kept: false when a read
 /// failed or a submodule's checkout was read, since either can answer otherwise for the same commits.
 fn ahead_at(dir: &str, head: &str, base: &str) -> (Vec<String>, bool) {
+    READ_FAILED.with(|f| f.set(false));
     let Some(mbs) = out(dir, &["merge-base", "--all", base, head]) else {
         return (Vec::new(), false);
     };
@@ -277,7 +303,8 @@ fn ahead_at(dir: &str, head: &str, base: &str) -> (Vec<String>, bool) {
     let pins = tree_entries(&top, head, &ps)
         .values()
         .any(|e| e.starts_with("160000 "));
-    (not_landed(&top, head, base, &mbs, ps), !pins)
+    let left = not_landed(&top, head, base, &mbs, ps);
+    (left, !pins && !READ_FAILED.with(Cell::get))
 }
 
 /// `(mode, sha)` of each of `ps` in the tree of `rev`, by path.
@@ -467,7 +494,10 @@ fn isolated(cwd: &Path) -> Command {
 fn hash_of(top: &str, file: &Path) -> String {
     let mut c = git(top);
     c.args(["hash-object", "--no-filters", "--"]).arg(file);
-    stdout_of(&mut c).unwrap_or_default()
+    stdout_of(&mut c).unwrap_or_else(|| {
+        read_failed();
+        String::new()
+    })
 }
 
 /// The branch's change to `p` (merge base `mb` to HEAD), put on `c`'s first parent, gives exactly
@@ -483,6 +513,7 @@ fn patch_at(top: &str, head: &str, c: &str, mb: &str, p: &str) -> bool {
     }
     let want = text(top, &["rev-parse", "-q", "--verify", &format!("{c}:{p}")]);
     let Ok(d) = scratch_dir() else {
+        read_failed();
         return false;
     };
     let landed = patch_at_in(top, head, c, mb, p, &want, &d);
@@ -512,6 +543,7 @@ fn patch_at_in(top: &str, head: &str, c: &str, mb: &str, p: &str, want: &str, d:
     .iter()
     .all(|(f, b)| std::fs::write(f, b).is_ok());
     if !wrote {
+        read_failed();
         return false;
     }
     if !want.is_empty() && merged_to(top, d, [&fp, &fm, &fh], want) {
@@ -525,6 +557,7 @@ fn merged_to(top: &str, d: &Path, sides: [&PathBuf; 3], want: &str) -> bool {
     let mut m = isolated(d);
     m.args(["merge-file", "-p"]).args(sides);
     let Ok(o) = crate::output(m.stdin(Stdio::null()).stderr(Stdio::null())) else {
+        read_failed();
         return false;
     };
     let merged = d.join("merged");
@@ -539,10 +572,9 @@ fn applied_to(top: &str, head: &str, mb: &str, p: &str, want: &str, d: &Path) ->
     let (t, target) = (d.join("t"), d.join("t").join(p));
     let mut diff = lgit(top);
     diff.arg("diff").args(DIFF0).args([mb, head, "--", p]);
-    let Ok(patch) = crate::output(diff.stdin(Stdio::null()).stderr(Stdio::null())) else {
-        return false;
-    };
-    if !patch.status.success() || std::fs::write(d.join("patch"), &patch.stdout).is_err() {
+    let patch = bytes(&mut diff);
+    if std::fs::write(d.join("patch"), &patch).is_err() {
+        read_failed();
         return false;
     }
     let mut apply = isolated(&t);
@@ -965,6 +997,31 @@ mod tests {
             .set_modified(old)
             .unwrap();
         assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a"]);
+    }
+
+    #[test]
+    fn a_failed_read_in_the_patch_walk_keeps_nothing() {
+        let s = Scratch::new("ahead-broken");
+        let (wt, kept) = (branch_ahead(&s), s.0.join("kept"));
+        // main adds its own `a`, so the walk reads main's blob in `log -p`; that blob is then lost.
+        sh(&wt, &["checkout", "-q", "main"]);
+        std::fs::write(wt.join("a"), "m\n").unwrap();
+        sh(&wt, &["add", "a"]);
+        sh(&wt, &["commit", "-q", "-m", "m"]);
+        sh(&wt, &["checkout", "-q", "feat"]);
+        let dir = wt.to_str().unwrap();
+        let blob = out(dir, &["rev-parse", "main:a"]).unwrap();
+        let gd = out(dir, &["rev-parse", "--absolute-git-dir"]).unwrap();
+        std::fs::remove_file(
+            Path::new(&gd)
+                .join("objects")
+                .join(&blob[..2])
+                .join(&blob[2..]),
+        )
+        .unwrap();
+        assert_eq!(ahead_paths_kept(&kept, dir, "main"), vec!["a"]);
+        // The failed `log -p` read as "not landed" for this pass only: nothing kept (code review).
+        assert!(kept_files(&kept).is_empty());
     }
 
     #[test]
