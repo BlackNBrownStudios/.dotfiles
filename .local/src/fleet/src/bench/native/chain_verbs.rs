@@ -11,12 +11,11 @@
 //!
 //! `kpi --check` reads the chain counts through [`snapshot`] and [`unread`].
 
-use super::io::{self, Cache, Temp};
+use super::io::{self, Cache};
 use super::verbs::cache;
 use super::{chain_links, chain_run, conf, reads};
 use crate::bench::pipeline::{holds, inbox, view};
 use crate::bench::{board, chain_local, chain_view, kpi, notes, oldest_request, sources_read};
-use crate::call::strs;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};

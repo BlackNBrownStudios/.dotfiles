@@ -162,7 +162,9 @@ pub fn json(src: &Sources) -> Result<Value, String> {
         backlog: not_worked(feed.at("totals").at("board")),
         record: first_where(src.record, |v| matches!(v.at("steps"), Value::Arr(_))),
         verdicts: all(src.verdicts),
-        headroom: first_where(src.headroom, |v| matches!(v, Value::Obj(_))),
+        headroom: first_where(src.headroom.and_then(read).as_deref(), |v| {
+            matches!(v, Value::Obj(_))
+        }),
         passes: passes_at(src.passes, t),
         profile: src.profile.to_string(),
         holder: src.holder.to_string(),
