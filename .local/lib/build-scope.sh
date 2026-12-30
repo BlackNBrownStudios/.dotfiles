@@ -139,8 +139,8 @@ BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfi
 # deploy builds next and keeps the slot between its crates. flock wakes its waiters in no order, so without it each
 # landing's overlay builds (agent-land, two cold agent-core builds each) took the slot ahead of the deploy: razer-laptop,
 # 2026-12-23 21:53 and 22:08, two passes spent their 900s budget waiting behind four landings and left main undeployed
-# (ar-11632). The after round holds no claim: no fast-forward waits on it, and its hour-long builds would hold every
-# landing off. fd 6 for the claim and 5 for a look at it: dotfiles-autopull holds 7 to 9 for its own locks.
+# (ar-11632). An after build (build_crate) holds the claim only while it waits for the slot, never while it builds: a
+# claim through its hour-long builds would hold every landing off. fd 6 for the claim and 5 for a look at it: dotfiles-autopull holds 7 to 9 for its own locks.
 BUILD_FIRST="${BUILD_SLOT%/*}/build.first"
 BUILD_FIRST_HELD='' # set by build_first in the shell that holds the claim on fd 6; build_slot there takes the slot as its own
 

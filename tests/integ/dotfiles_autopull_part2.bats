@@ -728,6 +728,39 @@ spared_round() {
   assert_equal "$(cat "$SANDBOX/spared")" spared
 }
 
+@test "a waiting after build takes the build slot's next turn, ahead of a build that waited before it (ar-12119)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.builds"
+  export SANDBOX
+  sed -i "2i case \" \$* \" in *' --bin agent-web '*) echo agent-web >>\"$SANDBOX/order\" ;; esac" "$SANDBOX/bin/cargo"
+  # Each wait for the slot says it began on a fifo, so events set the order of the waits, never time.
+  mkfifo "$SANDBOX/waits"
+  printf '#!/bin/sh\ncase " $* " in *" -n "*) ;; *" 7 ") echo wait >"%s" ;; esac\nexec %s "$@"\n' \
+    "$SANDBOX/waits" "$(command -v flock)" >"$SANDBOX/bin/flock"
+  chmod +x "$SANDBOX/bin/flock"
+  mkdir -p "$(build_dir)"
+  hold_lock "$(build_dir)/build.lock"
+  # Another agent's build waits first, so a slot with no order, or first come first served, gives it the turn.
+  DOTFILES_AUTOPULL_BUILD_DIR="$(build_dir)" bash -c '. "$1" && build_slot 60 && echo other >>"$SANDBOX/order"' _ \
+    "$REPO_ROOT/.local/lib/build-scope.sh" {held}>&- 2>/dev/null &
+  local other=$! drain
+  read -r _ <"$SANDBOX/waits"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {held}>&- &
+  local round=$!
+  read -r _ <"$SANDBOX/waits"
+  # The other build may wait on the slot once more after it lets the slot go, which needs a reader.
+  exec {drain}<>"$SANDBOX/waits"
+  exec {held}>&-
+  wait "$round"
+  wait "$other"
+  exec {drain}>&-
+  run cat "$SANDBOX/order"
+  assert_line --index 0 agent-web
+  assert_line --index 1 other
+}
+
 # moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
 # prints "old q", and origin's main moves fleet into the workspace and q's link to the workspace's target. cargo
 # is a stub that fails while $SANDBOX/cargo.fail exists and else builds the layout's own q ("new q" in the workspace); a post-merge
