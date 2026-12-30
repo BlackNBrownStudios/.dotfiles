@@ -20,3 +20,4 @@ cmd_reap() {
   rm -f "$m"
   return "$rc"
 }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8105 (P31) | system: dispatch

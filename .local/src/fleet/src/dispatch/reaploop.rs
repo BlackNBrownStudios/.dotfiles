@@ -212,7 +212,7 @@ fn mark(pass: &mut Pass, step: &str) {
 /// (2026-11-23, ar-4798). A reap that finds one running waits for it up to `limits.wait` seconds and then reaps, so it
 /// reads what that one settled; past the wait it stands down and says who held the lock. The lock's file is opened
 /// close-on-exec, so no child of this reap holds it after the reap ends (ar-8430). 1 when the lock cannot be opened.
-pub fn cmd_reap(pass: &mut Pass, limits: &Limits) -> i32 {
+pub(super) fn cmd_reap(pass: &mut Pass, limits: &Limits) -> i32 {
     let lock = pass.dir.join(".reap");
     let opened = std::fs::create_dir_all(&pass.dir).and_then(|()| {
         std::fs::OpenOptions::new()
@@ -331,7 +331,7 @@ fn stores_fresh(pass: &mut Pass) -> bool {
 /// for its counts (ar-7539): the items listed, their worker sessions asked one ssh a host (SESSION_SNAP), and their PRs
 /// read at once (PR_SNAP). Each item read the whole queue again and asked its session on its own ssh: 355 s of a 468 s
 /// reap on razer-laptop with 58 items in review (2026-12-12, ar-9334); one PR at a time, 53 reads took 41 s (ar-9642).
-pub fn reap_once(pass: &mut Pass, limits: &Limits) {
+pub(super) fn reap_once(pass: &mut Pass, limits: &Limits) {
     reap_reset(pass);
     let paused = matches!(runners_held(false), Hold::Held { .. });
     if !paused {

@@ -368,8 +368,7 @@ const UNGATED: Held<'static> = Held {
     remote: false,
 };
 
-/// reap_stuck's title for a merged PR agent-land never recorded; lib/settle.sh MERGE_UNRECORDED holds the same words,
-/// which its unstuck case matches (a test reads both).
+/// reap_stuck's title for a merged PR agent-land never recorded, which the reap's unstuck case matches (settle_state.rs).
 pub(super) const MERGE_UNRECORDED: &str = "agent-land never recorded its merge";
 
 /// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
@@ -731,17 +730,6 @@ mod tests {
         assert_eq!(s.count("agent-queue move"), 0, "{:?}", s.log());
         // NEGATIVE CONTROL: no stuck marker or ask for a start that never ran.
         assert_eq!(s.count("agent-ask"), 0, "{:?}", s.log());
-    }
-
-    #[test]
-    fn merge_unrecorded_is_the_title_settle_sh_matches() {
-        // Read at run time, not embedded: an include would put settle.sh in the binary's cache key (ci_bin_keys.bats).
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../fleet-dispatch/lib/settle.sh"
-        );
-        let settle = std::fs::read_to_string(path).unwrap();
-        assert!(settle.contains(&format!("MERGE_UNRECORDED='{MERGE_UNRECORDED}'")));
     }
 
     #[test]

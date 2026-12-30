@@ -197,7 +197,9 @@ load 'fleet_dispatch_reap_pr'
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
   agent-queue set fix-crash end_reason=handoff >/dev/null
   sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
-  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || sed -i '/^awaiting:/d' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md; command agent-queue "$@"; }
+  # Any read of the item alone (the native reap's re-read before a close) finds it started again; the list the loop runs on does not.
+  stub agent-queue "[ \"\$1 \${2-}\" != 'show fix-crash' ] || sed -i '/^awaiting:/d' '$AGENT_QUEUE_DIR'/review/*-fix-crash.md
+exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
   run cmd_reap
   assert_success
   assert_not_called "tmux-close -L lab session game-agent-1"
