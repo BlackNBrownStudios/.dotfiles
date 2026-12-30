@@ -111,7 +111,7 @@ pub(super) fn has_word(text: &str, w: &str) -> bool {
 }
 
 /// `text` as a row led by its words, when one of `types` (space-separated) leads those and the row
-/// loses nothing to the length cut. Its leading tags move to the end, less the `#agent`, `#p:` and
+/// loses nothing to the length cut; a `#size/xl` line is the planner's to split. Its leading tags move to the end, less the `#agent`, `#p:` and
 /// `#from/` the filing reads off the line, and any the board refuses there (`#medium`, a second priority).
 fn typed_row(text: &str, types: &str) -> Option<String> {
     let words = Ere::new("^(#[^[:space:]]+[[:space:]]+)+").replace(text, "", false);
@@ -122,7 +122,7 @@ fn typed_row(text: &str, types: &str) -> Option<String> {
         .split_whitespace()
         .filter(|t| !off_line(t))
         .fold(words, |row, tag| {
-            let tagged = format!("{row} {tag}");
+            let tagged = crate::md::add_tag(&row, tag);
             if refused(&tagged) {
                 row
             } else {
@@ -131,7 +131,8 @@ fn typed_row(text: &str, types: &str) -> Option<String> {
         });
     let alt = types.split_whitespace().collect::<Vec<_>>().join("|");
     let typed = Ere::new(&format!("^({alt})(\\([^()]*\\))?!?:[[:space:]]")).is_match(&row);
-    (typed && clean(&row, ROW_CHARS) == clean(&row, usize::MAX)).then_some(row)
+    (typed && !has_word(text, "#size/xl") && clean(&row, ROW_CHARS) == clean(&row, usize::MAX))
+        .then_some(row)
 }
 
 /// The item a session's line came from (its ` #from/<item>`), lower-cased, or empty. A systemd unit
@@ -1380,6 +1381,10 @@ mod tests {
         let named = format!("#agent #from/a-long-plan-name-p1 {full}");
         assert_eq!(row(&named), Some(full), "the line's own tags take no room");
         assert_eq!(row("fix(x): y").as_deref(), Some("fix(x): y"));
+        assert_eq!(row("#agent #size/xl feat(x): y"), None, "to be split first");
+        let caused = "#high fix(x): y <!-- cause:runner:gc -->";
+        let kept = "fix(x): y #high <!-- cause:runner:gc -->";
+        assert_eq!(row(caused).as_deref(), Some(kept));
         assert_eq!(row("#agent look at x"), None, "no type: the planner's");
         assert_eq!(row(&format!("fix(x): {}", "y".repeat(ROW_CHARS))), None);
     }
