@@ -5,14 +5,15 @@
 
 use std::path::Path;
 
-use super::git;
+use super::{cut, fail, git, Gate};
 
 /// The private paths read for callers: runner confs (their COMMAND lines) and every script under `.local`.
 const CONFS: &str = ".config/agentctl/";
 const SCRIPTS: &str = ".local/";
 
 /// The `.local/bin` names BASE has and HEAD does not, in the repo at DIR.
-pub(super) fn gone(dir: &str, base: &str, head: &str) -> Result<Vec<String>, String> {
+// gate: none
+pub(super) fn gone(dir: &str, base: &str, head: &str) -> Gate<Vec<String>> {
     let out = git(&[
         "-C",
         dir,
@@ -24,7 +25,14 @@ pub(super) fn gone(dir: &str, base: &str, head: &str) -> Result<Vec<String>, Str
         head,
         "--",
         ".local/bin/",
-    ])?;
+    ])
+    // gate: none
+    .or_else(|e| {
+        fail(
+            "overlay",
+            format!("reading the .local/bin names {} deletes: {e}", cut(head)),
+        )
+    })?;
     Ok(out
         .lines()
         .filter_map(|p| p.strip_prefix(".local/bin/"))

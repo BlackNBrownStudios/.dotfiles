@@ -841,14 +841,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &c.head,
         &base,
     )?;
-    // gate: none
-    let gone = calls::gone(at, &base, &landed).or_else(|e| {
-        fail(
-            "overlay",
-            format!("reading the .local/bin names #{pr} deletes: {e}"),
-        )
-    })?;
-    let mut t = Trees::new(c, conf, suites, gone)?;
+    let mut t = Trees::new(c, conf, suites, calls::gone(at, &base, &landed)?)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
