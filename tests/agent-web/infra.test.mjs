@@ -37,10 +37,9 @@ const ist = run("ist");
 const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc" });
 const tbl = (rows, keys) => ({ table: { q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }], columns: keys.map(col), facets: [] }, rows });
 const SLOT_KEYS = ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"];
-const QUEUED_KEYS = ["job", "pool", "ref", "n", "wait", "needs", "can"];
 // Local Unity is one served count line (hub_core::jobs::unity_failed_line) linking to Jobs, never a table.
 const LOCAL_OK = { says: { role: "note", text: "Local Unity: 0 failed in 24h" }, n: 0, level: "ok", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
-const tables = (ci) => ({ runners: tbl(ci.rows, SLOT_KEYS), queued: tbl(ci.queue, QUEUED_KEYS) });
+const tables = (ci) => ({ runners: tbl(ci.rows, SLOT_KEYS) });
 // A table of the page hub_core::infra::page describes, as /api/infra sends it under page: its head,
 // its view (the shared table's summary), its columns and its rows of cells.
 const pcol = (key, name = key, num = false) => ({ key, name, num, cap: 0, drop: 0 });
@@ -48,15 +47,33 @@ const ptable = (pre, name, cols, rows, o = {}) => ({
   kind: "table", pre, id: `infra-${pre}`, hint: "search", head: { name: sh(name), count: String(rows.length), tone: "plain" },
   view: tbl(rows, cols.map((c) => c.key)).table, cols, rows, empty: sh(`No ${name.toLowerCase()} reports.`), ...o,
 });
-// The Machines inner tab's two sections: the tiles and the machines table, then the job kinds.
-const pageOf = (tiles = [], machines = [], pools = []) => [
+// The Waiting table (hub_core::infra::page queued_table): a waiting job's cells, red when stuck, its
+// can-run-on words as hub-core words them.
+const QCOLS = [pcol("job"), pcol("pool"), pcol("ref"), pcol("n", "n", true), pcol("wait", "wait", true), pcol("needs"), { ...pcol("can", "can run on"), flex: 14 }, pcol("starts")];
+const qrow = (q) => {
+  const tone = q.stuck ? "bad" : "plain";
+  const can = q.can.length ? q.can.map((f) => `${f.host} (${f.state})`).join(", ") : q.needs.length ? (q.hosted ? "GitHub" : "nobody") : "-";
+  return { cells: [{ v: q.job, tone }, { v: q.pool }, { v: q.ref || "" }, { v: String(q.n) }, { v: String(q.wait) }, { v: q.needs.join(", ") }, { v: can, tone }, { v: "-" }] };
+};
+// Its head's count: workflows, then the jobs in them (hub_core::infra::page waiting_count).
+const qcount = (queue) => {
+  const jobs = queue.reduce((a, q) => a + q.n, 0), s = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  return queue.length ? `${s(queue.length, "workflow")}, ${s(jobs, "job")}` : "0";
+};
+const waitingPart = (queue) => ptable("w", "Waiting for a runner", QCOLS, queue.map(qrow), { empty: sh("Nothing waiting."), head: { name: sh("Waiting for a runner"), count: qcount(queue), tone: "plain" } });
+// The Infra page's sections: the Machines tab's tiles and machines table, the job kinds, and the
+// Runners tab's waiting table.
+const pageOf = (tiles = [], machines = [], pools = [], queue = []) => [
   { id: "machines", parts: [{ kind: "tiles", tiles }, ptable("m", "Machines", [pcol("machine"), pcol("state")], machines)] },
   { id: "pools", parts: [ptable("p", "Job kinds", [pcol("pool", "kind"), pcol("waiting", "waiting", true)], pools)] },
+  { id: "waiting", parts: [waitingPart(queue)] },
 ];
+const pageFor = (c) => pageOf([], [], [], c.queue);
 // Runners' three sections as drawInfra stacks them.
 const section = (c) => {
-  ist.data = { ok: true, tables: tables(c), page: pageOf() };
-  return run(`runnersSection(${JSON.stringify(c)}) + waitingSection() + localSection(${JSON.stringify({ day: { read: false }, ...c })})`);
+  ist.data = { ok: true, tables: tables(c), page: pageFor(c) };
+  run("viewTables(ist.data.page).forEach((x) => infraPageTable(x))");
+  return run(`runnersSection(${JSON.stringify(c)}) + viewPage("infra", ist.data.page.filter((s) => s.id === "waiting"), ist.open) + localSection(${JSON.stringify({ day: { read: false }, ...c })})`);
 };
 
 test("the Runners inner tab lists no runs and no finished table: they are Runs and Pipelines (ci.js)", () => {
@@ -78,21 +95,6 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
   assert.match(section(c), /^<h2 class="sec" id="sec-ci">CI runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
   bld.data = was;
-});
-
-test("MEM and CPU NOW keep the bar and its percent on one line, so the percent never runs into the next column (P13)", () => {
-  const mem = run(`MACH_CELLS.mem(${JSON.stringify({ mem: 0.48, mem_used: null, mem_total: null, level: {} })})`);
-  assert.match(mem, /<td class="m"[^>]*><span class="mp"><span class="meter">.*<\/span><span>48%<\/span><\/span><\/td>$/);
-  const cpu = run(`MACH_CELLS.cpu(${JSON.stringify({ cpu: 0.65, core_busy: [0.5, 0.95], level: {} })})`);
-  assert.match(cpu, /^<td class="m"><span class="mp"><span class="cores">.*<\/span><span>65%<\/span><\/span><\/td>$/);
-});
-
-test("a machine's STATE says a recent boot beside its state, amber (hub_core Machine::rebooted)", () => {
-  const cell = (m) => run(`MACH_CELLS.state(${JSON.stringify(m)})`);
-  assert.equal(cell({ state: "up", rebooted: { role: "note", text: "rebooted 5m ago" } }), '<td><span class="cchip state warn">Up, rebooted 5m ago</span></td>');
-  assert.equal(cell({ state: "up" }), '<td><span class="cchip state ok">Up</span></td>');
-  assert.equal(cell({ state: "NotReady" }), '<td><span class="cchip state warn">NotReady</span></td>');
-  assert.equal(cell({ state: run("NO_DATA") }), `<td>${run("statePill(NO_DATA, 'neutral')")}</td>`);
 });
 
 test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
@@ -123,7 +125,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
-  assert.match(h, /<td class="wrap">nobody<\/td>/);
+  assert.match(h, /<td class="wrap bad">nobody<\/td>/);
 });
 
 test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
@@ -142,7 +144,7 @@ test("CI runners: a queued job some host can take names it, and is not red", () 
   Object.assign(ist, { open: {} });
   const h = section({ ...ci, red: [], queue: [queued({ can: [{ host: "razer", state: "idle" }], missing: [], stuck: false })] });
   assert.ok(!h.includes(">RED<"), "no red row");
-  assert.match(h, /razer <span class="muted">idle<\/span>/);
+  assert.match(h, /razer \(idle\)/);
 });
 
 // The page's elements by id, kept, so a test can read back what renderInfra painted.
@@ -153,7 +155,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
   const instant = { cc: [] };
-  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageOf() };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageFor(ci) };
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
@@ -167,7 +169,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   // The open inner tab shows; another one's sections are in the page, hidden.
   assert.match(main, /<div data-in="machines"><div id="sec-machines"><div class="kb-tiles roomy">[\s\S]*<h3 class="sec">Machines <span class="n">0<\/span><\/h3>/);
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">CI runners /);
-  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
+  assert.match(main, /<div data-in="runners" hidden><div id="sec-waiting"><h3 class="sec">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.
   for (const gone of ['id="sec-governor"', 'id="sec-cloud"']) assert.equal(at(gone), -1, `${gone} folded into Machines`);
@@ -211,28 +213,31 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
   assert.match(main, /role="tablist"/);
 });
 
-// hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
-const PROV_KEYS = ["provider", "state", "incident"];
-const providers = (o = {}) => ({
-  level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
-  rows: [
-    { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: { role: "title", text: "Actions down" }, impact: "critical", url: "https://stspg.io/x" }] },
-    { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
-  ],
-  table: { ...tbl([{}, {}], PROV_KEYS).table, links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
-  ...o,
-});
+// hub_core::infra::page::providers_section via agent-web infra.rs providers_doc: problems first,
+// each cell in its verdict's tone, the says lines over the table.
+const pcell = (v, tone, href) => ({ v, tone, ...(href ? { href } : {}) });
+const PROV_COLS = [pcol("provider"), pcol("state"), { ...pcol("incident"), flex: 12 }];
+const PROV_ROWS = [
+  { cells: [pcell("GitHub", "bad", "https://www.githubstatus.com"), pcell("incident", "bad"), pcell("Actions down (critical)", "bad", "https://stspg.io/x")] },
+  { cells: [pcell("Claude", "plain", "https://status.claude.com"), pcell("ok", "plain"), pcell("-", "plain")] },
+];
+const providers = ({ level = "bad", count = "1", says = ["GitHub: Actions down (critical)"], rows = PROV_ROWS } = {}) => {
+  const tone = { ok: "plain" }[level] || level;
+  const table = ptable("v", "", PROV_COLS, rows, { head: undefined, hint: "search, or state:incident", empty: sh("No provider matches.") });
+  const head = { name: { role: "title", text: "Providers" }, tone, ...(count ? { count } : {}) };
+  return { level, page: [{ id: "providers", head, parts: [...says.map((x) => ({ kind: "line", runs: [{ text: sh(x), tone }] })), ...(rows.length ? [table] : [])] }] };
+};
 
 test("Providers names the open incident in red, flags its inner tab, and draws on the Prometheus-down path too", () => {
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
-  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageOf(), providers: providers() };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageFor(ci), providers: providers() };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
-  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
-  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td><span class="cchip state bad">Incident<\/span><\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
-  assert.match(main, /<td><span class="cchip state ok">Ok<\/span><\/td><td class="wrap">-<\/td>/, "an ok provider is a green pill and a dash");
+  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline cbody"><span class="bad">GitHub: Actions down \(critical\)<\/span><\/div>/);
+  assert.match(main, /<td class="bad"><a href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a href="https:\/\/stspg.io\/x"/);
+  assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider is plain and a dash");
   ist.data = { ok: false, error: { role: "note", text: "no answer" }, providers: providers() };
   run(`renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
@@ -241,18 +246,18 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
-  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { ...tbl([{}], PROV_KEYS).table, links: [{}] } });
-  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageOf(), providers: clear };
+  const clear = providers({ level: "ok", count: null, says: [], rows: [PROV_ROWS[1]] });
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), page: pageFor(ci), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
   // Its table is a shared one, with its own bar under its v keys.
-  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"[\s\S]*?<div class="panel/);
-  ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"/);
+  ist.data.providers = providers({ level: "warn", count: null, says: ["provider-status not read: provider-status exited 127"], rows: [] });
   run(`renderInfra()`);
   main = els["infra-main"].innerHTML;
   assert.match(main, /Providers <span class="pill warn">1<\/span>/, "an unread answer flags the tab");
-  assert.match(main, /<h2 class="sec warn" id="sec-providers">Providers<\/h2><div class="cline warn">provider-status not read: provider-status exited 127<\/div><\/div>/, "the line alone, no table");
+  assert.match(main, /<h2 class="sec warn" id="sec-providers">Providers<\/h2><div class="cline cbody"><span class="warn">provider-status not read: provider-status exited 127<\/span><\/div><\/div>/, "the line alone, no table");
   ist.data = null;
 });
 
@@ -444,12 +449,17 @@ test("a failed refresh keeps the page on screen and says so", () => {
   assert.match(h, /Sensors/, "the page is still drawn");
 });
 
-// A pool page as GET /api/infra/pool sends it (hub_core::pool_page plus agent-web's tables).
+// A pool page as GET /api/infra/pool sends it (hub_core::pool_page plus its `page`, pool_page_of):
+// its machines and waiting jobs as described tables under the o keys.
+const poolSections = (machines = [], waiting = []) => [
+  { id: "machines", parts: [ptable("om", "Machines", [pcol("machine"), pcol("state"), pcol("running")], machines, { empty: sh("No machine runs its jobs now.") })] },
+  { id: "waiting", parts: [ptable("ow", "Waiting", QCOLS, waiting.map(qrow), { empty: sh("Nothing waits for it."), head: { name: sh("Waiting"), count: qcount(waiting), tone: "plain" } })] },
+];
 const poolPage = (o = {}) => ({
   pool: "unity", at: 1700000000, head: { role: "sub", text: "unity, 1 running, 2 waiting" }, errors: [],
   parts: [{ label: "Waiting", text: sh("2 jobs, the oldest 15m; 1 no online runner can take"), link: null, warn: true },
     { label: "Grafana", text: sh("the CI runners board"), link: "https://g.example/d/kb-ci-runners", warn: false }],
-  history: null, tables: { machines: tbl([], ["machine"]), waiting: tbl([], ["job"]) }, ...o,
+  history: null, page: poolSections(), ...o,
 });
 const drawPool = (name, d, err) => drawPage("pools/" + name, d, err);
 
@@ -460,14 +470,13 @@ test("a pool page for a name no pool has says so, from the server's 404", () => 
 });
 
 test("a pool page draws its parts, its machines and waiting jobs with their links, and its 7 days", () => {
-  const machines = tbl([{ host: "workstation", state: "up", running: [{ role: "sub", text: "unity x4" }], next: null }], ["machine", "state", "running"]);
-  machines.table.links = [{ machine: "#infra/machines/workstation" }];
-  const waiting = tbl([{ job: "Tests", pool: "unity", n: 2, wait: 900, needs: ["unity"], can: [], stuck: true }], ["job", "n", "wait", "can"]);
+  const machines = [{ cells: [{ v: "workstation", href: "#infra/machines/workstation" }, { v: "up" }, { v: "unity x4" }] }];
+  const waiting = [{ job: "Tests", pool: "unity", n: 2, wait: 900, needs: ["unity"], can: [], stuck: true }];
   const hours = [{ at: 1700000000, running: 1, waiting: 2 }, { at: 1700003600, running: null, waiting: null }];
-  const h = drawPool("unity", poolPage({ tables: { machines, waiting }, history: { step: 120, readings: 30, hours } }));
+  const h = drawPool("unity", poolPage({ page: poolSections(machines, waiting), history: { step: 120, readings: 30, hours } }));
   assert.match(h, /<span class="pgv capwarn">2 jobs, the oldest 15m; 1 no online runner can take<\/span>/);
   assert.match(h, /href="https:\/\/g\.example\/d\/kb-ci-runners" target="_blank"/);
-  assert.match(h, /<a class="tl" href="#infra\/machines\/workstation">workstation<\/a>/);
+  assert.match(h, /<a href="#infra\/machines\/workstation">workstation<\/a>/);
   assert.match(h, /<td class="bad">Tests<\/td>/, "a job no runner can take is red");
   assert.match(h, />nobody</);
   assert.match(h, /data-tip="[^"]*1\.0 running, 2 waiting at most"/);
@@ -475,10 +484,10 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
-  const paged = { ...waiting, table: { ...waiting.table, total: 60, shown: 60, pager: { page: 1, pages: 2, per: 50 } } };
-  assert.match(drawPool("unity", poolPage({ tables: { machines, waiting: paged } })), /Waiting <span class="n">60 workflows<\/span>/, "a paged list's jobs are not all sent, so none is counted");
   assert.match(h, /<div data-tbl="om">[\s\S]*<div data-tbl="ow">/, "its machines and waiting are shared tables under their own o keys");
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
+  assert.equal(run("MACHINE_TABLES.devices"), "hd");
+  assert.deepEqual(JSON.parse(JSON.stringify(run("POOL_TABLES"))), { machines: "om", waiting: "ow" });
 });
 
 test("a failed pool refresh keeps the page on screen and says so", () => {
@@ -598,56 +607,14 @@ test("Machines draws hub_core's page: one tile row, each table under its head, i
   assert.match(h, /<a href="#infra\/machines\/razer">razer<\/a>/, "a linked cell is its record's link");
   assert.match(h, /<td class="n warn">3<\/td>/, "a cell's tone is its class");
   // The tab's repaint and bar events reach each page table's own tblTab.
-  assert.equal(run("infraPageTabs().map((t) => t.id).join()"), "infra-m,infra-p");
-});
-
-test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {
-  const m = { split: [{ role: "note", text: "ci 6.0 of 24 cores" }, { role: "note", text: "apps 1.0 cores" }], off: 0, level: { booked: "ok" }, booked: null };
-  assert.match(run(`MACH_CELLS.booked(${JSON.stringify(m)})`), /title="ci 6\.0 of 24 cores\napps 1\.0 cores"/);
-  assert.doesNotMatch(run(`MACH_CELLS.booked(${JSON.stringify({ ...m, split: [] })})`), /title=/);
+  assert.equal(run("infraPageTabs(ist.data.page).map((t) => t.id).join()"), "infra-m,infra-p,infra-w");
 });
 
 test("a class row on the slots table shows its memory in gigabytes", () => {
+  assert.equal(run("cores1(0.15)"), "0.2", "halves round up, as Rust and jq round them");
   const cell = run(`SLOTUSE_CELLS.mem(${JSON.stringify({ now: "", mem: 4 * 2 ** 30 })})`);
   assert.match(cell, /4\.0G/);
   assert.doesNotMatch(run(`SLOTUSE_CELLS.mem(${JSON.stringify({ now: "", mem: null })})`), /G</);
-});
-
-test("a machine's BOOKED, RUNNING and NEXT read as hub_core's Machine cells, no CI node as a dash", () => {
-  const booked = { cpu: 4.38, cpu_alloc: 32, mem: 2.7e9, mem_alloc: 98768805888 };
-  const m = { split: [], off: 0, level: { booked: "ok" }, booked, running: [{ role: "sub", text: "[arc-org-light] x2" }, { role: "sub", text: "[unity] platform" }], next: { job: "Checks", repo: "web", n: 1, wait: 300 } };
-  const cell = run(`MACH_CELLS.booked(${JSON.stringify(m)})`);
-  assert.match(cell, /class="meter"/);
-  assert.match(cell, /4\.4\/32 2\.5G\/92G/);
-  assert.doesNotMatch(cell, /warn/);
-  assert.match(run(`MACH_CELLS.booked(${JSON.stringify({ ...m, level: { booked: "warn" } })})`), /class="n warn"/, "the hue is Rust's level for the cell");
-  const lost = run(`MACH_CELLS.booked(${JSON.stringify({ ...m, booked: { cpu: 1.69, cpu_alloc: 0, mem: 1.3e9, mem_alloc: 0 } })})`).replace(/<[^>]*>/g, "");
-  assert.match(lost, /1\.7 1\.2G/, "a node with no allocatable read books bare, as Booked::cell");
-  assert.doesNotMatch(lost, /\/0/);
-  assert.equal(run("cores1(0.15)"), "0.2", "halves round up, as Rust and jq round them");
-  assert.match(run(`MACH_CELLS.running(${JSON.stringify(m)})`), /\[arc-org-light\] x2, \[unity\] platform/);
-  assert.match(run(`MACH_CELLS.next(${JSON.stringify(m)})`), />Checks \(web\) 5m</);
-  const bare = { ...m, booked: null, running: [], next: null };
-  assert.equal(run(`MACH_CELLS.booked(${JSON.stringify(bare)})`).replace(/<[^>]*>/g, ""), "-");
-  assert.match(run(`MACH_CELLS.running(${JSON.stringify(bare)})`), />-</);
-  assert.match(run(`MACH_CELLS.next(${JSON.stringify(bare)})`), />-</);
-  assert.equal(run(`"busy" in MACH_COLS || "doing" in MACH_COLS`), false);
-});
-
-// hub_core::machines::Levels as a pool page's Machine row sends it under level: the page
-// holds no threshold, it only turns a level into a class.
-test("a pool page machine's cells take their hue from the served level", () => {
-  const m = { host: "w", core_busy: [], cpu: 0.5, mem: 0.5, load: 1, cores: 8, temp: 60, disk: 0.05, where: "cloud", split: [],
-    level: { cpu: "ok", mem: "warn", load: "warn", temp: "warn", disk: "bad", booked: "ok" } };
-  const cell = (k, row = m) => run(`MACH_CELLS.${k}(${JSON.stringify(row)})`);
-  assert.match(cell("mem"), /var\(--b-stalled\)/, "mem past its line is amber");
-  assert.match(cell("load"), /class="n warn"/);
-  assert.match(cell("temp"), /class="n warn"/);
-  assert.match(cell("disk"), /class="n bad"/);
-  // negative control: the same readings at ok level draw no hue, whatever the numbers say
-  const ok = { ...m, level: { cpu: "ok", mem: "ok", load: "ok", temp: "ok", disk: "ok", booked: "ok" } };
-  assert.doesNotMatch(cell("load", ok) + cell("temp", ok) + cell("disk", ok), /warn|bad/);
-  assert.match(cell("disk", { ...ok, disk: null, level: { ...ok.level, disk: "neutral" } }), /class="n muted"/);
 });
 
 test("a page table's sort menu offers only the columns it draws, each by its header", () => {

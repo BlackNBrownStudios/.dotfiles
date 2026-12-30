@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use hub_core::infra::Infra;
 use hub_core::machine_page::{self, MachinePage};
 use hub_core::pool_page::{self, PoolPage};
-use hub_core::providers::{Provider, Providers};
+use hub_core::providers::Providers;
 use hub_core::table::{self, Keys, Row};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -38,37 +38,18 @@ pub const MACHINE_TABLES: [(&str, &str); 10] = [
     ("alerts", "hl"),
 ];
 
-/// The pool page's tables (`#infra/pools/<pool>`) and their prefixes; infra.js `POOL_TABLES` is written from it.
-pub const POOL_TABLES: [(&str, &str); 2] = [("machines", "om"), ("waiting", "ow")];
-
-/// The Providers table's view-key prefix; infra.js `PROV_PRE` is written from it.
-pub const PROVIDERS_PRE: &str = "v";
-
 /// provider-status's answer for the Providers section (`hub_core::providers`), read beside the
 /// gather and never inside it, so a slow status feed never holds the Prometheus numbers.
 /// hub-core keeps the answer for `Providers`' `Kept::KEEP_SECS` in a file, so a fill here is mostly a
 /// file read; an answer with an error is shown and read again on the next request.
 static PROVIDERS: ReadCache<Providers, 60> = ReadCache::new("providers");
 
-/// The Providers section's document: `Providers::doc` with its rows as a table under the page's
-/// view, each row with its `level` (a minor incident is amber, a major one red), as a machine row
-/// carries its own.
+/// The Providers section as `hub_core::infra::page::providers_section` describes it under the
+/// page's view, beside its verdict for the inner tab's flag.
 fn providers_doc(p: &Providers, q: &ViewQuery) -> Value {
-    let (rows, table) = Keys::of(q, PROVIDERS_PRE)
-        .view::<Provider>()
-        .summary(&p.rows);
-    let rows: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            let mut v = json!(r);
-            v["level"] = json!(r.level());
-            v
-        })
-        .collect();
-    let mut doc = p.doc();
-    doc["rows"] = json!(rows);
-    doc["table"] = json!(table);
-    doc
+    use hub_core::infra::page::{pre, providers_section};
+    let v = Keys::of(q, pre("providers")).view::<hub_core::providers::Provider>();
+    json!({"level": p.level(), "page": [providers_section(Some(p), &v)]})
 }
 
 /// How long a request waits on the Providers read. A cold read runs provider-status, which reads
@@ -172,15 +153,10 @@ pub fn render(
         space: Keys::of(q, pre("space")).view::<hub_core::workload::HostSpace>(),
         machines: Keys::of(q, pre("machines")).view::<hub_core::machines::Machine>(),
         pools: Keys::of(q, pre("pools")).view::<hub_core::machines::Pool>(),
+        queued: Keys::of(q, pre("queued")).view::<hub_core::ci::Queued>(),
     };
     let mut tables = Map::new();
-    for name in ["runners", "queued"] {
-        let t = match name {
-            "runners" => shown(&infra.ci.rows, q, pre(name)),
-            _ => shown(&infra.ci.queue, q, pre(name)),
-        };
-        tables.insert(name.into(), t);
-    }
+    tables.insert("runners".into(), shown(&infra.ci.rows, q, pre("runners")));
     serde_json::to_string(&Body {
         base,
         // A clock is told against the read, so a cached answer draws the same page.
@@ -291,18 +267,27 @@ pub(crate) fn with_tables<const N: usize>(
     v.to_string()
 }
 
-/// The page, its machines and waiting jobs sent once, as tables under their own view keys
-/// (`POOL_TABLES`) and paged.
+/// The page with its machines and waiting jobs described once as `page` sections
+/// (`hub_core::infra::page::pool_page_of`), each table under its own view keys
+/// (`POOL_TABLES`), not also as the page's own fields.
 fn pool_json(p: &PoolPage, q: &ViewQuery) -> String {
-    let [machines, waiting] = POOL_TABLES;
-    with_tables(
-        p,
-        [
-            page_shown(&p.machines, q, machines),
-            page_shown(&p.waiting, q, waiting),
-        ],
-        |_| {},
-    )
+    use hub_core::infra::page::{pool_page_of, PoolOpts, POOL_TABLES};
+    let [(_, machines), (_, waiting)] = POOL_TABLES;
+    let o = PoolOpts {
+        machines: Keys::of(q, machines).view::<hub_core::machines::Machine>(),
+        waiting: Keys::of(q, waiting).view::<hub_core::ci::Queued>(),
+    };
+    let page = pool_page_of(&p.machines, &p.waiting, &o, p.at as i64);
+    let mut v = match serde_json::to_value(p) {
+        Ok(v) => v,
+        Err(e) => return json!({"error": e.to_string()}).to_string(),
+    };
+    if let Some(o) = v.as_object_mut() {
+        o.remove("machines");
+        o.remove("waiting");
+        o.insert("page".into(), json!(page));
+    }
+    v.to_string()
 }
 
 impl<T: Send + Sync + 'static> Pages<T> {
@@ -540,15 +525,27 @@ mod tests {
         let v: Value =
             serde_json::from_str(&pool_json(&p, &view(&[("owq", "Lint"), ("q", "Tests")])))
                 .unwrap();
-        let w = &v["tables"]["waiting"];
+        let w = pool_table(&v, "infra-ow");
         assert_eq!(w["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(w["rows"][0]["job"], "Lint");
-        assert_eq!(v["tables"]["machines"]["table"]["q"], "");
+        assert_eq!(w["rows"][0]["cells"][0]["v"], "Lint");
+        assert_eq!(pool_table(&v, "infra-om")["view"]["q"], "");
     }
 
-    /// A pool page sends its machines and waiting jobs once, as tables.
+    /// One table of a pool page's `page` sections, by its id.
+    fn pool_table(v: &Value, id: &str) -> Value {
+        v["page"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["parts"].as_array().unwrap())
+            .find(|p| p["kind"] == "table" && p["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id}: {}", v["page"]))
+    }
+
+    /// A pool page sends its machines and waiting jobs once, as described tables.
     #[test]
-    fn a_pool_page_sends_its_lists_once_as_tables() {
+    fn a_pool_page_sends_its_lists_once_as_described_tables() {
         let p = PoolPage {
             pool: "unity".into(),
             machines: vec![hub_core::machines::Machine {
@@ -564,12 +561,12 @@ mod tests {
         let v: Value = serde_json::from_str(&pool_json(&p, &ViewQuery::new())).unwrap();
         assert_eq!(v["pool"], "unity");
         assert!(v.get("machines").is_none() && v.get("waiting").is_none());
-        assert_eq!(v["tables"]["machines"]["rows"][0]["host"], "ws");
+        assert!(v.get("tables").is_none());
+        assert_eq!(pool_table(&v, "infra-om")["rows"][0]["cells"][0]["v"], "ws");
         assert_eq!(
-            v["tables"]["machines"]["table"]["links"][0]["machine"],
-            "#infra/machines/ws"
+            pool_table(&v, "infra-ow")["rows"][0]["cells"][0]["v"],
+            "Tests"
         );
-        assert_eq!(v["tables"]["waiting"]["rows"][0]["job"], "Tests");
     }
 
     /// Each table reads its own prefixed keys, the Machines tab's in its page, and the CI lists are
@@ -625,18 +622,21 @@ mod tests {
             "no class fills a slot here, so none is a column"
         );
         assert_eq!(out["tables"]["runners"]["table"]["state"], "");
-        for name in ["runners", "queued"] {
-            assert!(out["tables"][name]["table"].is_object(), "{name}");
-        }
+        assert!(out["tables"]["runners"]["table"].is_object());
+        assert!(
+            out["tables"].get("queued").is_none(),
+            "Waiting rides the page"
+        );
+        assert_eq!(table("infra-w")["view"]["state"], "");
         assert!(out["tables"].get("machines").is_none());
         assert!(out["ci"].get("rows").is_none());
         assert!(out["ci"]["red"].is_array());
     }
 
-    /// The Providers section rides the answer as a page table with hub-core's verdict, problems
-    /// first, so infra.js judges nothing.
+    /// The Providers section rides the answer as hub-core describes it, beside its verdict, under
+    /// its own view keys, so infra.js judges nothing.
     #[test]
-    fn providers_ride_as_a_page_table_with_their_verdict() {
+    fn providers_ride_as_a_described_section_with_their_verdict() {
         let p = hub_core::providers::parse(
             1,
             r#"[{"name":"Claude","state":"ok"},
@@ -645,18 +645,17 @@ mod tests {
         );
         let d = providers_doc(&p, &ViewQuery::new());
         assert_eq!(d["level"], "bad");
-        assert_eq!(d["says"][0], "GitHub: Actions down (major)");
-        assert_eq!(d["rows"][0]["name"], "GitHub");
-        assert_eq!(d["rows"][0]["level"], "bad");
-        assert_eq!(d["rows"][1]["level"], "ok");
-        assert_eq!(d["table"]["columns"][0]["key"], "provider");
-        let incident = providers_doc(&p, &view(&[("vs", "incident")]));
         assert_eq!(
-            incident["rows"].as_array().unwrap().len(),
+            d["page"][0]["parts"][1]["rows"][0]["cells"][0]["v"],
+            "GitHub"
+        );
+        let incident = providers_doc(&p, &view(&[("vs", "incident")]));
+        let t = &incident["page"][0]["parts"][1];
+        assert_eq!(
+            t["rows"].as_array().unwrap().len(),
             1,
             "its own v keys: {incident}"
         );
-        assert_eq!(incident["rows"][0]["level"], "bad");
-        assert_eq!(incident["table"]["state"], "incident");
+        assert_eq!(t["view"]["state"], "incident");
     }
 }

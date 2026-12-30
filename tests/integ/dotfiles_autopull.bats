@@ -699,7 +699,7 @@ git_spy() {
   refute_output --partial 'rebuilt'
 }
 
-@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, and DOTFILES_AUTOPULL_BUILD_JOBS overrides it (hc-2223)" {
+@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, and DOTFILES_AUTOPULL_BUILD_JOBS lowers it, never past its turn's jobs (hc-2223, ar-12259)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s nice=%%s\\n" "$CARGO_BUILD_JOBS" "$(nice)" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\ncat "%s/nproc.out"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
@@ -709,6 +709,8 @@ git_spy() {
     run "$PULL" --now "$PUB"
     assert_success
   done
+  # 3 jobs asked for on 8 CPUs: its turn gives it 4, of which it takes the 3 (build_argv's cap on more: install_rust_tools.bats).
+  echo 8 >"$SANDBOX/nproc.out"
   DOTFILES_AUTOPULL_BUILD_JOBS=3 run "$PULL" --now "$PUB"
   assert_success
   run cat "$SANDBOX/cargo.env"
@@ -872,15 +874,16 @@ logged() {
   assert_equal "$(cat "$PRIV/f")" v2
 }
 
-# deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
-# and prints the line, then exits <exit>.
+# deploy_check <bin> <exit> <last line> -> an executable .local/bin/<bin>-deploy-check that logs its
+# run and prints the line, then exits <exit>.
 deploy_check() {
+  mkdir -p "$PUB/.local/bin"
   printf '#!/bin/sh\necho "deploy-check ran" >>"%s/calls.log"\necho "early line"\necho "%s"\nexit %s\n' \
-    "$NOTES_FIXTURE" "$3" "$2" >"$PUB/.local/src/$1/deploy-check"
-  chmod +x "$PUB/.local/src/$1/deploy-check"
+    "$NOTES_FIXTURE" "$3" "$2" >"$PUB/.local/bin/$1-deploy-check"
+  chmod +x "$PUB/.local/bin/$1-deploy-check"
 }
 
-@test "a restarted unit's crate deploy-check runs right after its restart: its last line is said, and a failure is logged" {
+@test "a restarted unit's deploy-check runs right after its restart: its last line is said, and a failure is logged" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
   deploy_check agent-web 0 'agent-web deploy check: cold under 1000 ms'
@@ -1311,15 +1314,15 @@ notes_install() {
   assert_equal "$(cat "$PUB/f")" v2
 }
 
-@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, the staged one under the deploy's claim on the slot that it does not inherit, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369, ar-11632)" {
+@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding its build ticket, the staged one under the deploy's claim on its turn that it does not inherit, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369, ar-11632)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
   rust_tool agent-web agent-web 500
-  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; flock -n "$c/build/build.first" true && f=free || f=held; ls -l /proc/$$/fd 2>/dev/null | grep -q build.first && i=inherited || i=closed; for l; do :; done; echo "cargo of $l: pass lock $p, after lock $a, build slot $b, deploy claim $f ($i)" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; b=free; for t in "$c"/build/runs/*; do [ ! -e "$t" ] || flock -n "$t" true || b=held; done; flock -n "$c/build/build.first" true && f=free || f=held; ls -l /proc/$$/fd 2>/dev/null | grep -q build.first && i=inherited || i=closed; for l; do :; done; echo "cargo of $l: pass lock $p, after lock $a, build ticket $b, deploy claim $f ($i)" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called 'cargo of agent-queue: pass lock held, after lock free, build slot held, deploy claim held (closed)'
-  assert_called 'cargo of agent-web: pass lock free, after lock held, build slot held, deploy claim free (closed)'
+  assert_called 'cargo of agent-queue: pass lock held, after lock free, build ticket held, deploy claim held (closed)'
+  assert_called 'cargo of agent-web: pass lock free, after lock held, build ticket held, deploy claim free (closed)'
   assert_not_called 'cargo of agent-web: pass lock held'
   run grep -E '\] --now .+: the pass held the pass lock [0-9]+s$' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_success
@@ -1362,16 +1365,16 @@ NESTED
   assert_output --partial 'built from f=v3 '
 }
 
-@test "an autopull build waits for the build slot an install holds, and builds nothing once the wait runs out (ar-10550)" {
+@test "an autopull build waits while an install holds every build job, and builds nothing once the wait runs out (ar-10550, ar-12259)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool agent-web agent-web 500
-  hold_lock "$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
+  hold_build "$XDG_CACHE_HOME/dotfiles-autopull/build"
   merge pub v2
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
-  exec {held}>&-
+  exec {HELD}>&-
   assert_success
-  assert_line --partial "waiting for the host's build slot"
-  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt and the round ends'
+  assert_line --partial "waiting for a build job: 1 running builds hold the host's"
+  assert_line "~: other builds held the host's build jobs past 1s, agent-web not rebuilt and the round ends"
   assert_not_called 'cargo build'
 }
 

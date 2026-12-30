@@ -214,28 +214,38 @@ fn rows(
 /// settings; each refusal on stderr. The two never share a rule: a delay row refuses every human
 /// criterion (a hard stop) and a grace row takes only those.
 pub fn live(env: &Env) -> Live {
-    use super::judge::{list, strs};
-    let (levels, stops) = (list(env, "JUDGE_LEVELS"), list(env, "JUDGE_HARD_STOPS"));
-    let human = list(env, "JUDGE_HUMAN_CRITERIA");
-    let demoted: Vec<String> = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
+    live_with(env, &demoted(env), &mut |e| eprintln!("agent-ask: {e}"))
+}
+
+/// The demote list: the `<type>@<level>` that leads each line of AGENT_ASK_DEMOTED, none when it
+/// does not read.
+pub fn demoted(env: &Env) -> Vec<String> {
+    std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
         .unwrap_or_default()
         .lines()
         .map(|l| l.split('\t').next().unwrap_or("").to_string())
-        .collect();
+        .collect()
+}
+
+/// `live` under the demote list `demoted`, each refusal to `say`: judge-eval's promote reads the
+/// cells the rows open with none demoted, to tell a demoted cell from one no row opens.
+pub fn live_with(env: &Env, demoted: &[String], say: &mut dyn FnMut(String)) -> Live {
+    use super::judge::{list, strs};
+    let (levels, stops) = (list(env, "JUDGE_LEVELS"), list(env, "JUDGE_HARD_STOPS"));
+    let human = list(env, "JUDGE_HUMAN_CRITERIA");
     let lv = strs(&levels);
-    let say = &mut |e| eprintln!("agent-ask: {e}");
     let delay = cells(
         &env.ctx.conf("DELAY_RULES", ""),
         &lv,
         &strs(&stops),
-        &demoted,
+        demoted,
         say,
     );
     let grace = grace_cells(
         &env.ctx.conf("GRACE_RULES", ""),
         &lv,
         &strs(&human),
-        &demoted,
+        demoted,
         say,
     );
     Live {

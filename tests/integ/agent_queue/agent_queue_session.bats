@@ -463,7 +463,13 @@ load 'common'
 @test "a headless Claude run with no queue item is not the human: its add goes to the board, its urgent never starts, its --want is refused (ar-3887)" {
   story_notes
   unset AGENT_QUEUE_ITEM
+  # ar-12286: a --running add is refused with 2 when no claude session resolves, and written when one does.
   export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}'
+  run "$AQ" add --project game --running --slug hn "a runner with no session"
+  assert_failure 2
+  assert_output --partial "needs the calling agent's session"
+  [ -z "$(item running hn)" ]
+  export AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true,"session":"hs1"}'
   run "$AQ" add --project game --want human --slug hw "a runner claims the human's want"
   assert_failure
   assert_output --partial 'a headless Claude run has no human at hand'

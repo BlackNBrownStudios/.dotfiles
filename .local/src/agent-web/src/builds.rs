@@ -57,6 +57,8 @@ struct Drawn<'a> {
     /// `Builds::needs_look`: the count on the inner tab the runs are on.
     look: bool,
     table: Summary,
+    /// The list as hub-core describes it (`builds::runs_page`): what the page and the terminal draw.
+    page: Vec<hub_core::view::Section>,
 }
 
 fn render(b: &Builds, q: &Query) -> String {
@@ -66,10 +68,12 @@ fn render(b: &Builds, q: &Query) -> String {
     let (mut rows, mut table) = view.summary(&s.rows);
     let page = q.bpg.parse().unwrap_or(1);
     table::page(&mut rows, &mut table, page, layout::page_rows("runs"));
+    let rows: Vec<&Run> = rows.into_iter().copied().collect();
+    let page = builds::runs_page(b, scope, &rows, table.clone(), 0, "Runs", now());
     let out = Drawn {
         at: b.at,
         stale_after: STALE_SECS,
-        rows: rows.into_iter().copied().collect(),
+        rows,
         counts: s.counts,
         errors: s.errors,
         class_totals: if scope == Scope::All {
@@ -79,6 +83,7 @@ fn render(b: &Builds, q: &Query) -> String {
         },
         look: b.needs_look(scope),
         table,
+        page,
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
 }
@@ -134,7 +139,7 @@ pub async fn log(key: RunKey) -> Result<String, String> {
 /// The run `key` names, opened: header, jobs and steps from the ledger and the job archive, and
 /// its page's sections. A GitHub run the archive has not finished is read once from GitHub
 /// (kept 30 s), and its Changes read the repo's clone; the joined read is the table's own. Its jobs
-/// are cut to `view`: `jobs` is the page of rows, `jobs_table` the controls that drew them.
+/// are cut to `view`, and described with the table that drew them, as the response's `page_view`.
 pub async fn detail(
     key: RunKey,
     view: View,
@@ -142,12 +147,32 @@ pub async fn detail(
     items: (Vec<Item>, Option<String>),
 ) -> Result<String, String> {
     let b = current(items).await?;
-    let d = off(move || {
+    off(move || {
         let cache = jobs::Paths::from_env().cache;
-        builds::open_detail(&b, &Paths::from_env(), &cache, &key, now())
+        let d = builds::open_detail(&b, &Paths::from_env(), &cache, &key, now())?;
+        let run = b
+            .rows
+            .iter()
+            .find(|r| r.key() == key)
+            .ok_or("that run is not in the ledger")?;
+        let sections = sections(run, &d, &view, page);
+        let mut v = serde_json::to_value(&d).map_err(|e| e.to_string())?;
+        v["page_view"] = serde_json::json!(sections);
+        serde_json::to_string(&v).map_err(|e| e.to_string())
     })
-    .await??;
-    table::detail_json(&d, &d.jobs, "jobs", &view, page, layout::page_rows("jobs"))
+    .await?
+}
+
+/// The opened run's sections, its jobs cut to `view` and `page` and the table that drew them.
+fn sections(
+    run: &Run,
+    d: &hub_core::run_detail::RunDetail,
+    view: &View,
+    page: usize,
+) -> Vec<hub_core::view::Section> {
+    let (mut kept, mut jobs_table) = view.summary(&d.jobs);
+    table::page(&mut kept, &mut jobs_table, page, layout::page_rows("jobs"));
+    builds::run_sections(run, d, &kept, Some(jobs_table))
 }
 
 /// The view keys' prefix of an opened run's Jobs table (`jq`, `js`, `jsort`, `jdir`, `jpg`).
@@ -332,31 +357,28 @@ mod tests {
             axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(&uri)
                 .unwrap();
         let k = table::Keys::of(&q, JOBS_PRE);
-        let v: serde_json::Value = serde_json::from_str(
-            &table::detail_json(
-                &d,
-                &d.jobs,
-                "jobs",
-                &k.view::<hub_core::run_detail::JobRow>(),
-                k.page(),
-                layout::page_rows("jobs"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let names: Vec<&str> = v["jobs"]
-            .as_array()
-            .unwrap()
+        let secs = sections(
+            &run(7, "green"),
+            &d,
+            &k.view::<hub_core::run_detail::JobRow>(),
+            k.page(),
+        );
+        let t = secs
             .iter()
-            .map(|j| j["name"].as_str().unwrap())
-            .collect();
+            .flat_map(|s| s.parts.iter())
+            .find_map(|p| match p {
+                hub_core::view::Part::Table(t) if t.id == "bldj" => Some(t),
+                _ => None,
+            })
+            .expect("the Jobs table");
+        let names: Vec<&str> = t.rows.iter().map(|r| r.cells[0].value.as_str()).collect();
         assert_eq!(
             names,
             ["unit", "e2e"],
             "a plain `q` is another table's, not the jobs'"
         );
-        assert_eq!(v["jobs_table"]["total"], 3);
-        assert_eq!(v["jobs_table"]["shown"], 2);
+        let sum = t.view.as_ref().unwrap();
+        assert_eq!((sum.total, sum.shown), (3, 2));
     }
 
     /// A draw that counts itself: how many times `shown` drew.

@@ -23,8 +23,8 @@ const SUITE_TIMEOUT: &str = "300"; // mechanism: a guard on a hung run
 /// A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (`private_main`) at
 /// once. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
-/// A guard on one agent-core build, counted from when it holds the host's build slot. The wait for the slot has no limit:
-/// it ends when the holder exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
+/// A guard on one agent-core build, counted from when build-scope starts it. The wait for a build job has no limit:
+/// it ends when a running build exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
 /// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
@@ -32,7 +32,7 @@ const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
 
-/// How often the PR is read for a conflict with the base while the build waits for its slot or runs.
+/// How often the PR is read for a conflict with the base while the build waits for its turn or runs.
 /// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
 const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, about the pace of build-scope's own waiting line
 
@@ -502,7 +502,7 @@ impl<'a> Trees<'a> {
     /// The agent-core a tests.yml run on REV or on the PR's head built (queue-bin's `fleet-bin` artifact) from the inputs
     /// REV has: the run wrote each input's git id beside the fronts (`fleet-bin.sh ids`, `fleet-bin.ids`), and each must
     /// be REV's (`same_inputs`), so a CI build of other inputs is never taken. Why: the overlay gate waited 5 to 34 minutes
-    /// for the host's one build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
+    /// for the host's build slot after green checks (#6887, #7164) to build what CI had built (ar-11875). Err says
     /// why none fits, and the gate builds as before. CI's is a release build and this gate's a dev one: the suites read
     /// only what its verbs print, which the profile does not change.
     fn ci_core(&self, rev: &str) -> Result<PathBuf, String> {
@@ -545,7 +545,7 @@ impl<'a> Trees<'a> {
         Ok(core)
     }
 
-    /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
+    /// The build, in its turn and scope on the host (`build-scope`), whose waiting line shows as it waits; cargo's
     /// own output is kept for the failure.
     fn build(&self, rev: &str, manifest: &str) -> Gate {
         let limit = &self.conf.build_timeout;
@@ -578,7 +578,7 @@ impl<'a> Trees<'a> {
         crate::signals::stop_if_caught();
         let why = match rc {
             0 => return Ok(()),
-            // build-scope's two: the slot or the room never came, so cargo did not run.
+            // build-scope's two: a build job or the room never came, so cargo did not run.
             // gate: al-overlay-gate
             75 | 76 => {
                 return die(format!(
@@ -842,7 +842,7 @@ fn checked(c: &Ctx, conf: &Conf) -> Gate {
         &base,
     )?;
     let mut t = Trees::new(c, conf, suites, calls::changed(at, &base, &landed)?)?;
-    // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
+    // Both builds, and any wait for their turn, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
     t.core(&landed)?;
     let main = t.private_main()?;
