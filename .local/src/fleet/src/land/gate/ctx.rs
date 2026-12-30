@@ -216,13 +216,34 @@ impl Ctx {
         r
     }
 
+    /// [`Ctx::op_ran`] on another PR, OF its `--pr --repo --fj --pr-ref`, with each of ENV set while it runs: the
+    /// overlay gate asks whether the item's private PR can land now.
+    pub fn op_about(
+        &self,
+        of: [&str; 4],
+        (op, flags, words): (&str, &[&str], &[&str]),
+        env: &[(&'static str, &str)],
+    ) -> Ran {
+        let call = env
+            .iter()
+            .fold(self.call_of(of, op, flags, words), |c, (k, v)| c.env(k, v));
+        let r = call.run();
+        crate::signals::stop_if_caught();
+        r
+    }
+
     /// OP's call, with those of the landing's own flags it takes: fj-detect runs before the PR's repo is known.
     fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref];
+        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref].map(String::as_str);
+        self.call_of(own, op, flags, words)
+    }
+
+    /// OP's call with those of the PR flags OF it takes.
+    fn call_of(&self, of: [&str; 4], op: &str, flags: &[&str], words: &[&str]) -> Call {
         let mut args = vec![op];
-        for (flag, value) in PR_FLAGS.iter().zip(own) {
+        for (flag, value) in PR_FLAGS.iter().zip(of) {
             if crate::land::cli::takes(op, flag) {
-                args.extend([*flag, value.as_str()]);
+                args.extend([*flag, value]);
             }
         }
         args.extend(flags);

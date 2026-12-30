@@ -12,7 +12,8 @@ merge commit's first parent in CI, else the merge base with origin/main):
   (LIB_LITERAL): where Rust crosses into a bash lib, or runs a bash script. Counted per lib (its
   basename), and per crate file for a sourcing script whose lib comes from elsewhere.
 - storeop: a call in bash under .local/src, .local/lib or .local/bin to a Rust store op, an internal
-  verb that exists so bash can call into Rust (`<tool> store <op>` or its wrapper, STORE_WRAPPERS).
+  verb that exists so bash can call into Rust (`<tool> store <op>`, its wrapper in STORE_WRAPPERS, or a
+  file's own one-line wrapper of one, counted in that file).
   Counted per call, per file, so a second call on a line already counted is one more. A store op is the
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
@@ -35,6 +36,8 @@ The rules:
    count may rise only by the sourcing scripts that named no lib and, in the same crate file, now name
    it (named_in_place): a tool whose bash entry handed Rust the lib's path loses that entry in its last
    phase, so the same script names the lib itself, and the crate has no more bridges than before.
+   Store-op calls a change moves out of a file it deletes into that file's callers may rise elsewhere by as
+   many as the deleted file held: a lib deleted with no wrapper left behind moves its calls, it adds none.
 2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
    `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
    run, a local run with none given) skips this rule and says so.
@@ -104,6 +107,7 @@ STORE_CALL = re.compile(
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
     r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
 )
+LOCAL_WRAPPER = re.compile(r"^\s*([A-Za-z_][\w-]*)\(\)\s*\{(.*)$", re.M)
 STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
@@ -197,10 +201,14 @@ def storeops(root, files, rev=None):
         text = read_at(root, path, rev)
         if text is None or not is_shell(path, text):
             continue
+        # A file's own wrapper, a one-line function that hands its arguments to a store (`_pp_store() { "$AQ" store "$@"; }`):
+        # each call to it is a store-op call.
+        own = [m.group(1) for m in LOCAL_WRAPPER.finditer(text) if STORE_CALL.search(m.group(2)) and 'store "$@"' in m.group(2)]
+        call = re.compile(STORE_CALL.pattern + "".join(rf"|(?<![\w-]){re.escape(w)}(?![\w-])" for w in own))
         for line in text.splitlines():
-            if not code_line(line) or re.match(r"^\s*(?:" + "|".join(STORE_WRAPPERS) + r")\(\)", line):
+            if not code_line(line) or re.match(r"^\s*(?:" + "|".join(STORE_WRAPPERS + tuple(own)) + r")\(\)", line):
                 continue
-            n = len(STORE_CALL.findall(line.split(" #", 1)[0]))
+            n = len(call.findall(line.split(" #", 1)[0]))
             if n:
                 counts[path] += n
     return counts
@@ -522,6 +530,16 @@ def self_test():
         checks.append(("a site re-added after a shrink fails", against() == 1))
         put(".local/src/fleet/src/x.rs", rs())
         checks += moved_controls(d, put, against, commit)
+        put(".local/lib/w.sh", '#!/usr/bin/env bash\n_w() { "$AQ" store "$@"; }\nf() { _w op; }\n')
+        commit("a lib with its own wrapper")
+        put(".local/bin/c", '#!/usr/bin/env bash\nagent-queue store op\n')
+        checks.append(("a store-op call added outside a tool fails", against() == 1))
+        os.remove(os.path.join(d, ".local/lib/w.sh"))
+        checks.append(("the same call moved out of a lib the change deletes passes", against() == 0))
+        put(".local/bin/c", '#!/usr/bin/env bash\nagent-queue store op\nagent-queue store op\n')
+        checks.append(("more calls than the deleted lib held fail", against() == 1))
+        os.remove(os.path.join(d, ".local/bin/c"))
+        put(".local/lib/w.sh", '#!/usr/bin/env bash\n_w() { "$AQ" store "$@"; }\nf() { _w op; }\n')
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
         checks.append(("a second store-op call on a counted line fails", against() == 1))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
@@ -723,6 +741,9 @@ def main():
     # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
     # stands for a body deleted, so a one-line cut buys one call, not a free hand.
     lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
+    # Store-op calls in a file the change deletes, moved to its callers when the file goes: the
+    # crossings stay as many, so as many rises elsewhere are a move, not a new call.
+    moved = sum(n for (kind, path), n in was.items() if kind == "storeop" and path not in files)
 
     out = []
     for key in sorted(k for k, n in up.items() if n > 0):
@@ -730,6 +751,10 @@ def main():
         n, t = have.get(key, 0), storeop_tool(key)
         if t in lifted:
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {t} cuts {then[t] - now[t]} lines of bash for {rise[t]} store-op call(s)")
+            continue
+        if kind == "storeop" and up[key] <= moved:
+            moved -= up[key]
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: moved from a file this change deletes")
             continue
         if kind == "bridge" and up[key] <= named[path]:
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {named[path]} sourcing script(s) that named no lib name it in place")

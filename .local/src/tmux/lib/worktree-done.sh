@@ -204,7 +204,7 @@ cmd_gc() {
     repo=$(main_checkout "$repo") || panel_die "not inside a git repository: $repo"
     while IFS= read -r line; do
       candidates+=("${line%%$PANEL_TAB*}")
-    done < <(wt_worktrees_of "$repo")
+    done < <(agent-core wt worktrees-of "$repo")
   else
     while IFS= read -r line; do
       candidates+=("$line")

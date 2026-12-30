@@ -221,6 +221,8 @@ function queryStale(pred) {
 // shipped count, which these caches do not move.
 const TASK_CACHES = ["queue", "inbox", "queue-candidates", "board"];
 const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
+// The review and active stages' on-a-PR rows also read the PR store (tasks.rs `reads_prs`).
+const PR_STAGE_CACHES = [...TASK_CACHES, "pr-store"];
 // The server caches (cache.rs names, the SSE `ready` event's `of`) each read's answer is made from:
 // a cache that landed a refresh marks only the keys made from it stale.
 const QUERY_READY = {
@@ -233,6 +235,8 @@ const QUERY_READY = {
   "/api/projects": ["projects"],
   "/api/board": ["queue", "board", "board-stats"],
   "/api/tasks": TASK_CACHES,
+  "/api/tasks/review": PR_STAGE_CACHES,
+  "/api/tasks/active": PR_STAGE_CACHES,
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],

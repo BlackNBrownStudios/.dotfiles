@@ -13,12 +13,9 @@
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
 //!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
-//! - The scorecard's reads of the session samples (progress.rs, under FLEET_BENCH_DIR): `has-progress`
-//!   exits 1 with no sample, and `window-stats --now EPOCH [--since EPOCH]` prints sample.rs
+//! - The read of the session samples (progress.rs, under FLEET_BENCH_DIR): `window-stats --now EPOCH
+//!   [--since EPOCH]` prints sample.rs
 //!   `window` over them since EPOCH (default: BENCH_WINDOW_H back), one JSON line a session.
-//! - `vitals --spec SPEC` prints BENCH_VITALS as JSON.
-//! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
-//!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
 //! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`; and
 //! `--tokens-dir`, the nightly token-usage snapshots.
@@ -27,7 +24,6 @@
 //!   --owner-keys LIST --counted-keys LIST [--past]`: kpi_json's object, as `jq` prints it, from the ledger's
 //!   `key=value` counts, and the thresholds and the live KPIs, each a JSON object in its file; the live keys are a
 //!   `<reader>: <keys>` line a source, and `--past` says the live and counted KPIs were not read.
-//! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
 //! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
 //!   churn KPIs as of that day's end.
 //!
@@ -42,21 +38,18 @@
 //!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
 //!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob),
 //!   room the dispatch room log close_to_start_p90_s counts with the queue (native/close.rs).
-//! - The models report's trainee ops (`trainee-pool`, `nearest-promotion`, `trainee-pairs`):
-//!   their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
+//! - `sources-brief`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
 //! - `queue-stats`: the answers that have both tables, compact; exits 1 with none, or with output
 //!   that is not JSON.
-//! - `queue-line --days N` and `queue-section --days N`: the one-line sentence, and the scorecard's
-//!   section after its note.
+//! - `queue-line --days N`: the one-line sentence.
 //! - `requests-first --since EPOCH`: the epoch the done items are read from, the items on stdin.
 //! - `requests --items FILE [--state FILE] --etas FILE --since EPOCH [--json]`: the human's
 //!   requests, as text or, with `--json`, compact. `--items` holds the live then the done items,
@@ -79,7 +72,6 @@ use std::path::Path;
 mod events_cmd;
 mod findings_cmd;
 mod leadops;
-mod models_cmd;
 mod report;
 mod sources_cmd;
 
@@ -230,8 +222,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
-        "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || links_op(c)? || super::scorecard::op(c)? => {}
+        "sources-brief" | "sizes" => return sources_cmd::op(c),
+        _ if queue_requests_op(c)? || flow_op(c)? || links_op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -283,16 +275,10 @@ pub(super) fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
     print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
 }
 
-/// The scorecard's reads of the session samples; false for an op that is not one.
+/// The read of the session samples; false for an op that is not one.
 fn sample_op(c: &Call) -> Result<bool, Fail> {
     let log = || progress::Log::at(&progress::dir());
     match c.op.as_str() {
-        "has-progress" => {
-            flags_only(c, &[])?;
-            if !log().has() {
-                return Err(Fail::No);
-            }
-        }
         "window-stats" => {
             flags_only(c, &["--now", "--since"])?;
             let conf = |k| super::native::conf::whole(k).map_err(Fail::Read);
@@ -399,11 +385,6 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
 fn kpi_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
         "kpi-json" => kpi_json(c),
-        "kpi-table" => {
-            flags_only(c, &["--days"])?;
-            let days = whole::<i64>(c, "--days")?;
-            print(&kpi::table(&stdin_value()?, days))
-        }
         "kpi-trend" => {
             let rows = kpi_rows(c, &[&events_cmd::CHURN[..], &["--at", "--days"]].concat())?;
             let (t, days) = (whole(c, "--at")?, whole(c, "--days")?);
@@ -423,7 +404,7 @@ fn kpi_op(c: &Call) -> Result<(), Fail> {
 fn queue_op(c: &Call) -> Result<(), Fail> {
     if c.op == "queue-stats" {
         flags_only(c, &[])?;
-        // the one answer agent-queue stats gives: queue-line and queue-section read one value too
+        // the one answer agent-queue stats gives: queue-line reads one value too
         let all = stdin_values()?;
         let Some(stats) = all.iter().find(|v| queue::is_stats(v)) else {
             return Err(Fail::Read("no stats with both tables".into()));
@@ -436,7 +417,6 @@ fn queue_op(c: &Call) -> Result<(), Fail> {
     let s = stdin_value()?;
     let text = match c.op.as_str() {
         "queue-line" => queue::line(&s, &days).map(|l| l + "\n"),
-        "queue-section" => queue::section(&s, &days),
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
     print(&text.map_err(Fail::Read)?)
@@ -445,7 +425,7 @@ fn queue_op(c: &Call) -> Result<(), Fail> {
 /// The queue and requests ops; false for an op that is neither.
 fn queue_requests_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "queue-stats" | "queue-line" | "queue-section" => queue_op(c)?,
+        "queue-stats" | "queue-line" => queue_op(c)?,
         "requests-first" => requests_first(c)?,
         "requests" => requests_op(c)?,
         _ => return Ok(false),
@@ -548,7 +528,7 @@ pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
         |c| match super::native::answer(&c) {
             Some(code) => Ok(code),
-            None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
+            None => dispatch(&c),
         },
     ) {
         Ok(code) => code,
@@ -606,17 +586,13 @@ mod tests {
             EX_USAGE,
             "needs --now"
         );
-        assert_eq!(run_args(&["has-progress", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["vitals"]), EX_USAGE);
         assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
         assert_eq!(
             run_args(&["kpi-trend", "--at", "1", "--days", "2"]),
             EX_USAGE,
             "needs the rows"
         );
-        assert_eq!(run_args(&["kpi-table"]), EX_USAGE, "needs --days");
         assert_eq!(run_args(&["queue-line"]), EX_USAGE, "needs --days");
-        assert_eq!(run_args(&["queue-section", "--days", "x"]), EX_USAGE);
         assert_eq!(run_args(&["queue-stats", "--days", "7"]), EX_USAGE);
         assert_eq!(run_args(&["requests-first"]), EX_USAGE, "needs --since");
         assert_eq!(

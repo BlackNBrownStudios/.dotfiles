@@ -284,7 +284,7 @@ bats_require_minimum_version 1.5.0
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
   local tsv="$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv" key pri why
-  source "$SUBJECT_TRIAGE"
+  source "$TRIAGE_SRC"
   # each kind of key at each priority triage files; the reason must exist and belong to that priority
   for key in 'check(watch): w tripped since' 'check(alert): a h firing' 'fix(hold): h went red' \
              'check(lesson): guard 0123abcd:' 'fix(runner): r is'; do
