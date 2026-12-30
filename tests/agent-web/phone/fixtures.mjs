@@ -305,7 +305,7 @@ const BUCKET = ["WORKING", "STALLED", "NEEDS", "WORKING", "LANDED", "DONE"];
 const SESSION_ROWS = 342;
 const sessions = {
   table: table(SESSION_ROWS, ["bucket", "activity", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "model", "close", "item", "source", "session", "machine"], ["all", "running", "needs you", "stalled", "ended today"], { project: PROJECTS.slice(0, 3), harness: ["claude", "codex"] }),
-  rows: rows(SESSION_ROWS, (i) => ({ key: `s-${i}`, target: `agent-${i}`, session_id: `${String(i).padStart(8, "0")}-aaaa-bbbb-cccc-000000000000`, bucket: pick(BUCKET, i), activity: shown("note", pick(["editing", "gate", "review"], i)), project: pick(PROJECTS, i), task: shown("name", qTitle(i)), by: pick(["dispatch", "hand", "resume"], i), pr: i > 2 ? `#${1590 + i}` : "", pr_state: i > 2 ? "open" : "", ci: i > 2 ? "green" : "", phases_done: i % 6, phases_total: 5, idle_min: 2 + i * 6, ended: null, context_tokens: i % 4 ? 40000 + i * 900 : null, context_window: i % 4 ? 200000 : null, context_pct: i % 4 ? Math.round((40000 + i * 900) / 2000) : null, cost_usd: 1.5 + i * 2.25, account: pick(["main", "bnb", "alt"], i), harness: pick(["claude", "codex"], i), model: pick(["opus", "sol"], i), source: pick(["queue", "hand"], i) })),
+  rows: rows(SESSION_ROWS, (i) => ({ key: `s-${i}`, target: `agent-${i}`, session_id: `${String(i).padStart(8, "0")}-aaaa-bbbb-cccc-000000000000`, bucket: pick(BUCKET, i), activity: shown("note", pick(["editing", "gate", "review"], i)), project: pick(PROJECTS, i), task: shown("name", qTitle(i)), by: pick(["dispatch", "hand", "resume"], i), pr: i > 2 ? String(1590 + i) : "", pr_state: i > 2 ? "open" : "", ci: i > 2 ? pick(["PASS", "FAIL", "PENDING"], i) : "", agent: { host: "cachyos-x86_64-main" }, phases_done: i % 6, phases_total: 5, idle_min: 2 + i * 6, ended: null, context_tokens: i % 4 ? 40000 + i * 900 : null, context_window: i % 4 ? 200000 : null, context_pct: i % 4 ? Math.round((40000 + i * 900) / 2000) : null, cost_usd: 1.5 + i * 2.25, account: pick(["main", "bnb", "alt"], i), harness: pick(["claude", "codex"], i), model: pick(["opus", "sol"], i), source: pick(["queue", "hand"], i) })),
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
@@ -375,13 +375,6 @@ const log = {
     { id: "history", head: dayHead("History"), parts: [dayChart("log-merged", "wday", "Merged per day", "count", rows(5, (i) => dayBar(`2026-11-0${i + 1}`, `0${i + 1}`, 9, 7)))] },
   ],
 };
-// Log's sessions with a time record: hub_core::log_bench, the rows the day's record lists, served apart from it.
-const logBench = {
-  table: table(3, ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"], ["all", "merged", "stalled", "red"], { phase: ["2/4"] }),
-  rows: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: shown("name", TEXT[i].slice(0, 48)), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })),
-};
-for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
-
 // Flow's intake trace: hub_core::intake_trace, one row a line with its steps as chips under the
 // words: the longest trail a line takes (inbox to merge) down to a refusal's two steps.
 const INTAKE_SHOWN = pageRows("intake");
@@ -559,6 +552,20 @@ infra.page = [
       view: table(0, QUEUED_PAGE_COLS, ["all", "stuck", "free"]), cols: vcols(QUEUED_PAGE_COLS, ["n", "wait"]), rows: [], empty: shown("note", "Nothing waiting.") },
   ] },
 ];
+
+// Log's sessions with a time record: the section hub_core::log_bench describes, served apart from
+// the day's record.
+const BENCH_KEYS = ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session"];
+const BENCH_TABLE = table(3, BENCH_KEYS, ["all", "merged", "stalled", "red"], { phase: ["2/4"] });
+for (const c of BENCH_TABLE.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
+const logBench = {
+  table: BENCH_TABLE,
+  page: [{ id: "sessions", head: dayHead("Sessions with a time record", { count: "3" }), parts: [{
+    kind: "table", pre: "b", id: "lb", hint: "search, or phase:2/4 state:stalled", view: BENCH_TABLE, empty: shown("note", "No sessions."),
+    cols: vcols(BENCH_KEYS, BENCH_KEYS.slice(1, -1)).map((c) => (c.key === "name" ? { ...c, name: "what", flex: 16 } : c)),
+    rows: rows(3, (i) => vrow([{ v: TEXT[i].slice(0, 48), tip: shown("note", SLUGS[i]) }, "2/4", "2", "1.5h", "0.2h", "0h", "1", "310k", { v: `unity-core-playground-agent-${i}`, tone: "dim", tip: shown("note", `lab/unity-core-playground-agent-${i}:1`) }])),
+  }] }],
+};
 
 // Alerts: the page hub_core::alerts::page describes, as agent-web's alerts.rs answers it; alerts.test.mjs
 // pins how alerts.js wires it. Firing's rows are a view of Alert, an Alertmanager rule in three places
