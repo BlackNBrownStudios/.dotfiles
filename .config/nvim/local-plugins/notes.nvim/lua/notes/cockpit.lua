@@ -2,7 +2,7 @@
 -- `~/.notes` vault, wired to the profile-aware `notes` Rust CLI. It aggregates the
 -- day-to-day task surface that is otherwise scattered across many files: every
 -- profile's `## Focus` lane (personal + each job/workstream), in ONE reversibly-nested
--- picker. Projects are the tmux popup (projects.sh), which the root's Projects row opens.
+-- picker. Projects are the tmux popup (projects-finder), which the root's Projects row opens.
 --
 --   :lua require("notes.cockpit").open()            (<leader>nc, <leader>tc)
 --   :lua require("notes.cockpit").open_projects()   (<leader>np: the tmux projects popup)
@@ -16,7 +16,7 @@
 --   Root
 --    ├─ <profile>  (N open)   →  that profile's open Focus tasks
 --    │                            x = toggle done   a = add   <CR> = jump to the line
---    └─ Projects  ▸           ->  the tmux projects popup (Prefix+p), see projects.sh
+--    └─ Projects  ▸           ->  the tmux projects popup (Prefix+p), see projects-finder
 --
 -- Every WRITE routes back through the `notes` CLI (`notes --profile <p> focus …`), so the vault rule
 -- holds: journal markdown is never hand-edited, the `<!-- since -->`
@@ -429,7 +429,7 @@ function M.open()
   show(stack[1], true)
 end
 
--- The projects finder is the tmux popup (`.local/src/tmux/projects.sh`, Prefix+p), not a
+-- The projects finder is the tmux popup (`projects-finder`, the fleet crate, Prefix+p), not a
 -- picker level here, so there is one projects UI whether you start from nvim or a shell.
 function M.open_projects()
   if not vim.env.TMUX then
@@ -438,7 +438,7 @@ function M.open_projects()
   end
   vim.fn.jobstart({
     "tmux", "display-popup", "-E", "-B", "-w", "100%", "-h", "100%", -- the size Prefix+p uses (.tmux.conf)
-    vim.fn.expand("$HOME/.local/src/tmux/projects.sh"),
+    vim.fn.expand("$HOME/.local/bin/projects-finder"),
   }, { detach = true })
 end
 

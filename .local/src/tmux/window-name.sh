@@ -3,11 +3,11 @@
 # Who names a tmux window. Two entry points:
 #   _tmux_rename_window   sourced by ~/.zshrc and run as a precmd hook, so the name follows a
 #                         checkout, not just a cd. Written to the bash/zsh common subset.
-#   window-name.sh <window id>   Prefix+c: open a window right after that one.
+#   window-name.sh <window id>   Prefix+C: open a window right after that one.
 #
 # @auto_name is the last name a window got automatically: .tmux.conf stamps it as the window is
 # made (after-new-window), the hook at each rename. A window whose name differs was named
-# by hand: the hook leaves it alone, and Prefix+c numbers the next window from it (x, x-2, x-3).
+# by hand: the hook leaves it alone, and Prefix+C numbers the next window from it (x, x-2, x-3).
 # Renaming a window back to its @auto_name hands it back to the hook.
 
 # Name this shell's tmux window after its git branch, else its dir.

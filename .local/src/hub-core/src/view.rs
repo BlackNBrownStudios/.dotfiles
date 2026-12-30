@@ -216,6 +216,12 @@ pub struct Ctl {
     /// A flag's switch: the value a click commits, and whether it asks first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip: Option<Flip>,
+    /// A pick's choices, worded, the one in force `on` (a project's focus).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opts: Vec<Opt>,
+    /// The web draws it in place of the cell's value: a setting's editor, which shows the value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sole: bool,
 }
 
 /// A triage control; the hubs supply its form and action-table execution.
@@ -269,6 +275,8 @@ impl Ctl {
             lead: false,
             intake: vec![],
             flip: None,
+            opts: vec![],
+            sole: false,
         }
     }
 }
@@ -347,11 +355,22 @@ pub struct Switch {
     pub hotkey: &'static str,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Opt {
     pub pick: String,
     pub name: Shown,
     pub on: bool,
+}
+
+impl Opt {
+    /// A choice: the value it sets, its name, whether it is the one in force.
+    pub fn new(pick: &str, name: &str, on: bool) -> Opt {
+        Opt {
+            pick: pick.into(),
+            name: Shown::name(name),
+            on,
+        }
+    }
 }
 
 /// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
@@ -401,6 +420,9 @@ pub struct Col {
     /// A state word: the web draws it as ui.md rule 4's soft pill, the terminal as its toned word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pill: bool,
+    /// A table with no view's title column: the web stamps its rows as phone cards under it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
 }
 
 impl Col {
@@ -434,6 +456,11 @@ impl Col {
     /// A state word, drawn as a pill on the web.
     pub fn pill(self) -> Col {
         Col { pill: true, ..self }
+    }
+
+    /// The title of a table with no view (a view's summary names its own).
+    pub fn lead(self) -> Col {
+        Col { lead: true, ..self }
     }
 
     /// Takes the room the other columns leave, never under `least`.

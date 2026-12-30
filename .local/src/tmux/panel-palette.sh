@@ -7,7 +7,7 @@
 # panel can take the palette without taking the library. It has no verb dispatch, so it needs
 # no BASH_SOURCE[0] test-seam guard (tests/lint.sh rule 2 looks for the name).
 #
-# The C_* names and the $'..' form, taken from fleet.sh and the retired task cockpit (the
+# The C_* names and the $'..' form, taken from the retired fleet.sh and task cockpit (the
 # two largest surfaces at the time, so they won on volume and recency).
 #
 # The $'..' form is load-bearing, not cosmetic: pr-viewer.sh's single-quoted '\033[..'

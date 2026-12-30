@@ -99,11 +99,27 @@ fn replies(day: &Value, min: f64) -> BTreeMap<String, Point> {
     out
 }
 
-/// A day's small landed tasks by "<family> size s": the median cost, weighted over the family's models. The other sizes
-/// are not alike enough to compare: on 12-10 a medium task rose 72% while a reply cost the same. Every family is
-/// returned; the caller compares only those with enough tasks.
+/// The median of `(value, weight)` pairs: the value at which half the weight lies on each side.
+fn weighted_median(mut v: Vec<(f64, f64)>) -> f64 {
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = v.iter().map(|(_, w)| w).sum::<f64>() / 2.0;
+    let mut seen = 0.0;
+    for (value, w) in &v {
+        seen += w;
+        if seen >= half {
+            return *value;
+        }
+    }
+    0.0
+}
+
+/// A day's small landed tasks by "<family> size s": the median of its models' medians, weighted by their tasks, so one
+/// task of a model the family rarely ran cannot move it (2026-12-29: one sonnet-5-6 task at $12.63 beside 27 at $1.14
+/// read as a $1.55 mean, ar-11819). The other sizes are not alike enough to compare: on 12-10 a medium task rose 72%
+/// while a reply cost the same. Every family is returned; the caller compares only those with enough tasks.
 fn tasks(day: &Value) -> BTreeMap<String, Point> {
     let mut out: BTreeMap<String, Point> = BTreeMap::new();
+    let mut medians: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
     for row in day
         .at("landed_tasks")
         .items()
@@ -114,12 +130,17 @@ fn tasks(day: &Value) -> BTreeMap<String, Point> {
             continue;
         };
         let model = row.str_at("model");
-        let p = out.entry(format!("{} size s", family(model))).or_default();
-        p.value += usd * n;
+        let key = format!("{} size s", family(model));
+        let p = out.entry(key.clone()).or_default();
         p.n += n;
         *p.models.entry(model.into()).or_default() += usd * n;
+        medians.entry(key).or_default().push((usd, n));
     }
-    out.values_mut().for_each(|p| p.value /= p.n);
+    for (key, v) in medians {
+        if let Some(p) = out.get_mut(&key) {
+            p.value = weighted_median(v);
+        }
+    }
     out
 }
 
@@ -133,7 +154,8 @@ struct Clean {
 struct Judged {
     worse: Vec<String>,
     said: Vec<String>,
-    /// The model families with a finding: the day is no baseline for them.
+    /// The lanes and task kinds with a finding: the day is no baseline for them, and only for them, so a dearer opus
+    /// task does not cost the opus subagent lane its clean day (2026-12-29: 4 of 4 lost that way, ar-11819).
     tripped: BTreeSet<String>,
 }
 
@@ -177,8 +199,7 @@ fn why(now: &Point, clean: &VecDeque<Point>) -> String {
 impl Judged {
     fn trip(&mut self, key: &str, text: String) {
         self.worse.push(text);
-        self.tripped
-            .insert(key.split(' ').next().unwrap_or("").to_string());
+        self.tripped.insert(key.to_string());
     }
 
     /// Cache rewritten with no pause is a fault at any price, so it needs no baseline.
@@ -351,7 +372,7 @@ pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, Strin
         let tripped = judge(day, &clean, b).tripped;
         let landed = tasks(day).into_iter().filter(|(_, p)| p.n >= b.tasks);
         for (key, p) in replies(day, b.replies).into_iter().chain(landed) {
-            let out = tripped.contains(key.split(' ').next().unwrap_or(""));
+            let out = tripped.contains(&key);
             let c = clean.entry(key).or_default();
             if out {
                 c.tripped += 1;
