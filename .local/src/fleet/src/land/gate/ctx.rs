@@ -90,7 +90,7 @@ impl Ctx {
             } else {
                 Forge::Forgejo
             }),
-            unproven: Some(!self.of("trainee").is_empty()),
+            unproven: Some(ran_unproven(&self.of("trainee"), &self.of("agent"))),
             ..Facts::default()
         }
     }
@@ -486,9 +486,27 @@ pub fn git_ok(args: &[&str]) -> bool {
     git(args).is_ok()
 }
 
+/// Whether the item's own run is its trainee's: `trainee:` names the pair (`<harness>:<model>`) and the item is still on
+/// that harness. A reject or a send-back puts it on claude and keeps `trainee:` (row_why reads it), so claude's redo is
+/// no unproven run.
+fn ran_unproven(trainee: &str, agent: &str) -> bool {
+    trainee
+        .split_once(':')
+        .is_some_and(|(harness, _)| !agent.is_empty() && harness == agent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_trainees_own_run_is_unproven() {
+        assert!(ran_unproven("opencode:go/glm", "opencode"));
+        // NEGATIVE CONTROL: claude's redo after a reject, no trainee, an unread agent
+        assert!(!ran_unproven("opencode:go/glm", "claude"));
+        assert!(!ran_unproven("", "opencode"));
+        assert!(!ran_unproven("opencode:go/glm", ""));
+    }
 
     #[test]
     fn a_killed_program_answers_no_exit_of_its_own() {

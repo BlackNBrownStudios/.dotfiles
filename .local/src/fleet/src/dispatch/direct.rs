@@ -152,7 +152,8 @@ struct Run<'a> {
 impl Run<'_> {
     /// direct_back: the row back on claude, the note saying why (agent-queue move reads the running
     /// -> queued step as a redo on the run, which model-lane counts), and the worktree back at its
-    /// base so wt reaps it; its `direct:` or `trainee:` stays, so no ladder run takes it again (row_why).
+    /// base so wt reaps it; its `direct:` or `trainee:` stays, so no ladder run takes it again (row_why), and
+    /// its approval stamps go (review_fix, trainee_run), as a trainee reject's do.
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
         let sent = sys::queue_quiet(sys::queue(&[
@@ -161,6 +162,8 @@ impl Run<'_> {
             "agent=claude",
             "model=",
             "routed=",
+            "review_fix=",
+            "trainee_run=",
             &note,
         ])) == 0
             && sys::queue_quiet(sys::queue(&["move", self.slug, "queued"])) == 0;
@@ -225,8 +228,11 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
     };
     // Read and removed before anything is staged, so it never counts as the run's diff.
     let nodiff = take_no_diff(Path::new(".no-diff"));
-    if rc != "0" {
-        return r.ended(&it, rc, nodiff);
+    // An unproven run's diff is read whichever way it ended; with none, the trainee reject reads its end.
+    if rc != "0" && !unproven {
+        return r.back(&format!(
+            "the run exited {rc} (a timeout, crash or provider error)"
+        ));
     }
     match r.open_pr(&it, nodiff) {
         Ok(pr) => r.land(&pr, &here),
@@ -254,17 +260,7 @@ fn sandboxed_pair(it: &Value) -> (String, bool) {
 }
 
 impl Run<'_> {
-    /// A run that did not end clean: an unproven one is the trainee reject, a promoted one goes back.
-    fn ended(&self, it: &Value, rc: &str, nodiff: &str) -> i32 {
-        if self.unproven {
-            return self.reject_empty(it, nodiff);
-        }
-        self.back(&format!(
-            "the run exited {rc} (a timeout, crash or provider error)"
-        ))
-    }
-
-    /// An unproven run that left no diff or did not end clean: the trainee reject, which files the
+    /// An unproven run that left no diff, however it ended: the trainee reject, which files the
     /// run's outcome by what its .no-diff declared or what ended its session (a provider end holds
     /// the source), and sends the row back on claude; then the worktree back at its base.
     fn reject_empty(&self, it: &Value, nodiff: &str) -> i32 {

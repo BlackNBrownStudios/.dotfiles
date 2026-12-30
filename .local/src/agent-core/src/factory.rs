@@ -262,6 +262,7 @@ pub struct Facts {
     pub verdict: Option<String>,
     /// The item's draw for `sample`.
     pub draw: Option<u32>,
+    /// Whether the item's own run is its trainee's, a pair model-lane has not promoted for its class.
     pub unproven: Option<bool>,
 }
 
