@@ -104,7 +104,6 @@
 .local/src/store-sync/feed-pulled.sh 59
 .local/src/store-sync/fresh.sh 56
 .local/src/store-sync/join.sh 133
-.local/src/store-sync/merge-ask.sh 42
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194

@@ -688,6 +688,47 @@ EOF
   assert_output --partial 'asks__p__A1.md.lost-'
 }
 
+@test "an ask closed twice, or delivered twice, in one status keeps the earlier close or delivery, with no lost file, from either side (ar-10911)" {
+  local pair
+  for pair in "a b" "b a"; do
+    set -- $pair
+    # EedeH2: the human closed it and agent-ask closed it as moot 8 s later on another host (2026-12-30)
+    peer "p$1$2"; peer "q$1$2"
+    ask "p$1$2" pending 'answer: ' 'judged_at: 2026-12-30T00:32:58-0800'; on "p$1$2" >/dev/null; on "q$1$2" >/dev/null
+    ask "p$1$2" cancelled 'answer: ' 'judged_at: 2026-12-30T00:32:58-0800' 'closed_at: 2026-12-30T11:30:35-0800' 'closed_reason: do not do this' 'closed_by: human'
+    ask "q$1$2" cancelled 'answer: ' 'judged_at: 2026-12-30T00:32:58-0800' 'closed_at: 2026-12-30T11:30:43-0800' 'closed_reason: moot' 'closed_by: agent-ask'
+    if [ "$1" = a ]; then on "p$1$2" >/dev/null; run on "q$1$2"; else on "q$1$2" >/dev/null; run on "p$1$2"; fi
+    assert_success
+    run show "$ORIGIN" asks/p/A1.md
+    assert_line 'closed_by: human'
+    assert_line 'closed_reason: do not do this'
+    refute_line 'closed_by: agent-ask'
+    [ -z "$(ls -A "$SANDBOX/p$1$2/.sync/lost" "$SANDBOX/q$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+    # Jlj8QB: one judge answer, resumed on one host while the other was still delivering it (2026-12-30)
+    peer "r$1$2"; peer "s$1$2"
+    ask "r$1$2" answered 'answer: wait' 'judged_at: 2026-12-30T08:38:24-0800' 'resumed_at: ' 'delivery: '; on "r$1$2" >/dev/null; on "s$1$2" >/dev/null
+    ask "r$1$2" answered 'answer: wait' 'judged_at: 2026-12-30T08:38:24-0800' 'resumed_at: 2026-12-30T08:38:38-0800' 'delivery: done' 'delivery_at: 2026-12-30T08:38:38-0800'
+    ask "s$1$2" answered 'answer: wait' 'judged_at: 2026-12-30T08:38:24-0800' 'resumed_at: ' 'delivery: delivering' 'delivery_at: 2026-12-30T08:38:50-0800' 'human_answer: wait'
+    if [ "$1" = a ]; then on "r$1$2" >/dev/null; run on "s$1$2"; else on "s$1$2" >/dev/null; run on "r$1$2"; fi
+    assert_success
+    run show "$ORIGIN" asks/p/A1.md
+    assert_line 'delivery: done'
+    assert_line 'resumed_at: 2026-12-30T08:38:38-0800'
+    assert_line 'human_answer: wait'
+    [ -z "$(ls -A "$SANDBOX/r$1$2/.sync/lost" "$SANDBOX/s$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+  done
+  # negative control: two closes with one closed_at have no earlier side, so the other is lost
+  peer m; peer n
+  ask m pending 'answer: '; on m >/dev/null; on n >/dev/null
+  ask m cancelled 'answer: ' 'closed_at: 2026-12-30T11:30:35-0800' 'closed_by: human'
+  ask n cancelled 'answer: ' 'closed_at: 2026-12-30T11:30:35-0800' 'closed_by: agent-ask'
+  on m >/dev/null
+  run on n
+  assert_success
+  run ls "$SANDBOX/n/.sync/lost"
+  assert_output --partial 'asks__p__A1.md.lost-'
+}
+
 @test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {
   peer a; peer b
   for f in lessons/p.md lessons/_archive/p-evidence.md; do
