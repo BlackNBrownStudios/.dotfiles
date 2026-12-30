@@ -361,7 +361,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
         );
     assert_eq!(
         row_findings(&sheet, false).len(),
-        5,
+        6,
         "the human sheet takes free text: only the stamp checks apply"
     );
     let clean = "- [ ] fix(a-b2): fine #high <!-- id:xy-1 -->\n\
