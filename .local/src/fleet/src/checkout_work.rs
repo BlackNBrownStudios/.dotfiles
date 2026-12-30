@@ -952,11 +952,12 @@ mod tests {
     }
 
     fn kept_files(kept: &Path) -> Vec<PathBuf> {
-        std::fs::read_dir(kept)
-            .map(|d| d.flatten().map(|e| e.path()).collect())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|p: &PathBuf| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
+        let Ok(d) = std::fs::read_dir(kept) else {
+            return Vec::new();
+        };
+        d.flatten()
+            .map(|e| e.path())
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
             .collect()
     }
 
