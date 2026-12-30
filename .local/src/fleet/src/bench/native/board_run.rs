@@ -8,6 +8,7 @@ use super::io::{self, Cache};
 use super::{chain_run, conf, room};
 use crate::bench::board::{self, Reads};
 use crate::json::{self, Value};
+use crate::links_rules::Owners;
 use std::path::Path;
 
 const USAGE: &str = "usage: fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree";
@@ -140,14 +141,11 @@ fn room_value(cache: &Cache) -> Value {
     ])
 }
 
-/// The indices of the feed rows an item owns (`store row-owners --form owned-indices`), null when
-/// the queue or the op could not be read.
+/// The indices of the feed rows an item owns (links_rules.rs `row_owners`), null when the queue or
+/// the feed could not be read.
 fn owned(feed_text: &str, items: &Value) -> Option<Value> {
-    json::parse(&chain_run::row_owners(
-        &items.to_json(),
-        feed_text,
-        "owned-indices",
-    )?)
+    let feed = json::values(feed_text);
+    super::chain_links::row_owners(items.items(), &feed, Owners::OwnedIndices)
 }
 
 /// The report's reads, none when the board feed cannot be read. Every other source that fails reads

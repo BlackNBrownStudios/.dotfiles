@@ -2,7 +2,6 @@
 //!
 //! - `source-read --now T [--read-cache DIR]`: `source_attr`'s compact JSON; exits 1 with the reason on
 //!   stderr when the sources are unreadable.
-//! - `epics-read`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
 //! - `bottleneck-section --now T`: bottleneck.rs.
@@ -23,7 +22,6 @@ pub fn answer(c: &Call) -> Option<i32> {
     OPS.contains(&c.op.as_str())
         .then(|| run(c))
         .or_else(|| super::review::op(c))
-        .or_else(|| super::epics_run::op(c))
         .or_else(|| super::chain_run::op(c))
         .or_else(|| super::reds::answer(c))
         .or_else(|| super::throughput_run::op(c))

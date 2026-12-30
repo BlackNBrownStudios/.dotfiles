@@ -123,8 +123,6 @@ alerts_held() { bench_store alerts-held --watches "$TRIAGE_WATCHES" --now "$1" $
 alert_trip() { bench_store alert-trip -- "$1"; }
 # runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
 runner_verdicts() { bench_store runner-verdicts -- "$1"; }
-# epics_read <now> [--idle | --text | --count | --reds BOUND]: the epics doc, as fleet-bench epics reads it (epics_run.rs); rc 1 when a read failed
-epics_read() { bench_store epics-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" "${@:2}"; }
 
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }

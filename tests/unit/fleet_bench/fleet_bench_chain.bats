@@ -612,20 +612,6 @@ lead_fixture() {
   assert_line '| cost_per_merged_item (now) | - | - | - | - |'
 }
 
-@test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101
-  assert_success
-  assert_equal "$(grep -c '=?$' <<<"$output")" 7
-  printf '[]\n' > "$SANDBOX/items.json"
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --items "$SANDBOX/items.json"
-  assert_success
-  assert_line 'ownerless_running=0'
-  assert_line 'cost_per_merged_item=?'
-  assert_equal "$(grep -c '=?$' <<<"$output")" 6
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --nope x
-  assert_failure 64
-}
-
 @test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {
   chain_fixture
   unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD

@@ -340,8 +340,8 @@ WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take:
 : "${BENCH_DONE_ITEMS_CMD:=queue_view --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
 # a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
-# comes to read goes in its list, or it reads the item without it: sizes_run's and lead-read's
-# (one list, so the two share one read) and models-json's, with the helpers it takes from JQ_LIB and a run-type's item_match.
+# comes to read goes in its list, or it reads the item without it: sizes_run's and the lead time's
+# (one list, so the two share one read) and the models report's (native/models_in.rs), with the fields a run-type's item_match reads.
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
@@ -420,7 +420,7 @@ def kind: sub("\\(.*"; "");
 # names (owner/repo#N, a forge URL, or a bare N by number). board_orphan_started: started agent rows
 # no active item owns (row_owned, the orphan pass's rule), each seen so on every count for the orphan pass's grace (orphan_held). merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
 # was not reopened after the item finished (the row's reopened: marker token, or the chain event log's newest reopened
-# event, store row-last, which holds only this host's writes): a
+# event, which holds only this host's writes): a
 # watch row triage reopens on a new trip, or a closed row a human reopens, is a new open, not a close
 # the landing lost (ar-6521). A cancelled item hands its row back open, whatever it merged. A row another open
 # item works or takes, in any state, is that item's to close: agent-land leaves it open for that landing (row_worker), so it counts once that item ends (ar-6521). A row an
@@ -456,13 +456,13 @@ def kind: sub("\\(.*"; "");
 # ready_unstarted_h: hours the oldest row the last dispatch pass read as ready (row-state `ready`) has stayed ready while dispatch
 # had room to start it (`free` of the last room line), 0 with none, ? when either cannot be read or that line is older
 # than CHAIN_ORPHAN_GAP_S; it names no gate, so a gate, hold or cap that keeps a ready row from starting while there is room
-# trips it by its effect. Its RED lines name each row past the bound and the reason dispatch gave for skipping it (store ready-unstarted).
+# trips it by its effect. Its RED lines name each row past the bound and the reason dispatch gave for skipping it.
 # orphan_request_rows, next_up_blocked and done_inline_old: the
 # rows the board holds that no step will move, from `store board-links` (src/bench/native/board_links.rs says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
 # normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
-# (store prio-defaults, from the lease holder's chain record); 0 when every row it saw has both, ? when the board or that record cannot be read.
-# request_to_live_h: the p50 hours from request to live (`store lead-read`).
+# (fleet-bench prio-defaults, from the lease holder's chain record); 0 when every row it saw has both, ? when the board or that record cannot be read.
+# request_to_live_h: the p50 hours from request to live (native/chain_run.rs `lead`).
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
 # reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (the native reds-counts, src/bench/native/reds) and nothing owns:
 # it leaves out a red TRIAGE_ROUTES sends to alert or owned:<row> or a live quarantine covers, and a miss a later item

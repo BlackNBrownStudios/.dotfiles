@@ -155,14 +155,6 @@ impl RunTypes {
             })
     }
 
-    /// Annotate the input stream without buffering the queue in memory.
-    pub fn annotate(&self, mode: &str) -> Result<i32, String> {
-        let filter = format!(". + {{canary: {}}}", self.mode_filter(mode));
-        crate::status(std::process::Command::new("jq").args(["-c", &filter]))
-            .map(|s| s.code().unwrap_or(1))
-            .map_err(|e| format!("run-types: jq: {e}"))
-    }
-
     /// Matching indices of one array, evaluated in one process. A bad filter fails the read.
     pub fn mode_indices(&self, mode: &str, items: &Value) -> Result<Value, String> {
         let filter = format!(

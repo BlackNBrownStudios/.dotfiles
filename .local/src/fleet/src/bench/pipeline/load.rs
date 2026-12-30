@@ -1,4 +1,4 @@
-//! pipeline-json's reads: each file its caller gathered, read the way the old jq read it.
+//! The pipeline snapshot's reads: each text its caller gathered, read the way the old jq read it.
 
 use super::epoch;
 use super::ingest::{intake, read_ingest, registry, IntakeState};
@@ -9,7 +9,8 @@ use crate::json::{self, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// Where pipeline-json reads each source; None for one it could not read.
+/// What the pipeline snapshot reads: the queue, board, record and pass texts its caller read, and where
+/// the rest lives; None for a source that could not be read.
 pub struct Sources<'a> {
     pub t: i64,
     pub factory: &'a Path,
@@ -20,14 +21,14 @@ pub struct Sources<'a> {
     /// the intake runner's agent-proof state (BENCH_INTAKE_DIR) and how many pass lines to read
     pub intake_dir: Option<&'a str>,
     pub intake_tail: usize,
-    pub stopped: Option<&'a Path>,
-    pub items: Option<&'a Path>,
-    pub done: Option<&'a Path>,
-    pub feed: Option<&'a Path>,
-    pub record: Option<&'a Path>,
-    pub verdicts: Option<&'a Path>,
+    pub stopped: Option<&'a str>,
+    pub items: Option<&'a str>,
+    pub done: Option<&'a str>,
+    pub feed: Option<&'a str>,
+    pub record: Option<&'a str>,
+    pub verdicts: Option<&'a str>,
     pub headroom: Option<&'a Path>,
-    pub passes: Option<&'a Path>,
+    pub passes: Option<&'a str>,
     pub holder: &'a str,
 }
 
@@ -39,15 +40,15 @@ fn read(p: &Path) -> Option<String> {
     )
 }
 
-/// Every JSON value of a file; None when it cannot be read or is not JSON (a failed `jq -s`).
-fn all(p: Option<&Path>) -> Option<Vec<Value>> {
-    board::values(p?).ok()
+/// Every JSON value of a read; None when it was not read or is not JSON (a failed `jq -s`).
+fn all(text: Option<&str>) -> Option<Vec<Value>> {
+    board::values_in(text?, "a pipeline source").ok()
 }
 
-/// The file's first value that `keep` takes (`jq -ce 'select(...)'` then `[0]`); null when none
-/// does or the file is not JSON throughout.
-fn first_where(p: Option<&Path>, keep: fn(&Value) -> bool) -> Value {
-    all(p)
+/// The read's first value that `keep` takes (`jq -ce 'select(...)'` then `[0]`); null when none
+/// does or the read is not JSON throughout.
+fn first_where(text: Option<&str>, keep: fn(&Value) -> bool) -> Value {
+    all(text)
         .and_then(|vs| vs.into_iter().find(keep))
         .unwrap_or(Value::Null)
 }
@@ -108,10 +109,10 @@ fn intake_at(dir: Option<&str>, tail: usize, t: i64) -> Value {
 }
 
 /// The dispatch pass record's lines of the 24h before t, each with its epoch.
-fn passes_at(p: Option<&Path>, t: i64) -> Option<Vec<(i64, Value)>> {
-    let text = read(p?)?;
+fn passes_at(text: Option<&str>, t: i64) -> Option<Vec<(i64, Value)>> {
     Some(
-        text.split('\n')
+        text?
+            .split('\n')
             .filter_map(json::parse)
             .filter(|v| matches!(v, Value::Obj(_)))
             .filter_map(|v| Some((epoch(v.at("ts"))?, v)))

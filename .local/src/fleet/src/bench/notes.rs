@@ -1,5 +1,5 @@
 //! The lines under `fleet-bench chain`'s table that say which rows sit behind its numbers
-//! (`store chain-notes`): native/chain_verbs.rs `notes` gathers each source into a file, this lays
+//! native/chain_verbs.rs `notes` gathers each source, this lays
 //! them out. A source that could not be read is `None`; each says what it
 //! skips and what it prints in its place.
 

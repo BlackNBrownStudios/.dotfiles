@@ -22,12 +22,7 @@ use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
-/// The object as one compact JSON line, or None when the board feed cannot be read.
-pub fn read(t: i64, cache: &Cache) -> Option<String> {
-    links_value(t, cache).map(|v| v.to_json() + "\n")
-}
-
-/// The object `read` prints.
+/// The board links object, or None when the board feed cannot be read.
 pub fn links_value(t: i64, cache: &Cache) -> Option<Value> {
     let feed = feed(cache)?;
     let later = later(&feed, cache);

@@ -13,9 +13,9 @@
 
 use super::io::{self, Cache, Temp};
 use super::verbs::cache;
-use super::{chain_run, conf, reads};
+use super::{chain_links, chain_run, conf, reads};
 use crate::bench::pipeline::{holds, inbox, view};
-use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
+use crate::bench::{board, chain_local, chain_view, kpi, notes, oldest_request, sources_read};
 use crate::call::strs;
 use crate::clock;
 use crate::ere::Ere;
@@ -159,21 +159,18 @@ fn evidence(cache: &Cache, kpis: &Value) {
             });
         }
     }
-    if past("epic_idle_h") {
-        let mut args = strs(&[
-            "epics-read",
-            "--now",
-            &io::now().to_string(),
-            "--read-cache",
-        ]);
-        args.push(cache.dir.display().to_string());
-        args.extend(strs(&["--reds", &threshold("epic_idle_h")]));
-        io::out(&io::store(&args, b"").1);
+    let bound = |k: &str| match threshold(k).parse::<f64>() {
+        Ok(b) => Some(b),
+        Err(_) => {
+            io::say(&format!("{k}: its threshold is no number"));
+            None
+        }
+    };
+    if let Some(b) = bound("epic_idle_h").filter(|_| past("epic_idle_h")) {
+        io::out(&super::epics_run::idle_reds(io::now(), cache, b));
     }
-    if past("ready_unstarted_h") {
-        let (_, reds) =
-            chain_run::ready_unstarted(io::now(), &["--reds", &threshold("ready_unstarted_h")]);
-        io::out(&reds);
+    if let Some(b) = bound("ready_unstarted_h").filter(|_| past("ready_unstarted_h")) {
+        io::out(&chain_run::ready_reds(io::now(), b));
     }
 }
 
@@ -212,77 +209,32 @@ fn notes(t: i64, cache: &Cache) -> i32 {
     if let Some(note) = chain_run::owned(cache).and_then(|i| chain_view::ownerless_note(&i)) {
         io::out(&(note + "\n"));
     }
-    let mut files: Vec<(&str, Temp)> = Vec::new();
-    let mut add = |flag: &'static str, text: &str| {
-        if let Ok(f) = Temp::new(text.as_bytes()) {
-            files.push((flag, f));
-        }
+    let orphans = chain_links::orphan_started_rows(t, cache);
+    // the probe runs only when rows are named, as it reaches every worker
+    let behind = match orphans.as_deref() {
+        Some(o) if !o.trim().is_empty() => chain_links::stores_behind(cache),
+        _ => String::new(),
     };
-    let mut behind = String::new();
-    if let Some(orphans) = orphan_started_rows(t, cache) {
-        add("--orphans", &orphans);
-        // the probe runs only when rows are named, as it reaches every worker
-        if !orphans.trim().is_empty() {
-            behind = stores_behind(cache);
-        }
-    }
-    add("--oldest", &oldest_requested(t, cache));
-    add("--landed", &landed_note(cache));
-    add(
-        "--links",
-        &super::board_links::read(t, cache).unwrap_or_default(),
-    );
-    add("--prio", &chain_run::prio_defaults(cache, "json").1);
-    let (rc, lead) = chain_run::lead_at(t, cache);
-    if rc == 0 {
-        add("--lead", &lead);
-    }
-    let mut args = strs(&["chain-notes", "--days", &conf::get("CHAIN_DAYS")]);
-    args.extend(strs(&["--lead-days", &conf::get("BENCH_LEAD_DAYS")]));
-    args.push("--read-cache".into());
-    args.push(cache.dir.display().to_string());
-    args.extend(files.iter().flat_map(|(k, f)| [k.to_string(), f.arg()]));
-    if !behind.is_empty() {
-        args.extend(["--behind".into(), behind]);
-    }
-    let (rc, out) = io::store(&args, b"");
-    io::out(&out);
-    rc
-}
-
-/// `<project>:<id>` of each row board_orphan_started counts, one a line: orphaned now and first seen
-/// orphaned for the dispatch reap grace or more before `t` (read only); none when the board or the queue
-/// cannot be read.
-fn orphan_started_rows(t: i64, cache: &Cache) -> Option<String> {
-    let feed = chain_run::feed_text(cache)?;
-    let (rc, items) = cache.read(&io::words(&conf::get("BENCH_ITEMS_CMD")));
-    if rc != 0 {
-        return None;
-    }
-    let items = chain_run::array(&items)?;
-    let rows = chain_run::orphan_ids(&items, &feed)?;
-    let mut args = chain_run::gap_args("orphan-held", t);
-    args.extend(strs(&["--rows", rows.trim_end_matches('\n')]));
-    let (rc, held) = io::store(&args, b"");
-    (rc == 0).then_some(held)
-}
-
-/// Nothing while every store sync is current, else the probe's first red line (orphans.rs
-/// stores_behind).
-fn stores_behind(cache: &Cache) -> String {
-    let mut args = strs(&[
-        "stores-behind",
-        "--sync-probe",
-        &conf::get("BENCH_SYNC_CMD"),
-    ]);
-    args.push("--read-cache".into());
-    args.push(cache.dir.display().to_string());
-    let (rc, out) = io::store_quiet(&args, b"");
-    if rc == 0 {
-        out.trim_end_matches('\n').to_string()
-    } else {
-        String::new()
-    }
+    let value = |text: &str| json::parse(text.trim());
+    let landed = landed_note(cache);
+    let (plans_old, loose) = super::plan_links::plan_notes(cache);
+    let (days, lead_days) = (conf::get("CHAIN_DAYS"), conf::get("BENCH_LEAD_DAYS"));
+    let n = notes::Notes {
+        orphans: orphans.as_deref(),
+        behind: &behind,
+        oldest: value(&oldest_requested(t, cache)),
+        links: super::board_links::links_value(t, cache),
+        plans_old: &plans_old,
+        landed: &landed,
+        loose,
+        prio: value(&chain_run::prio_defaults(cache, "json").1),
+        release: super::release::release_notes(cache),
+        lead: chain_run::lead_at(t, cache).and_then(|l| value(&l)),
+        days: &days,
+        lead_days: &lead_days,
+    };
+    io::out(&notes::lines(&n));
+    0
 }
 
 /// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed_named.rs);
@@ -293,7 +245,7 @@ fn landed_note(cache: &Cache) -> String {
         (rc == 0).then_some(text)
     };
     let (Some(epics), Some(items), Some(asks)) = (
-        chain_run::landed_named(cache),
+        chain_links::landed_named(cache),
         read("BENCH_ALL_ITEMS_CMD").and_then(|t| board::values_in(&t, "items").ok()),
         read("BENCH_ASKS_ALL_CMD"),
     ) else {
@@ -497,10 +449,6 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         let (rc, out) = cache.read(&io::words(&conf::get(setting)));
         (rc == 0).then_some(out)
     };
-    let store = |args: &[String], input: &str| -> Option<String> {
-        let (rc, out) = io::store(args, input.as_bytes());
-        (rc == 0).then_some(out)
-    };
     match kind {
         "mix" => joined(mix_lines()),
         "held" => read("BENCH_ITEMS_CMD")
@@ -513,9 +461,11 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         "ask-hold" => {
             let asks = read("BENCH_ASKS_ALL_CMD").ok_or(Unread::Named("agent-ask list --all"))?;
             let failed = Unread::Named("the active queue items");
+            let said = |e: String| io::say(&format!("store: {e}"));
             let held = read("BENCH_ITEMS_CMD").and_then(|items| {
-                let asks = Temp::new(asks.as_bytes()).ok()?;
-                store(&strs(&["ask-hold", "--asks", &asks.arg()]), &items)
+                let items = board::values_in(&items, "the queue").map_err(said).ok()?;
+                let line = holds::ask_unheld(&items, &asks).map_err(said).ok()?;
+                Some(line.map(|l| l + "\n").unwrap_or_default())
             });
             held.ok_or(failed)
         }

@@ -5,42 +5,19 @@
 //!   when the queue, the outcomes or the run-type profiles cannot be read (lib/trainee.sh's pairs).
 //! - `models-section --now T [--by LIST] [--read-cache DIR]`: the scorecard's "## Models" section.
 //!
-//! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
-//! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,
-//! the run log and the sources' sessions. `effect` feeds `kpi-effect` the same outcome, CI and token
-//! rows the KPIs read (`kpi_rows`).
+//! The counting is `bench::models` over what `models_in` gathers; `unrecorded` is
+//! `bench::unrecorded`'s share of two of those reports. `effect` hands `bench::kpi`'s effect the
+//! same outcome, CI and token rows the KPIs read.
 
 use super::io::{self, Cache, Temp};
-use super::{conf, models_text, reads, review};
+use super::{conf, models_in, models_text, review};
 use crate::ask::sys::{run, Opt};
-use crate::bench::models;
-use crate::call::{strs, Call};
+use crate::bench::{board, kpi, models};
+use crate::call::Call;
 use crate::clock;
 use crate::json::{self, Value};
 use std::fs;
 use std::path::Path;
-
-/// The fields models_json reads of a done item: each item is cut to them before it is held.
-const ITEM_FIELDS: [&str; 14] = [
-    "slug",
-    "model",
-    "harness",
-    "agent",
-    "outcome",
-    "end_reason",
-    "finished",
-    "sessions",
-    "lane_run",
-    "gateway_cost_usd",
-    "review_fix",
-    "pr",
-    "prs",
-    "canary",
-];
-
-fn has_role(by: &str) -> bool {
-    by.split(',').any(|d| d == "role")
-}
 
 /// `--by`'s comma list as the one order the table's columns take (class, role, lane); None for an
 /// empty list, an unknown word or a repeat.
@@ -64,86 +41,18 @@ fn by_dims(list: &str) -> Option<String> {
     Some(ordered.join(","))
 }
 
-/// The done items models_json reads, one line each, then `{"ok":true}`: the queue's done items
-/// since the older of the two windows, each cut to [`ITEM_FIELDS`] with its canary mode decided
-/// first (the mode reader may read any field), and one older than the queue window kept only when
-/// landed (escaped); with role every item names its role to the runs of the window, so all stay. A
-/// queue read that failed is no items. Memory follows the window, not the stores (ar-9434).
-fn items_cut(now: i64, days: i64, by: &str, cache: &Cache) -> Result<String, String> {
-    let esc = conf::escape_days();
-    let (qday, eday) = (
-        clock::local_day(now - days * 86400),
-        clock::local_day(now - esc * 86400),
-    );
-    let since = if qday < eday { &qday } else { &eday };
-    let qs = day_start(&qday)?;
-    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
-    argv.extend(strs(&["--keys", conf::DONE_KEYS_MODELS, "--since", since]));
-    let (_, text) = cache.read(&argv);
-    let keep_all = has_role(by);
-    let kept: String = json::values(&text)
-        .into_iter()
-        .filter(|v| {
-            keep_all
-                || v.at("outcome").as_str() == Some("landed")
-                || match v.at("finished") {
-                    Value::Null => true,
-                    f => f.as_str().and_then(clock::epoch).is_some_and(|e| e >= qs),
-                }
-        })
-        .map(|v| v.to_json() + "\n")
-        .collect();
-    let rt = run_types_file();
-    let (rc, tagged) = io::store(
-        &strs(&["mode-annotate", "--run-types", &rt, "--mode", "canary"]),
-        kept.as_bytes(),
-    );
-    if rc != 0 {
-        return Err("models: the queue item cut failed".into());
-    }
-    let mut out: String = json::values(&tagged)
-        .iter()
-        .map(|v| v.fields(&ITEM_FIELDS).to_json() + "\n")
-        .collect();
-    out.push_str("{\"ok\":true}\n");
-    Ok(out)
-}
-
-/// The epoch of the local midnight that opens `day` (`date -d DAY +%s`).
-fn day_start(day: &str) -> Result<i64, String> {
-    clock::local_epoch(&format!("{day}T00:00")).ok_or_else(|| format!("cannot read the day {day}"))
-}
-
-fn run_types_file() -> String {
-    crate::dispatch::sys::run_types()
-}
-
-/// The newest outcome row of each session, cut to what models_json reads (core.sh outcomes_latest).
-fn outcomes_latest() -> Result<String, String> {
-    let dir = conf::outcomes_dir()?;
-    let (rc, newest) = io::store(
-        &strs(&["outcomes-newest", "--dir", &dir.display().to_string()]),
-        b"",
-    );
-    if rc != 0 {
-        return Err("the outcome store is unreadable".into());
-    }
-    match io::store(&strs(&["outcomes-latest"]), newest.as_bytes()) {
-        (0, text) => Ok(text),
-        _ => Err("the outcome rows are unreadable".into()),
-    }
-}
-
 /// The newest outcome row of each session, whole (core.sh outcomes_newest).
 fn outcomes_newest() -> String {
     let Ok(dir) = conf::outcomes_dir() else {
         return String::new();
     };
-    io::store(
-        &strs(&["outcomes-newest", "--dir", &dir.display().to_string()]),
-        b"",
-    )
-    .1
+    match crate::outcomes::files(&dir).and_then(|f| crate::outcomes::newest(&f, None)) {
+        Ok(rows) => rows.into_values().map(|r| r + "\n").collect(),
+        Err(e) => {
+            io::say(&format!("store: {e}"));
+            String::new()
+        }
+    }
 }
 
 /// The PR-CI rows a session claims, one a line (core.sh ci_claimed); a repo with sections also
@@ -163,59 +72,6 @@ fn ci_path() -> Result<std::path::PathBuf, String> {
     Ok(conf::bench_dir()?.join("pr-ci.jsonl"))
 }
 
-/// What `models-json` is called with.
-struct ModelsIn<'a> {
-    now: i64,
-    days: i64,
-    esc: i64,
-    qday: i64,
-    eday: i64,
-    by: &'a str,
-    rt: String,
-    items: String,
-    outcomes: String,
-    moved: String,
-    ci: String,
-    sessions: String,
-}
-
-/// The argv of store `models-json` for `m`.
-fn models_args(m: &ModelsIn) -> Vec<String> {
-    let mut args = strs(&["models-json", "--now"]);
-    args.extend([
-        io::s(m.now),
-        "--days".into(),
-        io::s(m.days),
-        "--escape-days".into(),
-        io::s(m.esc),
-        "--qday".into(),
-        io::s(m.qday),
-        "--eday".into(),
-        io::s(m.eday),
-        "--by".into(),
-        m.by.into(),
-        "--run-types".into(),
-        m.rt.clone(),
-        "--items".into(),
-        m.items.clone(),
-        "--outcomes".into(),
-        m.outcomes.clone(),
-        "--calls".into(),
-        conf::calls(),
-        "--moved".into(),
-        m.moved.clone(),
-        "--lane-log".into(),
-        conf::lane_log(),
-        "--voids".into(),
-        conf::lane_voids(),
-        "--ci".into(),
-        m.ci.clone(),
-        "--sessions".into(),
-        m.sessions.clone(),
-    ]);
-    args
-}
-
 /// models_json's object for the last `days` days, one line. `sessions` is the cache to read the
 /// sources' sessions through; None reads none, for a caller that counts items only.
 fn models_json(
@@ -225,76 +81,31 @@ fn models_json(
     sessions: Option<&Cache>,
     cache: &Cache,
 ) -> Result<String, String> {
-    let rt = run_types_file();
-    crate::runtypes::RunTypes::load(&rt).map_err(|e| format!("run-types: {e}"))?;
-    models::RunTypes::load(std::path::Path::new(&rt)).map_err(|e| format!("run-types: {e}"))?;
-    let esc = conf::escape_days();
-    let (qday, eday) = (
-        clock::local_day(now - days * 86400),
-        clock::local_day(now - esc * 86400),
-    );
-    let items = Temp::new(items_cut(now, days, by, cache)?.as_bytes())?;
-    let outcomes = Temp::new(outcomes_latest()?.as_bytes())?;
-    let ci = Temp::new(fs::read(ci_path()?).unwrap_or_default().as_slice())?;
-    let sess = match sessions {
-        Some(c) => {
-            // unreadable sources leave the points columns empty, as the bash did
-            let attr = reads::source_attr(now, c)
-                .ok()
-                .and_then(|t| json::parse(&t))
-                .map_or(Value::Null, |v| v.at("sessions").clone());
-            match attr {
-                Value::Null => "{}\n".to_string(),
-                v => v.to_json() + "\n",
-            }
-        }
-        None => "{}\n".to_string(),
-    };
-    let sess = Temp::new(sess.as_bytes())?;
-    let moved = match io::store_quiet(&strs(&["ci-moved"]), b"") {
-        (0, m) if !m.trim().is_empty() => m.trim().to_string(),
-        _ => "{}".to_string(),
-    };
-    let args = models_args(&ModelsIn {
+    models_in::models_json(&models_in::Ask {
         now,
         days,
-        esc,
-        qday: day_start(&qday)?,
-        eday: day_start(&eday)?,
         by,
-        rt,
-        items: items.arg(),
-        outcomes: outcomes.arg(),
-        moved,
-        ci: ci.arg(),
-        sessions: sess.arg(),
-    });
-    match io::store(&args, b"") {
-        (0, j) => Ok(j.trim_end_matches('\n').to_string() + "\n"),
-        _ => Err("the queue, the outcomes or the run-type profiles are unreadable".into()),
-    }
+        sessions,
+        cache,
+    })
 }
 
 /// unrecorded_model_share's object: the 7d models report's `unrecorded` pairing over every pairing
 /// in each window, held by `unrecorded_model_share_max` (ar-10437). It counts items only, so it
 /// reads no sources.
 pub(super) fn unrecorded(now: i64, cache: &Cache) -> String {
-    if crate::runtypes::RunTypes::load(&run_types_file()).is_err() {
-        return "{}\n".into();
-    }
     let days = conf::whole("BENCH_QUEUE_DAYS").unwrap_or(7);
-    let narrow = models_json(now, days, "", None, cache).unwrap_or_default();
-    let wide = models_json(now, 28, "", None, cache).unwrap_or_default();
-    let Ok(f) = Temp::new(wide.as_bytes()) else {
+    let read = |d: i64| {
+        models_json(now, d, "", None, cache)
+            .ok()
+            .and_then(|j| json::parse(&j))
+    };
+    // an unreadable 7d report has no share; an unreadable 28d one reads its 28d value null
+    let Some(narrow) = read(days) else {
         return "{}\n".into();
     };
-    match io::store_quiet(
-        &strs(&["unrecorded-kpi", "--wide", &f.arg()]),
-        narrow.as_bytes(),
-    ) {
-        (0, j) => j,
-        _ => "{}\n".into(),
-    }
+    let wide = read(28).unwrap_or(Value::Null);
+    crate::bench::unrecorded::unrecorded_share(&narrow, &wide).to_json() + "\n"
 }
 
 /// The "## Models" section: its prose, then the table `models::table` renders from `j`.
@@ -565,7 +376,7 @@ fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
 
 /// `fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]`: what changed after a
 /// change landed: each windowed KPI over the N days up to T against the N days after it (the
-/// verdicts are `bench::kpi`'s, store `kpi-effect`).
+/// verdicts are `bench::kpi`'s).
 pub fn effect_verb(args: &[String]) -> i32 {
     let plan = match effect_plan(args) {
         Ok(p) => p,
@@ -578,31 +389,43 @@ pub fn effect_verb(args: &[String]) -> i32 {
         cmp,
         days,
     } = plan;
-    let Some(rows) = kpi_rows() else {
-        return 1;
+    let rows = match kpi_values() {
+        Ok(r) => r,
+        Err(e) => {
+            io::say(&format!("effect: {e}"));
+            return 1;
+        }
     };
-    let mut a = strs(&["kpi-effect"]);
-    a.extend(rows.args.iter().cloned());
-    a.extend([
-        "--ref".into(),
+    let flat = match conf::get("BENCH_EFFECT_FLAT").trim().parse() {
+        Ok(f) => f,
+        Err(_) => {
+            io::say("effect: BENCH_EFFECT_FLAT is a number");
+            return 1;
+        }
+    };
+    let r = kpi::Effect {
         reference,
-        "--at".into(),
-        io::s(t),
-        "--compare".into(),
-        io::s(cmp),
-        "--days".into(),
-        io::s(days),
-        "--now".into(),
-        io::s(io::now()),
-        "--flat".into(),
-        conf::get("BENCH_EFFECT_FLAT"),
-    ]);
-    if !json_out {
-        a.push("--text".into());
+        at: t,
+        compare: cmp,
+        days,
+        now: io::now(),
+        flat,
     }
-    let (rc, text) = io::store(&a, b"");
-    io::out(&text);
-    rc
+    .report(&rows);
+    io::out(&if json_out {
+        r.to_json() + "\n"
+    } else {
+        kpi::effect_text(&r)
+    });
+    0
+}
+
+/// The rows every KPI reads: the newest outcome row of each session, the claimed CI rows and the
+/// token snapshots.
+fn kpi_values() -> Result<kpi::Rows, String> {
+    let outcomes = board::values_in(&outcomes_newest(), "outcomes")?;
+    let ci = json::values(&ci_claimed(&ci_path()?));
+    Ok(kpi::Rows::of(outcomes, ci, &conf::tokens_dir()?))
 }
 
 /// The rows every KPI op reads, as its flags: the newest outcome row of each session, the claimed CI
@@ -666,13 +489,5 @@ mod tests {
         assert_eq!(by_dims(""), None);
         assert_eq!(by_dims("role,role"), None);
         assert_eq!(by_dims("model"), None);
-    }
-
-    #[test]
-    fn the_item_cut_names_the_fields_models_json_reads() {
-        let v = json::parse(r#"{"slug":"a","model":"opus","extra":1}"#).unwrap();
-        let cut = v.fields(&ITEM_FIELDS).to_json();
-        assert!(cut.starts_with(r#"{"slug":"a","model":"opus","harness":null"#));
-        assert!(!cut.contains("extra"));
     }
 }

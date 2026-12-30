@@ -1,12 +1,11 @@
-//! fleet-bench's lead time (`fleet-bench store lead-queries` and `lead-time-json`): request to
-//! live for the items the human asked for, over what `lead-read` gathers (the done items, the
+//! fleet-bench's lead time: request to
+//! live for the items the human asked for, over what native/chain_run.rs `lead` gathers (the done items, the
 //! release graph `hub releases --json` prints and each project's `release-state released` lines). A value with no fields (a string, a number) fails the op, a
 //! fallback takes null and false alike, and a number prints as `json::num` writes it (a -0 as 0).
 
 use super::vals::{each, ep, round1};
 use crate::json::{cmp, index, Value};
 use std::collections::HashMap;
-use std::path::Path;
 
 /// `.[]?`: `each`, and nothing for a value that is neither.
 fn each_or_none(v: &Value) -> Vec<&Value> {
@@ -118,20 +117,15 @@ pub fn queries(items: &[Value], graph_vals: &[Value]) -> Result<Vec<String>, Str
         .collect())
 }
 
-/// Each project's `release-state released` output in `dir`, one file a project in file-name
-/// order: its records, `{sha, tag, at}` with an `error` when the commit is not in the checkout.
-/// A file that is not JSON throughout is a project that read nothing, as its `jq -sc .` was.
-pub fn released(dir: &Path) -> Result<Vec<Value>, String> {
-    let mut files: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect();
-    files.sort();
-    Ok(files
+/// Each project's `release-state released` output, in query order: its records, `{sha, tag, at}` with
+/// an `error` when the commit is not in the checkout. An output that is not JSON throughout is a project
+/// that read nothing, as its `jq -sc .` was.
+pub fn released(outputs: &[String]) -> Vec<Value> {
+    outputs
         .iter()
-        .filter_map(|f| super::board::values(f).ok())
+        .filter_map(|o| super::board::values_in(o, "release-state").ok())
         .flatten()
-        .collect())
+        .collect()
 }
 
 /// The record each commit has: `INDEX(.sha)` over the records that name one, the last of a repeat.
@@ -362,15 +356,15 @@ mod tests {
     }
 
     #[test]
-    fn released_reads_each_projects_file_and_skips_one_that_is_not_json() {
-        let s = crate::test_util::Scratch::new("lead-released");
-        crate::test_util::write(&s.0.join("0001"), "{\"sha\":\"a\"}\n{\"sha\":\"b\"}\n");
-        crate::test_util::write(&s.0.join("0002"), "{\"sha\":\n");
-        crate::test_util::write(&s.0.join("0003"), "");
-        crate::test_util::write(&s.0.join("0004"), "{\"sha\":\"c\"}\n");
-        let r = released(&s.0).unwrap();
+    fn released_reads_each_projects_output_and_skips_one_that_is_not_json() {
+        let outs = [
+            "{\"sha\":\"a\"}\n{\"sha\":\"b\"}\n",
+            "{\"sha\":\n",
+            "",
+            "{\"sha\":\"c\"}\n",
+        ];
+        let r = released(&outs.map(String::from));
         let shas: Vec<_> = r.iter().map(|v| v.at("sha").text()).collect();
         assert_eq!(shas, ["a", "b", "c"]);
-        assert!(released(&s.0.join("none")).is_err());
     }
 }

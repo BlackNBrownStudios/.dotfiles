@@ -17,7 +17,6 @@
 //! - `watch-cleared --watch N --now T`: exits 0 when the row of watch N may close this pass, 1 when it stays (settle.rs).
 //! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
-//! - `ci-moved`: the moved-repo map of the PR ledger.
 
 pub(super) mod gather;
 mod hold;
@@ -42,7 +41,7 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 16] = [
+const OPS: [&str; 15] = [
     "triage-rows",
     "log-lines",
     "log-rows",
@@ -58,7 +57,6 @@ const OPS: [&str; 16] = [
     "alert-trip",
     "runner-verdicts",
     "failed-units",
-    "ci-moved",
 ];
 
 /// The op's exit code, or None for an op that is not one of these.
@@ -91,7 +89,7 @@ fn printed(text: Option<String>) -> i32 {
 
 fn run(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "red-items" | "reds-queue" | "hold-reds" | "reds-live" | "ci-moved" => run_reds(c),
+        "red-items" | "reds-queue" | "hold-reds" | "reds-live" => run_reds(c),
         _ => run_live(c),
     }
 }
@@ -152,7 +150,7 @@ fn run_live(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// The ops over the red queue items, the cleanup holds and the PR ledger's moved repos.
+/// The ops over the red queue items and the cleanup holds.
 fn run_reds(c: &Call) -> Result<i32, String> {
     let now = || crate::call::whole::<i64>(c, "--now");
     let lines = |v: Vec<String>| v.into_iter().map(|l| l + "\n").collect::<String>();
@@ -178,6 +176,6 @@ fn run_reds(c: &Call) -> Result<i32, String> {
                 .collect();
             shown(&lines(live::reds_live(now()?, &holds, watch().as_ref())))
         }
-        _ => shown(&(hold::ci_moved(&hold::Ledger::read()).to_json() + "\n")),
+        op => return Err(format!("no op {op}")),
     })
 }

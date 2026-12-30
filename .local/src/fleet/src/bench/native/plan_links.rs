@@ -3,7 +3,7 @@
 
 use super::conf;
 use super::io::{self, Cache};
-use crate::call::{strs, Call};
+use crate::call::strs;
 use crate::clock;
 use crate::json::Value;
 use crate::planlinks::{self, Feeds, Plans, Unfiled};
@@ -98,15 +98,12 @@ fn old_line(plans: &[Unfiled], day: &str) -> String {
     format!("plans_unqueued: {n} plans approved before {day} wait on the human, who files each (agent-queue add --plan) or drops its phases (- [-]); an agent files none: {names}")
 }
 
-/// What `store chain-notes` prints of the plans: [`old_line`] and the loose rows, over the cache
-/// `--read-cache` names. A read that fails names nothing: the counts above it read `?`.
-pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
-    let Ok(cache) = super::ops::cache(c) else {
-        return (String::new(), Vec::new());
-    };
+/// What the chain notes print of the plans: [`old_line`] and the loose rows. A read that fails names
+/// nothing: the counts above it read `?`.
+pub(super) fn plan_notes(cache: &Cache) -> (String, Vec<Value>) {
     let day = planlinks::window().map_or_else(String::new, |(_, cut)| clock::local_day(cut));
-    let old = unfiled(&cache).map_or_else(String::new, |p| old_line(&p, &day));
-    (old, loose(&cache).unwrap_or_default())
+    let old = unfiled(cache).map_or_else(String::new, |p| old_line(&p, &day));
+    (old, loose(cache).unwrap_or_default())
 }
 
 #[cfg(test)]

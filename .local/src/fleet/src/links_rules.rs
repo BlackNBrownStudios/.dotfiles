@@ -196,19 +196,6 @@ fn read(path: &str) -> Result<Value, String> {
     json::parse(text.trim()).ok_or_else(|| format!("{path}: not JSON"))
 }
 
-fn items(path: &str) -> Result<Vec<Value>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut vals = Vec::new();
-    for value in json::stream(&text) {
-        let (v, _) = value.map_err(|e| format!("{path}: {e}"))?;
-        match v {
-            Value::Arr(a) => vals.extend(a),
-            v => vals.push(v),
-        }
-    }
-    Ok(vals)
-}
-
 /// What owns a started row: an item, else the gated phase rows of its plan, by id.
 #[derive(Debug, PartialEq)]
 pub enum Started {
@@ -230,46 +217,52 @@ pub fn started_owner(row: &Value, items: &[Value], gated: &[Value]) -> Option<St
     (!ids.is_empty()).then_some(Started::Gated(ids))
 }
 
-/// row-owners --items FILE [--gated FILE] --form FORM; board feed on stdin.
-fn owners_op(c: &Call) -> Result<i32, String> {
-    let own = items(need(c, "--items")?)?;
-    let gated = c
-        .flag("--gated")
-        .map(items)
-        .transpose()?
-        .unwrap_or_default();
-    let form = need(c, "--form")?;
-    if !["orphan-ids", "owned-indices"].contains(&form) {
-        return Err(format!("row-owners: unknown form {form}"));
-    }
-    let board = stdin(c)?;
+/// What [`row_owners`] answers of the board's started rows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Owners {
+    /// `["<project>:<id>"...]` of each started agent row nothing owns
+    OrphanIds,
+    /// the index of each started row an item or a gated row owns; null when `own` is `[null]`
+    OwnedIndices,
+}
+
+/// The started rows of a board feed that the items `own` or the `gated` rows own, or that nothing does.
+pub fn row_owners(
+    own: &[Value],
+    gated: &[Value],
+    board: &Value,
+    form: Owners,
+) -> Result<Value, String> {
     if !matches!(board.at("rows"), Value::Arr(_)) {
         return Err("row-owners: board has no rows array".into());
     }
-    let all: Vec<_> = own.iter().chain(&gated).cloned().collect();
+    let all: Vec<_> = own.iter().chain(gated).cloned().collect();
     let mut result = Vec::new();
     for (n, row) in board.at("rows").items().iter().enumerate() {
         let doing = row.at("state").as_str() == Some("doing");
         let agent = row.at("owner").as_str() == Some("agent");
         let owned = row_owned(row, &all);
         match form {
-            "orphan-ids" if doing && agent && !owned => result.push(Value::Str(format!(
+            Owners::OrphanIds if doing && agent && !owned => result.push(Value::Str(format!(
                 "{}:{}",
                 row.at("project").text(),
                 row.at("id").text()
             ))),
-            "owned-indices" if doing && owned => result.push(Value::Num(n as f64)),
-            "orphan-ids" | "owned-indices" => (),
-            _ => return Err(format!("row-owners: unknown form {form}")),
+            Owners::OwnedIndices if doing && owned => result.push(Value::Num(n as f64)),
+            _ => (),
         }
     }
-    let output = if form == "owned-indices" && own == [Value::Null] {
+    Ok(if form == Owners::OwnedIndices && own == [Value::Null] {
         Value::Null
     } else {
         Value::Arr(result)
-    };
-    emit(output.to_json());
-    Ok(0)
+    })
+}
+
+/// The landed epics over the project rollups and the board feed, refused when either is not read whole.
+pub fn landed_epics_of(projects: &Value, board: &Value, map: &Value) -> Result<Vec<Value>, String> {
+    epic_inputs(projects, board)?;
+    Ok(landed_epics(projects, board, map))
 }
 
 /// landed-epics --board FILE --map FILE; project rollups on stdin, landed records as an array.
@@ -277,8 +270,7 @@ fn epics_op(c: &Call) -> Result<i32, String> {
     let board = read(need(c, "--board")?)?;
     let map = read(need(c, "--map")?).unwrap_or(Value::Null);
     let projects = stdin(c)?;
-    epic_inputs(&projects, &board)?;
-    emit(Value::Arr(landed_epics(&projects, &board, &map)).to_json());
+    emit(Value::Arr(landed_epics_of(&projects, &board, &map)?).to_json());
     Ok(0)
 }
 
@@ -299,18 +291,18 @@ fn stdin(c: &Call) -> Result<Value, String> {
 
 /// The shared store door, called by bench and dispatch without a subprocess between them.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    type Run = fn(&Call) -> Result<i32, String>;
-    let (known, run): (&[&str], Run) = match c.op.as_str() {
-        "row-owners" => (&["--items", "--gated", "--form"], owners_op),
-        "landed-epics" => (&["--board", "--map"], epics_op),
-        _ => return None,
-    };
-    Some(c.refuse_unless(|k| known.contains(&k)).and_then(|()| {
-        if let Some(w) = c.words.first() {
-            return Err(format!("{}: no word {w}", c.op));
-        }
-        run(c)
-    }))
+    if c.op != "landed-epics" {
+        return None;
+    }
+    Some(
+        c.refuse_unless(|k| ["--board", "--map"].contains(&k))
+            .and_then(|()| {
+                if let Some(w) = c.words.first() {
+                    return Err(format!("{}: no word {w}", c.op));
+                }
+                epics_op(c)
+            }),
+    )
 }
 
 #[cfg(test)]
@@ -339,20 +331,6 @@ mod tests {
         );
         assert!(row_owned(&row, &[j(r#"{"plan":"/cache/p  .md"}"#)]));
         assert!(!row_owned(&row, &[j(r#"{"plan":"/cache/p null .md"}"#)]));
-    }
-
-    #[test]
-    fn item_inputs_accept_arrays_or_lines_and_refuse_broken_json_or_missing_files() {
-        let s = crate::test_util::Scratch::new("links-inputs");
-        let file = s.0.join("items");
-        let path = file.to_str().unwrap();
-        crate::test_util::write(&file, "{\"slug\":\"one\"}\n{\"slug\":\"two\"}\n");
-        let lines = items(path).unwrap();
-        crate::test_util::write(&file, "[{\"slug\":\"one\"},{\"slug\":\"two\"}]");
-        assert_eq!(items(path).unwrap(), lines);
-        crate::test_util::write(&file, "{\"slug\":\"one\"}\n{");
-        assert!(items(path).is_err());
-        assert!(items(s.0.join("absent").to_str().unwrap()).is_err());
     }
 
     #[test]
