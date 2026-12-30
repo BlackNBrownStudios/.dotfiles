@@ -186,6 +186,43 @@ fn a_rule_holds_when_each_fact_it_names_has_a_listed_value() {
 }
 
 #[test]
+fn an_unproven_rule_holds_only_on_a_run_the_item_marks_unproven() {
+    let unproven = When {
+        unproven: Some(true),
+        ..When::default()
+    };
+    let on = |unproven| Facts {
+        unproven,
+        ..Facts::default()
+    };
+    assert!(unproven.holds(&on(Some(true))));
+    // NEGATIVE CONTROL: a promoted or Claude run, and an unread fact, are no hit
+    assert!(!unproven.holds(&on(Some(false))));
+    assert!(!unproven.holds(&on(None)));
+    assert_eq!(unproven.reads(), ["unproven"]);
+}
+
+#[test]
+fn the_definition_sends_an_unproven_run_to_review_until_it_passes() {
+    let def = with(json!({})).unwrap();
+    let ready = |unproven, reviewed| Facts {
+        verdict: Some(LAND_READY.into()),
+        reviewed: Some(reviewed),
+        work_level: Some(WorkLevel::Repo),
+        paths: vec!["README.md".into()],
+        forge: Some(Forge::Github),
+        gate_label: Some(false),
+        unproven: Some(unproven),
+        ..Facts::default()
+    };
+    let stage = |f: &Facts| def.next(LAND, f).map(|r| r.stage.clone());
+    assert_eq!(stage(&ready(true, false)).as_deref(), Some(REVIEW));
+    assert_eq!(stage(&ready(true, true)).as_deref(), Some(DONE));
+    // NEGATIVE CONTROL: a promoted run of the same work lands with no review
+    assert_eq!(stage(&ready(false, false)).as_deref(), Some(DONE));
+}
+
+#[test]
 fn a_stage_nothing_reaches_or_that_never_ends_is_refused() {
     refused(
         json!({"stages": {"orphan": {"outputs": ["x"], "to": [{"stage": "done"}]}}}),
@@ -403,6 +440,8 @@ fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
         land(json!([red, crit, wf, done])),
         "critical work the review passed goes back to review",
     );
+    let unproven = json!({"stage": "review", "when": {"unproven": true}});
+    assert!(with(land(json!([red, passed, crit, wf, unproven, done]))).is_ok());
     let sampled = json!({"stage": "review", "when": {"tier": [3], "sample": 10}});
     refused(
         land(json!([red, sampled, passed, crit, wf, done])),

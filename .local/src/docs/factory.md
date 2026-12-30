@@ -38,9 +38,10 @@ Rules are read in order and the first that matches wins. A rule holds when every
 | `gate_label` | The PR carries, or does not carry, the human-only label `gate-guard` names |
 | `reviewed` | The review passed the head that would merge, or has not; a later merge of the base alone keeps the pass, any other commit ends it |
 | `verdict` | The stage ended on one of the listed outputs |
+| `unproven` | A free model `model-lane score` has not promoted for the item's class ran it (the item's `trainee:`, while the item is still on that harness: a redo on claude is not), or not; agent-land refuses such a landing that no rule sends to review |
 | `sample` | The item is drawn, one in this many (a whole number above 0) |
 
-A `land` rule reads only what agent-land knows at its review gate: `project`, `tier`, `forge`, `work_level`, `paths`, `gate_label`, `reviewed`, `verdict` and `sample` (`LAND_FACTS`). It reads the PR's labels and draws the sample only when a rule names them.
+A `land` rule reads only what agent-land knows at its review gate: `project`, `tier`, `forge`, `work_level`, `paths`, `gate_label`, `reviewed`, `verdict`, `sample` and `unproven` (`LAND_FACTS`). It reads the PR's labels and draws the sample only when a rule names them.
 
 ## A project's own file
 

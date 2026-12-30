@@ -111,6 +111,7 @@ pub mod reports;
 pub mod run_detail;
 pub mod run_page;
 pub mod schedules;
+pub mod scorecard;
 pub mod sections;
 pub mod service_cpu;
 pub mod session_actions;
