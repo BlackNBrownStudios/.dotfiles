@@ -14,8 +14,8 @@ and `tests/unit/panel_lib.bats` enforce it, so a panel that skips the convention
 | `editor.sh` | `Prefix+Space` | ONE editor per session, at window 1, rooted where the session was born. Press it anywhere to go there, press it again to come back to the exact window you left. Created lazily on the first press, so a session you never edit in never pays for one. Space because its stock binding (next-layout) is the only one nothing here wanted: no existing key was moved. |
 | `sessionizer.sh` | `Prefix+f` | Jump to a repo or a worktree. The list is git repos under the search roots, the directories the manifests declare, and everything in `~/.worktrees` - not every directory under the roots. `ctrl-n` on a row starts a new Claude in a fresh worktree of it (`wt new --claude`). |
 | `worktree.sh` (`wt`) | `Prefix+F` / `Prefix+X` | One worktree per piece of work. `F` cuts a fresh worktree off the repo the current pane is in and lands you in a session named after it; `X` tears the current one down - kills the session and reaps the worktree, safe to press from inside it. No pickers. `worktree.sh` keeps the usage text, globals, picker and verb dispatch; the functions live in `lib/worktree-{repo,state,rows,new,reap,archive,done,orphans}.sh`. |
-| `servers.sh` (`tmx`) | `Prefix+P` / `C-h` / `N` / `H` | Server layer: one tree of every world, session and window (collapsed to the worlds); toggle hub <-> lab; today's daily; the lab projects index |
-| `scratch.sh` | `Prefix+A` / `Prefix+F` in it | One scratch Claude in a full-screen popup to paste into; `F` inside sends the conversation to its own lab session and takes you there |
+| `tmx` (`fleet/src/tmx/`) | `Prefix+P` / `C-h` / `N` / `H` | Server layer: one tree of every world, session and window (collapsed to the worlds); toggle hub <-> lab; today's daily; the lab projects index |
+| `tmx scratch` (`fleet/src/tmx/scratch.rs`) | `Prefix+A` / `Prefix+F` in it | One scratch Claude in a full-screen popup to paste into; `F` inside sends the conversation to its own lab session and takes you there |
 | `agent-panel` (Rust) | `Prefix+g` | View/select Claude agent windows (`agent-panel next` jumps to the next needing attention). `ctrl-n` starts a new Claude in a fresh worktree of the selected agent's repo (`wt new --claude`); `--query` opens it already filtered. Cross-platform binary; see `../agent-panel/`. |
 | `tags.sh` | `Prefix+t` / `Prefix+w` | Tag windows important/pinned/agent or group them, and favourite a session (`Prefix+t f`); also on PATH as `tmux-tags` |
 | `muxpoon` (submodule, `../muxpoon/`) | `Prefix+a` / `M-1`..`M-4` / `Prefix+e` | Window slots, its own public repo: `Prefix+a` pins this window to the next slot (again unpins), so two windows of one session take two slots. `M-1`..`M-4` jump to a slot on any server, and a slot whose window has closed lands on its session; `Prefix+e` opens the list in `$EDITOR` to reorder or unpin; `Esc` or `q` saves and closes. `.tmux.conf` keeps the list in `~/.local/state/tmx/harpoon`, and it survives a kill-server. Also on PATH as `muxpoon`. |
@@ -84,7 +84,7 @@ tmux-tags fav ls              # favourite sessions, one per line
 The layer **above** sessions. tmux has four:
 
 ```
-server   one per SOCKET   <- servers.sh / tmx
+server   one per SOCKET   <- tmx (fleet/src/tmx)
   session   hub, lab, ...
     window
       pane
@@ -191,7 +191,7 @@ path from vanishing silently.
 
 #### Which world a directory belongs to
 
-The manifests are also the **routing table**, and `worlds.sh` (on PATH as `tmux-world`) is the one reader every opener calls. Which world gets what, how to add a repo, and the list of openers: [`.config/tmux-servers/README.md`](../../.config/tmux-servers/README.md). Pick a directory and you land in its world, hopping servers if that is where it lives:
+The manifests are also the **routing table**, and `tmux-world` (`fleet/src/tmx/worlds.rs`) is the one reader every opener calls. Which world gets what, how to add a repo, and the list of openers: [`.config/tmux-servers/README.md`](../../.config/tmux-servers/README.md). Pick a directory and you land in its world, hopping servers if that is where it lives:
 
 | Picked | Goes to | Because |
 |---|---|---|
@@ -500,7 +500,7 @@ Under zsh, write `${c}` rather than `$c` before a colon in a refspec: `$c:r` is 
 
 `Prefix+A` opens one scratch Claude in a full-screen popup: paste into it, ask it things, close it with `Prefix+A` again. It is a real session, `hub:scratch`, so it keeps running while closed and `capture-pane`, agent-panel and the picker see it like any other. It starts in the directory of the pane you pressed from, the first time; after that it is the same scratch until you send it.
 
-`Prefix+F` inside the scratch sends it on: `scratch.sh send` stops the scratch Claude, resumes the same conversation in a new lab session through `fleet-dispatch start --resume <id> --server lab`, closes the scratch, and hops the client there. The lab session is named after Claude's own name for the conversation, with the first four characters of its id appended when lab already has that name. From lab it dispatches, or cuts a worktree when it starts editing. The next `Prefix+A` starts a fresh scratch.
+`Prefix+F` inside the scratch sends it on: `tmx scratch send` stops the scratch Claude, resumes the same conversation in a new lab session through `fleet-dispatch start --resume <id> --server lab`, closes the scratch, and hops the client there. The lab session is named after Claude's own name for the conversation, with the first four characters of its id appended when lab already has that name. From lab it dispatches, or cuts a worktree when it starts editing. The next `Prefix+A` starts a fresh scratch.
 
 | What you see | Why | What to do |
 |---|---|---|
@@ -509,7 +509,7 @@ Under zsh, write `${c}` rather than `$c` before a colon in a refspec: `$c:r` is 
 | "send failed, the scratch is back" | `fleet-dispatch start` failed; the scratch resumed the conversation in place | read `fleet-dispatch` logs; by hand, `claude --resume <id>` from the printed id |
 | `Prefix+A` detaches your terminal | you attached `hub:scratch` directly, not through the popup, and the close half of the toggle is a detach | attach hub's other sessions, or open the scratch with `Prefix+A` |
 
-`scratch.sh popup` opens it from outside tmux, on the client `tmx client` names, for a desktop key.
+`tmx scratch popup` opens it from outside tmux, on the client `tmx client` names, for a desktop key.
 
 ## Status Line Integration
 

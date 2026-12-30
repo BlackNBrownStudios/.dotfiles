@@ -13,7 +13,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   export TMX_PICK_DIR="$SANDBOX/pick"
   mkdir -p "$TMX_PICK_DIR"
   : > "$TMX_PICK_DIR/open"

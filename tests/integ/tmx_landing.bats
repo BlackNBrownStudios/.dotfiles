@@ -2,10 +2,10 @@
 # `tmx root <world>` -- Prefix+C-n (hub's landing page, today's daily), "take me to this page";
 # `tmx page <world>` -- Prefix+N, the same window left on whatever note was open.
 #
-# integ tier: servers.sh runs as a subprocess against the recording tmux stub, so every
+# integ tier: tmx runs as a subprocess against the recording tmux stub, so every
 # assertion is "which tmux command did it actually issue". Nothing here needs a real
 # server -- the whole decision is made from the manifest plus two display-message reads,
-# both of which the stub owns. servers.sh drives several REAL servers by -L, so it is
+# both of which the stub owns. tmx drives several REAL servers by -L, so it is
 # container-only in the ui tier (see the harness skill); this is the tier that can run
 # anywhere.
 #
@@ -22,7 +22,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   export TMX
 
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"

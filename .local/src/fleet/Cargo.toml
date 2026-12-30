@@ -126,3 +126,18 @@ required-features = ["front"]
 name = "project-map"
 path = "src/bin/project-map.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "tmx"
+path = "src/bin/tmx.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "tmux-world"
+path = "src/bin/tmux-world.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "tmux-close"
+path = "src/bin/tmux-close.rs"
+required-features = ["front"]

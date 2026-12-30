@@ -8,7 +8,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"
   mkdir -p "$TMUX_SERVERS_DIR" "$HOME/dev/game" "$HOME/.dotfiles" "$HOME/hub"
   printf 'hub ~/hub\ndotfiles ~/.dotfiles\n@repos\n' > "$TMUX_SERVERS_DIR/hub.conf"

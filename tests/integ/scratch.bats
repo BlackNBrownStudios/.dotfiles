@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# scratch.sh (Prefix+A, and Prefix+F inside it): the verb contract against the tmux, tmx and
+# tmx scratch (Prefix+A, and Prefix+F inside it): the verb contract against the tmux, tmx and
 # fleet-dispatch stubs. The popup overlay itself cannot run headless (CONVENTIONS.md), so the
 # binds are asserted as text and the verbs as processes.
 
@@ -11,7 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  SCRATCH="$REPO_ROOT/.local/src/tmux/scratch.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   export SCRATCH_HANDOFF="$SANDBOX/state/scratch-handoff" SCRATCH_EXIT_TIMEOUT=0.2
 
   # A live process stands in for the scratch Claude: its session file is matched by pid.
@@ -39,7 +39,7 @@ session_file() {
 }
 
 @test "send resumes the scratch's conversation in its own lab session, then closes the scratch" {
-  run "$SCRATCH" send
+  run "$TMX" scratch send
   assert_success
   assert_called "respawn-pane -k -t =scratch:"
   assert_called "fleet-dispatch START_ORIGIN=scratch start --resume 0ca2e847-af9c-4107-acf6-0398e86a3e6e --cwd $WORK --server lab --session paste-idea"
@@ -50,7 +50,7 @@ session_file() {
 
 @test "send refuses mid-turn and touches nothing" {
   session_file busy
-  run "$SCRATCH" send
+  run "$TMX" scratch send
   assert_failure
   assert_output --partial "mid-turn"
   assert_not_called "respawn-pane"
@@ -61,14 +61,14 @@ session_file() {
 @test "send finds the Claude by the scratch's pane, not any Claude" {
   # Negative control: the same file on another session's pane is not the scratch.
   session_file idle "dotfiles:@9.%42"
-  run "$SCRATCH" send
+  run "$TMX" scratch send
   assert_failure
   assert_output --partial "no Claude is running in the scratch"
   assert_not_called "fleet-dispatch"
 }
 
 @test "a failed start puts the conversation back in the scratch and does not hop" {
-  STUB_FD_RC=1 run "$SCRATCH" send
+  STUB_FD_RC=1 run "$TMX" scratch send
   assert_failure
   assert_output --partial "claude --resume 0ca2e847"
   assert_called "claude-acct run --resume 0ca2e847-af9c-4107-acf6-0398e86a3e6e"
@@ -78,7 +78,7 @@ session_file() {
 
 @test "a name already taken on lab gets the id appended" {
   printf 'paste-idea\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run "$SCRATCH" send
+  run "$TMX" scratch send
   assert_success
   assert_called "--session paste-idea-0ca2"
 }
@@ -93,37 +93,26 @@ EOF
 
 @test "open attaches the scratch on hub, in the directory it was opened from" {
   attach_ends_with ""
-  run "$SCRATCH" open "$WORK"
+  run "$TMX" scratch open "$WORK"
   assert_success
   assert_called "tmux -L hub new-session -A -s scratch -c $WORK claude-acct run"
-  assert_not_called "tmx goto"
+  assert_not_called "tmux -L lab"
 }
 
 @test "open hops to where a send went once the attach ends" {
   attach_ends_with "lab paste-idea"
-  run "$SCRATCH" open "$WORK"
+  run "$TMX" scratch open "$WORK"
   assert_success
-  assert_called "tmx goto lab paste-idea"
+  assert_called "tmux -L lab attach -t =paste-idea"
   [ ! -e "$SCRATCH_HANDOFF" ]
 }
 
-@test "popup opens on the client tmx names" {
-  cat > "$SANDBOX/bin/tmx" <<'EOF'
-#!/usr/bin/env bash
-printf 'tmx %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"
-[ "$1" = client ] && echo "lab /dev/pts/7"
-EOF
-  run "$SCRATCH" popup
-  assert_success
-  assert_called "tmux -L lab display-popup -c /dev/pts/7 -E -w 100% -h 100%"
-}
-
 @test "Prefix+A toggles: closes inside the scratch, opens the popup anywhere else" {
-  run grep -E "^bind (-N \"[^\"]*\" )?A if -F '#\{==:#\{session_name\},scratch\}' detach-client 'display-popup .*scratch.sh open" "$REPO_ROOT/.tmux.conf"
+  run grep -E "^bind (-N \"[^\"]*\" )?A if -F '#\{==:#\{session_name\},scratch\}' detach-client 'display-popup .*tmx scratch open" "$REPO_ROOT/.tmux.conf"
   assert_success
 }
 
 @test "Prefix+F sends from inside the scratch and still cuts a worktree everywhere else" {
-  run grep -E "^bind (-N \"[^\"]*\" )?F if -F '#\{==:#\{session_name\},scratch\}' 'run-shell -b .*scratch.sh send.*' 'run-shell -b .*wt new" "$REPO_ROOT/.tmux.conf"
+  run grep -E "^bind (-N \"[^\"]*\" )?F if -F '#\{==:#\{session_name\},scratch\}' 'run-shell -b .*tmx scratch send.*' 'run-shell -b .*wt new" "$REPO_ROOT/.tmux.conf"
   assert_success
 }

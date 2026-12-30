@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # `tmx toggle` and `tmx goto` -- the hops the keys and other tools make between worlds.
 #
-# integ tier: servers.sh runs as a subprocess against the recording tmux stub, so every
-# assertion is "which tmux command did it actually issue". NOT the ui tier: servers.sh
+# integ tier: tmx runs as a subprocess against the recording tmux stub, so every
+# assertion is "which tmux command did it actually issue". NOT the ui tier: tmx
 # drives several REAL servers by -L, so it is container-only over there.
 #
 # $TMUX is set per-test, which the sandbox otherwise unsets on purpose. That is safe only
@@ -18,7 +18,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  TMX="$REPO_ROOT/.local/src/tmux/servers.sh"
+  TMX="$REPO_ROOT/.local/bin/tmx"
   export TMX
 
   export TMUX_SERVERS_DIR="$SANDBOX/manifests"
@@ -240,7 +240,7 @@ arrive() {
 # A hop fires arrival hooks on two servers at once, so marks for one tty overlap. Each server
 # here shows the client on its own window, so every mark is live; serialized, the file is two
 # whole lines and the place before is one of the marks, never the seed they all read first.
-# Each mark runs in a subshell that has sourced servers.sh and says so on `ready`, then waits
+# Each mark runs in a subshell that says so on `ready`, then waits
 # on `go`; once all have said so, one write to `go` releases them together.
 @test "concurrent marks for one tty leave two whole lines and lose none" {
   local i n=24 pids=()
@@ -250,11 +250,9 @@ arrive() {
   for ((i = 1; i <= n; i++)); do
     printf '/dev/pts/3\t@%s\n' "$i" > "$NOTES_FIXTURE/tmux.clients.w$i"
     (
-      # shellcheck disable=SC1090
-      . "$TMX"
       echo >&5
       read -r _ <&6
-      cmd_mark "/tmp/tmux-1000/w$i" work "@$i" /dev/pts/3
+      exec "$TMX" mark "/tmp/tmux-1000/w$i" work "@$i" /dev/pts/3
     ) & pids+=($!)
   done
   for ((i = 1; i <= n; i++)); do read -r _ <&5; done

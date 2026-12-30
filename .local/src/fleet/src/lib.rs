@@ -70,6 +70,7 @@ pub mod streaks;
 pub mod switches;
 pub mod text;
 pub mod timeline;
+pub mod tmx;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
