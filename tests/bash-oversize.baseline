@@ -3,7 +3,6 @@
 # deletes this file. It only shrinks: tests/integ/tree_scans.bats fails a listed file over its count, or one cut to 40
 # code lines or fewer (drop its line), and tests/lint-port-ratchet.py fails a path added here or a count raised. A port
 # that deletes a file may leave its line, as it leaves no verdict to edit.
-.claude/hooks/context-budget-guard.sh 64
 .claude/hooks/pre-stop-checks.sh 218
 .claude/hooks/stop-checks.d/10-git-workflow.sh 84
 .claude/hooks/stop-post.d/80-session-register.sh 110
@@ -11,9 +10,6 @@
 .claude/hooks/stop-post.d/86-empty-wakes.sh 58
 .claude/hooks/stop-post.d/89-coord-watch.sh 41
 .claude/hooks/stop-post.d/94-self-close.sh 47
-.config/shared-hooks/archive-stale-plans.sh 125
-.config/shared-hooks/claude-telemetry.sh 65
-.config/shared-hooks/compact-prep.sh 55
 .config/shared-hooks/project-name.sh 271
 .config/shared-hooks/session-preflight.sh 384
 .local/bin/agent-codex 95

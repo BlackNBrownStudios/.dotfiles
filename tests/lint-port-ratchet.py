@@ -55,7 +55,7 @@ The rules:
    still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
    title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
    cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
-5. size: a change that deletes script code lines (bash or Python, net, under .local, the tools of rule 3's `port` lines left out) and adds
+5. size: a change that deletes script code lines (bash or Python, net, anywhere but tests/, the tools of rule 3's `port` lines left out) and adds
    `floor` Rust code lines or more (under .local/src, tests left out) fails when it adds more than `size` (RATIO_CONF)
    Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
    change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
@@ -306,15 +306,16 @@ def port_counts(root, files, rev, ports):
 
 
 def pr_size(root, files, rev, ports):
-    """(Rust code lines under .local/src, shell and Python code lines under .local) of <files> at <rev>,
+    """(Rust code lines under .local/src, shell and Python code lines anywhere but tests/) of <files> at <rev>,
     leaving out the tools a `port` line names (rule 3 holds those) and test code. A Python helper a port
-    deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026)."""
+    deletes is the script it replaces as much as a bash one is (agent-usage-budget.py, ar-11026), and so is a
+    hook under .config or .claude (ar-12232 ported three that read as no script deleted)."""
     crates = [d for _, _, d in ports.values()]
     rust = sum(1 for p, _ in crate_code_lines(root, files, rev, ".local/src/") if not any(p.startswith(d) for d in crates))
     bash = 0
     for path in files:
         parts = path.split("/")
-        if parts[0] != ".local" or path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
+        if parts[0] == "tests" or path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
             continue
         if len(parts) > 2 and parts[1] in ("src", "bin") and parts[2] in ports:
             continue
@@ -462,6 +463,15 @@ def size_controls(put, commit, against, run, code):
     put(osh, sh(20))
     put(".local/src/fleet/src/dispatch/m.rs", code(16))
     put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+    hook = ".claude/hooks/h.sh"
+    put(hook, sh(10))
+    put(ors, code(60) + code(40, "h"))
+    put(osh, sh(10))
+    commit("a hook")
+    put(hook, "#!/usr/bin/env bash\n")
+    put(osh, sh(9))
+    put(ors, code(60) + code(40, "h") + code(36, "k"))
+    checks.append(("size: a hook deleted outside .local counts as script ported (36 against 1 + 10)", against() == 0))
     put(RATIO_CONF, "ratio 7.5\nsize abc\n")
     checks.append(("size: a change writing a bad size line fails", against() == 1))
     return checks
