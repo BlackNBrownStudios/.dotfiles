@@ -25,7 +25,7 @@ load 'common'
   wait "$READER"
   # The read answers from what it read before the write, hold included.
   [ "$(jq -sr 'map(.slug) | join(",")' "$SANDBOX/read.out")" = held ]
-  [ "$(jq -r .hold "$SANDBOX/read.out")" = "rbw:trading/key (not in rbw yet)" ]
+  [ "$(jq -r .hold "$SANDBOX/read.out")" = "rbw/trading/key (not in rbw yet)" ]
   run "$AQ" list --json
   [ "$(jq -sr 'map(.slug) | sort | join(",")' <<<"$output")" = held,later ]
 }
