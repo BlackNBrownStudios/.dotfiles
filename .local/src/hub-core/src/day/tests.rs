@@ -108,7 +108,13 @@ fn the_open_tile_counts_the_old_prs_and_waiting_links_home() {
         "{waits}"
     );
     // A past day keeps the count it had: its age is measured from when it was gathered.
-    assert_eq!(tiles(&rec, NOW + 60 * 86_400)[1], t[1]);
+    let past = tiles(&rec, NOW + 60 * 86_400);
+    assert_eq!(past[1], t[1]);
+    assert_eq!(past[2]["value"], t[2]["value"]);
+    assert!(
+        !past[2].to_string().contains("#home"),
+        "Home lists only now"
+    );
     rec["waiting"] = json!({});
     rec["open"] = json!([]);
     let none = tiles(&rec, NOW);

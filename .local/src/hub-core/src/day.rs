@@ -4,7 +4,7 @@
 //! the record's as written, or `boards`' count of it.
 
 use agent_core::forge::OPEN_DAYS;
-use chrono::NaiveDate;
+use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
@@ -104,6 +104,12 @@ fn figures(rec: &Value, now: i64) -> Vec<Part> {
     out
 }
 
+/// Whether the record is of the day `now` falls on, in the host's time as `day-log` dates it.
+fn is_today(rec: &Value, now: i64) -> bool {
+    let today = Local.timestamp_opt(now, 0).single();
+    today.is_some_and(|t| rec["date"].as_str() == Some(&t.format("%Y-%m-%d").to_string()))
+}
+
 /// How many of the open PRs were last touched over `OPEN_DAYS` before the record was gathered.
 fn older(rec: &Value, now: i64) -> usize {
     let ts = |v: &Value| v.as_str().and_then(crate::fleet::ts);
@@ -135,7 +141,8 @@ fn tiles(rec: &Value, now: i64) -> Part {
         if waiting > 0 { "b-needs" } else { "b-done" },
         format!("{} nightly, {} asks", n.nightly, n.asks),
     );
-    if waiting > 0 {
+    // Home lists what waits now, so only today's count leads there.
+    if waiting > 0 && is_today(rec, now) {
         let home = Link::to(Kind::Tab, "home").href();
         waits.sub.push(Run::new(", ", Tone::Dim));
         waits.sub.push(Run::link("Home answers them", home));
