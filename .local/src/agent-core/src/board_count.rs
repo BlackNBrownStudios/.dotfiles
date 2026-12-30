@@ -52,7 +52,6 @@ impl RowGroup {
 pub fn says(reason: &str) -> &str {
     match reason {
         "ask" => "waiting on your answer",
-        "left" => "you answered leave",
         "secret" => "waiting on a secret from you",
         "hold" => "under a hold",
         "row" => "waiting on another row",
@@ -348,7 +347,7 @@ mod tests {
                 sorted("dm-3", STARTED, "", ""),
                 sorted("dm-4", BLOCKED, "ask", "kX1"),
                 sorted("dm-5", BLOCKED, "ask", "kX1"),
-                sorted("dm-6", BLOCKED, "left", "kX2"),
+                sorted("dm-6", BLOCKED, "secret", "kX2"),
                 sorted("dm-7", SCHEDULED, "date", "2027-01-02/0900"),
                 sorted("dm-8", SCHEDULED, "date", "2026-12-31/0900"),
             ],
@@ -367,7 +366,7 @@ mod tests {
         );
         assert_eq!(
             c.reasons().unwrap(),
-            "2 waiting on your answer, 1 you answered leave",
+            "2 waiting on your answer, 1 waiting on a secret from you",
             "an ask already answered is no new question"
         );
         let s = c.sorted.unwrap();

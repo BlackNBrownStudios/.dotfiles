@@ -353,9 +353,9 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     }
     let spec = after(tag, "ask:");
     let routed = ask_standing(tag, &(asks.pending)(spec))?;
-    // A board gate names a decision sheet's line or project on purpose: no option, but the human's.
+    // A board gate names a decision sheet's line on purpose: no option, but the human's.
     let last = tag.rsplit('=').next().unwrap_or(tag);
-    if ctx.board_gate && (last == "line" || last == "project") {
+    if ctx.board_gate && last == "line" {
         return Ok(());
     }
     let opts = (asks.options)(spec.split('=').next().unwrap_or(spec));

@@ -432,106 +432,46 @@ route_board() {
 }
 
 # lab_board -- game (listed, a ready row) beside lab, a project with no lab stage, so dispatch lists none of its rows:
-# lb-1 and lb-2 with no gate, lb-3 the human left on a sheet. agent-ask is the sheet_asks fake.
+# lb-1 and lb-2 with no gate, lb-3 on a pending ask. agent-ask is the sheet_asks fake.
 lab_board() {
   project game beta "$SANDBOX/repos/game"
   project lab '' "$SANDBOX/repos/lab"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
   sheet_asks
+  gate_ask live5 pending
   row game agent gm-1 "- [ ] fix(game): plain and startable $T <!-- id:gm-1 -->"
   row lab agent lb-1 "- [ ] fix(lab): the first $T <!-- id:lb-1 -->"
   row lab agent lb-2 "- [ ] fix(lab): the second $T <!-- id:lb-2 -->"
-  row lab agent lb-3 "- [ ] fix(lab): the human left it $T #ask/sheet5/left <!-- id:lb-3 -->"
+  row lab agent lb-3 "- [ ] fix(lab): waits on an ask $T #ask/live5 <!-- id:lb-3 -->"
 }
 # lab_states -> `<key> <state> <live> <move>` per row of lab_board, as row-state reads it
 lab_states() {
   { cmd_row_state --dry-run --json 2>/dev/null || true; } |
     jq -r '.rows[] | select(.key | IN("gm-1", "lb-1", "lb-2", "lb-3")) | "\(.key) \(.state) \(.live) \(.move // "-")"' | sort
 }
+# why_of_row <key> -> its why
+why_of_row() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
-@test "route: the rows of a project dispatch does not list go on one line of its decision sheet, start or inbox, recommending leave since each row has a brief; a listed project's row is untouched (plan mighty-dawn P14)" {
+@test "row-state: the rows of a project dispatch does not list are held by that, live, with no move and no line on a decision sheet; a listed project's row is untouched (ar-12140)" {
   lab_board
-  run lab_states
-  assert_output $'gm-1 ready true -\nlb-1 human false project\nlb-2 human false project\nlb-3 human true -'
-  run cmd_route --dry-run
-  assert_success
-  assert_line $'project\tlab\tlb-1\tdispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
-  assert_line $'project\tlab\tlb-2\tdispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
-  assert_equal "${#lines[@]}" 2
-  run grep -E ' (lane|tag|unfile) ' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  : > "$NOTES_FIXTURE/calls.log"
-  run cmd_route
-  assert_success
-  assert_output --partial 'routed 2 unowned row(s) to their owner'
-  # one sheet, one line for the project naming both rows, recommending leave (never start, which recs cannot carry out); each row gated on that line
-  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
-  grep -qE '^context: Decision sheet terms: .* - lab \(project, leave\): rows lb-[12] lb-[12]: dispatch does not list project lab: it has no lab stage' \
-    "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  # the line's two answers are options of the sheet, so agent-ask answer takes either (ar-10079)
-  grep -qx 'options: recs|start-all|sheet-all|leave-all|lab start|lab inbox' "$HOME/.agent/asks/game/sheet1.md" ||
-    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
-  grep -q '#ask/sheet1/project <!-- id:lb-1 -->' "$NOTES_FIXTURE/rows.lab.agent" || fail "$(cat "$NOTES_FIXTURE/rows.lab.agent")"
-  grep -q '#ask/sheet1/project <!-- id:lb-2 -->' "$NOTES_FIXTURE/rows.lab.agent"
-  # nothing moves before the human answers: no row leaves the agent board, and the left row keeps its gate alone
-  run grep -E '^notes .*(unfile|owner [^ ]+ human|drop|lb-3)' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  # NEGATIVE CONTROL: the listed project's row is untouched
-  run grep -E 'ptask game (--owner agent )?(tag|lane|drop|unfile|done) |gm-1' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  # on the line, each row is the human's and live; a second route moves none again and posts nothing
   run lab_states
   assert_output $'gm-1 ready true -\nlb-1 human true -\nlb-2 human true -\nlb-3 human true -'
+  run why_of_row lb-1
+  assert_output 'dispatch does not list project lab: it has no lab stage (draft, dev, alpha, beta, prod)'
+  # NEGATIVE CONTROL: a gate of the row's own is what it reads, not the project
+  run why_of_row lb-3
+  assert_output '#ask/live5'
+  run cmd_route --dry-run
+  assert_success
+  refute_output --partial 'lb-'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
-  run grep -E '^agent-ask (post|line) ' "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -E '^agent-ask (post|line) |^notes .*(tag|unfile|owner|drop) ' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
-@test "row-state: an unlisted row's cleared #ask/<id> is the human's start only on a decision sheet the human answered (plan mighty-dawn P14)" {
-  lab_board
-  printf '%s\n' 'id: sheet9' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: lab start' \
-    'question: Decision sheet: start, move to your sheet, or leave each lab agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
-    > "$HOME/.agent/asks/game/sheet9.md"
-  gate_ask rep9 answered judge
-  gate_ask rep8 answered human
-  row lab agent lb-4 "- [ ] fix(lab): started on the sheet $T #ask/sheet9 <!-- id:lb-4 -->"
-  row lab agent lb-5 "- [ ] fix(lab): an old ask the judge answered $T #ask/rep9 <!-- id:lb-5 -->"
-  row lab agent lb-6 "- [ ] fix(lab): an old ask the human answered $T #ask/rep8 <!-- id:lb-6 -->"
-  run moves_of lb-4 lb-5 lb-6
-  # the human's start on the sheet is live; NEGATIVE CONTROL: any other cleared ask, the human's included, is no start
-  assert_output $'lb-4 human true -\nlb-5 human false project\nlb-6 human false project'
-}
-
-@test "route: a project line holds all of its rows or none: a row the board will not gate takes the gate off the rows before it, and the new sheet is cancelled (plan mighty-dawn P14)" {
-  lab_board
-  touch "$NOTES_FIXTURE/tag.fail.lb-2"
-  run cmd_route
-  assert_success
-  assert_output --partial 'did not join one line'
-  refute_output --partial 'routed'
-  run grep -c '#ask/sheet1/project' "$NOTES_FIXTURE/rows.lab.agent"
-  assert_output 0
-  grep -q '^agent-ask drop sheet1 ' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  # NEGATIVE CONTROL: with the board taking every gate, the same rows join one line
-  rm "$NOTES_FIXTURE/tag.fail.lb-2"
-  run cmd_route
-  assert_output --partial 'routed 2 unowned row(s)'
-}
-
-@test "route: every row of a project goes on one line (plan mighty-dawn P14)" {
-  lab_board
-  row lab agent lb-7 "- [ ] fix(lab): a third $T <!-- id:lb-7 -->"
-  run cmd_route
-  assert_success
-  assert_output --partial 'routed 3 unowned row(s)'
-  for k in lb-1 lb-2 lb-7; do grep -q "#ask/sheet1/project <!-- id:$k -->" "$NOTES_FIXTURE/rows.lab.agent" || fail "$k not on the line"; done
-  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
-  run grep -c '^agent-ask line ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-}
-
-@test "row-state: a project read that fails is unreadable, never a project line for each project (plan mighty-dawn P14)" {
+@test "row-state: a project read that fails is unreadable, never every project read as unlisted (plan mighty-dawn P14)" {
   lab_board
   touch "$NOTES_FIXTURE/projects.fail"
   run cmd_row_state --dry-run --json
@@ -550,7 +490,7 @@ lab_states() {
   rm "$NOTES_FIXTURE/front-page.fail"
   run lab_states
   assert_line 'gm-1 ready true -'
-  assert_line 'lb-1 human false project'
+  assert_line 'lb-1 human true -'
 }
 
 @test "route: an unasked #rbw/ row and a DISPATCH_T3_SKIP row join the decision sheet; a gated T3 row reads its gate; a ready row is untouched (mighty-dawn P12, ar-7841)" {
@@ -623,7 +563,7 @@ lab_states() {
   route_board
   sheet_asks
   printf '%s\n' 'id: sheet5' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: recs' \
-    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
+    'question: Decision sheet: start each game agent row below, or move it to your sheet?' 'options: recs|start-all|sheet-all' \
     > "$HOME/.agent/asks/game/sheet5.md"
   row game agent gm-8 "- [ ] fix(game): not settled yet $T #ask/sheet5/line <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] fix(game): the human left it $T #ask/sheet5/left <!-- id:gm-9 -->"

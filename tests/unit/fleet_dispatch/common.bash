@@ -409,12 +409,6 @@ case "${args[0]}" in
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      unfile)   # unfile --why <why> <id>: the open row to $F/inbox.<project> as `(was <id>)`, then dropped `moved: inbox (<why>)`, as notes does; $F/unfile.fail refuses
-        [ ! -f "$F/unfile.fail" ] || { echo "unfile refused" >&2; exit 1; }
-        Q="${args[5]}" W="moved: inbox (${args[4]}); reopen ${args[5]} to take it back" awk -F'\t' -v OFS='\t' -v inbox="$F/inbox.$p" '
-          !hit && $2 ~ /^- \[ \]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; l = $2; sub(/ *<!--.*/, "", l); print l " (was " ENVIRON["Q"] ")" >> inbox
-            sub(/^- \[ \]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
-          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
         [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
@@ -430,8 +424,7 @@ case "${args[0]}" in
         # as notes does (rehome_items), an active queue item on the row follows it to the new owner
         agent-queue rehome "$Q" --from "$p" --board "$p" --owner "$to" >/dev/null 2>&1 || true ;;
       retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
-      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
-        [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
+      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
           Q="${args[-1]}" OP="${args[k]}" T="${args[k + 1]}" awk -F'\t' -v OFS='\t' '
             !done && index($2, "id:" ENVIRON["Q"] " ") { done = 1
@@ -546,10 +539,9 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
 drop) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
+line) echo "agent-ask $*" >> "$L"; f="$d/$2.md"; shift 2
   grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')
-  T="$*" O="$o" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } /^options: / && ENVIRON["O"] != "" { $0 = $0 "|" ENVIRON["O"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
