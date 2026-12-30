@@ -1,28 +1,14 @@
-//! The Schedules page: everything `hub_core::schedules::read` finds on the shared data table
-//! (`datatable`: `/` query, `f` state, `s`/`S` sort, `x` clear), with the selected row's purpose,
-//! insides, what reads its result and its runs in a pane under the list.
+//! The Schedules page: `hub_core::schedules::page`, the description agent-web draws too, on the
+//! shared data table (`datatable`: `/` query, `f` state, `s`/`S` sort, `x` clear), with the
+//! selected row's detail (its purpose, insides, what reads its result and its runs) in a pane
+//! under the list.
 
-use hub_core::schedules::{Schedule, Schedules};
-use ratatui::style::Style;
+use hub_core::schedules::{page, Schedule, Schedules};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
-use crate::fit::{cell, labelled, Cell, Table};
-use crate::fmt::{clock, Palette};
-use agent_core::fmt::dur_secs;
-
-/// `Schedule::COLUMNS` in capitals, in its order, the sort mark placed by that index. `result`
-/// and `repo` sort and filter without a column: the state and the name say them.
-const HEADER: [&str; 11] = [
-    "KIND", "NAME", "STATE", "SCHEDULE", "NEXT", "LAST", "TOOK", "PASSED", "FAILED", "STREAK",
-    "TRIAGE",
-];
-/// The width of the pane's labels, as the longest one.
-const LABEL: usize = 14;
-/// NAME and SCHEDULE at 80 columns, what leaves TRIAGE room, and at their widest: each takes half
-/// of whatever a wider terminal adds.
-const NAME_FIT: (usize, usize) = (22, 44);
-const SCHEDULE_FIT: (usize, usize) = (12, 32);
+use crate::fmt::Palette;
+use crate::pagedraw::Draw;
 
 #[derive(Default)]
 pub struct SchedulesView {
@@ -40,6 +26,15 @@ pub fn row_id(r: &Schedule) -> RowId {
     (r.kind.clone(), r.id.clone())
 }
 
+/// The page drawn for the terminal: the lines over the list (the reader's summary, what it could
+/// not read, the view's chips and count), the list (its header, then a line per row), and the
+/// open row's detail for the pane.
+pub struct Drawn {
+    pub top: Vec<Line<'static>>,
+    pub list: Vec<Line<'static>>,
+    pub detail: Vec<Line<'static>>,
+}
+
 impl SchedulesView {
     /// The rows the view keeps, in its sort or the reader's order.
     pub fn shown<'a>(&self, s: &'a Schedules) -> Vec<&'a Schedule> {
@@ -52,150 +47,50 @@ impl SchedulesView {
         self.table.reselect(&rows, id, |r, id| row_id(r) == *id);
     }
 
-    /// The reader's summary, then the view and how many rows it keeps.
-    pub fn status(&self, s: &Schedules, p: Palette) -> Vec<Line<'static>> {
-        let mut spans = self.table.status(&s.rows, p);
-        spans.push(Span::styled(
-            format!("    {} of {}", self.shown(s).len(), s.rows.len()),
+    /// The page in `w` columns; `sel` marks the selected row.
+    pub fn drawn(&self, s: &Schedules, p: Palette, w: usize, sel: bool) -> Drawn {
+        let (rows, summary) = self.table.view.summary(&s.rows);
+        let open = match rows.get(self.table.sel) {
+            Some(r) if self.open => page::key(r),
+            _ => String::new(),
+        };
+        let shown = rows.len();
+        let d = Draw {
+            p,
+            w,
+            open: &|_| true,
+            typing: None,
+            cursor: None,
+            keyed: None,
+        };
+        let mut out = Drawn {
+            top: vec![],
+            list: vec![],
+            detail: vec![],
+        };
+        for sec in page::page(s, &rows, summary, &open) {
+            if sec.id == "detail" {
+                d.section(&sec, &mut out.detail);
+            } else if let Some(t) = d.around(&sec, &mut out.top) {
+                out.list = d.own_grid(t);
+            }
+        }
+        let mut chips = self.table.status(&s.rows, p);
+        chips.push(Span::styled(
+            format!("    {shown} of {}", s.rows.len()),
             p.dim(),
         ));
-        let mut out = vec![
-            Line::styled(s.summary.full().to_string(), p.head()),
-            Line::from(spans),
-        ];
-        out.extend(crate::fmt::unread(&s.errors, p));
-        out
-    }
-
-    /// The table: a header line, then one line per shown row. `sel` marks the selected row.
-    pub fn table(&self, s: &Schedules, p: Palette, w: usize, sel: bool) -> Vec<Line<'static>> {
-        let rows = self.shown(s);
-        if rows.is_empty() {
-            return vec![Line::styled(
-                if s.rows.is_empty() {
-                    "nothing is scheduled"
-                } else {
-                    "no schedule matches (/ query, f state, x clears)"
-                },
-                p.dim(),
-            )];
+        out.top.insert(1.min(out.top.len()), Line::from(chips));
+        // A view that hides every row says which keys bring them back.
+        if let (0, false, Some(l)) = (shown, s.rows.is_empty(), out.list.first_mut()) {
+            l.spans
+                .push(Span::styled("  (/ query, f state, x clears)", p.dim()));
         }
-        let spare = w.saturating_sub(80) / 2;
-        let fit = |(least, most): (usize, usize)| (least + spare).min(most);
-        let name = fit(NAME_FIT);
-        let cells: Vec<Vec<Cell>> = rows.iter().map(|r| row(r, p, s.at, name)).collect();
-        // The mark of a column with no header (`repo`, `next`) has nothing to sit on.
-        let mark = self
-            .table
-            .mark::<Schedule>()
-            .filter(|(i, _)| *i < HEADER.len());
-        let mut out = Table {
-            header: HEADER.to_vec(),
-            rows: cells,
-            // The exceptions first: what it is, how it stands, its streak, when it last ran.
-            keep: vec![1, 2, 9, 5, 3, 4, 8, 6, 7, 0],
-            flex: Some(10),
-            flexmin: 14,
-            flexkeep: true,
-            right: vec![4, 5, 6, 7, 8],
-            cap: vec![(1, name), (3, fit(SCHEDULE_FIT))],
-            mark,
-        }
-        .fit(w, p.head());
-        if sel {
-            self.table.style(&mut out, p);
+        if sel && shown > 0 {
+            self.table.style(&mut out.list, p);
         }
         out
     }
-}
-
-/// `name` in `w` columns. A CI name gives up its repo first: every workflow of one repo clipped
-/// from the end would read the same.
-fn short(name: &str, w: usize) -> String {
-    match name.split_once(" / ") {
-        Some((repo, job)) if name.len() > w && job.len() + 5 < w => {
-            let keep: String = repo.chars().take(w - job.len() - 4).collect();
-            format!("{keep}~ / {job}")
-        }
-        _ => name.to_string(),
-    }
-}
-
-fn row(r: &Schedule, p: Palette, now: i64, name: usize) -> Vec<Cell> {
-    let state = cell(r.state.word(), p.hue(r.state_level));
-    // The day alone for an older time; the pane has the clock.
-    let day = |t: Option<i64>| -> Cell {
-        t.map_or("-".into(), |t| {
-            clock(t, now).split(' ').next().unwrap_or("-").to_string()
-        })
-        .into()
-    };
-    let streak = cell(r.streak_text(), p.hue(r.streak_level));
-    vec![
-        r.kind.clone().into(),
-        // Amber says it has no purpose; the pane and the `no-purpose` chip say it in words.
-        cell(
-            short(&r.id, name),
-            if r.purpose.is_empty() {
-                p.warn()
-            } else {
-                Style::default()
-            },
-        ),
-        state,
-        r.schedule.clone().into(),
-        // The time alone when it starts today, else the day too.
-        r.next.map_or("-".into(), |t| clock(t, now)).into(),
-        day(r.last),
-        r.took.map_or("-".into(), |t| dur_secs(t as f64)).into(),
-        day(r.ok_at),
-        day(r.fail_at),
-        streak,
-        r.triage.full().to_string().into(),
-    ]
-}
-
-/// The pane: the row's status, then each part that has anything to say, wrapped to `w`.
-pub fn detail(r: &Schedule, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![
-        Line::styled(format!("> {}", r.id), p.head()),
-        Line::styled(format!("  {}", r.status), p.dim()),
-    ];
-    if r.purpose.is_empty() {
-        out.push(Line::styled(
-            "  no purpose written: it says what it is, not why it runs",
-            p.warn(),
-        ));
-    }
-    let width = w.saturating_sub(LABEL + 3).max(20);
-    let mut part =
-        |label: &str, text: &str| out.extend(labelled(label, text, LABEL, width, p.dim()));
-    part("Why it exists", r.purpose.full());
-    part("Inside", r.inside.full());
-    part("Before", r.before.full());
-    for a in &r.after {
-        part("After", a.full());
-    }
-    for o in &r.open {
-        part("Open triage", o.full());
-    }
-    for u in &r.runs {
-        let at = u.at.map_or("-".into(), |t| clock(t, now));
-        let took = u
-            .took
-            .filter(|t| *t > 0)
-            .map_or(String::new(), |t| format!("in {}", dur_secs(t as f64)));
-        let failed = if u.failed.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", u.failed.join(", "))
-        };
-        part(
-            "Run",
-            &(format!("{at} {} {took}", u.result).trim_end().to_string() + &failed),
-        );
-    }
-    out
 }
 
 #[cfg(test)]
@@ -204,6 +99,8 @@ mod tests {
     use hub_core::display::Shown;
     use hub_core::reading::JobState;
     use hub_core::schedules::Run;
+
+    use crate::fit::plain as text;
 
     fn sample() -> Schedules {
         let blank = Schedule::default();
@@ -227,52 +124,43 @@ mod tests {
         };
         Schedules {
             at: 1_794_002_400,
-            summary: hub_core::display::Shown::sub("2 scheduled, 1 red, 1 no purpose"),
+            summary: Shown::sub("2 scheduled, 1 red, 1 no purpose"),
             rows: vec![
                 row("ci", "app / Tests", -3, "the one full run"),
                 row("timer", "journal", 9, ""),
             ],
-            errors: vec![hub_core::display::Shown::note("k8s: prometheus down")],
+            errors: vec![Shown::note("k8s: prometheus down")],
         }
     }
 
-    fn text(l: &Line) -> String {
-        l.spans.iter().map(|s| s.content.as_ref()).collect()
+    fn drawn(v: &SchedulesView, s: &Schedules, w: usize) -> Drawn {
+        v.drawn(s, Palette::default(), w, false)
     }
 
     #[test]
-    fn the_header_is_hub_cores_columns() {
-        use hub_core::table::Row;
-        let lower: Vec<String> = HEADER.iter().map(|h| h.to_lowercase()).collect();
-        let all = Schedule::COLUMNS;
-        assert_eq!(lower, all[..HEADER.len()]);
-        assert_eq!(all[HEADER.len()..], ["result", "repo"]);
+    fn the_top_says_the_summary_the_view_and_what_was_not_read() {
+        let top = drawn(&SchedulesView::default(), &sample(), 80).top;
+        assert_eq!(text(&top[0]), "2 scheduled, 1 red, 1 no purpose");
+        assert!(text(&top[1]).ends_with("2 of 2"), "{:?}", text(&top[1]));
+        assert_eq!(text(&top[2]), "unread: k8s: prometheus down");
     }
 
     #[test]
-    fn the_status_says_the_summary_the_view_and_what_was_not_read() {
-        let st = SchedulesView::default().status(&sample(), Palette::default());
-        assert_eq!(text(&st[0]), "2 scheduled, 1 red, 1 no purpose");
-        assert!(text(&st[1]).ends_with("2 of 2"), "{:?}", text(&st[1]));
-        assert_eq!(text(&st[2]), "unread: k8s: prometheus down");
-    }
-
-    #[test]
-    fn the_table_fits_eighty_columns_and_keeps_the_exception_columns() {
+    fn the_list_fits_eighty_columns_and_keeps_the_exception_columns() {
         let mut s = sample();
         s.rows[0].id = "unity-core-playground / Perf round".into();
         s.rows[0].schedule = "02:20, 08:20, 14:20, 20:20 daily".into();
         s.rows[0].triage = Shown::note_kept("no fix ar-485");
-        let t = SchedulesView::default().table(&s, Palette::default(), 80, false);
+        let t = drawn(&SchedulesView::default(), &s, 80).list;
         let head = text(&t[0]);
-        for col in ["NAME", "STATE", "STREAK", "TRIAGE"] {
+        for col in ["name", "state", "streak", "triage"] {
             assert!(head.contains(col), "{head}");
         }
         assert!(t.iter().all(|l| text(l).chars().count() <= 80));
-        assert!(text(&t[1]).contains("~ / Perf round"), "{}", text(&t[1]));
-        assert!(text(&t[1]).contains("no fix ar-485"), "{}", text(&t[1]));
-        assert!(text(&t[1]).contains("red 3"), "{}", text(&t[1]));
-        assert!(text(&t[1]).contains("failing"), "{}", text(&t[1]));
+        let first = text(&t[1]);
+        for want in ["~ / Perf round", "no fix ar-485", "red 3", "failing"] {
+            assert!(first.contains(want), "{first}");
+        }
     }
 
     #[test]
@@ -280,33 +168,28 @@ mod tests {
         let mut s = sample();
         s.at = 1_800_000_000;
         s.rows[0].next = Some(s.at + 600);
-        let t = SchedulesView::default().table(&s, Palette::default(), 120, false);
-        let head = text(&t[0]);
-        assert!(head.contains("NEXT"), "{head}");
-        assert!(
-            text(&t[1]).contains(&clock(s.at + 600, s.at)),
-            "{}",
-            text(&t[1])
-        );
-    }
-
-    #[test]
-    fn a_short_name_gives_up_the_repo_and_keeps_the_workflow() {
-        assert_eq!(short("app / Tests", 24), "app / Tests");
-        assert_eq!(
-            short("unity-core-playground / Multi", 24),
-            "unity-core-play~ / Multi"
-        );
-        assert_eq!(short("repo / a workflow far too long for it", 24).len(), 37);
-        assert_eq!(short("ns/job-with-a-long-enough-name", 24).len(), 30);
+        let t = drawn(&SchedulesView::default(), &s, 120).list;
+        assert!(text(&t[0]).contains("next"), "{}", text(&t[0]));
+        let at = hub_core::view::clock(s.at + 600, s.at);
+        assert!(text(&t[1]).contains(&at), "{}", text(&t[1]));
     }
 
     #[test]
     fn a_sort_on_a_column_with_no_header_still_draws() {
         let mut v = SchedulesView::default();
         v.table.view.sort = "repo".into();
-        let t = v.table(&sample(), Palette::default(), 80, false);
-        assert_eq!(t.len(), 3);
+        assert_eq!(drawn(&v, &sample(), 80).list.len(), 3);
+    }
+
+    #[test]
+    fn a_view_that_keeps_nothing_says_so() {
+        let mut v = SchedulesView::default();
+        v.table.view.q = "nothing-matches-this".into();
+        let list = drawn(&v, &sample(), 80).list;
+        assert_eq!(
+            text(&list[0]),
+            "No schedule matches.  (/ query, f state, x clears)"
+        );
     }
 
     #[test]
@@ -322,12 +205,11 @@ mod tests {
 
     #[test]
     fn the_pane_wraps_its_parts_and_says_a_purpose_is_missing() {
-        let s = sample();
-        let mut r = s.rows[0].clone();
-        r.status = "red since 11-01, next 02:00".into();
-        r.purpose = Shown::note(&"word ".repeat(40));
-        r.after = vec![Shown::note_kept("Sentinel n (pages urgent)")];
-        r.runs = vec![Run {
+        let mut s = sample();
+        s.rows[0].status = "red since 11-01, next 02:00".into();
+        s.rows[0].purpose = Shown::note(&"word ".repeat(40));
+        s.rows[0].after = vec![Shown::note_kept("Sentinel n (pages urgent)")];
+        s.rows[0].runs = vec![Run {
             at: Some(s.at),
             result: "failure".into(),
             ok: Some(false),
@@ -335,12 +217,14 @@ mod tests {
             url: String::new(),
             took: Some(84),
         }];
-        let lines: Vec<String> = detail(&r, Palette::default(), s.at, 60)
-            .iter()
-            .map(text)
-            .collect();
-        assert_eq!(lines[0], "> app / Tests");
-        assert!(lines[1].contains("red since 11-01"));
+        let mut v = SchedulesView {
+            open: true,
+            ..SchedulesView::default()
+        };
+        assert!(drawn(&SchedulesView::default(), &s, 60).detail.is_empty());
+        let lines: Vec<String> = drawn(&v, &s, 60).detail.iter().map(text).collect();
+        assert!(lines[0].starts_with("APP / TESTS"), "{lines:?}");
+        assert!(lines[0].contains("red since 11-01"), "{lines:?}");
         let why: Vec<&String> = lines.iter().filter(|l| l.contains("word")).collect();
         assert!(why.len() > 1 && why[0].contains("Why it exists"), "{why:?}");
         assert!(lines.iter().all(|l| l.chars().count() <= 60), "{lines:?}");
@@ -351,7 +235,8 @@ mod tests {
             "{lines:?}"
         );
 
-        let none = detail(&s.rows[1], Palette::default(), s.at, 60);
-        assert!(text(&none[2]).contains("no purpose written"));
+        v.table.sel = 1;
+        let none: Vec<String> = drawn(&v, &s, 60).detail.iter().map(text).collect();
+        assert!(none[1].contains("no purpose written"), "{none:?}");
     }
 }

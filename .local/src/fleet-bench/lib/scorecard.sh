@@ -76,18 +76,13 @@ bench_stats() {
 
 cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
-  local t day out counts kpis PAR PAR_PIDS
+  local t day out kpis
   t=$(now); day=$(date -d "@$t" +%F)
   has_progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
   bench_store source-read --now "$t" --read-cache "$BENCH_READ_CACHE" >/dev/null   # counts, models and sources read it back from the read cache: one status probe, one VictoriaMetrics read
-  par_open || return 1
-  par_go counts ledger_now
-  par_go live kpi_live "$t"
-  par_wait
-  counts=$(cat "$PAR/counts")
-  kpis=$(kpi_json "$t" "$counts" "$(cat "$PAR/live")")
+  kpis=$(bench_store kpi-now --now "$t" --read-cache "$BENCH_READ_CACHE" --counts-to "$BENCH_READ_CACHE/counts")
   {
     echo "# Fleet bench, $day"
     echo
@@ -95,13 +90,13 @@ cmd_scorecard() {
     echo
     echo "## Vitals"
     echo
-    vitals_table "$kpis"
+    bench_store vitals --spec "$BENCH_VITALS" --form table <<<"$kpis"
     echo
     echo "## KPIs"
     echo
     echo "Human sessions by when session-outcomes last saw them; (now) is a count taken at this run. Thresholds: $KPI_THRESHOLDS. \`fleet-triage improve\` names one past it at a time; retro files none."
     echo
-    kpi_table "$kpis"
+    bench_store kpi-table --days "$BENCH_QUEUE_DAYS" <<<"$kpis"
     echo
     wakes_lines
     report_line "$BENCH_TOKENS_CMD" tokens
@@ -112,9 +107,7 @@ cmd_scorecard() {
     echo
     time_section "$t"
     echo
-    queue_section "$t"
-    echo
-    epics_section "$t"
+    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" queue
     echo
     windows_section
     echo
@@ -122,13 +115,13 @@ cmd_scorecard() {
     echo
     trainee_section "$t"
     echo
-    sources_section "$t"
+    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sources
     echo
     "$SPLIT_BIN/fleet-bench" canary section lanes
     echo
     "$SPLIT_BIN/fleet-bench" canary section matrix
     echo
-    sizes_section "$t"
+    bench_store scorecard-part --now "$t" --read-cache "$BENCH_READ_CACHE" sizes
     echo
     bench_store sections-section --now "$t"
     echo
@@ -146,7 +139,7 @@ cmd_scorecard() {
     echo
     echo "Runners and timers may only shrink, against ~/.config/agentctl/ledger-baseline; each direct headless launch has its row in ~/.config/agentctl/PIPELINES.md."
     echo
-    ledger_section "$counts"
+    ledger_section "$(cat "$BENCH_READ_CACHE/counts")"
     echo
     echo "## Rule numbers"
     echo
@@ -172,21 +165,6 @@ windows_section() {
   fi
   # $() took the final newline; the op always prints at least one line
   printf '%s\n' "$out"
-}
-
-# epics_section <now>: per project how its epic ETAs ran (each scored against its newest frozen
-# baseline), the epics scored in the window, and the open ones behind their baseline.
-epics_section() {
-  local t="$1" ej
-  echo "## Epic ETAs"
-  echo
-  echo "An open epic's ETA is when its last leaf row should land, frozen when the epic is first seen and again on each scope change, then scored once every leaf has landed. Ratio is actual over predicted duration. Formulas: the fleet-bench skill."
-  echo
-  if ! ej=$(epics_read "$t" 2>/dev/null); then
-    echo "- ? the epics could not be read (fleet-bench epics)"
-    return 0
-  fi
-  bench_store epics --data <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
 }
 
 # time_section <now>: where the window went per project and per plan, for reading against what the

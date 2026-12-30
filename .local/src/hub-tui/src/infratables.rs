@@ -334,8 +334,7 @@ pub fn page_tables(
     };
     let table =
         hub_core::infra::page::machines_table(rows, &View::default(), now, Some("Machines"));
-    let mut out = vec![];
-    draw.part(&hub_core::view::Part::table(table), &mut out);
+    let mut out = draw.parts_lines(&[hub_core::view::Part::table(table)]);
     out.push(Line::raw(""));
     let t = DataTable::default();
     let d = Draw {

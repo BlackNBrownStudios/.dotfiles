@@ -1387,7 +1387,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &out,
-                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playg~"
+                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playground-agent-9"
             ),
             "{out}"
         );
@@ -1404,7 +1404,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &out,
-                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playg~"
+                "workstation no data - - - - - - - [gates] unity-core-playground, [gates] unity-core-playground-agent-9"
             ),
             "{out}"
         );

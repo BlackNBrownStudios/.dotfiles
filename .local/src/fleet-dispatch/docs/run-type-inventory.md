@@ -45,7 +45,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/route.rs` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/headroom.sh` | `starved_run` | name | exports the trainee dry record for the starved probe (starved.rs), which reads it; no run type is chosen | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (place_store) | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host_agent, host_takers, place_host, unplaced), which decide | item_match | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host_takers, unplaced), which decide | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | name | loads the trainee conf for its store op, which decides | item_match | keep |
 | `.local/src/fleet/src/dispatch/hostrows.rs` | `stuck` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet/src/dispatch/hostlive.rs` | `oom_line` | name | the process names a kernel OOM kill must name to count as the run itself (claude, opencode or npm's opencode.exe, agy); a kill of any other process in the scope, a child, is no witness | process_match | keep |
@@ -137,17 +137,16 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/bench/native/models_run.rs` | `effect_verb` | name | passes the canary file to the effect jq | item_match | open |
 | `.local/src/fleet-bench/lib/scorecard.sh` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |
 | `.local/src/fleet/src/bench/native/launches.rs` | `headless` | branch | counts launches by claude, opencode, agy and codex command lines | harnesses | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `kpi_canary` | name | the canary results file the KPIs read | item_match | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `kpi_json` | name | passes the canary file to the KPI jq | item_match | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `kpi_trend` | name | passes the canary file to the trend jq | item_match | open |
+| `.local/src/fleet-bench/lib/core.sh` | `kpi_canary` | name | the canary results file the KPIs read | item_match | open |
+| `.local/src/fleet/src/bench/native/models_run.rs` | `kpi_rows` | name | passes the canary file to the KPI store ops | item_match | open |
+| `.local/src/fleet/src/bench/native/kpi_run.rs` | `trend` | name | passes the canary file to the trend store op | item_match | open |
 | `.local/src/fleet/src/bench/native/ledger_run.rs` | `points_lines` | branch | points count the claude sources only | default | open |
 | `.local/src/fleet-bench/lib/core.sh` | `main` | name | the canary verb | judged_by | keep |
 | `.local/src/fleet/src/bench/models.rs` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by the shared mode reader | harnesses | done |
 | `.local/src/fleet/src/bench/models.rs` | `table` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
-| `.local/src/fleet-bench/lib/core.sh` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
 | `.local/src/fleet/src/bench/native/rules_changed.rs` | `verb` | name | the canary config repos | item_match | open |
 | `.local/src/fleet/src/bench/sources.rs` | `dirkey` | branch | attributes a run to a claude account by its config dir | default | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `sources_section` | name | the text names the claude-acct sources | default | open |
+| `.local/src/fleet/src/bench/native/kpi_run.rs` | `sources_part` | name | the text names the claude-acct sources | default | open |
 | `.local/src/fleet/src/bench/models.rs` | `trainee_pairs` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
 | `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/src/fleet/src/live_sessions.rs` | `eligible` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |

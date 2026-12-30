@@ -192,6 +192,7 @@ key known_tests
 key labels
 key ladder
 key landed_on # the local day (YYYY-MM-DD) a landed queue item finished (spend_work.rs)
+key lands # when an open queue item should land: a UTC stamp or `no estimate` (queue.rs), worded at the read on a board row (tasks.rs); queue::landing::word
 key lane
 key langfuse
 key last_closed

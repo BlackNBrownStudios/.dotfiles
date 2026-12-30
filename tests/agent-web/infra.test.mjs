@@ -595,7 +595,7 @@ test("Machines draws hub_core's page: one tile row, each table under its head, i
   assert.match(h, /<div data-in="machines"[^>]*><div id="sec-pools"><h3 class="sec">Job kinds <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<div class="seg fseg">.*no data <span class="n">0<\/span>/, "the states are a chip row");
   assert.equal(h.match(/class="kb-tile"/g).length, 2, "the headline's two are the only tiles: no table's states draw as tiles");
-  assert.match(h, /<a class="tl" href="#infra\/machines\/razer">razer<\/a>/, "a linked cell is its record's link");
+  assert.match(h, /<a href="#infra\/machines\/razer">razer<\/a>/, "a linked cell is its record's link");
   assert.match(h, /<td class="n warn">3<\/td>/, "a cell's tone is its class");
   // The tab's repaint and bar events reach each page table's own tblTab.
   assert.equal(run("infraPageTabs().map((t) => t.id).join()"), "infra-m,infra-p");

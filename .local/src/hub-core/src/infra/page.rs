@@ -272,7 +272,7 @@ pub fn machines_table(rows: &[Machine], v: &View, now: i64, name: Option<&str>) 
         Col::new("mem", "mem", true, 8),
         Col::new("temp", "temp", true, 9),
         Col::new("disk", "disk free", true, 10),
-        Col::new("running", "running", false, 2).capped(56),
+        Col::new("running", "running", false, 2).flex(14),
         Col::new("next", "next", false, 6).capped(44),
         Col::new("up", "up since", true, 11),
     ];

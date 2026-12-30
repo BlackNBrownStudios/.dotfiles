@@ -153,7 +153,7 @@ OUT
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   # Past the orphan window it asks the human once, and files no board row (ar-9811).
-  DISPATCH_ORPHAN_HOURS=0
+  sed -i '1s/^[0-9]*/0/' "$FLEET_DISPATCH_DIR/stuck/fix-crash"   # stuck since the epoch: past its hours
   run close_row fix-crash
   assert_output --partial 'queue item fix-crash (ask '
   run close_row fix-crash

@@ -153,12 +153,7 @@ fn burn_cols() -> Vec<Col> {
 fn burn_lines(top: &[&crate::burn::Account], keys: Option<&crate::burn::Keys>) -> Vec<Part> {
     let mut out = vec![];
     for a in top.iter().filter(|a| !a.note.is_empty()) {
-        let tone = match a.note_level {
-            crate::vocab::Level::Bad => Tone::Bad,
-            crate::vocab::Level::Warn => Tone::Warn,
-            crate::vocab::Level::Neutral => Tone::Dim,
-            crate::vocab::Level::Ok => Tone::Plain,
-        };
+        let tone = Tone::level(a.note_level);
         out.push(Part::Line {
             runs: vec![
                 Run::new(&a.account, Tone::Head),

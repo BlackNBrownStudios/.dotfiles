@@ -2,7 +2,6 @@
 # agent-ask blockers: one ask per blocker, shared across sessions, its answer typed into each, reopen on answer for them, and an ask's check: a gh-login ask against the live login, any ask against its own.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 11 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
