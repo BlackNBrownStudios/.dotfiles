@@ -150,12 +150,14 @@ rust_or_bash_gaps() {
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
-  # A scan that misses a dir is a broken read, not a clean tree. It names one file of each dir that stays
-  # bash, never a count: the Rust port shrinks the count with every PR.
-  local f
-  for f in .local/bin/build-run .local/lib/build-scope.sh .local/src/installation_scripts/base_functions.sh; do
-    grep -qxF "file:$f" <<<"$output" || fail "the scan did not reach $f"
-  done
+  # A scan that misses a dir is a broken read, not a clean tree: it reaches every tracked file that carries
+  # the line, wherever that is. No count, which the Rust port shrinks with every PR; build-run stays bash,
+  # so a listing without it read nothing.
+  local carriers missed
+  carriers=$(git -C "$REPO_ROOT" grep -lE '^# Rust or bash: (Rust|Bash)[,:]' | sed 's/^/file:/')
+  grep -qxF file:.local/bin/build-run <<<"$carriers" || fail "git grep found no verdict line in .local/bin/build-run"
+  missed=$(grep -vxF -f <(printf '%s\n' "$output") <<<"$carriers" || true)
+  [ -z "$missed" ] || fail "the scan did not reach: $missed"
   local gaps
   gaps=$(grep -v '^file:' <<<"$output" || true)
   [ -z "$gaps" ] || fail "give each file one last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>', and write code over $GLUE_MAX lines in Rust unless it is bootstrap (docs/architecture.md \"Rust or bash\"):"$'\n'"$gaps"
