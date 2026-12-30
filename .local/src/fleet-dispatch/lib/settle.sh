@@ -715,6 +715,9 @@ reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST
 # reap_held_rows -- return each queued item held on what its board row can carry to that row (heldrows.rs).
 reap_held_rows() { dispatch_store reap-held-rows; }
 
+# reap_jobs -- close each running job item whose runner has finished or left no run record past DISPATCH_REAP_GRACE (jobs.rs).
+reap_jobs() { active_items | dispatch_store reap-jobs --grace "$DISPATCH_REAP_GRACE"; }
+
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark). The PR-proof closes are landed.rs's.
 reap_steps() {
   reap_done_rows; pass_mark "reap rows"

@@ -402,7 +402,7 @@ kick_start() {
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR event wakes a kick (schedules-sync): a merged, closed or red PR's parked session resumes here, a green one starts its reap (greenreap.rs).
-  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"; start_jobs; pass_mark "${KICK_ROUND:-}jobs"
+  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"; dispatch_store start-jobs ${DRY:+--dry "$DRY"}; pass_mark "${KICK_ROUND:-}jobs"
   # A job item takes no run unit, so it starts above, before the room is read: a wake from a job's runner stopping
   # (agentctl's stop report) or a job queued starts the next one with every unit full. Three home-config deploys
   # sat behind one another for a pass each, 22 in 3 days waiting 12 min at p50 (2026-12-29, ar-12166).
@@ -576,7 +576,7 @@ cmd_run() {
   # write gates onto the rows they un-start (agent-queue return, writers.rs pending_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
   [ "$DRY" = 1 ] || { serve_events; pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
-  start_jobs; pass_mark jobs   # a kick starts jobs on their events (kick_start); this is the resync for an at: hold that clears with no event
+  dispatch_store start-jobs ${DRY:+--dry "$DRY"}; pass_mark jobs   # job items, an agentctl runner and no session (jobs.rs); a kick starts jobs on their events (kick_start); this is the resync for an at: hold that clears with no event
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }

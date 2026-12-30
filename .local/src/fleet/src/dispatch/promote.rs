@@ -77,6 +77,39 @@ fn promote_row(c: &Call) -> Result<i32, String> {
     }))
 }
 
+/// A hand start's promote of `row` (`start --brief --row`): `task` its brief, past the promote hold,
+/// taking a row its own item left started. Some((item, epic took)) for a queued row, the item empty
+/// when it queued none to start now; None, the why said, for a refused one. Err is the exit of a
+/// setting that cannot be read, said.
+pub(super) fn hand_start(
+    row: &Value,
+    task: String,
+    mode: &str,
+    now: bool,
+) -> Result<Option<(String, String)>, i32> {
+    let rules = Rules::load()?;
+    let ask = Ask {
+        task,
+        mode: mode.to_string(),
+        now,
+        restart: true,
+        hand: true,
+        ..Ask::default()
+    };
+    Ok(promote(&Row::of(row), &ask, &rules).map(|t| {
+        // the first line, as the bash read EPIC_TOOK
+        let said = t.said.lines().next().unwrap_or_default();
+        (
+            t.item,
+            if t.epic {
+                said.to_string()
+            } else {
+                String::new()
+            },
+        )
+    }))
+}
+
 /// One pick of a fill: the candidate as a pass names it, its own words the task. The words said on
 /// a queued row, None for a refused one (why said on stderr).
 pub(super) fn pick(row: &Value, tags: &str, pass_gates: &str, rules: &Rules) -> Option<String> {
