@@ -14,6 +14,11 @@ pub fn text(p: &Path) -> String {
     crate::outcomes::read(p).unwrap_or_default()
 }
 
+/// One JSON line a value.
+pub fn json_lines(vs: &[crate::json::Value]) -> String {
+    vs.iter().map(|v| v.to_json() + "\n").collect()
+}
+
 /// core.sh `now`: `$BENCH_NOW`, else the clock.
 pub fn now() -> i64 {
     std::env::var("BENCH_NOW")
@@ -266,10 +271,4 @@ pub fn s(x: impl ToString) -> String {
     x.to_string()
 }
 
-/// The stdout a verb prints, written whole: a closed pipe is no error.
-pub fn out(text: &str) {
-    use std::io::Write;
-    let mut o = std::io::stdout().lock();
-    let _ = o.write_all(text.as_bytes());
-    let _ = o.flush();
-}
+pub(crate) use crate::out;

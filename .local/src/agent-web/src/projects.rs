@@ -220,8 +220,7 @@ mod tests {
             unlinked: vec![hub_core::display::Shown::note("dotfiles: tidy")],
             errors: vec![hub_core::display::Shown::note("notes projects failed")],
             board: Some(BoardCount {
-                started: 3,
-                not_started: 4,
+                open: 7,
                 ..Default::default()
             }),
             board_rows: vec![Default::default()],
@@ -324,13 +323,8 @@ mod tests {
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
         assert_eq!(
-            [
-                &got["board"]["started"],
-                &got["board"]["not_started"],
-                &got["board_epics"]
-            ]
-            .map(|v| v.as_u64()),
-            [Some(3), Some(4), Some(3)],
+            [&got["board"]["open"], &got["board_epics"]].map(|v| v.as_u64()),
+            [Some(7), Some(3)],
             "the view keeps the board's count"
         );
         assert_eq!(

@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
-# Tier 3: claude-status.sh copies each agent's live glyph onto its tmux window (project_glyphs),
+# Tier 3: claude-status (fleet claude_status.rs) copies each agent's live glyph onto its tmux window (project_glyphs),
 # and .tmux.conf's @agent_fmt draws it on the window list, against a REAL tmux server under the
 # sandbox's $TMUX_TMPDIR, inside the container and nowhere else (fleet_stage_tmux.bats pattern).
-# project_glyphs calls plain `tmux`, so the server is the sandbox's own `default` socket.
+# The front calls plain `tmux`, so the server is the sandbox's own `default` socket; the agents are
+# the sandbox's agent-panel stub, fed the list through its fixture.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -20,8 +21,7 @@ setup() {
   t set-option -w -t '=one:2' @agent_glyph '~'
   # The repo's own format, not a copy.
   t set-option -g @agent_fmt "$(sed -n "s/^set -g @agent_fmt '\(.*\)'$/\1/p" "$REPO_ROOT/.tmux.conf")"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/src/tmux/claude-status.sh"
+  export QUESTIONS_NEEDS=true
 }
 
 teardown() {
@@ -29,6 +29,8 @@ teardown() {
   return 0
 }
 
+# project_glyphs <agent-panel list>: one status-left run of the front over that list.
+project_glyphs() { printf '%s\n' "$1" > "$NOTES_FIXTURE/agent-panel.list"; "$STATUS_BIN" >/dev/null; }
 t() { "$REAL_TMUX" -L default -f /dev/null "$@"; }
 # shown <window>: what @agent_fmt renders there, styles stripped.
 shown() { t display-message -p -t "$1" '#{E:@agent_fmt}' | sed 's/#\[[^]]*\]//g'; }

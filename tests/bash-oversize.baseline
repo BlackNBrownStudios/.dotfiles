@@ -22,8 +22,7 @@
 .local/bin/agentctl 1040
 .local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
-.local/bin/agentctl-inbox-plan 453
-.local/bin/agentctl-inbox-triage 424
+.local/bin/agentctl-inbox-plan 451
 .local/bin/agentctl-release-cut 539
 .local/bin/agentctl-steps 98
 .local/bin/agentctl-wave-roll 208
@@ -105,7 +104,6 @@
 .local/lib/origin-repo.sh 136
 .local/lib/plan-phases.sh 194
 .local/lib/pr-ci.sh 59
-.local/lib/priority.sh 49
 .local/lib/prompt-render.sh 59
 .local/lib/prom-textfile.sh 45
 .local/lib/run-types.sh 85
@@ -122,7 +120,6 @@
 .local/src/dotfiles-autopull/lib/build-named.sh 74
 .local/src/fleet-bench/fleet-bench 227
 .local/src/fleet-bench/lib/core.sh 116
-.local/src/fleet-bench/lib/sample.sh 240
 .local/src/fleet-bench/lib/scorecard.sh 219
 .local/src/fleet-dispatch/epics.sh 63
 .local/src/fleet-dispatch/fleet-dispatch 220
@@ -143,11 +140,6 @@
 .local/src/fleet-triage/lib/improve.sh 241
 .local/src/fleet-triage/lib/spent-asks.sh 81
 .local/src/fleet-triage/lib/triage.sh 637
-.local/src/inbox-triage/lib/ask.sh 373
-.local/src/inbox-triage/lib/intake.sh 169
-.local/src/inbox-triage/lib/route.sh 326
-.local/src/inbox-triage/lib/rowref.sh 131
-.local/src/inbox-triage/lib/vague.sh 185
 .local/src/judge-eval/judge-eval 602
 .local/src/project-map/lib/scaffold.sh 94
 .local/src/release-state/release-state 581
@@ -163,7 +155,6 @@
 .local/src/store-sync/merge-hold.sh 63
 .local/src/store-sync/renumber.sh 104
 .local/src/store-sync/twins.sh 194
-.local/src/tmux/claude-status.sh 120
 .local/src/tmux/close.sh 43
 .local/src/tmux/fleet.sh 303
 .local/src/tmux/lib/worktree-archive.sh 190
@@ -177,7 +168,6 @@
 .local/src/tmux/panel-lib.sh 139
 .local/src/tmux/projects.sh 197
 .local/src/tmux/pr-viewer.sh 130
-.local/src/tmux/questions.sh 467
 .local/src/tmux/scratch.sh 80
 .local/src/tmux/servers.sh 793
 .local/src/tmux/wind-down.sh 288

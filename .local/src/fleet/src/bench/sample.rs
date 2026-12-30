@@ -1,4 +1,4 @@
-//! fleet-bench sample (lib/sample.sh): the readers over the session progress log the sampler and
+//! fleet-bench sample (the verb: native/sample_run.rs): the readers over the session progress log the sampler and
 //! every ETA reader share. `estimates` makes an estimate for each live session that has none,
 //! `scores` scores each estimate whose session has since finished, `window` sums a window of
 //! samples per session, and `live` joins the newest sample with each session's newest estimate.
@@ -891,7 +891,7 @@ const PROGRESS_KEYS: [&str; 10] = [
     "held",
 ];
 
-/// lib/sample.sh sample_rows: the fleet-sessions rows at epoch `t` as progress lines. NIGHTLY,
+/// sample_rows: the fleet-sessions rows at epoch `t` as progress lines. NIGHTLY,
 /// CHECKOUT and SHARED rows and rows with no session are dropped; a row the human keeps
 /// (shepherd `kept`) or parked on a hold in `holds` (session id -> resource) is held, and a row a
 /// failed source fed or one paged after a failed takeover says so.
