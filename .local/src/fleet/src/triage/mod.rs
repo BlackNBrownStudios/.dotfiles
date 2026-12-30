@@ -38,9 +38,7 @@ fn run(argv: &[String], name: Option<&str>, quiet: bool) -> (i32, String) {
     };
     let mut cmd = Command::new(prog);
     cmd.args(args).stdin(Stdio::null());
-    if quiet {
-        cmd.stderr(Stdio::null());
-    }
+    cmd.stderr(if quiet { Stdio::null() } else { Stdio::inherit() });
     if let Some(n) = name {
         cmd.env("AGENTCTL_NAME", n);
     }
