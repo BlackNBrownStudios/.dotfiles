@@ -100,7 +100,7 @@ fn collapse(s: &str) -> Vec<u8> {
 }
 
 /// Each side's blocks, keyed by (side 1 or 2, kind, n-th block of that kind), each with its lines.
-fn blocks_of<'a>(sides: [&'a str; 2]) -> HashMap<(usize, &'a str, usize), String> {
+fn blocks_of(sides: [&str; 2]) -> HashMap<(usize, &str, usize), String> {
     let mut blk = HashMap::new();
     for (fi, s) in [(1, sides[0]), (2, sides[1])] {
         let mut c: HashMap<&str, usize> = HashMap::new();
