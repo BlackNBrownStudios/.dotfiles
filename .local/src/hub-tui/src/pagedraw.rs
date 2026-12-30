@@ -234,7 +234,13 @@ impl Draw<'_> {
                 for t in tiles {
                     let mut tile = vec![
                         Span::styled(format!("{} ", t.label.full()), self.p.dim()),
-                        Span::styled(t.value.full().to_string(), self.p.head()),
+                        Span::styled(
+                            t.value.full().to_string(),
+                            match t.tone {
+                                Tone::Plain => self.p.head(),
+                                tone => self.style(tone),
+                            },
+                        ),
                     ];
                     if !t.sub.is_empty() {
                         tile.push(Span::raw(" "));

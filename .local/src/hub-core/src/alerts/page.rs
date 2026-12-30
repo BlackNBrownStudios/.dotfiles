@@ -14,7 +14,7 @@ use crate::links::{Kind as LinkKind, Link};
 use crate::reds::Red;
 use crate::table::{self, Keys, View};
 use crate::view::{
-    clock, Cell, Col, Ctl, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tone,
+    clock, Cell, Col, Ctl, Fold, Go, Head, How, Kind, Part, Row, Run, Section, Table, Tile, Tone,
     WatchHold,
 };
 
@@ -131,13 +131,23 @@ fn when(t: Option<i64>, now: i64) -> String {
     t.map_or("-".into(), |t| clock(t, now))
 }
 
-/// A level and its word as a run, `<name> <word>` in its hue.
-fn chip(name: &str, l: Level) -> Run {
-    Run::new(&format!("{name} {}", l.word().to_lowercase()), tone(l))
+/// The page that explains a health domain; ntfy's pages are listed on this tab.
+fn explains(domain: &str) -> Option<String> {
+    let tab = match domain {
+        "ntfy" => return None,
+        "agents" => "sessions",
+        "ci" => "ci",
+        "queue" => "flow",
+        "projects" => "projects",
+        "spend" => "costs",
+        _ => "infra",
+    };
+    Some(Link::tab(tab).href())
 }
 
-/// Health: the pulse lines (ntfy where the spool is read, agents, ci), then every chip they do not
-/// name, the not-green first, then when it was read.
+/// Health: a state tile per pulse line (ntfy where the spool is read, agents, ci), one per other
+/// chip that is not green, worst first, and one that counts and names the green rest; then when
+/// it was read.
 fn health(a: &Alerts, o: &Opts) -> Built {
     let pulse = super::pulse(a, o.pending.unwrap_or(Ok(&[])), o.now);
     let pulse: Vec<_> = pulse
@@ -155,11 +165,9 @@ fn health(a: &Alerts, o: &Opts) -> Built {
     } else {
         Tone::Plain
     };
-    let mut parts: Vec<Part> = pulse
+    let mut tiles: Vec<Tile> = pulse
         .iter()
-        .map(|l| Part::Line {
-            runs: vec![chip(l.name, l.level), Run::new(l.why.full(), Tone::Dim)],
-        })
+        .map(|l| Tile::state(l.name, l.level, l.why.full(), explains(l.name)))
         .collect();
     let mut rest: Vec<_> = a
         .health
@@ -172,17 +180,31 @@ fn health(a: &Alerts, o: &Opts) -> Built {
         Level::Nodata => 2,
         Level::Ok => 3,
     });
+    let (green, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|c| c.level == Level::Ok);
+    tiles.extend(
+        off.iter()
+            .map(|c| Tile::state(&c.domain, c.level, "", explains(&c.domain))),
+    );
+    if !green.is_empty() {
+        let names: Vec<&str> = green.iter().map(|c| c.domain.as_str()).collect();
+        tiles.push(Tile {
+            label: Shown::name("others ok"),
+            value: Shown::name(&green.len().to_string()),
+            tone: Tone::Ok,
+            sub: vec![Run::new(&names.join(", "), Tone::Dim)],
+            href: explains(""),
+            ..Tile::default()
+        });
+    }
+    let mut parts = vec![Part::Tiles { tiles }];
     if a.health.is_empty() {
         parts.push(Part::line(
             "No health: Prometheus did not answer.",
             Tone::Dim,
         ));
-    } else if !rest.is_empty() {
-        parts.push(Part::Line {
-            runs: rest.iter().map(|c| chip(&c.domain, c.level)).collect(),
-        });
     }
-    parts.push(Part::labelled("read", &clock(a.at, o.now), Tone::Plain));
+    let read = format!("Read {}", clock(a.at, o.now));
+    parts.push(Part::line(&read, Tone::Dim));
     let n = (!a.health.is_empty()).then_some(a.health.len());
     (head("health", n, worst, ""), parts)
 }
