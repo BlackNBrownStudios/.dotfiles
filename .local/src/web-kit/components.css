@@ -38,6 +38,8 @@ button.kb-tile:hover, a.kb-tile:hover { border-color: var(--c, var(--accent)); }
 .kb-tile .tl { flex: 0 0 100%; font-size: var(--fs-xs); letter-spacing: .05em; color: var(--muted); font-weight: 600; }
 .kb-tile .tv { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--c, var(--ink)); }
 .kb-tile .ts1 { min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+/* A linked state tile's reason stops at two lines, so a long one never stretches its row; the drawer puts the whole of it in the title. */
+a.kb-tile[data-tone] .ts1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* A badge: a small count on a tab or a button, in the broken hue unless its tone says otherwise. */
 .kb-badge { display: inline-block; min-width: 18px; padding: 0 var(--sp-1); border-radius: var(--radius-pill); background: var(--bad-bg); color: var(--wait); font-size: var(--fs-xs); font-weight: 600; text-align: center; margin-left: var(--sp-1); }

@@ -522,8 +522,8 @@ fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
 }
 
 /// The ci chip's level, raised to red by a machinery red (a runner down, a job no runner takes,
-/// a stuck run: `machinery`, which turns the CI card red too), the first named and the rest
-/// counted; with none, a chip that is not green names its rollup.
+/// a stuck run: `machinery`, which turns the CI card red too), the first named after
+/// their count, so a cut keeps it; with none, a chip that is not green names its rollup.
 fn ci_line(a: &Alerts) -> PulseLine {
     let reds: Vec<&Alert> = a.firing.iter().filter(|r| r.source == "infra").collect();
     let mut l = chip_line(a, "ci", None);
@@ -537,7 +537,7 @@ fn ci_line(a: &Alerts) -> PulseLine {
             l.level.word().to_lowercase()
         ),
         [r] => r.what.full().to_string(),
-        [r, rest @ ..] => format!("{}, +{} more", r.what.full(), rest.len()),
+        [r, ..] => format!("1 of {}: {}", reds.len(), r.what.full()),
     };
     if !reds.is_empty() {
         l.level = Level::Red;

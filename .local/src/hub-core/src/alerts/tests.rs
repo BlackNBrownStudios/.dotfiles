@@ -1184,6 +1184,12 @@ fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level()
     let stuck = says(&pulse_alerts(true), Ok(&[]));
     let red = ("ci", Level::Red, "stuck run: app main, 2h, no jobs".into());
     assert_eq!(stuck[2], red);
+    // With more than one the count comes first, so a tile that cuts the words keeps it.
+    let mut two = pulse_alerts(true);
+    let i = two.firing.iter().position(|r| r.source == "infra").unwrap();
+    two.firing.push(two.firing[i].clone());
+    let why = "1 of 2: stuck run: app main, 2h, no jobs";
+    assert_eq!(says(&two, Ok(&[]))[2].2, why);
 
     // Prometheus down: no chip, so both say no data and why; agents keeps its own read.
     let ok = || Ok(String::new());

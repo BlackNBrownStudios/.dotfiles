@@ -130,7 +130,7 @@ test("the sections come in the layout's order, each in its inner tab, under the 
   assert.match(h, /<h2 class="sec bad">Firing <span class="n">2<\/span><\/h2>/, "a head is its name and count in its tone");
   assert.match(h, /1 trip, 1 error, 0 no owner/, "and its says line");
   // Health is a row of tiles: each wears its state, one with a page opens it, and no data is grey.
-  assert.match(h, /<div class="kb-tiles roomy"><a class="kb-tile" href="#sessions" data-tone="ok"><span class="tl">agents<\/span><span class="tv">ok<\/span><span class="ts1"><span class="muted">3 live<\/span><\/span><\/a>/);
+  assert.match(h, /<div class="kb-tiles roomy"><a class="kb-tile" href="#sessions" title="3 live" data-tone="ok"><span class="tl">agents<\/span><span class="tv">ok<\/span><span class="ts1"><span class="muted">3 live<\/span><\/span><\/a>/);
   assert.match(h, /<a class="kb-tile" href="#infra" data-tone="bad"><span class="tl">k3s<\/span><span class="tv">red<\/span><\/a>/);
   assert.match(h, /<div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">ntfy<\/span><span class="tv">no data<\/span>/);
   // Health and Firing show; the rest wait behind the strip.
