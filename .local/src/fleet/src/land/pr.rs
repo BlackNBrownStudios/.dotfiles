@@ -163,7 +163,7 @@ fn from_root(cmd: &mut Command, pr: &Pr, gone: bool) {
 }
 
 /// [`reaped`] of an in-process `agent-core forge` call: its children run from `/`, GH_REPO set.
-pub(crate) fn reaped_sys(sys: &mut crate::forge_pr::Sys, pr: &Pr) {
+pub(super) fn reaped_sys(sys: &mut crate::forge_pr::Sys, pr: &Pr) {
     if std::env::current_dir().is_err() {
         sys.cwd = Some("/".into());
         if let Some(repo) = gh_repo(pr) {
