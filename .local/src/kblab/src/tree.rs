@@ -590,7 +590,7 @@ mod tests {
         ("settings", &["../fleet/src/settings_cli/usage.txt"]),
         ("agent-core", &["../fleet/src/core_cli/mod.rs"]),
         ("machine-mode", &["../fleet/src/machine_mode_cli/usage.txt"]),
-        ("lessons", &["../../bin/lessons"]),
+        ("lessons", &["../fleet/src/lessons/usage.txt"]),
         ("mem0", &["../../lib/mem0.sh"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
         ("day-log", &["../fleet/src/day_log/verbs.rs"]),
