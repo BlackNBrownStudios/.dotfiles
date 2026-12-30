@@ -825,8 +825,8 @@ impl Pass {
     }
 
     /// (dest, lane, rows) when the model called the line a dup of an open row its own words link
-    /// to: its `#of/` parent (ar-5549), filed under it, or a row its `#after/` waits on (ar-11238),
-    /// filed as its own row. A child takes its parent's lane, and so does a session's line; a
+    /// to: its `#of/` parent (ar-5549), filed under it, or a row its `#after/` waits on (ar-11238) or
+    /// its `#from/` session worked (hc-2366: the row closed with the follow-up inside), filed as its own row. A child takes its parent's lane, and so does a session's line; a
     /// person's line that waits on a row is theirs unless it says `#agent`.
     fn own_link_dup(
         &mut self,
@@ -849,6 +849,11 @@ impl Pass {
             (
                 format!("waits on {id}: filed as its own row"),
                 !is_session(text),
+            )
+        } else if id.eq_ignore_ascii_case(&from_item(text)) {
+            (
+                format!("was split off {id} by its own session: filed as its own row"),
+                false,
             )
         } else {
             return None;
@@ -934,7 +939,7 @@ impl Pass {
     }
 
     /// The dest, lane, rows and how of a verdict filed as written instead: a dup of the line's own
-    /// parent or gate, or of a sibling of its item; an improvement or skip of a blocker (blocker_of),
+    /// parent, gate or origin row, or of a sibling of its item; an improvement or skip of a blocker (blocker_of),
     /// whose gated row would otherwise re-dispatch with the blocker unowned (ar-8824); an
     /// improvement verdict on board work, which `notes improve` refuses and every later sweep skips.
     fn file_instead(
