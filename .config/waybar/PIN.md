@@ -138,7 +138,7 @@ Only the default moves. An app set to Default follows it mid-call (WirePlumber `
 
 - `modules.sh`       - module toggles (`gate|list|menu|on|off|toggle`)
 - `modules.registry` - which modules are toggleable (`key|label|ids`), and the control menu's chips
-- `pango.sh`         - the chips' markup helpers, and `pango_ansi` (a tooltip as terminal text, for the control menu)
+- `pango.sh`         - the chips' markup helpers (the control menu's Pango-to-terminal reading is `fleet/src/control_menu/pango.rs`)
 - `retained.sh`      - `retained_newest`, the newest retained `agents/+/summary/<kind>` document for `needs.sh` and `projects.sh`, and `retained_bar`, the one shared read of `summary/bar` for `chain.sh`, `fleet_switch.sh` and `health.sh`; `?` with the reason when none, stale or no broker
 - `machines.sh`      - fleet probe module (`min|full`) + `pick` ssh chooser
 - `config.pin-min`   - minimal bar

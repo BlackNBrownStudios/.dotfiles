@@ -281,7 +281,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// rbw-listing: "listed" then rbw's folder and name list, or why it could not be read
 /// (hold.rs rbw_pending). Read-only: only `rbw unlocked` and `rbw list --fields folder,name`, never
 /// get, unlock or sync (Auth-State Safety). It reads where the vault is, the tools lease holder
-/// (fleet_tools_host): here when this machine holds that lease, else over the one ssh path to it
+/// ([`crate::hosts::lease_holder`]): here when this machine holds that lease, else over the one ssh path to it
 /// (fleet_host_run), one call for both reads. The fleet lease holder that runs dispatch may have
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {

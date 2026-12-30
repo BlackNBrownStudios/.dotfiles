@@ -1,10 +1,14 @@
 //! `wt`'s repo plumbing, ported from `.local/src/tmux/lib/worktree-repo.sh` (P7a, ar-12269): the
 //! trunk and base refs, the branch a cut starts on, the dirty and husk checks, submodules, the editor
-//! and pid checks ([`repo`]), and whether a tree's work has landed ([`merged`]). The bash of `wt`
-//! calls them as `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
+//! and pid checks ([`repo`]), and whether a tree's work has landed ([`merged`]); and from
+//! `worktree-state.sh` (P7b, ar-12270) a tree's tmux state and why it holds work, is occupied or may be
+//! reaped ([`state`]), with the queue's claim on it ([`claim`]). The bash of `wt` calls them as
+//! `agent-core wt <verb>` ([`crate::core_cli`]'s `wt` group).
 
+pub mod claim;
 pub mod merged;
 pub mod repo;
+pub mod state;
 
 use std::io::Write;
 use std::process::{Command, Stdio};

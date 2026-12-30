@@ -1,5 +1,6 @@
 //! sessions: list, search and resume Claude sessions from the agent-facing registry that
-//! stop-post.d/80-session-register.sh writes, plus the running sessions every account's CLI reports.
+//! `sessions register` writes (register.rs, the Stop hook stop-post.d/80-session-register.cmd),
+//! plus the running sessions every account's CLI reports.
 //!
 //! Registry: `{project}/sessions.jsonl` in the sessions store, one JSON line a session.
 //! Live state: every account's `~/.claude*/sessions/<pid>.json`, read by `agent_core::live`.
@@ -10,8 +11,10 @@
 mod index;
 mod list;
 mod plans;
+mod preflight;
 mod prompts;
 mod reg;
+mod register;
 mod resume;
 
 use std::path::PathBuf;
@@ -85,11 +88,20 @@ impl Env {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    // The SessionStart hook needs no registry, so a store it cannot resolve does not end it.
+    if args.first().map(String::as_str) == Some("preflight") {
+        return preflight::main(&args[1..]);
+    }
     let env = match Env::new() {
         Ok(e) => e,
         Err(msg) => {
             eprintln!("{msg}");
-            return 2;
+            // The Stop hook never holds a Stop: an exit of 2 there blocks the turn's end.
+            return if args.first().map(String::as_str) == Some("register") {
+                0
+            } else {
+                2
+            };
         }
     };
     let sub = args.first().map_or("list", String::as_str);
@@ -122,6 +134,7 @@ pub fn main(args: &[String]) -> i32 {
         "_jump" => prompts::jump(&env, rest),
         "_read" => prompts::read(arg1, rest.get(1).map_or("", String::as_str)),
         "resume" => resume::resume(&env, rest),
+        "register" => register::register(&env),
         "-h" | "--help" | "help" => {
             eprintln!("{USAGE}");
             0

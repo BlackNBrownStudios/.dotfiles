@@ -904,7 +904,7 @@ async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>
             &chrono::Local,
         );
         let mut page = hub_core::day::day(rec.as_ref(), &grid, chrono::Local::now().timestamp());
-        page.push(hub_core::day::history(
+        page.extend(hub_core::day::history(
             &boards::history(&dir, hub_core::day::CHART_DAYS),
             &date,
         ));

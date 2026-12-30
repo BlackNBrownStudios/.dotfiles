@@ -102,6 +102,7 @@ fn fleet_tables() -> [PhoneTable; 9] {
 fn row_tables() -> Vec<PhoneTable> {
     let mut all = vec![
         phone_table::<crate::home::Need>(),
+        phone_table::<crate::briefing::NightRow>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
         phone_table::<crate::boards::Ask>(),

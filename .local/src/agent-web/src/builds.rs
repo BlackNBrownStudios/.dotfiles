@@ -13,7 +13,7 @@ use hub_core::jobs::{self, now};
 use hub_core::layout;
 use hub_core::queue::Item;
 use hub_core::session_actions::System;
-use hub_core::table::{self, Summary, View};
+use hub_core::table::{Summary, View};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -65,9 +65,11 @@ fn render(b: &Builds, q: &Query) -> String {
     let scope = Scope::named(&q.scope);
     let s = b.scoped(scope);
     let view = View::new::<Run>(&q.bq, &q.bs, &q.bsort, &q.bdir);
-    let (mut rows, mut table) = view.summary(&s.rows);
-    let page = q.bpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("runs"));
+    let (rows, table) = view.shown_page(
+        &s.rows,
+        q.bpg.parse().unwrap_or(1),
+        layout::page_rows("runs"),
+    );
     let rows: Vec<&Run> = rows.into_iter().copied().collect();
     let page = builds::runs_page(b, scope, &rows, table.clone(), 0, "Runs", now());
     let out = Drawn {
@@ -170,8 +172,7 @@ fn sections(
     view: &View,
     page: usize,
 ) -> Vec<hub_core::view::Section> {
-    let (mut kept, mut jobs_table) = view.summary(&d.jobs);
-    table::page(&mut kept, &mut jobs_table, page, layout::page_rows("jobs"));
+    let (kept, jobs_table) = view.shown_page(&d.jobs, page, layout::page_rows("jobs"));
     builds::run_sections(run, d, &kept, Some(jobs_table))
 }
 
@@ -356,7 +357,7 @@ mod tests {
         let axum::extract::Query(q) =
             axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(&uri)
                 .unwrap();
-        let k = table::Keys::of(&q, JOBS_PRE);
+        let k = hub_core::table::Keys::of(&q, JOBS_PRE);
         let secs = sections(
             &run(7, "green"),
             &d,

@@ -553,7 +553,7 @@ pub fn submodule_worktrees(path: &str) -> Option<String> {
 }
 
 /// `WT_PROC_ROOT` (a test's fake /proc), else /proc.
-fn proc_root() -> String {
+pub(crate) fn proc_root() -> String {
     crate::env_set("WT_PROC_ROOT").unwrap_or_else(|| "/proc".into())
 }
 

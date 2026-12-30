@@ -3,15 +3,14 @@
 //! charts. Described once: hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
-use chrono::{DateTime, NaiveDate};
+use chrono::NaiveDate;
 use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
 use crate::display::Shown;
-use crate::log_bench::{self, BenchSession};
+use crate::log_bench;
 use crate::view::{
-    clock, Bar, Cell, Chart, Col, Fold, Head, Part, Row, Run, Section, Seg, Swatch, Table, Tile,
-    Tone, Unit, OTHER, SLOTS,
+    clock, Bar, Chart, Fold, Head, Part, Run, Section, Seg, Swatch, Tile, Tone, Unit, OTHER, SLOTS,
 };
 
 /// The history charts show this many days.
@@ -33,11 +32,11 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
     let mut out = vec![Section {
         id: "day",
         head: Some(day_head(rec, now)),
-        parts: figures(rec),
+        parts: figures(rec, now),
     }];
     let ss = log_bench::sessions(rec);
     if !ss.is_empty() {
-        out.push(bench(&ss));
+        out.push(log_bench::section(&ss.iter().collect::<Vec<_>>(), None));
     }
     out.extend(by_hour(grid).map(|c| Section {
         id: "hours",
@@ -52,7 +51,7 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
 fn day_head(rec: &Value, now: i64) -> Head {
     let date = rec["date"].as_str().unwrap_or("");
     let gathered = rec["gathered_at"].as_str().unwrap_or("");
-    let at = DateTime::parse_from_rfc3339(gathered).map(|t| t.timestamp());
+    let at = crate::fleet::ts(gathered);
     let live = rec["live"].as_bool().unwrap_or(false);
     let mut says = if live {
         format!(
@@ -73,7 +72,7 @@ fn day_head(rec: &Value, now: i64) -> Head {
     if !unread.is_empty() {
         says += &format!("  {}: {}", crate::reading::NOT_READ, unread.join(", "));
     }
-    let late = live && at.is_ok_and(|t| now - t > LATE_SECS);
+    let late = live && at.is_some_and(|t| now - t > LATE_SECS);
     Head::new(
         "Day",
         Tone::warn_if(late || !unread.is_empty(), Tone::Plain),
@@ -88,14 +87,14 @@ fn weekday(date: &str) -> String {
 }
 
 /// The tiles, the bench's headline, the fleet's counts and its holds.
-fn figures(rec: &Value) -> Vec<Part> {
+fn figures(rec: &Value, now: i64) -> Vec<Part> {
     let mut out = vec![tiles(rec)];
     out.extend(Part::lines(
         [rec["bench"]["headline"].as_str().unwrap_or("")],
         Tone::Dim,
     ));
     if let Some(f) = rec["fleet"].as_object() {
-        out.extend(fleet_lines(f));
+        out.extend(fleet_lines(f, now));
     }
     out.push(Part::Keys {
         keys: "[ ] day   t today",
@@ -138,7 +137,7 @@ fn tiles(rec: &Value) -> Part {
 }
 
 /// The fleet's session counts and unity runs, then one warn line per resource hold.
-fn fleet_lines(f: &serde_json::Map<String, Value>) -> Vec<Part> {
+fn fleet_lines(f: &serde_json::Map<String, Value>, now: i64) -> Vec<Part> {
     let runs = f.get("unity_runs").and_then(Value::as_i64).unwrap_or(0);
     let counts = fleet_counts(f).join(" ");
     let mut out = vec![Part::line(
@@ -151,13 +150,11 @@ fn fleet_lines(f: &serde_json::Map<String, Value>) -> Vec<Part> {
         .into_iter()
         .flatten()
     {
-        let since = h["since"]
-            .as_str()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok());
+        let since = h["since"].as_str().and_then(crate::fleet::ts);
         let text = format!(
             "HOLD {} since {} by {}",
             h["resource"].as_str().unwrap_or(""),
-            since.map_or("?".into(), |t| t.format("%H:%M").to_string()),
+            since.map_or("?".into(), |t| clock(t, now)),
             h["by"].as_str().unwrap_or("")
         );
         out.push(Part::line(&text, Tone::Warn));
@@ -199,50 +196,6 @@ fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
         .unwrap_or_default();
     b.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(y.0)));
     b.iter().map(|(k, v)| format!("{k} {v}")).collect()
-}
-
-/// The day's sessions with a time record, costliest first. The web draws its own table on the
-/// shared table here (`/api/log/bench`, view keys `b`); the terminal draws these rows.
-fn bench(ss: &[BenchSession]) -> Section {
-    let hours = |h: Option<f64>| h.map_or("-".into(), |h| format!("{h}h"));
-    let num = |n: Option<f64>| n.map_or("-".into(), |n| n.to_string());
-    let rows = ss
-        .iter()
-        .map(|s| {
-            let target = s.target.rsplit('/').next().unwrap_or("");
-            Row::of(vec![
-                Cell::new(&s.what()),
-                Cell::new(s.phase.as_deref().unwrap_or("-")),
-                Cell::new(&num(s.prs_merged)),
-                Cell::new(&hours(s.working_h)),
-                Cell::new(&hours(s.waiting_h)),
-                Cell::new(&num(s.ci_reds)),
-                Cell::tone(target.strip_suffix(":1").unwrap_or(target), Tone::Dim),
-            ])
-        })
-        .collect();
-    Section {
-        id: "sessions",
-        head: Some(Head {
-            count: Some(ss.len().to_string()),
-            ..Head::new("Sessions with a time record", Tone::Plain, None)
-        }),
-        parts: vec![Part::table(Table {
-            pre: "b",
-            id: "lb",
-            cols: vec![
-                Col::new("name", "what", false, 0).flex(16),
-                Col::new("phase", "phase", true, 1),
-                Col::new("prs", "PRs", true, 1),
-                Col::new("working", "working", true, 2),
-                Col::new("waiting", "waiting", true, 3),
-                Col::new("reds", "CI reds", true, 3),
-                Col::new("session", "session", false, 4).capped(30),
-            ],
-            rows,
-            ..Table::default()
-        })],
-    }
 }
 
 /// Merges per local hour, a column per hour of the day stacked by project (the busiest take the
@@ -362,20 +315,19 @@ fn timeline(rec: &Value) -> Option<Section> {
 
 /// The last `CHART_DAYS` recorded days as charts, `sel` (the day shown) picked: merges per day
 /// stacked by area, then CI hours per day when any day has them. A bar's click shows that day.
-pub fn history(hist: &[DayRow], sel: &str) -> Section {
+/// None with no recorded day: the day's own section says who writes one.
+pub fn history(hist: &[DayRow], sel: &str) -> Option<Section> {
     let rows = &hist[hist.len().saturating_sub(CHART_DAYS)..];
-    let mut parts = vec![];
     if rows.is_empty() {
-        parts.push(Part::line(NO_RECORD, Tone::Warn));
-    } else {
-        parts.push(Part::Chart(merged_chart(rows, sel)));
-        parts.extend(ci_chart(rows, sel).map(Part::Chart));
+        return None;
     }
-    Section {
+    let mut parts = vec![Part::Chart(merged_chart(rows, sel))];
+    parts.extend(ci_chart(rows, sel).map(Part::Chart));
+    Some(Section {
         id: "history",
         head: Some(Head::new("History", Tone::Plain, None)),
         parts,
-    }
+    })
 }
 
 /// Merged PRs per day, stacked by area: the window's busiest areas take the hues, the rest Other.

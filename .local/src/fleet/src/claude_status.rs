@@ -14,15 +14,11 @@
 //! of another tmux server is not counted. The Needs you count is `$QUESTIONS_NEEDS needs_headline`
 //! (hub-figure, cached), so the bar, the hub, agent-web and the phone read one count.
 
+use crate::panel::{G_ATTN, G_BUSY, G_IDLE, G_OK};
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "usage: claude-status [--session S | --current | --format S]";
-/// The glyphs `agent-panel list` writes (panel-palette.sh G_*).
-const G_ATTN: &str = "!";
-const G_BUSY: &str = "~";
-const G_OK: &str = "\u{2713}";
-const G_IDLE: &str = "\u{b7}";
 
 pub fn cli(args: &[String]) -> i32 {
     // tmux runs the bar with its server's PATH, which may lack ~/.local/bin (hub-figure, agent-panel).
