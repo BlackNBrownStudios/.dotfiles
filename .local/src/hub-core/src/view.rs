@@ -460,6 +460,25 @@ impl Tile {
         }
     }
 
+    /// A figure: its name, its value in the verdict's tone, and a plain note under it.
+    pub fn figure(label: &str, value: &str, tone: Tone) -> Tile {
+        Tile {
+            label: Shown::name(label),
+            value: Shown::note_kept(value),
+            hue: "c-other",
+            tone,
+            ..Tile::default()
+        }
+    }
+
+    /// The same, with a note under the value.
+    pub fn noted(self, note: &str) -> Tile {
+        Tile {
+            sub: vec![Run::new(note, Tone::Dim)],
+            ..self
+        }
+    }
+
     fn unjudged(t: &Tone) -> bool {
         !matches!(t, Tone::Ok | Tone::Warn | Tone::Bad)
     }

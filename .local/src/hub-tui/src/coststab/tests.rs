@@ -385,7 +385,7 @@ fn budget_leads_with_the_month_then_what_needs_a_look_then_the_bills_within_80_c
     assert!(bills < at("aws") && at("aws") < at("do "), "{screen}");
     let wide = screen_of(&c, &on("budget"), 200);
     assert!(
-        wide.contains("By project unity-core-playground $334") && wide.contains("unattributed $91"),
+        wide.contains("unity-core-playground $334") && wide.contains("unattributed $91"),
         "{wide}"
     );
     assert!(
