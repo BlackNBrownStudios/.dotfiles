@@ -213,37 +213,6 @@ on_host() {
   if [ -n "$h" ]; then fleet_host_run "$h" "$@"; else "$@"; fi
 }
 
-# claude_pid_live <session ids> -- exit 0 when a Claude process recorded for one of those ids is
-# running (`agent-core live alive`: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
-# zombie, and a recorded procStart matches, so a reused pid is not a session).
-# agent-panel is a view of those files and can leave a live Claude out; the process is what makes a session gone.
-# A failed read (agent-core missing or unbuilt: rc 126/127) counts as live, so no caller resumes, restores or reaps it.
-claude_pid_live() {
-  local -a ids; local rc=0; read -ra ids <<<"$1"
-  "$HERE/agent-core" live alive "${ids[@]}" || rc=$?
-  [ "$rc" -le 1 ] || echo "claude_pid_live: agent-core live alive failed (rc $rc), read as live" >&2
-  [ "$rc" != 1 ]
-}
-
-# park_ledger <tmux session> [<session ids>] -> the claude-acct park ledger that names the session, or one of
-# its windows: its claude exited on purpose. Given the item's Claude session ids, a ledger counts only when
-# its session_id is one of them (or it records none): wt recycles lanes, and a ledger nobody unparked
-# otherwise covers every later item in that lane (dotfiles-agent-52's budget park of ar-5774 on 2026-11-25
-# still covered ar-6522 there on 11-30, ar-7078).
-park_ledger() {
-  local f id
-  for f in "$PARKED_DIR/$1" "$PARKED_DIR/$1":*; do
-    [ -f "$f" ] || continue
-    id=$(sed -n '/^session_id=/{s///p;q;}' "$f")
-    if [ -z "${2:-}" ] || [ -z "$id" ] || [[ " $2 " == *" $id "* ]]; then printf '%s\n' "$f"; return 0; fi
-  done
-  return 1
-}
-
-# parked <tmux session> [<session ids>] -- park_ledger finds one: reap keeps the item, and it holds no
-# run unit and adds no load.
-parked() { park_ledger "$@" >/dev/null; }
-
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
 # An unreadable tier warns, prints 3 and returns 1, as agent-land's review gate reads it: the store door skips the skew check, so a stale binary prints nothing.
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
@@ -269,17 +238,6 @@ row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && 
 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
-
-# harness_profiled <harness> -> the harness name a run-type profile lists for it: itself, else its launcher (a map
-# entry like lazer-reserve, launched by claude-lazer, behaves as the launcher's profile). Nothing, rc 1, when
-# neither is in a profile: no profile reads such a harness.
-harness_profiled() {
-  local h
-  for h in "$1" "$(harness_launcher "$1")"; do
-    run_type_of_harness "$h" >/dev/null 2>&1 && { printf '%s\n' "$h"; return 0; }
-  done
-  return 1
-}
 
 # harness_source <harness> -> the source its runs spend, its `source` in the map (a row of claude-acct's
 # sources file; claude-acct is the one reader of how much that source has left).

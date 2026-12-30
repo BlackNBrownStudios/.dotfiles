@@ -1,15 +1,9 @@
 //! The lost records of dead tmux servers (`$PANES/<server>.lost.json`, the call graph's depth 1 of
 //! settle and restore, plan P128): what a dead server held, and the record kept when one dies.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! lost-held --dir PANES                  `<server>/<session>` and `sid:<id>` of each lost Claude (settle.sh restoring)
+//! What the records hold is read by settle.rs restoring.
 
-use super::op::{lines, Ops};
-use crate::call::{need, Call};
 use crate::json::{self, Value};
 use std::path::Path;
-
-pub(crate) const OPS: &Ops = &[("lost-held", &["--dir"], 0, lost_held_op)];
 
 /// `.panes[]` of one record value: an array's items or an object's values; None where jq errors.
 fn panes(v: &Value) -> Option<Vec<&Value>> {
@@ -186,11 +180,6 @@ pub fn lost_merge(dir: &Path, server: &str) -> (usize, std::io::Result<Kept>) {
         None => std::fs::rename(&rec, &lost).map(|()| Kept::Moved { replaced: true }),
     };
     (n, kept)
-}
-
-/// lost-held --dir <PANES>.
-fn lost_held_op(c: &Call) -> Result<i32, String> {
-    lines(lost_held(Path::new(need(c, "--dir")?)))
 }
 
 #[cfg(test)]

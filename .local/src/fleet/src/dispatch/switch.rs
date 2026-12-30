@@ -4,6 +4,7 @@
 //! branch after `git pull --rebase`. P239 deletes the bash each stands for (lib/core.sh and the rest).
 
 use crate::json::Value;
+use crate::runtypes::RunTypes;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -42,6 +43,27 @@ pub struct Pass {
     pub gate_why: HashMap<String, String>,
     /// GATES_FAILED: why the gates could not be read, so no board row starts this pass.
     pub gates_failed: String,
+    /// HARNESSES: the harness map, a harness's launcher read from it (harness_launcher).
+    pub harnesses: String,
+    /// DISPATCH_RUN_TYPES, read when it passed its check (run_types_ok); None reads no run's witness.
+    pub profiles: Option<RunTypes>,
+    /// DISPATCH_PROC: where a run's process environment is read (process_run_live).
+    pub proc_dir: PathBuf,
+    /// PARKED_DIR: claude-acct's park ledgers (park_ledger).
+    pub parked_dir: PathBuf,
+    /// PANES: the pane records, live and lost, restore reads (restoring).
+    pub panes: PathBuf,
+    /// _FH_PANEL_SECS: the bound on asking a worker for its Claudes (host_item_gone).
+    pub panel_secs: String,
+    /// DISPATCH_REAP_GRACE and DISPATCH_REAP_CONFIRM, in seconds; None is the compiled constant.
+    pub reap_grace: Option<i64>,
+    pub reap_confirm: Option<i64>,
+    /// REAP_PANEL: agent-panel's Claude rows, read once a reap (claude_gone); None until read.
+    pub reap_panel: Option<Vec<Value>>,
+    /// REAP_LOST: what the lost pane records hold, read once a reap (restoring); None until read.
+    pub reap_lost: Option<Vec<String>>,
+    /// SESSION_SNAP: session_live's answer for each worker session a pass asked, `<host>|<server>|<session>`.
+    pub session_snap: HashMap<String, i32>,
 }
 
 stub! {

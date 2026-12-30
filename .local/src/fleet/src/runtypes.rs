@@ -43,18 +43,25 @@ impl RunTypes {
 
     /// The harness type that lists `h`, the default type for none; None for one no profile takes.
     pub fn harness_type(&self, h: &str) -> Option<&Value> {
-        self.kind("harness")
-            .find(|(_, t)| {
-                if h.is_empty() {
-                    t.at("default").truthy()
-                } else {
-                    t.at("harnesses")
-                        .items()
-                        .iter()
-                        .any(|x| x.as_str() == Some(h))
-                }
-            })
-            .map(|(_, t)| t)
+        self.harness_entry(h).map(|(_, t)| t)
+    }
+
+    /// run_type_of_harness: the name of the harness type that lists `h`, the default's for none.
+    pub fn harness_type_name(&self, h: &str) -> Option<&str> {
+        self.harness_entry(h).map(|(name, _)| name.as_str())
+    }
+
+    fn harness_entry(&self, h: &str) -> Option<&(String, Value)> {
+        self.kind("harness").find(|(_, t)| {
+            if h.is_empty() {
+                t.at("default").truthy()
+            } else {
+                t.at("harnesses")
+                    .items()
+                    .iter()
+                    .any(|x| x.as_str() == Some(h))
+            }
+        })
     }
 
     /// The type that watches a run of `agent`: its own (harness_profiled), else its launcher's (a map

@@ -94,7 +94,7 @@ const TABLES: &[&Ops] = &[
     super::runnow::OPS,
     super::active::OPS,
     super::ahead::OPS,
-    super::lost::OPS,
+    super::settle::OPS,
     super::routerows::OPS,
     super::judging::OPS,
     super::sheet::OPS,

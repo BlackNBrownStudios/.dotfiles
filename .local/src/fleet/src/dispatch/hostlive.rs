@@ -51,14 +51,11 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("host-live-mark", &["--answer"], 3, |c| {
         let slug = c.word(0, "the item's slug")?;
-        let file = state_file("host-live", slug);
-        let seen = match c.words.get(1) {
-            None => btime(need(c, "--answer")?).is_some(),
-            Some(started) => claude_seen(started, c.word(2, "its sessions")?, mtime(&file)),
+        let here = match c.words.get(1) {
+            None => None,
+            Some(started) => Some((started.as_str(), c.word(2, "its sessions")?)),
         };
-        if seen {
-            touch(&file);
-        }
+        live_mark(slug, need(c, "--answer")?, here);
         Ok(0)
     }),
     ("session-live", &[], 3, |c| {
@@ -82,6 +79,32 @@ pub(crate) const OPS: &Ops = &[
         Ok(0)
     }),
 ];
+
+/// host_live_mark: a reap read the item's run live, on a worker whose host-lost answer is `answer`
+/// (marked once it gave its boot time), or on this machine, `here` its start and session ids (marked
+/// once claude_seen): touch DIR/host-live/SLUG.
+pub(super) fn live_mark(slug: &str, answer: &str, here: Option<(&str, &str)>) {
+    let file = state_file("host-live", slug);
+    let seen = match here {
+        None => btime(answer).is_some(),
+        Some((started, sids)) => claude_seen(started, sids, mtime(&file)),
+    };
+    if seen {
+        touch(&file);
+    }
+}
+
+/// host_claude_live: whether a Claude process for one of `ids` runs on that fleet worker, its exit: 0
+/// one does, 1 the worker answers and none does, any other when it cannot tell (255 ssh, 124 past the
+/// `secs` bound, 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where `agent-core
+/// live alive` would read every Claude as gone, 127 a worker whose fleet build lacks agent-core, 64 one
+/// whose agent-core predates the live verbs).
+pub(super) fn host_claude_live(host: &str, ids: &[&str], secs: &str) -> i32 {
+    let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
+    let mut words = vec!["timeout", secs, "bash", "-c", probe, "host-claude-live"];
+    words.extend(ids);
+    on_host(host, &words, &Opt::quiet()).code
+}
 
 /// `words` on that fleet worker over the one ssh path, or here when `host` is empty.
 pub(super) fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
@@ -133,7 +156,7 @@ fn miss(first: Option<i64>, last: i64, now: i64, dead: i64) -> Miss {
 
 /// The answer for one worker. Only a streak of misses DISPATCH_HOST_DEAD long that a peer confirms is
 /// lost: an item started twice costs more than one that waits.
-fn host_lost(host: &str) -> String {
+pub(super) fn host_lost(host: &str) -> String {
     let r = on_host(
         host,
         &["awk", "/^btime / {print $2}", "/proc/stat"],

@@ -62,15 +62,6 @@ run_liveness() {
   printf -v "$2" %s "$v"
 }
 
-# panel_lists <agent> -- this agent's sessions are on the panel by Claude session id: its run type's liveness is
-# `panel` (Claude, and a harness claude-lazer launches). Another agent's `sessions:` ids (a codex thread) are on
-# the panel too, but as that harness's rows: claude_rows drops them, so only a Claude's ids are matched.
-panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
-
-# claude_rows -- stdin's `agent-panel list --json` lines that are Claude conversations (an old line has no harness).
-# The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
-claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; }
-
 # open_asks -- the open asks, one TSV line each (agent-ask list --all --open; --open keeps a parked ask, which still
 # holds its item and its session: parking only takes it off the boards). Fails when agent-ask cannot be read.
 open_asks() { ask_read list --all --open; }
@@ -88,67 +79,30 @@ past_reap_grace() {
   [ $(( $(date +%s) - t )) -ge "$DISPATCH_REAP_GRACE" ]
 }
 
-# claude_gone <server> <tmux session> <agent> <started> <session ids> -- exit 0 when agent-panel
-# says the item's Claude has exited while its tmux session lives on (or, for a hub item, when none
-# of the Claude sessions that worked it is live). A tmux session alone is not a session: a shell
-# left after claude exits keeps it, and an item in a hub window has none of its own. Exit 1 (keep
-# the item) when it cannot tell: an agent that is not Claude (its session ids are not a Claude's: a Codex
-# thread; a harness launched by claude-lazer is a Claude), a
-# parked pane (park_ledger: its claude exited on purpose; a budget park only until park_lapsed), an item started in the last DISPATCH_REAP_GRACE
-# seconds (its claude may still be booting), or a panel it cannot read or that lists nobody.
-# An item that records its session ids is alive only while one of them is on the panel; the tmux
-# session counts only for one that records none: worktree lanes are recycled, and a new Claude in
-# an old item's lane is not its session (2026-11-07 ar-255, ar-487). A recorded Claude whose process
-# still runs (claude_pid_live) is alive whatever the panel lists. REAP_PANEL caches one read per pass,
-# so its verdict is one witness: reap settles on it only when the reap before also missed (reap_confirm).
-claude_gone() {
-  local server="$1" sess="$2" agent="$3" started="$4" sids="$5"
-  panel_lists "$agent" || return 1
-  if [ -n "$sess" ]; then
-    local ledger
-    if ledger=$(park_ledger "$sess" "$sids"); then
-      park_lapsed "$ledger" || return 1
-      logline "budget park $ledger lapsed (${DISPATCH_ORPHAN_HOURS}h): its Claude reads as gone; an unpark of it would resume a second Claude on the item"
-    fi
-  else
-    [ -n "$sids" ] || return 1
-  fi
-  past_reap_grace "$started" || return 1
-  [ -n "${REAP_PANEL+set}" ] || { REAP_PANEL=$(agent-panel list --json 2>/dev/null) || REAP_PANEL=''; REAP_PANEL=$(claude_rows <<<"$REAP_PANEL"); }
-  [ -n "$REAP_PANEL" ] || return 1
-  jq -e -s --arg t "$server/$sess" --arg ids "$sids" '
-    ($ids | split(" ") | map(select(. != ""))) as $ids
-    | any(.[]; if $ids != [] then (.session_id // "") as $s | $s != "" and ($ids | index($s)) != null
-               else $t != "/" and ((.target // "") | sub(":[^:/]*$"; "")) == $t end)
-    | not' <<<"$REAP_PANEL" >/dev/null || return 1
-  [ -z "$sids" ] || ! claude_pid_live "$sids"
+# witness_store <op> <host> [args] -- a session witness reap judges a run by (fleet src/dispatch/settle.rs, which says
+# each one's rule), with this reap's settings, the worker's host_lost answer (asked first, by the caller) and the sessions
+# the pass asked already (SESSION_SNAP). The profile check runs in this shell, so it is said once.
+witness_store() {
+  local op=$1 host=$2 key snap='' prof=''; shift 2
+  run_types_ok && prof=ok
+  for key in "${!SESSION_SNAP[@]}"; do snap+="$key ${SESSION_SNAP[$key]}"$'\n'; done
+  with_roster dispatch_store "$op" --profiles "$prof" --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" --proc "$DISPATCH_PROC" \
+    --parked "$PARKED_DIR" --panes "$PANES" --grace "$DISPATCH_REAP_GRACE" --confirm "$DISPATCH_REAP_CONFIRM" --secs "$_FH_PANEL_SECS" \
+    --me "${FLEET_HOST:-}" --host "$host" --answer "${host:+${REAP_HOST[$host]:-}}" --snap "$snap" -- "$@"
 }
 
-# park_lapsed <ledger> -- exit 0 for a budget park (why=budget, fleet-shepherd's checkpoint) older than
-# DISPATCH_ORPHAN_HOURS. Every other park has an owner that resumes it (pr by fleet-dispatch,
-# human and park by a person's own unpark), but a budget park waits for an unpark by name after one page,
-# so an unanswered one held its item running with no Claude for good: ar-5774 from 2026-11-25 05:35 until
-# the human requeued it by hand on 11-30 (ar-7078). Lapsed, its Claude reads as gone and the item settles
-# as any ended run does, which a fresh session then takes over on its own item budget.
-park_lapsed() {
-  local why at
-  why=$(sed -n '/^why=/{s///p;q;}' "$1") at=$(sed -n '/^parked=/{s///p;q;}' "$1")
-  [ "$why" = budget ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -ge $(( DISPATCH_ORPHAN_HOURS * 3600 )) ]
+# claude_gone <server> <tmux session> <agent> <started> <session ids> -- exit 0 when the item's Claude is gone. The panel
+# (REAP_PANEL) is read once a reap, so its verdict is one witness: reap settles on it only when the reap before also missed (reap_confirm).
+claude_gone() {
+  [ -n "${REAP_PANEL+set}" ] || REAP_PANEL=$(agent-panel list --json 2>/dev/null) || REAP_PANEL=''
+  witness_store claude-gone '' "$@" <<<"$REAP_PANEL"
 }
 
 # run_label <agent> -> the agent's run type, capitalised, for a line of the log ("Codex").
-run_label() { local t; t=$(run_type_of_harness "$(harness_profiled "$1" || echo "$1")" 2>/dev/null) && printf '%s\n' "${t^}"; }
+run_label() { witness_store run-label '' "$1"; }
 
-# process_gone <slug> <agent> <started> -- exit 0 when the item's run type is watched by its process (liveness
-# `process`: codex), started past DISPATCH_REAP_GRACE ago, and its run is no longer live (process_run_live). The tmux
-# session is no witness for such an item: wt recycles worktree lanes, so a Claude item can take the same session
-# name, and the Claude rows of the panel never hold the run (ar-1087). Like claude_gone it is one witness, and reap
-# settles on it only when the reap before also read it gone (reap_confirm).
-process_gone() {
-  local lv; run_liveness "$2" lv; [ "$lv" = process ] || return 1
-  past_reap_grace "$3" || return 1
-  ! process_run_live "$1" "$2"
-}
+# process_gone <slug> <agent> <started> -- exit 0 when the item's run, watched by its process (codex), is gone.
+process_gone() { witness_store process-gone '' "$@"; }
 
 # process_run_live <slug> <agent> -- exit 0 while a process matching the run type's `process_match` (codex: `agent-codex run`
 # or `resume`) has AGENT_QUEUE_ITEM=<slug> in its environment (fleet src/dispatch/closers.rs). A profile file that
@@ -159,25 +113,10 @@ process_run_live() {
   [ $? != 1 ]
 }
 
-# reap_confirm <slug> [what was missed] -- exit 0 when an earlier reap, at least DISPATCH_REAP_CONFIRM seconds before,
-# also read the item's Claude as gone (claude_gone); else record this miss and exit 1. One agent-panel
-# read is not a witness: on 2026-11-07 (ar-900) a panel at 78% CPU under load 33 left a live session
-# out, and reap failed an urgent item whose re-read a minute later listed it. A reap that does not
-# read the item gone clears its mark (reap_seen), so only consecutive misses count. The mark stays
-# once confirmed, so an item settle_item leaves active (waiting on its open PR) stays gone; it goes
-# when the item closes, and cmd_reap prunes the marks of slugs no longer active.
-reap_confirm() {
-  local f="$DIR/reap-miss/$1" first
-  first=$(cat "$f" 2>/dev/null)
-  if [ -n "$first" ]; then
-    [ $(( $(date +%s) - first )) -ge "$DISPATCH_REAP_CONFIRM" ]; return
-  fi
-  mkdir -p "${f%/*}" && date +%s > "$f"
-  logline "reap: queue item $1's ${2:-Claude is not on agent-panel}; a reap ${DISPATCH_REAP_CONFIRM}s or more from now settles it if it still is not"
-  return 1
-}
-
-reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
+# reap_confirm <slug> [what was missed] -- exit 0 when an earlier reap, DISPATCH_REAP_CONFIRM before, also read the item
+# gone; else record this miss and exit 1. reap_seen <slug> -- a reap read it live: its mark goes.
+reap_confirm() { witness_store reap-confirm '' "$@"; }
+reap_seen() { witness_store reap-seen '' "$1"; }
 
 # reap_stuck <slug> <item json> <reason> <title> [stay] -- reap cannot settle the item this pass, and nothing
 # will change that on its own: timed, asked about once and held on the ask (fleet src/dispatch/stuck.rs).
@@ -206,35 +145,9 @@ reap_close_ok() {
   return "$rc"
 }
 
-# host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
-# worker, 1 when the worker answers and none does, any other rc when it cannot tell: 255 ssh, 124 past the
-# worker panel read's bound (_FH_PANEL_SECS), 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where `agent-core live alive` would
-# read every Claude as gone, 127 a worker whose fleet build lacks agent-core, 64 one whose agent-core predates the
-# live verbs. Each of those is "cannot tell", which keeps the item (host_item_gone's reap_seen).
-host_claude_live() {
-  local -a ids
-  read -ra ids <<<"$2"
-  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3; exec agent-core live alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
-}
-
-# host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item
-# that runs on a fleet worker: the worker itself is lost (host_lost, memoised per pass, so the caller asks it again
-# to re-queue the item to a node that answers), or only its Claude is gone. A worker that answers keeps a
-# tmux item (its tmux session is the witness, read before this), but a Claude item that records session ids and
-# no tmux session (a hand session in a hub window or a main checkout) is judged by the worker's own Claude
-# processes, two misses in a row (reap_confirm; a read that cannot tell clears the first). This machine's
-# agent-panel and processes cannot see it: read there, razer-laptop holding the lease settled four live
-# workstation sessions and started a second session on one (2026-12-07, ar-4935 P3).
-host_item_gone() {
-  ! host_lost "$2" || return 0
-  [ -z "$3" ] && [ -n "$4" ] && panel_lists "$6" || return 1
-  host_claude_live "$2" "$4"
-  case $? in
-    0) host_live_mark "$1" "$2"; reap_seen "$1"; return 1 ;;
-    1) past_reap_grace "$5" && reap_confirm "$1" "Claude is not running on $2" ;;
-    *) reap_seen "$1"; return 1 ;;
-  esac
-}
+# host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item that
+# runs on a fleet worker: the worker is lost (host_lost, asked here so REAP_HOST keeps it for the item's settle), or its Claude is gone.
+host_item_gone() { host_lost "$2" || :; witness_store host-item-gone "$2" "$@"; }
 
 host_lost() {
   [ "$1" != "${FLEET_HOST:-}" ] || return 1   # this machine is no worker to lose
@@ -255,34 +168,12 @@ host_down() {
 # host_live_mark <slug> <host> [<started> <sids>] -- a reap read the item's run live on its worker, whose answer host_lost holds, or on this machine, by its Claudes (hostlive.rs).
 host_live_mark() { dispatch_store host-live-mark --answer "${REAP_HOST[$2]:-}" -- "$1" "${@:3}"; }
 
-# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker marks the run
-# (host_live_mark). The worker is asked first (host_lost): session_live reads one that does not answer as live, and a
-# mark stamped as a rebooted worker comes up would postdate the boot and hide it.
-host_session_live() {
-  [ -n "${4:-}" ] || { session_live "$2" "$3"; return; }
-  host_lost "$4" || :
-  session_live "$2" "$3" "$4" || return
-  host_live_mark "$1" "$4" || :
-}
+# host_session_live <slug> <tmux session> <server> [host] -- exit 1 only on evidence the tmux session is gone; a live
+# read on a worker marks the run. The worker is asked first (host_lost), so REAP_HOST keeps its answer.
+host_session_live() { [ -z "${4:-}" ] || host_lost "$4" || :; witness_store host-session-live "${4:-}" "$@"; [ $? -ne 1 ]; }
 
-# restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
-# holds that Claude session, or, for an item that records none, a conversation in that tmux
-# session: restore has not reopened it yet. A record that will not read holds every session of its
-# server, since cannot-tell is live. REAP_LOST caches one read per pass.
-# Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
-# record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
-# record pinned 31 such items in running for a day (2026-12-06, ar-7853). Only the item's newest Claude
-# counts (reap_once passes it alone): an item dispatch restarted after the death owns a later Claude, so
-# its earlier one on the record is not its session; any-of pinned 4 such items on razer for 15h (2026-12-08).
-restoring() {
-  [ -n "${REAP_LOST+set}" ] || REAP_LOST=$(dispatch_store lost-held --dir "$PANES")
-  [ -n "$REAP_LOST" ] || return 1
-  if [ -n "$3" ]; then
-    grep -qxF -f <(printf 'sid:%s\n' $3) -e "$1/*" <<<"$REAP_LOST"
-  else
-    [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"
-  fi
-}
+# restoring <server> <tmux session> <session id> -- exit 0 while a lost pane record still holds the session: restore has not reopened it yet.
+restoring() { witness_store restoring '' "$@"; }
 
 # item_ask <slug> <item json> [open asks] -> the tag of the pending ask the item waits on (board::item_ask). Fails when the
 # asks cannot be read, so the caller moves nothing on a guess; one that has read open_asks passes that read as [open asks].
@@ -708,9 +599,9 @@ reap_done_rows() {
   while IFS= read -r s; do settle_row "$s" </dev/null; done < <(dispatch_store done-rows)
 }
 
-# reap_reset -- clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each
+# reap_reset -- clear what a reap caches once (REAP_PANEL, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each
 # reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
-reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
+reap_reset() { unset REAP_PANEL FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
 
 # reap_held_rows -- return each queued item held on what its board row can carry to that row (heldrows.rs).
 reap_held_rows() { dispatch_store reap-held-rows; }

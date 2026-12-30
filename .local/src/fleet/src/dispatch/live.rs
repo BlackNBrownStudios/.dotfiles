@@ -14,7 +14,7 @@ use crate::call::{need, Call};
 use crate::json::Value;
 use crate::live_sessions::{counts, document, freed_items};
 use crate::runtypes::RunTypes;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What decides which of the queue's running items hold this runner's units or load.
 struct Held<'a> {
@@ -55,7 +55,7 @@ impl Held<'_> {
             return None;
         }
         if host.is_empty() {
-            if parked(self.parked, sess, sids) {
+            if park_ledger(self.parked, sess, sids).is_some() {
                 return None;
             }
             if self.dispatch && self.freed.iter().any(|s| s == slug) {
@@ -73,23 +73,29 @@ impl Held<'_> {
     }
 }
 
-/// parked: a ledger of this tmux session, or of one of its windows (`<session>:<n>`), that names one
-/// of the item's session ids, or no id to tell them apart (core.sh's park_ledger).
-fn parked(dir: &Path, sess: &str, sids: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
+/// park_ledger: the claude-acct ledger in `dir` of this tmux session, or of one of its windows
+/// (`<session>:<n>`, in name order after the session's own), that names one of the item's session ids,
+/// or no id to tell them apart. A parked pane's claude exited on purpose: reap keeps its item, and it
+/// holds no run unit.
+pub(super) fn park_ledger(dir: &Path, sess: &str, sids: &str) -> Option<PathBuf> {
     let window = format!("{sess}:");
-    entries.flatten().any(|e| {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if name != sess && !name.starts_with(&window) || !e.path().is_file() {
-            return false;
-        }
-        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
-        let id = ledger_value(&text, "session_id").unwrap_or_default();
-        sids.is_empty() || id.is_empty() || format!(" {sids} ").contains(&format!(" {id} "))
-    })
+    let mut windows: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&window))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    windows.sort();
+    std::iter::once(dir.join(sess))
+        .chain(windows)
+        .filter(|p| p.is_file())
+        .find(|p| {
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            let id = ledger_value(&text, "session_id").unwrap_or_default();
+            sids.is_empty() || id.is_empty() || sids.split_whitespace().any(|s| s == id)
+        })
 }
 
 /// The rows that hold units or load, then the ones whose session is alive.

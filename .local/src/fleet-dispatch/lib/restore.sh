@@ -68,7 +68,7 @@ restore_world() {
   while IFS=$'\037' read -r sess win cwd id; do
     if [ -z "$id" ]; then echo "$srv:$sess:$win: no conversation, not reopened ($cwd)"; continue; fi
     if wound_down "$id" "$spin"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
-    # Not claude_pid_live, which reads a failed read as live: the pane would be skipped and the record consumed.
+    # Not settle.rs claude_pid_live, which reads a failed read as live: the pane would be skipped and the record consumed.
     rc=0; "$HERE/agent-core" live alive "$id" || rc=$?
     case $rc in
       0) echo "$srv:$sess:$win: already running, skipped"; continue ;;

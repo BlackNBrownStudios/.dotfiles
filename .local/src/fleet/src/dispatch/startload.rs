@@ -315,20 +315,7 @@ impl Runs<'_> {
         if host.is_empty() || host == crate::hosts::this_host() || ids.is_empty() {
             return None;
         }
-        let bin = crate::hosts::host_run();
-        let probe = "[ -r /proc/self/stat ] || exit 3; exec agent-core live alive \"$@\"";
-        let mut words = vec![
-            bin.as_str(),
-            &host,
-            "timeout",
-            self.host_secs,
-            "bash",
-            "-c",
-            probe,
-            "host-claude-live",
-        ];
-        words.extend(ids);
-        match sys::read(&words, None).code {
+        match super::hostlive::host_claude_live(&host, &ids, self.host_secs) {
             0 => Some(format!(
                 "is still live in a Claude conversation on {host}, where it last ran"
             )),
