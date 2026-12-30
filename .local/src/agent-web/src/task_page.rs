@@ -15,8 +15,9 @@ use serde::Deserialize;
 use crate::cache::{off, ReadCache};
 use crate::{bad, ApiResult, Shared};
 
-/// A page is a `notes board` and an `agent-queue list` read (about 1 s): reloads and a second tab
-/// share one for this long, and a queue or outbox event outdates it sooner.
+/// A page is a `notes board` and an `agent-queue list` read (about 1 s): the cache keeps the last
+/// key's page only, so reloads of one task share it for this long (a second task read evicts it),
+/// and a queue or outbox event outdates it sooner.
 // mechanism: one read shared by reloads, as long as the sprint page's; no operator choice
 const PAGE_SECS: u64 = 15;
 /// The longest key a row id or an item slug is: one past it is no record's name.

@@ -12,7 +12,7 @@
 const taskId = () => pageId("projects", "rows");
 const taskPath = () => (taskId() ? "/api/task/page?k=" + encodeURIComponent(taskId()) : null);
 // open: the page's folds by key (paint keeps it); heavy: each opened heavy part's read by key,
-// { html } once read, { err } when it failed, { wait: true } while it reads.
+// { html } once read ({ html, events } for a transcript), { err } when it failed, { wait: true } while it reads.
 const tkst = { open: {}, heavy: {} };
 // How many of a session's newest transcript events the page reads; the whole conversation is its session page's.
 const TASK_TRANSCRIPT_EVENTS = 60;
@@ -63,46 +63,58 @@ function taskHtml(d) {
   return taskHead(d) + errPanels(d.errors) + (d.sections || []).map(taskSection).join("");
 }
 
-// The heavy reads, by a fold key's kind: each answers html for the fold or throws its why.
+// The heavy reads, by a fold key's kind: each answers { html } for the fold or throws its why.
 const TASK_HEAVY = {
   // The newest events of the session's conversation, drawn as its session page draws them.
   async tx(sid) {
     const page = await query(`/api/transcript?t=${encodeURIComponent(sid)}&limit=${TASK_TRANSCRIPT_EVENTS}`, { stale: 0 });
     const more = page.start > 0 ? `<div class="muted">The newest ${page.events.length} events; <a href="${esc(hrefTo("session", sid))}">the whole conversation</a>.</div>` : "";
-    return more + `<div class="tkconvo">${convoHtml(page.events || [])}</div>`;
+    // The events stay with the fold: a session page read since clears convo.js's step maps.
+    const events = page.events || [];
+    return { html: more + `<div class="tkconvo">${convoHtml(events)}</div>`, events };
   },
   // The pane of a session still on one (the sidebar's sessions); an ended one has none.
   async sc(sid) {
     const a = (st.agents || []).find((x) => x.session === sid);
-    if (!a) return `<div class="muted">No pane: the session ended or runs where this page cannot reach.</div>`;
+    if (!a) return { html: `<div class="muted">No pane: the session ended or runs where this page cannot reach.</div>` };
     const text = await query(`/api/screen?t=${encodeURIComponent(a.target)}`, { stale: 0 });
-    return `<pre class="joblog">${esc(String(text || "").replace(/\s+$/, ""))}</pre>`;
+    return { html: `<pre class="joblog">${esc(String(text || "").replace(/\s+$/, ""))}</pre>` };
   },
   // The PR's newest CI run (its link is Infra's runs searched to the PR) and that run's log.
   async ci(link) {
     const at = link.indexOf("?");
     const runs = await query("/api/builds" + (at < 0 ? "" : link.slice(at)), { stale: 0 });
     const r = runs?.rows?.[0];
-    if (!r) return `<div class="muted">No CI run of this PR in the ledger's 30 days.</div>`;
+    if (!r) return { html: `<div class="muted">No CI run of this PR in the ledger's 30 days.</div>` };
     const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
     const text = await query("/api/builds/log?" + q, { stale: 0 });
-    return `<div class="cline">${esc(shownFull(r.title) || r.workflow || "")} <span class="muted">${esc(r.state || "")}</span></div><pre class="joblog">${esc(text || "(empty)")}</pre>`;
+    return { html: `<div class="cline">${esc(shownFull(r.title) || r.workflow || "")} <span class="muted">${esc(r.state || "")}</span></div><pre class="joblog">${esc(text || "(empty)")}</pre>` };
   },
 };
 
 // A heavy fold opened: read it once while it stays open. The redraw that shows the answer fires
 // `toggle` on the open fold again, so an answer, read or failed, stays until the reader shuts the
-// fold (the toggle listener), and the next open reads it fresh. A read that returns after the page
-// moved to another task writes into the last task's map, which nothing draws.
+// fold (the toggle listener drops it), and the next open reads fresh. A read lands only while its
+// own wait is still in the slot: not after the fold was shut, nor after the page left the task.
 async function taskOpen(k) {
   const heavy = tkst.heavy;
   if (heavy[k]) return;
   const at = k.indexOf(":"), kind = k.slice(0, at), ref = k.slice(at + 1);
   if (!TASK_HEAVY[kind]) return;
-  heavy[k] = { wait: true };
+  const wait = { wait: true };
+  heavy[k] = wait;
   taskRender();
-  try { heavy[k] = { html: await TASK_HEAVY[kind](ref) }; } catch (e) { heavy[k] = { err: e.message }; }
-  if (heavy === tkst.heavy) taskRender();
+  let got;
+  try { got = await TASK_HEAVY[kind](ref); } catch (e) { got = { err: e.message }; }
+  if (heavy !== tkst.heavy || heavy[k] !== wait) return;
+  heavy[k] = got;
+  taskRender();
+}
+
+// The page left: its folds and reads go, so coming back to the same task reads them fresh.
+function taskLeave() {
+  Object.assign(tkst, { open: {}, heavy: {} });
+  taskShown = "";
 }
 
 // The page, kept or read; a failed re-read keeps the last page under why. Another task's page
@@ -134,9 +146,12 @@ $("p-task").addEventListener("toggle", (e) => {
   const d = e.target, k = d.dataset?.k;
   if (!k || !d.matches?.("details")) return;
   if (d.open) taskOpen(k);
-  else if (tkst.heavy[k] && !tkst.heavy[k].wait) delete tkst.heavy[k];
+  else delete tkst.heavy[k];
 }, true);
 $("p-task").addEventListener("click", (e) => {
   const step = e.target.closest?.("[data-step]");
-  if (step) convoStep(step);
+  if (!step) return;
+  const events = tkst.heavy[step.closest("details")?.dataset?.k]?.events;
+  if (events) convoKeep(events);
+  convoStep(step);
 });

@@ -842,6 +842,7 @@ function renderProjects() {
   $("p-rows").hidden = !pst.open;
   // A task's page (task.js, `#projects/rows/<id>`) shows on the list inner tab in place of the list.
   $("p-task").hidden = pst.open || !taskId();
+  if (!taskId() && taskShown) taskLeave();
   if (!pst.open) {
     const top = pOn = pTab();
     if (top === "list" && taskId()) { $("p-cards").hidden = true; taskRender(); return; }
