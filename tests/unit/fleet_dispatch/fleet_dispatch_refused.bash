@@ -9,4 +9,10 @@ retry_open_asks() {
     id=$(basename "$f" .md)
     out=$( ( SETTINGS_OVERRIDES=/dev/null; agent-ask drop "$id" "the test judges the item again" 2>&1 ) ) || fail "ask $id was not dropped: $out"
   done
+  agent-queue settle-after --all >/dev/null 2>&1 || true
+  # A dead ask never releases its item, so take its #ask tag off the queued items it still holds.
+  local slug tags
+  while IFS=$'\t' read -r slug tags; do
+    agent-queue set "$slug" tags="$(sed -E 's/(^| )#?ask\/[^ ]*//g; s/^ +//' <<<"$tags")" >/dev/null
+  done < <(agent-queue list --json --state queued | jq -r 'select((.tags // "") | test("(^| )#?ask/")) | [.slug, .tags] | @tsv')
 }
