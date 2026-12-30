@@ -4,9 +4,9 @@
 // entry's snapshot figures and the lanes. Every table on it is the one task list
 // (hub_core::tasks::all) under a stage's preset, read from /api/tasks/<stage>: the rail's counts
 // are those lists' totals. The state table lists up next
-// (what can start now), held, running, on a PR or done today (`/api/tasks/<stage>`), on the shared
-// table (table.js) with only the columns that state needs; hub-core filters, sorts and pages, and
-// the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
+// (what can start now), held, running, on a PR or done today (`/api/tasks/<stage>`): the answer's
+// `page` carries the `qt` table hub_core::flow::items describes for both hubs (its columns per
+// state, cells, drag order), drawn by page.js; hub-core filters, sorts and pages. Running and on a PR carry `[all N] [stuck M]`, the stuck
 // rows amber; a held item an unanswered ask holds leads the held list as "needs you". A
 // row that is an item carries the item's view (`detail`); it opens in place with everything the
 // table cuts, with the row actions the pipeline names for its state (actbar.js) and re-rank for an
@@ -37,10 +37,10 @@ const Q_MODE = { oneshot: "Run to PR", plan: "Plan first" };
 const qst = tblTab({
   tab: "flow", id: "qt", el: "q-list", on: "flow", scroller: "flow", refresh: () => refreshQueue(),
   // The bar sorts (on a phone) by the picked state's own columns only.
-  table: (t) => t.table && { ...t.table, columns: qCols(t.table) },
+  table: (t) => t.desc && viewSummary(t.desc),
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
-    table: null, items: [], state: "", all: 0, stuck: 0, only: "", selRow: null, needs: 0, sel: "",
+    table: null, desc: null, items: [], state: "", all: 0, stuck: 0, only: "", selRow: null, needs: 0, sel: "",
     projects: [], projectsErr: null, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
@@ -114,6 +114,8 @@ function qParams() {
 // table is the shared table under its own view keys (cq, cs, csort, cdir, cpg), searched over
 // every row and sent one page at a time, with the pager under it.
 const qCandTbl = (d) => viewTables(d?.page || []).find((x) => x.pre === "c");
+// The picked state's table in a stage's answer (hub_core::flow::items).
+const qItemsTbl = (d) => viewTables(d?.page || []).find((x) => x.id === "qt");
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: Q_CANDS,
   hint: "search, or project:dotfiles", state: { msg: "", dropping: null, why: "" },
@@ -288,7 +290,8 @@ function qTake(p, path) {
   qst.err = p.err || (rowless ? `Queue ${NOT_READ}: the answer has no rows` : null);
   if (d && !rowless && d !== qGotData) {
     qGotData = d;
-    Object.assign(qst, { table: d.table, items: d.rows.map(qOf), state: Q_CHIP[d.stage] || "ready", all: d.all, stuck: d.stuck, only: d.only || "", needs: d.needs_you });
+    const desc = qItemsTbl(d);
+    Object.assign(qst, { desc, table: desc?.view || null, items: d.rows.map(qOf), state: Q_CHIP[d.stage] || "ready", all: d.all, stuck: d.stuck, only: d.only || "", needs: d.needs_you });
     if (d.sel) qst.selRow = d.sel;
   }
   renderQueueBadge();
@@ -299,7 +302,7 @@ function qTake(p, path) {
   // for once on every row, and the read that answers opens it.
   const arg = qItemArg();
   if (arg) {
-    const pg = d.table.pager?.page;
+    const pg = qst.table?.pager?.page;
     if (d.rows.some((r) => qOf(r).slug === arg) || d.sel?.slug === arg) {
       st.arg = ""; qSelect(arg); qfl.node = null;
       setQuery(d.sel?.state === "done" ? st.views.flow : tblSet(st.views.flow, { s: qst.state, only: qst.only, pg: pg > 1 ? String(pg) : "" }));
@@ -365,108 +368,32 @@ function qMin(m) {
   return `${Math.floor(m / 1440)}d${Math.floor((m % 1440) / 60)}h`;
 }
 
-// Each state's columns: key -> [header, class], by hub_core::tasks::Row's column keys. The
-// server's order holds (its `COLUMNS`), and a column a state leaves out is in the opened row and
-// still searchable (`source:human`, `account:k1`). `order` is the start order of the up-next
-// items (`QueueRow::start`), so sorting on it reads what starts next; `in` is the time in the
-// state: waited, or age; `status` is how a done one closed.
-const Q_COLS = {
-  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"], lands: ["lands"] },
-  held: { title: ["title"], project: ["project"], priority: ["priority"], hold: ["waiting on"], in: ["waited", "n"], lands: ["lands"] },
-  running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
-  "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
-  done: { title: ["title"], project: ["project"], status: ["closed"], pr: ["pr"], run: ["run", "n"] },
-  active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"], lands: ["lands"] },
+// A running row's phase beside its title (flow::items marks it `qphase`): its one pane's
+// count, read here because the panes are the page's (st.agents), not the queue read's.
+VIEW_CTL.qphase = (c) => {
+  const p = qAgent({ slug: c.target })?.phases;
+  return p ? ` <span class="muted">phase ${p.done}/${p.total}</span>` : "";
 };
-// The stage cell's words: the rail node's label (the pipeline's), a stage with no node by its id.
-const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
-// The columns the picked state draws.
-const qColSet = () => Q_COLS[qst.state] || Q_COLS.ready;
-const qCols = (t) => t.columns.filter((c) => qColSet()[c.key]);
 
-// The CI cell: fleet-sessions' word for the row's own session's PR, in hub-core's hue for it.
-const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td>${statePill(i.ci, i.ci_tone)}</td>`;
-
-// The PR cell: hub-core's label as a link; a done item with no recorded merge says so on hover.
-function qPrCell(i) {
-  if (!i.pr) return `<td class="muted">-</td>`;
-  const link = i.pr_url ? `<a href="${esc(i.pr_url)}" target="_blank" rel="noopener">${esc(i.pr_label || i.pr)}</a>` : esc(i.pr_label || i.pr);
-  const flag = i.state === "done" && i.pr_label && !i.pr_merged ? ` <span class="muted" title="merge not recorded">?</span>` : "";
-  return `<td>${link}${flag}</td>`;
-}
-
-// What an up-next or review item waits on (hub-core `Item::waits_for`): an ask, a merge, a report.
-function qHoldCell(i) {
-  if (!i.waits_for) return `<td class="muted">-</td>`;
-  return `<td title="${esc(i.waits_for)}">${esc(i.waits_for)}</td>`;
-}
-
-// The one fact under a title: why a stuck row is, else a running one's phase (the record cell's
-// second line, ui.md rule 9: `rec2`; without one, a single line).
-function qSub(i) {
-  if (i.stuck) return i.state_why || i.state_word || "";
-  if (i.state === "running") { const p = qAgent(i)?.phases; return p ? `phase ${p.done}/${p.total}` : ""; }
-  return "";
-}
-function qTitleCell(i) {
-  const title = shownFull(i.title) || i.slug, sub = qSub(i);
-  const bt = `<span class="bt">${esc(title)}</span>`;
-  return sub ? rec2(bt, title, esc(sub), sub) : clamp1(bt, title);
-}
-
-// A done item's status (agent-queue: ok, failed, or how it ended) as its pill's level.
-const qDoneLevel = (s) => (s === "failed" ? "bad" : !s || s === "ok" ? "ok" : "neutral");
-
-// When it should land, hub-core's word (fleet-bench landing): amber once late, muted with no estimate.
-const qLandsCell = (l) => `<td class="${l === "late" ? "warn" : !l || l === "no estimate" ? "muted" : ""}">${esc(l || "-")}</td>`;
-
-// One cell of a row, by the column's key.
-function qCell(key, i, links) {
-  const t = i.timing || {};
-  switch (key) {
-    case "order": return `<td class="n">${i.start ?? ""}</td>`;
-    case "title": return `<td class="btitle">${qTitleCell(i)}</td>`;
-    case "project": return `<td>${tblLink(links.project, i.project)}</td>`;
-    case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
-    case "hold": return qHoldCell(i);
-    case "stage": return `<td>${esc(qStageWord(i._row.stage) || "-")}</td>`;
-    case "status": return `<td>${i.state === "done" ? statePill(i.status || "ok", qDoneLevel(i.status)) : statePill(i.state_word || i.state)}</td>`;
-    case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
-    case "run": return `<td class="n">${qMin(t.run)}</td>`;
-    case "pr": return qPrCell(i);
-    case "ci": return qCiCell(i);
-    case "lands": return qLandsCell(i._row.lands);
-    default: return `<td></td>`;
-  }
-}
-
-// Whether a drop writes the queue order: the up-next table on its first page in its own order (no
-// search, no sort picked), where a row's neighbours are the items it starts between. A drop on
-// any other view would not read as what was dropped, and page 2's top is not the queue's first.
-const qDragOn = (t) => qst.state === "ready" && !qst.only && !(t.q || "").trim() && !t.sort && (t.pager?.page ?? 1) === 1;
-
-// A row, amber when stuck, and when it is the opened one its detail under it across every column.
-function qRow(cols, t) {
-  const drag = qDragOn(t);
-  return (i, n) => {
-    const open = i.slug === qst.sel, links = tblLinks(t, n);
-    return `<tr class="qr${i.stuck ? " warn" : ""}${open ? " sel" : ""}" data-slug="${esc(i.slug)}"${drag && i.state === "queued" && i.start != null ? tblDragRow(i.slug) : ""}>${cols.map((c) => qCell(c.key, i, links)).join("")}</tr>` +
-      (open ? `<tr class="wdet"><td colspan="${cols.length}">${qDetail(i)}</td></tr>` : "");
-  };
-}
-
-// The rows of the picked state, the page the server sent (`layout` flow/state) in a scroll box,
-// with the pager under it (tblTab adds it). With none, what the view is, and Clear search when a
-// search emptied it.
+// The rows of the picked state as the server describes them (hub_core::flow::items, the `qt`
+// table of its `page`) in a scroll box, with the pager under it (tblTab adds it), and the opened
+// row's detail right under it across the table. With none, what the view is, and Clear search
+// when a search emptied it.
 function qBody() {
-  const t = qst.table, labels = qColSet();
-  if (!qst.items.length) {
+  const t = qst.table;
+  if (!qst.items.length || !qst.desc) {
     const q = (t.q || "").trim(), what = qst.only === "stuck" ? "Nothing stuck" : "No item";
     const where = ` ${qst.state === "ready" ? "up next" : qst.state}`;
     return `<div class="kb-card muted">${esc(q ? `${what} matches "${q}".` : `${what}${where}.`)}` +
       (q ? ` <button type="button" class="btn sm" data-tqc="">Clear search</button>` : "") + `</div>`;
   }
-  return tblPanel(tblHead(t, labels), qst.items.map(qRow(qCols(t), t)));
+  const opened = (r, n) => {
+    const i = r.key === qst.sel && qst.items.find((x) => x.slug === r.key);
+    return i ? `<tr class="wdet"><td colspan="${n}">${qDetail(i)}</td></tr>` : "";
+  };
+  // The opened row is the page's pick (qSelect), not the read's.
+  const rows = qst.desc.rows.map((r) => ({ ...r, kind: r.key === qst.sel ? "sel" : r.kind }));
+  return viewRows({ ...qst.desc, rows, view: t }, opened);
 }
 
 // A finished item a link opened: the table does not hold it, so it is drawn alone with its detail.
@@ -901,9 +828,9 @@ $("flow").addEventListener("click", (e) => {
     return;
   }
   // A click on a row (not its PR link) opens its detail; the same row again shuts it.
-  const row = t.closest("tr.qr");
+  const row = t.closest("#q-list tr[data-key]");
   if (row && !t.closest("a")) {
-    qSelect(qst.sel === row.dataset.slug ? "" : row.dataset.slug);
+    qSelect(qst.sel === row.dataset.key ? "" : row.dataset.key);
     qst.render();
     readNeed();
   }
