@@ -482,18 +482,15 @@ pub async fn stage(
     let cands = got.cands.as_deref().map_err(String::as_str);
     let mut v = staged(&r, &qrows, &asked, &q, cands, now)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("no stage {asked}")))?;
-    match v["stage"].as_str() {
-        Some("inbox") => {
-            let i = &got.inbox;
-            let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
-                .filter_map(|l| l.hash.as_deref())
-                .collect();
-            v["live"] = json!(live);
-            v["runner_on"] = json!(i.runner_on);
-            v["projects"] = json!(i.projects);
-            v["inboxes"] = json!(i.inboxes);
-        }
-        _ => {}
+    if v["stage"] == "inbox" {
+        let i = &got.inbox;
+        let live: Vec<&str> = (i.lines.iter().filter(|l| !l.off))
+            .filter_map(|l| l.hash.as_deref())
+            .collect();
+        v["live"] = json!(live);
+        v["runner_on"] = json!(i.runner_on);
+        v["projects"] = json!(i.projects);
+        v["inboxes"] = json!(i.inboxes);
     }
     Ok(Json(v))
 }
