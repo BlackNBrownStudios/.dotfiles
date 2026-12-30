@@ -542,7 +542,10 @@ impl Gates<'_> {
             };
             (how, joined.group(&rsn, 2))
         } else if rsn.starts_with("superseded:") {
-            let to = ask_read(self.pass, &["successor", l.aid]).unwrap_or_default();
+            let to = ask_read(self.pass, &["successor", l.aid]).unwrap_or_else(|why| {
+                say(TOOL, &format!("settle_answered_gates: {why}"));
+                String::new()
+            });
             ("was superseded by".to_string(), to)
         } else {
             (String::new(), String::new())
