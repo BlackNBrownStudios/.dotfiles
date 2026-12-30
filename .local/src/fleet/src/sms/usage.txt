@@ -1,0 +1,11 @@
+agent-sms: print the newest SMS verification code sent to an agent phone.
+
+The agent phones sit on the mac-mini's USB. The adb shell user holds READ_SMS, so the phone's SMS provider is read with `content query` over adb: no app on the phone, and Doze does not stop it. Only the phones in the allowlist are read (~/.config/agent-sms/phones, one "<serial> <name>" a line), so a phone plugged in for any other reason is never read. A listed phone this machine's adb does not see is read over ssh to $AGENT_SMS_HOST (default mac-mini). The phone filters on --since, so only texts newer than that leave it, and only the code is printed, never a text.
+
+Usage:
+  agent-sms [--since 10m|1h|30s|<epoch-ms>] [--match <regex>] [--timeout <secs>]
+  agent-sms --status        each listed phone: reachable, its SIM state, and whether its SMS inbox reads
+
+It prints the code of the newest text in the window that matches --match and holds a code; a newer text with no code is passed over. To be sure of a fresh code, note the time before the vendor sends it and pass that: `t=$(date +%s)000; <trigger the SMS>; agent-sms --since "$t" --match <vendor> --timeout 90`. With --timeout and no --since, the window starts 60s before the call, so a code from an earlier request is not returned. A code split in two groups of three right after a keyword ("code 123 456", "code 123-456") is printed joined.
+
+Exit: 0 a code printed; 1 every listed phone read its inbox and none held a matching code (by the deadline, with --timeout); 2 usage or allowlist error; 3 no code, and a listed phone refused the SMS read or did not answer at every poll (with --timeout, up to the deadline), each named. A refusal fails at once while no listed phone has read.

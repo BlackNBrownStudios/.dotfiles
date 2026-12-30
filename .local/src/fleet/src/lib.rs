@@ -43,6 +43,7 @@ pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
+pub mod pane_guard;
 pub mod planlinks;
 pub mod plans;
 pub mod pmap;
@@ -63,6 +64,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod sms;
 pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
@@ -73,6 +75,7 @@ pub mod timeline;
 pub mod triage_files;
 pub mod usage;
 pub mod version_notes;
+pub mod voice;
 
 /// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
 /// other module.
