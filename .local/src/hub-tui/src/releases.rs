@@ -684,7 +684,7 @@ const INCIDENT_LINES: usize = 5;
 /// The app's checks, as its web page says them: the banner, each check's uptime and latency over
 /// its last days (one mark a day: `|` all passed, `x` a failed result, `.` no result), then its
 /// recent incidents.
-fn status(
+fn checks(
     st: Option<&Result<AppStatus, String>>,
     p: Palette,
     now: i64,
