@@ -34,23 +34,25 @@ impl BenchSession {
         if !self.name.is_empty() {
             return self.name.full().to_string();
         }
-        match self.plan.as_deref().filter(|p| !p.is_empty()) {
+        match self.plan.as_deref() {
             Some(p) => p.to_string(),
             None => self.target.rsplit('/').next().unwrap_or("").to_string(),
         }
     }
 
     /// One entry of `bench.sessions`, field by field: a figure or name of the wrong type is a
-    /// blank one, so an odd field does not drop the session. Only a non-object is no session.
+    /// blank one, so an odd field does not drop the session. The record writes a session with no
+    /// plan as plan `-`, phase `-/-`: both are blank here. Only a non-object is no session.
     fn read(v: &Value) -> Option<Self> {
         let o = v.as_object()?;
         let text = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
+        let known = |k: &str| text(k).filter(|s| !s.trim_matches(['-', '/']).is_empty());
         let num = |k: &str| o.get(k).and_then(Value::as_f64);
         Some(Self {
             target: text("target").unwrap_or_default(),
-            plan: text("plan"),
+            plan: known("plan"),
             name: Shown::default(),
-            phase: text("phase"),
+            phase: known("phase"),
             prs_merged: num("prs_merged"),
             working_h: num("working_h"),
             waiting_h: num("waiting_h"),
@@ -74,7 +76,7 @@ pub fn sessions(rec: &Value) -> Vec<BenchSession> {
         .map(|a| a.iter().filter_map(BenchSession::read).collect())
         .unwrap_or_default();
     for s in &mut ss {
-        if let Some(p) = s.plan.as_deref().filter(|p| !p.is_empty()) {
+        if let Some(p) = s.plan.as_deref() {
             s.name = Shown::name(&crate::plans::named(&crate::plans::path(p)));
         }
     }
@@ -240,6 +242,13 @@ mod tests {
         assert!(
             sessions(&json!({})).is_empty(),
             "a record with no bench has no sessions"
+        );
+        let dashed = sessions(&json!({"bench": {"sessions": [
+            {"target": "a/b:1", "plan": "-", "phase": "-/-"}]}}));
+        assert_eq!(
+            (dashed[0].what().as_str(), &dashed[0].phase),
+            ("b:1", &None),
+            "the record's dashes are no plan and no phase"
         );
         let odd = sessions(&json!({"bench": {"sessions": [
             {"target": "a/b:1", "phase": null, "working_h": "n/a", "plan": 4, "cost_usd": 2.0}, 7]}}));

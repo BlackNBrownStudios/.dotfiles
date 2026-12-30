@@ -3,7 +3,7 @@
 //! charts. Described once: hub-tui `pagedraw.rs` and agent-web `page.js` draw it. Every figure is
 //! the record's as written, or `boards`' count of it.
 
-use chrono::{DateTime, NaiveDate};
+use chrono::NaiveDate;
 use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
@@ -32,7 +32,7 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
     let mut out = vec![Section {
         id: "day",
         head: Some(day_head(rec, now)),
-        parts: figures(rec),
+        parts: figures(rec, now),
     }];
     let ss = log_bench::sessions(rec);
     if !ss.is_empty() {
@@ -51,7 +51,7 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
 fn day_head(rec: &Value, now: i64) -> Head {
     let date = rec["date"].as_str().unwrap_or("");
     let gathered = rec["gathered_at"].as_str().unwrap_or("");
-    let at = DateTime::parse_from_rfc3339(gathered).map(|t| t.timestamp());
+    let at = crate::fleet::ts(gathered);
     let live = rec["live"].as_bool().unwrap_or(false);
     let mut says = if live {
         format!(
@@ -72,7 +72,7 @@ fn day_head(rec: &Value, now: i64) -> Head {
     if !unread.is_empty() {
         says += &format!("  {}: {}", crate::reading::NOT_READ, unread.join(", "));
     }
-    let late = live && at.is_ok_and(|t| now - t > LATE_SECS);
+    let late = live && at.is_some_and(|t| now - t > LATE_SECS);
     Head::new(
         "Day",
         Tone::warn_if(late || !unread.is_empty(), Tone::Plain),
@@ -87,14 +87,14 @@ fn weekday(date: &str) -> String {
 }
 
 /// The tiles, the bench's headline, the fleet's counts and its holds.
-fn figures(rec: &Value) -> Vec<Part> {
+fn figures(rec: &Value, now: i64) -> Vec<Part> {
     let mut out = vec![tiles(rec)];
     out.extend(Part::lines(
         [rec["bench"]["headline"].as_str().unwrap_or("")],
         Tone::Dim,
     ));
     if let Some(f) = rec["fleet"].as_object() {
-        out.extend(fleet_lines(f));
+        out.extend(fleet_lines(f, now));
     }
     out.push(Part::Keys {
         keys: "[ ] day   t today",
@@ -137,7 +137,7 @@ fn tiles(rec: &Value) -> Part {
 }
 
 /// The fleet's session counts and unity runs, then one warn line per resource hold.
-fn fleet_lines(f: &serde_json::Map<String, Value>) -> Vec<Part> {
+fn fleet_lines(f: &serde_json::Map<String, Value>, now: i64) -> Vec<Part> {
     let runs = f.get("unity_runs").and_then(Value::as_i64).unwrap_or(0);
     let counts = fleet_counts(f).join(" ");
     let mut out = vec![Part::line(
@@ -150,13 +150,11 @@ fn fleet_lines(f: &serde_json::Map<String, Value>) -> Vec<Part> {
         .into_iter()
         .flatten()
     {
-        let since = h["since"]
-            .as_str()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok());
+        let since = h["since"].as_str().and_then(crate::fleet::ts);
         let text = format!(
             "HOLD {} since {} by {}",
             h["resource"].as_str().unwrap_or(""),
-            since.map_or("?".into(), |t| t.format("%H:%M").to_string()),
+            since.map_or("?".into(), |t| clock(t, now)),
             h["by"].as_str().unwrap_or("")
         );
         out.push(Part::line(&text, Tone::Warn));
