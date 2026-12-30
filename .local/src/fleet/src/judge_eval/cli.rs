@@ -5,9 +5,10 @@
 //! [`prompts_page`] are what hub-core reads in process.
 
 use super::collect::{collect, registry};
+use super::said::say;
 use super::score::{tern, Build, Params, Sources};
 use super::{ask, calls_json, kpi, text, Confs, TOOL};
-use crate::call::{answer, say};
+use crate::call::answer;
 use crate::json::Value;
 
 /// What `--help` prints.
@@ -46,7 +47,8 @@ fn params(src: Vec<(String, String)>, nverdicts: usize) -> Result<Params, String
         .parse()
         .map_err(|_| "could not read agent-ask's settings".to_string())?;
     let env = crate::ask::sys::Env::load(crate::ask::sys::CONF)?;
-    let live = crate::ask::delay::live(&env)
+    let say_rule = &mut |e: String| say(&format!("agent-ask: {e}"));
+    let live = crate::ask::delay::live_with(&env, &crate::ask::delay::demoted(&env), say_rule)
         .delay
         .iter()
         .map(|c| format!("{}@{}", c.rule, c.level))
@@ -105,7 +107,7 @@ fn read(
     nverdicts: usize,
 ) -> Result<(Params, Sources), i32> {
     load(confs, src, want, nverdicts).map_err(|(rc, e)| {
-        e.lines().for_each(|l| say(TOOL, l));
+        e.lines().for_each(|l| say(l));
         rc
     })
 }
@@ -116,14 +118,28 @@ pub fn report_json(dir: &std::path::Path) -> Result<String, String> {
     let confs = Confs::at(dir);
     let src = registry(&confs);
     let agents: Vec<String> = src.iter().map(|(l, _)| l.clone()).collect();
-    let (p, sources) = load(&confs, src, &agents, VERDICTS).map_err(|(_, e)| e.replace('\n', ": "))?;
-    Ok(Build::new(sources, &p).report(&agents, false, None).to_json())
+    let (read, said) = super::said::kept(|| load(&confs, src, &agents, VERDICTS));
+    let (p, sources) = read.map_err(|(_, e)| {
+        // On a report that reads, what judge-eval said stays unshown, as the child's stderr was.
+        std::iter::once(e.replace('\n', ": "))
+            .chain(said)
+            .collect::<Vec<_>>()
+            .join(": ")
+    })?;
+    Ok(Build::new(sources, &p)
+        .report(&agents, false, None)
+        .to_json())
 }
 
 /// `judge-eval prompts <lane>` over the runner confs in `dir`: the page and each problem, what
 /// hub-core's lane page shows in process.
 pub fn prompts_page(dir: &std::path::Path, lane: &str) -> (String, Vec<String>) {
-    super::prompts::page(&Confs::at(dir), lane)
+    let ((page, mut errors), said) =
+        super::said::kept(|| super::prompts::page(&Confs::at(dir), lane));
+    if !errors.is_empty() {
+        errors.extend(said); // a page with a problem shows what else judge-eval said, as its stderr did
+    }
+    (page, errors)
 }
 
 /// Prints `out` (a closed pipe is no error): exit 0, else 1.
@@ -131,7 +147,7 @@ pub(super) fn print(out: &str) -> i32 {
     match answer(out.trim_end_matches('\n')) {
         Ok(()) => 0,
         Err(e) => {
-            say(TOOL, &e);
+            say(&e);
             1
         }
     }
@@ -141,7 +157,7 @@ pub(super) fn print(out: &str) -> i32 {
 /// one is wrong, said.
 fn flags(args: &[String], agents: &[String]) -> Option<(Vec<String>, bool, Option<u64>, bool)> {
     let no = |m: String| {
-        say(TOOL, &m);
+        say(&m);
         None
     };
     let (mut want, mut any, mut days, mut json) = (Vec::new(), false, None, false);
@@ -205,7 +221,7 @@ fn kpi(args: &[String]) -> i32 {
         [] => false,
         [j] if j == "--json" => true,
         _ => {
-            say(TOOL, "usage: judge-eval kpi [--json]");
+            say("usage: judge-eval kpi [--json]");
             return 2;
         }
     };

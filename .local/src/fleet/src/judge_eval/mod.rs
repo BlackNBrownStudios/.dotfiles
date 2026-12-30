@@ -10,6 +10,7 @@ pub mod cli;
 mod collect;
 mod kpi;
 mod prompts;
+mod said;
 mod score;
 mod text;
 
@@ -229,9 +230,7 @@ pub(crate) fn calls_where(
 
 /// `calls_where` against the lease record this machine holds.
 pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
-    calls_where(confs, lanes, lease_holder, &mut |m| {
-        crate::call::say(TOOL, &m)
-    })
+    calls_where(confs, lanes, lease_holder, &mut |m| said::say(&m))
 }
 
 /// Those of `lanes` no lease holds: every machine makes their calls.
@@ -291,13 +290,10 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     }
     let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
-        crate::call::say(
-            TOOL,
-            &format!(
-                "{bad} lines of {}* are not JSON objects, so they were skipped",
-                log.display()
-            ),
-        );
+        said::say(&format!(
+            "{bad} lines of {}* are not JSON objects, so they were skipped",
+            log.display()
+        ));
     }
     Ok(v.to_json())
 }

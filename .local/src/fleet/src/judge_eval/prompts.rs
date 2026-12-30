@@ -7,8 +7,8 @@
 //! where its input is built. A PROMPT file that cannot be read, or a lane with no PROMPT, is an
 //! error (exit 1), never a skipped lane.
 
-use super::{colon_list, Confs, TOOL};
-use crate::call::say;
+use super::said::say;
+use super::{colon_list, Confs};
 use crate::ere::Ere;
 use crate::prompt::{blob_sha, expand};
 use crate::text::{cat, or_none};
@@ -74,13 +74,10 @@ pub fn run(args: &[String]) -> i32 {
         .filter(|a| ["SCORE", "PROMPT"].iter().any(|k| confs.sets(a, k)))
         .collect();
     if lanes.is_empty() {
-        say(
-            TOOL,
-            &format!(
-                "no runner conf in {} names a SCORE or a PROMPT",
-                confs.dir().display()
-            ),
-        );
+        say(&format!(
+            "no runner conf in {} names a SCORE or a PROMPT",
+            confs.dir().display()
+        ));
         return 1;
     }
     let mut want = Vec::new();
@@ -89,11 +86,11 @@ pub fn run(args: &[String]) -> i32 {
             continue;
         }
         if a.starts_with('-') {
-            say(TOOL, USAGE);
+            say(USAGE);
             return 2;
         }
         if !lanes.contains(a) {
-            say(TOOL, &format!("no lane '{a}' (lanes: {})", lanes.join(" ")));
+            say(&format!("no lane '{a}' (lanes: {})", lanes.join(" ")));
             return 2;
         }
         want.push(a.clone());
@@ -103,14 +100,14 @@ pub fn run(args: &[String]) -> i32 {
     }
     let (ctx, note) = Ctx::from_env();
     if let Some(n) = note {
-        say(TOOL, &n);
+        say(&n);
     }
     let mut rc = 0;
     for a in &want {
         let (text, errs) = lane(&confs, &ctx, a);
         let _ = std::io::stdout().lock().write_all(text.as_bytes());
         for e in &errs {
-            say(TOOL, e);
+            say(e);
         }
         if !errs.is_empty() {
             rc = 1;
@@ -146,7 +143,10 @@ impl Ctx {
                 Err(e) => (Vec::new(), Some(format!("no call sites are read: {e}"))),
             }
         } else {
-            (colon_list(&set).into_iter().map(PathBuf::from).collect(), None)
+            (
+                colon_list(&set).into_iter().map(PathBuf::from).collect(),
+                None,
+            )
         };
         let ctx = Ctx {
             hard_stops: agent_core::shlib::judge_words("HARD_STOPS"),

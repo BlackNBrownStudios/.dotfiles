@@ -5,8 +5,8 @@
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
 use super::{
-    answer, check, deliver, judge, learn, pause, post, relay, reopen, settle, state, trace,
-    view, EX_BAD_CALL,
+    answer, check, deliver, judge, learn, pause, post, relay, reopen, settle, state, trace, view,
+    EX_BAD_CALL,
 };
 
 fn env() -> Result<Env, String> {
@@ -100,4 +100,3 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         op => Err(format!("no op {op}")),
     }
 }
-

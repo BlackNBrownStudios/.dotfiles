@@ -3,10 +3,10 @@
 //! `--ask` posting one approval ask per candidate).
 
 use super::cli::{ask_report, print};
+use super::said::say;
 use super::score::tern;
 use super::text::{cut, lpad, p, pad};
 use super::{Confs, TOOL};
-use crate::call::say;
 use crate::clock;
 use crate::json::{sort_by, Value};
 use crate::queue::asktool::Post;
@@ -41,7 +41,7 @@ fn count(w: Option<&String>) -> Option<u64> {
 
 /// Says `m`, exit 2.
 fn refuse(m: &str) -> i32 {
-    say(TOOL, m);
+    say(m);
     2
 }
 
@@ -77,7 +77,11 @@ pub fn log(args: &[String]) -> i32 {
     };
     // `would-answer` is said as `would answer`.
     let said = said.replacen('-', " ", 1);
-    let rows: Vec<Value> = r.at("agents").items().first().map_or(&[][..], |a| a.at("verdicts").items())
+    let rows: Vec<Value> = r
+        .at("agents")
+        .items()
+        .first()
+        .map_or(&[][..], |a| a.at("verdicts").items())
         .iter()
         .filter(|v| match said.as_str() {
             "" => true,
@@ -108,15 +112,33 @@ fn log_row(v: &Value) -> String {
         _ => tern(at.truthy(), at.text(), "-".into()),
     };
     let kind = tern(t("type").is_empty(), t("rule"), t("type"));
-    let rule = tern(t("rule").is_empty(), String::new(), format!("{}: ", t("rule")));
-    let quote = tern(t("evidence").is_empty(), String::new(), format!("  \"{}\"", t("evidence")));
+    let rule = tern(
+        t("rule").is_empty(),
+        String::new(),
+        format!("{}: ", t("rule")),
+    );
+    let quote = tern(
+        t("evidence").is_empty(),
+        String::new(),
+        format!("  \"{}\"", t("evidence")),
+    );
     let raised = tern(v.at("level_raised").truthy(), " (raised)", "");
     let human = tern(v.at("human_only").truthy(), "  human-only", "");
     [
-        format!("{when}  {}  {kind}  {}  you: {}  {}", t("project"), t("said"), cut(v.at("you"), 40), t("score")),
+        format!(
+            "{when}  {}  {kind}  {}  you: {}  {}",
+            t("project"),
+            t("said"),
+            cut(v.at("you"), 40),
+            t("score")
+        ),
         format!("    {}", cut(v.at("question"), 100)),
         format!("    {rule}{}{quote}", t("reason")),
-        format!("    level {}{raised}{human}  call {}", or("level", "-"), or("call", "-")),
+        format!(
+            "    level {}{raised}{human}  call {}",
+            or("level", "-"),
+            or("call", "-")
+        ),
     ]
     .join("\n")
 }
@@ -174,11 +196,17 @@ pub fn cells(args: &[String]) -> i32 {
         let prec = c.at("precision");
         let lo_hi = format!(" [{}-{}]", t("precision_lo"), t("precision_hi"));
         [
-            pad(&tern(t("type").is_empty(), "(no type)".into(), t("type")), 24),
+            pad(
+                &tern(t("type").is_empty(), "(no type)".into(), t("type")),
+                24,
+            ),
             pad(&tern(t("level").is_empty(), "-".into(), t("level")), 9),
             lpad(&t("verdicts"), 5),
             lpad(&t("scored"), 7),
-            lpad(&format!("{}{}", p(prec), tern(prec.is_null(), String::new(), lo_hi)), 18),
+            lpad(
+                &format!("{}{}", p(prec), tern(prec.is_null(), String::new(), lo_hi)),
+                18,
+            ),
             lpad(&t("pending"), 5),
             lpad(tern(c.at("live").truthy(), "yes", "no"), 5),
             lpad(&t("audited"), 8),
@@ -186,7 +214,12 @@ pub fn cells(args: &[String]) -> i32 {
         ]
         .concat()
     });
-    print(&std::iter::once(head).chain(rows).collect::<Vec<_>>().join("\n"))
+    print(
+        &std::iter::once(head)
+            .chain(rows)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// Each level's bar but fleet's: the PROMOTE_BAR_<LEVEL> line of ask-judge.conf, a whole percent.
@@ -217,7 +250,11 @@ fn demoted() -> Result<(Vec<String>, String), String> {
     let opened = crate::ask::delay::live_with(&env, &[], &mut |_| {}).delay;
     let cells = listed
         .into_iter()
-        .filter(|d| opened.iter().any(|c| *d == format!("{}@{}", c.rule, c.level)))
+        .filter(|d| {
+            opened
+                .iter()
+                .any(|c| *d == format!("{}@{}", c.rule, c.level))
+        })
         .collect();
     Ok((cells, env.ctx.s("AGENT_ASK_DEMOTED").to_string()))
 }
@@ -253,18 +290,35 @@ fn statuses(
     let mut out = Vec::new();
     for c in rated.iter().filter(|c| !c.at("live").truthy()) {
         let (ty, level) = (c.at("type").text(), c.at("level").text());
-        let i = levels.iter().position(|l| *l == level).unwrap_or(levels.len());
+        let i = levels
+            .iter()
+            .position(|l| *l == level)
+            .unwrap_or(levels.len());
         let narrow: Vec<&&Value> = levels[..i]
             .iter()
             .filter_map(|l| by(&ty, l))
             .filter(|n| !n.at("live").truthy() && scored(n) > 0.0 && under(n))
             .collect();
-        let mut o = c.fields(&["type", "level", "tp", "fp", "precision", "precision_lo", "precision_hi"]);
+        let mut o = c.fields(&[
+            "type",
+            "level",
+            "tp",
+            "fp",
+            "precision",
+            "precision_lo",
+            "precision_hi",
+        ]);
         let b = bar(c);
         o.put("bar", b.map_or(Value::Null, Value::Num));
-        o.put("demoted", Value::Bool(demoted.contains(&format!("{ty}@{level}"))));
+        o.put(
+            "demoted",
+            Value::Bool(demoted.contains(&format!("{ty}@{level}"))),
+        );
         let (status, why) = if hard.contains(&ty) {
-            ("held", "a hard stop: the human answers it by rule".to_string())
+            (
+                "held",
+                "a hard stop: the human answers it by rule".to_string(),
+            )
         } else {
             judged(c, b, under(c), &narrow, &bar)
         };
@@ -289,19 +343,35 @@ fn judged(
     if let Some(b) = b.filter(|_| !under) {
         if narrow.is_empty() {
             let n = crate::json::num(scored(c));
-            ("candidate", format!("low bound {plo}% past the {}% bar over {n} scored", crate::json::num(b)))
+            (
+                "candidate",
+                format!(
+                    "low bound {plo}% past the {}% bar over {n} scored",
+                    crate::json::num(b)
+                ),
+            )
         } else {
             let open: Vec<String> = narrow
                 .iter()
                 .map(|n| match bar(n) {
                     None => format!("{} (no bar)", n.at("level").text()),
-                    Some(_) => format!("{} (low bound {}%)", n.at("level").text(), n.at("precision_lo").text()),
+                    Some(_) => format!(
+                        "{} (low bound {}%)",
+                        n.at("level").text(),
+                        n.at("precision_lo").text()
+                    ),
                 })
                 .collect();
-            ("held", format!("the row would also open {}, under its bar", open.join(", ")))
+            (
+                "held",
+                format!("the row would also open {}, under its bar", open.join(", ")),
+            )
         }
     } else if b.is_none() {
-        ("held", format!("no bar for {level}: only the human promotes it"))
+        (
+            "held",
+            format!("no bar for {level}: only the human promotes it"),
+        )
     } else if scored(c) == 0.0 {
         ("below", "no scored answers yet".to_string())
     } else {
@@ -398,9 +468,9 @@ pub fn promote(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(e) => {
             if !e.is_empty() {
-                say(TOOL, &e);
+                say(&e);
             }
-            say(TOOL, "could not read the sources or a bar");
+            say("could not read the sources or a bar");
             return 1;
         }
     };
@@ -420,28 +490,31 @@ pub fn promote(args: &[String]) -> i32 {
 fn post_asks(out: &[Value], demote_list: &str) -> i32 {
     let asked = asked();
     let (mut posted, mut failed) = (0, 0);
-    for c in out.iter().filter(|c| c.at("status").as_str() == Some("candidate")) {
+    for c in out
+        .iter()
+        .filter(|c| c.at("status").as_str() == Some("candidate"))
+    {
         let task = format!("{}@{}", c.at("type").text(), c.at("level").text());
         if asked.contains(&task) {
-            say(TOOL, &format!("{task}: already asked"));
+            say(&format!("{task}: already asked"));
             continue;
         }
         match promote_ask(c, demote_list) {
             Ok(id) if !id.is_empty() => {
-                say(TOOL, &format!("{task}: asked {id}"));
+                say(&format!("{task}: asked {id}"));
                 posted += 1;
             }
             r => {
                 if let Err(e) = r {
-                    say(TOOL, &e);
+                    say(&e);
                 }
-                say(TOOL, &format!("{task}: the ask did not post"));
+                say(&format!("{task}: the ask did not post"));
                 failed += 1;
             }
         }
     }
     let fails = tern(failed == 0, String::new(), format!(", {failed} failed"));
-    say(TOOL, &format!("posted {posted} promotion ask(s){fails}"));
+    say(&format!("posted {posted} promotion ask(s){fails}"));
     i32::from(failed > 0)
 }
 
@@ -466,9 +539,18 @@ fn promote_text(out: Vec<Value>) -> String {
         let prec = tern(
             c.at("precision").is_null(),
             "-".to_string(),
-            format!("{}% [{}-{}]", t("precision"), t("precision_lo"), t("precision_hi")),
+            format!(
+                "{}% [{}-{}]",
+                t("precision"),
+                t("precision_lo"),
+                t("precision_hi")
+            ),
         );
-        let bar = tern(c.at("bar").is_null(), "-".to_string(), format!("{}%", t("bar")));
+        let bar = tern(
+            c.at("bar").is_null(),
+            "-".to_string(),
+            format!("{}%", t("bar")),
+        );
         let demoted = tern(c.at("demoted").truthy(), " (demoted)", "");
         [
             pad(&t("type"), 24),
@@ -480,7 +562,10 @@ fn promote_text(out: Vec<Value>) -> String {
         ]
         .concat()
     });
-    std::iter::once(head).chain(rows).collect::<Vec<_>>().join("\n")
+    std::iter::once(head)
+        .chain(rows)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -521,19 +606,46 @@ mod tests {
         assert_eq!(out.len(), 6, "a live cell is no shadow cell");
         assert_eq!(
             status(&out, "nar", "repo"),
-            ("held".into(), "the row would also open self (low bound 23.7%), under its bar".into())
+            (
+                "held".into(),
+                "the row would also open self (low bound 23.7%), under its bar".into()
+            )
         );
-        assert_eq!(status(&out, "nar", "self"), ("below".into(), "low bound 23.7% under the 70% bar".into()));
+        assert_eq!(
+            status(&out, "nar", "self"),
+            ("below".into(), "low bound 23.7% under the 70% bar".into())
+        );
         assert_eq!(
             status(&out, "wide", "repo"),
-            ("candidate".into(), "low bound 86.7% past the 85% bar over 25 scored".into())
+            (
+                "candidate".into(),
+                "low bound 86.7% past the 85% bar over 25 scored".into()
+            )
         );
-        assert_eq!(status(&out, "wide", "fleet"), ("held".into(), "no bar for fleet: only the human promotes it".into()));
-        assert_eq!(status(&out, "gate", "self").1, "a hard stop: the human answers it by rule");
-        assert_eq!(status(&out, "new", "self"), ("below".into(), "no scored answers yet".into()));
-        let wide = out.iter().find(|c| c.at("type").as_str() == Some("wide")).unwrap();
+        assert_eq!(
+            status(&out, "wide", "fleet"),
+            (
+                "held".into(),
+                "no bar for fleet: only the human promotes it".into()
+            )
+        );
+        assert_eq!(
+            status(&out, "gate", "self").1,
+            "a hard stop: the human answers it by rule"
+        );
+        assert_eq!(
+            status(&out, "new", "self"),
+            ("below".into(), "no scored answers yet".into())
+        );
+        let wide = out
+            .iter()
+            .find(|c| c.at("type").as_str() == Some("wide"))
+            .unwrap();
         assert!(wide.at("demoted").truthy());
         let text = promote_text(out);
-        assert!(text.lines().nth(1).unwrap().starts_with("wide"), "a candidate leads: {text}");
+        assert!(
+            text.lines().nth(1).unwrap().starts_with("wide"),
+            "a candidate leads: {text}"
+        );
     }
 }
