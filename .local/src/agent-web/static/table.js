@@ -441,7 +441,7 @@ const tblExpanded = new Set();
 function tblStamp(table) {
   const [head, ...rows] = table.rows, heads = [...(head?.cells || [])];
   if (!heads.some((h) => h.dataset.role === "lead")) return;
-  const card = false; // NEGATIVE CONTROL, reverted next commit
+  const card = isPhone();
   table.classList.add("tphone");
   table.classList.toggle("kb-rowcards", card);
   head.dataset.phone = "head";
