@@ -367,7 +367,6 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
         .filter_map(|l| l.split_once(':').map(|(n, _)| n.to_string()))
         .collect();
     let home = std::env::var("HOME").unwrap_or_default();
-    let unquote = |s: String| s.replace(['"', '\''], "");
     let confs: Vec<(PathBuf, String)> = live::confs()
         .into_iter()
         .map(|c| {
@@ -378,12 +377,13 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
     let mut reach = Vec::new();
     for n in names {
         for (c, text) in &confs {
-            let named = unquote(live::conf_value(text, "NAME").unwrap_or_default());
+            let mut kv = live::conf_kv(text, &["NAME", "COMMAND"]);
+            let named = kv.remove("NAME").unwrap_or_default();
             if named != n && c.file_stem().is_none_or(|s| s.to_string_lossy() != n) {
                 continue;
             }
             reach.extend(repo_path(c));
-            let cmd = unquote(live::conf_value(text, "COMMAND").unwrap_or_default());
+            let cmd = kv.remove("COMMAND").unwrap_or_default();
             for w in cmd.split_whitespace() {
                 let w = w.replace("${HOME}", &home).replace("$HOME", &home);
                 let w = w
