@@ -373,11 +373,16 @@ rerun_item() {
   printf 'closed_reason: superseded: the PR changed\ncontext: A protected file is one. (change bbbbbbbbbbbb of o/r#9)\n' >> "$d/pc3.md"
   row game agent gm-20 "- [ ] feat(game): waits on the PR $T #ask/pc1/approve <!-- id:gm-20 -->"
   row game agent gm-21 "- [ ] feat(game): no newer ask $T #ask/pc3/approve <!-- id:gm-21 -->"
+  # NEGATIVE CONTROL: a newer ask on file moves no row whose ask was cancelled for another reason (here moot).
+  ask pc4 cancelled '' approval '' ''
+  printf 'closed_reason: moot: the PR changes no protected file now\ncontext: A protected file is one. (change cccccccccccc of o/r#8)\nsuccessor_fixture: pc2\n' >> "$d/pc4.md"
+  row game agent gm-22 "- [ ] feat(game): file dropped $T #ask/pc4/approve <!-- id:gm-22 -->"
   run settle_answered_gates
   assert_success
   rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   grep -q '^- \[ \] feat(game): waits on the PR .*#ask/pc2/approve <!-- id:gm-20 -->' <<<"$rows" || fail "$rows"
   grep -q 'moved game row gm-20 from #ask/pc1/approve to ask pc2: ask pc1 was superseded by it' "$FLEET_DISPATCH_JOURNAL"
+  grep -qxF -- '- [ ] feat(game): file dropped #tier/1 <!-- id:gm-22 -->' <<<"$rows" || fail "$rows"
   # NEGATIVE CONTROL: before ar-12346 each was posed again word for word, old content and all (o8CpZL), an ask no yes could answer.
   run grep -F 'Re-posed by fleet-dispatch' "$NOTES_FIXTURE/calls.log"
   assert_failure
