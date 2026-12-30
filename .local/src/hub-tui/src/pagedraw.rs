@@ -135,6 +135,13 @@ impl Draw<'_> {
         }
     }
 
+    /// Parts that belong to no section: the lines under a head some other page draws.
+    pub fn parts_lines(&self, parts: &[Part]) -> Vec<Line<'static>> {
+        let mut out = vec![];
+        self.parts(parts, &mut out);
+        out
+    }
+
     fn part(&self, part: &Part, out: &mut Vec<Line<'static>>) {
         match part {
             Part::Line { runs } => out.push(self.line(self.runs(runs))),

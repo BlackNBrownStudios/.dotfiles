@@ -6,6 +6,7 @@ use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
 mod feed_counts;
+mod figures;
 mod held;
 mod pile;
 mod promote;

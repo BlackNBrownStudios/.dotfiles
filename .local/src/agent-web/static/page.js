@@ -29,7 +29,8 @@ function viewCell(c, col) {
   const cls = [col.num ? "n" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
-  const v = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
+  const t = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
+  const v = c.href ? `<a href="${esc(c.href)}">${t}</a>` : t;
   return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}</td>`;
 }
 
