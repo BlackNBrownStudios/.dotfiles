@@ -619,6 +619,27 @@ mod tests {
     }
 
     #[test]
+    fn a_build_run_waiting_on_the_host_build_lock_reads_build() {
+        // ar-12310, 2026-12-30 lab/dotfiles-agent-8: a background build-run sat in flock on the host's
+        // build slot, its cargo not yet started, and the row read "background shell is not a gate or test".
+        let waiting = [
+            "/usr/bin/bash /home/u/.local/bin/build-run cargo test -p fleet --lib",
+            "flock -E 75 5",
+            "sleep 60",
+        ];
+        assert_eq!(wait_of(&waiting, GATES, TIME_USE_CONF), Some("build"));
+        // once the slot is taken its cargo test runs below it and reads test, as any test run does
+        let running = [waiting[0], "cargo test -p fleet --lib"];
+        assert_eq!(wait_of(&running, GATES, TIME_USE_CONF), Some("test"));
+        // negative controls: the flock and sleep alone, and a read of the script, are no wait
+        assert_eq!(wait_of(&waiting[1..], GATES, TIME_USE_CONF), None);
+        assert_eq!(
+            wait_of(&["less /home/u/.local/bin/build-run"], GATES, TIME_USE_CONF),
+            None
+        );
+    }
+
+    #[test]
     fn live_wait_reads_a_job_below_its_wrappers_and_only_by_a_conf_line() {
         // ar-41, 2026-11-04 agent-29: scripts/test/run.sh under `timeout -k .. | tail | cut` read
         // "background shell is not a gate or test"; agent-36: derive.sh's unity-method.sh. Which
