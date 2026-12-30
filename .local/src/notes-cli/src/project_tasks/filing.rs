@@ -958,7 +958,8 @@ pub(super) fn file_via(
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
-    let dup_id = dup_target(&how.how, as_is, pass.linked(), &dest.base, &line);
+    let own = origin_item(&line.text).map_or_else(Vec::new, |i| crate::gate::rows_worked(p, &i));
+    let dup_id = dup_target(&how.how, as_is, pass.linked(), &dest.base, &line, &own);
     let spec = RowSpec::of(&how.how, &details, as_is);
     let (new_dest, written) = match (dup_id.as_deref(), spec) {
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,

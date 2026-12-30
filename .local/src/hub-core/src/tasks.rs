@@ -21,11 +21,11 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 /// The chip that lists each project's open rows as a tree, epic, story, subtask.
 pub const TREE: &str = "tree";
 
-/// The chip that lists every open agent row, what `Totals::board` counts and the bar shows.
+/// The chip that lists every agent row nobody has started, what `Totals::board` counts and the bar shows.
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{GROUPS, NEXT, ON_DATE, ON_WORK, ON_YOU, STUCK, WORKING};
+use agent_core::board_count::{unstarted, BLOCKED, GROUPS, READY, SCHEDULED, STARTED};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -173,8 +173,8 @@ pub struct Row {
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
     /// place, a board row's rank), the minutes in its state and running, what it waits on (an
-    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
-    /// done item's close status, how a board row would start, and a line's kept answer.
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item and
+    /// why it is stuck (`QueueRow::state_why`), a done item's close status, how a board row would start, and a line's kept answer.
     #[serde(skip_deserializing)]
     pub order: Option<u64>,
     #[serde(skip_deserializing)]
@@ -187,6 +187,8 @@ pub struct Row {
     pub ci: Option<String>,
     #[serde(skip_deserializing)]
     pub stuck: Option<String>,
+    #[serde(skip)]
+    pub stuck_why: Option<Shown>,
     #[serde(skip_deserializing)]
     pub status: Option<String>,
     #[serde(skip_deserializing)]
@@ -361,6 +363,11 @@ impl Row {
         self.who() == OWNERS[1] && self.state != "done" && !self.is_epic()
     }
 
+    /// An agent-board row nobody has started: the one open count ([`agent_core::board_count::unstarted`]).
+    pub fn unstarted(&self) -> bool {
+        self.on_agent_board() && unstarted(&self.state, self.group.as_ref())
+    }
+
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
@@ -473,32 +480,27 @@ impl crate::table::Row for Row {
         "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
         "lands",
     ];
-    // The human's open tasks (the view Board opens on); every open agent task, then the six groups
+    // The human's open tasks (the view Board opens on); every open agent task, then the groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, WORKING, NEXT, ON_YOU, ON_WORK, ON_DATE, STUCK, "epics", TREE, "done",
+        "mine", OPEN_ROWS, READY, BLOCKED, SCHEDULED, STARTED, "epics", TREE, "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
         (
             OPEN_ROWS,
-            "every open agent task: the next six add up to it",
+            "every agent task nobody has started: the next three add up to it",
         ),
-        (WORKING, "a session is on it, or its PR is open"),
         (
-            NEXT,
+            READY,
             "nothing is in its way: it starts when a machine has room",
         ),
         (
-            ON_YOU,
-            "it waits on your answer, a secret from you or your start",
+            BLOCKED,
+            "it waits on your answer, another task, a PR, a file or a hold",
         ),
-        (ON_WORK, "it waits on another task, a PR, a file or a hold"),
-        (ON_DATE, "it starts by itself on that day"),
-        (
-            STUCK,
-            "what it waits on can never happen: it starts only when you say so",
-        ),
+        (SCHEDULED, "it starts by itself on that day"),
+        (STARTED, "a session is on it, or its PR is open"),
         ("epics", "the open epics, each with its open and done tasks"),
         (
             TREE,
@@ -507,7 +509,7 @@ impl crate::table::Row for Row {
         ("done", "closed tasks, newest first"),
     ];
     const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[(ON_YOU, crate::vocab::Level::Warn)];
+        &[(BLOCKED, crate::vocab::Level::Warn)];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
@@ -585,7 +587,7 @@ impl crate::table::Row for Row {
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            OPEN_ROWS => self.on_agent_board(),
+            OPEN_ROWS => self.unstarted(),
             "epics" => self.is_epic(),
             // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
             TREE => self.state != "done",
@@ -828,7 +830,7 @@ impl Feed {
         feed.chain(self.uncounted()).collect()
     }
 
-    /// Why the six groups carry no count, so their missing chips are never read as a clear board.
+    /// Why the groups carry no count, so their missing chips are never read as a clear board.
     pub fn uncounted(&self) -> Option<Shown> {
         let board = self.totals.as_ref()?.board.as_ref()?;
         let why = board.why.as_deref();
@@ -1410,8 +1412,8 @@ mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
-    all, candidate_row, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE,
-    LABELS, PRESET_STAGES, SOURCED,
+    all, candidate_row, finished, preset, queue_row, stage_counts, stage_of, with_queue, Sources,
+    ACTIVE, LABELS, PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;

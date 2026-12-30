@@ -432,7 +432,7 @@ pub(super) fn said(r: state::Said) -> i32 {
 
 /// `id TAB option` for each row of `id TAB options TAB answer` whose answer names exactly one of
 /// the options (an answer typed in a session has its `in session: ` stamp dropped first).
-pub(super) fn picks(rows: &str) -> String {
+pub(crate) fn picks(rows: &str) -> String {
     let mut out = String::new();
     for row in rows.lines() {
         let mut cells = row.splitn(3, '\t');

@@ -43,11 +43,14 @@ function viewCell(c, col) {
 }
 
 const VIEW_ROW = { total: "allrow", sel: "sel" };
-// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets.
+// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets,
+// a row that stands for a record its key (the tab's click acts on it), and a row that moves in the
+// table's drag order the shared drag (table.js tblDrag).
 function viewRow(r, cols, order) {
   const go = r.go ? ` data-vk="${esc(r.go.key)}" data-vv="${esc(r.go.pick)}" data-vhow="${r.go.how}"` : "";
+  const key = r.key ? ` data-key="${esc(r.key)}"${r.drag ? tblDragRow(r.key) : ""}` : "";
   // A row a click acts on reads as one (app.css tr.click).
-  const cls = [VIEW_ROW[r.kind], r.go && "click"].filter(Boolean).join(" ");
+  const cls = [VIEW_ROW[r.kind], (r.go || r.key) && "click"].filter(Boolean).join(" ");
   const cells = order.map((i) => {
     let td = viewCell(r.cells[i], cols[i]);
     if (i === order[0] && (r.depth || r.opens != null)) {
@@ -56,21 +59,22 @@ function viewRow(r, cols, order) {
     }
     return td;
   }).join("");
-  return `<tr${go}${cls ? ` class="${cls}"` : ""}>${cells}</tr>`;
+  return `<tr${go}${cls ? ` class="${cls}"` : ""}${key}>${cells}</tr>`;
 }
 
 // A table's labels for tblHead. Its columns are drawn in the description's order (a cut puts its
 // key column first), each one the view's summary carries.
 const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : ""]]));
 
-// A table's rows under its head, or its empty words, then what it leaves out.
-function viewRows(t) {
+// A table's rows under its head, or its empty words, then what it leaves out. `under(r, n)` is
+// what the tab draws below a row across its n columns (an opened row's detail).
+function viewRows(t, under = () => "") {
   const more = t.more ? `<div class="muted more">${esc(shownFull(t.more))}</div>` : "";
   if (!t.rows.length && t.empty) return t.view ? tblEmpty(t.view, shownFull(t.empty), "panel muted") : `<div class="panel muted">${esc(shownFull(t.empty))}</div>`;
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
   const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
-  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
+  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order) + under(r, order.length)), "", { tail: more, id: has ? "" : t.id });
 }
 
 // A head's tone as secHead's level (warn and bad colour it), and its says line under it.

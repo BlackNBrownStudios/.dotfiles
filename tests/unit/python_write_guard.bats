@@ -112,7 +112,7 @@ denied() { assert_output --partial 'python-write-guard: '; }
   done
   run decision $'python3 - <<EOF\nimport os\np = os.path.expanduser("~/.config/gh/hosts.yml")\ns = open(p).read()\nopen(p, "w").write(s.replace("a", "b"))\nEOF'
   denied
-  # A budget file (CLAUDE.md, SKILL.md, memory, lessons) passes: context-budget-guard only warns on an Edit of one (ar-11899).
+  # A budget file (CLAUDE.md, SKILL.md, memory, lessons) passes: agent-core context-guard only warns on an Edit of one (ar-11899).
   for p in /w/CLAUDE.md /w/sub/AGENTS.md /w/s/SKILL.md /w/p/memory/a.md /h/.agent/lessons/dotfiles.md \
     /w/.github/workflows.yml /w/.envrc /w/docs/env.md; do
     run decision "python3 -c 'open(\"$p\", \"w\").write(\"hello\")'"

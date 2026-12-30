@@ -87,10 +87,10 @@ CLAUDE_CODE_EXTRA_BODY            # arbitrary JSON merged into every request; no
 CLAUDE_CODE_SESSION_ID            # identity of the session, no routing effect
 CLAUDE_CODE_SESSION_KIND          # bg for a claude daemon session (wind-down.sh finds one by CLAUDE_JOB_DIR, not this), no routing effect
 CLAUDE_CODE_SESSION_ATTENDED      # 1 when a human is attached; agent-ask reads it, no routing effect
-CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; claude_launch_env (claude-telemetry.sh) drops it on launch, no routing effect
-CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; claude_launch_env (claude-telemetry.sh) drops it on launch, no routing effect
-CLAUDE_CODE_MESSAGING_SOCKET      # the local inter-session message socket, not a model endpoint; claude_launch_env drops it
-CLAUDE_CODE_MESSAGING_TOKEN       # auth for that local socket only, not a model credential; claude_launch_env drops it
+CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; the launch-line prefix (core_cli/telemetry.rs) drops it on launch, no routing effect
+CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; the launch-line prefix (core_cli/telemetry.rs) drops it on launch, no routing effect
+CLAUDE_CODE_MESSAGING_SOCKET      # the local inter-session message socket, not a model endpoint; the launch-line prefix drops it
+CLAUDE_CODE_MESSAGING_TOKEN       # auth for that local socket only, not a model credential; the launch-line prefix drops it
 CLAUDE_CODE_ENTRYPOINT            # how claude was started (cli, sdk); caller.rs tells a headless run by it, no routing effect
 CLAUDE_CODE_EXECPATH              # the running claude binary, no routing effect
 CLAUDE_CODE_ENABLE_TELEMETRY      # observability only

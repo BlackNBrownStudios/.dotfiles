@@ -6,7 +6,7 @@ The agent session layer, with no UI: every fact about a live Claude or Codex ses
 
 A pane is a Claude agent when its process tree contains a pid that has a `~/.claude/sessions/<pid>.json` file. This works even where tmux reports `pane_current_command` as the Claude version string rather than `claude` (observed on macOS). The process tree comes from `ps -axo pid=,ppid=` (portable across macOS/BSD and Linux/procps; macOS has no `/proc`), and all parsing is pure Rust, so behaviour is identical on both.
 
-Sessions are split across tmux servers, one per socket (`hub`, `lab`, ... see `../tmux/servers.sh`). A bare `tmux` only reaches the server `$TMUX` points at, or the `default` socket from outside tmux, which is not used here. So every live socket in the tmux socket dir is listed and called with `tmux -L <server>`, and a target is named `<server>/<session>:<window>`.
+Sessions are split across tmux servers, one per socket (`hub`, `lab`, ... see `tmx`, `../fleet/src/tmx/`). A bare `tmux` only reaches the server `$TMUX` points at, or the `default` socket from outside tmux, which is not used here. So every live socket in the tmux socket dir is listed and called with `tmux -L <server>`, and a target is named `<server>/<session>:<window>`.
 
 `agent::collect` returns one `Agent` per live session; `collect_all` adds a row per `claude-acct park` ledger in `~/.agent/parked` whose session has no live claude and puts the attached sessions first. `collect_read` also returns the read's gaps (a live tmux server's `list-panes`, `ps`, or a live claude's session file that failed), so a caller never reads a missing session as gone.
 
