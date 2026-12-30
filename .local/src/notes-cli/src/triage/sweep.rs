@@ -153,7 +153,7 @@ impl Pass {
         // A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox.
         let ok = !self.only.is_empty() || self.answer_looks(ob, seen);
         ob.retain(|o| jstr(o.get("look")).is_empty());
-        self.drop_validated(ob, seen);
+        let ok = self.drop_validated(ob, seen) && ok;
         self.move_tagged(ob, seen, missed) && ok
     }
 
@@ -185,8 +185,8 @@ impl Pass {
     }
 
     /// A `check(validate): ...` line whose validate item is already live or done is dropped
-    /// before a `#p:` tag moves it onto a sheet.
-    fn drop_validated(&mut self, ob: &mut Vec<Value>, seen: &Seen) {
+    /// before a `#p:` tag moves it onto a sheet. False when one could not be checked or dropped.
+    fn drop_validated(&mut self, ob: &mut Vec<Value>, seen: &Seen) -> bool {
         let only = self.only.clone();
         let cands: Vec<Line> = ob
             .iter()
@@ -194,17 +194,15 @@ impl Pass {
             .filter(|o| !seen.has("outbox", field(o, "text")))
             .map(|o| line_of("outbox", o))
             .collect();
-        let kept: HashSet<String> = self
-            .drop_validate_lines(cands.clone())
-            .into_iter()
-            .map(|l| l.raw)
-            .collect();
+        let (ok, kept) = self.drop_validate_lines(cands.clone());
+        let kept: HashSet<String> = kept.into_iter().map(|l| l.raw).collect();
         let gone: HashSet<String> = cands
             .into_iter()
             .map(|l| l.raw)
             .filter(|r| !kept.contains(r))
             .collect();
         ob.retain(|o| !gone.contains(field(o, "raw")));
+        ok
     }
 
     /// A `#p:` line that names a project exactly moves with no model and is triaged from that
@@ -283,12 +281,7 @@ impl Pass {
     /// over this sweep's ask cap. A `#p:` tag the human adds meanwhile still moves one.
     fn asked_texts(&self) -> HashSet<String> {
         let mut last: std::collections::HashMap<String, bool> = Default::default();
-        for e in self
-            .events()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| e.from == "outbox")
-        {
+        for e in self.events().into_iter().filter(|e| e.from == "outbox") {
             last.insert(e.text, e.action == "asked");
         }
         let asked = last.into_iter().filter(|(_, a)| *a).map(|(t, _)| t);
@@ -337,7 +330,8 @@ impl Pass {
         mark_lines(&mut all);
         // A line naming a row on a board or a validate item, then the lines a dry run kept an answer for.
         let all = self.leave_row_refs(all);
-        let all = self.drop_validate_lines(all);
+        let (k, all) = self.drop_validate_lines(all);
+        ok &= k;
         let (k, all) = self.intake_replayed(all);
         ok &= k;
         // Typed already: filed as written. A session's follow-up and a `#plan` line go to the model.
@@ -662,7 +656,7 @@ impl Pass {
     /// The outbox line ask `id` was put about, `(raw, text)`; raw is empty when the line has left
     /// the outbox (said), and None (said) when no line was asked about with it.
     fn asked_line(&mut self, id: &str) -> Option<(String, String)> {
-        let events = self.events().unwrap_or_default();
+        let events = self.events();
         let text = events
             .into_iter()
             .filter(|e| e.action == "asked" && e.why.as_deref() == Some(id))

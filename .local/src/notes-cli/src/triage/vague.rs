@@ -184,7 +184,7 @@ impl Pass {
 
     /// The lines put to the human, one per vague `asked` record (of ask `id`, or of every ask).
     pub(super) fn vague_records(&self, id: Option<&str>) -> Vec<Asked> {
-        let ev = self.events().unwrap_or_default();
+        let ev = self.events();
         let r: Vec<_> = ev
             .iter()
             .filter(|e| {

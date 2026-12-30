@@ -68,24 +68,18 @@ impl Pass {
         true
     }
 
-    /// The chain event log's events, none when it is missing; None when a line does not parse.
-    pub(super) fn events(&self) -> Option<Vec<Event>> {
-        let Ok(text) = std::fs::read_to_string(&self.record) else {
-            return Some(Vec::new());
-        };
-        text.lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str::<Event>(l).ok())
-            .collect()
+    /// The chain event log's events, none when it is missing. A line that does not parse is
+    /// skipped, so one torn write never makes every line read as new.
+    pub(super) fn events(&self) -> Vec<Event> {
+        std::fs::read_to_string(&self.record)
+            .map(|t| parse_events(&t))
+            .unwrap_or_default()
     }
 
     /// The chain event log read for the seen map; `since` is the newest change of the binary or route.md.
     pub(super) fn record_seen(&self, since: i64) -> Seen {
         let mut s = Seen::default();
-        let Some(events) = self.events() else {
-            self.say("the chain event log did not parse; every line is asked as new");
-            return s;
-        };
+        let events = self.events();
         let today = chrono::Local::now().format("%F").to_string();
         let mut last: HashMap<String, bool> = HashMap::new();
         for e in events {
@@ -173,8 +167,10 @@ impl Pass {
     }
 
     /// Drop each `check(validate): ...` line whose validate item is live or done in agent-queue.
-    /// A line agent-queue could not answer for is held out of this pass. Returns the rest.
-    pub(super) fn drop_validate_lines(&mut self, lines: Vec<Line>) -> Vec<Line> {
+    /// A line agent-queue could not answer for, or whose drop failed, is held out of this pass
+    /// and fails it (false). Returns the flag and the rest.
+    pub(super) fn drop_validate_lines(&mut self, lines: Vec<Line>) -> (bool, Vec<Line>) {
+        let mut ok = true;
         let mut rest = Vec::new();
         for l in lines {
             if !validate_line(&l) {
@@ -183,7 +179,10 @@ impl Pass {
             }
             match validate_item_why(&l.text, &l.details) {
                 Ok(Some(why)) => {
-                    self.drop_session(&l.from, &l.raw, &l.text, &why);
+                    if !self.drop_session(&l.from, &l.raw, &l.text, &why) {
+                        self.kept += 1;
+                        ok = false;
+                    }
                 }
                 Ok(None) => rest.push(l),
                 Err(why) => {
@@ -192,10 +191,11 @@ impl Pass {
                     ));
                     self.why(&format!("validate: {why}"));
                     self.kept += 1;
+                    ok = false;
                 }
             }
         }
-        rest
+        (ok, rest)
     }
 }
 
@@ -351,6 +351,13 @@ fn refs(t: &str, re: &str) -> Vec<String> {
         .collect()
 }
 
+/// The event log's lines that parse as events; a blank or torn line is skipped.
+fn parse_events(text: &str) -> Vec<Event> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Event>(l).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +457,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("y (was ar-2)", false), ("w (row ar-4)", true)]
         );
+    }
+
+    #[test]
+    fn events_skip_a_torn_line() {
+        let ok = r#"{"ts":"t","action":"asked","from":"outbox","text":"a"}"#;
+        let ev = parse_events(&format!("{ok}\n{{\"ts\":\"t\",\"act\n\n{ok}\n"));
+        assert_eq!(ev.len(), 2);
+        assert_eq!(ev[0].text, "a");
     }
 }
