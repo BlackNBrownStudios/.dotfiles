@@ -54,7 +54,9 @@ FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c
 # ships 5.2.37, which drops a TERM trap that fires between two command substitutions of one command
 # ("unexpected EOF while looking for matching )"), so a test that kills a subject there went red here
 # alone (ar-11808, tests/unit/image_bash.bats). Built in its own stage so lean carries no compiler; the
-# tarball and the concatenated patches are pinned by sha256. A new upstream patch: raise
+# tarball and the concatenated patches are pinned by sha256. They come through ftpmirror.gnu.org, which
+# redirects each request to a GNU mirror, so one slow or down host (ftp.gnu.org) cannot fail the build
+# (ar-12447); the sums make any mirror as good as the origin. A new upstream patch: raise
 # BASH_PATCHES and the patch sum together.
 FROM debian:trixie-slim AS bash
 ARG BASH_PATCHES=20
@@ -63,9 +65,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && printf 'retry = 8\nretry-delay = 15\nretry-all-errors\n' > /root/.curlrc \
     && cd /tmp \
-    && curl -fsSL -O https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz \
+    && curl -fsSL -O https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz \
     && echo '0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba  bash-5.3.tar.gz' | sha256sum -c - \
-    && for i in $(seq -w 1 "$BASH_PATCHES"); do curl -fsSL -O "https://ftp.gnu.org/gnu/bash/bash-5.3-patches/bash53-0$i"; done \
+    && for i in $(seq -w 1 "$BASH_PATCHES"); do curl -fsSL -O "https://ftpmirror.gnu.org/bash/bash-5.3-patches/bash53-0$i"; done \
     && echo '67aa3c11559c91dde818a8466a6a0b312de5f42b0c3f6b90cdd61ec4b7c8fd4d  -' > patches.sum \
     && cat bash53-0* | sha256sum -c patches.sum \
     && tar xf bash-5.3.tar.gz && cd bash-5.3 \
