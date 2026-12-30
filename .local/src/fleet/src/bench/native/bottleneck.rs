@@ -124,7 +124,7 @@ fn samples(t: i64) -> Result<Vec<Value>, String> {
     board::values_in(&progress::Log::at(&progress::dir()).cat(since), "progress")
 }
 
-/// sample.sh `window_stats` over the samples: one row a session.
+/// window_stats over the samples: one row a session.
 fn window(rows: &[Value], t: i64) -> Result<Vec<Value>, String> {
     let since = t - conf::whole("BENCH_WINDOW_H")? * 3600;
     let cap = conf::whole("BENCH_GAP_CAP_MIN")? * 60;

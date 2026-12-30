@@ -71,9 +71,6 @@ agentctl skill	kblab runner skill
 agentctl start	kblab runner start
 agentctl status	kblab runner status
 agentctl stop	kblab runner stop
-agentctl-inbox-triage --change	kblab intake change
-agentctl-inbox-triage --dry-run	kblab intake propose
-agentctl-inbox-triage apply	kblab intake apply
 app-flags set	kblab flag set
 claude-acct move	kblab session move
 claude-acct park	kblab session park
@@ -140,6 +137,9 @@ notes focus mv	kblab note focus-move
 notes focus start	kblab note focus-start
 notes inbox add	kblab note inbox-capture
 notes inbox restore	kblab intake captures-restore
+notes inbox-triage --change	kblab intake change
+notes inbox-triage --dry-run	kblab intake propose
+notes inbox-triage apply	kblab intake apply
 notes knowledge list	kblab knowledge list
 notes knowledge search	kblab knowledge search
 notes knowledge show	kblab knowledge show

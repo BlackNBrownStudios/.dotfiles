@@ -11,7 +11,9 @@ const START: &str = "INBOX-TRIAGE-START";
 const END: &str = "INBOX-TRIAGE-END";
 
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
-/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed).
+/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed), cut at a
+/// word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`) beside the
+/// whole tag the filer carries back (ar-12175). One word wider than `width` is cut at it.
 pub(super) fn clean(s: &str, width: usize) -> String {
     let s = s.replace('\u{2014}', " - ").replace('\u{2026}', "...");
     let s = s.replace('\u{2192}', "->").replace('\u{2190}', "<-");
@@ -23,7 +25,18 @@ pub(super) fn clean(s: &str, width: usize) -> String {
         ' '..='~' => Some(c),
         _ => None,
     };
-    s.chars().filter_map(fold).take(width).collect()
+    let v: Vec<char> = s.chars().filter_map(fold).collect();
+    if v.len() <= width {
+        return v.into_iter().collect();
+    }
+    let mut s: String = v[..width].iter().collect();
+    if v[width] != ' ' {
+        if let Some(i) = s.rfind(' ') {
+            s.truncate(i);
+        }
+    }
+    s.truncate(s.trim_end_matches(' ').len());
+    s
 }
 
 /// The lines between each `INBOX-TRIAGE-START` and the `INBOX-TRIAGE-END` after it (or the end
@@ -91,6 +104,26 @@ impl Pass {
         items: usize,
         label: &str,
     ) -> Result<Vec<String>, i32> {
+        let out = self.call_model(template, vars, items, label, None)?;
+        match answer_lines(&out) {
+            Some(l) => Ok(l.into_iter().map(String::from).collect()),
+            None => Err(self.fail_why(
+                &format!("{label}: model returned no answer block"),
+                &format!("{label}: the model returned no answer block"),
+            )),
+        }
+    }
+
+    /// The model call of [`Pass::ask`], its whole stdout back. With its own `cmd` (an `#ask`
+    /// answer) the call leaves the batch size alone.
+    pub(super) fn call_model(
+        &mut self,
+        template: &str,
+        vars: &[(&str, &str)],
+        items: usize,
+        label: &str,
+        cmd: Option<&[String]>,
+    ) -> Result<String, i32> {
         let file = self.prompts.join(template);
         let val = |n: &str| {
             vars.iter()
@@ -103,67 +136,87 @@ impl Pass {
                 file.display()
             ))
         })?;
-        let (rc, out, err) = self.call(&file, &prompt);
+        let sized = cmd.is_none();
+        let cmd = cmd.map_or_else(|| self.cmd.clone(), <[String]>::to_vec);
+        let (rc, out, err) = call(&cmd, &file, &prompt);
         err.lines().take(20).for_each(|l| eprintln!("{l}"));
         let n = items as i64;
         match rc {
-            0 => fleet::budget::batch_note(&self.env, NAME, false, n),
-            CALLS_RC_CAPPED => {
+            0 if sized => fleet::budget::batch_note(&self.env, NAME, false, n),
+            0 => {}
+            CALLS_RC_CAPPED if sized => {
                 fleet::budget::batch_note(&self.env, NAME, true, n);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
-                self.fail(&format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}"));
-                return Err(rc);
+                return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}")));
+            }
+            CALLS_RC_CAPPED => {
+                return Err(self.cap(
+                    rc,
+                    &format!("{label}: the call stopped at its per-call cap"),
+                ))
             }
             fleet_base::EX_TEMPFAIL => {
                 self.budget_stop = true;
-                self.fail(&format!("{label}: stopped at its budget"));
+                self.fail_why(
+                    &format!("{label}: stopped at its budget"),
+                    "stopped at its budget",
+                );
                 return Err(rc);
             }
-            _ => {
-                let first = out
-                    .lines()
-                    .chain(err.lines())
-                    .find(|l| !l.trim().is_empty());
-                let first = clean(first.unwrap_or("no output"), 120);
-                return Err(self.fail(&format!("{label}: model call failed: {first}")));
-            }
+            _ => return Err(self.call_failed(label, &out, &err)),
         }
-        match answer_lines(&out) {
-            Some(l) => Ok(l.into_iter().map(String::from).collect()),
-            None => Err(self.fail(&format!("{label}: model returned no answer block"))),
-        }
+        Ok(out)
     }
 
-    /// Run the command over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
-    fn call(&self, template: &Path, prompt: &[u8]) -> (i32, String, String) {
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
-        let wd = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
-        let stdin = std::fs::create_dir_all(&wd)
-            .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
-            .and_then(|()| std::fs::File::open(wd.join("prompt")));
-        let out = stdin.and_then(|f| {
-            Command::new(&self.cmd[0])
-                .args(&self.cmd[1..])
-                .args([
-                    "--rendered-prompt".as_ref(),
-                    template.as_os_str(),
-                    "-p".as_ref(),
-                ])
-                .current_dir(&wd)
-                .stdin(f)
-                .output()
-        });
-        let _ = std::fs::remove_dir_all(&wd);
-        match out {
-            Ok(o) => (
-                o.status.code().unwrap_or(1),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-                String::from_utf8_lossy(&o.stderr).into_owned(),
-            ),
-            Err(e) => (127, String::new(), format!("{}: {e}", self.cmd[0])),
-        }
+    /// A call that failed: its first output line said and recorded; the sweep's exit back.
+    fn call_failed(&mut self, label: &str, out: &str, err: &str) -> i32 {
+        let first = out
+            .lines()
+            .chain(err.lines())
+            .find(|l| !l.trim().is_empty());
+        let first = clean(first.unwrap_or("no output"), 120);
+        self.fail_why(
+            &format!("{label}: model call failed: {first}"),
+            &format!("model call failed: {first}"),
+        )
+    }
+
+    /// A call stopped at its cap: said and recorded; its exit back.
+    fn cap(&mut self, rc: i32, msg: &str) -> i32 {
+        self.fail(msg);
+        rc
+    }
+}
+
+/// Run `cmd` over `prompt` (a file on its stdin) from a scratch directory: (exit, stdout, stderr).
+fn call(cmd: &[String], template: &Path, prompt: &[u8]) -> (i32, String, String) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = std::env::var_os("SCRATCH").map_or_else(std::env::temp_dir, PathBuf::from);
+    let wd = base.join(format!("{NAME}-call-{}-{n}", std::process::id()));
+    let stdin = std::fs::create_dir_all(&wd)
+        .and_then(|()| std::fs::write(wd.join("prompt"), [prompt, b"\n"].concat()))
+        .and_then(|()| std::fs::File::open(wd.join("prompt")));
+    let out = stdin.and_then(|f| {
+        Command::new(&cmd[0])
+            .args(&cmd[1..])
+            .args([
+                "--rendered-prompt".as_ref(),
+                template.as_os_str(),
+                "-p".as_ref(),
+            ])
+            .current_dir(&wd)
+            .stdin(f)
+            .output()
+    });
+    let _ = std::fs::remove_dir_all(&wd);
+    match out {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        ),
+        Err(e) => (127, String::new(), format!("{}: {e}", cmd[0])),
     }
 }
 
@@ -176,6 +229,21 @@ mod tests {
         assert_eq!(clean("a \u{2014} b\u{2026} \u{e9}x", 100), "a  -  b... x");
         assert_eq!(clean("abcdef", 3), "abc");
         assert_eq!(clean("two\nlines\ttab", 100), "twolinestab");
+    }
+
+    #[test]
+    fn clean_cuts_at_the_last_whole_word() {
+        let row = "#agent #from/verify-gm-3-1 fix(ui): the menu flickers when a scene loads over the last one and the pause screen opens at the same time, too #size/s #of/gm-3 #owner/agent";
+        let want = "#agent #from/verify-gm-3-1 fix(ui): the menu flickers when a scene loads over the last one and the pause screen opens at the same time, too #size/s";
+        assert_eq!(clean(row, 150), want);
+        assert_eq!(row[..150], format!("{want} #o")); // control: a character cut left the stub
+        assert_eq!(clean("ab cd ef", 5), "ab cd");
+        assert_eq!(clean("ab cd  ef", 7), "ab cd");
+        assert_eq!(
+            clean("fix(ui): a row #size/s", 40),
+            "fix(ui): a row #size/s"
+        );
+        assert_eq!(clean("abcdefgh", 5), "abcde");
     }
 
     #[test]

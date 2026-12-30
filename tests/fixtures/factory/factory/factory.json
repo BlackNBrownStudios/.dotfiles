@@ -17,7 +17,7 @@
         "id": "intake",
         "from": "want",
         "to": "backlog",
-        "owner": "agentctl-inbox-triage, agentctl-inbox-plan, notes gate",
+        "owner": "notes inbox-triage, agentctl-inbox-plan, notes gate",
         "code": "agents/inbox-triage.conf",
         "tag": "#intake/paused",
         "passes": "the human's own adds: a row they ask a session to file goes in with --want human, and a line they write on their own sheet or in their daily note is theirs, not intake's",
@@ -142,11 +142,11 @@
       }
     ],
     "exits": [
-      {"id": "dropped", "from": ["inbox"], "owner": "agentctl-inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}, "governed_by": "intake"},
-      {"id": "dup", "from": ["inbox"], "owner": "agentctl-inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}, "governed_by": "intake"},
+      {"id": "dropped", "from": ["inbox"], "owner": "notes inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}, "governed_by": "intake"},
+      {"id": "dup", "from": ["inbox"], "owner": "notes inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}, "governed_by": "intake"},
       {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}, "governed_by": "intake"},
       {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
-      {"id": "to-sheet", "from": ["inbox"], "owner": "agentctl-inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
+      {"id": "to-sheet", "from": ["inbox"], "owner": "notes inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
       {"id": "cancelled", "from": ["queued", "running", "review"], "owner": "agent-queue drop", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
     ],
     "ledger_other": [

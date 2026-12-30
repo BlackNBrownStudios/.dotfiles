@@ -2,7 +2,6 @@
 //!
 //! - `source-read --now T [--read-cache DIR]`: `source_attr`'s compact JSON; exits 1 with the reason on
 //!   stderr when the sources are unreadable.
-//! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
 //! - `epics-read`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
@@ -17,7 +16,7 @@ use super::io::{self, Cache};
 use super::reads;
 use fleet_base::call::Call;
 
-const OPS: [&str; 3] = ["source-read", "live-now", "room-read"];
+const OPS: [&str; 2] = ["source-read", "room-read"];
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
@@ -53,12 +52,8 @@ fn run(c: &Call) -> i32 {
                 io::out(&(reads::source_attr(now(c)?, &cache(c)?)? + "\n"));
                 Ok(0)
             }
-            "room-read" => {
-                io::out(&super::room::lines(&cache(c)?));
-                Ok(0)
-            }
             _ => {
-                io::out(&reads::live_now());
+                io::out(&super::room::lines(&cache(c)?));
                 Ok(0)
             }
         }

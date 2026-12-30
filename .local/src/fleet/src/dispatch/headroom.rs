@@ -527,7 +527,7 @@ fn write_op(c: &Call) -> Result<i32, String> {
         std::thread::scope(|s| {
             for h in &peers {
                 let (roster, body) = (&roster, &body);
-                s.spawn(move || crate::hosts::put(h, push, &[], body, roster));
+                s.spawn(move || crate::host_ssh::put(h, push, &[], body, roster));
             }
         });
     }

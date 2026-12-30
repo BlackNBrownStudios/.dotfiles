@@ -1,4 +1,4 @@
-//! `fleet-bench throughput`, with its reads; the report's text is throughput_view.rs. The three reads `sample.sh` and
+//! `fleet-bench throughput`, with its reads; the report's text is throughput_view.rs. The three reads the sampler and
 //! `scorecard.sh` share with the report are store ops:
 //!
 //! - `prom-snapshot --now T [--back N] [--match]`: the cc:* series at T less N sample gaps as

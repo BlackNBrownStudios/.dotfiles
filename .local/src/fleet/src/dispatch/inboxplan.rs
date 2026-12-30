@@ -197,7 +197,7 @@ fn write(plan: &Path, text: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    const SHAPE: &str = "(^|[[:space:]])#(size/x?l|plan)([[:space:]]|$)";
+    const SHAPE: &str = crate::board_keys::SHAPE_TAG_ERE;
 
     fn line(text: &str) -> Line {
         Line {

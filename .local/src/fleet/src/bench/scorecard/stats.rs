@@ -1,6 +1,6 @@
 //! `fleet-bench stats --json`'s join (plan P148, scorecard.sh bench_stats): each session sampled in
 //! the window or merging a PR since a time, its sample row beside its merged PRs' totals. The bash
-//! keeps the reads (window_stats, ci_window).
+//! keeps ci_window; window_stats is the store op window-stats.
 
 use crate::bench::vals::{self, entry_key};
 use fleet_base::json::{self, Value};

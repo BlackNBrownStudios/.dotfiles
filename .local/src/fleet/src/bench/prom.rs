@@ -1,4 +1,4 @@
-//! fleet-bench's Prometheus textfiles (lib/sample.sh publish_window): fleet_bench.prom (the
+//! fleet-bench's Prometheus textfiles (native/sample_run.rs publish_window): fleet_bench.prom (the
 //! scorecard window, the KPIs and the work chain), fleet_projects.prom (hub's project cards) and
 //! fleet_after_merge.prom (the hosts each after-merge apply item owns). Each prints what the
 //! prom-textfile.sh `gauge` jq printed: HELP, TYPE, then one line per series, a null value

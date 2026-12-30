@@ -380,17 +380,22 @@ pub fn grant_names(args: &[String]) -> i32 {
     let [slug] = args else {
         return die("usage: agent-queue grant-names <slug>");
     };
-    let s = match setting() {
-        Ok(s) => s,
-        Err(rc) => return rc,
-    };
-    match active_unlocked(&s, slug) {
-        Ok(Some(f)) => {
-            println!("{}", hold::item_grant_names(&f.to_string_lossy()));
+    match names_of(slug) {
+        Ok(names) => {
+            println!("{names}");
             0
         }
-        Ok(None) => die(format!("no item {slug}")),
         Err(rc) => rc,
+    }
+}
+
+/// The grant names of active item `slug` (hold.rs item_grant_names); the exit status, said, when
+/// there is no such item or the store cannot be read.
+pub fn names_of(slug: &str) -> Result<String, i32> {
+    let s = setting()?;
+    match active_unlocked(&s, slug)? {
+        Some(f) => Ok(hold::item_grant_names(&f.to_string_lossy())),
+        None => Err(die(format!("no item {slug}"))),
     }
 }
 

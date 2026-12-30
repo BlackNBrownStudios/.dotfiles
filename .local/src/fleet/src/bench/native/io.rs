@@ -14,6 +14,11 @@ pub fn text(p: &Path) -> String {
     crate::outcomes::read(p).unwrap_or_default()
 }
 
+/// One JSON line a value.
+pub fn json_lines(vs: &[fleet_base::json::Value]) -> String {
+    vs.iter().map(|v| v.to_json() + "\n").collect()
+}
+
 /// core.sh `now`: `$BENCH_NOW`, else the clock.
 pub fn now() -> i64 {
     std::env::var("BENCH_NOW")

@@ -13,15 +13,10 @@
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
 //!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
-//! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
-//!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
-//!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
-//!   --scores F`, `new-scores` (those three files), `window-stats --since EPOCH --cap SECS
-//!   --progress F` and `live --progress F --estimates F [--phases]` (latest_live, else live_now).
-//! - The ETA readers `eta` and `accuracy`: cli/eta.rs.
-//! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
-//!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
-//!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
+//! - The scorecard's reads of the session samples (progress.rs, under FLEET_BENCH_DIR): `has-progress`
+//!   exits 1 with no sample, and `window-stats --now EPOCH [--since EPOCH]` prints sample.rs
+//!   `window` over them since EPOCH (default: BENCH_WINDOW_H back), one JSON line a session.
+//! - `vitals --spec SPEC` prints BENCH_VITALS as JSON.
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -83,8 +78,7 @@
 
 mod band2;
 mod bash_fns;
-mod eta;
-use super::{board, churn, flow, kpi, live, native, pipeline, prom, queue, routes, sample};
+use super::{board, churn, flow, kpi, live, native, pipeline, progress, queue, routes, sample};
 use crate::queue::requests;
 use fleet_base::call::Call;
 use fleet_base::json;
@@ -151,11 +145,6 @@ fn real(c: &Call, flag: &str) -> Result<f64, String> {
     need(c, flag)?
         .parse()
         .map_err(|_| format!("{}: {flag} is a number", c.op))
-}
-
-/// The JSON values of the file a flag names; none when it does not exist.
-fn rows_at(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
-    sample::rows(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
 pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
@@ -253,7 +242,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             }
         }
         _ if findings_cmd::op(c)? => {}
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
+        _ if sample_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
         _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "churn" | "inflow" => return events_cmd::op(c),
@@ -310,109 +299,27 @@ pub(super) fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
     print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
 }
 
-/// sample.sh's readers; false for an op that is not one.
+/// The scorecard's reads of the session samples; false for an op that is not one.
 fn sample_op(c: &Call) -> Result<bool, Fail> {
+    let log = || progress::Log::at(&progress::dir());
     match c.op.as_str() {
-        "new-estimates" => {
-            flags_only(
-                c,
-                &[
-                    "--now",
-                    "--default-min",
-                    "--basis-min",
-                    "--cal-min-n",
-                    "--cal-lo",
-                    "--cal-hi",
-                    "--progress",
-                    "--estimates",
-                    "--scores",
-                ],
-            )?;
-            let pace = sample::Pace {
-                default_min: real(c, "--default-min")?,
-                basis_min: real(c, "--basis-min")?,
-            };
-            let cal = eta::cal_of(c)?;
-            let t = whole::<i64>(c, "--now")?;
-            // a missing flag is a usage error before a missing progress file is a read error
-            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
-            let p = values_of(c, "--progress")?;
-            print_lines(&sample::estimates(t, &pace, &cal, &p, &e, &s).map_err(Fail::Read)?)?;
-        }
-        "new-scores" => {
-            flags_only(c, &["--progress", "--estimates", "--scores"])?;
-            // a missing flag is a usage error before a missing progress file is a read error
-            let (e, s) = (rows_at(c, "--estimates")?, rows_at(c, "--scores")?);
-            let p = values_of(c, "--progress")?;
-            print_lines(&sample::scores(&p, &e, &s).map_err(Fail::Read)?)?;
+        "has-progress" => {
+            flags_only(c, &[])?;
+            if !log().has() {
+                return Err(Fail::No);
+            }
         }
         "window-stats" => {
-            flags_only(c, &["--since", "--cap", "--progress"])?;
-            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
-            print_lines(
-                &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
-            )?;
-        }
-        "run-carry" => {
-            flags_only(c, &["--since", "--cap", "--prev", "--rows"])?;
-            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
-            let (prev, rows) = (values_of(c, "--prev")?, values_of(c, "--rows")?);
-            print_lines(&sample::carry(since, cap, &prev, &rows))?;
-        }
-        "live" => {
-            flags_only(c, &["--progress", "--estimates", "--phases"])?;
-            let e = rows_at(c, "--estimates")?;
-            let p = values_of(c, "--progress")?;
-            print_lines(&sample::live(&p, &e, c.flag("--phases").is_some()).map_err(Fail::Read)?)?;
-        }
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
-/// The textfile ops; false for an op that is not one.
-fn prom_op(c: &Call) -> Result<bool, Fail> {
-    match c.op.as_str() {
-        "bench-prom" => {
-            let f = [
-                "--window-h",
-                "--vitals",
-                "--pipeline",
-                "--kpis",
-                "--windows",
-                "--requested",
-                "--prio",
-            ];
-            flags_only(c, &f)?;
-            let (pipeline, kpis) = (first_at(c, "--pipeline")?, first_at(c, "--kpis")?);
-            let (windows, requested, prio) = (
-                values_of(c, "--windows")?,
-                values_of(c, "--requested")?,
-                values_of(c, "--prio")?,
-            );
-            let b = prom::Bench {
-                window_h: need(c, "--window-h")?,
-                vitals: need(c, "--vitals")?,
-                pipeline: &pipeline,
-                kpis: &kpis,
-                windows: &windows,
-                requested: &requested,
-                prio: &prio,
+            flags_only(c, &["--now", "--since"])?;
+            let conf = |k| super::native::conf::whole(k).map_err(Fail::Read);
+            let t = whole::<i64>(c, "--now")?;
+            let since = match c.flag("--since") {
+                Some(_) => whole::<i64>(c, "--since")?,
+                None => t - conf("BENCH_WINDOW_H")? * 3600,
             };
-            print(&prom::bench(&b).map_err(Fail::Read)?)?;
-        }
-        "projects-prom" => {
-            flags_only(c, &[])?;
-            let hub = stdin_value()?;
-            let json::Value::Arr(cards) = hub.at("cards") else {
-                return Err(Fail::Read("the hub projects hold no cards array".into()));
-            };
-            print(&prom::projects(cards))?;
-        }
-        "after-merge-prom" => {
-            flags_only(c, &["--since"])?;
-            let since = whole::<i64>(c, "--since")?;
-            print(&prom::after_merge(&stdin_values()?, since).map_err(Fail::Read)?)?;
+            let cap = conf("BENCH_GAP_CAP_MIN")? * 60;
+            let p = board::values_in(&log().cat(since), "progress").map_err(Fail::Read)?;
+            print_lines(&sample::window(since as f64, cap as f64, &p).map_err(Fail::Read)?)?;
         }
         _ => return Ok(false),
     }
@@ -771,21 +678,14 @@ mod tests {
             EX_USAGE
         );
         assert_eq!(run_args(&["outcomes-newest", "x", "--dir", "/d"]), EX_USAGE);
-        assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
+        assert_eq!(run_args(&["window-stats", "--now", "x"]), EX_USAGE);
         assert_eq!(
-            run_args(&[
-                "window-stats",
-                "--since",
-                "x",
-                "--cap",
-                "1",
-                "--progress",
-                "/p"
-            ]),
-            EX_USAGE
+            run_args(&["window-stats", "--since", "1"]),
+            EX_USAGE,
+            "needs --now"
         );
+        assert_eq!(run_args(&["has-progress", "x"]), EX_USAGE);
         assert_eq!(run_args(&["vitals"]), EX_USAGE);
-        assert_eq!(run_args(&["after-merge-prom", "--since", "1.5"]), EX_USAGE);
         assert_eq!(run_args(&["kpi-nope"]), EX_USAGE);
         assert_eq!(
             run_args(&["kpi-trend", "--at", "1", "--days", "2"]),
@@ -802,37 +702,6 @@ mod tests {
             EX_USAGE,
             "needs --items"
         );
-    }
-
-    #[test]
-    fn a_missing_store_reads_empty_and_a_missing_input_exits_1() {
-        let none = ["--progress", "/dev/null", "--estimates", "/no/such"];
-        assert_eq!(run_args(&[&["live", "--phases"][..], &none].concat()), 0);
-        assert_eq!(
-            run_args(&[&["new-scores", "--scores", "/no/such"][..], &none].concat()),
-            0
-        );
-        let lost = ["--progress", "/no/such", "--estimates", "/dev/null"];
-        assert_eq!(run_args(&[&["live"][..], &lost].concat()), 1);
-        let f = [
-            "--window-h",
-            "24",
-            "--vitals",
-            "",
-            "--pipeline",
-            "/no/such",
-            "--kpis",
-            "/no/such",
-        ];
-        let rows = [
-            "--windows",
-            "/no/such",
-            "--requested",
-            "/no/such",
-            "--prio",
-            "/no/such",
-        ];
-        assert_eq!(run_args(&[&["bench-prom"][..], &f, &rows].concat()), 1);
     }
 
     /// A scratch dir with an empty file and a file that is not JSON, and their paths.

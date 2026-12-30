@@ -648,7 +648,7 @@ pub(crate) fn detect_hostname() -> String {
 /// the `hostname` binary: razer-laptop has none and no $HOSTNAME outside zsh, so it wrote no
 /// intake ledger (ar-7608).
 #[cfg(unix)]
-fn system_hostname() -> String {
+pub(crate) fn system_hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: gethostname writes at most `buf.len()` bytes into a buffer this function owns.
     if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
@@ -659,7 +659,7 @@ fn system_hostname() -> String {
 }
 
 #[cfg(not(unix))]
-fn system_hostname() -> String {
+pub(crate) fn system_hostname() -> String {
     std::env::var("COMPUTERNAME")
         .map(|h| short_hostname(&h.to_lowercase()))
         .unwrap_or_default()
