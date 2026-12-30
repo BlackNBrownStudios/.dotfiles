@@ -68,6 +68,10 @@ export async function filterCheck(open, origin, out, css, viewport, wait) {
           await page.click(`${SHEET} details.tfacet > summary`);
           await page.click(`${SHEET} details.tfacet[open] input[data-fv]:not(:checked)`);
         }, wait));
+        // The facet's menu stays open for the next tick and covers the sheet; Escape shuts it and leaves the sheet open.
+        await page.keyboard.press("Escape");
+        if (await page.locator(`${SHEET} details.tfacet[open]`).count()) errors.push("log sheet: Escape left the facet menu open");
+        if (!(await page.locator(`${SHEET}[open]`).count())) errors.push("log sheet: Escape in a facet menu shut the sheet");
         errors.push(...await pick(page, "window pick", () => page.click(`${SHEET} .tdays button:not(.on)`), wait));
         const n = await page.locator("#log-work .tqfbtn .n").textContent().catch(() => "");
         // The fixtures' summary is fixed, so only the window (read from the URL) is counted here; table.test.mjs counts the rest.
@@ -76,7 +80,8 @@ export async function filterCheck(open, origin, out, css, viewport, wait) {
         if (await page.locator(`${SHEET}[open]`).count()) errors.push("log sheet: Done did not close it");
       }
     } catch (e) {
-      errors.push(`${T.tab}: ${e.message.split("\n")[0]}`);
+      const lines = e.message.split("\n");
+      errors.push(`${T.tab}: ${lines[0]}${((l) => (l ? ` (${l.trim()})` : ""))(lines.find((l) => /waiting for|intercepts/.test(l)))}`);
     }
     await page.screenshot({ path: `${out}/filters-${T.tab}.png` }).catch(() => {});
     await context.close();
