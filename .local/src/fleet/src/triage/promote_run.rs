@@ -304,17 +304,7 @@ fn filed(p: &Pass, rows: &str) -> String {
             items.get_or_init(|| p.items(None).ok()).as_ref()
         };
         if route.strip_prefix("owned:").is_some_and(|o| !o.is_empty()) {
-            let trip = p.watch_trip(key);
-            let closed = match p.trip_items(trip) {
-                Ok(Some(c)) => {
-                    items_of(&c, cause).is_ok_and(|m| p.cause(trip, false, 0).closed(&m))
-                }
-                Ok(None) => items.is_some_and(|i| {
-                    items_of(i, cause).is_ok_and(|m| p.cause(trip, false, 0).closed(&m))
-                }),
-                Err(_) => false,
-            };
-            if closed {
+            if trip_closed(p, items, key, cause) {
                 say(
                     WRITER,
                     &format!(
@@ -353,6 +343,18 @@ fn filed(p: &Pass, rows: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Whether an item of `cause` closed ok since `key`'s trip, read from the trip when it is older than the
+/// window, else from the pass's `items`; an unreadable read is no close.
+fn trip_closed(p: &Pass, items: Option<&Value>, key: &str, cause: &str) -> bool {
+    let trip = p.watch_trip(key);
+    let closed = |i: &Value| items_of(i, cause).is_ok_and(|m| p.cause(trip, false, 0).closed(&m));
+    match p.trip_items(trip) {
+        Ok(Some(c)) => closed(&c),
+        Ok(None) => items.is_some_and(closed),
+        Err(_) => false,
+    }
 }
 
 /// triage_ask_stands over the cause's tries in `items`.
@@ -459,52 +461,54 @@ fn human(p: &Pass, rows: &str) -> u32 {
             return 0;
         }
     };
-    let mut n = 0;
-    for line in rows.lines() {
-        let f = tab_read(line, 5);
-        let (key, pri) = (&f[0], &f[2]);
-        let Some(sheet) = f[3].strip_prefix("human:").filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let Some(have) = board_rows(sheet, true, false) else {
-            continue;
-        };
-        if family::key_row_id(&have, key).is_some() {
-            continue;
-        }
-        let Some(c) = crate::board_keys::key_cause(key) else {
-            say(
-                WRITER,
-                &format!("{key}: its key is longer than a cause notes takes, so it has no row"),
-            );
-            continue;
-        };
-        let mut text = f[1].clone();
-        if crate::row_tags::tag_of(&text, "size").is_empty() {
-            text += " #size/s";
-        }
-        let line = format!("{text} {pri}");
-        let why = upsert::why(key, pri);
-        let mut args = vec!["ptask", sheet, "add", &line];
-        if !why.is_empty() {
-            args.extend(["--why", why]);
-        }
-        args.extend(["--origin", WRITER, "--cause", &c]);
-        if !matches!(run(&notes(&args), None, true).0, 0 | 4) {
-            continue;
-        }
-        let mut page = p.notify.clone();
-        page.extend([
-            "-t".into(),
-            "Needs you".into(),
-            "-d".into(),
-            format!("needs:{sheet}:{key}"),
-            format!("{sheet} sheet: {key}"),
-        ]);
-        run(&page, None, true);
-        n += 1;
+    let n = rows.lines().filter(|l| human_row(p, l)).count();
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// One human route's row filed on its sheet and paged: true when it was.
+fn human_row(p: &Pass, line: &str) -> bool {
+    let f = tab_read(line, 5);
+    let (key, pri) = (&f[0], &f[2]);
+    let Some(sheet) = f[3].strip_prefix("human:").filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(have) = board_rows(sheet, true, false) else {
+        return false;
+    };
+    if family::key_row_id(&have, key).is_some() {
+        return false;
     }
-    n
+    let Some(c) = crate::board_keys::key_cause(key) else {
+        say(
+            WRITER,
+            &format!("{key}: its key is longer than a cause notes takes, so it has no row"),
+        );
+        return false;
+    };
+    let mut text = f[1].clone();
+    if crate::row_tags::tag_of(&text, "size").is_empty() {
+        text += " #size/s";
+    }
+    let line = format!("{text} {pri}");
+    let why = upsert::why(key, pri);
+    let mut args = vec!["ptask", sheet, "add", &line];
+    if !why.is_empty() {
+        args.extend(["--why", why]);
+    }
+    args.extend(["--origin", WRITER, "--cause", &c]);
+    if !matches!(run(&notes(&args), None, true).0, 0 | 4) {
+        return false;
+    }
+    let mut page = p.notify.clone();
+    page.extend([
+        "-t".into(),
+        "Needs you".into(),
+        "-d".into(),
+        format!("needs:{sheet}:{key}"),
+        format!("{sheet} sheet: {key}"),
+    ]);
+    run(&page, None, true);
+    true
 }
 
 /// group_line: the board line of the fleet-bench row `key`'s cause group is filed on: each routed row of
@@ -694,22 +698,25 @@ impl Run<'_> {
         }
         let (more, model) =
             retry_tags(tries, p.fix_tries, &family::slugs(&tried), &backs, last_try);
+        let tags = format!("red{kind} cause:{cause}{more}{}", spaced(tags));
+        self.queue_row(key, kind, cause, tags, model, !backs.is_empty())
+    }
+
+    /// Queues the row of `key`'s group with its tags; a loop's (`owner`) family has its owner then.
+    fn queue_row(
+        &mut self,
+        key: &str,
+        kind: &str,
+        cause: &str,
+        tags: String,
+        model: bool,
+        owner: bool,
+    ) -> bool {
         let raw = group_line(&self.board, self.rows, cause, key, &self.members);
         let Some(restart) = self.restart(&raw, kind, key) else {
             return false;
         };
-        let extra = if tags.is_empty() {
-            String::new()
-        } else {
-            format!(" {tags}")
-        };
-        let argv = self.argv(
-            restart,
-            model,
-            format!("red{kind} cause:{cause}{more}{extra}"),
-            &raw,
-        );
-        if let Err(err) = queue(&argv) {
+        if let Err(err) = queue(&self.argv(restart, model, tags, &raw)) {
             let head: String = raw.chars().take(5).collect();
             say(
                 WRITER,
@@ -717,7 +724,7 @@ impl Run<'_> {
             );
             return false;
         }
-        if !backs.is_empty() {
+        if owner {
             self.owners.push(family::family_prefix(key));
         }
         true
@@ -774,6 +781,15 @@ impl Run<'_> {
         }
         argv.extend(["--tags".into(), tags, "--raw".into(), raw.into()]);
         argv
+    }
+}
+
+/// A row's own tags, after a space when it has any.
+fn spaced(tags: &str) -> String {
+    if tags.is_empty() {
+        String::new()
+    } else {
+        format!(" {tags}")
     }
 }
 
@@ -906,6 +922,60 @@ fn queue(argv: &[String]) -> Result<(), String> {
     }
 }
 
+/// triage-spent-ask: the spent cause's ask id, from its flags and the queue items on stdin.
+fn spent_ask(c: &Call) -> Result<String, String> {
+    let set = Set::read()?;
+    let items = json::parse(&c.stdin_text()?).unwrap_or(Value::Arr(Vec::new()));
+    let f = |k: &str| c.flag(k).unwrap_or("");
+    let a = asks::Spent {
+        cause: crate::call::need(c, "--cause")?,
+        key: crate::call::need(c, "--key")?,
+        slugs: f("--slugs"),
+        items: &items,
+        capability: f("--capability"),
+        last: f("--final"),
+        found: f("--found"),
+        closes: f("--closes"),
+        route: f("--route"),
+    };
+    Ok(asks::spent_ask(&set, &a))
+}
+
+/// triage-backs: a cause's closes it came back after, `slug TAB fix TAB finished` each; 1 when the queue
+/// cannot be read.
+fn backs(c: &Call) -> Result<i32, String> {
+    let p = Pass::read()?;
+    let before: i64 = crate::call::need(c, "--before")?
+        .parse()
+        .map_err(|_| "triage-backs: --before is no epoch")?;
+    let Ok(items) = p.items(None) else {
+        say(
+            WRITER,
+            &format!(
+                "triage --backs: cannot read the queue ({})",
+                conf::get("TRIAGE_ITEMS_CMD")
+            ),
+        );
+        return Ok(1);
+    };
+    let cause = crate::call::need(c, "--cause")?;
+    let backs = family::backs(
+        &items,
+        cause,
+        c.flag("--key").unwrap_or(""),
+        None,
+        before,
+        p.now() - p.set.window,
+    );
+    crate::call::put(
+        &backs
+            .iter()
+            .map(|b| format!("{}\t{}\t{}\n", b.slug, b.fix, b.finished))
+            .collect::<String>(),
+    );
+    Ok(0)
+}
+
 /// The op's exit code; `c.op` is one of OPS.
 pub fn op(c: &Call) -> Result<i32, String> {
     use crate::call::put;
@@ -942,52 +1012,9 @@ pub fn op(c: &Call) -> Result<i32, String> {
                 strip_nl(&c.stdin_text()?),
             );
         }
-        "triage-spent-ask" => {
-            let set = Set::read()?;
-            let items = json::parse(&c.stdin_text()?).unwrap_or(Value::Arr(Vec::new()));
-            let f = |k: &str| c.flag(k).unwrap_or("");
-            let a = asks::Spent {
-                cause: crate::call::need(c, "--cause")?,
-                key: crate::call::need(c, "--key")?,
-                slugs: f("--slugs"),
-                items: &items,
-                capability: f("--capability"),
-                last: f("--final"),
-                found: f("--found"),
-                closes: f("--closes"),
-                route: f("--route"),
-            };
-            put(&asks::spent_ask(&set, &a));
-        }
+        "triage-spent-ask" => put(&spent_ask(c)?),
         "triage-reset-gone" => put(&reset_gone(c.flag("--dry") == Some("1"))),
-        "triage-backs" => {
-            let p = Pass::read()?;
-            let before: i64 = crate::call::need(c, "--before")?
-                .parse()
-                .map_err(|_| "triage-backs: --before is no epoch")?;
-            let Ok(items) = p.items(None) else {
-                say(
-                    WRITER,
-                    &format!(
-                        "triage --backs: cannot read the queue ({})",
-                        conf::get("TRIAGE_ITEMS_CMD")
-                    ),
-                );
-                return Ok(1);
-            };
-            let backs = family::backs(
-                &items,
-                crate::call::need(c, "--cause")?,
-                c.flag("--key").unwrap_or(""),
-                None,
-                before,
-                p.now() - p.set.window,
-            );
-            put(&backs
-                .iter()
-                .map(|b| format!("{}\t{}\t{}\n", b.slug, b.fix, b.finished))
-                .collect::<String>());
-        }
+        "triage-backs" => return backs(c),
         op => {
             let p = Pass::read()?;
             let rows = c.stdin_text()?;

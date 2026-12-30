@@ -255,9 +255,8 @@ pub(super) fn spent_ask(s: &Set, a: &Spent) -> String {
     id
 }
 
-/// The post of a spent cause's ask, its id or "" (said) when it failed.
-fn post(s: &Set, a: &Spent) -> String {
-    let fam = red_family(s, a.key, a.cause);
+/// A spent cause's ask: its context, options, recommendation, why and question, for the family `fam`.
+fn words(s: &Set, a: &Spent, fam: &str) -> (String, String, &'static str, String, String) {
     // a red with no family of its own (its cause hash) is named by its key
     let named = a.key.split_once(": ").map_or(a.key, |(_, r)| r);
     let q = if fam == a.cause {
@@ -274,7 +273,7 @@ fn post(s: &Set, a: &Spent) -> String {
     let red = format!("Red \"{named}\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each)");
     let now = watch_now(s, a.key);
     let (last, days, model) = (a.last, s.fix_days, &s.model);
-    let (context, options, recommend, why, question) = if !a.closes.is_empty() {
+    if !a.closes.is_empty() {
         // A loop: every close held a while and the red came back, owner pass included, so what is left is the
         // human's call on the check itself or a cause no fix reaches.
         let found = if a.found.is_empty() {
@@ -303,7 +302,13 @@ fn post(s: &Set, a: &Spent) -> String {
             format!("{last} found the cause, and only you can take its step ({cap})"),
             format!("{q} a step only you can take ({cap}): do it, wait or drop?"),
         )
-    };
+    }
+}
+
+/// The post of a spent cause's ask, its id or "" (said) when it failed.
+fn post(s: &Set, a: &Spent) -> String {
+    let fam = red_family(s, a.key, a.cause);
+    let (context, options, recommend, why, question) = words(s, a, &fam);
     let blocker = format!("fleet-bench/triage:{fam}");
     let Some((prog, pre)) = s.ask.split_first() else {
         return String::new();
@@ -343,9 +348,14 @@ fn post(s: &Set, a: &Spent) -> String {
         ),
         Err(e) => (String::new(), e.to_string()),
     };
-    let id = last_line(&out).to_string();
-    if family::ask_id(&id) {
-        return id;
+    posted(a.key, &out, &err)
+}
+
+/// The ask id agent-ask printed, or the one its refusal says stands for it; "" (said) when neither.
+fn posted(key: &str, out: &str, err: &str) -> String {
+    let id = last_line(out);
+    if family::ask_id(id) {
+        return id.to_string();
     }
     if let Some(id) = err.lines().find_map(stands_for) {
         return id.to_string();
@@ -353,9 +363,8 @@ fn post(s: &Set, a: &Spent) -> String {
     say(
         super::WRITER,
         &format!(
-            "triage: could not ask about the spent red {}: {}",
-            a.key,
-            last_line(&err)
+            "triage: could not ask about the spent red {key}: {}",
+            last_line(err)
         ),
     );
     String::new()
