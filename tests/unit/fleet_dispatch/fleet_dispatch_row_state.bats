@@ -633,7 +633,7 @@ lab_states() {
   assert_success
   grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: a startable line (no mark) answered start keeps its bare #ask/<sheet> gate
-  printf '%s\n' '- [ ] fix(game): ordinary #ask/sheet2/line <!-- id:gd-9 -->' >> "$NOTES_FIXTURE/rows.game.agent"
+  row game agent gd-9 "- [ ] fix(game): ordinary #ask/sheet2/line <!-- id:gd-9 -->"
   printf '%s\n' 'id: sheet2' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: gd-9 start' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
     'context: Decision sheet terms: - gd-9 (leave): held' > "$HOME/.agent/asks/game/sheet2.md"
