@@ -447,6 +447,12 @@ impl Row {
             .flatten()
     }
 
+    /// When a PR no task claims was opened, what Work's `when` shows for it while it is open.
+    fn pr_opened(&self) -> Option<&str> {
+        let open = self.status.as_deref() == Some("open");
+        self.since.as_deref().filter(|_| open)
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -566,7 +572,7 @@ impl crate::table::Row for Row {
             "answer" => some(self.answer.as_ref().map(Shown::full)),
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
-            "finished" => some(self.finished.as_deref()),
+            "finished" => some(self.done_at().or_else(|| self.pr_opened())),
             "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }

@@ -22,6 +22,8 @@ struct Pr {
     key: String,
     repo: String,
     number: String,
+    /// The slug of the item whose session opened it, as day-log credits it.
+    by: Option<String>,
     row: Row,
 }
 
@@ -106,25 +108,23 @@ where
         key,
         repo,
         number,
+        by: v["by"].as_str().map(str::to_string),
         row,
     })
 }
 
-/// The PR one word of an item's `pr` names. `owner/repo#N` and a URL say so outright. A legacy
-/// `repo#N` looks the repo up among the PRs with that number. A bare number is the one PR with
-/// that number in the item's project, or the only PR with that number anywhere.
+/// The PR one word of an item's `pr` names: the one with that `owner/repo#N` or URL, else the only
+/// one of that number in a repo of that name, since a repo that moved is recorded under both
+/// owners. A bare number is the one PR with that number in the item's project, or the only PR with
+/// that number anywhere.
 fn claimed(word: &str, project: &str, by_number: &HashMap<&str, Vec<&Pr>>) -> Option<String> {
     let w = word.to_lowercase();
-    if w.starts_with("http") {
-        return url_key(&w);
-    }
+    let w = if w.starts_with("http") {
+        url_key(&w)?
+    } else {
+        w
+    };
     let (repo, n) = w.split_once('#').unwrap_or(("", &w));
-    if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    if repo.contains('/') {
-        return Some(w.clone());
-    }
     let found = by_number.get(n)?;
     let only = |keep: &dyn Fn(&Pr) -> bool| {
         let mut hits = found.iter().filter(|p| keep(p));
@@ -134,7 +134,11 @@ fn claimed(word: &str, project: &str, by_number: &HashMap<&str, Vec<&Pr>>) -> Op
         }
     };
     if !repo.is_empty() {
-        let short = repo.trim_start_matches('.');
+        if found.iter().any(|p| p.key == w) {
+            return Some(w);
+        }
+        let name = repo.rsplit('/').next().unwrap_or(repo);
+        let short = name.trim_start_matches('.');
         return only(&|p| p.repo.trim_start_matches('.').eq_ignore_ascii_case(short));
     }
     let mine = |p: &Pr| {
@@ -171,8 +175,10 @@ where
         .flat_map(|i| i.pr_refs().map(move |w| (w, i.project.trim())))
         .filter_map(|(w, project)| claimed(w, project, &by_number))
         .collect();
+    let slugs: HashSet<&str> = items.iter().map(|i| i.slug.as_str()).collect();
+    let credited = |p: &Pr| p.by.as_deref().is_some_and(|by| slugs.contains(by));
     prs.into_iter()
-        .filter(|p| !claims.contains(&p.key))
+        .filter(|p| !claims.contains(&p.key) && !credited(p))
         .map(|p| p.row)
         .collect()
 }
@@ -227,6 +233,7 @@ pub fn read(runner: &dyn Runner, daylog: &Path) -> Gathered {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::table::View;
     use crate::worklog::{within, Window};
     use chrono::Utc;
     use serde_json::json;
@@ -286,6 +293,48 @@ mod tests {
         assert_eq!(claims("nobody", "7").len(), 2, "two it could mean");
         let one = merged(&[pr("only", 7)]);
         assert!(lone(&[item(State::Done, "nobody", "7")], &one).is_empty());
+    }
+
+    #[test]
+    fn a_repo_that_changed_owner_is_still_claimed_unless_two_could_be_meant() {
+        let days = merged(&[pr(".dotfiles", 7)]);
+        for word in ["old/.dotfiles#7", "https://github.com/Old/.dotfiles/pull/7"] {
+            let one = [item(State::Done, "p", word)];
+            assert!(lone(&one, &days).is_empty(), "{word}");
+        }
+        let mut other = pr(".dotfiles", 7);
+        other["url"] = json!("https://github.com/Third/.dotfiles/pull/7");
+        let two = merged(&[pr(".dotfiles", 7), other]);
+        let left = |word: &str| lone(&[item(State::Done, "p", word)], &two).len();
+        assert_eq!(left("old/.dotfiles#7"), 2, "it could mean either");
+        assert_eq!(left("third/.dotfiles#7"), 1, "an exact name is that one");
+    }
+
+    #[test]
+    fn a_pr_day_log_credits_to_an_item_is_that_items() {
+        let mut mine = pr("r", 1);
+        mine["by"] = json!("a");
+        let mut gone = pr("r", 2);
+        gone["by"] = json!("an-item-not-listed");
+        let left = lone(&[item(State::Done, "p", "")], &merged(&[mine, gone]));
+        assert_eq!(left, ["r#2"]);
+    }
+
+    #[test]
+    fn the_when_column_sorts_an_open_pr_by_the_date_it_shows() {
+        let mut open = pr("r", 1);
+        open["created_at"] = json!("2026-11-07T09:30:00Z");
+        let mut late = pr("r", 3);
+        late["merged_at"] = json!("2026-11-09T09:30:00Z");
+        let day = json!({"merged": [pr("r", 2), late], "open": [open]});
+        let rows = unclaimed(&[], &[("2026-11-09".into(), day)], &Utc);
+        let sorted = |dir: &str| -> Vec<String> {
+            let view = View::new::<Row>("", "", "finished", dir);
+            let kept = view.apply(&rows);
+            kept.iter().filter_map(|r| r.pr_ref.clone()).collect()
+        };
+        assert_eq!(sorted("asc"), ["r#1", "r#2", "r#3"]);
+        assert_eq!(sorted("desc"), ["r#3", "r#2", "r#1"]);
     }
 
     #[test]
