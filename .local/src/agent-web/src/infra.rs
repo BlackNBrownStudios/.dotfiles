@@ -600,34 +600,12 @@ mod tests {
                 ..Default::default()
             },
         ];
-        infra.ci.rows = ["razer", "tuf"]
-            .map(|host| hub_core::ci::Slot {
-                host: host.into(),
-                state: "busy".into(),
-                ..Default::default()
-            })
-            .to_vec();
-        let q: ViewQuery = [("ms", "cloud"), ("ps", "waiting"), ("rq", "tuf")]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
+        let q = view_query(&[("ms", "cloud"), ("ps", "waiting")]);
         let (infra, base) = with_base(infra);
         let out: Value =
-            serde_json::from_str(&render(&infra, &base, &Providers::default(), &q, Some(2)))
-                .unwrap();
+            serde_json::from_str(&render(&infra, &base, &Providers::default(), &q, None)).unwrap();
         // The Machines tab's tables ride the page hub-core describes, each under its own keys.
-        // A fold's parts are the page's too: the runners table sits in the `e` fold.
-        let parts = |v: &Value| v["parts"].as_array().cloned().unwrap_or_default();
-        let table = |id: &str| {
-            out["page"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(parts)
-                .flat_map(|p| [vec![p.clone()], parts(&p)].concat())
-                .find(|p| p["kind"] == "table" && p["id"] == id)
-                .unwrap_or_else(|| panic!("{id}: {}", out["page"]))
-        };
+        let table = |id: &str| page_table(&out, id);
         let m = table("infra-m");
         assert_eq!(m["view"]["state"], "cloud");
         assert_eq!(m["rows"].as_array().unwrap().len(), 1);
@@ -642,14 +620,35 @@ mod tests {
                 .all(|c| c["key"] != "c1"),
             "no class fills a slot here, so none is a column"
         );
-        let r = table("infra-r");
-        assert_eq!(
-            r["view"]["q"], "tuf",
-            "the runners ride the page under their own keys"
-        );
-        assert_eq!(r["rows"].as_array().unwrap().len(), 1);
         assert_eq!(table("infra-w")["view"]["state"], "");
         assert!(out.get("tables").is_none(), "every table rides the page");
+        assert!(out["ci"].get("rows").is_none());
+        assert!(out["ci"]["red"].is_array());
+    }
+
+    /// The CI runners ride the page's `ci` section under their own keys, in its fold, and the
+    /// failed count read beside the gather is its warn line.
+    #[test]
+    fn the_runners_and_the_failed_count_ride_the_ci_section() {
+        let mut infra = Infra {
+            ok: true,
+            ..Default::default()
+        };
+        infra.ci.rows = ["razer", "tuf"]
+            .map(|host| hub_core::ci::Slot {
+                host: host.into(),
+                state: "busy".into(),
+                ..Default::default()
+            })
+            .to_vec();
+        let (infra, base) = with_base(infra);
+        let q = view_query(&[("rq", "tuf")]);
+        let out: Value =
+            serde_json::from_str(&render(&infra, &base, &Providers::default(), &q, Some(2)))
+                .unwrap();
+        let r = page_table(&out, "infra-r");
+        assert_eq!(r["view"]["q"], "tuf");
+        assert_eq!(r["rows"].as_array().unwrap().len(), 1);
         let ci = out["page"]
             .as_array()
             .unwrap()
@@ -657,8 +656,22 @@ mod tests {
             .find(|s| s["id"] == "ci")
             .unwrap();
         assert!(ci.to_string().contains("2 failed in 24h"), "{ci}");
-        assert!(out["ci"].get("rows").is_none());
-        assert!(out["ci"]["red"].is_array());
+    }
+
+    fn view_query(pairs: &[(&str, &str)]) -> ViewQuery {
+        (pairs.iter())
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// The page's table `id`, a fold's parts searched too (the runners sit in the `e` fold).
+    fn page_table(out: &Value, id: &str) -> Value {
+        let parts = |v: &Value| v["parts"].as_array().cloned().unwrap_or_default();
+        (out["page"].as_array().unwrap().iter())
+            .flat_map(parts)
+            .flat_map(|p| [vec![p.clone()], parts(&p)].concat())
+            .find(|p| p["kind"] == "table" && p["id"] == id)
+            .unwrap_or_else(|| panic!("{id}: {}", out["page"]))
     }
 
     /// The Providers section rides the answer as a page table with hub-core's verdict, problems

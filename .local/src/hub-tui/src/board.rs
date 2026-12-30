@@ -74,19 +74,8 @@ fn machines(
     w: usize,
     failed: Option<usize>,
 ) -> Vec<Section> {
-    use hub_core::infra::page::{self, Opts};
-    use hub_core::table::View;
-    let view = |name| {
-        InfraTables::index(name).map_or_else(View::default, |i| tables.views[i].view.clone())
-    };
-    let o = Opts {
-        space: view("space"),
-        machines: view("machines"),
-        pools: view("pools"),
-        queued: view("queued"),
-        runners: view("runners"),
-        failed,
-    };
+    use hub_core::infra::page;
+    let o = page_opts(tables, failed);
     let keyed = tables.focus(inner).and_then(|i| {
         let id = InfraTables::id(i)?;
         let more = InfraTables::on(inner).len() > 1;
@@ -125,6 +114,23 @@ fn machines(
             (s.id, out)
         })
         .collect()
+}
+
+/// Each of the page's tables under its own view, and the CI head's failed count.
+fn page_opts(tables: &InfraTables, failed: Option<usize>) -> hub_core::infra::page::Opts {
+    let view = |name| {
+        InfraTables::index(name).map_or_else(hub_core::table::View::default, |i| {
+            tables.views[i].view.clone()
+        })
+    };
+    hub_core::infra::page::Opts {
+        space: view("space"),
+        machines: view("machines"),
+        pools: view("pools"),
+        queued: view("queued"),
+        runners: view("runners"),
+        failed,
+    }
 }
 
 /// Infra's Providers (`hub_core::providers`): the head with every open incident under it, then
