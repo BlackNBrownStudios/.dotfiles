@@ -117,8 +117,9 @@ fi
 # Before the PR is opened its commits are the draft body (still unpushed, so still amendable). A lookup
 # that fails leaves the step to CI. Under the PREPUSH_CHANGED seam there is no range.
 if [ -n "$shape_base" ] && [ -x .local/bin/shape-grow ]; then
-  # The first line "pr" marks an open PR (its body may be empty); no output means none is open.
-  if ! pr=$(gh pr list --head "$shape_branch" --state open --limit 1 --json body --jq '.[] | "pr", (.body // "")' 2>"$out"); then
+  # The first line "pr" marks an open PR (its body may be empty); no output means none is open. A stalled
+  # link must not hold the push: measured: 386-551 ms over 8 lookups (2026-12-29), so 15 s is a stall, left to CI.
+  if ! pr=$(timeout 15 gh pr list --head "$shape_branch" --state open --limit 1 --json body --jq '.[] | "pr", (.body // "")' 2>"$out"); then
     printf 'pre-push: copy+shape (shape-grow) left to CI: the pull request of %s could not be read: %s\n' "$shape_branch" "$(head -c 300 "$out")" >&2
   else
     if [ -n "$pr" ]; then
