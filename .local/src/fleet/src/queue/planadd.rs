@@ -47,7 +47,8 @@ fn flags_ok(a: &Args) -> Result<(), i32> {
 fn picked(raw: &str) -> Result<Vec<String>, i32> {
     let mut out = Vec::new();
     for w in raw.replace(',', " ").split_whitespace() {
-        let n = w.strip_prefix(['P', 'p']).unwrap_or(w);
+        let n = w.strip_prefix(['P', 'p']).unwrap_or(w).to_ascii_lowercase();
+        let n = n.as_str();
         let digits = n.bytes().take_while(u8::is_ascii_digit).count();
         let lettered = n.bytes().skip(digits).all(|b| b.is_ascii_lowercase());
         if digits == 0 || !lettered {
@@ -88,15 +89,36 @@ fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
     hold::phase_brief(&body).is_some_and(|p| realpath_m(p) == realpath_m(plan))
 }
 
-/// The session's own plan file `~/.claude/plans/<item>.md` names `plan`'s path: it builds a phase of that
-/// plan though its item has no `plan:` field and no phase brief (ar-12109: a board-row brief "(P236)").
-fn own_plan_names(plan: &str) -> bool {
+/// The session's running item has an own plan file `~/.claude/plans/<item>.md` whose "Plan: <path>" or
+/// "Phase N of <path>" line names `plan`: it builds a phase of that plan though its item has no `plan:`
+/// field and no phase brief (ar-12109: a board-row brief "(P236)").
+fn own_plan_names(s: &add::Setting, plan: &str) -> bool {
     let Some(item) = crate::env_set("AGENT_QUEUE_ITEM") else {
         return false;
     };
+    if running_item(s).is_none() {
+        return false;
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     std::fs::read_to_string(format!("{home}/.claude/plans/{item}.md"))
-        .is_ok_and(|t| t.contains(plan))
+        .is_ok_and(|t| names_plan(&t, &home, plan))
+}
+
+/// A "Plan:" line or a line with "Phase" in `text` carries a `.md` path that is `plan` (`~/` expanded,
+/// symlinks resolved), as a whole word: a path that only starts with it, or a mention in prose, is not it.
+fn names_plan(text: &str, home: &str, plan: &str) -> bool {
+    text.lines()
+        .filter(|l| l.trim_start().starts_with("Plan:") || l.contains("Phase"))
+        .flat_map(|l| l.split(|c: char| c.is_whitespace() || c == ','))
+        .map(|w| w.trim_matches(|c| matches!(c, '`' | '"' | '\'' | '(' | ')' | ':' | ';' | '.')))
+        .filter(|w| w.contains(".md"))
+        .any(|w| {
+            let w = w.strip_suffix('.').unwrap_or(w);
+            let w = w
+                .strip_prefix("~/")
+                .map_or(w.to_string(), |r| format!("{home}/{r}"));
+            realpath_m(&w) == plan
+        })
 }
 
 /// Whether `plan` was modified after `started` (find -newermt).
@@ -287,7 +309,7 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     // file names the queued plan's path, with or without --phase.
     if !a.dry
         && !(!picked.is_empty() && own_phase_session(s, &planf))
-        && !own_plan_names(&realpath_m(&planf))
+        && !own_plan_names(s, &realpath_m(&planf))
     {
         own_plan_pointer(s, &realpath_m(&planf), &picked);
     }
@@ -338,6 +360,17 @@ mod tests {
     }
 
     #[test]
+    fn an_own_plan_names_the_plan_by_its_path_line_only() {
+        let plan = "/h/.agent/plans/p/foo.md";
+        let names = |t: &str| names_plan(t, "/h", plan);
+        assert!(names("# x\n\nPlan: /h/.agent/plans/p/foo.md, Phase 236.\n"));
+        assert!(names("Phase 40 of ~/.agent/plans/p/foo.md\n"));
+        assert!(!names("Read ~/.agent/plans/p/foo.md for context\n"));
+        assert!(!names("Plan: /h/.agent/plans/p/foo.md.queued, Phase 2.\n"));
+        assert!(!names("Plan: /h/.agent/plans/p/foo.mdx\n"));
+    }
+
+    #[test]
     fn phases_are_numbers_with_or_without_a_p() {
         assert_eq!(picked("P4, 5 p6").unwrap(), ["4", "5", "6"]);
         assert_eq!(picked("").unwrap(), Vec::<String>::new());
@@ -347,7 +380,8 @@ mod tests {
     fn a_phase_that_is_no_number_is_refused() {
         assert_eq!(picked("P236b, 236c").unwrap(), ["236b", "236c"]);
         assert!(picked("PX").is_err());
-        assert!(picked("P2B").is_err());
+        assert_eq!(picked("P236B").unwrap(), ["236b"]);
+        assert!(picked("P2-b").is_err());
         assert!(picked("P").is_err());
     }
 }
