@@ -813,13 +813,19 @@ const pipelines = {
 // Tests: hub_core::junit's suites of the picked run of one repo's test workflow, and the quarantine.
 const testRun = (id, o = {}) => ({ repo: "studio/game-core-playground", id, attempt: 1, branch: "main", sha: "abc1234", title: TEXT[4], state: "red", level: "bad", started: ago(90), prs: [], url: "https://github.com/studio/game-core-playground/actions/runs/1", ...o });
 const suite = (i) => ({ tier: pick(["EditMode", "PlayMode"], i), suite: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests`, tests: 40 + i, passed: 38 + i - (i % 2), failed: i % 2, quarantined: 0, skipped: 1, time: 60 + i * 12.5, state: i % 2 ? "failed" : "passed", level: i % 2 ? "bad" : "ok" });
-const testLane = (workflow, runs, rows, o = {}) => ({
-  workflow, run: runs[0], pinned: false, runs, says: "166 tests in 4 suites: 2 failed, 4 skipped, 160 passed",
-  totals: { suites: 4, tests: 166, passed: 160, failed: 2, skipped: 4, failed_suites: 2, time: 315 },
-  rows, fold: null, note: null, errors: [],
-  table: table(rows.length, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], {}), ...o,
+const TEST_COLS = ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"];
+const laneSuiteRow = (run) => (s, i) => vrow([{ v: s.state, tone: s.level === "bad" ? "bad" : "plain" }, s.tier, { v: s.suite, tip: s.suite }, String(s.tests), { v: String(s.failed), tone: s.failed ? "bad" : "dim" }, { v: "0", tone: "dim" }, { v: String(s.skipped), tone: "dim" }, `${Math.round(s.time / 60)}m`], { key: `${run}|${s.tier}|${s.suite}`, opens: false });
+// hub_core::infra::page::suites::lane_table: the lane's head, its suite rows and its view.
+const testLane = (workflow, runs, suites, { says, tone = "bad", note = null } = {}) => ({
+  workflow, run: runs[0] || null, pinned: false, runs, fold: null, note, errors: [],
+  table: {
+    pre: "t", id: "tst", head: { name: shown("title", workflow.replace(/\.ya?ml$/, "")), count: String(suites.length), tone, ...(says ? { says: shown("note", says) } : {}) },
+    view: table(suites.length, TEST_COLS, ["all", "failed", "quarantined", "skipped", "passed"], {}),
+    cols: [...vcols(["state", "tier"]), { key: "suite", name: "suite", flex: 16 }, ...vcols(["tests", "failed", "quarantined", "skipped", "time"], ["tests", "failed", "quarantined", "skipped", "time"])],
+    rows: suites.map(laneSuiteRow(runs[0]?.id)),
+    ...(suites.length ? {} : { empty: shown("note", `${workflow}: no finished run in the ledger`) }),
+  },
 });
-const histOf = (i) => (i % 2 ? ["passed", "failed", "passed", "failed", "failed"] : ["passed", "passed", "passed", "passed", "passed"]);
 // Flake: hub_core::flake_read's cases of the picked repo, worst first, the gate's false-red line under them.
 const FLAKE_COLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
 const flakeCase = (i) => {
@@ -835,9 +841,9 @@ const tests = {
   at: NOW, stale_after: 1800, repos: ["studio/game-core-playground", "Kblack0610-lab/.dotfiles"], repo: "studio/game-core-playground",
   totals: { suites: 5, tests: 200, passed: 193, failed: 2, skipped: 5, failed_suites: 2, time: 380 },
   lanes: [
-    testLane("test.yml", [testRun(43001, { event: "schedule" }), testRun(43000, { state: "green", level: "ok", branch: "feat/yard" })], rows(4, (i) => ({ ...suite(i), history: histOf(i), flake: i % 2 ? 40 : 0 }))),
-    testLane("playmode.yml", [testRun(43002, { state: "green", level: "ok", event: "schedule" })], rows(1, suite), { totals: { suites: 1, tests: 34, passed: 33, failed: 0, skipped: 1, failed_suites: 0, time: 65 }, says: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed" }),
-    { workflow: "soak.yml", run: null, pinned: false, runs: [], says: "", totals: { suites: 0, tests: 0, passed: 0, failed: 0, skipped: 0, failed_suites: 0, time: 0 }, rows: [], fold: null, note: "soak.yml: no finished run in the ledger", errors: [], table: table(0, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all"], {}) },
+    testLane("test.yml", [testRun(43001, { event: "schedule" }), testRun(43000, { state: "green", level: "ok", branch: "feat/yard" })], rows(4, suite), { says: "166 tests in 4 suites: 2 failed, 4 skipped, 160 passed" }),
+    testLane("playmode.yml", [testRun(43002, { state: "green", level: "ok", event: "schedule" })], rows(1, suite), { tone: "plain", says: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed" }),
+    testLane("soak.yml", [], [], { tone: "plain" }),
   ],
   errors: [],
   table: table(5, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], { tier: ["EditMode", "PlayMode"] }),
