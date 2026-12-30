@@ -82,6 +82,8 @@ build_free_mb() {
     END { f = max - max / 8 - (cur - back) - live; printf "%d\n", (f < 0 ? 0 : f) / 1048576 }' "$d/memory.stat"
 }
 
+BUILD_MEMINFO=/proc/meminfo # the RAM a build's cap and an unlimited slice's room are read from; tests point it at a fixture
+
 # build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of MemTotal or of
 # build_slice's limit when that is less, raised to the need build_admit found room for and never more than its share
 # of that room; empty where nothing gives a number (macOS), and the build then runs unbounded. Why the slice: half of hp-victus's
@@ -91,7 +93,7 @@ build_free_mb() {
 build_mem_mb() {
   local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-} d max
   case $m in '' | *[!0-9]* | 0)
-    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo 2>/dev/null)
+    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' "$BUILD_MEMINFO" 2>/dev/null)
     if d=$(build_slice) && read -r max <"$d/memory.max"; then
       max=$((max / 2097152))
       [ -n "$m" ] && [ "$m" -le "$max" ] || m=$max
@@ -167,17 +169,18 @@ build_unit_mb() {
   case $c in '' | *[!0-9]*) echo 0 ;; *) echo $((c / 1048576)) ;; esac
 }
 
-# build_admit <need MiB> <since>: with build.lock held, start this build if it fits beside the running ones: sets
+# build_admit <need MiB> <since> <free MiB>: with build.lock held, start this build if it fits beside the running ones: sets
 # BUILD_ROOM_MB, BUILD_ROOM_NEED and BUILD_SLOT_JOBS and marks its ticket running with its promise (build_mem_mb). Room
-# is build_free_mb less what running builds were promised and their scopes do not hold yet. Jobs: the build CPUs
+# is <free> (build_free_mb, read before the lock) less what running builds were promised and their scopes do not hold
+# yet; with no limit on the slice it is MemAvailable once a build runs, so a workstation never stacks builds of half its
+# RAM each, and the first build never waits. Jobs: the build CPUs
 # (build_ncpus) are the most all builds run; the deploy's build gets half of them, a step under BUILD_NEED_MB one, any
 # other build half of what is left, at most half. Left for others: the deploy's need and a job while it holds its claim
 # and runs no build, and the oldest build waiting past BUILD_TURN_SECS's; the deploy itself leaves none. A build of
 # BUILD_NEED_MB or more may be promised its need for each job, any other BUILD_NEED_MB for its one. rc 76 when the room
 # is short, 75 when the jobs are, either with why in BUILD_ROOM_SHORT. No limit on the slice: room is never short.
 build_admit() {
-  local need=$1 since=$2 free n half f st nd t0 pr jb un first cur owed=0 used=0 runs=0 kept=0 kjobs=0 deploy='' old='' why='' room jobs left per now
-  free=$(build_free_mb)
+  local need=$1 since=$2 free=$3 n half f st nd t0 pr jb un first cur owed=0 used=0 runs=0 kept=0 kjobs=0 deploy='' old='' why='' room jobs left per now
   n=$(build_ncpus)
   half=$((n / 2 < 1 ? 1 : n / 2))
   now=$(date +%s)
@@ -193,6 +196,7 @@ build_admit() {
       old="$t0 $nd"
     fi
   done
+  [ -n "$free" ] || [ "$runs" -eq 0 ] || free=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' "$BUILD_MEMINFO" 2>/dev/null)
   if [ -z "$BUILD_FIRST_HELD" ]; then
     if [ -z "$deploy" ] && build_first_held; then
       kept=$BUILD_NEED_MB kjobs=1 why=", the deploy's build goes first"
@@ -239,7 +243,7 @@ build_admit() {
 # hold the jobs, and BUILD_ROOM_SECS from the first reading with no room); rc 75 when the jobs never came, 76 when the
 # room did not (build_slot_why), and its ticket is gone. No flock (macOS): no tickets, so only the slice's room counts.
 build_slot() {
-  local secs=${1:-} need=${2:-$BUILD_NEED_MB} start=$SECONDS since rc said=''
+  local secs=${1:-} need=${2:-$BUILD_NEED_MB} start=$SECONDS since rc free said=''
   since=$(date +%s)
   BUILD_TICKET='' BUILD_UNIT=''
   if command -v flock >/dev/null 2>&1; then
@@ -250,11 +254,12 @@ build_slot() {
     { flock -w 10 4 && exec 7>"$BUILD_TICKET" && flock -n 7 && printf 'wait %s %s\n' "$need" "$since" >&7; } 4>>"$BUILD_SLOT" || return 1
   fi
   while :; do
-    rc=0
+    rc=0 free=$(build_free_mb)
     if [ -n "$BUILD_TICKET" ]; then
-      { if flock -w 10 4; then build_admit "$need" "$since" || rc=$?; else rc=1; fi; } 4>>"$BUILD_SLOT"
+      # A lock held past the guard is a busy admission, not a failure: the build waits one more poll.
+      { if flock -w 10 4; then build_admit "$need" "$since" "$free" || rc=$?; else rc=${said:-75} BUILD_ROOM_SHORT=${BUILD_ROOM_SHORT:-other builds were being admitted}; fi; } 4>>"$BUILD_SLOT"
     else
-      build_admit "$need" "$since" || rc=$?
+      build_admit "$need" "$since" "$free" || rc=$?
     fi
     [ "$rc" -ne 0 ] || { BUILD_SLOT_HELD=1 && return 0; }
     [ "$rc" = "$said" ] || [ "$rc" -eq 1 ] || {

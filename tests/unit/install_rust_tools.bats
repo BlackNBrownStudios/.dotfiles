@@ -280,6 +280,29 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   wait "$two"
 }
 
+@test "on a slice with no limit the first build never waits and the next ones fit in MemAvailable beside its promise (ar-12259)" {
+  command -v flock >/dev/null || skip 'no flock'
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  T="$BATS_TEST_TMPDIR"
+  BUILD_SLOT="$T/build/build.lock" BUILD_MEMINFO="$T/meminfo"
+  export PATH="$BIN:$PATH"
+  slice_fixture "$T/cg" max 0
+  # 32 GiB of RAM, 8 GiB of it available: no build runs, so a build starts whatever MemAvailable says.
+  printf 'MemTotal: %d kB\nMemAvailable: %d kB\n' $((32768 * 1024)) $((8192 * 1024)) >"$BUILD_MEMINFO"
+  run build_slot 0
+  assert_success
+  # One build runs, promised 5000 MiB it does not hold yet: 8192 - 5000 = 3192 MiB, under the need.
+  hold_build "$T/build" 1 5000
+  run build_slot 0
+  assert_failure 76
+  assert_output 'waiting for memory: a build needs 3532 MiB and the user slice has 3192 MiB of room beside 5000 MiB promised to 1 running builds'
+  # Negative control: with 16 GiB available it fits beside it.
+  printf 'MemTotal: %d kB\nMemAvailable: %d kB\n' $((32768 * 1024)) $((16384 * 1024)) >"$BUILD_MEMINFO"
+  run build_slot 0
+  assert_success
+  exec {HELD}>&-
+}
+
 @test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
   # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
   export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
