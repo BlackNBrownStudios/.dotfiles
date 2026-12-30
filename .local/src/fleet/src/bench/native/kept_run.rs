@@ -98,7 +98,7 @@ fn with(p: &Path, tail: &str) -> PathBuf {
 }
 
 /// Its age in seconds; none when it is missing or dated ahead of now (no age to trust).
-fn age(p: &Path) -> Option<i64> {
+fn age_s(p: &Path) -> Option<i64> {
     let m = fs::metadata(p).and_then(|m| m.modified()).ok()?;
     let now = SystemTime::now();
     now.duration_since(m).ok().map(|d| d.as_secs() as i64)
@@ -270,7 +270,7 @@ fn kept_with(k: &Kept, verb: &str, args: &[String]) -> i32 {
         return 0;
     }
     if !live {
-        if let Some(a) = age(&f).filter(|a| *a < k.max_s) {
+        if let Some(a) = age_s(&f).filter(|a| *a < k.max_s) {
             print(&f, a);
             if a >= FRESH_S {
                 behind(&f, verb, &opts);
@@ -288,7 +288,7 @@ fn kept_with(k: &Kept, verb: &str, args: &[String]) -> i32 {
             .flatten()
     };
     if !live {
-        if let Some(a) = age(&f).filter(|a| *a < FRESH_S) {
+        if let Some(a) = age_s(&f).filter(|a| *a < FRESH_S) {
             print(&f, a);
             return 0;
         }
@@ -299,7 +299,7 @@ fn kept_with(k: &Kept, verb: &str, args: &[String]) -> i32 {
 /// Seconds since the newer of the kept read and its failed refresh; BENCH_KEPT_MAX_S when neither
 /// has an age (never tried, or dated ahead of now): as due as a read can be.
 fn tried(k: &Kept, f: &Path) -> i64 {
-    match (age(f), age(&with(f, "err"))) {
+    match (age_s(f), age_s(&with(f, "err"))) {
         (Some(a), Some(e)) => a.min(e),
         (a, e) => a.or(e).unwrap_or(k.max_s),
     }
@@ -307,7 +307,7 @@ fn tried(k: &Kept, f: &Path) -> i64 {
 
 /// The kept read kept-step refreshes: the one tried longest ago, once that is KEEP_S or it was never
 /// tried; none of a BENCH_HOP_VERBS verb off the lease holder.
-fn pick<'a>(k: &'a Kept, holder: bool) -> Option<(&'a str, bool)> {
+fn pick(k: &Kept, holder: bool) -> Option<(&str, bool)> {
     let mut best: Option<(&str, bool, i64)> = None;
     for v in &k.verbs {
         if !holder && k.hop.contains(v) {
@@ -427,10 +427,11 @@ mod tests {
         let f = k.file("ledger", false);
         aged(&f, "old\n", 90000);
         let sc = Script::new();
-        sc.on("fleet-bench-read", 0, "new\n", "");
+        // a rule's last reply repeats, so both are scripted before the first read
+        sc.on("fleet-bench-read", 0, "new\n", "")
+            .on("fleet-bench-read", 3, "half\n", "");
         assert_eq!(kept_with(&k, "ledger", &[]), 0);
         assert_eq!(fs::read_to_string(&f).unwrap(), "new\n");
-        sc.on("fleet-bench-read", 3, "half\n", "");
         assert_eq!(kept_with(&k, "ledger", &a(&["--live"])), 3);
         assert_eq!(
             fs::read_to_string(&f).unwrap(),
@@ -567,7 +568,7 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() + Duration::from_secs(3600))
             .unwrap();
-        assert_eq!(age(&f), None);
+        assert_eq!(age_s(&f), None);
         let held = lock_file(&f).unwrap();
         held.try_lock().unwrap();
         let sc = Script::new();

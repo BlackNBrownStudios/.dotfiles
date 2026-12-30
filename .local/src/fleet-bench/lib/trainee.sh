@@ -53,3 +53,4 @@ trainee_section() {
   echo "|---|---|---|---|---|---|---|"
   printf '%s\n' "$rows"
 }
+# Rust or bash: Rust, `src/bench/` (P254 ports the scorecard): the trainee-pool read is a crate tool the Rust may not spawn yet | carried by: ar-8003 (P254) | system: telemetry
