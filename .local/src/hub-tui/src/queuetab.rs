@@ -824,7 +824,9 @@ fn candidates(
     p: Palette,
     w: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let cands = cands.map_or(Err("not read yet"), |c| c.as_ref().map_err(String::as_str));
+    let cands = cands.map_or(Err(hub_core::reading::NOT_READ), |c| {
+        c.as_ref().map_err(String::as_str)
+    });
     let rows: Vec<tasks::Row> = cands.map_or(vec![], |c| {
         c.shown().iter().map(tasks::candidate_row).collect()
     });

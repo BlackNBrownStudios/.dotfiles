@@ -840,7 +840,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         "below the queue\n{s}"
     );
     assert!(!s.contains("bar-17"), "no row shows while folded\n{s}");
-    assert!(text(&q, &QueueView::default(), 200).contains("No candidates: not read yet"));
+    assert!(text(&q, &QueueView::default(), 200).contains("No candidates: not read"));
     let err = Err("no snapshot yet, the next dispatch pass writes one".to_string());
     assert!(text_with(&q, &QueueView::default(), Some(&err), 200)
         .contains("No candidates: no snapshot yet, the next dispatch pass writes one"));
