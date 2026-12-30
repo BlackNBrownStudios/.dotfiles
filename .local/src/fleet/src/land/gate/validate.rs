@@ -107,15 +107,10 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
         paths: files.lines().map(str::to_string).collect(),
         reviewed: Some(false),
         verdict: Some(LAND_READY.into()),
-        unproven: Some(!c.of("trainee").is_empty()),
         ..c.gate_facts()
     };
     let mut seen = Seen::default();
     let rule = route(c, def, &mut facts, &mut seen)?;
-    if lands_unproven(rule, &facts) {
-        // gate: al-validate-gate
-        return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
-    }
     if rule.stage == DONE {
         println!("validate: {level} work, no second agent needed");
         return Ok((None, facts));
@@ -169,6 +164,10 @@ fn route<'a>(c: &Ctx, def: &'a Factory, facts: &mut Facts, seen: &mut Seen) -> G
         }
         if !r.when.holds(facts) {
             continue;
+        }
+        if lands_unproven(r, facts) {
+            // gate: al-validate-gate
+            return fail("validate", format!("#{pr} is the run of a free model model-lane has not promoted for its class ({}), and no land rule in the factory definition sends it to review", c.of("trainee")));
         }
         if r.stage != DONE && r.stage != REVIEW {
             // gate: al-validate-gate

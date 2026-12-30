@@ -191,21 +191,12 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
         say(TOOL, "direct-land: needs a slug");
         return 2;
     };
-    let rc = match args.get(1).map(String::as_str) {
-        Some("--rc") => args
-            .get(2)
-            .filter(|s| !s.is_empty())
-            .map_or("1", String::as_str),
-        _ => "0",
-    };
+    let rc = rc_arg(args);
     let Some(it) = sys::show(slug) else {
         say(TOOL, &format!("direct-land: no queue item {slug}"));
         return 1;
     };
-    let (drc, unproven) = match super::key_text(&it, "direct") {
-        d if !d.is_empty() => (d, false),
-        _ => (super::key_text(&it, "trainee"), true),
-    };
+    let (drc, unproven) = sandboxed_pair(&it);
     if drc.is_empty() {
         say(TOOL, &format!("direct-land: no sandboxed run took {slug}"));
         return 2;
@@ -235,12 +226,7 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
     // Read and removed before anything is staged, so it never counts as the run's diff.
     let nodiff = take_no_diff(Path::new(".no-diff"));
     if rc != "0" {
-        if unproven {
-            return r.reject_empty(&it, nodiff);
-        }
-        return r.back(&format!(
-            "the run exited {rc} (a timeout, crash or provider error)"
-        ));
+        return r.ended(&it, rc, nodiff);
     }
     match r.open_pr(&it, nodiff) {
         Ok(pr) => r.land(&pr, &here),
@@ -248,7 +234,36 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
     }
 }
 
+/// The run's exit, from `--rc <n>`: 0 with none given, 1 for an empty one.
+fn rc_arg(args: &[String]) -> &str {
+    match args.get(1).map(String::as_str) {
+        Some("--rc") => args
+            .get(2)
+            .filter(|s| !s.is_empty())
+            .map_or("1", String::as_str),
+        _ => "0",
+    }
+}
+
+/// The pair that ran the item and whether it is unproven: its `direct:`, else its `trainee:`.
+fn sandboxed_pair(it: &Value) -> (String, bool) {
+    match super::key_text(it, "direct") {
+        d if !d.is_empty() => (d, false),
+        _ => (super::key_text(it, "trainee"), true),
+    }
+}
+
 impl Run<'_> {
+    /// A run that did not end clean: an unproven one is the trainee reject, a promoted one goes back.
+    fn ended(&self, it: &Value, rc: &str, nodiff: &str) -> i32 {
+        if self.unproven {
+            return self.reject_empty(it, nodiff);
+        }
+        self.back(&format!(
+            "the run exited {rc} (a timeout, crash or provider error)"
+        ))
+    }
+
     /// An unproven run that left no diff or did not end clean: the trainee reject, which files the
     /// run's outcome by what its .no-diff declared or what ended its session (a provider end holds
     /// the source), and sends the row back on claude; then the worktree back at its base.

@@ -90,6 +90,7 @@ impl Ctx {
             } else {
                 Forge::Forgejo
             }),
+            unproven: Some(!self.of("trainee").is_empty()),
             ..Facts::default()
         }
     }
