@@ -687,8 +687,9 @@ notes --profile bnb ptask game --owner agent run gm-9"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
   handoff_repo
-  "$AQ" add --project game --running --slug h "h" >/dev/null
+  "$AQ" add --project game --running --priority high --slug h "h" >/dev/null
   "$AQ" set h lane_run=r-h >/dev/null
+  "$AQ" claim h --sid sess-9 >/dev/null
   run "$AQ" handoff h --note "$NOTE" --dir "$WT"
   assert_failure
   assert_output --partial "feat at $(git -C "$WT" rev-parse --short=12 HEAD) is not on origin: push it first"
@@ -710,6 +711,11 @@ notes --profile bnb ptask game --owner agent run gm-9"
   run "$AQ" handoff h --note "$NOTE" --dir "$WT"
   assert_success
   assert_output --partial "h: handed off (1 of 2); end this session now (/wind-down auto): the next start reads $NOTE"
+  # Its start is asked for once the session that handed it off is gone, never by the handoff.
+  refute_asked "start h"
+  run "$AQ" handoff-start sess-9
+  assert_success
+  assert_asked "start h"
   it=$("$AQ" show h --json)
   assert_equal "$(jq -r '[.state, .salvage, .handoff, .handoffs, .end_reason] | join("|")' <<<"$it")" "queued|feat@$(git -C "$WT" rev-parse HEAD)|$NOTE|1|handoff"
   # Unrated: the run did not fail, so model-lane counts it by its end and scores nothing (a plain move to queued files a redo).

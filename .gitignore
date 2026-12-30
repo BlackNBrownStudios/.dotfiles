@@ -152,6 +152,7 @@ Media/Music
 !.claude/skills/workstreams/rigor/
 !.claude/skills/workstreams/sprint/
 !.claude/skills/workstreams/stack-review/
+!.claude/skills/workstreams/to-lab/
 # Agents: allowlist the generic specialists (kb-* and release-coordinator are private).
 !.claude/agents/
 .claude/agents/*
