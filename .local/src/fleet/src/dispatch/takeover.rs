@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(said, Some(Some(format!("takeover queue item t-tk-1 (branch work at {short}, try 1 of 3)"))));
         assert_eq!(s.count(&format!("agent-queue set t-tk-1 salvage=work@{head} takeover_tries=1")), 1, "{:?}", s.log());
         assert_eq!(s.count("agent-queue move t-tk-1 queued --end limit --cause takeover --if running"), 1, "{:?}", s.log());
-        assert_eq!(s.count(&format!("not on origin/main; requeued from it (takeover 1 of 3)")), 1, "{:?}", s.log());
+        assert_eq!(s.count("not on origin/main; requeued from it (takeover 1 of 3)"), 1, "{:?}", s.log());
         assert_eq!(s.count(&format!("--item t-tk-1 --sha {head} --by fleet-dispatch")), 1, "{:?}", s.log());
         // NEGATIVE CONTROL: spent tries, or a head this checkout cannot see, take nothing over
         let n = s.count("agent-queue");
