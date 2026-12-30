@@ -3,6 +3,7 @@
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
+mod agentctl;
 mod audit;
 mod autopull;
 mod budget;
@@ -36,7 +37,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake, wt)"
+        "agent-core: {msg} (groups: agentctl, audit, autopull, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake, wt)"
     );
     EX_USAGE
 }
@@ -64,6 +65,7 @@ pub fn run(args: &[String]) -> i32 {
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
+        "agentctl" => agentctl::run(rest),
         "checkout" => checkout::run(rest),
         "compact" => compact::run(rest),
         "conf" => conf::run(rest),

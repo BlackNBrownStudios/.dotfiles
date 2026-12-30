@@ -375,6 +375,12 @@ case "${args[0]}" in
     if [[ " ${args[*]} " == *" --id "* ]]; then
       ids=(); for ((i = 1; i < ${#args[@]}; i++)); do [ "${args[i]}" != --id ] || ids+=("${args[i+1]}"); done
       jq -c --args '$ARGS.positional as $ids | {today: "", rows: [(.rows + .done)[] | select(.id as $i | $ids | index($i))]}' "${ids[@]}"
+    # $F/waiting: the ids that sit in `## Waiting`, one a line, which only --waiting lists, under their own key
+    elif [ -f "$F/waiting" ]; then
+      w=; [[ " ${args[*]} " != *" --waiting "* ]] || w=1
+      jq -c --rawfile ids "$F/waiting" --arg w "$w" '($ids | split("\n")) as $in
+        | ([.rows[] | select(.id | IN($in[]))]) as $held | .rows |= map(select(.id | IN($in[]) | not))
+        | if $w != "" then .waiting = $held else . end'
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
@@ -424,10 +430,11 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it, as notes' human_door does): the open row goes to that owner's rows, id kept, an #owner/ tag it
+      owner)   # owner <id> <agent|human> [--detail LINE]... ($F/owner.fail.<id> refuses it with no physical key, exit 4 as notes' human_door does; owner.broken.<id> exit 1): the open row goes to that owner's rows, id kept, an #owner/ tag it
         # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
         Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
-        [ ! -f "$F/owner.fail.$Q" ] || { echo "$Q: it has no capability line, so it was not moved to the human sheet" >&2; exit 1; }
+        [ ! -f "$F/owner.broken.$Q" ] || exit 1
+        [ ! -f "$F/owner.fail.$Q" ] || [[ " ${args[*]} " == *" capability: physical "* ]] || { echo "$Q: no capability line" >&2; exit 4; }
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"

@@ -116,14 +116,26 @@ fn bare_assignment(w: &str) -> bool {
         && !value.contains(|b: char| b.is_whitespace() || ";&|".contains(b))
 }
 
-fn is_queue(cmd: &str) -> bool {
-    cmd.rsplit('/').next() == Some("agent-queue")
+/// True when any word names agent-queue or kblab, by name or path: behind a NAME=VALUE word, env or
+/// timeout, or inside a bash -c string. Read from every word, not the first: a form this missed ran on the
+/// worker with no session, and an agent's cancel there read as the human's (ar-11225). A word that only
+/// mentions one matches too, and is harmless: that command gets ids it does not read. A script file, or
+/// one on stdin, that runs agent-queue is not seen here (agent-queue's contract.md).
+fn is_queue(cmd: &[String]) -> bool {
+    let joined = cmd.join(" ");
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+    ["agent-queue", "kblab"].iter().any(|tool| {
+        joined.match_indices(tool).any(|(i, _)| {
+            !part(joined[..i].chars().next_back()) && !part(joined[i + tool.len()..].chars().next())
+        })
+    })
 }
 
-/// The caller's queue identity as quoted env assignments, for an agent-queue command only, so a worker
-/// add files as this session's and its cancel is not refused as the human's (ar-5070). Any other command
-/// gets none: a forwarded AGENT_QUEUE_ITEM would make a hand `fleet-dispatch start` a dispatch pull.
-pub fn identity(cmd: &str, e: &Env) -> String {
+/// The caller's queue identity as quoted env assignments, for a call that names the queue (`is_queue`),
+/// so a worker add lists this session and its own cancel there is not refused as the human's (ar-5070).
+/// Any other command gets none: a forwarded AGENT_QUEUE_ITEM would make a hand `fleet-dispatch start` a
+/// dispatch pull. A tmux server such a call boots drops them (.tmux.conf).
+pub fn identity(cmd: &[String], e: &Env) -> String {
     if !is_queue(cmd) {
         return String::new();
     }
@@ -165,22 +177,18 @@ pub fn ssh_argv(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Vec<Str
     v.extend(opts.iter().cloned());
     v.push(dest.into());
     v.push(REMOTE_ENV.into());
-    v.push(format!(
-        "{}{}",
-        identity(cmd.first().map_or("", String::as_str), e),
-        quoted(cmd)
-    ));
+    v.push(format!("{}{}", identity(cmd, e), quoted(cmd)));
     v
 }
 
 /// The call on this machine, as ssh runs it on a worker: ~/.local/bin first on PATH, a UTF-8 LANG when none
 /// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity only for
-/// an agent-queue command.
+/// a call that names the queue (`is_queue`).
 pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
     let mut v: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE"]
         .map(String::from)
         .into();
-    if !is_queue(cmd.first().map_or("", String::as_str)) {
+    if !is_queue(cmd) {
         v.extend(["-u", "AGENT_QUEUE_ITEM", "-u", "CLAUDE_CODE_SESSION_ID"].map(String::from));
     }
     let lang = if e.lang.is_empty() {
@@ -418,12 +426,35 @@ mod tests {
             ..env()
         };
         assert_eq!(
-            identity("/x/agent-queue", &e),
+            identity(&w(&["/x/agent-queue"]), &e),
             r"'CLAUDE_CODE_SESSION_ID=s1' 'AGENT_QUEUE_ITEM=it'\''s' "
         );
         // NEGATIVE CONTROL: any other command, and a caller with none
-        assert_eq!(identity("fleet-dispatch", &e), "");
-        assert_eq!(identity("agent-queue", &env()), "");
+        assert_eq!(identity(&w(&["fleet-dispatch"]), &e), "");
+        assert_eq!(identity(&w(&["agent-queue"]), &env()), "");
+    }
+
+    #[test]
+    fn a_queue_tool_behind_another_first_word_is_still_a_queue_call() {
+        for cmd in [
+            w(&["kblab", "item", "drop", "x"]),
+            w(&["X=1", "agent-queue", "drop", "x"]),
+            w(&["env", "X=1", "/h/.local/bin/kblab", "item"]),
+            w(&["timeout", "20", "agent-queue", "drop", "x"]),
+            w(&["bash", "-c", "cd / && agent-queue drop \"$1\"", "_", "x"]),
+            w(&["X=1; agent-queue drop x"]),
+        ] {
+            assert!(is_queue(&cmd), "{cmd:?}");
+        }
+        // NEGATIVE CONTROL: a longer name that holds one is another program.
+        assert!(!is_queue(&w(&[
+            "sh",
+            "-c",
+            "true",
+            "dotfiles-agent-queue-x",
+            "kblab-menu",
+            "my.kblab"
+        ])));
     }
 
     #[test]

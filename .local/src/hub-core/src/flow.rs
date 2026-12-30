@@ -36,7 +36,7 @@ use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
 use crate::tasks::SOURCED;
 use crate::vocab::Level;
-use agent_core::board_count::{BoardCount, READY};
+use agent_core::board_count::{BoardCount, NEXT};
 use agent_core::stages::{MoveDef, StateDef};
 
 /// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent board on Tasks),
@@ -1111,8 +1111,8 @@ impl Ctx<'_> {
         }
         if let Some(b) = self.board.agents.as_ref().filter(|_| n.key == "backlog") {
             n.subs.push(match &b.sorted {
-                Some(s) => Sub::note(&format!("{} {READY}", s.ready), false),
-                None => Sub::note(&format!("? {READY}"), true),
+                Some(s) => Sub::note(&format!("{} {NEXT}", s.next), false),
+                None => Sub::note(&format!("? {NEXT}"), true),
             });
         }
         let Some(q) = self.listed() else { return };

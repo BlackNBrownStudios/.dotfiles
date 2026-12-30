@@ -183,11 +183,7 @@ fn owners(
         if returned(i) {
             who.put("returned", i.at("row").clone());
         }
-        // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
-        // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if crate::json::field(i, "pr_owner") == "human"
-            || crate::row_tags::human_approves(crate::json::field(i, "tags"))
-        {
+        if human_merges(i) {
             who.put("human_merges", Value::Bool(true));
         }
         waits_on(i, &mut who);
@@ -198,6 +194,15 @@ fn owners(
         }
     }
     Ok(own)
+}
+
+/// The human merges it: stamped pr_owner human, a PR held on the human's no (held_prs, which a fix-ci
+/// restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
+/// human_merges_pr (dispatch/mergeask.rs) reads it, so no watch asks an agent to land it.
+fn human_merges(i: &Value) -> bool {
+    crate::json::field(i, "pr_owner") == "human"
+        || !crate::json::field(i, "held_prs").trim().is_empty()
+        || crate::row_tags::human_approves(crate::json::field(i, "tags"))
 }
 
 /// What a parked item waits on besides an agent, onto its owner: the approval ask dispatch files for it
@@ -464,6 +469,28 @@ mod tests {
         assert_eq!(class(""), Value::Str("blocked".into()));
         // NEGATIVE CONTROL (ar-10910): idle 5h, but its item started 1h ago, so the lander has not stalled
         assert_eq!(class("2026-12-07T23:00:00Z"), Value::Str("none".into()));
+    }
+
+    #[test]
+    fn a_held_protected_file_pr_stays_the_humans_after_a_fix_ci_restamp() {
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let item =
+            r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","held_prs":"o/a#1"}"#;
+        let r = PrsIn {
+            prs: vals(pr),
+            items: vals(item),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: Vec::new(),
+            mergeable: Vec::new(),
+        };
+        // ar-11496: held_prs alone says the human merges it, so a green PR idle past blocked_h is no stuck lander
+        let got = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            got.at("prs").items()[0].at("class"),
+            &Value::Str("none".into())
+        );
     }
 
     #[test]
