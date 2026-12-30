@@ -295,7 +295,7 @@ fn streams_table(streams: &[StreamRow], view: Option<Summary>, open: &str, now: 
             Col::new("project", "project", false, 2).capped(24),
             Col::new("newest", "newest", true, 4),
             Col::new("oldest", "oldest", true, 3),
-            Col::new("count", "count", true, 1),
+            Col::new("count", "count", true, 1).named(),
         ],
         rows: rows.collect(),
         empty: Some(Shown::note("No stream matches.")),
