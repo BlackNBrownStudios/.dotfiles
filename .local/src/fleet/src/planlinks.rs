@@ -426,6 +426,20 @@ pub struct Unfiled {
 pub const NOT_TRIED: &str =
     "no filing tried: no fleet-dispatch pass has reached it (dispatch held, or its board read failed)";
 
+/// Set `plan`'s line in reconcile_plans' failure record ([`unfiled_record`]) to `why`, or clear it ([`noted`]).
+pub fn note_unfiled(plan: &str, why: Option<&str>) -> std::io::Result<()> {
+    let record = std::path::PathBuf::from(unfiled_record());
+    let old = std::fs::read_to_string(&record).unwrap_or_default();
+    let new = noted(&old, plan, why, agent_core::now());
+    if new == old {
+        return Ok(());
+    }
+    if let Some(dir) = record.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    agent_core::files::replace(&record, new)
+}
+
 /// `record` with `plan`'s lines dropped and, given a `why`, one `<plan>\t<now>\t<why>` line added (tabs and
 /// newlines in it made spaces, cut to 300 chars): reconcile_plans' failure record, read by [`failure`].
 pub fn noted(record: &str, plan: &str, why: Option<&str>, now: i64) -> String {

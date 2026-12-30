@@ -489,13 +489,11 @@ reconcile_loose() {
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the
 # phases open then (plan_carried). A record from before P9 carries two more fields, the count filed and its day, which
 # nothing reads now.
-plan_filed_mark() {
-  mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && plan_unfiled_note "$1"
-}
+plan_filed_mark() { mkdir -p "$DIR" && printf '%s\t%s\n' "$1" "$2" >> "$PLANS_FILED" && plan_unfiled_note "$1"; }
 
-# plan_unfiled_note <plan> [<why>] -- the plan's one line in PLANS_UNFILED, the reason its last filing failed (fleet-bench's
-# plans_unqueued names it), or with no why cleared (crate::planlinks::noted).
-plan_unfiled_note() { mkdir -p "$DIR" && _pp_store plan-unfiled-note --record "$PLANS_UNFILED" -- "$@" >/dev/null 2>&1 || true; }
+# plan_unfiled_note <plan> [<why>] -- the plan's one line in the dispatch dir's plans-unfiled, the reason its last filing
+# failed (fleet-bench's plans_unqueued names it), or with no why cleared (crate::planlinks::noted).
+plan_unfiled_note() { _pp_store plan-unfiled-note -- "$@" >/dev/null 2>&1 || true; }
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
 # `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan_loose_phase_text) to the plan's checklist for each loose row, then file them:
