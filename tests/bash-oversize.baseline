@@ -84,7 +84,6 @@
 .local/bin/store-sync 858
 .local/bin/store-sync-age 96
 .local/bin/termux-fleet-onboard 129
-.local/bin/termux-lease 91
 .local/bin/token-expiry 55
 .local/bin/work-deploy 132
 .local/lib/agent-merge-proof.sh 99

@@ -15,8 +15,15 @@ setup() {
 #!/bin/sh
 while [ $# -gt 0 ]; do [ "$1" != -o ] || { printf '#!/bin/sh\nexit 0\n' > "$2"; }; shift; done
 SH
-  printf '#!/bin/sh\necho "termux-lease $*" >> "$CALLS"\n' > "$HOME/.dotfiles/.local/bin/termux-lease"
-  chmod +x "$STUB/pkg" "$STUB/curl" "$HOME/.dotfiles/.local/bin/termux-lease"
+  # termux-bins logs its call and leaves a termux-lease in ~/.local/bin that logs its own.
+  mkdir -p "$HOME/.local/bin"
+  cat > "$HOME/.dotfiles/.local/bin/termux-bins" <<'SH'
+#!/bin/sh
+echo "termux-bins $*" >> "$CALLS"
+printf '#!/bin/sh\necho "termux-lease $*" >> "$CALLS"\n' > "$HOME/.local/bin/termux-lease"
+chmod +x "$HOME/.local/bin/termux-lease"
+SH
+  chmod +x "$STUB/pkg" "$STUB/curl" "$HOME/.dotfiles/.local/bin/termux-bins"
   export PATH="$STUB:$PATH" FLEET_GATUS=https://fleet.example.lan TMPDIR="$BATS_TEST_TMPDIR"
 }
 
@@ -31,7 +38,7 @@ onboard() {
   onboard y
   assert_success
   run cat "$CALLS"
-  assert_output "termux-lease install"
+  assert_output $'termux-bins termux-lease\ntermux-lease install'
 }
 
 @test "onboarding leaves the lease shortcuts alone by default" {
@@ -39,4 +46,13 @@ onboard() {
   assert_success
   assert_output --partial "skipping lease shortcuts"
   [ ! -e "$CALLS" ]
+}
+
+@test "a failed fetch of termux-lease writes no shortcuts and says how to retry" {
+  printf '#!/bin/sh\necho "termux-bins $*" >> "$CALLS"\nexit 1\n' > "$HOME/.dotfiles/.local/bin/termux-bins"
+  onboard y
+  assert_success
+  assert_output --partial "no lease shortcuts yet - re-run ~/.dotfiles/.local/bin/termux-bins termux-lease"
+  run cat "$CALLS"
+  assert_output "termux-bins termux-lease"
 }

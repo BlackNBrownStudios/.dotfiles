@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "termux-lease"
+path = "src/bin/termux-lease.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "ask-local"
 path = "src/bin/ask-local.rs"
 required-features = ["front"]
