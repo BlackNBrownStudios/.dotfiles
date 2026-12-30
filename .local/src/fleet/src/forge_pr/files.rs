@@ -82,11 +82,6 @@ pub(super) fn gh_files(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &st
     }
 }
 
-/// The last line of TEXT.
-fn last_line(text: &str) -> &str {
-    text.trim_end_matches('\n').rsplit('\n').next().unwrap_or("")
-}
-
 /// The paths of PR N from CHECKOUT's git, or the end of the sentence that says why not.
 fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: &str) -> Result<Vec<String>, String> {
     if checkout.is_empty() {
@@ -97,7 +92,7 @@ fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: 
     let mut two = oids.out.split_whitespace();
     let pair = oids.ok().then(|| (two.next(), two.next()));
     let Some((Some(base), Some(head))) = pair else {
-        let err = last_line(&oids.err);
+        let err = crate::sms::read::last_line(&oids.err);
         return Err(format!(", and gh pr view gave no base and head to read it from {checkout}: {err}"));
     };
     let got = fetch::fetch(sys, checkout, 0, &[remote, base, head]);
@@ -114,7 +109,7 @@ fn from_git(sys: &Sys, with: bool, repo: &str, n: &str, checkout: &str, remote: 
     args.push(&range);
     let diff = sys.git(checkout, &args);
     if !diff.ok() {
-        let err = last_line(&diff.err);
+        let err = crate::sms::read::last_line(&diff.err);
         return Err(format!(", and git diff {range} in {checkout} failed: {err}"));
     }
     Ok(diff.out.lines().filter(|l| !l.is_empty()).flat_map(|l| diff_line(l, with)).collect())
