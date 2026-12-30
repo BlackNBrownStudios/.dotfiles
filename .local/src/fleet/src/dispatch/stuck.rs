@@ -335,7 +335,7 @@ fn refusal_text(slug: &str, why: &str) -> (String, String) {
 }
 
 /// refused_ask: a queued item whose own harness refuses it for what the item is (route_place's rc 3) can
-/// never start, so one approval ask (the judge answers a gate ask unseen) names the refusal and the item
+/// never start, so one approval ask (the judge answers a gate ask unseen) carries the refusal in its context and the item
 /// goes back to its board row behind it, where the answer starts it again (ar-12201: agy-dispatch-live-check
 /// was skipped no-route on every pass for three hours). The cause names the item: a shared one would join a
 /// second item's ask to the first's question. None when the item is not queued or no ask took it.
@@ -351,7 +351,7 @@ pub(super) fn refused_ask(slug: &str, why: &str) -> Option<String> {
             kind: "approval",
         };
         if let Err(why) = ask_stuck(slug, &it, &ask) {
-            sys::logline(&format!("queue item {slug}: refused ask not posted: {why}"));
+            sys::logline(&format!("queue item {slug}: refused ask not filed: {why}"));
             return None;
         }
     }
