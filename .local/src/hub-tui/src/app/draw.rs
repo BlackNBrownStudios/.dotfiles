@@ -995,7 +995,6 @@ impl App {
         };
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
-            "changes" => Some(b.watch.transitions.len()),
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));
@@ -1013,7 +1012,7 @@ impl App {
                 None => reading("the actions"),
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
-            "changes" => fleet::changes(&b.watch, self.p, now, w),
+            "changes" => logtab::changes(&b.watch.transitions, self.changes_noisy, self.p, now, w),
             _ => vec![],
         });
         l

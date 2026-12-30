@@ -2,7 +2,9 @@
 //! (`hub_core::actions::page`), the sections agent-web's Log draws too. Each list stops at its cap
 //! and says how many it left out.
 
+use chrono::{Local, TimeZone};
 use hub_core::actions::{page, Gathered};
+use hub_core::boards::Transition;
 use hub_core::layout::FOLD_ROWS;
 use hub_core::tasks::Row;
 use hub_core::worklog::{self, Window};
@@ -52,6 +54,24 @@ pub fn work(
 /// How far back the Actions section reads, as agent-web's default window.
 pub const ACTIONS_HOURS: i64 = 24;
 
+/// Log's Changes section: `hub_core::changes` keeps the last day and describes it.
+pub fn changes(
+    all: &[Transition],
+    noisy: bool,
+    p: Palette,
+    now: i64,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let at = Local.timestamp_opt(now, 0).single().unwrap_or_default();
+    let kept = hub_core::changes::kept(all, noisy, at.naive_local());
+    let sec = hub_core::changes::feed(&kept, noisy, &at.format("%Y-%m-%d").to_string());
+    let d = Draw::plain(p, w);
+    let mut out = vec![];
+    let own = d.around(&sec, &mut out);
+    out.extend(own.map_or(vec![], |o| d.own_grid(o)));
+    out
+}
+
 /// The actions on the shared table, newest first until a sort is asked for: what could not be
 /// read, the view's chips, then the rows it keeps (`actions::page`, as the web draws it), stopping
 /// at `FOLD_ROWS`.
@@ -87,6 +107,36 @@ mod tests {
     use hub_core::actions::Action;
 
     use crate::fit::plain_text as text;
+
+    #[test]
+    fn changes_keep_session_and_what_at_80_columns_and_s_shows_the_sync_lines() {
+        let p = Palette { no_color: true };
+        let all: Vec<Transition> = [
+            "2026-11-03 11:50  hub/dotfiles:1  new: NEEDS (1 pending ask(s))",
+            "2026-11-03 12:00  hub/dotfiles:1  sync 0 -> 1",
+            "2026-11-03 12:06  lab/unity-core-playground-agent-10-with-a-long-name:1  stage NEEDS -> WORKING (busy, a long reason that runs past the pane)",
+        ]
+        .iter()
+        .filter_map(|l| hub_core::boards::parse_transition(l))
+        .collect();
+        let now = chrono::NaiveDateTime::parse_from_str("2026-11-03 12:30", "%Y-%m-%d %H:%M")
+            .unwrap()
+            .and_local_timezone(Local)
+            .unwrap()
+            .timestamp();
+        let quiet = text(&changes(&all, false, p, now, 80));
+        assert!(
+            quiet.contains("session") && quiet.contains("what"),
+            "{quiet}"
+        );
+        assert!(
+            quiet.contains("NEEDS -> WORKING") && !quiet.contains("sync 0 -> 1"),
+            "{quiet}"
+        );
+        let a = quiet.find("NEEDS -> WORKING").unwrap();
+        assert!(a < quiet.find("new NEEDS").unwrap(), "{quiet}");
+        assert!(text(&changes(&all, true, p, now, 80)).contains("sync 0 -> 1"));
+    }
 
     fn act(at: i64, verb: &str) -> Action {
         Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")

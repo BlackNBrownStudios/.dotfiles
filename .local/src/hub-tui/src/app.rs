@@ -752,6 +752,8 @@ pub struct App {
     pub actions_table: DataTable,
     /// The Actions table has the keys: its own letters are not Log's.
     log_actions: bool,
+    /// Log's Changes lists sync- and tree-only changes too (`s`).
+    changes_noisy: bool,
     /// Where the page's sections start, from the last draw (n/N jump between them on Log and
     /// Infra), with the `hub_core::layout` section names.
     sections: Vec<(&'static str, usize)>,
@@ -975,6 +977,7 @@ impl App {
             work_window: 0,
             log_work: false,
             log_actions: false,
+            changes_noisy: false,
             sections: vec![],
             seek: None,
             infra_open: None,

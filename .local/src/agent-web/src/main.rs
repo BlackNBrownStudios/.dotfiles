@@ -381,6 +381,7 @@ fn router(state: Shared) -> Router {
         .route("/api/watch", get(watch_board))
         .route("/api/log", get(log_day))
         .route("/api/log/history", get(log_history))
+        .route("/api/log/changes", get(log_changes))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
         .route("/api/home/proposals", get(proposals::list))
@@ -889,6 +890,27 @@ async fn log_day(Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map(Json)
     .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no day-log record for that day"))
+}
+
+#[derive(Deserialize)]
+struct ChangesQuery {
+    #[serde(default)]
+    noisy: String,
+}
+
+/// Log's Changes: `hub_core::changes::feed` over watch.log's last lines, as `page`.
+async fn log_changes(Query(q): Query<ChangesQuery>) -> ApiResult<Json<serde_json::Value>> {
+    let noisy = q.noisy == "1";
+    tokio::task::spawn_blocking(move || {
+        let all = boards::transitions(&boards::shepherd_dir().join("watch.log"));
+        let now = chrono::Local::now().naive_local();
+        let kept = hub_core::changes::kept(&all, noisy, now);
+        let today = now.date().to_string();
+        serde_json::json!({ "page": [hub_core::changes::feed(&kept, noisy, &today)] })
+    })
+    .await
+    .map(Json)
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 #[derive(Deserialize)]

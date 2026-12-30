@@ -446,6 +446,10 @@ impl App {
                 self.log_actions = true;
                 return k.code == KeyCode::Enter || self.actions_key(k);
             }
+            // `s` is the Changes switch: sync- and tree-only changes shown or hidden.
+            KeyCode::Char('s') if self.log_shows("changes") => {
+                self.changes_noisy = !self.changes_noisy;
+            }
             KeyCode::Char('h') => {
                 self.log_go("day");
                 self.log_days = true;
