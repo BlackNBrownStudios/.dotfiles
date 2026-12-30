@@ -3,7 +3,7 @@
 //! `--ask` posting one approval ask per candidate).
 
 use super::cli::{ask_report, print};
-use super::said::say;
+use super::say;
 use super::score::tern;
 use super::text::{cut, lpad, p, pad};
 use super::{Confs, TOOL};
@@ -34,7 +34,7 @@ fn levels() -> Vec<String> {
 
 /// `--days N`'s count: a whole number from 1, else None.
 fn count(w: Option<&String>) -> Option<u64> {
-    w.filter(|w| !w.starts_with('0'))
+    w.filter(|w| !w.starts_with('0') && w.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|w| w.parse().ok())
         .filter(|&n| n > 0)
 }
@@ -592,6 +592,15 @@ mod tests {
             .find(|c| c.at("type").as_str() == Some(ty) && c.at("level").as_str() == Some(level))
             .unwrap();
         (c.at("status").text(), c.at("why").text())
+    }
+
+    #[test]
+    fn days_is_a_whole_number_from_one_written_in_digits_only() {
+        let c = |w: &str| count(Some(&w.to_string()));
+        assert_eq!(c("5"), Some(5));
+        for bad in ["+5", "05", "0", "-1", "5d", ""] {
+            assert_eq!(c(bad), None, "{bad}");
+        }
     }
 
     #[test]

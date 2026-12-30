@@ -1,5 +1,6 @@
-//! judge-eval's word to whoever runs it: stderr from the command line, or, inside `kept`, a list
-//! handed back to an in-process caller (hub-core), whose stderr may be a terminal UI's screen.
+//! A tool's word to whoever runs it: `<tool>: <msg>` on stderr from the command line, or, inside
+//! `kept`, that line in a list handed back to an in-process caller (hub-core), whose stderr may be
+//! a terminal UI's screen. Library code that runs in process says through here, never `eprintln!`.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,14 +11,14 @@ thread_local! {
     static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
 }
 
-/// `judge-eval: <msg>` on stderr, or kept when this thread runs inside `kept`.
-pub(crate) fn say(msg: &str) {
+/// `<tool>: <msg>` on stderr ([`crate::call::say`]), or kept when this thread runs inside `kept`.
+pub fn say(tool: &str, msg: &str) {
     match SINK.with(|s| s.borrow().clone()) {
         Some(k) => k
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(msg.to_string()),
-        None => crate::call::say(super::TOOL, msg),
+            .push(format!("{tool}: {msg}")),
+        None => crate::call::say(tool, msg),
     }
 }
 
@@ -32,7 +33,7 @@ impl Drop for Restore {
 }
 
 /// `f`'s value and everything it said, on this thread and on each thread it starts by `carried`.
-pub(crate) fn kept<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+pub fn kept<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     let sink = Sink::default();
     let _restore = Restore(SINK.with(|s| s.replace(Some(sink.clone()))));
     let out = f();
@@ -41,7 +42,7 @@ pub(crate) fn kept<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
 }
 
 /// `f`, to run on another thread with this thread's sink.
-pub(crate) fn carried<R>(f: impl FnOnce() -> R + Send) -> impl FnOnce() -> R + Send {
+pub fn carried<R>(f: impl FnOnce() -> R + Send) -> impl FnOnce() -> R + Send {
     let sink = SINK.with(|s| s.borrow().clone());
     move || {
         let _restore = Restore(SINK.with(|s| s.replace(sink)));
@@ -56,12 +57,12 @@ mod tests {
     #[test]
     fn what_a_kept_call_says_on_its_threads_comes_back_and_nothing_after_it_is_kept() {
         let ((), said) = kept(|| {
-            say("one");
+            say("t", "one");
             std::thread::scope(|s| {
-                s.spawn(carried(|| say("two")));
+                s.spawn(carried(|| say("u", "two")));
             });
         });
-        assert_eq!(said, ["one", "two"]);
+        assert_eq!(said, ["t: one", "u: two"]);
         assert!(SINK.with(|s| s.borrow().is_none()));
     }
 }

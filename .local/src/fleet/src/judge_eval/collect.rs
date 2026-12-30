@@ -4,7 +4,7 @@
 //! (where a lane's calls are made, this machine's calls, the prompts, a lease holder's calls) fails
 //! the run by name instead: scored without it, a lane reads quietly wrong.
 
-use super::said::say;
+use super::say;
 use super::score::Sources;
 use super::{calls_of, calls_where_here, every_node, lane_shas, Confs};
 use crate::json::{tsv_escape, Value};
@@ -201,12 +201,12 @@ fn peer_calls(every: &[String]) -> (Value, Vec<Value>) {
     )
 }
 
-/// `f` on its own thread in `s`, saying through the caller's sink (said.rs).
+/// `f` on its own thread in `s`, saying through the caller's sink (`crate::said`).
 fn go<'scope, T: Send + 'scope>(
     s: &'scope std::thread::Scope<'scope, '_>,
     f: impl FnOnce() -> T + Send + 'scope,
 ) -> std::thread::ScopedJoinHandle<'scope, T> {
-    s.spawn(super::said::carried(f))
+    s.spawn(crate::said::carried(f))
 }
 
 /// `f` of each item, each on its own thread, in the items' order.

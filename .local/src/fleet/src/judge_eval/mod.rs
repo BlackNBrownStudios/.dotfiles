@@ -10,7 +10,6 @@ pub mod cli;
 mod collect;
 mod kpi;
 mod prompts;
-mod said;
 mod score;
 mod text;
 
@@ -22,6 +21,11 @@ use agent_core::conf::{Assigned, Conf};
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
+
+/// judge-eval's word: stderr, or kept for an in-process caller (`crate::said`).
+fn say(msg: &str) {
+    crate::said::say(TOOL, msg);
+}
 
 /// The runner confs: AGENTCTL_CONF_DIR, else ~/.config/agentctl/agents. A conf is read as it is
 /// sourced (agent_core::conf), a later line winning.
@@ -230,7 +234,7 @@ pub(crate) fn calls_where(
 
 /// `calls_where` against the lease record this machine holds.
 pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
-    calls_where(confs, lanes, lease_holder, &mut |m| said::say(&m))
+    calls_where(confs, lanes, lease_holder, &mut |m| say(&m))
 }
 
 /// Those of `lanes` no lease holds: every machine makes their calls.
@@ -290,7 +294,7 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     }
     let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
-        said::say(&format!(
+        say(&format!(
             "{bad} lines of {}* are not JSON objects, so they were skipped",
             log.display()
         ));

@@ -64,6 +64,7 @@ pub mod queue;
 pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
+pub mod said;
 pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;

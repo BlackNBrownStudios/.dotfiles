@@ -7,7 +7,7 @@
 //! where its input is built. A PROMPT file that cannot be read, or a lane with no PROMPT, is an
 //! error (exit 1), never a skipped lane.
 
-use super::said::say;
+use super::say;
 use super::{colon_list, Confs};
 use crate::ere::Ere;
 use crate::prompt::{blob_sha, expand};
