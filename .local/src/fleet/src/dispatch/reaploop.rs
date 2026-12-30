@@ -371,7 +371,7 @@ pub(super) fn reap_once(pass: &mut Pass, limits: &Limits) {
 }
 
 /// A SESSION_SNAP line, `<host>|<server>|<session> <rc>`; a line with no whole rc is none.
-fn snap_line(l: &str) -> Option<(String, i32)> {
+pub(super) fn snap_line(l: &str) -> Option<(String, i32)> {
     let (key, rc) = l.rsplit_once(' ')?;
     Some((key.to_string(), rc.trim().parse().ok()?))
 }

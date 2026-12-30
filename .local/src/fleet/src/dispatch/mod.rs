@@ -146,6 +146,7 @@ pub mod kickround;
 pub mod kickunpark;
 pub mod kickwake;
 pub mod pass;
+mod passreads;
 pub mod reap;
 mod reapepics;
 pub mod reaploop;

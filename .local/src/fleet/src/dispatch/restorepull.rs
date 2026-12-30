@@ -56,7 +56,7 @@ fn words(c: &Call) -> Vec<&str> {
 // --- the store ops the fill and the promote run, over the frame the bash built -------------------------------------
 
 /// One `fleet-dispatch store <op>` over `stdin`: its answer, its status and, on a refusal, the last line it said.
-fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::Ran {
+pub(super) fn store(args: &[&str], stdin: &str, env: &[(&str, &str)]) -> crate::ask::sys::Ran {
     let me = own_tool();
     let mut words = vec![me.as_str(), "store"];
     words.extend(args);
@@ -93,7 +93,7 @@ fn pool_idle(pass: &mut Pass) -> String {
 }
 
 /// The frame a fill or a walk reads on stdin: the pass's gates, a judged part, the idle pools, `\x1d` between.
-fn frame(pass: &mut Pass, judged: &str, with_pools: bool) -> String {
+pub(super) fn frame(pass: &mut Pass, judged: &str, with_pools: bool) -> String {
     let pools = if with_pools {
         pool_idle(pass)
     } else {

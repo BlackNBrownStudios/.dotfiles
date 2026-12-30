@@ -7,14 +7,17 @@
 //! `ladder_open_why` were one-line store-op wrappers: a caller calls `source_gate::Sources::direct_why`
 //! and `ladder_shut`, and `ladder::ladder_counts`.
 //!
-//! P238b (signatures only): cmd_run and the rest. Each `pub fn` stub is the bash function of the same
-//! name, its arguments the bash's positional ones, its answer the bash's stdout (`Result<String, _>`) or
-//! its exit code (`Result<i32, _>`). The doc line of each names the bash it replaces and the parts that
-//! call it, so the part deletes that bash in the same commit and a caller on the branch calls this, never
-//! the bash.
+//! P238b (ported): cmd_run and its steps (the reap, the scan, the gates, the triage, the room read and the
+//! starts), with the core.sh, hosts.sh and row-facts.sh helpers only it calls, and exits_pass and route_settle for
+//! main. A pass starts no trainee floor and no batch review. lib/pass.sh stays until P238c switches the entry's
+//! `run`, `kick` and `route-settle` to these and deletes it with lib/trainee.sh.
 
 use super::pass_lines::{self, Settled, Steps};
-use super::switch::{stub, Pass};
+pub use super::passreads::{
+    candidates_write, head_skip, hosts_probe_write, pass_queue, pass_room, place_routed,
+    probe_hosts, room_pick_back, routed_record, row_state_write, workers_free,
+};
+use super::switch::Pass;
 use crate::call::say;
 use crate::proof;
 use std::time::Instant;
@@ -71,6 +74,10 @@ pub struct Run {
     pub no_route: Vec<String>,
     /// NEXT_QUEUED: the pass's one read of the queue (pass_queue), Some even when empty.
     pub next_queued: Option<String>,
+    /// room_base: room_pick_back's floor, the picks room_record left (None: unset, read as 0).
+    pub room_base: Option<String>,
+    /// fd 9 on `$DIR/.lock`: the pass lock cmd_run took, held through main's tail.
+    pub lock: Option<std::fs::File>,
 }
 
 impl Run {
@@ -329,67 +336,683 @@ pub(super) fn pass_steps_record(pass: &mut Pass, stopped: bool, held: &str) {
     pass_lines::record_steps(&steps, held);
 }
 
-stub! {
-/// lib/pass.sh:559 `cmd_run`; called by P239 (main).
-"P238" cmd_run(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+/// DISPATCH_LOCK_STALE_S's default: the oldest a holder of the pass lock may be before a pass that finds it taken
+/// reads dispatch as wedged (pass_lock_busy), over twice the p99 and above the longest kick seen.
+const LOCK_STALE_S: i64 = 3000; // mechanism: the bash's default; measured: kick lock hold, 1013 kicks on razer, 7 days to 2026-12-15, p50 43s max 2920s p99 1266s
 
-stub! {
-/// lib/pass.sh:178 `pass_room`; called by P237 (kick_serve, kick_start, pass_wake_room): `(room, live)`, the
-/// starts that fit now (less the launching picks, `Pace::launching_n`) and this machine's run units held.
-"P238" pass_room(_pass: &mut Pass) -> Result<(i64, i64), String> }
+/// REAP_WAIT_S's default: the longest a pass's reap waits for another to finish (cmd_reap).
+const REAP_WAIT_S: u64 = 300; // mechanism: the guard against a wedged holder, not a timing: a reap takes seconds to minutes
 
-stub! {
-/// lib/pass.sh:78 `room_pick_back`; called by P237 (round_slot_hold, start_round_one): a pick a hold kept from
-/// starting leaves room_picks, back to room_base at the most.
-"P238" room_pick_back(_pass: &mut Pass) -> Result<i32, String> }
+/// The longest TRIAGE_FAILED (`cut -c1-100`) and triage line (`cut -c1-200`) a pass says, and how many lines.
+const TRIAGE_WHY: usize = 100; // mechanism: a log line's width, not a limit on work
+const TRIAGE_LINE: usize = 200; // mechanism: a log line's width, not a limit on work
+const TRIAGE_LINES: usize = 40; // mechanism: a bound on one pass's log, not a limit on work
 
-stub! {
-/// lib/pass.sh:668 `route_settle`; called by P239 (main).
-"P238" route_settle(_pass: &mut Pass, _arg1: &str) -> Result<i32, String> }
+/// A whole-number setting from the environment, its default when unset or not a number.
+fn env_num<T: std::str::FromStr>(name: &str, default: T) -> T {
+    crate::env_set(name)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
 
-stub! {
-/// lib/pass.sh:505 `run_args`; called by P239 (main).
-"P238" run_args(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+fn said(r: Result<i32, String>) -> i32 {
+    r.unwrap_or_else(|e| {
+        say(super::sys::TOOL, &e);
+        1
+    })
+}
 
-stub! {
-/// lib/hosts.sh:257 `candidates_write`; taken over from P239's hosts.sh, which only P238 calls (cmd_run).
-"P238" candidates_write(_pass: &mut Pass) -> Result<i32, String> }
+fn mark(pass: &mut Pass, step: &str) {
+    said(pass_mark(pass, step));
+}
 
-stub! {
-/// lib/core.sh:140 `head_skip`; taken over from P239's core.sh, which only P238 calls (cmd_run).
-"P238" head_skip(_pass: &mut Pass, _arg1: &str, _q: &str) -> Result<i32, String> }
+/// lib/pass.sh:567 `cmd_run`; called by P239 (main): one timed pass under `$DIR/.lock`, its reap, triage, gates,
+/// promote and starts. The lock stays held in `Run::lock` for main's tail (exits_pass, the judge, the snapshots).
+/// The usage `run_args` asks for (rc 1, rc 2) is main's to print.
+pub fn cmd_run(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
+    let rc = run_args(pass, rest)?;
+    if rc != 0 {
+        return Ok(if rc == 2 { 2 } else { 0 });
+    }
+    std::fs::create_dir_all(&pass.dir)
+        .map_err(|e| format!("run: mkdir {}: {e}", pass.dir.display()))?;
+    let path = pass.dir.join(".lock");
+    let lock = super::kickwake::open_lock(&path)
+        .ok_or_else(|| format!("run: cannot open {}", path.display()))?;
+    // The pass waits out KICK_WAIT_S for a kick, never for another pass; a holder it does not wait on settles it.
+    let held = match lock.try_lock() {
+        Ok(()) => Some(lock),
+        Err(_) if pass.dir.join(".kick").exists() => super::kickcycle::pass_wait(pass, lock),
+        Err(_) => None,
+    };
+    let Some(lock) = held else {
+        return pass_lock_busy(pass);
+    };
+    pass.run.lock = Some(lock);
+    // Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open); only its
+    // starts wait on that kick (beside_shut). Past its lock, a stopped pass says and records how far it got (pass_stopped).
+    said(super::kickcycle::beside_mark(pass));
+    pass.run.stop_records = !pass.dry;
+    if run_paused(pass) {
+        return Ok(0);
+    }
+    pass_body(pass)
+}
 
-stub! {
-/// lib/hosts.sh:182 `hosts_probe_write`; taken over from P239's hosts.sh, which only P238 calls (cmd_run).
-"P238" hosts_probe_write(_pass: &mut Pass) -> Result<i32, String> }
+/// cmd_run past its lock and its pause check: the reap, the gates, the triage and the starts.
+fn pass_body(pass: &mut Pass) -> Result<i32, String> {
+    if !pass.dry {
+        reap(pass);
+        // The scan reads the runs the reap just closed.
+        provider_hold_scan(pass);
+        mark(pass, "scan");
+    }
+    // Once a pass, after the reap, whose returns write gates onto the rows they un-start.
+    pass.gates_loaded = false;
+    super::switch::load_gates(pass)?;
+    mark(pass, "gates");
+    if !pass.dry {
+        said(super::kickwake::serve_events(pass));
+        said(super::restorepull::pull_closed_after(pass));
+        if pass.gates_failed.is_empty() {
+            release_waiting();
+        }
+        said(super::restorepull::take_approved_rows(pass));
+        mark(pass, "pulled");
+    }
+    start_jobs(pass);
+    mark(pass, "jobs");
+    pass_reset(pass)?;
+    if !pass.dry {
+        // This pass counts its own holds (pass_held); a kick shares pass_reset, so not there.
+        let _ = std::fs::write(super::kickprep::pass_held_file(), "");
+        triage_pass(pass);
+        mark(pass, "triage");
+    }
+    if said(super::kickwake::beside_shut(pass)) != 0 {
+        return settle_kept(pass, "NOOP", "a kick is still starting beside this pass");
+    }
+    // Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547).
+    pass.gates_loaded = false;
+    super::switch::load_gates(pass)?;
+    mark(pass, "beside");
+    said(super::kickpace::live_total(pass));
+    mark(pass, "live");
+    if pass.pace.total_live.is_empty() {
+        let stale = crate::core_cli::state::stale_secs().map_or_else(|e| e, |s| s.to_string());
+        let why = format!(
+            "live sessions unreadable: the fleet state document ({}) is missing or older than {stale} s, or {} fails its check, so the live runs cannot be counted",
+            pass.pace.state_file, pass.pace.run_types
+        );
+        settle(pass, "BLOCKED", &why)?;
+        head_skip(pass, "state", "")?;
+        return Ok(0);
+    }
+    let live_said = format!(
+        "live: {} sessions, not counting {} waiting on the human",
+        pass.pace.total_live, pass.pace.needs_live
+    );
+    say(super::sys::TOOL, &live_said);
+    said(super::kickcycle::unpark_pr_waits(pass));
+    let (room, live) = pass_room(pass)?;
+    let label = format!("room{}", room_said(pass)?);
+    mark(pass, &label);
+    if !pass.dry {
+        said(hosts_probe_write(pass));
+        mark(pass, "hosts");
+        let _ = candidates_write(pass);
+        mark(pass, "candidates");
+    }
+    // The one promote, before the queue pass reads the queue.
+    said(super::kickwake::early_promote(pass));
+    mark(pass, "promote");
+    // No trainee floor: no rung of the trainee ladder starts past a full fleet (P238b).
+    let room = room.max(0);
+    mark(pass, "floors");
+    if room <= 0 {
+        return pass_full(pass, live);
+    }
+    pass_starts(pass, room)
+}
 
-stub! {
-/// lib/core.sh:371 `pass_queue`; taken over from P239's core.sh, which only P238 calls (cmd_run).
-"P238" pass_queue(_pass: &mut Pass) -> Result<i32, String> }
+/// The reap a real pass runs first, as `fleet-dispatch reap` would (settle.sh cmd_reap), in this process.
+fn reap(pass: &mut Pass) {
+    let limits = super::reaploop::Limits {
+        wait: env_num("REAP_WAIT_S", REAP_WAIT_S),
+        watch_wait: env_num(
+            "REAP_WATCH_WAIT_S",
+            crate::dispatch_constants::REAP_WATCH_WAIT_S,
+        ),
+        orphans: super::orphans::Limits {
+            grace: pass
+                .reap_grace
+                .unwrap_or(crate::dispatch_constants::DISPATCH_REAP_GRACE),
+            orphan_hours: crate::dispatch_constants::DISPATCH_ORPHAN_HOURS,
+            row_hours: crate::dispatch_constants::DISPATCH_ORPHAN_ROW_HOURS,
+        },
+    };
+    super::reaploop::cmd_reap(pass, &limits);
+}
 
-stub! {
-/// lib/hosts.sh:33 `place_routed`; taken over from P239's hosts.sh, which only P238 calls (room_record).
-"P238" place_routed(_pass: &mut Pass, _rest: &[&str]) -> Result<String, String> }
+/// `agent-queue release-waiting`: a Waiting row whose gates all clear goes to the top of Tasks, so this pass
+/// ranks it; a failure only waits a pass.
+fn release_waiting() {
+    let rc = super::sys::queue(&["release-waiting"]).stdin("").run().rc;
+    if rc != 0 {
+        say(
+            super::sys::TOOL,
+            &format!("agent-queue release-waiting exited {rc}, so a Waiting row whose gates cleared waits a pass"),
+        );
+    }
+}
 
-stub! {
-/// lib/hosts.sh:48 `probe_hosts`; taken over from P239's hosts.sh, which only P238 calls (pass_room).
-"P238" probe_hosts(_pass: &mut Pass) -> Result<i32, String> }
+/// `store start-jobs`: job items, an agentctl runner and no session (jobs.rs); the resync for an at: hold that
+/// clears with no event.
+fn start_jobs(pass: &mut Pass) {
+    let mut args = vec!["start-jobs"];
+    if pass.dry {
+        args.extend(["--dry", "1"]);
+    }
+    let ran = super::kickround::STORE.call(&args).stdin("").run_shown();
+    crate::call::put(&ran.out);
+}
 
-stub! {
-/// lib/row-facts.sh:112 `routed_record`; taken over from P239's row-facts.sh, which only P238 calls (provider_hold_scan).
-"P238" routed_record(_pass: &mut Pass) -> Result<i32, String> }
+/// cmd_run at a full fleet: the head of the queue marked held on `units`, the pass a NOOP that starts nothing.
+/// No red, chain or sprint floor goes past a full fleet (plan floors-obey-load P1).
+fn pass_full(pass: &mut Pass, live: i64) -> Result<i32, String> {
+    let me = pass.fleet_host.clone();
+    let mut full = format!(
+        "{live} run units held, none free (this machine's memory room {})",
+        super::switch::host_free(pass, &me)
+    );
+    if !super::kickcycle::probed_workers(pass)?.is_empty() {
+        full += ", every fleet worker full";
+    }
+    if head_skip(pass, "units", "")? != 0 {
+        settle(
+            pass,
+            "FAILED",
+            &format!("at {full}, and the queue's runnable items could not be read"),
+        )?;
+        return Ok(1);
+    }
+    settle_board(pass, "NOOP", &format!("at {full}, starting nothing"), true)
+}
 
-stub! {
-/// lib/row-facts.sh:109 `row_state_write`; taken over from P239's row-facts.sh, which only P238 calls (provider_hold_scan).
-"P238" row_state_write(_pass: &mut Pass, _rest: &[&str]) -> Result<i32, String> }
+/// cmd_run's starts: the queue pass over what is runnable, then what the early promote queued. An item a hold
+/// keeps is not runnable, so a hold stops starts, never the queue (2026-11-05).
+fn pass_starts(pass: &mut Pass, room: i64) -> Result<i32, String> {
+    let Some(items) = queued(pass)? else {
+        return Ok(1);
+    };
+    if !items.is_empty() {
+        pass.kick.wake_loop = true;
+        pass.round.held_falls_through = true;
+        let rc = super::kickcycle::run_queue(pass, &items, room);
+        pass.kick.wake_loop = false;
+        pass.round.held_falls_through = false;
+        let rc = rc?;
+        let label = format!(
+            "queue ({} started{})",
+            pass.run.started,
+            room_reads_said(pass)?
+        );
+        mark(pass, &label);
+        pass.run.room_reads.clear();
+        let held = !pass.run.queue_held.is_empty() || !pass.run.checkout_held.is_empty();
+        if !held && (rc != 0 || pass.run.run_gated) {
+            return Ok(rc);
+        }
+    }
+    // Every gate: presence is none of them, here or away.
+    let why = super::kickpace::gate(pass).unwrap_or_default();
+    if !why.is_empty() {
+        settle_board(pass, "NOOP", &format!("{why}, starting nothing"), true)?;
+        if !pass.dry {
+            return Ok(0);
+        }
+    }
+    let room = (room - pass.run.started).max(0);
+    if pass.run.judge_rc == Some(1) {
+        // The queue's picks are known: a judge fault owes no held item's start.
+        room_flush(pass, 0)?;
+        let why = super::fill::judge_failed(&pass.run.judge_why);
+        settle(pass, "FAILED", &why)?;
+        return Ok(1);
+    }
+    mark(pass, "fill");
+    if pass.dry {
+        let filled = pass.filled.trim().parse::<i64>().unwrap_or(0);
+        if filled <= 0 {
+            let why = with_note("no row qualifies this pass", "", &pass.floor_short);
+            settle_board(pass, "NOOP", &why, false)?;
+        }
+        return Ok(0);
+    }
+    if room <= 0 {
+        return Ok(0);
+    }
+    // Rows the early promote queued were in the queue pass above; a pass whose early promote queued none, or a held
+    // queue pass, goes on to settle or start what is left.
+    let held = !pass.run.queue_held.is_empty() || !pass.run.checkout_held.is_empty();
+    if pass.kick.early_filled != "0" && !held {
+        return Ok(0);
+    }
+    let Some(items) = queued(pass)? else {
+        return Ok(1);
+    };
+    if items.is_empty() {
+        let why = with_note(
+            "no row qualifies this pass",
+            &pass.fill_held,
+            &pass.floor_short,
+        );
+        return settle_board(pass, "NOOP", &why, false);
+    }
+    // Past the gates already: what fill promoted starts now, through the same start as any item.
+    pass.kick.wake_loop = true;
+    let order = super::kickcycle::pass_order(pass, &crate::json::values(&items));
+    let rc = super::kickcycle::start_items(pass, &order, &room.to_string());
+    pass.kick.wake_loop = false;
+    rc
+}
 
-stub! {
-/// lib/hosts.sh:74 `workers_free`; taken over from P239's hosts.sh, which only P238 calls (pass_room).
-"P238" workers_free(_pass: &mut Pass) -> Result<String, String> }
+/// The pass's one queue read (pass_queue), Some of its lines; None, settled FAILED, when it does not read.
+fn queued(pass: &mut Pass) -> Result<Option<String>, String> {
+    if pass_queue(pass)? != 0 {
+        settle(
+            pass,
+            "FAILED",
+            "the queue's runnable items could not be read",
+        )?;
+        return Ok(None);
+    }
+    Ok(Some(pass.run.next_queued.clone().unwrap_or_default()))
+}
+
+/// `<why>[; the fill held: <fill held>][; <floor short>]`.
+fn with_note(why: &str, fill_held: &str, floor_short: &str) -> String {
+    let mut w = why.to_string();
+    if !fill_held.is_empty() {
+        w += &format!("; the fill held: {fill_held}");
+    }
+    if !floor_short.is_empty() {
+        w += &format!("; {floor_short}");
+    }
+    w
+}
+
+/// lib/pass.sh:505 `run_args`; called by P239 (main) and cmd_run: the pass's flags, read before the lease, the lock
+/// or any start: sets `Pass::dry`. rc 0 runs the pass, 1 asked for --help, 2 is an unknown flag (said); main prints
+/// the usage for both. A flag the pass ignored once started a real pass on `run --help` (ar-7189).
+pub fn run_args(pass: &mut Pass, rest: &[&str]) -> Result<i32, String> {
+    pass.dry = false;
+    for a in rest {
+        match *a {
+            "--dry-run" => pass.dry = true,
+            "-h" | "--help" => return Ok(1),
+            _ => {
+                eprintln!("fleet-dispatch run: unknown flag: {a}");
+                return Ok(2);
+            }
+        }
+    }
+    Ok(0)
+}
+
+/// lib/pass.sh:533 `pass_lock_busy`: settle a pass that found the pass lock taken. A holder older than
+/// DISPATCH_LOCK_STALE_S is wedged: the pass fails naming it, and the first pass to find that oldest holder emits
+/// dispatch-blind (`$DIR/.blind` keeps it), which wakes every coordinator. A green NOOP here hid a wedged holder
+/// for hours (ar-10011). Otherwise a NOOP that never read the gates leaves a standing hold as it is.
+fn pass_lock_busy(pass: &mut Pass) -> Result<i32, String> {
+    // The holder scan must not name this pass: cmd_run holds no lock here.
+    let Some((oldest, held)) = lock_stale(&pass.dir.join(".lock")) else {
+        return settle_kept(pass, "NOOP", "another pass is running");
+    };
+    let why = format!("pass lock held {held}");
+    settle(pass, "FAILED", &why)?;
+    let blind = pass.dir.join(".blind");
+    let seen = std::fs::read_to_string(&blind).unwrap_or_default();
+    if !pass.dry && seen.trim_end_matches('\n') != oldest {
+        let _ = std::fs::write(&blind, format!("{oldest}\n"));
+        said(super::switch::dispatch_event(
+            pass,
+            &["dispatch-blind", "-", &why],
+        ));
+    }
+    Ok(1)
+}
+
+/// lib/pass.sh:552 `lock_stale` <path>: the oldest process holding `path` open and `<age>s by <holders>`, when
+/// that process has run past DISPATCH_LOCK_STALE_S. A process's age bounds its hold from above: a pass takes the
+/// lock as it starts.
+fn lock_stale(path: &std::path::Path) -> Option<(String, String)> {
+    let holders = super::reaploop::file_holders(path);
+    let age = |h: &str| {
+        let pid = h.split_whitespace().next()?;
+        let r = super::sys::read(&["ps", "-o", "etimes=", "-p", pid], None);
+        r.ok().then(|| r.out.trim().parse::<i64>().ok()).flatten()
+    };
+    stale_holder(
+        &holders,
+        age,
+        env_num("DISPATCH_LOCK_STALE_S", LOCK_STALE_S),
+    )
+}
+
+/// lock_stale over `holders` (file_holders' line) and each one's age in seconds (None: gone).
+fn stale_holder(
+    holders: &str,
+    age: impl Fn(&str) -> Option<i64>,
+    stale_s: i64,
+) -> Option<(String, String)> {
+    if holders.is_empty() {
+        return None;
+    }
+    let (mut oldest, mut most) = (String::new(), 0);
+    for h in holders.split("; ") {
+        let Some(a) = age(h) else { continue };
+        if a >= most {
+            most = a;
+            oldest = h.split(" (parent ").next().unwrap_or(h).to_string();
+        }
+    }
+    (most > stale_s).then(|| (oldest, format!("{most}s by {holders}")))
+}
+
+/// lib/pass.sh:565 `run_paused`: a runners hold is on (which this runner alone passes): the reap settles the
+/// sessions the pause ended and the pass is recorded NOOP, with no triage, judge, promote, job or start. The pause
+/// that ended 51 sessions also skipped the reap after them (2026-12-24, ar-11644).
+fn run_paused(pass: &mut Pass) -> bool {
+    let crate::agentctl::unit::Hold::Held { name, .. } = crate::agentctl::unit::runners_held(false)
+    else {
+        return false;
+    };
+    if !pass.dry {
+        reap(pass);
+    }
+    said(settle(
+        pass,
+        "NOOP",
+        &format!("paused (held: {name}): settled ended sessions, starting nothing"),
+    ));
+    true
+}
+
+/// lib/pass.sh:154 `pass_stopped`; P239 (main) runs it as a real pass's stop work (`Run::stop_records`): the unit's
+/// RuntimeMaxSec stops a pass that runs past it, so it says how far it got and records it. One that refused its
+/// config, or that a person's Ctrl-C or hangup ended (`rc` 78, 129, 130), is not stopped.
+pub fn pass_stopped(pass: &mut Pass, rc: i32) -> Result<i32, String> {
+    if !pass.run.stop_records || matches!(rc, super::sys::EX_CONFIG | 129 | 130) {
+        return Ok(0);
+    }
+    // Stopped mid-read: what its picks would have done is unknown, so what fit stays owed.
+    room_flush(pass, 143)?;
+    if let Some(share) = pass.round.pick_share.take() {
+        let _ = std::fs::remove_dir_all(share);
+    }
+    let r = &pass.run;
+    let secs = r.secs();
+    let done = if r.times.is_empty() {
+        "no step done"
+    } else {
+        &r.times
+    };
+    let line = format!(
+        "pass stopped after {secs}s, {}s into the step after: {done}",
+        secs.saturating_sub(r.mark)
+    );
+    say(super::sys::TOOL, &line);
+    pass_steps_record(pass, true, "");
+    Ok(0)
+}
+
+/// lib/pass.sh:101 `settle_board`: settle a pass at the board. One that started already published WORKED, so a
+/// NOOP is only said; a NOOP the queue held is BLOCKED on that hold, one a checkout held names it. `keep`: a NOOP
+/// that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP).
+fn settle_board(pass: &mut Pass, outcome: &str, why: &str, keep: bool) -> Result<i32, String> {
+    let r = &pass.run;
+    let noop = outcome == "NOOP";
+    if r.started > 0 && noop {
+        say(super::sys::TOOL, why);
+        return Ok(0);
+    }
+    if !r.queue_held.is_empty() && noop {
+        let why = format!("{}; {why}", r.queue_held);
+        return settle_as(pass, "BLOCKED", &why, keep);
+    }
+    if !r.checkout_held.is_empty() && noop {
+        let why = format!("{}; {why}", r.checkout_held);
+        return settle_as(pass, "NOOP", &why, keep);
+    }
+    settle_as(pass, outcome, why, keep)
+}
+
+/// lib/pass.sh:111 `triage_pass`: reds become rows and red items before the pass counts its room, so a fix queued
+/// here starts this pass. It reports under fleet-bench's own name, so its outcome never becomes this pass's. A
+/// failure is named in the outcome (TRIAGE_FAILED), never stops the pass; the lines naming a row's key go to
+/// this log (ar-8684, ar-10755).
+fn triage_pass(pass: &mut Pass) {
+    let r = crate::ask::sys::run(
+        &["sh", "-c", "exec fleet-triage triage 2>&1"],
+        &crate::ask::sys::Opt {
+            env: &[("AGENTCTL_NAME", "fleet-bench")],
+            ..crate::ask::sys::Opt::quiet()
+        },
+    );
+    if !r.ok() {
+        let last = r.out.lines().last().unwrap_or("");
+        pass.run.triage_failed = last.chars().take(TRIAGE_WHY).collect();
+    }
+    for line in triage_lines(&r.out) {
+        say(super::sys::TOOL, &format!("triage: {line}"));
+    }
+}
+
+/// The triage lines a pass says: each that names a row's key, its `fleet-bench: ` prefix and one `triage: ` off.
+fn triage_lines(out: &str) -> Vec<String> {
+    const LEADS: [&str; 8] = [
+        "check(",
+        "triage: ",
+        "add failed for ",
+        "edit failed for ",
+        "board write failed for ",
+        "could not drop",
+        "could not reopen",
+        "Error: ",
+    ];
+    out.lines()
+        .map(|l| l.strip_prefix("fleet-bench: ").unwrap_or(l))
+        .filter(|l| LEADS.iter().any(|p| l.starts_with(p)))
+        .map(|l| l.chars().take(TRIAGE_LINE).collect::<String>())
+        .take(TRIAGE_LINES)
+        .map(|l| l.strip_prefix("triage: ").unwrap_or(&l).to_string())
+        .collect()
+}
+
+/// lib/pass.sh:645 `provider_hold_scan`: once a pass, the runs of the last hold window that ended on a sourced
+/// harness, classified into PROVIDER_ENDS (provscan.rs); a failed scan stops no pass.
+fn provider_hold_scan(pass: &mut Pass) {
+    let paths = super::sys::EndPaths::from_env();
+    let me = pass.fleet_host.clone();
+    said(super::provscan::scan_ledger(
+        &super::sys::provider_ends(),
+        &paths,
+        &me,
+    ));
+}
+
+/// lib/pass.sh:657 `exits_pass`; called by P239 (main) after the starts, under the pass's lock: the pass records
+/// each row's owner (row_state_write), and route's moves (routerows.rs) take each row's from that record unless
+/// promote is held, then each size L or #plan Inbox line gets its shaping item (inboxplan.rs). The KPI record is
+/// read after route-rows (routed_record), so a row the pass moved counts as moved (ar-8999). route-rows' rc is
+/// the pass's.
+pub fn exits_pass(pass: &mut Pass) -> Result<i32, String> {
+    mark(pass, "exits");
+    if super::verbs::held("promote") {
+        row_state_write(pass, &[])?;
+        return Ok(0);
+    }
+    if row_state_write(pass, &["--no-record"])? != 0 {
+        return Ok(0);
+    }
+    let today = super::restorepull::walk_env(pass)?;
+    let file = crate::env_set("ROW_STATE")
+        .unwrap_or_else(|| format!("{}/row-state.json", super::sys::state()));
+    let routed = super::restorepull::store(
+        &["route-rows", "--file", &file],
+        "",
+        &[("DISPATCH_TODAY", &today)],
+    );
+    crate::call::put(&routed.out);
+    let off = crate::env_set("DISPATCH_OFF_PROJECTS").unwrap_or_default();
+    let plans = super::restorepull::store(
+        &[
+            "inbox-plan-items",
+            "--shape",
+            crate::board_keys::SHAPE_TAG_ERE,
+            "--off",
+            &off,
+        ],
+        "",
+        &[],
+    );
+    crate::call::put(&plans.out);
+    routed_record(pass)?;
+    Ok(routed.code)
+}
+
+/// lib/pass.sh:676 `route_settle` <suffix>; called by P239 (main, routerows.rs's `route-settle`): the started rows
+/// no live item names go by reap's own rules now, not at the next pass's reap (reap-rows, reaploop.rs). Under the
+/// .reap lock, never waiting on it: a reap that holds it settles them itself. Its own process, so nothing a reap
+/// cached is read; it says and logs only the rows a sweep settled (ar-8999).
+pub fn route_settle(pass: &mut Pass, suffix: &str) -> Result<i32, String> {
+    let path = pass.dir.join(".reap");
+    let Some(lock) = std::fs::create_dir_all(&pass.dir)
+        .ok()
+        .and_then(|()| super::kickwake::open_lock(&path))
+    else {
+        let why = format!(
+            "route: cannot open {}, so the next reap settles the started rows{suffix}",
+            path.display()
+        );
+        say(super::sys::TOOL, &why);
+        return Ok(0);
+    };
+    if lock.try_lock().is_err() {
+        let why = format!(
+            "route: a reap holds {} and settles the started rows{suffix}",
+            path.display()
+        );
+        say(super::sys::TOOL, &why);
+        return Ok(0);
+    }
+    let grace = crate::dispatch_constants::DISPATCH_REAP_GRACE.to_string();
+    let hours = crate::dispatch_constants::DISPATCH_ORPHAN_HOURS.to_string();
+    let row_hours = crate::dispatch_constants::DISPATCH_ORPHAN_ROW_HOURS.to_string();
+    let out = super::restorepull::store(
+        &[
+            "reap-rows",
+            "--grace",
+            &grace,
+            "--orphan-hours",
+            &hours,
+            "--row-hours",
+            &row_hours,
+        ],
+        "",
+        &[],
+    )
+    .out;
+    drop(lock);
+    let rows: Vec<&str> = out.lines().filter(|l| !l.is_empty()).collect();
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    super::sys::logline(&format!(
+        "route: settle of the started agent rows no live item names: {}",
+        rows.join(";")
+    ));
+    say(
+        super::sys::TOOL,
+        &format!(
+            "route: settled {} started row(s) no live item names",
+            rows.len()
+        ),
+    );
+    Ok(0)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_holder_past_the_stale_age_is_named_by_its_oldest() {
+        let holders = "11 kick (parent 1 systemd); 22 fleet-dispatch (parent 1 systemd); 33 gone (parent 1 systemd)";
+        let age = |h: &str| match h.split(' ').next() {
+            Some("11") => Some(4000),
+            Some("22") => Some(5000),
+            _ => None,
+        };
+        let (oldest, held) = stale_holder(holders, age, 3000).unwrap();
+        assert_eq!(oldest, "22 fleet-dispatch");
+        assert_eq!(held, format!("5000s by {holders}"));
+        assert_eq!(
+            stale_holder(holders, age, 5000),
+            None,
+            "at the limit is not past it"
+        );
+        assert_eq!(stale_holder("", age, 0), None);
+    }
+
+    #[test]
+    fn triage_says_only_the_lines_naming_a_key() {
+        let out = "fleet-bench: triage: held ar-1\nnoise\ncheck(x) red\nfleet-bench: could not drop ar-2\nError: boom";
+        assert_eq!(
+            triage_lines(out),
+            [
+                "held ar-1",
+                "check(x) red",
+                "could not drop ar-2",
+                "Error: boom"
+            ]
+        );
+        let many = "Error: x\n".repeat(50);
+        assert_eq!(triage_lines(&many).len(), TRIAGE_LINES);
+    }
+
+    #[test]
+    fn run_flags_set_dry_or_name_the_bad_one() {
+        let mut pass = Pass::default();
+        assert_eq!(run_args(&mut pass, &["--dry-run"]), Ok(0));
+        assert!(pass.dry);
+        assert_eq!(run_args(&mut pass, &[]), Ok(0));
+        assert!(!pass.dry);
+        assert_eq!(run_args(&mut pass, &["--help"]), Ok(1));
+        assert_eq!(run_args(&mut pass, &["--bogus"]), Ok(2));
+    }
+
+    #[test]
+    fn a_settle_at_the_board_names_its_hold() {
+        assert_eq!(with_note("none", "", ""), "none");
+        assert_eq!(with_note("none", "h", "f"), "none; the fill held: h; f");
+        let mut pass = Pass {
+            dry: true,
+            ..Pass::default()
+        };
+        pass.run.queue_held = "held by x".into();
+        settle_board(&mut pass, "NOOP", "starting nothing", false).unwrap();
+        assert_eq!(pass.run.settled, "BLOCKED");
+        pass.run.queue_held.clear();
+        pass.run.settled.clear();
+        pass.run.started = 1;
+        settle_board(&mut pass, "NOOP", "starting nothing", false).unwrap();
+        assert_eq!(
+            pass.run.settled, "",
+            "a pass that started already published WORKED"
+        );
+    }
 
     fn run() -> Run {
         Run::default()

@@ -245,7 +245,6 @@ pub(crate) fn beside_reopen(pass: &mut Pass) -> Result<i32, String> {
 /// `.beside`: a kick that read the mark finishes its start first, KICK_WAIT_S at most (pass_wait), so no two
 /// starters read the same room. A shut that holds `.beside` notes the wake read, which beside_reopen compares;
 /// rc 1 when a kick held it past the wait, which notes nothing. The mark is gone either way.
-#[expect(dead_code, reason = "P238 cmd_run calls it")]
 pub(crate) fn beside_shut(pass: &mut Pass) -> Result<i32, String> {
     if pass.dry || !pass.dir.join(".beside-open").exists() {
         return Ok(0);
@@ -263,7 +262,7 @@ pub(crate) fn beside_shut(pass: &mut Pass) -> Result<i32, String> {
 }
 
 /// `exec {fd}>file`: the lock file opened for its flock, None when it cannot be.
-fn open_lock(file: &Path) -> Option<File> {
+pub(super) fn open_lock(file: &Path) -> Option<File> {
     OpenOptions::new().create(true).append(true).open(file).ok()
 }
 
@@ -271,7 +270,6 @@ fn open_lock(file: &Path) -> Option<File> {
 /// and queued so the queue pass sees it (ar-3471, ar-3816). A failed fill sets the judge's rc for the settle after
 /// the queue pass; the starts go on. The promote's own wakes landed after beside_shut's note, so they are noted
 /// read, or beside_reopen starts a kick for wakes this pass serves.
-#[expect(dead_code, reason = "P238 cmd_run calls it")]
 pub(crate) fn early_promote(pass: &mut Pass) -> Result<i32, String> {
     if !pass.dry {
         sync_sprint_tags(pass);
@@ -297,7 +295,6 @@ pub(crate) fn early_promote(pass: &mut Pass) -> Result<i32, String> {
 
 /// lib/pass.sh:205 `serve_events`; called by P238 (cmd_run): a pass's resync of what the queue asked for
 /// (events.rs), in this process; a failure stops no pass.
-#[expect(dead_code, reason = "P238 cmd_run calls it")]
 pub(crate) fn serve_events(_pass: &mut Pass) -> Result<i32, String> {
     super::events::verb(&[]);
     Ok(0)
