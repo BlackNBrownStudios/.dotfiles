@@ -13,9 +13,9 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hub_core::app_status::AppStatus;
 use hub_core::queue::Item;
-use hub_core::releases::{self, App, Releases};
+use hub_core::releases::{self, page, App, Releases};
 use hub_core::session_actions::{Runner, System};
-use hub_core::table::{Row, Summary, View};
+use hub_core::table::{Row, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -121,22 +121,16 @@ impl From<ViewQuery> for Query {
     }
 }
 
-/// The read with the view applied: the apps drawn, the channels it could not read, the controls.
+/// The Apps page under the view (`hub_core::releases::page`), with what the rest of the tab reads
+/// beside it: the build tags the Queue build dialog offers, the reads' errors, the opened app.
 #[derive(Serialize)]
 struct Shown<'a> {
-    at: i64,
-    gaps: &'a hub_core::display::Shown,
-    /// `Releases::coverage`: how full each history column is, over every app.
-    coverage: &'a hub_core::display::Shown,
-    /// `Releases::state`: whether the snapshot is older than the collector's cadence.
-    reading: hub_core::reading::State,
-    rows: Vec<&'a App>,
+    page: Vec<hub_core::view::Section>,
+    /// The newest build tags of each app (`TAGS_PER_APP`), newest app first, each once.
+    tags: Vec<&'a str>,
     errors: &'a [hub_core::display::Shown],
     /// `Releases::needs_look`: the count on the Apps inner tab.
     look: bool,
-    table: Summary,
-    /// The words a cell says when the fact is absent (`releases::BLANKS`), which the page dims.
-    blanks: &'static [&'static str],
     /// The app this read was asked for (`Query::app`), so a page can tell a read still on its way
     /// from an app the snapshot does not have.
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -161,28 +155,39 @@ fn app_tables(a: &App, q: &ViewQuery) -> Map<String, Value> {
     t
 }
 
+/// How many of an app's newest releases the Queue build dialog offers as tags.
+const TAGS_PER_APP: usize = 6; // mechanism: the dialog's list length, carried over from releases.js, not an operator choice
+
 fn render(s: &Releases, q: &Query) -> String {
-    let view = View::new::<App>(&q.q, &q.s, &q.sort, &q.dir);
-    let (rows, table) = view.summary(&s.apps);
+    let o = page::Opts {
+        apps: View::new::<App>(&q.q, &q.s, &q.sort, &q.dir),
+        runs: s.release_runs.as_ref(),
+        now: hub_core::jobs::now(),
+    };
+    let mut tags: Vec<&str> = vec![];
+    for h in s
+        .apps
+        .iter()
+        .flat_map(|a| a.history.iter().take(TAGS_PER_APP))
+    {
+        if !tags.contains(&h.tag.as_str()) {
+            tags.push(&h.tag);
+        }
+    }
     let app = (!q.app.is_empty())
         .then(|| s.apps.iter().find(|a| a.project == q.app))
         .flatten();
     let out = Shown {
-        at: s.at,
-        gaps: &s.gaps,
-        coverage: &s.coverage,
-        reading: s.state(hub_core::jobs::now()),
-        rows,
+        page: page::page(s, &o),
+        tags,
         errors: &s.errors,
         look: s.needs_look(),
-        table,
-        blanks: &releases::BLANKS,
         asked: &q.app,
         app,
         app_links: app.map(|a| hub_core::table::links(&[a]).pop().unwrap_or_default()),
         tables: app.map(|a| app_tables(a, &q.view)),
     };
-    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
+    serde_json::to_string(&out).unwrap_or_else(|e| failed(&["page"], e.to_string()))
 }
 
 /// The view `q` asks for, over a read of its own joined to the queue `items`, each app with its
@@ -212,7 +217,7 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
     };
     match off(read).await {
         Ok(s) => render(&s, &q),
-        Err(e) => failed(&["rows"], e),
+        Err(e) => failed(&["page"], e),
     }
 }
 
@@ -519,28 +524,41 @@ mod tests {
         serde_json::from_str(&render(&sample(), &q)).unwrap()
     }
 
-    #[test]
-    fn the_plain_view_lists_every_app_and_says_what_it_could_not_read() {
-        let v = body(Query::default());
-        let rows: Vec<&str> = v["rows"]
+    /// The served Apps table (`page::page`'s one `table` part).
+    fn apps(v: &serde_json::Value) -> &serde_json::Value {
+        v["page"][0]["parts"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["project"].as_str().unwrap())
-            .collect();
+            .find(|p| p["kind"] == "table")
+            .unwrap()
+    }
+
+    fn projects(v: &serde_json::Value) -> Vec<&str> {
+        apps(v)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["go"]["pick"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_plain_view_lists_every_app_and_says_what_it_could_not_read() {
+        let v = body(Query::default());
         assert_eq!(
-            rows,
+            projects(&v),
             ["game", "site"],
             "nothing folded: the green app shows too"
         );
-        assert!(v.get("fold").is_none());
-        assert_eq!(v["gaps"]["text"], "1 channel not read: steam 403 (1)");
-        assert_eq!(v["coverage"]["text"], "prev 2/2, deployed 1/2");
-        assert_eq!(v["table"]["total"], 2);
-        assert_eq!(
-            v["reading"]["state"], "stale",
-            "a fixture snapshot is long past the cadence"
+        let page = v["page"].to_string();
+        assert!(page.contains("1 channel not read: steam 403 (1)"), "{page}");
+        assert!(page.contains("prev 2/2, deployed 1/2"), "{page}");
+        assert!(
+            page.contains("Snapshot taken"),
+            "a fixture snapshot is long past the cadence: {page}"
         );
+        assert_eq!(apps(&v)["view"]["total"], 2);
     }
 
     #[test]
@@ -549,8 +567,7 @@ mod tests {
             s: "ok".into(),
             ..Default::default()
         });
-        assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["rows"][0]["project"], "site");
+        assert_eq!(projects(&v), ["site"]);
     }
 
     #[test]
@@ -560,14 +577,9 @@ mod tests {
             app: "game".into(),
             ..Default::default()
         });
-        assert_eq!(
-            v["rows"].as_array().unwrap().len(),
-            1,
-            "the view still applies"
-        );
+        assert_eq!(projects(&v).len(), 1, "the view still applies");
         assert_eq!(v["app"]["project"], "game");
         assert_eq!(v["app_links"]["project"], "#projects/game");
-        assert_eq!(v["blanks"][0], "none declared");
         let none = body(Query {
             app: "nope".into(),
             ..Default::default()
@@ -598,11 +610,7 @@ mod tests {
             .to_vec();
         let q = Query::from(view(&[("app", "game"), ("rcq", "channel:prod"), ("q", "")]));
         let v: Value = serde_json::from_str(&render(&s, &q)).unwrap();
-        assert_eq!(
-            v["rows"].as_array().unwrap().len(),
-            2,
-            "the Apps table keeps its own view"
-        );
+        assert_eq!(projects(&v).len(), 2, "the Apps table keeps its own view");
         let ch = &v["tables"]["channels"];
         assert_eq!(ch["rows"].as_array().unwrap().len(), 1);
         assert_eq!(ch["rows"][0]["channel"], "prod");

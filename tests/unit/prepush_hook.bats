@@ -234,6 +234,66 @@ EOS
   done
 }
 
+@test "ledger: a push that changes the launch scan builds and runs this worktree's fleet-bench, and leaves it to merge when the build cannot run (ar-12283)" {
+  mkrepo; stubs
+  deployed 'echo "deployed $*" >>"$CALLS"; echo "launch with no PIPELINES.md row: launcher"; exit 1'
+  # cargo builds a fleet-bench that answers as this worktree's scan; STUB_CARGO_RC fails the build
+  cat >"$BATS_TEST_TMPDIR/bin/cargo" <<'EOS'
+#!/usr/bin/env bash
+echo "cargo $*" >>"$CALLS"
+[ "${STUB_CARGO_RC:-0}" -eq 0 ] || { echo "error[E0425]: the build"; exit "$STUB_CARGO_RC"; }
+mkdir -p .local/src/target/release
+printf '#!/usr/bin/env bash\necho "worktree $*" >>"$CALLS"\n' >.local/src/target/release/fleet-bench
+chmod +x .local/src/target/release/fleet-bench
+EOS
+  chmod +x "$BATS_TEST_TMPDIR/bin/cargo"
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  local scan=.local/src/fleet/src/bench/native/launches.rs
+  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]] || fail "$stderr"
+  run cat "$CALLS"
+  assert_line --regexp "^cargo build --release .*-p fleet --bin fleet-bench$"
+  assert_line "worktree ledger --unlisted"
+  refute_line --partial deployed
+
+  # NEGATIVE CONTROL: any other change still runs the deployed scan
+  : >"$CALLS"
+  PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+  assert_failure 1
+  run cat "$CALLS"
+  assert_line "deployed ledger --unlisted"
+  refute_line --partial cargo
+
+  # a build that fails refuses the push with its output
+  : >"$CALLS"
+  STUB_CARGO_RC=101 PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"ledger build of this worktree's fleet-bench FAILED"* && "$stderr" == *"error[E0425]: the build"* ]] || fail "$stderr"
+
+  # a slot another build holds leaves the step to merge, running neither scan
+  : >"$CALLS"
+  mkdir -p "$DOTFILES_AUTOPULL_BUILD_DIR"
+  exec 8>"$DOTFILES_AUTOPULL_BUILD_DIR/build.lock"
+  flock 8
+  PREPUSH_CHANGED=$scan run --separate-stderr hook
+  exec 8>&-
+  assert_success
+  [[ "$stderr" == *"ledger left to the private ledger.yml on merge: the push changes the launch scan, and its build did not run (another build held the build slot"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+
+  # a host with no cargo leaves it to merge too, and does not refuse the push
+  local sys="$BATS_TEST_TMPDIR/sys"
+  mkdir -p "$sys"
+  cp -sn /usr/bin/* /bin/* "$sys/" 2>/dev/null || true # -n reports the names /bin repeats
+  rm -f "$BATS_TEST_TMPDIR/bin/cargo" "$sys/cargo"
+  PATH="$BATS_TEST_TMPDIR/bin:$sys" PREPUSH_CHANGED=$scan run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"this host has no cargo to build it"* ]] || fail "$stderr"
+  [ ! -s "$CALLS" ]
+}
+
 @test "ledger: a work machine skips it" {
   mkrepo; stubs
   deployed 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
@@ -513,6 +573,30 @@ PY
   assert_failure 2
   [[ "$stderr" == *"usage: tests/lint.sh"* ]]
   [ ! -s "$CALLS" ]
+}
+
+@test "lint.sh --changed reads only the changed files for its per-file rules, and finds each of their faults there (ar-12203)" {
+  realrepo
+  stub sc 'exit 0'
+  # The base's own faults: a bare sleep, a pipe into head, stderr silenced after the file opens.
+  printf '@test "x" {\n  sleep 1\n  ls | head -1\n}\n' >"$W/tests/unit/old.bats"
+  late='2>/dev/null'  # apart, so this file holds no such line itself
+  printf '#!/usr/bin/env bash\nread -r x <"$f" %s\n' "$late" >"$W/old.sh"
+  git -C "$W" add -A && git -C "$W" commit -qm old && git -C "$W" update-ref refs/remotes/origin/main HEAD
+  LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
+  [[ "$stderr" == *"tests/unit/old.bats:2:sleep 1"* && "$stderr" == *"tests/unit/old.bats:3:"*"head -1"* && "$stderr" == *"old.sh:2:"* ]] || fail "$stderr"
+  # A branch that changes nothing reads no file for them (an empty list is not the whole tree).
+  run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh --changed' _ "$W"
+  [[ "$output" == *"redirect-order: --changed names no file"* ]] || fail "$output"
+  [[ "$stderr" != *old.bats* && "$stderr" != *old.sh* ]] || fail "$stderr"
+  # The branch adds the same three in its own files: --changed names those, and not the base's.
+  cp "$W/tests/unit/old.bats" "$W/tests/unit/new.bats"
+  cp "$W/old.sh" "$W/new.sh"
+  git -C "$W" add -A
+  run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh --changed' _ "$W"
+  assert_failure
+  [[ "$stderr" == *"tests/unit/new.bats:2:sleep 1"* && "$stderr" == *"tests/unit/new.bats:3:"*"head -1"* && "$stderr" == *"new.sh:2:"* ]] || fail "$stderr"
+  [[ "$stderr" != *old.bats* && "$stderr" != *old.sh* ]] || fail "$stderr"
 }
 
 @test "lint.sh reads the bats files for a pipe into grep -q or head, which a sourced pipefail makes a false no (ar-11554)" {
