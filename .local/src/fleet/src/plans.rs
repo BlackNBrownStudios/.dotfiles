@@ -1166,15 +1166,15 @@ mod tests {
             phase_title(
                 bare.as_deref(),
                 "3",
-                "Run the gate on `scripts/ci-gate.sh --lane"
+                "Run the gate on `scripts/suite.sh --lane"
             ),
             "Run the gate on (P3)"
         );
         assert_eq!(title_cut("Fix the (very long) parser", 15), "Fix the");
         // NEGATIVE CONTROL: closed spans stay whole, and a name that is one open span stays as it is
         assert_eq!(
-            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `ci-gate.sh`"),
-            "Gate (P2 first) on `ci-gate.sh` (P3)"
+            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `suite.sh`"),
+            "Gate (P2 first) on `suite.sh` (P3)"
         );
         assert_eq!(title_balance("(all of it"), "(all of it");
     }

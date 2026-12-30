@@ -1024,10 +1024,7 @@ mod tests {
             "its own side branch"
         );
         let x = row("x", r#""b1""#);
-        assert!(
-            of(&[x.clone(), row("h", r#""b2","x""#)]),
-            "a foreign head or a train"
-        );
+        assert!(of(&[x.clone(), row("h", r#""b2","x""#)]), "a foreign head");
         assert!(
             of(&[x, row("m", r#""b2","x""#), row("h", r#""m""#)]),
             "under a later commit"

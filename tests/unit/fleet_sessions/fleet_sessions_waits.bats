@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-sessions waits (src/sessions/row.rs, probes.rs): what a session is waiting on, so its idle reads WORKING, through the command
-# line: real processes under live_wait and self_wait, output files, detached gates and the landing-queue gate end to end. The
+# line: real processes under live_wait and self_wait, output files, detached gates and queue gates end to end. The
 # classifier rows are in bucket/classifier_tests.rs, the conf and argv reads in waits.rs, the wakes in wakes.rs and the killed gate in tasks.rs.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 
@@ -9,15 +9,15 @@ load 'common'
 @test "live_wait finds a gate the session's claude runs in another directory (ar-69)" {
   # 2026-11-03 agent-49 read STALLED mid-gate: its gate ran in a subagent's worktree, not the session's.
   mkdir -p "$SANDBOX/wt" "$SANDBOX/sub/scripts/test"
-  printf 'sleep 60\n' > "$SANDBOX/sub/scripts/test/ci-gate.sh"
-  printf 'gate ci-gate.sh\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  printf 'sleep 60\n' > "$SANDBOX/sub/scripts/test/gate-run.sh"
+  printf 'gate gate-run.sh\n' > "$SANDBOX/time-use.conf"
+  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf" FLEET_QUEUE_GATES='gate-run.sh|agent-land'
   # root stands in for the session's claude; `; :` keeps bash from exec-ing the gate in its place,
   # and setsid gives it a process group, so teardown kills the gate's own sleep too
-  (cd "$SANDBOX/sub" && exec setsid bash -c 'bash scripts/test/ci-gate.sh; :') >/dev/null 2>&1 3>&- &
+  (cd "$SANDBOX/sub" && exec setsid bash -c 'bash scripts/test/gate-run.sh; :') >/dev/null 2>&1 3>&- &
   local root=$! child="" other
   # the process is the event: wait until /proc shows the child's exec, not for a delay
-  until [ -n "$child" ] && grep -q ci-gate.sh "/proc/$child/cmdline" 2>/dev/null; do
+  until [ -n "$child" ] && grep -q gate-run.sh "/proc/$child/cmdline" 2>/dev/null; do
     kill -0 "$root" || fail 'the gate stand-in exited before it started'
     child="$(pgrep -P "$root" || :)"; child="${child%%$'\n'*}"   # none yet is exit 1, not a failure
   done
@@ -140,14 +140,14 @@ load 'common'
 }
 
 @test "a gate shell whose open output file is still being written is WORKING past FLEET_SHELL_STALE_MIN (ar-1334)" {
-  # 2026-11-10 agent-92: gate-and-land.sh sat 2h in the landing-slot wait behind #2103, printing a line a minute,
+  # 2026-11-10 agent-92: its gate sat 2h waiting on the PR's checks, printing a line a minute,
   # and the row read STALLED by the transcript's idle minutes.
   landed_fixture
   local out="$SANDBOX/tasks/b1.output" done="$SANDBOX/tasks/b0.output" srv="$SANDBOX/tasks/b2.output"
   mkdir -p "$SANDBOX/tasks"
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  printf 'gate gate-and-land.sh\ntest bats\n' > "$FLEET_TIME_USE_CONF"
-  printf '==> landing slot: #2103 holds main\n' > "$out"; : > "$done"; : > "$srv"
+  printf 'gate land-gate.sh\ntest bats\n' > "$FLEET_TIME_USE_CONF"
+  printf '==> waiting on the checks of #2182\n' > "$out"; : > "$done"; : > "$srv"
   # launch <tool id> <command> <output file> <result text>: a Bash call and the result naming its output file,
   # in Claude Code's own wording (a run_in_background call, or one moved to the background at its timeout)
   launch() {
@@ -157,7 +157,7 @@ load 'common'
   {
     launch t0 'bats tests/unit' "$done" 'Command running in background with ID: b0.'
     printf '{"type":"user","message":{"content":"<task-notification>\\n<task-id>b0</task-id>\\n<output-file>%s</output-file>\\n<status>completed</status>"}}\n' "$done"
-    launch t1 'scripts/git/gate-and-land.sh 2182' "$out" 'Command did not complete within its 120s timeout and was moved to the background (ID: b1).'
+    launch t1 'scripts/git/land-gate.sh 2182' "$out" 'Command did not complete within its 120s timeout and was moved to the background (ID: b1).'
     launch t2 'npm run dev' "$srv" 'Command running in background with ID: b2.'
   } > "$SANDBOX/t.jsonl"
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" PANEL_STATUS=shell PANEL_JOB=gate PANEL_IDLE_S=$((200 * 60)) panel "$SANDBOX/wt" "$SANDBOX/plan.md"
@@ -177,8 +177,8 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
-  # a gate that redirects into Logs/gate-and-land.out (a FLEET_GATE_LOGS default) counts the same way
-  mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate-and-land.out"
+  # a gate that redirects into Logs/gate.txt (the FLEET_GATE_LOGS default) counts the same way
+  mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate.txt"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "WORKING" ]
@@ -191,7 +191,7 @@ load 'common'
   local out="$SANDBOX/tasks/b1.output"
   mkdir -p "$SANDBOX/tasks"
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  printf 'gate gate-and-land.sh\n' > "$FLEET_TIME_USE_CONF"
+  printf 'gate land-gate.sh\n' > "$FLEET_TIME_USE_CONF"
   printf 'deleted 799/1860\n' > "$out"
   {
     printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p1","name":"Bash","input":{"command":"scripts/purge-artifacts.sh --paced"}}]}}\n'
@@ -209,11 +209,11 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
   grep -q 'not a gate or test' <<<"$(jq -r .reason <<<"$output")"
   # a fresh gate log of the worktree is not this shell's activity
-  mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate-and-land.out"
+  mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate.txt"
   FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
-  rm "$SANDBOX/wt/Logs/gate-and-land.out"
+  rm "$SANDBOX/wt/Logs/gate.txt"
   # a shell with no open output file in the transcript is unchanged
   : > "$SANDBOX/t.jsonl"; touch "$out"
   FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -221,20 +221,20 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
 }
 
-@test "a pgrep loop on a live gate-and-land.sh reads as a queue gate, not 'not a gate or test' (ar-2121)" {
-  # 2026-11-12 agent-24: its gate-and-land.sh ran before the PR existed, started outside the claude's tree, and the
-  # session's background shell was `until ! pgrep -f 'gate-and-land.sh 7431211'; do sleep 20; done`, a `jobs` class by time-use.conf.
+@test "a pgrep loop on a live queue gate reads as a queue gate, not 'not a gate or test' (ar-2121)" {
+  # 2026-11-12 agent-24: its landing gate ran before the PR existed, started outside the claude's tree, and the
+  # session's background shell was `until ! pgrep -f 'land-gate.sh 7431211'; do sleep 20; done`, a `jobs` class by time-use.conf.
   landed_fixture
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  printf 'gate gate-and-land.sh\n' > "$FLEET_TIME_USE_CONF"
+  printf 'gate land-gate.sh\n' > "$FLEET_TIME_USE_CONF"
   mkdir -p "$SANDBOX/tasks"
   local out="$SANDBOX/tasks/b1.output"; : > "$out"
   {
-    jq -cn --arg c "until ! pgrep -f 'gate-and-land.sh 7431211'; do sleep 20; done" \
+    jq -cn --arg c "until ! pgrep -f 'land-gate.sh 7431211'; do sleep 20; done" \
       '{type: "assistant", message: {content: [{type: "tool_use", id: "w1", name: "Bash", input: {command: $c}}]}}'
     printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w1","content":"Command running in background with ID: b1. Output is being written to: %s. You will be notified"}]}}\n' "$out"
   } > "$SANDBOX/t.jsonl"
-  printf 'sleep 300\n' > "$SANDBOX/gate-and-land.sh"
+  printf 'sleep 300\n' > "$SANDBOX/land-gate.sh"
   # no live gate: the loop waits on a gate that has ended, and the reason says why it never exits (ar-5157)
   run watched_gate "$SANDBOX/t.jsonl"
   assert_output 'ended'
@@ -244,11 +244,11 @@ load 'common'
   [ "$(jq -r .open_job <<<"$output")" = "ended" ]
   grep -q 'pgrep -f matches the loop.s own shell' <<<"$(jq -r .reason <<<"$output")"
   ! grep -q 'not a gate or test' <<<"$(jq -r .reason <<<"$output")"
-  # gate <PR>: a gate-and-land.sh of its own session (setsid: teardown kills the group and its sleep), up before it returns
+  # gate <PR>: a land-gate.sh of its own session (setsid: teardown kills the group and its sleep), up before it returns
   gate() {
-    (exec setsid bash "$SANDBOX/gate-and-land.sh" "$1") >/dev/null 2>&1 3>&- &
+    (exec setsid bash "$SANDBOX/land-gate.sh" "$1") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until grep -q "gate-and-land.sh $1" <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
+    until grep -q "land-gate.sh $1" <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
   }
   # negative controls: a gate of another PR (the loop's pattern names 7431211), and a claude whose dispatch prompt names agent-land
   gate 7431999
@@ -270,8 +270,8 @@ load 'common'
   until grep -q "stub.sh zz-land-2121 1" <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
   run watched_gate "$SANDBOX/t2.jsonl"
   assert_output 'queue'
-  export FLEET_QUEUE_GATES='gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land'
-  # a live gate-and-land.sh of that PR: the loop is its wait
+  export FLEET_QUEUE_GATES='land-gate.sh|agent-land'
+  # a live land-gate.sh of that PR: the loop is its wait
   gate 7431211
   run watched_gate "$SANDBOX/t.jsonl"
   assert_output 'queue'
@@ -286,7 +286,7 @@ load 'common'
 }
 
 @test "a bare pgrep loop counts only a gate in its own checkout, and reads ended once that gate is gone (ar-5157)" {
-  # 2026-11-24 unity-core-playground-agent-22 sat 2h in `while pgrep -f gate-and-land` after its gate exited red: the
+  # 2026-11-24 unity-core-playground-agent-22 sat 2h in a `while pgrep -f <its gate>` loop after the gate exited red: the
   # pattern matches the Bash tool's own shell, so the loop never exits, and it matches every other session's gate too.
   mkdir -p "$SANDBOX/tasks" "$SANDBOX/wt/sub" "$SANDBOX/other"
   git -C "$SANDBOX/wt" init -q
@@ -331,65 +331,26 @@ load 'common'
   assert_output 'queue'
 }
 
-@test "end to end: a red gate line is CI running while the session's own gate shell waits for the landing slot (ar-2366)" {
-  # 2026-11-13 agent-15 #2546, agent-18 #2516 and agent-68 #2483 read STALLED CI red: each one's
-  # gate-and-land.sh was queued behind #2559 for the landing slot, so no Tests run was on its head
-  # yet, and Checks' Merge gate line refused the head until one is.
-  landed_fixture
-  export MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
-  job 77 'Harness tests:success' 'Merge gate line:failure'
-  ledger feat/x '[]'; open_pr FAIL 77
-  PANEL_STATUS=shell PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = WORKING ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running, background shell idle over 30m' ]
-
-  # a gate red on an older commit is what the queued gate re-runs, so it still reads running
-  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$(git -C "$SANDBOX/wt" rev-parse HEAD~1)" 5)]"; open_pr FAIL 77
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI running, background shell idle over 30m' ]
-
-  # negative controls: a gate already red on the head, the shell is not a gate, the session has no
-  # shell open, or the red is real
-  ledger feat/x "[$(gate 'Tests (affected)' completed failure "$(git -C "$SANDBOX/wt" rev-parse HEAD)" 5)]"; open_pr FAIL 77
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red, background shell idle over 30m' ]
-  PANEL_STATUS=shell PANEL_JOB=jobs panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  ledger feat/x '[]'; open_pr FAIL 77
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red, background shell is not a gate or test' ]
-  PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  ledger feat/x '[]'; open_pr FAIL 77
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
-  job 78 'Docs within their budgets:failure' 'Merge gate line:failure'
-  PANEL_STATUS=shell PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  ledger feat/x '[]'; open_pr FAIL 78
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red, background shell idle over 30m' ]
-}
-
 @test "end to end: a gate detached with & reads a gate wait on an idle session, not STALLED (ar-1085)" {
-  # unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on in the worktree after the Bash call that started
+  # unity-core-playground-agent-3 (run 42525454189): its gate ran on in the worktree after the Bash call that started
   # it with & returned, the session read idle, and live_wait never ran, so the row read STALLED.
   landed_fixture
-  export MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  printf 'gate ci-gate.sh\n' > "$FLEET_TIME_USE_CONF"
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf" FLEET_QUEUE_GATES='gate-run.sh|agent-land'
+  printf 'gate gate-run.sh\n' > "$FLEET_TIME_USE_CONF"
   mkdir -p "$SANDBOX/wt/scripts/test"
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
+  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/gate-run.sh"
   job 77 'Harness tests:failure'
   ledger feat/x '[]'; open_pr FAIL 77
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
   local gate
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/ci-gate.sh) >/dev/null 2>&1 3>&- &
+  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/gate-run.sh) >/dev/null 2>&1 3>&- &
   gate=$!; LIVE_PIDS="$gate"
-  until grep -q ci-gate.sh "/proc/$gate/cmdline" 2>/dev/null; do :; done
+  until grep -q gate-run.sh "/proc/$gate/cmdline" 2>/dev/null; do :; done
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
   [ "$(jq -r .reason <<<"$output")" = 'gate running detached, nothing wakes the session when it ends' ]
-  # ci-gate.sh is a landing-queue gate: it ends itself, so FLEET_SHELL_STALE_MIN does not make it stale
+  # gate-run.sh is a queue gate here (FLEET_QUEUE_GATES): it ends itself, so FLEET_SHELL_STALE_MIN does not make it stale
   [ "$(jq -r .open_job <<<"$output")" = queue ]
   FLEET_SHELL_STALE_MIN=30 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'gate running detached, nothing wakes the session when it ends' ]
@@ -448,20 +409,20 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
-  [ "$(jq -r .reason <<<"$output")" = 'resume killed its background gate (gate-and-land.sh) before it finished' ]
-  [ "$(jq -r .fact <<<"$output")" = 'STALLED resume killed its background gate (gate-and-land.sh) before it finished @feat/x at 2026-11-12T15:43' ]
+  [ "$(jq -r .reason <<<"$output")" = 'resume killed its background gate (gh run watch) before it finished' ]
+  [ "$(jq -r .fact <<<"$output")" = 'STALLED resume killed its background gate (gh run watch) before it finished @feat/x at 2026-11-12T15:43' ]
   # a row already STALLED for its branch (commits after the merged PR) reads the lost gate instead: rerunning it is the next step.
   # The commit holds a file main lacks: an empty one is no commit after the PR (ar-5151).
   echo more > "$SANDBOX/wt/more.txt"; git -C "$SANDBOX/wt" add more.txt
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q -m more
   PANEL_IDLE_S=1800 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'resume killed its background gate (gate-and-land.sh) before it finished' ]
+  [ "$(jq -r .reason <<<"$output")" = 'resume killed its background gate (gh run watch) before it finished' ]
   git -C "$SANDBOX/wt" reset -q --hard HEAD~1
   # Negative controls: the gate ran again after the notice, just resumed (under the grace), a busy row, a killed
   # command that is no gate or test, and the background-agent notice (the subagent's own row covers that).
   jq -cn '{type: "assistant", timestamp: "2026-11-12T15:50:00.000Z", message: {content: [{type: "tool_use", id: "toolu_r",
-    name: "Bash", input: {command: "scripts/test/gate-and-land.sh --item ucp-634 > Logs/gate-and-land.out 2>&1"}}]}}' >> "$SANDBOX/t.jsonl"
+    name: "Bash", input: {command: "gh run watch 4322 --exit-status > Logs/gate.txt 2>&1"}}]}}' >> "$SANDBOX/t.jsonl"
   PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]

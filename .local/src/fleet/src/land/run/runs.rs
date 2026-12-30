@@ -27,7 +27,7 @@ fn run_id(check: &Value) -> f64 {
 /// open run of its workflow counts. A failed check counts only a run of its own event created or (re-)started after it
 /// completed, or with a higher run id than the run its link names, never the open run it failed in; a queued run's
 /// startedAt can be empty or zero, so createdAt counts too. The id: a body edit's re-run can open before the run it
-/// cancels fails its aggregate check, so it predates that red (train #3108, ar-2940).
+/// cancels fails its aggregate check, so it predates that red (unity-core-playground#3108, ar-2940).
 fn replaces(run: &Value, check: &Value) -> bool {
     if check.str_at("workflow") != run.str_at("workflowName") {
         return false;

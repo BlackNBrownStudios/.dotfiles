@@ -574,24 +574,24 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 }
 
 @test "wp_wait reads a row's live processes where the session runs: its checkout's and its claude's, alone or shared, and the newest gate log (ar-7461)" {
-  # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran: no process check read a worker.
+  # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its local gate ran: no process check read a worker.
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local w="$HOME/.worktrees/r-agent-1" gate snap="$SANDBOX/snap"
   mkdir -p "$w/Logs" "$SANDBOX/away"
   git -C "$w" init -q
   # The gate says it runs through a fifo, so the test reads it after its exec, with no delay or poll.
-  printf 'echo up > "$READY"\nsleep 30\n' > "$w/gate-and-land.sh"
+  printf 'echo up > "$READY"\nsleep 30\n' > "$w/suite.sh"
   mkfifo "$SANDBOX/ready"
   touch -d '-3 min' "$w/Logs/gate.txt"
-  (cd "$w" && READY="$SANDBOX/ready" exec -a x bash gate-and-land.sh 12) >/dev/null 2>&1 3>&- &
+  (cd "$w" && READY="$SANDBOX/ready" exec -a x bash suite.sh 12) >/dev/null 2>&1 3>&- &
   gate=$!
   assert_equal "$(timeout 10 cat "$SANDBOX/ready")" up
   proc_snapshot "$snap"
   local me='{"target":"lab/a:1","cwd":"'"$w"'"}'
   run wp_wait "$w" 0 lab/a:1 "$me" "$snap"
   assert_success
-  assert_equal "$(jq -c '[.alone, .log_min, (.procs[] | select(.[0] == '"$gate"') | .[2])]' <<<"$output")" '[true,3,"x gate-and-land.sh 12 "]'
+  assert_equal "$(jq -c '[.alone, .log_min, (.procs[] | select(.[0] == '"$gate"') | .[2])]' <<<"$output")" '[true,3,"x suite.sh 12 "]'
   assert_equal "$(jq -r '.procs[] | select(.[0] == '"$gate"') | .[1] | type' <<<"$output")" number
   # its claude's child counts from any directory; a checkout another row shares, or none, is not alone
   run wp_wait "$SANDBOX/away" "$BASHPID" lab/a:1 "$me" "$snap"

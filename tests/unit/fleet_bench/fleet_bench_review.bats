@@ -649,20 +649,16 @@ STUB
   export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
 }
 
-# lane_fixture: three of the repo's open PRs through prs_search's own jq (a gh stand-in answers the graphql
-# search), each idle 5h. #4017 is pending only on the Landing lane, which #4012 holds; #4012 is open and its own
-# CI is still running (a stuck holder); #4020 waits on #3999, which is not open (a stale status).
-lane_fixture() {
+# search_fixture: one of the repo's open PRs through prs_search's own jq (a gh stand-in answers the graphql
+# search), idle 5h with its CI still running.
+search_fixture() {
   local c=$(date -u -d "@$((T0 - 5 * 3600))" +%Y-%m-%dT%H:%M:%SZ)
   jq -cn --arg c "$c" '
-    def lane($n): {context: "Landing lane", state: "PENDING", description: "waiting for lane, #\($n) holds it"};
     def node($n; $nodes): {number: $n, title: "t", isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE", isInMergeQueue: false,
       url: "u", headRefName: "b\($n)", headRefOid: "s\($n)", repository: {nameWithOwner: "o/ucp"},
       commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "PENDING", contexts: {totalCount: ($nodes | length), nodes: $nodes}}}}]}};
     {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
-      node(4017; [{name: "Checks (harness)", status: "COMPLETED"}, lane(4012)]),
-      node(4012; [{name: "Checks (harness)", status: "IN_PROGRESS"}]),
-      node(4020; [lane(3999)])]}}}' > "$SANDBOX/search.json"
+      node(4012; [{name: "Checks (harness)", status: "IN_PROGRESS"}])]}}}' > "$SANDBOX/search.json"
   # gh api graphql --paginate ... --jq <expr>: the file read through the expression, as gh does
   printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done\njq -c "$q" "%s"\n' "$SANDBOX/search.json" > "$SANDBOX/bin/gh"
   chmod +x "$SANDBOX/bin/gh"
@@ -671,26 +667,19 @@ lane_fixture() {
   export BENCH_PRS_CMD= BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
 }
 
-@test "prs: a PR pending only on the Landing lane another open PR holds is not blocked as CI that never started; a stuck holder, or a holder no longer open, still is (ar-10620)" {
-  lane_fixture
+@test "prs: an open PR whose CI still runs past the idle bound is blocked, read at its head" {
+  search_fixture
   run "$SUBJECT" prs --json
   assert_success
-  # the head each PR's checks were read at, which adopt-prs holds it to
-  assert_equal "$(jq -c '[.prs[].head]' <<<"$output")" '["s4017","s4012","s4020"]'
-  [ "$(jq -c '[.prs[] | [.ref, .checks, .lane_holder, .class]]' <<<"$output")" = \
-    '[["o/ucp#4017","LANE",4012,"none"],["o/ucp#4012","PENDING",null,"blocked"],["o/ucp#4020","PENDING",null,"blocked"]]' ]
+  # the head the PR's checks were read at, which adopt-prs holds it to
+  assert_equal "$(jq -c '[.prs[] | [.ref, .head, .checks, .class]]' <<<"$output")" '[["o/ucp#4012","s4012","PENDING","blocked"]]'
   run "$SUBJECT" prs
   assert_success
   assert_line --partial 'o/ucp#4012 idle 5h, no item, checks pending'
-  refute_output --partial 'o/ucp#4017 idle'
-  # NEGATIVE CONTROL: the same wait with the holder's own PR gone from the open list pages as before
-  jq -c '.data.search.nodes |= map(select(.number != 4012))' "$SANDBOX/search.json" > "$SANDBOX/s2" && mv "$SANDBOX/s2" "$SANDBOX/search.json"
-  run "$SUBJECT" prs --json
-  [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/ucp#4017","blocked"],["o/ucp#4020","blocked"]]' ]
 }
 
 @test "prs --check queued: a PR in GitHub's merge queue past pr_queued_h_max since its enqueue is RED, read from the search's mergeQueueEntry (ar-10559)" {
-  lane_fixture
+  search_fixture
   # #6074's shape: green, its last commit 5h old and enqueued then, behind a red merge group; #6080 was
   # enqueued 2h ago, #6081 reads in the queue before its entry does
   jq -c --arg q5 "$(date -u -d "@$((T0 - 5 * 3600))" +%FT%TZ)" --arg q2 "$(date -u -d "@$((T0 - 2 * 3600))" +%FT%TZ)" '
