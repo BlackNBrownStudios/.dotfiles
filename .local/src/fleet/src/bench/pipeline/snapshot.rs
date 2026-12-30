@@ -27,7 +27,7 @@ const INTAKE_STOPPED_MAX_MIN: f64 = 360.0; // limit(size): bounds what the watch
 /// shepherd-stuck, queue-starved).
 fn step_age_bound(step: &str) -> Option<f64> {
     match step {
-        "inbox" => Some(inbox::LATE_MIN),
+        "inbox" => inbox::late_min(),
         "running" => Some(8580.0),
         "review" => Some(7680.0),
         _ => None,
@@ -367,7 +367,7 @@ pub(super) fn snapshot(reg: &Reg, r: &Reads) -> Value {
         ("headline", headline),
         (
             "inbox_late",
-            inbox::late(r.inbox.as_deref(), &events(r), r.t),
+            inbox::late(r.inbox.as_deref(), &events(r), r.t, inbox::late_min()),
         ),
         ("steps", Value::Arr(rows)),
         ("stages", Value::Arr(stages)),

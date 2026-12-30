@@ -525,11 +525,16 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
     }
 }
 
-/// The inbox lines past a day with no question open, from the snapshot the Flow page reads.
+/// The inbox lines past BENCH_INBOX_LATE_MIN with no question open, from the snapshot the Flow page reads.
 fn inbox_late(cache: &Cache) -> Result<String, Unread> {
     let (rc, out) = chain_run::pipeline_read(io::now(), cache);
-    match json::values(&out).first().map(|pl| pl.at("inbox_late")) {
-        Some(Value::Arr(late)) if rc == 0 => Ok(inbox::late_line(late).unwrap_or_default()),
+    match (
+        json::values(&out).first().map(|pl| pl.at("inbox_late")),
+        inbox::late_min(),
+    ) {
+        (Some(Value::Arr(late)), Some(limit)) if rc == 0 => {
+            Ok(inbox::late_line(late, limit).unwrap_or_default())
+        }
         _ => Err(Unread::Named("the inbox lines or the intake record")),
     }
 }
