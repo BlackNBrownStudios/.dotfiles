@@ -33,7 +33,7 @@ impl Sb {
         Sb { s, tx }
     }
     fn push(&self, line: String) {
-        agent_core::files::append(&self.tx, &format!("{line}\n")).unwrap();
+        agent_core::files::append(&self.tx, format!("{line}\n")).unwrap();
     }
     fn user(&self, t: &str) {
         let v = Value::obj(vec![
