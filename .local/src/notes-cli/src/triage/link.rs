@@ -111,7 +111,7 @@ fn printed_id(out: &str) -> Option<String> {
                 .last()?;
             Some(c[at + 3..].split_whitespace().next()?.to_string())
         })
-        .last()
+        .next_back()
 }
 
 /// The row's text with its area made a system of the project, and that system ("" when none):
