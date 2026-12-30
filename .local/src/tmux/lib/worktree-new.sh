@@ -66,8 +66,8 @@ cmd_new() {
   [ -d "$dir" ] || panel_die "not a directory: $dir"
 
   local main repo def n kind path name start cands
-  main=$(wt_main_repo "$dir") || panel_die "not inside a git repository: $dir"
-  repo=$(wt_repo_name "$main")
+  main=$(main_checkout "$dir") || panel_die "not inside a git repository: $dir"
+  repo=$(panel_session_name "$main")
 
   wt_to_agent_world
 
@@ -80,8 +80,8 @@ cmd_new() {
   # The slot is chosen BEFORE the fetch, against the trunk already on disk: that is what makes
   # landing instant. Safe, because the trunk only moves forward -- a worktree landed on the
   # old tip is landed on the new one.
-  def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
-  wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
+  def=$(agent-core wt default-branch "$main") || panel_die "cannot resolve the default branch of $main"
+  agent-core wt base-ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
   cands=$(wt_slot_candidates "$repo" "$main")
   wt_repo_lock "$repo"
   # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
@@ -167,20 +167,20 @@ wt_hold() {
 }
 
 # wt_prepare <main> <path> <n> <recycle|fresh> [<commit>] -- the slow half of `new`: fetch, then start a
-# new branch (wt_branch_name) at the trunk, or at <commit> when one is pinned (`new --base`: it must
+# new branch (agent-core wt branch-name) at the trunk, or at <commit> when one is pinned (`new --base`: it must
 # exist after the fetch, else the cut fails rather than falling back to the trunk), by resetting the
 # idle worktree in place or cutting a fresh one.
 wt_prepare() {
   local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause remote branch
-  remote=$(wt_trunk_remote "$main") || return 1
+  remote=$(agent-core wt trunk-remote "$main") || return 1
   # Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
   cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
   if [ -n "$pin" ]; then
     base=$(git -C "$main" rev-parse --verify --quiet "$pin^{commit}") ||
       panel_fail "--base $pin is no commit in $main after the fetch" || return 1
   else
-    def=$(wt_default_branch "$main") || panel_fail "cannot resolve the default branch of $main" || return 1
-    base=$(wt_base_ref "$main" "$def") || panel_fail "no $def in $main to branch from" || return 1
+    def=$(agent-core wt default-branch "$main") || panel_fail "cannot resolve the default branch of $main" || return 1
+    base=$(agent-core wt base-ref "$main" "$def") || panel_fail "no $def in $main to branch from" || return 1
   fi
 
   if [ "$kind" = recycle ]; then
@@ -188,11 +188,11 @@ wt_prepare() {
     panel_warn "reusing idle $(basename "$path"), reset onto $base"
   else
     mkdir -p "$WT_ROOT" || panel_fail "cannot create $WT_ROOT" || return 1
-    branch=$(wt_branch_name "$main" "$n") || panel_fail "no branch name for $path (its trunk remote, above)" || return 1
+    branch=$(agent-core wt branch-name "$main" "$n") || panel_fail "no branch name for $path (its trunk remote, above)" || return 1
     host_creds git -C "$main" worktree add "$path" -b "$branch" "$base" >&2 ||
       panel_fail "git worktree add failed: $path" || return 1
     # A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
-    wt_heal_submodule_urls "$path"
+    agent-core wt heal-submodule-urls "$path"
   fi
   wt_link_vendor "$main" "$path"
   # A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate is
