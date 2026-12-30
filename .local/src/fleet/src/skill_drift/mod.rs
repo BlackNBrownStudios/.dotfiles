@@ -18,6 +18,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::deploy::is_repo_root;
 use crate::ere::{self, Ere};
 use crate::out_line as out;
 use crate::read_text as read;
@@ -432,19 +433,6 @@ fn pad(s: &str, n: usize) -> String {
 /// `command -v`: a builtin, a keyword or an executable on PATH.
 fn on_path(c: &str) -> bool {
     BUILTINS.contains(&c) || crate::which(c).is_some()
-}
-
-/// The bash's `is_repo_root`: `dir` is the top of its own git checkout.
-fn is_repo_root(dir: &str) -> bool {
-    if !Path::new(dir).is_dir() {
-        return false;
-    }
-    match git(dir, &["rev-parse", "--show-toplevel"]) {
-        Some(top) if !top.is_empty() => {
-            readlink_e(&top).is_some() && readlink_e(&top) == readlink_e(dir)
-        }
-        _ => false,
-    }
 }
 
 /// The type, skill, item and detail of a finding.
