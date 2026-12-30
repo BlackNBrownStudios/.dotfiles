@@ -25,7 +25,7 @@
 //! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no).
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
-//!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
+//!     ledger down);
 //!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
 //! - The rest read no pass: `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
@@ -110,7 +110,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "live-wait" | "watched-gate" => with_conf(c, waits_op),
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
-        "branch-runs" | "gate-ci" => with_conf(c, runs_op),
+        "branch-runs" => with_conf(c, runs_op),
         "pr-of-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
@@ -300,11 +300,6 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
                 Ok(text) => emit(text.trim_end()),
                 Err(rc) => return Ok(rc),
             }
-        }
-        "gate-ci" => {
-            between(c, 4, 6)?;
-            let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
-            emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
         }
         op => return Err(format!("no op {op}")),
     }

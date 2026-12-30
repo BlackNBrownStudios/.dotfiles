@@ -2,7 +2,7 @@
 # agentctl-docs-cleanup counts restated instructions (skill-drift --dups --check) beside the skill and
 # doc drift: any pair is drift and queues the pass, a count of 0 is not,
 # knowledge lint drift (the vault, with the knowledge-retired list) queues its own area's pass,
-# an open correction chain is drift too, and a count that cannot be read reads FAILED instead of "no drift". skill-drift is a stub that serves canned JSON.
+# an open correction chain is drift too, a doc over its cap in a scanned repo is the over-cap area's drift, and a count that cannot be read reads FAILED instead of "no drift". skill-drift is a stub that serves canned JSON.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -19,8 +19,19 @@ setup() {
   cp "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
   # The lessons copy resolves its store through the repo's helper (agent-store.sh), linked where it looks.
   ln -s "$BATS_TEST_DIRNAME/../../.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
-  # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
+  # shape-grow is a stub. --stock: STOCK_OUT is its answer, STOCK_RC its exit, and it records its arguments.
+  # --docs: DOCS_OUT_<mirror> (`-` reads `_`) is the list of the mirror it names last, DOCS_RC its exit.
+  cat > "$BIN/shape-grow" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = --docs ]; then
+  m=$(basename "${!#}" .git); v="DOCS_OUT_${m//-/_}"
+  [ -z "${!v-}" ] || printf '%s\n' "${!v}"
+  exit "${DOCS_RC:-0}"
+fi
+printf '%s\n' "$*" > "$HOME/stock.args"
+[ -z "${STOCK_OUT-}" ] || printf '%s\n' "$STOCK_OUT"
+exit "${STOCK_RC:-0}"
+STUB
   printf '#!/usr/bin/env bash\necho docs-cleanup\n' > "$BIN/agentctl"
   printf '#!/usr/bin/env bash\necho "{}"\n' > "$BIN/agent-queue"
   # knowledge lint and the retired list are stubs: KNOWLEDGE_JSON is the lint answer, RETIRED_RC the list's exit.
@@ -178,7 +189,7 @@ STUB
   DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
-  assert_output --partial 'knowledge 0)'
+  assert_output --partial 'knowledge 0, docs over cap ?)'
 }
 
 @test "a lint with no JSON or a retired list that fails is a failure, not a quiet night" {
@@ -217,6 +228,37 @@ stock_remote() {
   DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_equal "$(git -C "$m/alpha.git" rev-parse refs/stock/tip)" "$(git -C "$BATS_TEST_TMPDIR/src/alpha" rev-parse HEAD)"
+}
+
+@test "the docs over a cap in every mirror are a count and an area whose pass takes the largest one" {
+  stock_remote alpha
+  stock_remote beta-two
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'alpha file://%s/remotes/alpha.git\nbeta-two file://%s/remotes/beta-two.git\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  DOCS_OUT_alpha=$'4000 0 a.md\n3200 10 docs/b.md' DOCS_OUT_beta_two='5000 200 docs/c.md' STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  assert_output --partial 'would queue docs-cleanup-pass-over-cap'
+  assert_output --partial 'docs over cap 3, the largest docs/c.md in beta-two (5000 words, 200 past the paragraph cap)'
+  run cat "$AGENTCTL_INBOX"/*/docs-over.txt
+  assert_output $'beta-two 5000 200 docs/c.md\nalpha 4000 0 a.md\nalpha 3200 10 docs/b.md'
+  # The --docs runs do not replace the stock's recorded call.
+  assert_equal "$(cut -d' ' -f1 "$HOME/stock.args")" "--stock"
+  # Negative control: no doc over a cap is a count of 0 and no pass.
+  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  assert_output --partial 'no drift ('
+  assert_output --partial 'docs over cap 0)'
+  # A list that cannot be taken is unknown, never 0 and never a pass, and the copy stock still stands.
+  DOCS_RC=2 DOCS_OUT_alpha='4000 0 a.md' STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  assert_output --partial 'docs over cap ?)'
+  refute_output --partial 'over-cap'
+  run compgen -G "$AGENTCTL_INBOX/*/docs-over.txt"
+  assert_failure
+  run cat "$AGENTCTL_INBOX"/*/stock.txt
+  assert_output 'alpha_sites=1'
+  run cat "$AGENTCTL_INBOX"/*/stock.err
+  assert_output --partial 'shape-grow --docs of alpha exited 2'
 }
 
 @test "a scan that cannot run (a failed fetch, no list, a list with no repo, shape-grow exit 2) leaves no stock.txt and the pass still runs" {

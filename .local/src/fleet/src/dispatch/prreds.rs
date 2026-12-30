@@ -1,15 +1,13 @@
 //! What own_parked_pr (parked.rs) reads of a red PR before it spends a fix-ci try on it: a red the runners
-//! caused, rerun once per head (infra_rerun, unstarted_cut), a red that is only the merge gate's re-gate
-//! (regate_wait), and a red its base shares while the item is stacked on the item fixing that base
-//! (stack_held, base_red_only). The rollup rules are agent-core's pr-ci; the gh reads beside the rollup
-//! are pr-ci.sh's, reached through forge-pr's ci-steps and ci-regate verbs.
+//! caused, rerun once per head (infra_rerun, unstarted_cut), and a red its base shares while the item is
+//! stacked on the item fixing that base (stack_held, base_red_only). The rollup rules are agent-core's
+//! pr-ci; the gh reads beside the rollup are pr-ci.sh's, reached through forge-pr's ci-steps verb.
 
 use super::key_text;
 use super::marks::set;
 use super::mergeask::short;
 use super::sys::{self, checkout, forge_pr, is_repo_ref, logline, pr_dir, split_ref};
 use crate::ask::sys::{run, Opt};
-use crate::dispatch_constants::DISPATCH_REGATE_HOURS;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use std::path::Path;
@@ -152,71 +150,6 @@ pub(super) fn unstarted_cut(slug: &str, it: &Value, head: &str, jobs: &str) -> b
         }
         _ => false,
     }
-}
-
-/// regate_wait: whether own_parked_pr leaves a red PR to its merge gate: true while every red job is the
-/// gate's own re-gate (forge-pr ci-regate) and the wait, stamped `regate_wait: <head> <epoch> <jobs>` at
-/// its first sight, is younger than DISPATCH_REGATE_HOURS. A re-gate red says main moved under a green
-/// gate, which only the gate's next run clears; a fix-ci try finds nothing to fix (21 of the last 40
-/// playground heads given a try were that red, ar-6427). The stamp holds the verdict, `-` for a code red,
-/// so the annotations are read once per head and set of red jobs; a re-gate red again at the same head
-/// keeps its first epoch. Past the wait the red reads FAIL and the fix-ci try counts.
-pub(super) fn regate_wait(slug: &str, it: &Value, head: &str, jobs: &str) -> bool {
-    let on = std::env::var("PR_CI_REGATE").map_or(true, |v| !v.is_empty());
-    // A pr: of several PRs: its red jobs are the picked PR's, whose repo the line does not say.
-    if !on || jobs == "-" || key_text(it, "pr").contains(' ') {
-        return false;
-    }
-    let stamp = key_text(it, "regate_wait");
-    let mut w = stamp.split_whitespace();
-    let (h, mut t, j) = (
-        w.next().unwrap_or(""),
-        w.next().unwrap_or("").to_string(),
-        w.next().unwrap_or(""),
-    );
-    let now = crate::clock::now_f64() as i64;
-    let epoch = |t: &str| {
-        t.parse::<i64>()
-            .ok()
-            .filter(|_| t.bytes().all(|b| b.is_ascii_digit()))
-    };
-    if h != head || j != jobs {
-        let (pr, project) = (words2(it, "pr").0, key_text(it, "project"));
-        let rc = match is_repo_ref(&pr) {
-            true => run_in(&["forge-pr", "ci-regate", split_ref(&pr).0, jobs], "", None).code,
-            false => match checkout(&project) {
-                Some(dir) => {
-                    run_in(
-                        &["forge-pr", "ci-regate", "{owner}/{repo}", jobs],
-                        &dir,
-                        None,
-                    )
-                    .code
-                }
-                None => 2,
-            },
-        };
-        // A read that failed is no verdict: nothing is stamped, and this pass counts the red as before.
-        if rc == 2 {
-            return false;
-        }
-        if rc == 0 {
-            if h != head || epoch(&t).is_none() {
-                t = now.to_string();
-            }
-        } else {
-            t = "-".into();
-        }
-        if !set(slug, &[&format!("regate_wait={head} {t} {jobs}")]) || t == "-" {
-            return false;
-        }
-        if h != head {
-            let (s, n) = (short(head), DISPATCH_REGATE_HOURS);
-            set(slug, &[&format!("note=PR {pr} waits on the merge gate's re-gate at {s}: red only on main moving under its green gate; fix-ci takes it after {n}h")]);
-            logline(&format!("queue item {slug}: PR {pr} red at {s} only on the merge gate's re-gate, left to the gate for {n}h"));
-        }
-    }
-    epoch(&t).is_some_and(|t| now - t < DISPATCH_REGATE_HOURS * 3600)
 }
 
 /// stack_held: own_parked_pr's fix-ci try waits: the item is after: a live item or an open board row
