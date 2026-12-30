@@ -20,7 +20,7 @@
 # `pr:` and `merged:` pair by position, so when either is set two ways both come from one side, the picked one or this
 # one: a key each would name a PR beside another PR's commit. A `merged:` dropped so is a clash when it holds a
 # commit the kept side does not, since it records work that landed.
-# Else this side's value stands and the key is named in <clash>. The stamps are now_utc's fixed-width UTC, so their
+# Else this side's value stands and the key is named in <clash>. The stamps are fixed-width UTC with a Z, so their
 # strings sort by time; equal ones pick no side.
 
 function val(s, k) { return (s, k) in v ? v[s, k] : SUBSEP }
