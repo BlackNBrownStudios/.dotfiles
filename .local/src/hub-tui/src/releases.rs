@@ -532,7 +532,7 @@ pub fn detail(
             w,
         ));
     }
-    out.extend(checks(st, p, now, w));
+    out.extend(status(st, p, now, w));
     let (lead, rest) = a.channels.split_at(a.lead.min(a.channels.len()));
     for r in lead {
         out.extend(channel(r, p, now, w));
@@ -684,7 +684,7 @@ const INCIDENT_LINES: usize = 5;
 /// The app's checks, as its web page says them: the banner, each check's uptime and latency over
 /// its last days (one mark a day: `|` all passed, `x` a failed result, `.` no result), then its
 /// recent incidents.
-fn checks(
+fn status(
     st: Option<&Result<AppStatus, String>>,
     p: Palette,
     now: i64,
@@ -729,26 +729,38 @@ fn checks(
         out.push(clip_line(Line::styled(format!("    {e}"), p.warn()), w));
     }
     for c in &s.checks {
-        let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
-        out.push(clip_line(
-            Line::from(vec![
-                Span::styled(format!("    {}  ", c.check_name), Style::default()),
-                Span::styled(c.state.clone(), level(c.level, p)),
-                Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
-            ]),
-            w,
-        ));
-        let room = w.saturating_sub(6).min(c.days.len());
-        let marks: Vec<Span> = c.days[c.days.len() - room..]
-            .iter()
-            .map(|d| match (d.ok, d.fail) {
-                (_, f) if f > 0 => Span::styled("x", p.warn()),
-                (0, _) => Span::styled(".", p.dim()),
-                _ => Span::styled("|", level(Level::Ok, p)),
-            })
-            .collect();
-        out.push(Line::from([vec![Span::raw("    ")], marks].concat()));
+        out.extend(check_lines(c, p, w));
     }
+    out.extend(incident_lines(s, p, w));
+    out
+}
+
+/// One check: its name, state, uptimes and latency, then a mark a day.
+fn check_lines(c: &hub_core::app_status::Check, p: Palette, w: usize) -> [Line<'static>; 2] {
+    let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    let row = clip_line(
+        Line::from(vec![
+            Span::styled(format!("    {}  ", c.check_name), Style::default()),
+            Span::styled(c.state.clone(), level(c.level, p)),
+            Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
+        ]),
+        w,
+    );
+    let room = w.saturating_sub(6).min(c.days.len());
+    let marks: Vec<Span> = c.days[c.days.len() - room..]
+        .iter()
+        .map(|d| match (d.ok, d.fail) {
+            (_, f) if f > 0 => Span::styled("x", p.warn()),
+            (0, _) => Span::styled(".", p.dim()),
+            _ => Span::styled("|", level(Level::Ok, p)),
+        })
+        .collect();
+    [row, Line::from([vec![Span::raw("    ")], marks].concat())]
+}
+
+/// The apps with no Gatus check yet, then the recent incidents (an open one amber).
+fn incident_lines(s: &AppStatus, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
     if !s.unchecked.is_empty() {
         out.push(clip_line(
             Line::styled(
