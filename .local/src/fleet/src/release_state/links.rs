@@ -105,7 +105,7 @@ fn workflows_of(dir: &str, fetched: &mut HashMap<String, bool>) -> Value {
             let base = f.rsplit('/').next().unwrap_or(f);
             let deploy = names.is_match(base) || {
                 let (_, code) = tags::git(dir, &["show", &format!("{at}:{f}")]);
-                let code = agent_core::pick::uncomment(code.as_bytes());
+                let code = crate::text::uncomment(code.as_bytes());
                 markers.is_match(&String::from_utf8_lossy(&code))
             };
             Value::obj(vec![("path", text(f)), ("deploy", Value::Bool(deploy))])
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn a_marker_in_a_step_is_a_deploy_and_in_a_comment_is_not() {
         let deploys = |yaml: &str| {
-            let code = agent_core::pick::uncomment(yaml.as_bytes());
+            let code = crate::text::uncomment(yaml.as_bytes());
             Ere::icase(DEPLOY_MARKERS).is_match(&String::from_utf8_lossy(&code))
         };
         assert!(deploys("jobs:\n  a:\n    run: Docker push x\n"));

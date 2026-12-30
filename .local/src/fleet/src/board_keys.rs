@@ -1,5 +1,5 @@
 //! board-keys.sh's watch-key facts, shared by the red routes (bench) and the shepherd's infra
-//! sample, so neither front's module closure reaches the other's (tests/pick.sh).
+//! sample.
 
 use crate::ere::Ere;
 
