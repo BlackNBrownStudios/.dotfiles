@@ -9,4 +9,3 @@
 .local/src/fleet-dispatch/fleet-dispatch REAP_WAIT_S
 .local/src/fleet-dispatch/lib/core.sh FLEET_SSH_DEADLINE
 .local/src/tmux/lib/worktree-orphans.sh timeout
-.local/src/tmux/lib/worktree-rows.sh WT_LOCK_WAIT
