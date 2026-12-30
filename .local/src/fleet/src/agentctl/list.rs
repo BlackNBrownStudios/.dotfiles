@@ -536,7 +536,7 @@ fn json_row(
     a: &Result<Agent, String>,
     sources: &HashMap<String, String>,
 ) -> crate::json::Value {
-    use crate::json::Value;
+    use crate::json::{str_or_null, Value};
     let Ok(a) = a else {
         return Value::obj(vec![
             ("name", Value::Str(n.into())),
@@ -562,22 +562,17 @@ fn json_row(
         src = "codex".into();
     }
     let (run, resolve_error) = resolved(&harness, &get("ROLE"), &get("MODEL"), &get("ROUTE"));
-    let n_ = |s: String| {
-        (!s.is_empty())
-            .then_some(Value::Str(s))
-            .unwrap_or(Value::Null)
-    };
     let r = |k: &str| run.at(k).clone();
     Value::obj(vec![
         ("name", Value::Str(n.into())),
         // the live switch the unit starts on (settings), not the conf's default line
         ("enabled", Value::Bool(a.get("ENABLED") == "yes")),
-        ("role", n_(get("ROLE"))),
-        ("priority", n_(a.get("PRIORITY").to_string())),
+        ("role", str_or_null(&get("ROLE"))),
+        ("priority", str_or_null(a.get("PRIORITY"))),
         ("harness", Value::Str(harness)),
         ("model", r("model")),
         ("route", r("route")),
-        ("source", n_(src)),
+        ("source", str_or_null(&src)),
         ("description", Value::Str(get("DESCRIPTION"))),
         ("route_transport", r("route_transport")),
         ("route_model", r("route_model")),
