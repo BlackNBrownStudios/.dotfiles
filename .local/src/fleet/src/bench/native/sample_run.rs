@@ -507,12 +507,14 @@ fn pipeline_push(snapshot: &Path) {
         return;
     };
     let peers = crate::hosts::peers(&crate::hosts::Cfg::from_env()).unwrap_or_default();
+    let roster = crate::hosts::roster();
     let failed: Vec<String> = std::thread::scope(|s| {
         let pushes: Vec<_> = peers
             .iter()
             .map(|h| {
-                let text = &text;
-                (h, s.spawn(move || put_peer(h, text)))
+                let (text, roster) = (&text, roster.as_slice());
+                let put = move || crate::host_ssh::put(h, PIPELINE_REL, &[], text, Some(roster));
+                (h, s.spawn(move || put() == 0))
             })
             .collect();
         pushes
@@ -526,16 +528,6 @@ fn pipeline_push(snapshot: &Path) {
             failed.join(" ")
         ));
     }
-}
-
-/// One peer's push through fleet-hosts.sh `put`, the one write path to a peer.
-fn put_peer(host: &str, text: &str) -> bool {
-    use crate::ask::sys::{shared, Opt};
-    let o = Opt {
-        stdin: Some(text),
-        ..Opt::silent()
-    };
-    shared("lib/fleet-hosts.sh", &["put", host, PIPELINE_REL], &o).ok()
 }
 
 /// One findings pass: what the rules read (Prometheus now and a sample and two back, the merges, a

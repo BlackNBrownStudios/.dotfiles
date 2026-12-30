@@ -5,10 +5,12 @@
 //!
 //! - this machine's name runs the command here, never over ssh (a machine may refuse its own login)
 //! - stdin goes through only with FLEET_SSH_STDIN=1 or on an interactive call (FLEET_SSH_TTY=1)
+//! - [`put`] writes a document on a worker, renamed into place: the one write path for a push to a peer
 //! - FLEET_SSH_DEADLINE ends the whole call, and with FLEET_SSH_WEDGED_DIR a host that ran past it is
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
+use crate::json::Value;
 use crate::{hosts, rc_of, status, var};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -36,6 +38,8 @@ pub struct Env {
     pub lang: String,
     pub queue_session: String,
     pub queue_item: String,
+    /// A document written to the call's stdin, then closed; `stdin` is set with it.
+    pub feed: Option<String>,
 }
 
 impl Env {
@@ -64,6 +68,7 @@ impl Env {
             lang: var("LANG"),
             queue_session: var("CLAUDE_CODE_SESSION_ID"),
             queue_item: var("AGENT_QUEUE_ITEM"),
+            feed: None,
         }
     }
 }
@@ -189,20 +194,34 @@ pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
     v
 }
 
-/// Run `argv` with the call's stdin and stdout, and its exit as bash reports it (128 plus the signal).
-fn spawn(argv: &[String], keep_stdin: bool) -> i32 {
-    let stdin = if keep_stdin {
-        Stdio::inherit()
-    } else {
-        Stdio::null()
+/// Run `argv` with the call's stdout, its stdin closed, the caller's or fed the call's document, and its
+/// exit as bash reports it (128 plus the signal).
+fn spawn(argv: &[String], e: &Env) -> i32 {
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    let rc = match &e.feed {
+        Some(text) => fed(&mut cmd, text),
+        None => status(cmd.stdin(if e.stdin {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        }))
+        .map(rc_of),
     };
-    match status(Command::new(&argv[0]).args(&argv[1..]).stdin(stdin)) {
-        Ok(s) => rc_of(s),
-        Err(e) => {
-            eprintln!("fleet-hosts: {}: {e}", argv[0]);
-            127
-        }
+    rc.unwrap_or_else(|err| {
+        eprintln!("fleet-hosts: {}: {err}", argv[0]);
+        127
+    })
+}
+
+/// `cmd` with `text` on its stdin, closed once written: a command that exits before reading all of it
+/// still reports its own exit.
+fn fed(cmd: &mut Command, text: &str) -> std::io::Result<i32> {
+    let mut child = crate::spawn(cmd.stdin(Stdio::piped()))?;
+    if let Some(mut w) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut w, text.as_bytes());
     }
+    child.wait().map(rc_of)
 }
 
 /// `agent-core hosts ssh`: the one ssh call to `dest`. A call past the deadline reads as a host that did not
@@ -217,7 +236,7 @@ pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
         return hosts::SSH_LOST;
     }
     let start = Instant::now();
-    let rc = spawn(&ssh_argv(dest, opts, cmd, e), e.stdin);
+    let rc = spawn(&ssh_argv(dest, opts, cmd, e), e);
     // timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
     // call outlives the deadline without ours firing, so one that ran at least that long is ours.
     if e.deadline > 0
@@ -235,15 +254,27 @@ pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
 
 /// `agent-core hosts run`: one command on the worker, or here when the worker is this machine.
 pub fn run(worker: &str, cmd: Vec<String>, e: &Env) -> i32 {
+    run_in(worker, cmd, e, None)
+}
+
+/// [`run`] against `roster`, read from FLEET_HOSTS_JSON or the inventory when none is given.
+fn run_in(worker: &str, cmd: Vec<String>, e: &Env, roster: Option<&[Value]>) -> i32 {
     let cmd = legacy(cmd);
     if !has_command(&cmd) {
         eprintln!("{NO_COMMAND}");
         return 2;
     }
     if worker == hosts::this_host() {
-        return spawn(&here_argv(&cmd, e), e.stdin);
+        return spawn(&here_argv(&cmd, e), e);
     }
-    let roster = hosts::roster();
+    let read;
+    let roster = match roster {
+        Some(r) => r,
+        None => {
+            read = hosts::roster();
+            &read
+        }
+    };
     let Some(row) = roster.iter().find(|r| r.str_at("name") == worker) else {
         let group = hosts::Cfg::from_env().group;
         eprintln!("fleet-hosts: {worker} is not in {group}");
@@ -251,6 +282,31 @@ pub fn run(worker: &str, cmd: Vec<String>, e: &Env) -> i32 {
     };
     let opts = ["-p".to_string(), row.at("port").text()];
     ssh(row.str_at("dest"), &opts, &cmd, e)
+}
+
+/// The worker side of [`put`]: stdin to `<root>/<path>.tmp`, renamed over `<root>/<path>` only when it
+/// holds something, then each stale path under the same root removed.
+const PUT_SH: &str = r#"r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift
+mkdir -p "${f%/*}" && cat > "$f.tmp" && [ -s "$f.tmp" ] && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }
+for s; do rm -f "$r/$s"; done"#; // mechanism: the worker script, not a setting
+
+/// `agent-core hosts put WORKER PATH [STALE...]`: `text`, a document the lease holder publishes, written on
+/// the worker as `path` under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there
+/// sees half of it, then each stale path removed. An empty document writes nothing and leaves the worker's
+/// last copy (exit 1). Callers: fleet-sessions' state.json (sessions/driver/publish.rs), fleet-bench's
+/// pipeline.json (bench/native/sample_run.rs) and fleet-dispatch's headroom.json (fleet-hosts.sh fleet_put).
+pub fn put(worker: &str, path: &str, stale: &[&str], text: &str, roster: Option<&[Value]>) -> i32 {
+    let mut cmd: Vec<String> = ["sh", "-c", PUT_SH, "fleet-put", path]
+        .map(String::from)
+        .into();
+    cmd.extend(stale.iter().map(|s| s.to_string()));
+    let e = Env {
+        stdin: true,
+        tty: false,
+        feed: Some(text.into()),
+        ..Env::from_env()
+    };
+    run_in(worker, cmd, &e, roster)
 }
 
 #[cfg(test)]

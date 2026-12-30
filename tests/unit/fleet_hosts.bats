@@ -740,16 +740,28 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_failure 255
 }
 
-@test "fleet-hosts.sh put runs fleet_put as a program: the document goes over stdin, a stale path along, and a short call is refused" {
-  run bash "$FLEET_HOSTS_LIB" put hp-victus
-  assert_failure 2
-  assert_output 'usage: fleet-hosts.sh put <name> <path> [<stale path>...]'
-  run bash "$FLEET_HOSTS_LIB" put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
+@test "fleet_put sends the document over stdin with a stale path along; a short call is refused and an unknown host is lost" {
+  run fleet_put hp-victus
+  assert_failure 64
+  run fleet_put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
   assert_success
   assert_called "'fleet-put' 'fleet/state.json' 'fleet/old.json'"
   assert_called '<<{"a":1}'
-  run bash "$FLEET_HOSTS_LIB" put nobody fleet/state.json <<<'{}'
+  run fleet_put nobody fleet/state.json <<<'{}'
   assert_failure 255
+}
+
+@test "fleet_put on this machine writes the document under its state root, renamed into place, and an empty one leaves the last copy" {
+  export XDG_STATE_HOME="$SANDBOX/state"
+  FLEET_HOST=hp-victus run fleet_put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
+  assert_success
+  assert_equal "$(cat "$XDG_STATE_HOME/fleet/state.json")" '{"a":1}'
+  : >"$XDG_STATE_HOME/fleet/old.json"
+  FLEET_HOST=hp-victus run fleet_put hp-victus fleet/state.json fleet/old.json </dev/null
+  assert_failure 1
+  assert_equal "$(cat "$XDG_STATE_HOME/fleet/state.json")" '{"a":1}'
+  [ -e "$XDG_STATE_HOME/fleet/old.json" ]
+  [ ! -e "$XDG_STATE_HOME/fleet/state.json.tmp" ]
 }
 
 @test "fleet-host-run with one shell-string arg containing = runs it as a command and never prints the worker env (ar-9969)" {
