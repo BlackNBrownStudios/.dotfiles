@@ -485,8 +485,13 @@ pub fn row_open(id: &str) -> bool {
 }
 
 fn on_a_sheet(id: &str, open: fn(&Path, &str) -> bool) -> bool {
-    let notes = agent_core::sheet_rows::notes_dir();
-    !agent_core::sheet_rows::sheets_readable(&notes) || open(&notes, id)
+    on_sheets_at(&agent_core::sheet_rows::notes_dir(), id, open)
+}
+
+/// `open` says the row `id` is open on the sheets under `notes`, or they cannot be read to say it
+/// closed.
+pub fn on_sheets_at(notes: &Path, id: &str, open: fn(&Path, &str) -> bool) -> bool {
+    !agent_core::sheet_rows::sheets_readable(notes) || open(notes, id)
 }
 
 /// The answer of a `--file-answer` ask is still being carried out: its delivery has yet to file the

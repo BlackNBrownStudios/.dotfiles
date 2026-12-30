@@ -294,15 +294,7 @@ impl ReleasesView {
             runs: runs.as_ref(),
             now,
         };
-        let d = Draw {
-            p,
-            w,
-            open: &|_| true,
-            typing: None,
-            fold: layout::FOLD_ROWS,
-            cursor: None,
-            at: Default::default(),
-        };
+        let d = Draw::plain(p, w);
         let (mut top, mut grid, mut under) = (vec![], vec![], vec![]);
         for sec in page::page(s, &o) {
             if let Some(t) = d.around(&sec, &mut top) {

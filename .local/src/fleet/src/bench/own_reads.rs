@@ -19,6 +19,12 @@ type Read = fn(&[String]) -> Answer;
 const READS: &[(&str, Read)] = &[
     ("queue_view", queue_view),
     ("queue_stats", |a| queue_read(&["stats", "--json"], a)),
+    ("queue_grant_names", |a| match a {
+        [slug] => {
+            queue::setverbs::names_of(slug).map_or_else(|rc| (rc, String::new()), |n| (0, n + "\n"))
+        }
+        _ => (2, String::new()),
+    }),
     ("queue_mix", |_| match queue::tallies::mix_now() {
         Ok(mix) => (0, mix.to_json() + "\n"),
         Err(rc) => (rc, String::new()),

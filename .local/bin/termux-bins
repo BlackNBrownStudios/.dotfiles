@@ -1,0 +1,55 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Its one \$HOME/.dotfiles is the build host's clone, expanded by that host's shell over ssh, so it cannot source lib/dotfiles-repos.sh for it: the phone's value is not the host's (allowlisted in tests/unit/dotfiles_repos_owner.bats).
+# termux-bins - put the dotfiles' Rust binaries on the phone, built for it by a fleet machine over the tailnet.
+#
+#   termux-bins [<bin>...]   each bin (default: every one in BINS_FILE) is built by the first host on the phone's list
+#                            that answers (.local/lib/termux-hosts.sh), copied here, run with --version, and only then
+#                            moved into BIN_DIR
+#
+# The phone has no Rust toolchain and nothing is published (ask YkJmXd, phone-only): the host builds the bin for
+# TARGET, a static musl binary that Android runs, in its own ~/.dotfiles, and streams it back over ssh. rust-lld and
+# Rust's bundled musl link it, so the host needs no C cross toolchain; its rustup adds the target on first use. The
+# build lands in the host's target/TARGET, so a second fetch of an unchanged tree rebuilds nothing.
+#
+#   TERMUX_BINS_FILE  the bins, "<crate dir under .local/src> <bin>" a line (default the clone's .config/termux-bins/bins)
+#   TERMUX_BINS_DIR   where they go (default ~/.local/bin)
+set -uo pipefail
+
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+# shellcheck source=../lib/termux-hosts.sh
+. "$here/../lib/termux-hosts.sh"
+BINS_FILE="${TERMUX_BINS_FILE:-$here/../../.config/termux-bins/bins}"
+BIN_DIR="${TERMUX_BINS_DIR:-$HOME/.local/bin}"
+TARGET=aarch64-unknown-linux-musl
+# The names reach a remote shell, so only these characters pass.
+NAME_RE='^[A-Za-z0-9_-]+$'
+
+die() { printf 'termux-bins: %s\n' "$*" >&2; exit 1; }
+
+[ -r "$TERMUX_HOSTS_FILE" ] || die "no host list at $TERMUX_HOSTS_FILE: run termux-lease install first (docs/phone.md)"
+[ -r "$BINS_FILE" ] || die "no bin list at $BINS_FILE"
+declare -A crate_of=()
+order=()
+while read -r crate bin; do
+  [[ "$crate" =~ $NAME_RE && "$bin" =~ $NAME_RE ]] || die "not a crate and bin in $BINS_FILE: $crate $bin"
+  crate_of[$bin]=$crate
+  order+=("$bin")
+done < <(awk '!/^[[:space:]]*#/ && NF' "$BINS_FILE")
+for bin in "$@"; do [ -n "${crate_of[$bin]-}" ] || die "not in $BINS_FILE: $bin"; done
+[ "$#" = 0 ] || order=("$@")
+mkdir -p "$BIN_DIR"
+for bin in "${order[@]}"; do
+  new="$BIN_DIR/.$bin.new"
+  trap 'rm -f "$new"' EXIT
+  # The crate is a member of the .local/src workspace, whose target dir is its parent's. Cargo's output goes to the
+  # terminal as it builds, the binary to stdout.
+  termux_reach "$new" /dev/stderr "cd \"\$HOME/.dotfiles/.local/src/${crate_of[$bin]}\" && export PATH=\"\$HOME/.cargo/bin:\$PATH\" && rustup target add $TARGET >&2 && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --release --locked --target $TARGET --bin $bin >&2 && cat ../target/$TARGET/release/$bin"
+  rc=$?
+  [ -n "$REACHED" ] || die "no host answered ($TRIED): is the tailnet up on the phone?"
+  [ "$rc" = 0 ] || die "building $bin on $REACHED exited $rc"
+  chmod +x "$new"
+  version=$("$new" --version) || die "the $bin built for $TARGET did not run here; the old one stays"
+  mv -f "$new" "$BIN_DIR/$bin"
+  echo "installed $BIN_DIR/$bin from $REACHED: $version"
+done
+# Rust or bash: Bash: bootstrap, runs on the phone before any Rust binary is there and is how one gets there | carried by: stays | system: none

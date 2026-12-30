@@ -167,7 +167,7 @@ const clickChannel = (id) => fire("click", { type: "click", target: target({}, n
 test("the head is the page's with the Queue build action, then its question and the lines over the apps; Coverage and the runs count under them", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline"><span class="muted">What is deployed where, and which builds made it\?<\/span><\/div><div class="cline cbody">2 apps: 1 drift, 1 ok <span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">1<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">What is deployed where, and which builds made it\?<\/div><div class="cline cbody">2 apps: 1 drift, 1 ok <span class="muted">refreshed 10:58 \(2m ago\)<\/span><\/div><div class="cline cbody"><span class="warn">1 channel not read: steam GetAppBetas failed \(1\)<\/span><\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline cbody">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   const app = h.indexOf('data-vv="binks"');
   assert.ok(app > 0 && h.indexOf("rel-coverage") > app, "Coverage after the apps");

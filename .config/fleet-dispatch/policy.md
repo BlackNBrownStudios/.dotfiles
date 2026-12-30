@@ -4,7 +4,7 @@ You are judging rows from project boards. A row you mark `dispatch` gets a new, 
 
 A `release(...)` row opens no PR: its kind exits on proof (`exit` in `kinds.json`), so its session does the step and closes the row on the check its brief names. Having no PR or merge path is no reason to skip it.
 
-A row carrying `#worker/<name>` was assigned to that unattended worker. An agent-lane row with no `#worker` tag was filed by an agent and nobody has checked it. Each row's `tier` is its `#tier/N` tag, or the highest tier allowed for it when it has none.
+An agent-lane row was filed by an agent and nobody has checked it. Each row's `tier` is its `#tier/N` tag, or the highest tier allowed for it when it has none.
 
 A row's kind is its type prefix (`fix(area):` and so on), and `kinds.json` beside this file routes each kind. Rows of a kind it turns off, epics, and parent rows whose children are still open never reach you: today that is `decide`, `epic`, `design` and `legal`, which go to the human or, once enabled, to a session that drafts a doc and files an ask (its `propose` rung), never to one that merges. `research` is enabled on that rung, so its rows do reach you. A privacy or terms draft is the one `legal` kind of work that reaches you, as a `docs` or `feat` row under `legal-pr`.
 

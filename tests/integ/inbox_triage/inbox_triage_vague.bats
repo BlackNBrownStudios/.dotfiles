@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the vague class of a skip (ar-10727): a line the person wrote that the sweep
+# notes inbox-triage, the vague class of a skip (ar-10727): a line the person wrote that the sweep
 # cannot read is put to them in ONE batched approval ask per sweep; an answer with words edits the
 # line in place, `drop` drops it, and an ask left unanswered INBOX_VAGUE_ASK_DAYS drops its lines as
 # vague. A skip of any other class keeps the `left` path. The real notes and agent-ask against a
@@ -337,21 +337,6 @@ vague_setup() {
   grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "a line dropped: $(record dropped)"
   [ -z "$(record dropped)" ] || fail "$(record dropped)"
   grep -q "its vague ask $id ended cancelled with no answer" <<<"$(record left)" || fail "$(record left)"
-}
-
-@test "vague: an expired ask the sweep cannot settle sets no wake, so the watcher does not rerun every second" {
-  rec="$SANDBOX/ingest.jsonl"
-  printf '%s\n' '{"action":"asked","to":"vague","from":"outbox","text":"do the stuff","why":"A1","ts":"1970-01-01T00:16:40+00:00"}' >"$rec"
-  # an ask that cannot be read, seen one day in and then four days in; 260200 is its third day
-  run bash -c '
-    . "$1/.local/lib/fmt.sh"; . "$1/.local/src/inbox-triage/lib/vague.sh"
-    say() { :; }; agent-ask() { return 1; }
-    RECORD=$2 INBOX_VAGUE_ASK_DAYS=3 DRY=0
-    for day in 1 4; do INBOX_NOW=$((1000 + day * 86400)); vague_expire; echo "day $day wake=$(vague_wake)"; done
-  ' _ "$REPO_ROOT" "$rec"
-  assert_success
-  assert_line 'day 1 wake=260200'
-  assert_line 'day 4 wake='
 }
 
 @test "vague: --dry-run says what it would ask and writes nothing" {

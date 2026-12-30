@@ -1,7 +1,7 @@
 //! The intake rows: P10's status view, then P9's review (of the agent-web epic): the review itself (`crate::intake_review`), a
 //! triage dry run that keeps an answer for each waiting line, the human's own answer for one, the
 //! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
-//! line dropped, and a dropped line of either, or of the captures, restored. Every write is the triager's (`agentctl-inbox-triage --dry-run`, `--change`,
+//! line dropped, and a dropped line of either, or of the captures, restored. Every write is the triager's (`notes inbox-triage --dry-run`, `--change`,
 //! `apply --only`, so filing runs its own path, `link_item` included), the outbox's
 //! (`notes outbox move|drop`) or the sheet's own drop (`notes ptask <p> --exact inbox drop`),
 //! never one of this table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
@@ -60,7 +60,7 @@ const INBOX_RESTORE: &[Param] = &[
 ];
 
 fn propose(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let mut argv = sa::argv(&[TRIAGE, "--dry-run"]);
+    let mut argv = sa::argv(&[TRIAGE, &["--dry-run"]].concat());
     if let Some(p) = a.get("project") {
         argv.extend(sa::argv(&["--project", p]));
     }
@@ -101,11 +101,13 @@ fn answer(a: &Args) -> Result<serde_json::Value, String> {
 
 fn change(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let json = answer(a)?.to_string();
-    Ok(one(sa::argv(&[TRIAGE, "--change", &a["target"], &json])))
+    Ok(one(sa::argv(
+        &[TRIAGE, &["--change", &a["target"], &json]].concat(),
+    )))
 }
 
 fn apply(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let mut argv = sa::argv(&[TRIAGE, "apply"]);
+    let mut argv = sa::argv(&[TRIAGE, &["apply"]].concat());
     for h in a["only"].split(',') {
         argv.extend(sa::argv(&["--only", h]));
     }
@@ -294,18 +296,18 @@ pub(super) fn rows() -> Vec<Def> {
         ),
         super::row(
             ("intake-propose", "Propose", "A triage dry run: one model call answers each waiting line with no kept answer, and files nothing"),
-            on, PROPOSE, &["agentctl-inbox-triage --dry-run"], propose,
+            on, PROPOSE, &["notes inbox-triage --dry-run"], propose,
         ),
         Def {
             confirm: Confirm::No,
             ..super::row(
                 ("intake-change", "Change answer", "Set your own answer for one line: file it as other words, on another project or on the human's sheet, a dup of a row, or a skip and why"),
-                on, CHANGE, &["agentctl-inbox-triage --change"], change,
+                on, CHANGE, &["notes inbox-triage --change"], change,
             )
         },
         super::row(
             ("intake-apply", "Apply", "File the approved lines by their kept answers, as a sweep files them; a line changed since is left"),
-            on, APPLY, &["agentctl-inbox-triage apply"], apply,
+            on, APPLY, &["notes inbox-triage apply"], apply,
         ),
         super::row(
             ("outbox-move", "Move", "Move the outbox line to a project's inbox, where it waits for that inbox's sweep"),
@@ -358,12 +360,13 @@ mod tests {
     fn propose_and_apply_run_the_triager() {
         assert_eq!(
             ran("intake-propose", &[]).unwrap(),
-            [words(&["agentctl-inbox-triage", "--dry-run"])]
+            [words(&["notes", "inbox-triage", "--dry-run"])]
         );
         assert_eq!(
             ran("intake-propose", &[("project", "game")]).unwrap(),
             [words(&[
-                "agentctl-inbox-triage",
+                "notes",
+                "inbox-triage",
                 "--dry-run",
                 "--project",
                 "game"
@@ -372,7 +375,8 @@ mod tests {
         assert_eq!(
             ran("intake-apply", &[("only", "0123456789,abcdefabcd")]).unwrap(),
             [words(&[
-                "agentctl-inbox-triage",
+                "notes",
+                "inbox-triage",
                 "apply",
                 "--only",
                 "0123456789",
@@ -411,10 +415,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            &got[0][..3],
-            words(&["agentctl-inbox-triage", "--change", "0123456789"])
+            &got[0][..4],
+            words(&["notes", "inbox-triage", "--change", "0123456789"])
         );
-        let json: serde_json::Value = serde_json::from_str(&got[0][3]).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&got[0][4]).unwrap();
         assert_eq!(
             json,
             serde_json::json!({"action": "file", "rows": ["fix(waybar): -stale chip #low"]})
@@ -428,7 +432,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(dup[0][3], r#"{"action":"dup","id":"ar-7012"}"#);
+        assert_eq!(dup[0][4], r#"{"action":"dup","id":"ar-7012"}"#);
         // To sheet: the line filed on the human's sheet as it reads.
         let sheet = ran(
             "intake-change",
@@ -439,7 +443,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(sheet[0][3], r#"{"action":"file","lane":"human"}"#);
+        assert_eq!(sheet[0][4], r#"{"action":"file","lane":"human"}"#);
     }
 
     #[test]

@@ -482,7 +482,7 @@ pub(super) fn parent_script(argv: &[String]) -> Option<&str> {
 }
 
 /// Is `text` a session's follow-up: an outbox line its writer tagged `#from/<writer>`
-/// ([`inbox_followup`]), as `agentctl-inbox-triage`'s `is_session` reads it.
+/// ([`inbox_followup`]), as `notes inbox-triage`'s `is_session` reads it.
 pub(super) fn session_line(text: &str) -> bool {
     md::find_hashtags(text)
         .iter()
@@ -802,8 +802,8 @@ fn relinked_row(ix: &Option<crate::epics::Parents>, row: String) -> String {
     moved.apply(&row)
 }
 
-/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The "filed today"
-/// views read it back with [`filed_on`].
+/// The marker token on a row the triager filed today: `filed:YYYY-MM-DD`. The tiers line's
+/// Filed today reads it back with [`filed_on`].
 pub(crate) fn filed_token(day: chrono::NaiveDate) -> String {
     format!("filed:{}", day.format("%Y-%m-%d"))
 }

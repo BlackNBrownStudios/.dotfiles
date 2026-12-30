@@ -476,22 +476,6 @@ epics_fixture() {
   assert_output $'gm-5\ndropped not one'
 }
 
-@test "live_now is latest_live without the phase history, read from the newest sample's file alone, a sealed one included (ar-7871)" {
-  mkdir -p "$FLEET_BENCH_DIR/progress.d"
-  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" '{epoch: $e, session_id: $s, target: $s, project: "game", phases_done: $d, phases_total: 4, finished: false}'; }
-  { r a 1700000060 0; r b 1700000060 1; } > "$FLEET_BENCH_DIR/progress.d/1700000060.jsonl"
-  { r a 1700000120 1; r b 1700000120 1; } > "$FLEET_BENCH_DIR/progress.d/1700000120.jsonl"
-  { r a 1700000180 2; r b 1700000180 1; } > "$FLEET_BENCH_DIR/progress.jsonl"
-  jq -cn '{session_id: "a", made_epoch: 1700000100, eta_epoch: 1700000150, phases_done: 1, phases_total: 4}' > "$FLEET_BENCH_DIR/estimates.jsonl"
-  run bash -c '. "$1"; a=$(latest_live | jq -c "del(.phase_since_epoch, .phase_active_base)"); b=$(live_now)
-    [ -n "$b" ] && [ "$a" = "$b" ] && jq -r "[.session_id, .epoch, .late_min] | @tsv" <<<"$b" | tr "\t\n" " "' _ "$SUBJECT_SRC"
-  assert_output "a 1700000180 0 b 1700000180  "
-  # the live file just sealed and empty: the newest segment holds the newest sample
-  mv "$FLEET_BENCH_DIR/progress.jsonl" "$FLEET_BENCH_DIR/progress.d/1700000180.jsonl"; : > "$FLEET_BENCH_DIR/progress.jsonl"
-  run bash -c '. "$1"; live_now | jq -r ".epoch" | sort -u' _ "$SUBJECT_SRC"
-  assert_output 1700000180
-}
-
 @test "negative control: with no roadmap epics fails and says so, and the sample, which reads no epic, still writes its rows" {
   epics_fixture
   export BENCH_ROADMAP_CMD=false

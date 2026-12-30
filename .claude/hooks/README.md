@@ -105,6 +105,8 @@ Every Python PreToolUse hook shares `hooklib.py`: `hooklib.run(decide)` is its e
 
 A deny (PreToolUse) or block (Stop) reason starts with `<hook-name>: `. session-outcomes counts each denial under that name in the outcome row's `guards`, which is how a guard's effect is counted; a reason with no name lead is invisible to it (`tests/unit/session_outcomes/*.bats` "guards").
 
+Every denial is also recorded in one place, `${XDG_STATE_HOME:-~/.local/state}/guards/denials.jsonl`, one JSON line per guard a deny names (`{ts, guard, session, tool}`): `hooklib.run` records each refusal (a deny, or an `emit` passed with `refuses=True`, as bash-prompt-guard's PermissionRequest deny), walker-guards' one deny as a line per guard it joins (a later paragraph counts only when its lead is one of the GUARDS it passes), and a shell hook's deny through `python3 hooklib.py record "<reason>"` with the payload on stdin (plan-standard, manual-mode-investigate). Stop blocks are not recorded. `fleet-bench guards [--days N] [--json]` counts it per guard; a new deny path records through `hooklib.record_denial` too (`tests/unit/guard_denials.bats`).
+
 ## PermissionRequest hooks (user-global)
 
 | Matcher | File | Job |

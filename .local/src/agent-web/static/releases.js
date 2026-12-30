@@ -31,7 +31,7 @@ const relDetail = () => relPage() || relVersion();
 const relst = tblTab({
   tab: "releases", id: "rel", el: "releases", api: "/api/releases",
   get hint() { return viewSplit(relst.data).table?.hint || ""; },
-  table: (t) => viewSplit(t.data).table?.view,
+  table: (t) => { const v = viewSplit(t.data).table; return v && viewSummary(v); },
   open: () => REL_OPEN,
   // The open page's app is read whatever the view hides; its changelog is read each time its
   // page opens (a read with no app closes it), so a reopened app shows its newest tags. The read
@@ -264,9 +264,7 @@ function releaseDetail(r, n) {
 function releasesHead(d) {
   const s = viewSplit(d), h = d?.page?.find((x) => x.id === "table")?.head;
   if (!h) return viewParts(s.lead, REL_OPEN);
-  const level = h.tone === "warn" || h.tone === "bad" ? h.tone : "";
-  let html = pageHead("releases", shownFull(h.name), h.count, dialogButton(REL_DLG, "Queue build"), level);
-  if (h.says) html += viewParts([{ kind: "line", runs: [{ text: h.says, tone: "dim" }] }]);
+  let html = pageHead("releases", shownFull(h.name), h.count, dialogButton(REL_DLG, "Queue build"), viewLevel(h) || "") + viewSays(h);
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   return html + viewParts(s.lead, REL_OPEN);
 }
