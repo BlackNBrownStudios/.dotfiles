@@ -129,7 +129,7 @@ own_parent() {
 # row_checked <row> <project> <epics> <line> <board json>: a model's row as route files it from
 # <line>: epic_checked, then under the line's own parent (own_parent) when it has one, whatever epic the
 # model picked. The line's gates (line_words) go on every row, since each is part of the work that waits;
-# the model drops them (ar-5551). Each row keeps its own #size/. An empty row stays empty, and an `epic(`
+# the model drops them (ar-5551). Each row keeps its own #size/; a #pts/ the model wrote is dropped. An empty row stays empty, and an `epic(`
 # row keeps its own parent.
 row_checked() {
   local r of
@@ -137,6 +137,7 @@ row_checked() {
   of="$(own_parent "$4" "$2" "$5")" && [ -n "$(no_parent "$r")" ] && [[ "$r" != epic\(* ]] \
     && r="$(no_parent "$r") #of/$of"
   [ -z "$r" ] || r="$(why_checked "$(line_words "$r" "$4")")"   # again: line_words copies the line's own #why/
+  r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r")"   # retired (ar-12174): notes refuses it, so a model's copy is dropped, not the row
   printf '%s\n' "$r"
 }
 

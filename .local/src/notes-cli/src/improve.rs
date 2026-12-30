@@ -33,7 +33,7 @@ fn template(name: &str) -> String {
 /// person, and a line copied from it into `ptask add` must not carry a stale route or plan.
 fn one_line(text: &str) -> String {
     const WORDS: [&str; 4] = ["#agent", "#plan", "#go", "#requested"];
-    const PREFIXES: [&str; 4] = ["#from/", "#size/", "#of/", "#p:"];
+    const PREFIXES: [&str; 5] = ["#from/", "#size/", "#pts/", "#of/", "#p:"];
     text.split_whitespace()
         .filter(|w| {
             let w = w.to_ascii_lowercase();
@@ -972,7 +972,7 @@ mod tests {
             &log,
             "demo",
             None,
-            "nicety #size/s #p:demo #plan #go #of/x",
+            "nicety #size/s #pts/1 #p:demo #plan #go #of/x",
             None,
         )
         .unwrap();

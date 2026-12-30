@@ -54,6 +54,14 @@ setup() {
   assert_output 'feat(ui): show the cells'
 }
 
+@test "row_checked drops a retired #pts/ the model wrote and files the row" {
+  run row_checked 'feat(ui): show the cells #pts/3 #size/m' game "$EPICS" 'feat(ui): the cells #pts/5' "$BOARD"
+  assert_output 'feat(ui): show the cells #size/m'
+  # negative control: a row with no #pts/ is untouched
+  run row_checked 'feat(ui): show the cells #size/m' game "$EPICS" 'feat(ui): the cells' "$BOARD"
+  assert_output 'feat(ui): show the cells #size/m'
+}
+
 @test "row_checked keeps the line's #after/ on every row, and each row its own #size/ (ar-5551)" {
   local line='feat(ui): the stage cells #of/gm-3 #size/l #after/gm-9 #agent'
   run row_checked 'feat(ui): show the cells #size/m' game "$EPICS" "$line" "$BOARD"

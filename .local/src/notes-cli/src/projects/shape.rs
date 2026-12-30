@@ -534,25 +534,31 @@ pub(crate) fn refuse_retired(old: &str, new: &str) -> anyhow::Result<()> {
 
 /// Tags nothing reads any more. Each looks meaningful on a row and changes nothing.
 /// `#ci` work is the `ci(<area>):` type; `#oneshot`, `#ai` and `#high-priority` have no reader.
-/// `pts` is a family (`#pts/<n>`): a row's size is its `#size/` tag alone (ar-12174).
-pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority", "pts"];
+pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority"];
 
-/// Is `t` (a bare, lower-cased tag) retired: a [`RETIRED_TAGS`] word, or a value of a retired
-/// family (`pts/3`)?
+/// Retired tag families, refused on a write as well as flagged by doctor: `#pts/<n>`, since a
+/// row's size is its `#size/` tag alone (ar-12174).
+pub(super) const RETIRED_FAMILIES: &[&str] = &["pts"];
+
+/// Is `t` (a bare, lower-cased tag) a value of a [`RETIRED_FAMILIES`] family (`pts/3`)?
+pub(crate) fn is_retired_family(t: &str) -> bool {
+    t.split_once('/').is_some_and(|(f, _)| RETIRED_FAMILIES.contains(&f))
+}
+
+/// Is `t` retired: a [`RETIRED_TAGS`] word or a [`RETIRED_FAMILIES`] value?
 pub(crate) fn is_retired_tag(t: &str) -> bool {
-    let family = t.split_once('/').map_or(t, |(f, _)| f);
-    RETIRED_TAGS.contains(&family)
+    RETIRED_TAGS.contains(&t) || is_retired_family(t)
 }
 
 /// Why an edit from `old` to `new`, or a filing (`old` empty), is refused: `new` carries a
-/// [`RETIRED_TAGS`] tag, before its marker, that `old` did not. A row that already had one
+/// [`RETIRED_FAMILIES`] tag, before its marker, that `old` did not. A row that already had one
 /// still takes an edit, so it can be fixed, stripped or closed.
 pub(crate) fn refuse_retired_tag(old: &str, new: &str) -> anyhow::Result<()> {
     let retired = |line: &str| -> Vec<String> {
         let head = line.find("<!--").map_or(line, |i| &line[..i]);
         md::find_hashtags(head)
             .into_iter()
-            .filter(|t| is_retired_tag(t))
+            .filter(|t| is_retired_family(t))
             .collect()
     };
     let had = retired(old);
