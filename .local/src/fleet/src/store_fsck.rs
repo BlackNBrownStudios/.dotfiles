@@ -5,7 +5,7 @@
 //! - `git-store-fsck [repo]...`: check the named repos now, or every store with none named.
 //!
 //! An unclean shutdown can leave a zero-byte loose object: on 2026-11-20 one in ~/.notes stopped every
-//! notes sync for a day with nothing paging (ar-4466). The stores are ~/.agent, ~/.notes and every
+//! notes sync for a day with nothing paging (ar-4466). The stores are the agent store root, ~/.notes and every
 //! checkout in project-map.json's `paths`; one that is not on this machine is skipped. A repo fails on
 //! a zero-byte object or pack file (a zero-byte blob passes --connectivity-only), or when `git fsck
 //! --connectivity-only` exits non-zero. The commit-graph and reflogs are left out: both list commits gc
@@ -39,7 +39,8 @@ fn home() -> String {
 /// damaged after a clean reboot keeps the unit failed; a passing check takes a repo off.
 fn damaged_file() -> PathBuf {
     let state = crate::env_set("GIT_STORE_FSCK_STATE").unwrap_or_else(|| {
-        let base = crate::env_set("XDG_STATE_HOME").unwrap_or_else(|| format!("{}/.local/state", home()));
+        let base =
+            crate::env_set("XDG_STATE_HOME").unwrap_or_else(|| format!("{}/.local/state", home()));
         format!("{base}/{TOOL}")
     });
     Path::new(&state).join("damaged")
@@ -70,7 +71,7 @@ fn map_paths(text: &str) -> Result<Vec<String>, String> {
 fn stores() -> Stores {
     let map = crate::map_path();
     let mut list = vec![
-        crate::env_set("AGENT_STORE_DIR").unwrap_or_else(|| format!("{}/.agent", home())),
+        agent_core::store::root().to_string_lossy().into_owned(),
         crate::env_set("NOTES_DIR").unwrap_or_else(|| format!("{}/.notes", home())),
     ];
     let mut map_err = None;
@@ -136,7 +137,11 @@ fn empty_objects(objects: &Path) -> Vec<PathBuf> {
             let name = e.file_name().to_string_lossy().into_owned();
             let Ok(meta) = e.metadata() else { continue };
             if meta.is_dir() {
-                let fan = depth == 0 && name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+                let fan = depth == 0
+                    && name.len() == 2
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
                 walk(&p, depth + 1, hex || fan, out);
             } else if meta.is_file()
                 && meta.len() == 0
@@ -160,7 +165,13 @@ fn last_line(s: &str) -> &str {
 /// None when `repo` is intact, else the line saying why.
 fn check(repo: &str) -> Option<String> {
     let mut cmd = Command::new("git");
-    cmd.args(["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    cmd.args([
+        "-C",
+        repo,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+    ]);
     let out = match crate::output(&mut cmd) {
         Ok(o) if o.status.success() => o,
         Ok(o) => {
@@ -303,7 +314,10 @@ mod tests {
 
     #[test]
     fn the_map_paths_are_the_sorted_keys_and_a_bad_map_says_why() {
-        assert_eq!(map_paths(r#"{"paths":{"/b":"b","/a":"a"}}"#).unwrap(), ["/a", "/b"]);
+        assert_eq!(
+            map_paths(r#"{"paths":{"/b":"b","/a":"a"}}"#).unwrap(),
+            ["/a", "/b"]
+        );
         assert!(map_paths("{}").unwrap().is_empty());
         assert!(map_paths("{").is_err());
         assert!(map_paths(r#"{"paths":[1]}"#).is_err());
@@ -311,7 +325,8 @@ mod tests {
 
     #[test]
     fn only_this_boots_clean_record_skips_the_check() {
-        let rec = |id: &str, s: &str| format!(r#"{{"boot_id":"{id}","previous":{{"shutdown":"{s}"}}}}"#);
+        let rec =
+            |id: &str, s: &str| format!(r#"{{"boot_id":"{id}","previous":{{"shutdown":"{s}"}}}}"#);
         assert!(previous_clean(&rec("b1", "clean"), "b1"));
         assert!(!previous_clean(&rec("b0", "clean"), "b1"));
         assert!(!previous_clean(&rec("b1", "crash"), "b1"));

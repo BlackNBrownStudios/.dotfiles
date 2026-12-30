@@ -16,9 +16,9 @@
 //! Exit 1 when the inventory cannot be read: an empty list would read as "nothing is retired".
 
 use crate::hosts;
+use agent_core::forge::remote::git;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use agent_core::forge::remote::git;
 use yaml_rust2::{Yaml, YamlLoader};
 
 const TOOL: &str = "knowledge-retired";
@@ -105,7 +105,9 @@ fn host_lines(gone: &BTreeSet<String>, aliases: &[(String, String)]) -> Vec<Stri
     for h in gone {
         out.push(format!("host\t{h}\tleft the home-config inventory"));
         for (_, alias) in aliases.iter().filter(|(host, _)| host == h) {
-            out.push(format!("host\t{alias}\tis the hardware of {h}, which left the home-config inventory"));
+            out.push(format!(
+                "host\t{alias}\tis the hardware of {h}, which left the home-config inventory"
+            ));
         }
     }
     out
@@ -144,7 +146,14 @@ fn command_lines(repos: &[String], home: &str, skills: &Path) -> Vec<String> {
         }
         let log = git(
             r,
-            &["log", "--diff-filter=D", "--name-only", "--format=", "--", ".local/bin/*"],
+            &[
+                "log",
+                "--diff-filter=D",
+                "--name-only",
+                "--format=",
+                "--",
+                ".local/bin/*",
+            ],
         )
         .unwrap_or_default();
         let shown = match r.strip_prefix(home) {
@@ -162,7 +171,9 @@ fn command_lines(repos: &[String], home: &str, skills: &Path) -> Vec<String> {
     first
         .into_iter()
         .filter(|(name, _)| {
-            let back = repos.iter().any(|r| Path::new(r).join(".local/bin").join(name).exists())
+            let back = repos
+                .iter()
+                .any(|r| Path::new(r).join(".local/bin").join(name).exists())
                 || skills.join(name).exists();
             !back && !on_path(name)
         })
@@ -190,7 +201,10 @@ pub fn main(_args: &[String]) -> i32 {
         },
     };
     let Ok(text) = std::fs::read_to_string(&aliases_path) else {
-        return fail(&format!("cannot read the alias file {}", aliases_path.display()));
+        return fail(&format!(
+            "cannot read the alias file {}",
+            aliases_path.display()
+        ));
     };
     let aliases = match read_aliases(&text) {
         Ok(a) => a,
@@ -209,7 +223,8 @@ pub fn main(_args: &[String]) -> i32 {
         Some(r) => r.split_whitespace().map(String::from).collect(),
         None => vec![
             crate::env_set("DOTFILES").unwrap_or_else(|| format!("{home}/.dotfiles")),
-            crate::env_set("DOTFILES_PRIVATE").unwrap_or_else(|| format!("{home}/.dotfiles-private")),
+            crate::env_set("DOTFILES_PRIVATE")
+                .unwrap_or_else(|| format!("{home}/.dotfiles-private")),
         ],
     };
     let skills = PathBuf::from(format!("{home}/.claude/skills"));
@@ -247,7 +262,10 @@ mod tests {
 
     #[test]
     fn a_malformed_alias_row_is_named_with_its_line_number() {
-        assert_eq!(read_aliases("a\tb\nmac-studio M3\n").unwrap_err(), "2: mac-studio M3");
+        assert_eq!(
+            read_aliases("a\tb\nmac-studio M3\n").unwrap_err(),
+            "2: mac-studio M3"
+        );
         assert!(read_aliases("a\t\n").is_err());
     }
 

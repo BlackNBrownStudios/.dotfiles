@@ -4,8 +4,8 @@
 //! Exit 2 is a usage error or a path that is not the root of a git repo. The rules it checks are
 //! numbered in layout.md; `usage.txt` lists the gaps.
 
-use agent_core::forge::remote::git;
 use crate::ere::{self, Ere};
+use agent_core::forge::remote::git;
 use std::collections::BTreeSet;
 
 const USAGE: &str = include_str!("layout_check_usage.txt");
@@ -108,7 +108,10 @@ fn tooling_gap(f: &str, rows: &[String], cfg: &Ere, seen: &mut BTreeSet<String>)
     Some(if cfg.is_match(f) {
         format!("config file '{f}' at the top of {}/: move it to config/<topic>/ or into its subsystem folder", parts[0])
     } else {
-        format!("loose file '{f}' at the top of {}/: move it into a subsystem folder", parts[0])
+        format!(
+            "loose file '{f}' at the top of {}/: move it into a subsystem folder",
+            parts[0]
+        )
     })
 }
 
@@ -174,7 +177,8 @@ pub fn main(args: &[String]) -> i32 {
 /// Every gap of `repo`'s tracked tree (at `rev` when given); Err is the exit code of a repo that
 /// cannot be read, its reason already said.
 fn check_repo(repo: &str, rev: Option<&str>) -> Result<Vec<String>, i32> {
-    let at_root = git(repo, &["rev-parse", "--show-prefix"]).is_none_or(|p| p.trim_end().is_empty())
+    let at_root = git(repo, &["rev-parse", "--show-prefix"])
+        .is_none_or(|p| p.trim_end().is_empty())
         && git(repo, &["rev-parse", "--git-dir"]).is_some();
     if !at_root {
         eprintln!("{TOOL}: {repo} is not the root of a git repo");
@@ -184,7 +188,15 @@ fn check_repo(repo: &str, rev: Option<&str>) -> Result<Vec<String>, i32> {
         Some(r) => (
             git(
                 repo,
-                &["-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", "--full-tree", r],
+                &[
+                    "-c",
+                    "core.quotepath=off",
+                    "ls-tree",
+                    "-r",
+                    "--name-only",
+                    "--full-tree",
+                    r,
+                ],
             ),
             git(repo, &["show", &format!("{r}:docs/architecture.md")]),
         ),
@@ -224,8 +236,14 @@ mod tests {
 
     #[test]
     fn a_sound_tree_has_no_gap() {
-        let r = rows("| `src/` | c |\n| `scripts/` | s |\n| `scripts/ci/` | ci |\n| `docs/` | d |\n");
-        let files = ["src/a.rs", "scripts/ci/run.sh", "scripts/README.md", "docs/a.md"];
+        let r =
+            rows("| `src/` | c |\n| `scripts/` | s |\n| `scripts/ci/` | ci |\n| `docs/` | d |\n");
+        let files = [
+            "src/a.rs",
+            "scripts/ci/run.sh",
+            "scripts/README.md",
+            "docs/a.md",
+        ];
         assert!(gaps(&files, &r).is_empty());
     }
 

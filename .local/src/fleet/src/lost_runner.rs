@@ -62,8 +62,10 @@ fn json_values(text: &str) -> Vec<&str> {
             }
             ']' | '}' => {
                 depth = depth.saturating_sub(1);
-                if let (0, Some(s)) = (depth, start.take()) {
-                    out.push(&text[s..=i]);
+                if depth == 0 {
+                    if let Some(s) = start.take() {
+                        out.push(&text[s..=i]);
+                    }
                 }
             }
             _ => {}
@@ -224,9 +226,15 @@ fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> 
             "job {id}: lost its runner; the job could not be read, so its runner is not known"
         ));
     };
-    let name = if name.is_empty() { format!("job {id}") } else { name };
+    let name = if name.is_empty() {
+        format!("job {id}")
+    } else {
+        name
+    };
     if runner.is_empty() {
-        return Some(format!("{name}: lost its runner, which GitHub did not name"));
+        return Some(format!(
+            "{name}: lost its runner, which GitHub did not name"
+        ));
     }
     let head = format!("{name}: lost its runner {runner}");
     let Some(m) = machine(&runner) else {
@@ -235,7 +243,9 @@ fn line(repo: &str, id: &str, re: &Ere, now: i64, last: &mut Option<String>) -> 
         ));
     };
     if m.is_empty() {
-        return Some(format!("{head}; its machine is not known (no kube_pod_info or github_runner_state names it)"));
+        return Some(format!(
+            "{head}; its machine is not known (no kube_pod_info or github_runner_state names it)"
+        ));
     }
     let last = last.get_or_insert_with(|| {
         let q = format!("max by (host, nodename) ({BOOT_SERIES})");
