@@ -496,7 +496,7 @@ impl Shared<'_> {
             "--project",
             self.proj(),
             "--tags",
-            "#size/s",
+            "size/s",
             "--slug",
             &format!("shared-red-{cm}"),
             "--repeat",

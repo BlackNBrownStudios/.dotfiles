@@ -653,10 +653,10 @@ triage_promote() {
     [[ "$seen" != *" $cause "* ]] || continue
     seen+="$cause "
     [ "$tries" -ge 0 ] || continue
-    more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$citems" "$cause" "$trip" "$route")"
+    more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$citems" "$cause" "$trip" "$route" | tr , /)"
     model=(); [ "$tries" -lt "$TRIAGE_FIX_TRIES" ] || { more=" escalate$more"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
-    [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd,)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
-    [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip" "$route")"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
+    [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd/)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
+    [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip" "$route" | tr , /)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     raw=$(group_line "$board" "$1" "$cause" "$key")
     # A row its own fix item (slug = its id) left started when it closed, with no live item behind it, is
     # queued again with --restart, as a todo one is (ar-4654): it waited 72h for the orphan pass. A row

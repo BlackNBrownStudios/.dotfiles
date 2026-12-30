@@ -275,7 +275,7 @@ load 'common'
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
-  "$AQ" add --project game --running --slug forms --tags "ui" "fill the store forms" >/dev/null
+  "$AQ" add --project game --running --slug forms --tags "verify" "fill the store forms" >/dev/null
   "$AQ" set forms "lane_run=r-forms" row=game:gm-4 >/dev/null
   run "$AQ" requeue forms --hold "../x"
   assert_failure
@@ -291,7 +291,7 @@ load 'common'
   assert_success
   f="$(item queued forms)"
   [ -n "$f" ] || fail "forms is not queued"
-  [ "$(field "$f" tags)" = "ui hold/mac-desktop" ]
+  [ "$(field "$f" tags)" = "verify hold/mac-desktop" ]
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-forms.md 2>/dev/null)" ] || fail "forms closed instead of waiting"
   # No board gate, and the model is not charged a redo.
   assert_not_called "tag --add hold/"
@@ -536,14 +536,14 @@ notes ptask game --owner agent run gm-8"
   assert_failure; assert_output --partial "behind gates that still wait"
   # The promote: the row's item comes back, PR and branch kept, the return's stamps off, the row started.
   : > "$NOTES_FIXTURE/calls.log"
-  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --priority high --tags look --from board:game:gm-9 --slug gm-9 "fix the look"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --priority high --tags verify --from board:game:gm-9 --slug gm-9 "fix the look"
   assert_success
   assert_output --partial "held: done -> queued (reopened, was returned)"
   assert_output --partial "queued held -> $AGENT_QUEUE_DIR/queued/"
   f="$(item queued held)"
   assert_equal "$(field "$f" pr) $(field "$f" branch)" "o/game#4 agent-1-look"
   # The promote's tags (an ask: one is the answer the brief reads) and priority go on it.
-  assert_equal "$(field "$f" tags) $(field "$f" priority)" "look high"
+  assert_equal "$(field "$f" tags) $(field "$f" priority)" "verify high"
   for k in status finished end_reason cancelled_by cancel_why session; do
     [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
   done

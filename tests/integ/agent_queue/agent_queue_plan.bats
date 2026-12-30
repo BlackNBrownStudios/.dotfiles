@@ -74,7 +74,7 @@ load 'common'
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
   AGENT_QUEUE_START=0 "$AQ" move base done --status ok >/dev/null
   served; : > "$NOTES_FIXTURE/calls.log"   # the close's own pull is not the add's
-  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after base --priority high --tags ui
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after base --priority high --tags verify
   assert_success
   # P2 can start, so it alone is queued; each phase whose line names another is its own board row, gated #after/ the row it waits on.
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
@@ -84,7 +84,7 @@ load 'common'
   [ "$(field "$f" plan)" = "$SANDBOX/my-plan.md" ]
   [ "$(field "$f" phases)" = 2 ]
   [ "$(field "$f" priority)" = high ]
-  [ "$(field "$f" tags)" = ui ]
+  [ "$(field "$f" tags)" = verify ]
   [ "$(field "$f" title)" = "Second thing: details (P2, A plan)" ]
   [ "$(field "$f" row)" = level:lv-2 ]
   grep -qF "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing. Read the plan whole, then do ONLY this phase, to merged." "$f"

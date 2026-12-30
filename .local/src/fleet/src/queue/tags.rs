@@ -7,9 +7,9 @@ use super::asks;
 use super::gatetag::Gate;
 use super::glob::matches as glob;
 
-/// requested: the tags of a row the human asked for (#requested).
+/// requested: the tags of a row the human asked for.
 pub fn requested(tags: &str) -> bool {
-    super::hold::has_word(tags, "requested") || super::hold::has_word(tags, "#requested")
+    super::hold::has_word(tags, "requested")
 }
 
 /// What a tag check reads of the asks: the why of `ask_pending` for a spec, and an ask's options.
@@ -197,6 +197,68 @@ pub fn check(tags: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         .try_for_each(|t| check_one(t, ctx, asks))
 }
 
+/// Every word an item's tags may be besides its gates, `desk:` and `needs:`, each with the file under
+/// `fleet/src` that reads it. A new tag comes with its reader; one whose reader goes leaves with it
+/// (`every_word_has_its_reader`). Why closed: any word was taken, and 45 of 87 kinds had no use left (ar-12335).
+const WORDS: [(&str, &str); 24] = [
+    ("adopt", "queue/redclose.rs"),
+    ("alert", "queue/redclose.rs"),
+    ("auth-pr", "dispatch/promote.rs"),
+    ("cause", "dispatch/brief.rs"),
+    ("cleanup", "queue/order.rs"),
+    ("cloud-ok", "dispatch/routing.rs"),
+    ("escalate", "dispatch/brief.rs"),
+    ("final", "dispatch/brief.rs"),
+    ("interrupt", "queue/storyfile.rs"),
+    ("legal-pr", "dispatch/promote.rs"),
+    ("measure", "dispatch/brief.rs"),
+    ("past-files", "dispatch/locks.rs"),
+    ("red", "queue/order.rs"),
+    ("requested", "queue/hold.rs"),
+    ("shaping", "dispatch/locks.rs"),
+    ("sprint", "dispatch/marks.rs"),
+    ("tier1", "dispatch/reads.rs"),
+    ("tier2", "dispatch/reads.rs"),
+    ("tier3", "dispatch/reads.rs"),
+    ("trainee-batch", "dispatch/brief.rs"),
+    ("trainee-review", "dispatch/brief.rs"),
+    ("validate", "dispatch/locks.rs"),
+    ("verify", "dispatch/brief.rs"),
+    ("watch", "dispatch/runnow.rs"),
+];
+
+/// The tags that carry a value, each with its reader as in `WORDS`. `retry:` names its items with `/` between them:
+/// `--tags` splits on a comma.
+const VALUED: [(&str, &str); 3] = [
+    ("cause:", "dispatch/brief.rs"),
+    ("retry:", "dispatch/brief.rs"),
+    ("size/", "queue/planrun.rs"),
+];
+
+/// A word no code reads, and what to write instead.
+fn unread_word(tag: &str) -> Result<(), String> {
+    let valued = |p: &str| tag.strip_prefix(p).is_some_and(|v| !v.is_empty());
+    if WORDS.iter().any(|(w, _)| *w == tag) || VALUED.iter().any(|(p, _)| valued(p)) {
+        return Ok(());
+    }
+    let kind = tag.split([':', '/']).next().unwrap_or(tag);
+    let instead = match kind {
+        k if k.starts_with('#') => format!("write it with no #: {}", tag.trim_start_matches('#')),
+        "epic" => "name the epic with --epic".into(),
+        "area" => "the area belongs on its board row".into(),
+        "nightly" => "wait on a night with at/YYYY-MM-DD/HHMM".into(),
+        _ => {
+            let all = WORDS.iter().map(|(w, _)| w.to_string());
+            let valued = VALUED.iter().map(|(p, _)| format!("{p}<value>"));
+            format!(
+                "an item tag is a gate, desk:<class>, needs:<what> or one of: {}",
+                all.chain(valued).collect::<Vec<_>>().join(" ")
+            )
+        }
+    };
+    Err(format!("no code reads the item tag {tag}: {instead}"))
+}
+
 /// The gate kinds whose colon spelling (`ask:<id>=<opt>`) is retired (ar-12177), each with the
 /// form to write instead, so a caller still writing it is told the one spelling.
 const RETIRED_COLON: [(&str, &str); 5] = [
@@ -257,7 +319,7 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
                 None => format!("{tag} is a board row's gate form, which an item does not read"),
             })
         }
-        _ => Ok(()),
+        _ => unread_word(tag),
     }
 }
 
@@ -378,6 +440,7 @@ fn check_ask(tag: &str, spec: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     fn opts_of(id: &str) -> Vec<String> {
         match id {
@@ -557,6 +620,96 @@ mod tests {
         )
         .unwrap();
         assert_eq!(check_with("", &Ctx::default()), Ok(()));
+    }
+
+    /// The code of `file` under `src/`, without its tests.
+    fn code_of(file: &str) -> String {
+        let src = std::fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR")));
+        let src = src.unwrap_or_else(|e| panic!("{file}: {e}"));
+        src.split("#[cfg(test)]").next().unwrap().to_string()
+    }
+
+    /// ar-12335: a tag stays on the list only while the file it names reads it.
+    #[test]
+    fn every_word_has_its_reader() {
+        for (word, file) in WORDS.iter().chain(&VALUED) {
+            let needle = match *word {
+                "tier1" | "tier2" | "tier3" => "\" tier\"".to_string(),
+                "requested" => "tags::requested(".to_string(),
+                // A value is read as `tag_value(tags, "cause")`.
+                w if w.ends_with(':') => {
+                    format!("tag_value(tags, \"{}\")", w.trim_end_matches(':'))
+                }
+                w => format!("\"{w}\""),
+            };
+            assert!(
+                code_of(file).contains(&needle),
+                "{word}: {file} does not read it, so take it off the list or name its reader"
+            );
+        }
+    }
+
+    /// The class rules match item tags too, so a tag they name must be one an item can carry.
+    #[test]
+    fn a_class_rule_names_only_tags_an_item_can_carry() {
+        const CLASSES: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.config/fleet-dispatch/classes.json"
+        );
+        const SPEND: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.config/spend-work/classes"
+        );
+        let classes = json::parse(&std::fs::read_to_string(CLASSES).unwrap()).unwrap();
+        let mut named: Vec<String> = classes
+            .at("classes")
+            .items()
+            .iter()
+            .flat_map(|c| c.at("tags").items())
+            .map(|t| t.as_str().unwrap().to_string())
+            .collect();
+        let spend = std::fs::read_to_string(SPEND).unwrap();
+        named.extend(
+            spend
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| l.split_whitespace().next())
+                .flat_map(|rule| rule.split(','))
+                .filter_map(|r| r.strip_prefix("tag:"))
+                .map(str::to_string),
+        );
+        assert!(named.len() >= 4, "{named:?}");
+        for t in named {
+            assert_eq!(unread_word(&t), Ok(()), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_tag_no_code_reads_is_refused_with_what_to_write() {
+        for (tag, says) in [
+            ("night", "one of: adopt"),
+            ("ui", "size/<value>"),
+            ("ar-9703", "one of:"),
+            ("tier/3", "tier3"),
+            ("cause:", "cause:<value>"),
+            ("#requested", "write it with no #: requested"),
+            ("nightly/x", "at/YYYY-MM-DD/HHMM"),
+            ("epic:ar-1", "--epic"),
+            ("area:fleet", "on its board row"),
+        ] {
+            let why = refuse(tag);
+            assert!(
+                why.starts_with(&format!("no code reads the item tag {tag}: ")),
+                "{why}"
+            );
+            assert!(why.contains(says), "{tag}: {why}");
+        }
+        assert!(refuse("tier3 night").contains("item tag night"));
+        check_with(
+            "tier3 red cause:ab12 retry:ar-1/ar-2 size/m",
+            &Ctx::default(),
+        )
+        .unwrap();
     }
 
     #[test]

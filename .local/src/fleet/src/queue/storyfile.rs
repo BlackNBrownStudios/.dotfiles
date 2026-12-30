@@ -67,8 +67,7 @@ pub struct Filing<'a> {
 
 /// Whether a row's item goes through a locked sprint's interrupt lane.
 fn interrupt_tag(tags: &str) -> bool {
-    let t = format!(" {tags} ");
-    t.contains(" interrupt ") || t.contains(" #interrupt ")
+    super::hold::has_word(tags, "interrupt")
 }
 
 /// The board tag (no `#`) of each `needs:<x>` item tag, `needs/<x>`: a needs tag routes the item, it is no

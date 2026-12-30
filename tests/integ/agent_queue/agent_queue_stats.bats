@@ -65,7 +65,7 @@ load '../../helpers/pin_zone'
 
 @test "stats counts states, outcomes, waits, time to PR and sources from the timestamps" {
   "$AQ" add --project game --slug a "a"
-  "$AQ" add --project app --slug b --from shepherd --tags ui "b"
+  "$AQ" add --project app --slug b --from shepherd --tags verify "b"
   "$AQ" add --project game --slug c --from board:game:fix-x "c"
   "$AQ" move a running
   "$AQ" set a started=2026-11-03T10:30:00Z
@@ -95,7 +95,7 @@ load '../../helpers/pin_zone'
   [ "$(jq -c '.per_day' <<<"$output")" = '{"2026-11-02":1,"2026-11-03":1}' ]
   [ "$(jq -c '.by_source.shepherd | [.done, .cancelled, .prs]' <<<"$output")" = '[1,1,0]' ]
   [ "$(jq -c '.by_project.game | [.done, .ok, .prs, .wait_minutes_median, .to_pr_minutes_median]' <<<"$output")" = '[1,1,1,30,90]' ]
-  [ "$(jq -r '.done_by_tag.ui' <<<"$output")" = 1 ]
+  [ "$(jq -r '.done_by_tag.verify' <<<"$output")" = 1 ]
   run "$AQ" stats
   assert_success
   assert_output --partial "done:"

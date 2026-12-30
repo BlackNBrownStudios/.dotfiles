@@ -569,9 +569,9 @@ judge_n() {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix one' '- [ ] fix one #low <!-- id:gm-5 -->'
   row game human 'fix two' '- [ ] fix two #low <!-- id:gm-6 -->'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --tags ui --raw '- [ ] fix one #low <!-- id:gm-5 -->'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --tags verify --raw '- [ ] fix one #low <!-- id:gm-5 -->'
   assert_success
-  assert_equal "$(qfield "$(qitem queued gm-5)" tags)" ui
+  assert_equal "$(qfield "$(qitem queued gm-5)" tags)" verify
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --raw '- [ ] fix two #low <!-- id:gm-6 -->'
   assert_success
   assert_equal "$(qfield "$(qitem queued gm-6)" tags)" ""

@@ -20,7 +20,7 @@ load 'common'
   story_notes
   unset AGENT_CALLER_FAKE
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --from shepherd --tags '#requested' --slug asked "feat(menu): asked"
+  run "$AQ" add --project level --from shepherd --tags requested --slug asked "feat(menu): asked"
   assert_failure 5
   assert_called "ptask level --owner agent add --want human -- feat(menu): asked #high"
 }

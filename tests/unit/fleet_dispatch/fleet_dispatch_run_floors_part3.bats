@@ -22,7 +22,7 @@ load 'fleet_dispatch_run_floors'
   plan_queued pa '- [x] one\n- [ ] two\n- [ ] three'
   legacy_hold pa-p3 "after: pa-p2"   # waiting on pa-p2 (phases-resolve keeps an unmarked line's after: as filed, ar-10422; an (independent) line would clear it, ar-7789)
   legacy_hold pa-p2 "tags: at/$(date -d tomorrow +%F)/0900"
-  plan_queued pm '- [ ] one' --from auto:plans --tags ui
+  plan_queued pm '- [ ] one' --from auto:plans --tags verify
   agent-queue set pm-p1 tags= >/dev/null
   plan_queued pb '- [ ] one'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

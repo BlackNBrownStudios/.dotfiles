@@ -7,7 +7,7 @@ load 'fleet_dispatch_run_holds'
 @test "min_live: with no minimum the light item starts past the heavy one that does not fit (negative control)" {
   five_of_six_units
   min_live_classes 0
-  agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
+  agent-queue add --project game --slug big-game --priority high --tags verify --weight heavy "big game"
   agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -19,8 +19,8 @@ load 'fleet_dispatch_run_holds'
 @test "min_live: a class at its minimum of live sessions keeps no units" {
   five_of_six_units
   min_live_classes 1
-  sed -i '/^mode:/a tags: gamework' "$AGENT_QUEUE_DIR"/running/*-l1.md
-  agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
+  sed -i '/^mode:/a tags: verify' "$AGENT_QUEUE_DIR"/running/*-l1.md
+  agent-queue add --project game --slug big-game --priority high --tags verify --weight heavy "big game"
   agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

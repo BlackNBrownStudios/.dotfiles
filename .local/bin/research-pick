@@ -119,7 +119,7 @@ item_project() {
 # one a night and none while one is in flight (in_flight), which bounds what that lane takes; a filed
 # row not yet started holds only its own facet, so the next one is picked behind it.
 queue() {
-  local project task out rc=0 tags="research interrupt"
+  local project task out rc=0 tags="interrupt"
   ROW=''
   project=$(item_project "$1"); task=$(task_text "$1")
   if [ "$DRY" = 1 ]; then printf 'would queue [%s] --tags "%s" %s\n' "$project" "$tags" "$task"; return 0; fi

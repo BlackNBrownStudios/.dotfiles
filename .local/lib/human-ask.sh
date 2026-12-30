@@ -26,7 +26,7 @@
 #                   an agent's `--want` stamps it too. An item with no `asked:` is no fresh ask.
 
 # shellcheck disable=SC2016
-HUMAN_ASK_JQ='def requested: ((" " + (.tags // "") + " ") | test(" #?requested "));
+HUMAN_ASK_JQ='def requested: ((" " + (.tags // "") + " ") | test(" requested "));
 def human_ask: requested and (.asker // "") != "agent";
 def fresh_ask($now; $h): ((.asked // "") | try ("\(.)T00:00:00Z" | fromdateiso8601) catch null) as $t
   | $h > 0 and $t != null and ($t + 86400) > ($now - $h * 3600) and human_ask;'

@@ -35,7 +35,7 @@ agree() {
 }
 
 @test "human_ask: negative control, a jq def that drifts from the truth table fails it" {
-  sed 's/test(" #?requested ")/test(" #requested ")/' "$LIB" > "$BATS_TEST_TMPDIR/lib.sh"
+  sed 's/test(" requested ")/test(" #requested ")/' "$LIB" > "$BATS_TEST_TMPDIR/lib.sh"
   run agree "$BATS_TEST_TMPDIR/lib.sh"
   assert_output --partial "requested: want true, jq false for tags='requested'"
 }
@@ -44,9 +44,9 @@ agree() {
 jq_item() { . "$LIB"; jq -c "$HUMAN_ASK_JQ"" $2" <<<"$1"; }
 
 @test "human_ask: an agent's #requested follow-up is no ask, the human's is" {
-  run jq_item '{"tags":"x #requested","asker":"agent"}' 'human_ask'
+  run jq_item '{"tags":"x requested","asker":"agent"}' 'human_ask'
   assert_output false
-  run jq_item '{"tags":"x #requested","asker":"human"}' 'human_ask'
+  run jq_item '{"tags":"x requested","asker":"human"}' 'human_ask'
   assert_output true
   run jq_item '{"tags":"x requested"}' 'human_ask'
   assert_output true
@@ -56,14 +56,14 @@ jq_item() { . "$LIB"; jq -c "$HUMAN_ASK_JQ"" $2" <<<"$1"; }
 
 @test "human_ask: a fresh ask is a human_ask asked inside the window, never an agent's" {
   # asked 2026-11-28 ends 2026-11-29T00:00Z; the window reaches back 24h from now
-  run jq_item '{"tags":"#requested","asked":"2026-11-28"}' 'fresh_ask(1795905600; 24)'   # 2026-11-28T22:40Z
+  run jq_item '{"tags":"requested","asked":"2026-11-28"}' 'fresh_ask(1795905600; 24)'   # 2026-11-28T22:40Z
   assert_output true
-  run jq_item '{"tags":"#requested","asked":"2026-11-20"}' 'fresh_ask(1795905600; 24)'
+  run jq_item '{"tags":"requested","asked":"2026-11-20"}' 'fresh_ask(1795905600; 24)'
   assert_output false
-  run jq_item '{"tags":"#requested","asked":"2026-11-28","asker":"agent"}' 'fresh_ask(1795905600; 24)'
+  run jq_item '{"tags":"requested","asked":"2026-11-28","asker":"agent"}' 'fresh_ask(1795905600; 24)'
   assert_output false
-  run jq_item '{"tags":"#requested"}' 'fresh_ask(1795905600; 24)'
+  run jq_item '{"tags":"requested"}' 'fresh_ask(1795905600; 24)'
   assert_output false
-  run jq_item '{"tags":"#requested","asked":"2026-11-28"}' 'fresh_ask(1795905600; 0)'
+  run jq_item '{"tags":"requested","asked":"2026-11-28"}' 'fresh_ask(1795905600; 0)'
   assert_output false
 }

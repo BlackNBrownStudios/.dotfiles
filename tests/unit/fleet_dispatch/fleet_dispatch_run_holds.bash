@@ -24,7 +24,7 @@ min_live_classes() {
   # bounded: a test fixture value
   jq -n --argjson m "$1" '{on: true, window_days: 7, classes: [
     {name: "rest", share: 10, default: true},
-    {name: "heavy-game", share: 10, tags: ["gamework"], min_live: $m}]}' > "$AGENT_QUEUE_CLASSES"
+    {name: "heavy-game", share: 10, tags: ["verify"], min_live: $m}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
 # ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor, paced}, so fleet-bench never

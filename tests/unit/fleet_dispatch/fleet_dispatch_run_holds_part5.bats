@@ -43,7 +43,7 @@ load 'fleet_dispatch_run_holds'
 @test "min_live: a short class's heavy item waiting on run units keeps none of them: a light item of the other class starts on the free unit" {
   five_of_six_units
   min_live_classes 1
-  agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
+  agent-queue add --project game --slug big-game --priority high --tags verify --weight heavy "big game"
   agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

@@ -7,7 +7,7 @@ load 'fleet_dispatch_run_floors'
 
 @test "sprint tag sync: a queued item loses sprint when its row leaves the sprint or it closes, gains sprint when it joins, and keeps tags if the board read fails" {
   full_fleet
-  agent-queue add --project game --slug sp-left --priority urgent --tags "sprint foo" --from board:game:sp-left "left sprint" >/dev/null
+  agent-queue add --project game --slug sp-left --priority urgent --tags "sprint verify" --from board:game:sp-left "left sprint" >/dev/null
   agent-queue add --project game --slug sp-closed --priority high --tags sprint --from board:game:sp-closed "sprint closed" >/dev/null
   agent-queue add --project game --slug sp-joined --priority urgent --from board:game:sp-joined "joined sprint" >/dev/null
   # sp-joined is in the open sprint; sp-left and sp-closed are not.

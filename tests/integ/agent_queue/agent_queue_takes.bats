@@ -204,12 +204,12 @@ Phase 1 of the plan $SANDBOX/on.md: Only. Read the plan whole, then do ONLY this
                  {project: "level", id: "lv-4", state: "done", priority: "low", tags: ["needs/workflow-scope"]},
                  {project: "level", id: "lv-5", state: "open", priority: "low", tags: ["needs/cluster"]}]}' > "$NOTES_FIXTURE/board.json"
   printf '## Phases\n\n- [ ] P1 First (independent): takes lv-1\n- [ ] P2 Second (independent), takes lv-5 and takes lv-2\n- [ ] P3 Third (independent), takes lv-3 and takes lv-4\n' > "$SANDBOX/nd.md"
-  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/nd.md" --project level --priority high --tags extra
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/nd.md" --project level --priority high --tags verify
   assert_success
-  [ "$(field "$(item queued nd-p1)" tags)" = "extra needs:cluster" ]
-  [ "$(field "$(item queued nd-p2)" tags)" = "extra needs:cluster needs:fleet-ssh" ]
+  [ "$(field "$(item queued nd-p1)" tags)" = "verify needs:cluster" ]
+  [ "$(field "$(item queued nd-p2)" tags)" = "verify needs:cluster needs:fleet-ssh" ]
   # NEGATIVE CONTROL: a taken row with no needs/ tag, and a closed one with one, add nothing to the plan's tags.
-  [ "$(field "$(item queued nd-p3)" tags)" = "extra" ]
+  [ "$(field "$(item queued nd-p3)" tags)" = "verify" ]
 }
 
 @test "a promote's add (--from board:) of a row another live item works or takes is refused, exit 8, writing nothing (ar-6521)" {

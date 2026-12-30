@@ -406,7 +406,7 @@ fn finding(slug: &str) -> String {
 /// a step only the human can take. A slug the queue cannot show is named with no finding.
 fn final_line(slug: &str, tags: &str) -> String {
     let found: Vec<String> = tag_value(tags, "retry")
-        .split(',')
+        .split('/')
         .filter(|s| !s.is_empty())
         .map(|s| match finding(s) {
             f if f.is_empty() => format!("{s}: nothing recorded"),

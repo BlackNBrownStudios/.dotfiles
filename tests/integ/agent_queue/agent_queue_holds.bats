@@ -424,7 +424,7 @@ EOF
 # drop's guard (cancelverbs.rs guard) holds exactly the active items from the human or a #requested row.
 @test "drop's guard holds the items the human asked for, and no other" {
   "$AQ" add --project game --slug typed --from human "chore(x): the human typed it" >/dev/null
-  "$AQ" add --project game --from board:game:g2-9 --slug asked --tags "ui requested" "chore(x): a #requested row" >/dev/null
+  "$AQ" add --project game --from board:game:g2-9 --slug asked --tags "verify requested" "chore(x): a #requested row" >/dev/null
   "$AQ" add --project game --from shepherd --slug agents "chore(x): an agent's own" >/dev/null
   # An empty from: must not hand its tags (requested) to the from field.
   "$AQ" add --project game --from shepherd --slug nofrom --tags requested "chore(x): an empty from" >/dev/null

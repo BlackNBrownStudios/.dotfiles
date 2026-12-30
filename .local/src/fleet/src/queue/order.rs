@@ -223,7 +223,7 @@ pub(crate) fn human_from(it: &Value) -> bool {
 /// lib/human-ask.sh `human_ask`: a #requested item whose asker is not an agent.
 pub(crate) fn human_ask(it: &Value) -> Result<bool, String> {
     let tags = format!(" {} ", str_or_empty(it, "tags")?);
-    if !(tags.contains(" requested ") || tags.contains(" #requested ")) {
+    if !tags.contains(" requested ") {
         return Ok(false);
     }
     Ok(it.or("asker", &Value::Null).as_str() != Some("agent"))

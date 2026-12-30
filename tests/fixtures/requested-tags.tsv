@@ -1,9 +1,9 @@
-# tags<TAB>requested (a line opening "# " is a comment); `-` is no tags. Whether an item came from a row the human asked for: a whole word requested
-# or #requested. Read by tests/unit/human_ask.bats (the jq `requested` def in lib/human-ask.sh) and by the fleet
+# tags<TAB>requested (a line opening "# " is a comment); `-` is no tags. Whether an item came from a row the human asked for: the whole word
+# requested. Read by tests/unit/human_ask.bats (the jq `requested` def in lib/human-ask.sh) and by the fleet
 # crate's cargo test (queue::tags::requested), so the jq def and its Rust twin answer one table.
 -	false
 requested	true
-#requested	true
+#requested	false
 a requested b	true
 unrequested	false
 #requestedx	false

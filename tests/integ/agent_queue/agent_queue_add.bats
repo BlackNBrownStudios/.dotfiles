@@ -157,7 +157,7 @@ load 'common'
 @test "one live item per cause: a second add with its cause: is refused and names the owner, until the owner closes" {
   run "$AQ" add --project game --slug red-a --tags "red cause:abc12345" "x"
   assert_success
-  run "$AQ" add --project game --running --slug red-b --tags "#size/s cause:abc12345" "y"
+  run "$AQ" add --project game --running --slug red-b --tags "size/s cause:abc12345" "y"
   assert_failure
   assert_output --partial "cause:abc12345 is already owned by red-a"
   ! compgen -G "$AGENT_QUEUE_DIR/*/*red-b*"
@@ -172,7 +172,7 @@ load 'common'
   run "$AQ" set red-c tags="red cause:abc12345"
   assert_failure
   assert_output --partial "cause:abc12345 is already owned by red-b"
-  run "$AQ" set red-b tags="red #size/s cause:abc12345"
+  run "$AQ" set red-b tags="red size/s cause:abc12345"
   assert_success
   run "$AQ" reopen red-a
   assert_failure

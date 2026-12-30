@@ -41,7 +41,7 @@ repo() {
   # Run from dream (or a session): the add still names research-pick as its writer, not dream.
   AGENTCTL_NAME=dream AGENT_QUEUE_ITEM=x CLAUDE_CODE_SESSION_ID=sid run "$PICK" run
   assert_success
-  assert_called "agent-queue add --project hot --from research:hot --tags research interrupt --repeat --slug research-hot --title research(hot) -- /rigor /stack-review research $SANDBOX/hot src, lenses: hot paths, duplication; findings on the b2 agent board tagged #research/hot"
+  assert_called "agent-queue add --project hot --from research:hot --tags interrupt --repeat --slug research-hot --title research(hot) -- /rigor /stack-review research $SANDBOX/hot src, lenses: hot paths, duplication; findings on the b2 agent board tagged #research/hot"
   assert_called 'writer name=research-pick'
   assert_not_called '--priority'
   assert_not_called 'research(cold)'
@@ -237,7 +237,7 @@ repo() {
 @test "--dry-run prints the rows and writes nothing" {
   run "$PICK" run --dry-run
   assert_success
-  assert_output --partial "would queue [hot] --tags \"research interrupt\" /rigor /stack-review research $SANDBOX/hot"
+  assert_output --partial "would queue [hot] --tags \"interrupt\" /rigor /stack-review research $SANDBOX/hot"
   assert_output --partial 'coverage: would file a roster row for other'
   refute_output --partial 'coverage: filed'
   assert_not_called 'add'

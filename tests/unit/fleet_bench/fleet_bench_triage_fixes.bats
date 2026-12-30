@@ -295,7 +295,7 @@ EOS
   assert_output --partial '1 queued as red fixes'
   refute_output --partial 'for the human'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red cause:$(cause_of) escalate retry:ar-1,ar-2 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red cause:$(cause_of) escalate retry:ar-1/ar-2 --raw "
   [ ! -s "$BOARD.agent-runtime" ]
   [ ! -s "$NOTIFY" ]
   [ ! -s "$ASKLOG" ]
@@ -305,7 +305,7 @@ EOS
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red cause:$(cause_of) final retry:ar-1,ar-2,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red cause:$(cause_of) final retry:ar-1/ar-2/ar-3 --raw "
   [ ! -s "$ASKLOG" ]
   # the final item did not hold and named no human-only step (an unknown key is none): spent, no item, no ask
   : > "$PLOG"; final_item ar-4 'capability: retry-later the runner flakes'
@@ -374,7 +374,7 @@ EOS
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp ' escalate retry:ar-1,ar-2,ar-3,ar-4 --raw '
+  assert_output --regexp ' escalate retry:ar-1/ar-2/ar-3/ar-4 --raw '
   run cat "$ASKLOG"
   assert_line --index 1 --regexp '^drop Ask123 the red cleared or agents are trying it again'
   # the next pass has no ask left to drop
@@ -761,20 +761,20 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want escalate retry:ar-3,ar-4 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want escalate retry:ar-3/ar-4 --raw "
   # the escalation failed too: one final item, this trip's slugs named
   : > "$PLOG"; watch_item ar-5 cancelled "${this%Z}.7Z"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want final retry:ar-3,ar-4,ar-5 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want final retry:ar-3/ar-4/ar-5 --raw "
   # an earlier trip's final item is no final of this trip
   : > "$PLOG"
   jq -cn --arg t "red watch cause:$want final" --arg q "$before" '{slug: "ar-0", tags: $t, state: "done", status: "cancelled", queued: $q}' >> "$ITEMS"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp " final retry:ar-3,ar-4,ar-5 --raw "
+  assert_output --regexp " final retry:ar-3/ar-4/ar-5 --raw "
   # NEGATIVE CONTROL: the final item failed too, so the trip is spent: no fifth item, no ask (it named no
   # human-only step), and the red stays its agent row (ar-4018), never a human row
   : > "$PLOG"
@@ -892,7 +892,7 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$glm cause retry:ar-1,ar-2 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$glm cause retry:ar-1/ar-2 --raw "
 }
 
 @test "triage: a red that came back after two closes in the window is a loop: one cause item, then nothing more but one ask" {
@@ -925,7 +925,7 @@ EOS
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1/ar-3 --raw "
   [ "$(grep -c . "$PLOG")" = 1 ]
   # its brief reads both PRs from the queue, once each, oldest first
   run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200))
@@ -969,7 +969,7 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1/ar-3 --raw "
   [ ! -s "$ASKLOG" ]
   : > "$PLOG"
   # a close with no merge (the red cleared on its own) is a close it came back after too, listed with no PR
@@ -978,7 +978,7 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1,ar-3 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$want cause retry:ar-1/ar-3 --raw "
   run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200))
   assert_output "$(printf 'ar-1\t-\t%s\nar-3\to/r#6\t%s' "$older" "$old")"
 }
@@ -1078,7 +1078,7 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$razer cause retry:ar-1,ar-2 --raw "
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$razer cause retry:ar-1/ar-2 --raw "
 }
 
 # ar-4064: one row whose board add failed returned from board_upsert, so the pass queued no red fix.

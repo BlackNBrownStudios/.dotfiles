@@ -78,6 +78,8 @@
 .local/src/fleet       .local/lib/scratch.sh
 .local/src/fleet       .local/lib/human-ask.sh
 .local/src/fleet       tests/fixtures/requested-tags.tsv
+.local/src/fleet       .config/fleet-dispatch/classes.json
+.local/src/fleet       .config/spend-work/classes
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv

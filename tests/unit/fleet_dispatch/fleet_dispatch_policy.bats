@@ -311,7 +311,7 @@ J
   # ar-6018: a cause item's brief lists each earlier fix's PR, read from the queue by fleet-triage triage --backs
   : > "$NOTES_FIXTURE/cmds.log"
   stub fleet-triage "echo \"\$*\" >> '$NOTES_FIXTURE/fb.log'; printf 'ar-1\to/r#5\t2026-11-20T00:00:00Z\nar-3\to/r#6\t2026-11-21T00:00:00Z\nprobe\t/st/links.out\n'"
-  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1,ar-3' "check(watch): links tripped since x" >/dev/null
+  agent-queue add --project game --slug r3 --tags 'red watch cause:ef56 cause retry:ar-1/ar-3' "check(watch): links tripped since x" >/dev/null
   start_session --item r3 >/dev/null || fail "start r3"
   run cat "$NOTES_FIXTURE/fb.log"
   assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
@@ -321,7 +321,7 @@ J
   refute_output --partial 'for an alert'
   # an alert's cause item names its rule's for: and threshold as the check that may be wrong
   : > "$NOTES_FIXTURE/cmds.log"
-  agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
+  agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1/ar-3' "check(alert): Drift on h1" >/dev/null
   start_session --item r4 >/dev/null || fail "start r4"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'what it counts; for an alert, its rule'
@@ -457,7 +457,7 @@ J
 @test "red: a plain item's brief does not name fix-red" {
   project game beta "$SANDBOX/repos/game"
   stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
-  agent-queue add --project game --slug p --tags 'ui' "fix p"
+  agent-queue add --project game --slug p --tags 'verify' "fix p"
   start_session --item p >/dev/null || fail "start p"
   run cat "$NOTES_FIXTURE/cmds.log"
   refute_output --partial 'fix-red'
