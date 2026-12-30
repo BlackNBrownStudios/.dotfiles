@@ -32,7 +32,7 @@ settings overrides model                                  # a group's live overr
 
 A key whose row has `raise_needs_end` takes a value above its default only with `--for` or `--until`: a raised pace slack stood at 50 with no end on 2026-12-22, and every account started work past its weekly pace. `kblab acct list` names the slack in force on its fleet line.
 
-Times are what the fleet's one time reader takes (`crate::clock::epoch_of`, `.local/src/fleet/src/clock.rs`): `@N`, `YYYY-MM-DD` alone or with a clock, `now`, `today`, `yesterday` or `tomorrow` with or without a clock, a weekday (`tue`, `friday 18:00`: today when today is that day, else the next one), a clock alone (today's), or `[+-]N <unit> [ago]` with a unit of sec, min, hour, day or week. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
+Times are what the fleet's one time reader takes; its doc comment lists the forms (`epoch_of`, `.local/src/fleet/src/clock.rs`). A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
 
 ## The registry
 
