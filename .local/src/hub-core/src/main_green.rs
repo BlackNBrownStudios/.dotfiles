@@ -48,8 +48,7 @@ pub enum Verdict {
     Red(String),
 }
 
-/// Whether one run passed `file`: None when it holds no result of it. A shard deadline's pseudo-test
-/// is a failure here: the file did not finish.
+/// Whether one run passed `file`: None when it holds no result of it.
 fn passed(rows: &[Row], file: &str) -> Option<bool> {
     let mut seen = None;
     for r in rows.iter().filter(|r| test_of(r).0 == file) {
@@ -328,15 +327,6 @@ mod tests {
             &[(FILE, "a", "passed"), (FILE, "b", "failed")],
         );
         assert!(!is_green(AT, &[part]));
-        let cut = run(
-            "schedule",
-            150,
-            &[
-                (FILE, "a", "passed"),
-                (FILE, "unfinished at the shard deadline", "failed"),
-            ],
-        );
-        assert!(!is_green(AT, &[cut]));
     }
 
     #[test]

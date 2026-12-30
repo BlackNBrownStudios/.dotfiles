@@ -30,7 +30,7 @@ pub fn held_short(why: &str) -> String {
     sed(r" \([^)]*\)", "", true, t)
 }
 
-/// headroom.sh `held_clears`: what ends the hold, in the words of the gate that holds.
+/// `held_clears`: what ends the hold, in the words of the gate that holds.
 pub fn held_clears(why: &str) -> &'static str {
     let at = |p: &str| why.starts_with(p);
     if at("held") {

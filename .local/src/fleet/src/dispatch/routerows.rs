@@ -1,7 +1,7 @@
 //! `fleet-dispatch route` (P229 of the port plan): each open agent row with no live owner moved to the
 //! owner its row-state names, and each open item's unlinked story row linked to it (QUEUE.md, Board
 //! contract), so its owner is live on the next record. Each run pass takes the same moves over its own
-//! record (headroom.sh exits_pass, the `route-rows` op).
+//! record (pass.sh exits_pass, the `route-rows` op).
 //!
 //! The moves (rowstate_contract.rs gives each row one):
 //! shape    the row promoted as a shaping item (promote.rs `shaping`, its slug the row id): the row stays on

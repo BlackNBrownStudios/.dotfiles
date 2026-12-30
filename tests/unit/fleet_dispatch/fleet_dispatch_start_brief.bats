@@ -2,7 +2,6 @@
 # fleet-dispatch, `fill` and `start` by a brief, a row or a resume, and the model, account and launch line a start gets.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 157 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

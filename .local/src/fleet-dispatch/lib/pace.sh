@@ -8,12 +8,21 @@ state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"
 # live_held <dispatch|other> -> "<project>/<area> <weight>[ <host>]" for each running queue item whose session is
 # alive and that holds units or load (fleet src/dispatch/live.rs, which says which). The sessions a pass asked already
 # (SESSION_SNAP) go along, so a worker's is asked once; outside a pass there are none and each worker row costs one ssh.
-live_held() {
+live_held() { local LIVE_FLAGS; live_store_flags; item_sessions | with_roster dispatch_store live-held --runner "$1" "${LIVE_FLAGS[@]}"; return 0; }
+# live_store_flags -- LIVE_FLAGS, the flags live-held reads besides --runner, with the sessions a pass asked already (SESSION_SNAP).
+live_store_flags() {
   local key snap=''
   for key in "${!SESSION_SNAP[@]}"; do snap+="$key ${SESSION_SNAP[$key]}"$'\n'; done
-  item_sessions | with_roster dispatch_store live-held --runner "$1" --parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" \
-    --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap"
-  return 0
+  LIVE_FLAGS=(--parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES"
+    --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap"); }
+
+# headroom_store <op> [args] -- a headroom op (fleet src/dispatch/headroom.rs, which says what each answers) over the pass's
+# machine table (place_store) and this shell's settings: the load ops', live-held's, the level and the snapshot.
+headroom_store() { local LIVE_FLAGS; live_store_flags
+  place_store "$1" --cores "$(pace_cores)" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --max "$MAX_LOAD" \
+    --settle-min "$WAKE_SETTLE_MIN" --fresh 0 --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" --cpus "$DISPATCH_CPUS_ALLOWED" \
+    --samples "$DISPATCH_CPU_SAMPLES" "${LIVE_FLAGS[@]}" --level "$LEVEL" --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST" \
+    --headroom "$HEADROOM" --starved-min "$DISPATCH_STARVED_MIN" --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" "${@:2}"
 }
 
 # live_runs -> the runs this runner started itself: what its run units are held by.
@@ -199,10 +208,6 @@ acct_room() {
   return 1
 }
 
-# live_hand -> as live_runs, the live items a run slot does not hold: any `by` but dispatch (a hand start, a resume, a
-# --running record with no origin). They add load, which the gate reads, but no run slot.
-live_hand() { live_held other; }
-
 # short_floor_start <item json lines> <room> <why> -- start the short items among them (`store short-item`) past
 # <why>, the gates that held the pass, once nothing but the weekly pace holds them (short_floor_open);
 # the hold stands (start_item). Rc FLOOR_SHUT when there is no room, none is short or another gate holds.
@@ -226,7 +231,7 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 # recent starts (record_read; one it cannot read is `unread`, which the op fails closed on).
 load_read() {
   local log='' record=ok
-  [ "$1" = pace-load ] || log=$(record_read) || record=unread
+  log=$(record_read) || record=unread
   # --fresh: the starts no event records yet, a dry run's would-starts and `pend`; --lands: this reap's land units (load.rs land_epochs).
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
@@ -235,8 +240,6 @@ load_read() {
     --cpus "$DISPATCH_CPUS_ALLOWED" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --samples "$DISPATCH_CPU_SAMPLES" \
     --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" --lands "$(for u in ${LAND_STARTED[@]+"${!LAND_STARTED[@]}"}; do printf '%s=%s ' "$u" "${LAND_STARTED[$u]}"; done)" <<<"$log"
 }
-pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <cores>" the reading does not show yet
-pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy> <load15>", the load this machine's pace judges
 # held_on <cmd> <op> [args] -- run a store read a start is held on, and say a hold when it fails: new bash over an old
 # binary exits 64 with no output (the store path skips the build check), which every caller would read as open.
 held_on() { "$@" || echo "held: store $2 failed, so this gate cannot be read"; }

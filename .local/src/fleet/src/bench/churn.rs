@@ -1,4 +1,4 @@
-//! fleet-bench churn (lib/kpi.sh): agent-runtime's churn a local day from the chain event log's
+//! fleet-bench churn (native/verbs.rs): agent-runtime's churn a local day from the chain event log's
 //! row events (inflow_events) and the dotfiles merge dates, as the
 //! churn KPIs (kpi, kpi --trend) and the churn verb's table. Each prints what the jq it replaced
 //! printed, byte for byte.

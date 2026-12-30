@@ -10,33 +10,23 @@ const COSTS_HEAD = pageHead("", "Costs");
 // reads inside two minutes into one.
 const COSTS_REFRESH_MS = INFRA_REFRESH_MS;
 
-// The page split around the tab's own table (prefix ""): the sections before it, the table
-// section's parts over the bar (its switches), the table, the parts under its rows, and the rest.
-function costSplit(d) {
-  const page = d?.page || [], at = page.findIndex((s) => s.id === "table");
-  if (at < 0) return { before: page, lead: [], table: null, rest: [], after: [] };
-  const parts = page[at].parts, i = parts.findIndex((p) => p.kind === "table" && !p.pre);
-  if (i < 0) return { before: page.slice(0, at), lead: parts, table: null, rest: [], after: page.slice(at + 1) };
-  return { before: page.slice(0, at), lead: parts.slice(0, i), table: parts[i], rest: parts.slice(i + 1), after: page.slice(at + 1) };
-}
-
 const cost = tblTab({
   tab: "costs", id: "costs", api: "/api/costs",
-  get hint() { return costSplit(cost.data).table?.hint || ""; },
+  get hint() { return viewSplit(cost.data).table?.hint || ""; },
   state: { open: {} }, open: () => cost.open,
   // Every view key in the URL goes to the server: each section table's under its prefix, the cut,
   // the window, the picked day and session, the tool table's window and its opened rows.
   params: (p) => { for (const [k, x] of new URLSearchParams(st.views.costs || "")) if (!p.has(k)) p.set(k, x); },
   head: (t) => {
-    const s = costSplit(t.data);
+    const s = viewSplit(t.data);
     return innerStrip("costs", t.data.amber) + COSTS_HEAD + viewPage("costs", s.before, cost.open) +
       innerWrap("costs", "table", `<div id="sec-table">${viewParts(s.lead, cost.open)}</div>`);
   },
   lead: () => innerStrip("costs") + COSTS_HEAD,
   wrap: (html) => innerWrap("costs", "table", html),
-  body: (t) => { const m = costSplit(t.data).table; return m ? viewRows(m) : ""; },
+  body: (t) => { const m = viewSplit(t.data).table; return m ? viewRows(m) : ""; },
   tail: (t) => {
-    const s = costSplit(t.data);
+    const s = viewSplit(t.data);
     return innerWrap("costs", "table", viewParts(s.rest, cost.open)) + viewPage("costs", s.after, cost.open);
   },
   // Each section table under its prefix, made the first time a page holds it.

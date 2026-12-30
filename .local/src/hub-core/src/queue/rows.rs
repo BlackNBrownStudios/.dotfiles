@@ -21,6 +21,8 @@ pub struct QueueRow<'a> {
     /// A review row's PR as the PR store has it now (`pr_live`); None for any other row, or when
     /// the store was not read or holds none of its refs.
     pub pr: Option<&'a pr_live::Live>,
+    /// The `now` the view was read at (epoch seconds), what its `lands` cell is worded at.
+    pub now: i64,
 }
 
 /// A running or review row that needs a look: the state cell's amber words.
@@ -128,6 +130,7 @@ impl Queue {
                         .finished_at()
                         .is_some_and(|f| f.timestamp() >= midnight),
                     pr: self.prs.as_ref().and_then(|p| p.of(item)),
+                    now: now.timestamp(),
                 }
             })
             .collect();
@@ -244,7 +247,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// The title leads; `#` is the start order, so a sort on it reads what starts next.
     const COLUMNS: &'static [&'static str] = &[
         "#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr",
-        "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci",
+        "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci", "lands",
     ];
     /// `active` first, the view the table opens on: every item not done. Then the states in the
     /// table's own order, `stuck` (the running and on a PR rows the state cell names stuck: a
@@ -290,6 +293,7 @@ impl crate::table::Row for QueueRow<'_> {
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),
+            "lands" => text(i.lands_word(self.now).as_deref()),
             // A review row's PR when it is merged, closed or a draft; else its own session's CI
             // word, fresher than the store's (a 10-minute sync), which is the fallback.
             "ci" => text(
