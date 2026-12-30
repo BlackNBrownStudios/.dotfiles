@@ -68,15 +68,8 @@ fn result(j: &Job) -> Cell {
     }
 }
 
-fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
-
 fn row(j: &Job, now: i64) -> Row {
+    let or_dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
     let state = match j.state {
         State::Running => Tone::Ok,
         State::Queued => Tone::Warn,
@@ -106,9 +99,9 @@ fn row(j: &Job, now: i64) -> Row {
         result(j),
         Cell {
             href: j.link("host").map(|l| l.href()),
-            ..Cell::tone(dash(&j.host), Tone::Dim)
+            ..Cell::tone(&or_dash(&j.host), Tone::Dim)
         },
-        Cell::tone(dash(j.detail.full()), Tone::Dim),
+        Cell::tone(&or_dash(j.detail.full()), Tone::Dim),
     ];
     Row {
         key: Some(key(j)),

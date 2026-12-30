@@ -427,7 +427,7 @@ impl App {
     fn handle_sessions(&mut self, m: Msg) {
         match m {
             Msg::Jobs(j) => {
-                let id = self.selected().map(row_id);
+                let id = self.selected().map(hub_core::jobs::page::key);
                 self.jobs = Some(*j);
                 if let Some(js) = &self.jobs {
                     self.jv.reselect(js, id);

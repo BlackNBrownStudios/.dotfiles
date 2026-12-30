@@ -48,23 +48,17 @@ pub struct JobsView {
     pub history: Option<String>,
 }
 
-/// The row a selection stands for (`page::key`), so a refresh keeps the same job selected.
-pub type RowId = String;
-
-pub fn row_id(j: &Job) -> RowId {
-    page::key(j)
-}
-
 impl JobsView {
     /// The rows the view keeps, in its sort or the collector's order.
     pub fn shown<'a>(&self, jobs: &'a Jobs) -> Vec<&'a Job> {
         self.table.view.apply(&jobs.jobs)
     }
 
-    /// Move the selection to the row with this id after a refresh, or keep the index in range.
-    pub fn reselect(&mut self, jobs: &Jobs, id: Option<RowId>) {
+    /// Move the selection to the row with this key (`page::key`) after a refresh, or keep the
+    /// index in range.
+    pub fn reselect(&mut self, jobs: &Jobs, id: Option<String>) {
         let rows = self.shown(jobs);
-        self.table.reselect(&rows, id, |j, id| row_id(j) == *id);
+        self.table.reselect(&rows, id, |j, id| page::key(j) == *id);
     }
 
     /// The page in `w` columns: the head, what leads the list and the view's chips over it, and
@@ -255,7 +249,7 @@ mod tests {
         let mut j = fixture();
         let mut v = JobsView::default();
         v.table.sel = 2;
-        let id = Some(row_id(v.shown(&j)[v.table.sel]));
+        let id = Some(page::key(v.shown(&j)[v.table.sel]));
         j.jobs
             .insert(0, job(Source::Timer, "new-task", State::Running, None));
         v.reselect(&j, id);
