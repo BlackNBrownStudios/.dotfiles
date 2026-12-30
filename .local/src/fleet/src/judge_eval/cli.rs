@@ -107,7 +107,7 @@ fn read(
     nverdicts: usize,
 ) -> Result<(Params, Sources), i32> {
     load(confs, src, want, nverdicts).map_err(|(rc, e)| {
-        e.lines().for_each(|l| say(l));
+        e.lines().for_each(say);
         rc
     })
 }

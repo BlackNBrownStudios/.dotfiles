@@ -1344,7 +1344,10 @@ mod tests {
         let prompt = fx.0.join("lane.md");
         write(&prompt, "Answer each ask.\n");
         for (name, conf) in [
-            ("lane", format!("PROMPT=\"{}\"\nMODEL=sonnet\n", prompt.display())),
+            (
+                "lane",
+                format!("PROMPT=\"{}\"\nMODEL=sonnet\n", prompt.display()),
+            ),
             ("scored", "SCORE=plan-dispatched\n".to_string()),
             ("plain", "DESCRIPTION=no prompt\n".to_string()),
             ("broken", "PROMPT=/gone.md\nMODEL=sonnet\n".to_string()),
@@ -1366,7 +1369,8 @@ mod tests {
         assert!(r.prompt_md.starts_with("=== lane ===\n"), "{}", r.prompt_md);
         assert!(r.prompt_md.contains("model: sonnet\n"), "{}", r.prompt_md);
         assert!(
-            r.prompt_md.contains(&format!("--- PROMPT {} (sha ", prompt.display()))
+            r.prompt_md
+                .contains(&format!("--- PROMPT {} (sha ", prompt.display()))
                 && r.prompt_md.contains("Answer each ask.\n"),
             "the page reads the confs this page reads: {}",
             r.prompt_md
