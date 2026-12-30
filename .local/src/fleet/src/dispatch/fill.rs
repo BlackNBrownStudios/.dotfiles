@@ -674,7 +674,8 @@ fn row_tags(r: &Value) -> String {
     tags.join(" ")
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
+/// A file's modification time, None when it cannot be read.
+pub fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 

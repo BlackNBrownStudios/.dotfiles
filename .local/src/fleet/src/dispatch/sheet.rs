@@ -10,7 +10,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), for reconcile.sh's settle:
 //! sheet-join --profile P --project P --id ID --rec R --text T [--gate OLD] [--sheet ASK]
 //!     the board on stdin; the row as a line of the board's open sheet (ASK first, the one this run joined), its sheet id printed; exit 1 when none took it
-//! sheet-row --profile P --project P --id ID --body B [-- DETAIL...]
+//! sheet-row --profile P --project P --id ID [-- DETAIL...]
 //!     the agent row handed to the human in place, each detail line on its brief; exit 1 when notes would not retag it
 
 use super::closers::{self, BoardRow};
@@ -62,7 +62,7 @@ pub(super) const OPS: &Ops = &[
     ),
     (
         "sheet-row",
-        &["--profile", "--project", "--id", "--body"],
+        &["--profile", "--project", "--id"],
         usize::MAX,
         |c| {
             let (prof, p, id) = (
@@ -70,8 +70,7 @@ pub(super) const OPS: &Ops = &[
                 need(c, "--project")?,
                 need(c, "--id")?,
             );
-            let body = c.flag("--body").unwrap_or("");
-            Ok(i32::from(!to_human(prof, p, id, body, &c.words)))
+            Ok(i32::from(!to_human(prof, p, id, &c.words)))
         },
     ),
 ];
@@ -269,9 +268,8 @@ fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
 
 /// Hand the agent row to the human: `ptask owner` retags it #owner/human in place, its id kept (so a
 /// row gated #after/ on it still is), with each detail line (the capability that says why it is the
-/// human's) added to its brief, then its #worker/ tags come off, so no worker takes it (ar-7683).
-/// False when notes would not retag it.
-pub(super) fn to_human(prof: &str, p: &str, id: &str, body: &str, details: &[String]) -> bool {
+/// human's) added to its brief. False when notes would not retag it.
+pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> bool {
     let row = BoardRow {
         profile: prof.to_string(),
         project: p.to_string(),
@@ -282,17 +280,7 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, body: &str, details: &[Str
     for d in details {
         w.extend(["--detail", d.as_str()]);
     }
-    if !closers::notes(&row, &w, &Opt::silent()).ok() {
-        return false;
-    }
-    for g in body
-        .split_whitespace()
-        .filter_map(|w| w.strip_prefix("#worker/"))
-    {
-        let g = format!("worker/{g}");
-        closers::notes(&row, &["tag", "--remove", &g, id], &Opt::silent());
-    }
-    true
+    closers::notes(&row, &w, &Opt::silent()).ok()
 }
 
 #[cfg(test)]

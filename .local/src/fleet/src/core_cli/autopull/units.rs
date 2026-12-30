@@ -295,8 +295,8 @@ fn command_script(conf: &str, home: &str) -> Option<String> {
 /// agentctl@<name>.service and the first word of its COMMAND is the script it runs; a pull that
 /// changes that script leaves the running process on the old functions (the route prompt of #1815
 /// filed with the old one for hours, ar-1633). One that is not running stays down. Only the script
-/// itself is compared: a lib it sources reaches a runner that checks its own files at its next pass,
-/// and any other at its next start.
+/// itself is compared: a lib it sources reaches a runner that checks its own files at its next pass
+/// (`notes inbox-triage --watch` re-execs when its binary changes), and any other at its next start.
 pub(super) fn runners(c: &Ctx) {
     let dir = crate::env_set("AGENTCTL_CONF_DIR")
         .map(PathBuf::from)

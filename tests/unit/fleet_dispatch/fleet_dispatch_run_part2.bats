@@ -164,7 +164,7 @@ load 'run'
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  assert_output --partial 'would queue: game (beta) human, fleet, fix crash on load'
+  assert_output --partial 'would queue: game (beta) human, board, fix crash on load'
   assert_not_called 'judge called'
   cmp -s "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a dry run wrote verdicts"
 }

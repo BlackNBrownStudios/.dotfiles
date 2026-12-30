@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # fleet-hosts.sh - the fleet worker roster and the one ssh path to a worker.
 #
-#   . fleet-hosts.sh                                   sourced by the bash tools
-#   bash fleet-hosts.sh put <name> <path> [<stale>...] fleet_put, for a caller that is no shell (fleet-sessions)
+#   . fleet-hosts.sh   sourced by the bash tools
 #
 # The roster is the home-config Ansible inventory group `fleet_workers` (FLEET_HOSTS_GROUP), the
 # same file that provisions them (roles/fleet-worker): no second hosts file. fleet-dispatch places
@@ -142,19 +141,6 @@ fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/nul
 # (fleet_hosts) and handed to the call, which is host_ssh.rs's.
 fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 
-# fleet_put <name> <path> [<stale path>...] -- stdin: a document the lease holder publishes; written on the
-# worker as <path> under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees
-# half of it, then each <stale path> (same root) removed. An empty stdin writes nothing and leaves the
-# worker's last copy. The one write path for a document pushed to a peer: fleet-sessions' state.json
-# (the fleet crate's src/sessions/driver/publish.rs) and fleet-bench's pipeline.json (pipeline_push). Rc is fleet_host_run's.
-fleet_put() {
-  local h="$1"; shift
-  # shellcheck disable=SC2016 # the worker's shell expands these
-  FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift
-    mkdir -p "${f%/*}" && cat > "$f.tmp" && [ -s "$f.tmp" ] && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }
-    for s; do rm -f "$r/$s"; done' fleet-put "$@"
-}
-
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's
@@ -241,12 +227,4 @@ _fh_sq() {
   for a in "$@"; do out+="'${a//$q/$q\\$q$q}' "; done
   printf '%s' "$out"
 }
-
-# Run as a program, not sourced.
-if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
-  case "${1:-}:$#" in
-    put:[3-9]) fleet_put "${@:2}" ;;
-    *) echo "usage: fleet-hosts.sh put <name> <path> [<stale path>...]" >&2; exit 2 ;;
-  esac
-fi
 # Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -8,6 +8,7 @@ use super::admit;
 use super::cli::EX_TEMPFAIL;
 use super::gate;
 use super::hold;
+use super::plan;
 use super::planhold::base;
 use super::planrun::Run;
 use super::planscan::realpath_m;
@@ -42,18 +43,16 @@ fn flags_ok(a: &Args) -> Result<(), i32> {
     Ok(())
 }
 
-/// `--phase P<n>[,P<m>]` as phase numbers: the commas spaces, a leading P cut. A lettered sub-phase
-/// (`P236b`) keeps its letters.
+/// `--phase P<n>[,P<m>]` as phase labels, a number or a sub-phase's `1b`: the commas spaces, a leading P cut,
+/// letters lowercased.
 fn picked(raw: &str) -> Result<Vec<String>, i32> {
     let mut out = Vec::new();
     for w in raw.replace(',', " ").split_whitespace() {
         let n = w.strip_prefix(['P', 'p']).unwrap_or(w).to_ascii_lowercase();
         let n = n.as_str();
-        let digits = n.bytes().take_while(u8::is_ascii_digit).count();
-        let lettered = n.bytes().skip(digits).all(|b| b.is_ascii_lowercase());
-        if digits == 0 || !lettered {
+        if !plan::is_label(n) {
             return Err(die(format!(
-                "--phase is a phase number, P<N> or <N>, not {w}"
+                "--phase is a phase label, P<N>, <N>, P<N><letter> or <N><letter>, not {w}"
             )));
         }
         out.push(n.to_string());
@@ -374,6 +373,12 @@ mod tests {
     fn phases_are_numbers_with_or_without_a_p() {
         assert_eq!(picked("P4, 5 p6").unwrap(), ["4", "5", "6"]);
         assert_eq!(picked("").unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_sub_phase_label_is_a_phase() {
+        assert_eq!(picked("P1b, 2 p3c").unwrap(), ["1b", "2", "3c"]);
+        assert!(picked("P1bc").is_err());
     }
 
     #[test]

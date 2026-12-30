@@ -526,6 +526,10 @@ check_owner_copies() { # <doc> <file>...
   assert_failure
   assert_output --partial "accounts: a copy outside its home"
   assert_output --partial "$t/hub-core/src/fresh.rs:1: a list of 3 account words"
+  # a match whose arms pick one verdict is a classifier, not a copy of the list
+  printf '%s\n' 'let v = match rc {' '    1 => "FAILED",' '    75 => "BLOCKED",' '    _ if n > 0 => "WORKED",' '    _ => "NOOP",' '};' > "$t/hub-core/src/arms.rs"
+  run FACT_OWNERS check --doc "$DOC" --generated "$t/hub-core/src/arms.rs"
+  assert_success
 }
 
 @test "negative controls for schema tags and config keys: a tag with no row, a schema doc with no tag, a key the conf lacks, a reader that never reads it and a vocabulary rule that reads no words all fail" {

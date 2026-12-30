@@ -35,7 +35,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
     stderr). sweep routes one post left pending. One with a resume or a blocker routes too, and
     a later post on that blocker or of the same question joins it (exit 2).
   agent-ask released <id>             a routed ask's sheet row is closed: answer it `done`, once, so
-                                      its resume runs (assume-due runs it)
+                                      its resume runs (assume-due runs it); an ask whose option waits
+                                      on a board row (waits_row:) is answered that option once it is done
   agent-ask decision <id> [--brief]   the human's answer on one line: question, answer, its meaning;
                                       --brief: whoever's answer stands and who gave it, as the brief
                                       of the item it released says it
@@ -135,7 +136,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       re-checks, and every ask whose check passes on its
                                       host; judge once more one ask whose judge
                                       call post's guard ended; answer each routed ask whose sheet row
-                                      is closed (ask/due.rs settle_released); run `expire`; put an agent-answered ask
+                                      is closed, and each ask whose waits_row is done (ask/due.rs
+                                      settle_released); run `expire`; put an agent-answered ask
                                       something still holds back to pending (agent-ask-due.service,
                                       which fleet-state.service starts each pass)
   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
