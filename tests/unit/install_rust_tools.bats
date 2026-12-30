@@ -64,7 +64,7 @@ dropin() {
   dropin agent-web.service 2-3
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 -p AllowedCPUs=2-3 --unit=build-[0-9]*-[0-9]* choom ' "$LOG"
   assert_output 1
   # 8 CPUs and 6500 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
   run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
@@ -72,7 +72,7 @@ dropin() {
   # DOTFILES_AUTOPULL_BUILD_CPUS wins over the drop-ins, a list with a space included.
   : >"$LOG"
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 DOTFILES_AUTOPULL_BUILD_CPUS='2-11 18-27' run build_local_rust_tools timebox
-  run grep -c -- '-p AllowedCPUs=2-11 18-27 choom ' "$LOG"
+  run grep -c -- '-p AllowedCPUs=2-11 18-27 --unit=build-[0-9]*-[0-9]* choom ' "$LOG"
   assert_output 1
 }
 
@@ -82,7 +82,7 @@ dropin() {
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 choom ' "$LOG"
+  run grep -c '^systemd-run --user --scope --expand-environment=no --quiet --collect -p MemoryMax=6500M -p MemorySwapMax=0 --unit=build-[0-9]*-[0-9]* choom ' "$LOG"
   assert_output 1
   run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
@@ -120,7 +120,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
   run build_mem_mb
   assert_output 500
-  # The budget is read under the slot, never before it.
+  # The budget is read in the build's turn, never before it.
   run build_argv '' true
   assert_failure
   assert_output --partial 'take build_slot first'
@@ -142,7 +142,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 6500
 }
 
-@test "an installer build is held to the room the user slice has once it holds the slot (ar-11029)" {
+@test "an installer build is held to the room the user slice has once it takes its turn (ar-11029)" {
   # hp-victus's 9216 MiB with 5800 used: 9216 - 1152 - 4300 - 200 = 3564, under the 6500 a build may ask for.
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5800
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
@@ -192,7 +192,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   run build_slot 0 "$BUILD_LIGHT_MB"
   assert_success
   # The wait's own sleep is where the session ends, so the test waits on no clock.
-  # The slot is free by then, so a build that fits is never held back by one waiting for memory.
+  # The admission lock is free by then, so a build that fits is never held back by one waiting for memory.
   sleep() { ! command -v flock >/dev/null || flock -n "$BUILD_SLOT" echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5800; }
   after() { build_slot 600 && build_mem_mb; }
   DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run after
@@ -204,40 +204,80 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 6500
 }
 
-@test "a build that gets the slot while the deploy holds its claim lets it go and waits, and the deploy builds first (ar-11632)" {
+@test "while the deploy holds its claim and runs no build, another build leaves it room and a job, and the deploy builds first (ar-11632, ar-12259)" {
   command -v flock >/dev/null || skip 'no flock'
   source "$REPO_ROOT/.local/lib/build-scope.sh"
-  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock" BUILD_FIRST="$BATS_TEST_TMPDIR/build.first"
-  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build/build.lock" BUILD_FIRST="$BATS_TEST_TMPDIR/build/build.first"
+  mkdir -p "$BATS_TEST_TMPDIR/build"
+  # Room for one build: 9216 - 1152 - (5000 - 1500) - 200 = 4364 MiB.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 5000
   build_first
-  # The deploy that holds the claim takes the slot as its own.
-  run build_slot 0
+  # Any other build leaves the deploy its room while the deploy holds its claim and has not started.
+  PATH="$BIN:$PATH" BUILD_FIRST_HELD='' run build_slot 0
+  assert_failure 76
+  assert_output "waiting for memory: a build needs 3532 MiB and the user slice has 832 MiB of room, the deploy's build goes first"
+  # The deploy takes its turn at once, with half the build jobs (the nproc stub's 8).
+  deploy() { build_slot 0 && echo "jobs=$BUILD_SLOT_JOBS"; }
+  PATH="$BIN:$PATH" run deploy
   assert_success
-  assert_output ''
-  # Any other build lets the slot go and waits on the claim, here past its limit.
-  BUILD_FIRST_HELD='' run build_slot 0
-  assert_failure 75
-  assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"
-  # The claim goes while it waits (the wait itself lets it go, so the test waits on no clock), and it builds.
-  flock() { case "$*" in "-w "*" -E 75 5") command flock -u 6 ;; esac; command flock "$@"; }
-  waited() { BUILD_FIRST_HELD='' && build_slot 600 && echo built; }
-  run waited
-  assert_success
-  assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"$'\nbuilt'
-  # A claim it cannot read is no claim: the build takes the slot at once, never spinning on it.
-  unset -f flock
+  assert_output 'jobs=4'
+  # A claim it cannot read is no claim: the build takes its turn at once, never spinning on it.
   build_first_end
   build_first
   chmod 000 "$BUILD_FIRST"
   BUILD_FIRST_HELD='' run build_slot 0
   assert_success
   assert_output ''
-  # Negative control: with no claim held, a build takes the free slot and says nothing.
+  # Negative control: with no claim held, a build takes its turn and says nothing.
   build_first_end
   chmod 644 "$BUILD_FIRST"
   BUILD_FIRST_HELD='' run build_slot 0
   assert_success
   assert_output ''
+}
+
+@test "two builds that fit run side by side and a third that does not waits, then starts when one ends (ar-12259)" {
+  command -v flock >/dev/null || skip 'no flock'
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  T="$BATS_TEST_TMPDIR"
+  BUILD_SLOT="$T/build/build.lock"
+  export DOTFILES_AUTOPULL_BUILD_MEM_MB=3532 PATH="$BIN:$PATH"
+  # Room for two builds of 3532 MiB and not three: 9216 - 1152 - (1364 - 1500) - 200 = 8000.
+  slice_fixture "$T/cg" 9216 1364
+  mkfifo "$T/up1" "$T/up2" "$T/go1" "$T/go2"
+  # Each build says it started, then holds its turn until the test lets it end.
+  build() { build_slot 0 && echo "jobs=$BUILD_SLOT_JOBS" >"$T/up$1" && read -r _ <"$T/go$1"; }
+  build 1 &
+  one=$!
+  read -r line <"$T/up1"
+  assert_equal "$line" 'jobs=4'
+  build 2 &
+  two=$!
+  read -r line <"$T/up2"
+  # The second gets half of the 4 jobs the first left.
+  assert_equal "$line" 'jobs=2'
+  run build_slot 0
+  assert_failure 76
+  assert_output 'waiting for memory: a build needs 3532 MiB and the user slice has 936 MiB of room beside 7064 MiB promised to 2 running builds'
+  # What a running build's scope already holds is no longer owed: at 3000 MiB each, 1064 are, and a third fits.
+  local t
+  for t in "$T"/build/runs/*; do
+    read -r _ _ _ _ _ unit _ <"$t"
+    mkdir -p "$(build_slice)/$unit.scope"
+    echo $((3000 * 1048576)) >"$(build_slice)/$unit.scope/memory.current"
+  done
+  run build_slot 0
+  assert_success
+  rm -r "$(build_slice)"/build-*.scope
+  # The first ends; its ticket goes with it, and a third takes its turn with half the 6 jobs left.
+  echo >"$T/go1"
+  wait "$one"
+  third() { build_slot 0 && echo "jobs=$BUILD_SLOT_JOBS"; }
+  run third
+  assert_success
+  assert_output 'jobs=3'
+  echo >"$T/go2"
+  wait "$two"
 }
 
 @test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
@@ -264,18 +304,19 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   [ ! -e "$LOG" ] || fail "a build ran in a slice with no room: $(cat "$LOG")"
 }
 
-@test "an installer build holds the host's one build slot, so two installs and autopull never build at once (ar-10550)" {
+@test "an installer build holds its ticket in the host's build admission while it builds, and lets it go after (ar-10550)" {
   command -v flock >/dev/null || skip 'no flock'
   export XDG_CACHE_HOME="$HOME/.cache"
-  slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
-  # -E 9: a held lock exits 9, so a missing lock file (another exit) cannot read as held.
-  stub cargo 'flock -n -E 9 "'"$slot"'" true; echo "slot rc=$?" >>"'"$LOG"'"'
+  runs="$XDG_CACHE_HOME/dotfiles-autopull/build/runs"
+  # -E 9: a held ticket exits 9, so a missing one (another exit) cannot read as held.
+  stub cargo 'for t in "'"$runs"'"/*; do flock -n -E 9 "$t" true; echo "ticket rc=$? $(cut -d" " -f1 "$t")"; done >>"'"$LOG"'"'
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run build_local_rust_tools timebox
   assert_success
-  run grep '^slot ' "$LOG"
-  assert_output 'slot rc=9'
-  # Released once the build's subshell exits.
-  flock -n "$slot" true || fail 'the slot stayed held after the build'
+  run grep '^ticket ' "$LOG"
+  assert_output 'ticket rc=9 run'
+  # Let go once the build's subshell exits.
+  local t
+  for t in "$runs"/*; do [ ! -e "$t" ] || flock -n "$t" true || fail 'the ticket stayed held after the build'; done
 }
 
 @test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {

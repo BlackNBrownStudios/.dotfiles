@@ -24,7 +24,7 @@ To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl
 | `workers` | `role` (a file in `roles/`), `harness` (a key of `harnesses.json`), `model`, `floor` and `effort`; `auto` lets the system pick, and `floor` is the lowest lane `model-lane` may pick |
 | `gates` | `order`, the gates in the order a landing runs them, and `when`, the rule an optional gate runs under |
 
-A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for a build slot, and a hold set meanwhile must still stop the merge.
+A stage with no worker runs in agent-land. `done` is where work ends. The gate `checks` waits for CI: gates before it need no result, gates after it judge the head that merges. `split` runs when the landing owns its item, on a merged PR too, so it leads the order or is left out. A gate's `when` reads only `project`, `tier` and `forge` (`GATE_FACTS`), the facts agent-land knows before its first gate; an item whose tier cannot be read is held as tier 3. Order matters beyond correctness: `overlay` comes before the second `hold` because it may wait long for its turn to build, and a hold set meanwhile must still stop the merge.
 
 ## Rules
 
