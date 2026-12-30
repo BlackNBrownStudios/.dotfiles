@@ -91,7 +91,7 @@ pub(super) fn fill(
 mod tests {
     use super::*;
     use crate::projects::Projects;
-    use agent_core::board_count::{NEXT, ON_YOU, STUCK, WORKING};
+    use agent_core::board_count::{BLOCKED, READY, STARTED};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -137,9 +137,9 @@ mod tests {
         let mut f = unsorted();
         for r in &mut f.rows {
             r.group = match r.id.as_deref() {
-                Some("ar-1") => Some(group(ON_YOU, "ask")),
-                Some("ar-3") => Some(group(WORKING, "")),
-                Some("ar-5") => Some(group(STUCK, "gate")),
+                Some("ar-1") => Some(group(BLOCKED, "ask")),
+                Some("ar-3") => Some(group(STARTED, "")),
+                Some("ar-5") => Some(group(BLOCKED, "gate")),
                 _ => None,
             };
         }
@@ -184,7 +184,7 @@ mod tests {
         let board = f.totals.unwrap().board.unwrap();
         assert_eq!(
             board.words().as_deref(),
-            Some("1 working, 1 next, 1 on you, 0 on other work, 0 on a date, 1 stuck")
+            Some("1 ready, 2 blocked, 0 scheduled, 1 started")
         );
         assert_eq!((board.open, board.why), (4, None));
         let groups: Vec<_> = (f.rows.iter())
@@ -192,7 +192,13 @@ mod tests {
             .collect();
         assert_eq!(
             groups,
-            [Some(ON_YOU), Some(NEXT), Some(WORKING), None, Some(STUCK)]
+            [
+                Some(BLOCKED),
+                Some(READY),
+                Some(STARTED),
+                None,
+                Some(BLOCKED)
+            ]
         );
     }
 

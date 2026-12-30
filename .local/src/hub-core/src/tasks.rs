@@ -25,7 +25,7 @@ pub const TREE: &str = "tree";
 pub const OPEN_ROWS: &str = "open";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
-use agent_core::board_count::{GROUPS, NEXT, ON_DATE, ON_WORK, ON_YOU, STUCK, WORKING};
+use agent_core::board_count::{BLOCKED, GROUPS, READY, SCHEDULED, STARTED};
 
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
@@ -473,32 +473,27 @@ impl crate::table::Row for Row {
         "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
         "lands",
     ];
-    // The human's open tasks (the view Board opens on); every open agent task, then the six groups
+    // The human's open tasks (the view Board opens on); every open agent task, then the groups
     // that add up to it; the epics and each project's tree; what closed.
     const STATES: &'static [&'static str] = &[
-        "mine", OPEN_ROWS, WORKING, NEXT, ON_YOU, ON_WORK, ON_DATE, STUCK, "epics", TREE, "done",
+        "mine", OPEN_ROWS, READY, BLOCKED, SCHEDULED, STARTED, "epics", TREE, "done",
     ];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("mine", "your open tasks"),
         (
             OPEN_ROWS,
-            "every open agent task: the next six add up to it",
+            "every open agent task: the next four add up to it",
         ),
-        (WORKING, "a session is on it, or its PR is open"),
         (
-            NEXT,
+            READY,
             "nothing is in its way: it starts when a machine has room",
         ),
         (
-            ON_YOU,
-            "it waits on your answer, a secret from you or your start",
+            BLOCKED,
+            "it waits on your answer, another task, a PR, a file or a hold",
         ),
-        (ON_WORK, "it waits on another task, a PR, a file or a hold"),
-        (ON_DATE, "it starts by itself on that day"),
-        (
-            STUCK,
-            "what it waits on can never happen: it starts only when you say so",
-        ),
+        (SCHEDULED, "it starts by itself on that day"),
+        (STARTED, "a session is on it, or its PR is open"),
         ("epics", "the open epics, each with its open and done tasks"),
         (
             TREE,
@@ -507,7 +502,7 @@ impl crate::table::Row for Row {
         ("done", "closed tasks, newest first"),
     ];
     const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[(ON_YOU, crate::vocab::Level::Warn)];
+        &[(BLOCKED, crate::vocab::Level::Warn)];
     const FACETS: &'static [&'static str] = &[
         "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
         "source",
@@ -828,7 +823,7 @@ impl Feed {
         feed.chain(self.uncounted()).collect()
     }
 
-    /// Why the six groups carry no count, so their missing chips are never read as a clear board.
+    /// Why the groups carry no count, so their missing chips are never read as a clear board.
     pub fn uncounted(&self) -> Option<Shown> {
         let board = self.totals.as_ref()?.board.as_ref()?;
         let why = board.why.as_deref();

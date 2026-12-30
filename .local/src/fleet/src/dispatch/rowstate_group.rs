@@ -3,7 +3,7 @@
 //! rowstate_contract.rs decides the state; this names what is left. The words a surface shows for a
 //! key are the surface's.
 
-use agent_core::board_count::{NEXT, ON_DATE, ON_WORK, ON_YOU, QUEUED, STUCK, WORKING};
+use agent_core::board_count::{BLOCKED, QUEUED, READY, SCHEDULED, STARTED};
 
 /// What stands between a row and its start.
 #[derive(Default)]
@@ -47,10 +47,8 @@ const KINDS: [(&str, &str); 7] = [
 
 fn waits(reason: &'static str, on: impl Into<String>) -> Group {
     let group = match reason {
-        "ask" | "secret" | "yours" => ON_YOU,
-        "gate" => STUCK,
-        "date" => ON_DATE,
-        _ => ON_WORK,
+        "date" => SCHEDULED,
+        _ => BLOCKED,
     };
     let on = on.into();
     Group { group, reason, on }
@@ -80,10 +78,10 @@ pub(super) fn of(f: &Facts) -> Group {
         on: String::new(),
     };
     match f.state {
-        "started" if f.queued => return plain(NEXT, QUEUED),
+        "started" if f.queued => return plain(READY, QUEUED),
         // a story row's work is an item in the queue already
-        "started" | "story" => return plain(WORKING, ""),
-        "ready" => return plain(NEXT, ""),
+        "started" | "story" => return plain(STARTED, ""),
+        "ready" => return plain(READY, ""),
         "parent" => return waits("child", ""),
         _ => {}
     }
@@ -145,11 +143,11 @@ mod tests {
         let at = "at/2026-12-31/0900";
         assert_eq!(
             read("waits", &[at, "at/2027-01-02/0900"]),
-            is(ON_DATE, "date", "2027-01-02/0900")
+            is(SCHEDULED, "date", "2027-01-02/0900")
         );
         assert_eq!(
             read("waits", &[at, "after/gm-1", "after/gm-2"]),
-            is(ON_WORK, "row", "gm-1, gm-2")
+            is(BLOCKED, "row", "gm-1, gm-2")
         );
         let planned = Facts {
             state: "waits",
@@ -157,12 +155,15 @@ mod tests {
             besides: Some(("plan", "")),
             ..Facts::default()
         };
-        assert_eq!(said(&planned), is(ON_WORK, "plan", ""));
-        assert_eq!(read("human", &["ask/a1/line", at]), is(ON_YOU, "ask", "a1"));
+        assert_eq!(said(&planned), is(BLOCKED, "plan", ""));
+        assert_eq!(
+            read("human", &["ask/a1/line", at]),
+            is(BLOCKED, "ask", "a1")
+        );
     }
 
     #[test]
-    fn a_gate_that_never_clears_is_stuck_whatever_else_it_waits_on() {
+    fn a_gate_that_never_clears_is_the_reason_whatever_else_it_waits_on() {
         let dead = |tag, more: &[&'static str]| {
             let mut open = vec![(tag, true)];
             open.extend(more.iter().map(|t| (*t, false)));
@@ -174,17 +175,17 @@ mod tests {
         };
         assert_eq!(
             dead("at/2026-13-01", &[]),
-            is(STUCK, "gate", "at/2026-13-01")
+            is(BLOCKED, "gate", "at/2026-13-01")
         );
         assert_eq!(
             dead("ask/a1/yes", &["ask/a2", "after/gm-1"]),
-            is(STUCK, "gate", "ask/a1/yes")
+            is(BLOCKED, "gate", "ask/a1/yes")
         );
     }
 
     #[test]
     fn a_row_worked_or_ready_waits_on_nothing_whatever_its_gates() {
-        for (state, group) in [("started", WORKING), ("story", WORKING), ("ready", NEXT)] {
+        for (state, group) in [("started", STARTED), ("story", STARTED), ("ready", READY)] {
             assert_eq!(read(state, &["after/gm-1"]), is(group, "", ""));
         }
         assert_eq!(read("parent", &[]).1, "child");
@@ -193,6 +194,6 @@ mod tests {
             queued: true,
             ..Facts::default()
         };
-        assert_eq!(said(&queued), is(NEXT, QUEUED, ""));
+        assert_eq!(said(&queued), is(READY, QUEUED, ""));
     }
 }

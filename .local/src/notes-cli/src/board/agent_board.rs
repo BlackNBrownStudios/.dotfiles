@@ -214,18 +214,18 @@ mod tests {
         let mut projects = [proj];
         let record: Record = serde_json::from_str(
             r#"{"as_of":100,"rows":[
-                {"project":"demo","key":"dm-2","group":"on other work","reason":"row","on":"dm-6"},
-                {"project":"demo","key":"dm-3","group":"on a date","reason":"date","on":"2026-11-20/0900"},
-                {"project":"demo","key":"dm-4","group":"next","reason":"","on":""},
-                {"project":"demo","key":"dm-6","group":"next","reason":"","on":""},
-                {"project":"demo","key":"dm-7","group":"stuck","reason":"ask","on":"k1"}]}"#,
+                {"project":"demo","key":"dm-2","group":"blocked","reason":"row","on":"dm-6"},
+                {"project":"demo","key":"dm-3","group":"scheduled","reason":"date","on":"2026-11-20/0900"},
+                {"project":"demo","key":"dm-4","group":"ready","reason":"","on":""},
+                {"project":"demo","key":"dm-6","group":"ready","reason":"","on":""},
+                {"project":"demo","key":"dm-7","group":"blocked","reason":"ask","on":"k1"}]}"#,
         )
         .unwrap();
         let b = sort(&mut rows, &mut projects, Ok(&record));
         assert_eq!(b.open, 6);
         assert_eq!(
             b.words().unwrap(),
-            "1 working, 2 next, 0 on you, 1 on other work, 1 on a date, 1 stuck",
+            "2 ready, 2 blocked, 1 scheduled, 1 started",
             "a row filed since the pass is next, one behind a cancelled question is stuck"
         );
         let t = totals_of(&rows, &projects);
@@ -245,7 +245,7 @@ mod tests {
             .waiting
             .iter()
             .find(|r| r.id.as_deref() == Some("dm-7"));
-        assert_eq!(stuck.unwrap().group.as_ref().unwrap().group, "stuck");
+        assert_eq!(stuck.unwrap().group.as_ref().unwrap().group, "blocked");
         let human = rows.iter().find(|r| r.owner == Some("human")).unwrap();
         assert_eq!(human.group, None, "a human row is in no group");
         // Negative control: no record to read is no count, never 0.

@@ -130,9 +130,9 @@ fn the_backlog_says_its_groups_and_why_its_rows_wait() {
     };
     let (count, subs, facts) = of(live());
     assert_eq!(count.as_deref(), Some("156"));
-    assert_eq!(subs, [("5 next".to_string(), false)]);
+    assert_eq!(subs, [("5 ready".to_string(), false)]);
     assert!(
-        facts.contains("70 working, 5 next, 0 on you, 81 on other work, 0 on a date, 0 stuck"),
+        facts.contains("5 ready, 81 blocked, 0 scheduled, 70 started"),
         "{facts}"
     );
     assert!(facts.contains("81 under a hold"), "{facts}");

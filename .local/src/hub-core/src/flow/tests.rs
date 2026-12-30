@@ -19,11 +19,11 @@ pub(crate) fn stages() -> Stages {
 
 /// An agent board of `open` rows: 70 working, 5 next, the rest under a hold.
 pub(crate) fn agents(open: usize) -> BoardCount {
-    let on_work = open - 75;
+    let blocked = open - 75;
     serde_json::from_value(serde_json::json!({
         "open": open,
-        "sorted": {"as_of": 1, "working": 70, "next": 5, "on_work": on_work,
-            "reasons": [{"reason": "hold", "says": "under a hold", "n": on_work}]},
+        "sorted": {"as_of": 1, "started": 70, "ready": 5, "blocked": blocked,
+            "reasons": [{"reason": "hold", "says": "under a hold", "n": blocked}]},
     }))
     .unwrap()
 }
