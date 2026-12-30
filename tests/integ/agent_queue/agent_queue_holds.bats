@@ -518,36 +518,44 @@ EOF
   assert_success
 }
 
-@test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {
-  run "$AQ" add --project game --slug bg-a --tags "at/2026-11-30/0900" "x"
-  assert_failure; assert_output --partial "use at:2026-11-30T09:00"
-  run "$AQ" add --project game --slug bg-b --tags "rbw/infra/key" "x"
-  assert_failure; assert_output --partial "use rbw:infra/key"
-  run "$AQ" add --project game --slug bg-e --tags "pr/o/r/7" "x"
-  assert_failure; assert_output --partial "use pr:o/r#7"
+@test "add and set tags= store a gate in the board spelling, refuse a row-only gate with the item tags to use, and read both spellings alike (ar-6837, ar-12176)" {
+  run "$AQ" add --project game --slug bg-a --tags "at/2099-11-30/0900,rbw/infra/key,pr/o/r/7,size/s" "x"
+  assert_success
+  run bash -c "'$AQ' show bg-a --json | jq -r .tags"
+  assert_output "at/2099-11-30/0900 rbw/infra/key pr/o/r/7 size/s"
+  # The colon spelling is still taken, and stored in the board one.
+  run "$AQ" add --project game --slug bg-b --tags "at:2099-11-30T09:00 ask:a1=yes+no" "x"
+  assert_success
+  run bash -c "'$AQ' show bg-b --json | jq -r .tags"
+  assert_output "at/2099-11-30/0900 ask/a1/yes/no"
   run "$AQ" add --project game --slug bg-f --tags "nightly/repo/2026-11-30" "x"
-  assert_failure; assert_output --partial "use at:2026-11-30T00:00,nightly:repo"
+  assert_failure; assert_output --partial "which an item carries as at/2026-11-30/0000,nightly/repo"
   run "$AQ" add --project game --slug bg-g --tags "ask/" "x"
   assert_failure; assert_output --partial "which an item does not read"
   run "$AQ" add --project game --slug bg-h --tags "after/some-row" "x"
   assert_failure; assert_output --partial "which an item does not read"
+  run "$AQ" add --project game --slug bg-e --tags "at/2599" "x"
+  assert_failure; assert_output --partial "a time tag is at/HHMM"
   run "$AQ" add --project game --slug bg-c "x"
   assert_success
-  run "$AQ" set bg-c tags="at/0900"
-  assert_failure; assert_output --partial "use at:09:00"
-  run "$AQ" set bg-c tags="size/s"
+  run "$AQ" set bg-c tags="at:09:00 size/s"
   assert_success
-  # Negative control: an item filed before the refusal, past check_tags, is held and never starts.
-  legacy bg-d "tags: at/2026-11-30/0900" --project game "d"
+  run bash -c "'$AQ' show bg-c --json | jq -r .tags"
+  assert_output "at/0900 size/s"
+  # An item written before, in either spelling, holds on the same time.
+  legacy bg-d "tags: at:2099-11-30T09:00" --project game "d"
+  legacy bg-i "tags: at/2099-11-30/0900" --project game "i"
   run bash -c "'$AQ' show bg-d --json | jq -r .hold"
-  assert_output --partial "at/2026-11-30/0900 (not in the queue form"
+  assert_output "at:2099-11-30T09:00"
+  run bash -c "'$AQ' show bg-i --json | jq -r .hold"
+  assert_output "at/2099-11-30/0900"
 }
 
 @test "a hold: tag holds an item while agent-hold holds that resource, whoever asks (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   for t in "hold:" "hold:../x" "hold:a/b" "hold:.."; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
-    assert_failure; assert_output --partial "hold:<resource>"
+    assert_failure; assert_output --partial "hold/<resource>"
   done
   legacy forms "tags: hold:mac-desktop" --project game "fill the store forms"
   run "$AQ" next --json
@@ -568,7 +576,7 @@ EOF
   cd "$SANDBOX"
   # set tags= is checked like add.
   run "$AQ" set forms "tags=hold:a/b"
-  assert_failure; assert_output --partial "hold:<resource>"
+  assert_failure; assert_output --partial "hold/<resource>"
   "$REPO_ROOT/.local/bin/agent-hold" release mac-desktop --by unity-agent-6 >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
@@ -585,7 +593,7 @@ EOF
   printf 'trading\tkalshi-key\nother\tmanifold-key\n' > "$SANDBOX/rbw.list"
   for t in "rbw:" "rbw:trading" "rbw:trading/" "rbw:/"; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
-    assert_failure; assert_output --partial "rbw:<folder>/<name>"
+    assert_failure; assert_output --partial "rbw/<folder>/<name>"
   done
   legacy deploy-key "tags: rbw:trading/manifold-key" --project game "deploy the manifold key"
   # Same name in another folder, and a prefix of a listed name, do not release it.
@@ -616,7 +624,7 @@ EOF
   "$AQ" add --project game --slug held --tags "rbw:trading/no-such-key" "held" >/dev/null
   "$AQ" add --project game --running --slug first --tags "rbw:trading/no-such-key" "first" >/dev/null
   "$AQ" move first queued >/dev/null
-  assert_equal "$("$AQ" list --state queued,held --json | jq -r 'select(.slug == "first") | .hold')" "rbw:trading/no-such-key (not in rbw yet)"
+  assert_equal "$("$AQ" list --state queued,held --json | jq -r 'select(.slug == "first") | .hold')" "rbw/trading/no-such-key (not in rbw yet)"
   [ -s "$SANDBOX/rbw.calls" ]
   [ ! -e "$SANDBOX/rbw.underlock" ]
   [ ! -e "$SANDBOX/rbw.lockfd" ]
@@ -687,7 +695,7 @@ EOF
   [ "$(st rbw/infra/y)" = "pending|rbw infra/y (not in rbw yet)|rbw:infra/y" ]
   [ "$(st at/1100)" = "clear||at:11:00" ]
   [ "$(st at/1300)" = "pending|at 13:00|at:13:00" ]
-  [[ "$(st at/2599)" == dead"|"*"a time tag is at:HH:MM"* ]]
+  [[ "$(st at/2599)" == dead"|"*"a time tag is at/HHMM"* ]]
   [ "$(st at/2026-01-02/0900)" = "clear||at:2026-01-02T09:00" ]
   [[ "$(st ask/a1/a)" == "pending|ask a1=a (pending)|ask:a1=a" ]]
   # A judge's answer releases the gate like the human's.
@@ -879,7 +887,7 @@ EOF
   gh_script 'exit 1'
   [ "$("$AQ" next --json | jq -r .slug)" = blocked ]
   run "$AQ" add --project game --tags "pr:1653" "x"
-  assert_failure; assert_output --partial "pr:<owner>/<repo>#<N>"
+  assert_failure; assert_output --partial "pr/<owner>/<repo>/<N>"
 }
 
 @test "a pr: tag holds while gh cannot read the PR" {
@@ -1083,7 +1091,7 @@ nrun() {
   AGENT_QUEUE_NOW=2026-11-06T06:50 run bash -c "'$AQ' stats --json | jq -c .sitting.held_by"
   assert_output '{"nightly":1}'
   run "$AQ" add --project game --tags "nightly:Org/game" "x"
-  assert_failure; assert_output --partial "nightly:<repo>"
+  assert_failure; assert_output --partial "nightly/<repo>"
 }
 
 # ar-1585: a nightly:unity-core-playground hold printed "drop-closed-gates.yml due HH:MM" all day.

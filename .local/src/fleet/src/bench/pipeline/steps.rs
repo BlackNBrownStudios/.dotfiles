@@ -75,7 +75,7 @@ fn hold_kind(s: &str) -> &str {
             .find(|(_, c)| matches!(c, ' ' | ':' | '('))
             .map_or(s.len(), |(i, _)| i)
     };
-    if let Some(r) = s.strip_prefix("hold:") {
+    if let Some(r) = s.strip_prefix("hold:").or_else(|| s.strip_prefix("hold/")) {
         let n = run(r);
         if n > 0 {
             return &r[..n];

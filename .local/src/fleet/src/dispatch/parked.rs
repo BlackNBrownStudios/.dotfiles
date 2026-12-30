@@ -212,12 +212,12 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     ask_human(p, it, &o, r, &asked)
 }
 
-/// The hold:<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
+/// The hold/<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
 /// before any rerun, lander, headless land or ask: a land try on a paused item spent its tries and moved
 /// it to queued/, and a green PR landed past the pause (ar-12197: #7178, hold ar-8003-rewrites).
 fn tag_held(it: &Value) -> Option<String> {
     let tags = key_text(it, "tags");
-    if !tags.contains("hold:") {
+    if !tags.split_whitespace().any(|t| crate::queue::gatetag::hold_res(t).is_some()) {
         return None;
     }
     crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))

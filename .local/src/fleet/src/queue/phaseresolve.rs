@@ -18,6 +18,7 @@
 //! Exit: 0 it wrote (the wrapper arms the store hook); 1 nothing to write; EX_DATAERR one item in two
 //! active files; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed busy (--all).
 
+use super::gatetag::Gate;
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
 use super::plan::{self, Phase};
 use super::store;
@@ -361,15 +362,27 @@ fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut
     e.set("tags", new);
 }
 
-/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`): None when `at` is no dated hold or a
-/// dated `at:` of `tags` holds as late already, else `tags` without its earlier dated ones plus `at`.
+/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`, either spelling): None when `at` is no dated
+/// hold or a dated at gate of `tags` holds as late already, else `tags` without its earlier dated ones
+/// plus `at`, written in the board spelling (`at/YYYY-MM-DD/HHMM`).
 fn held_to(tags: &str, at: &str) -> Option<String> {
-    let dated = |t: &str| t.len() == 19 && t.as_bytes()[13] == b'T' && t.starts_with("at:");
-    if !dated(at) || tags.split_whitespace().any(|t| dated(t) && t >= at) {
+    let dated = |t: &str| match Gate::parse(t) {
+        Some(Gate::Moment(m)) => Some(m),
+        _ => None,
+    };
+    let at_m = dated(at)?;
+    if tags
+        .split_whitespace()
+        .any(|t| dated(t).is_some_and(|m| m >= at_m))
+    {
         return None;
     }
-    let mut out: Vec<&str> = tags.split_whitespace().filter(|t| !dated(t)).collect();
-    out.push(at);
+    let mut out: Vec<String> = tags
+        .split_whitespace()
+        .filter(|t| dated(t).is_none())
+        .map(String::from)
+        .collect();
+    out.push(Gate::Moment(at_m).board());
     Some(out.join(" "))
 }
 
@@ -590,13 +603,19 @@ mod tests {
         use super::held_to;
         assert_eq!(
             held_to("needs:x at:09:00", "at:2026-12-30T09:00").as_deref(),
-            Some("needs:x at:09:00 at:2026-12-30T09:00")
+            Some("needs:x at:09:00 at/2026-12-30/0900")
         );
         assert_eq!(
             held_to("at:2026-12-29T09:00 a", "at:2026-12-30T09:00").as_deref(),
-            Some("a at:2026-12-30T09:00")
+            Some("a at/2026-12-30/0900")
         );
         assert_eq!(held_to("at:2026-12-31T00:00", "at:2026-12-30T09:00"), None);
+        // An item written in the board spelling holds the same.
+        assert_eq!(held_to("at/2026-12-31/0000", "at:2026-12-30T09:00"), None);
+        assert_eq!(
+            held_to("at/2026-12-29/0900 a", "at:2026-12-30T09:00").as_deref(),
+            Some("a at/2026-12-30/0900")
+        );
         assert_eq!(
             held_to("", "at:09:00"),
             None,

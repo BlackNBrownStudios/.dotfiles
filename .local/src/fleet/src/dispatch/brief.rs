@@ -96,9 +96,7 @@ fn first_line(it: &Value) -> String {
 /// The id of each ask: tag.
 fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
     tags.split_whitespace()
-        .filter_map(|t| t.strip_prefix("ask:"))
-        .map(|t| t.split('=').next().unwrap_or(""))
-        .filter(|id| !id.is_empty())
+        .filter_map(crate::queue::gatetag::ask_id)
 }
 
 /// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask

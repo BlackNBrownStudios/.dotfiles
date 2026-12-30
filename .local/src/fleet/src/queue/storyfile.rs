@@ -1,5 +1,6 @@
 //! file_story, link_row, prior_story and brief_to_row: an add's row filed or linked.
 
+use super::gatetag::Gate;
 use super::planscan::{is_taken, taken_mark};
 use super::story::{
     bare_words, board_feed, board_waiting, call, feed_row, in_waiting, last_line, merged,
@@ -224,13 +225,15 @@ fn gate_list(f: &Filing) -> (String, Vec<String>) {
 pub const PHASE_PASS: &str = "epic-turn";
 
 /// Whether an add is the timed remainder of the caller's own plan phase: the calling item has a
-/// plan (`plan`), the add waits on a time (an `at:` tag) and its text names that plan's file. That
+/// plan (`plan`), the add waits on a time (an at gate) and its text names that plan's file. That
 /// is the one-shot "Work that can only run later" add, a phase's part sent to run later (P1b of a
 /// P1): with no reason the gate refused its outbox line and triage dropped it (ar-11894).
 pub fn phase_remainder(plan: &str, tags: &str, text: &str) -> bool {
     let file = plan.rsplit('/').next().unwrap_or_default();
     file.ends_with(".md")
-        && tags.split_whitespace().any(|t| t.starts_with("at:"))
+        && tags
+            .split_whitespace()
+            .any(|t| matches!(Gate::parse(t), Some(Gate::Clock(_) | Gate::Moment(_))))
         && text.contains(file)
 }
 

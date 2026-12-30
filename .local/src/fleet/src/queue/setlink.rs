@@ -870,7 +870,7 @@ fn row_op(s: &Setting, op: &str, more: Vec<String>) -> Result<i32, i32> {
 /// the row's priority, a moved row and the rows taken or let go. Its exit.
 pub(super) fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
     let ends = Ends::read(s)?;
-    let c = &tagverb::early(s, c)?;
+    let c = &tagverb::early(s, &tagverb::board_spelled(c))?;
     let p = pre(s, c, &ends)?;
     let (mut f, before) = set_locked(s, c, &p, &ends)?;
     if c.file.is_empty() {
