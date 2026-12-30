@@ -9,7 +9,10 @@ use std::process::Command;
 pub(crate) fn conf_path(home: &str) -> String {
     crate::var_or(
         "CONF",
-        &crate::var_or("STORE_SYNC_CONF", &format!("{home}/.config/agentctl/store.env")),
+        &crate::var_or(
+            "STORE_SYNC_CONF",
+            &format!("{home}/.config/agentctl/store.env"),
+        ),
     )
 }
 
@@ -61,7 +64,10 @@ fn mux_path(key: &str) -> Option<String> {
     let cg = std::fs::read("/proc/self/cgroup")
         .map(|b| format!("-{}", crate::sandbox::cksum(&b)))
         .unwrap_or_default();
-    Some(format!("{run}/store-ssh-%C-{}{cg}", crate::sandbox::cksum(key.as_bytes())))
+    Some(format!(
+        "{run}/store-ssh-%C-{}{cg}",
+        crate::sandbox::cksum(key.as_bytes())
+    ))
 }
 
 /// store-remote.sh's `ssh_cmd`: origin with the deploy key when it exists; `mux` shares store-sync's
@@ -69,7 +75,11 @@ fn mux_path(key: &str) -> Option<String> {
 pub(crate) fn ssh_cmd(remote: &str, key: &str, mux: bool) -> String {
     const CONNECT_TIMEOUT_S: u32 = 10; // mechanism: store-remote.sh's CONNECT_TIMEOUT_S
     const MUX_PERSIST_S: u32 = 60; // mechanism: a connection cache lifetime, not a wait
-    let key = if remote == "origin" && Path::new(key).is_file() { key } else { "" };
+    let key = if remote == "origin" && Path::new(key).is_file() {
+        key
+    } else {
+        ""
+    };
     let mut c = format!(
         "ssh -T -o BatchMode=yes -o ConnectTimeout={CONNECT_TIMEOUT_S} -o StrictHostKeyChecking=accept-new"
     );
@@ -78,7 +88,10 @@ pub(crate) fn ssh_cmd(remote: &str, key: &str, mux: bool) -> String {
         c.push_str(&format!(" -o ControlMaster=auto -o ControlPath={q} -o ControlPersist={MUX_PERSIST_S} -o ServerAliveInterval=3 -o ServerAliveCountMax=3"));
     }
     if !key.is_empty() {
-        c.push_str(&format!(" -i {} -o IdentitiesOnly=yes", agent_core::conf::shell_quote(key)));
+        c.push_str(&format!(
+            " -i {} -o IdentitiesOnly=yes",
+            agent_core::conf::shell_quote(key)
+        ));
     }
     c
 }
@@ -110,7 +123,11 @@ mod tests {
     #[test]
     fn urls_read_the_last_assignment_unquoted() {
         let d = std::env::temp_dir().join(format!("store-remote-{}", std::process::id()));
-        std::fs::write(&d, "STORE_PRIMARY_URL=x\nexport STORE_PRIMARY_URL=\"a b\"\nSTORE_BACKUP_URL='c'\n").unwrap();
+        std::fs::write(
+            &d,
+            "STORE_PRIMARY_URL=x\nexport STORE_PRIMARY_URL=\"a b\"\nSTORE_BACKUP_URL='c'\n",
+        )
+        .unwrap();
         assert_eq!(urls(&d.display().to_string()), ("a b".into(), "c".into()));
         let _ = std::fs::remove_file(d);
     }

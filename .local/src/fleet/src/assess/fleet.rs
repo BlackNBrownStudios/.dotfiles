@@ -12,10 +12,22 @@ const HOST_BUSY_MAX: f64 = 90.0; // limit(load): the share where an agent host s
 /// `(host, busy ratio)` per host node_exporter reports, from Prometheus, one per host (max by host: two
 /// exporter series during a rollout are one host); empty when it does not answer.
 fn busy_rows() -> Vec<(String, String)> {
-    let body = agent_core::prom::q("max by (host) (cc:host_cpu_busy_ratio)", None).unwrap_or_default();
+    let body =
+        agent_core::prom::q("max by (host) (cc:host_cpu_busy_ratio)", None).unwrap_or_default();
     let doc = crate::json::parse(&body);
-    let rows = doc.iter().flat_map(|d| d.at("data").at("result").items().to_vec());
-    rows.map(|r| (r.at("metric").at("host").text(), r.at("value").items().get(1).map_or(String::new(), Value::text))).collect()
+    let rows = doc
+        .iter()
+        .flat_map(|d| d.at("data").at("result").items().to_vec());
+    rows.map(|r| {
+        (
+            r.at("metric").at("host").text(),
+            r.at("value")
+                .items()
+                .get(1)
+                .map_or(String::new(), Value::text),
+        )
+    })
+    .collect()
 }
 
 /// One line and whether a host is over: every host at or over HOST_BUSY_MAX, else the three busiest. Over,
@@ -43,16 +55,39 @@ pub(crate) fn busy_line(rows: &[(String, String)], ci: &[String]) -> (String, bo
         }
     }
     if n == 0 {
-        return ("fleet: busy share unreadable (Prometheus did not answer)".into(), false);
+        return (
+            "fleet: busy share unreadable (Prometheus did not answer)".into(),
+            false,
+        );
     }
-    let note = if left > 0 { format!(", {left} CI-only left out") } else { String::new() };
+    let note = if left > 0 {
+        format!(", {left} CI-only left out")
+    } else {
+        String::new()
+    };
     if !hosts.is_empty() {
-        return (format!("fleet: OVER {max}% busy: {} ({}; of {n} hosts{note})", hosts.join(", "), nums.join(", ")), true);
+        return (
+            format!(
+                "fleet: OVER {max}% busy: {} ({}; of {n} hosts{note})",
+                hosts.join(", "),
+                nums.join(", ")
+            ),
+            true,
+        );
     }
     if top.is_empty() {
-        return (format!("fleet: no host over {max}% busy ({n} hosts, all CI-only, none judged)"), false);
+        return (
+            format!("fleet: no host over {max}% busy ({n} hosts, all CI-only, none judged)"),
+            false,
+        );
     }
-    (format!("fleet: no host over {max}% busy ({n} hosts{note}; busiest {})", top.join(", ")), false)
+    (
+        format!(
+            "fleet: no host over {max}% busy ({n} hosts{note}; busiest {})",
+            top.join(", ")
+        ),
+        false,
+    )
 }
 
 /// The units the agent-host-budget role pins, as `<unit> <EffectiveCPUs>` lines, then `dropin
@@ -61,7 +96,10 @@ pub(crate) fn busy_line(rows: &[(String, String)], ci: &[String]) -> (String, bo
 /// re-applies (ar-7902). A user manager it cannot reach (no user bus over ssh) exits 1, so the host
 /// reads unconfirmed. FLEET_CAP_DROPIN_DIR moves the directory, for the tests.
 pub(crate) fn cap_probe() -> String {
-    let scopes: String = agent_core::shlib::agent_pane_scopes().iter().map(|s| format!("\"{s}\" ")).collect();
+    let scopes: String = agent_core::shlib::agent_pane_scopes()
+        .iter()
+        .map(|s| format!("\"{s}\" "))
+        .collect();
     let dir = crate::var_or("FLEET_CAP_DROPIN_DIR", "/etc/systemd/user");
     format!(
         r#"set -o pipefail; units=$(systemctl --user list-units --no-legend --plain --state=active {scopes}app-agentctl.slice "fleet-*.service" "agent-*.service" "claude-acct-*.service" schedules-sync.service store-sync.service | awk "{{print \$1}}") || exit 1; for u in $units; do printf "%s %s\n" "$u" "$(systemctl --user show "$u" -p EffectiveCPUs --value)"; done; printf "dropin %s\n" "$(cat {dir}/*.d/50-agent-cpus.conf 2>/dev/null | sed -n "s/^AllowedCPUs=//p" | sort -u | paste -sd" ")""#
@@ -76,14 +114,21 @@ pub(crate) fn cap_argv(h: &Value, me: &str) -> Vec<String> {
         return cmd.into();
     }
     let opts = ["-p".to_string(), h.at("port").text()];
-    crate::host_ssh::ssh_argv(&h.at("dest").text(), &opts, &cmd, &crate::host_ssh::Env::from_env())
+    crate::host_ssh::ssh_argv(
+        &h.at("dest").text(),
+        &opts,
+        &cmd,
+        &crate::host_ssh::Env::from_env(),
+    )
 }
 
 /// A host's probe lines, None when it cannot be read (ssh bounds a silent host).
 fn cap_units(h: &Value) -> Option<String> {
     let argv = cap_argv(h, &crate::hosts::this_host());
     let mut c = Command::new(&argv[0]);
-    c.args(&argv[1..]).stdin(Stdio::null()).stderr(Stdio::null());
+    c.args(&argv[1..])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
     let o = crate::output(&mut c).ok().filter(|o| o.status.success())?;
     Some(String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -91,12 +136,13 @@ fn cap_units(h: &Value) -> Option<String> {
 /// A CPU list ("2-15 18-31", "0,1") as a set; a part that is no number reads 0, as awk does.
 fn cpus(spec: &str) -> BTreeSet<i64> {
     let parts = spec.split([' ', ',']).filter(|p| !p.is_empty());
-    parts.flat_map(|p| {
-        let (a, b) = p.split_once('-').unwrap_or((p, p));
-        let b = if b.is_empty() { a } else { b };
-        num(a) as i64..=num(b) as i64
-    })
-    .collect()
+    parts
+        .flat_map(|p| {
+            let (a, b) = p.split_once('-').unwrap_or((p, p));
+            let b = if b.is_empty() { a } else { b };
+            num(a) as i64..=num(b) as i64
+        })
+        .collect()
 }
 
 /// One line and whether a unit runs outside: the cap is live on every unit, or which units run outside
@@ -116,14 +162,22 @@ pub(crate) fn cap_line(name: &str, want: &str, probe: &str) -> (String, bool) {
             Some(&"dropin") => {
                 seen = true;
                 let odd: Vec<&str> = f[1..].iter().copied().filter(|s| cpus(s) != w).collect();
-                stale = if f.len() < 2 { Some(NONE.into()) } else { (!odd.is_empty()).then(|| format!("drop-ins hold {}", odd.join(" "))) };
+                stale = if f.len() < 2 {
+                    Some(NONE.into())
+                } else {
+                    (!odd.is_empty()).then(|| format!("drop-ins hold {}", odd.join(" ")))
+                };
             }
             Some(u) => {
                 n += 1;
                 let g = cpus(&f[1..].join(" "));
                 if g.is_empty() || !g.is_subset(&w) {
                     let rest = f[1..].join(" ");
-                    let on = if rest.contains(|c: char| c.is_ascii_digit()) { format!(" {rest}") } else { " no cpuset".into() };
+                    let on = if rest.contains(|c: char| c.is_ascii_digit()) {
+                        format!(" {rest}")
+                    } else {
+                        " no cpuset".into()
+                    };
                     out.push(format!("{u} on{on}"));
                 }
             }
@@ -142,7 +196,12 @@ pub(crate) fn cap_line(name: &str, want: &str, probe: &str) -> (String, bool) {
 /// The busy line, then one cap line per agent host; failing when a host is over or a unit sits
 /// outside its cap. Prometheus or a host that does not answer says so and fails nothing: a laptop
 /// with its lid shut runs no agent work.
-pub(crate) fn lines(busy: &[(String, String)], ci: &[String], hosts: &[Value], units: impl Fn(&Value) -> Option<String>) -> (Vec<String>, bool) {
+pub(crate) fn lines(
+    busy: &[(String, String)],
+    ci: &[String],
+    hosts: &[Value],
+    units: impl Fn(&Value) -> Option<String>,
+) -> (Vec<String>, bool) {
     let (line, mut fail) = busy_line(busy, ci);
     let mut out = vec![line];
     for h in hosts {
