@@ -62,6 +62,7 @@ pub(crate) mod place;
 pub mod probe;
 pub mod promote;
 mod promote_tags;
+mod provscan;
 pub mod queued;
 pub mod rank;
 pub mod reads;
