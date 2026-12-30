@@ -68,24 +68,31 @@ pub(super) fn lock_wait(left: i64) -> i64 {
     }
 }
 
-/// TRAINEE_CONF, the trainee block of lanes.yaml (`model-lane trainee`), read once a process and only
-/// for a sandboxed harness, whose brief and direct check read it (trainee_gate.rs `Gate::load`). An
-/// unreadable one stays unset, so the gate reads no trainee lane.
-fn trainee_conf_load() {
-    if crate::env_set("TRAINEE_CONF").is_some() {
-        return;
+/// Whether harness `h` runs in a lane sandbox, loading TRAINEE_CONF for one: the trainee block of
+/// lanes.yaml (`model-lane trainee`), read once a process, which a sandboxed launch's brief, direct
+/// check and gateway read (trainee_gate.rs `Gate::load`), fresh or resumed. An unreadable one stays
+/// unset, which the gate reads as no trainee lane.
+pub(super) fn sandboxed(src: &super::source_gate::Sources, h: &str) -> bool {
+    sandboxed_with(src, h, || sys::read(&["model-lane", "trainee"], None))
+}
+
+fn sandboxed_with(src: &super::source_gate::Sources, h: &str, read: impl FnOnce() -> Ran) -> bool {
+    let sandboxed = !src.text(h, "sandbox").is_empty();
+    if sandboxed && crate::env_set("TRAINEE_CONF").is_none() {
+        let r = read();
+        if r.code == 0 && crate::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_))) {
+            std::env::set_var("TRAINEE_CONF", &r.out);
+        }
     }
-    let r = sys::read(&["model-lane", "trainee"], None);
-    if r.code == 0 && crate::json::parse(&r.out).is_some_and(|v| matches!(v, Value::Obj(_))) {
-        std::env::set_var("TRAINEE_CONF", &r.out);
-    }
+    sandboxed
 }
 
 /// A plan the worker's store can carry: one under this machine's plans store and under home, by its
 /// home-relative path (the worker's user and home differ), or None for one the check skips.
 pub(super) fn plan_rel(plan: &str, plans: &Path, home: &Path) -> Option<String> {
     let p = Path::new(plan);
-    if plan.is_empty() || !p.starts_with(plans) || !p.is_file() {
+    // An unresolved store (an empty path) holds nothing: every path starts with "".
+    if plan.is_empty() || plans.as_os_str().is_empty() || !p.starts_with(plans) || !p.is_file() {
         return None;
     }
     p.strip_prefix(home)
@@ -335,10 +342,7 @@ impl St {
             self.a.model = "cloud".into();
         }
         let src = super::source_gate::Sources::load();
-        let sandboxed = !src.text(&h, "sandbox").is_empty();
-        if sandboxed {
-            trainee_conf_load();
-        }
+        let sandboxed = sandboxed(&src, &h);
         // A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its
         // tail lands it.
         let direct = sandboxed
@@ -668,6 +672,36 @@ mod tests {
     }
 
     #[test]
+    fn only_a_sandboxed_harness_reads_the_trainee_conf_and_only_once() {
+        use super::super::source_gate::Sources;
+        let s = crate::test_util::calls::Script::new();
+        s.env("TRAINEE_CONF", "");
+        let src = Sources::of(
+            r#"{"harnesses":{"jail":{"sandbox":"trainee"},"open":{}}}"#,
+            "null",
+        );
+        // An unreadable conf (exit 1) is set nowhere, so the read leaves the process env untouched.
+        let reads = std::cell::Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            Ran {
+                code: 1,
+                out: String::new(),
+                err: String::new(),
+            }
+        };
+        assert!(sandboxed_with(&src, "jail", read));
+        assert_eq!(reads.get(), 1);
+        // NEGATIVE CONTROL: a harness with no sandbox reads nothing.
+        assert!(!sandboxed_with(&src, "open", read));
+        assert_eq!(reads.get(), 1);
+        // A conf already loaded this process is not read again.
+        s.env("TRAINEE_CONF", r#"{"lane":"x"}"#);
+        assert!(sandboxed_with(&src, "jail", read));
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
     fn only_a_plan_file_in_the_plans_store_under_home_is_checked() {
         let s = crate::test_util::Scratch::new("plan-rel");
         let plans = s.0.join("store/plans");
@@ -686,5 +720,6 @@ mod tests {
             None
         );
         assert_eq!(plan_rel("", &plans, &s.0), None);
+        assert_eq!(plan_rel(&p, Path::new(""), &s.0), None);
     }
 }

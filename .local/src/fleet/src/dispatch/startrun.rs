@@ -590,6 +590,7 @@ impl St {
             let why = format!("{item} runs on {rh}, which cannot enforce lane sandbox '{sandbox}'; nothing started");
             return Err(refuse(2, &why));
         }
+        super::startfresh::sandboxed(&super::source_gate::Sources::load(), rh);
         let brief = self.brief(rh)?;
         let model = key_text(&self.it, "model");
         self.gateway(
