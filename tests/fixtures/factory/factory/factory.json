@@ -17,7 +17,7 @@
         "id": "intake",
         "from": "want",
         "to": "backlog",
-        "owner": "notes inbox-triage, notes inbox-plan, notes gate",
+        "owner": "notes inbox-triage, agentctl-inbox-plan, notes gate",
         "code": "agents/inbox-triage.conf",
         "tag": "#intake/paused",
         "passes": "the human's own adds: a row they ask a session to file goes in with --want human, and a line they write on their own sheet or in their daily note is theirs, not intake's",
