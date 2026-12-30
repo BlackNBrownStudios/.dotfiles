@@ -623,7 +623,7 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
             runs: vec![Run::new(c.latency_text.full(), Tone::Plain)],
         },
         Part::Chart(Chart {
-            id: format!("rel-days-{}", c.check_name),
+            id: format!("rel-days-{}-{}", c.gatus_group, c.check_name),
             go: "",
             seek: None,
             name: Shown::note_kept(&format!("Last {} days", c.days.len())),
@@ -638,13 +638,17 @@ fn check(c: &Check, at: i64) -> Vec<Part> {
     out.push(if c.latency.is_empty() {
         Part::line("No response times in 24 hours.", Tone::Dim)
     } else {
-        latency(&c.check_name, &c.latency, at)
+        latency(
+            &format!("{}-{}", c.gatus_group, c.check_name),
+            &c.latency,
+            at,
+        )
     });
     out
 }
 
 /// A check's hourly average response time over `LATENCY_HOURS`, the last bar the hour before `at`,
-/// an hour with no result a gap.
+/// an hour with no result a gap; `name` is the check's group and name, unique on the page.
 fn latency(name: &str, points: &[(i64, f64)], at: i64) -> Part {
     let mut hours = HashMap::new();
     for &(t, ms) in points {
