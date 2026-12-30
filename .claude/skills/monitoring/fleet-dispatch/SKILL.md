@@ -42,7 +42,7 @@ Use for "what would dispatch pick", "why did it skip that row", "start a session
 - `kblab acct room` refuses an account that is unread, capped, inside its reserve, over its weekly pace line, out of its 5h window or at its `max_live`. It never predicts what running sessions will spend.
 - `live` is every non-parked session in the fleet state document `fleet-sessions` writes each minute, outside the finished buckets, the shepherd pass and codex or opencode accounts (`live_sessions.rs`), less one waiting its landing turn (`open_job` `queue`), a NEEDS session waiting on the human, a CHAT session idle in plan mode past `vocab.idle_min`, and a STALLED one the shepherd paged about (`takeover_paged`). A document older than `FLEET_STATE_STALE_SECS` holds every start.
 - A heavy item holds 2 run units, a light one 1 (`kblab item add --weight`). Only sessions a pass started count; hand starts, restores and parked sessions hold no unit.
-- Presence (`fleet-presence`, published by `fleet-presence-publish.timer` every 2 minutes to `presence/<host>` in the agent store) sets no limit on starts; it only gates what `human_here` guards. An `unread` source counts as here.
+- Presence (`fleet-presence`, published by `fleet-presence-publish.timer` every 2 minutes to `presence/<host>` in the agent store) sets no limit on starts; it only gates what `human_here` guards. An `unread` source counts as here ([references/pass.md](references/pass.md), Away).
 - `fleet-dispatch headroom` prints the room now, `run --dry-run` the gates a real pass would hit.
 
 ## Which reference to read

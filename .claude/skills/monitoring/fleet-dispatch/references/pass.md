@@ -69,6 +69,10 @@ No floor goes past load, memory, `fleet-assess`, `agent-hold` or the reserve. Fl
 - File locks: work naming a file other live work changes waits on its board row, never in the queue (`.local/src/fleet/src/dispatch/locks.rs`). Promote skips the row (`<row>: waits on file X, which Y changes`); a queued item that becomes blocked goes back at the next reap. A hand start passes every lock (tag `past-files`). An `overlaps:` line holds nothing by itself.
 - Holds stop starts, never the queue: the fill still promotes. A BLOCKED pass leads with the projects its main hold covers and ends "N other items wait on run units or machine pace".
 
+### Away
+
+Away comes from `fleet-presence`: no keypress in any tmux client and no desktop input for `AWAY_AFTER_MIN` minutes, on this machine or on any machine that publishes to the store. The desktop counts because the human playing a test build holds no tmux client. Agents do not count: send-keys and paste-buffer leave `client_activity` alone (`tests/ui/fleet_presence.bats`). The human often sits at another machine than the one dispatch runs on, so every stowed machine's `fleet-presence-publish.timer` writes its last input to `presence/<host>` every 2 minutes and store-sync carries it to every peer. A file holds when the input was, not a verdict, so a machine that sleeps ages into away; a source that reads `unread` (usually `hypridle` not running) writes nothing and counts as here. Presence sets no limit on starts; it gates only what `human_here` guards.
+
 ## 3. Board fill
 
 - `fill_day` (`fill.rs`) promotes each row the judge picks, one per area, with no count of queue items, once per pass and before the queue pass: `#requested` rows first, then an open sprint's. A dry run queues nothing; a promote hold promotes nothing.
