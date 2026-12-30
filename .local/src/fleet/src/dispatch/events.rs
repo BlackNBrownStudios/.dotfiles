@@ -43,15 +43,17 @@ fn args(ask: &Ask) -> (Vec<&str>, &'static str) {
 const UNIT: &str = "fleet-dispatch-events";
 
 pub fn verb(_: &[String]) -> i32 {
-    let mut served = 0;
+    let env = crate::proof::Env::from_env();
+    let (mut served, mut failed) = (0, 0);
     loop {
         let asks = match taken() {
             Ok(asks) if asks.is_empty() => {
-                publish(&crate::proof::Env::from_env(), served);
+                publish(&env, served, failed);
                 return 0;
             }
             Ok(asks) => asks,
             Err(rc) => {
+                publish(&env, served, usize::MAX);
                 crate::call::say(
                     "fleet-dispatch",
                     "the queue's events could not be read, so a start or pull it asked for waits for a pass",
@@ -60,21 +62,44 @@ pub fn verb(_: &[String]) -> i32 {
             }
         };
         served += asks.len();
-        serve(&asks);
+        failed += serve(&asks);
     }
 }
 
-/// The unit's outcome, WORKED with the count of asks served or NOOP on an empty read, so a run that
+/// The unit's outcome: WORKED with the count of asks served, NOOP on an empty read, FAILED when an ask failed or the read did, so a run that
 /// ends without one is not read as STALLED; any other caller (a timed pass, a hand run) publishes nothing.
-fn publish(env: &crate::proof::Env, served: usize) {
+fn publish(env: &crate::proof::Env, served: usize, failed: usize) {
     if env.name != UNIT {
         return;
     }
-    let (verdict, words) = match served {
-        0 => ("NOOP", "no ask waiting".to_string()),
-        n => ("WORKED", format!("served {n} ask(s)")),
+    let (verdict, words) = match (served, failed) {
+        (_, usize::MAX) => ("FAILED", "the queue's events could not be read".to_string()),
+        (_, f) if f > 0 => (
+            "FAILED",
+            format!("{f} of {served} ask(s) failed, left to a pass"),
+        ),
+        (0, _) => ("NOOP", "no ask waiting".to_string()),
+        (n, _) => ("WORKED", format!("served {n} ask(s)")),
     };
     crate::proof::outcome(env, UNIT, verdict, &words, &[]);
+}
+
+/// Each ask run as its own fleet-dispatch, all at once, waited for; a failure is logged, counted and left to a pass.
+fn serve(asks: &[Ask]) -> usize {
+    let mut failed = 0;
+    let runs: Vec<_> = asks.iter().map(|a| (args(a), own(&args(a).0))).collect();
+    for ((args, left), child) in runs {
+        let end = child.and_then(|mut c| c.wait());
+        if !end.as_ref().is_ok_and(|s| s.success()) {
+            failed += 1;
+            let end = end.map_or_else(|e| e.to_string(), |s| s.to_string());
+            logline(&format!(
+                "{} asked by agent-queue failed ({end}): {left}",
+                args.join(" ")
+            ));
+        }
+    }
+    failed
 }
 
 #[cfg(test)]
@@ -100,7 +125,7 @@ mod tests {
     fn an_empty_read_is_noop() {
         let s = Scratch::new("events-noop");
         let e = env(&s, UNIT);
-        publish(&e, 0);
+        publish(&e, 0, 0);
         assert_eq!(last(&e).trim(), "NOOP");
     }
 
@@ -108,8 +133,19 @@ mod tests {
     fn a_served_ask_is_worked() {
         let s = Scratch::new("events-worked");
         let e = env(&s, UNIT);
-        publish(&e, 2);
+        publish(&e, 2, 0);
         assert_eq!(last(&e).trim(), "WORKED");
+    }
+
+    #[test]
+    fn a_failed_ask_or_read_is_failed() {
+        let s = Scratch::new("events-failed");
+        let e = env(&s, UNIT);
+        publish(&e, 2, 1);
+        assert_eq!(last(&e).trim(), "FAILED");
+        publish(&e, 2, 0);
+        publish(&e, 0, usize::MAX);
+        assert_eq!(last(&e).trim(), "FAILED");
     }
 
     #[test]
@@ -117,24 +153,9 @@ mod tests {
         let s = Scratch::new("events-other");
         for name in ["fleet-dispatch", ""] {
             let e = env(&s, name);
-            publish(&e, 3);
+            publish(&e, 3, 0);
             assert_eq!(last(&e), "", "name {name:?}");
             assert!(!s.0.join("state").exists(), "name {name:?}");
-        }
-    }
-}
-
-/// Each ask run as its own fleet-dispatch, all at once, waited for; a failure is logged and left to a pass.
-fn serve(asks: &[Ask]) {
-    let runs: Vec<_> = asks.iter().map(|a| (args(a), own(&args(a).0))).collect();
-    for ((args, left), child) in runs {
-        let end = child.and_then(|mut c| c.wait());
-        if !end.as_ref().is_ok_and(|s| s.success()) {
-            let end = end.map_or_else(|e| e.to_string(), |s| s.to_string());
-            logline(&format!(
-                "{} asked by agent-queue failed ({end}): {left}",
-                args.join(" ")
-            ));
         }
     }
 }
