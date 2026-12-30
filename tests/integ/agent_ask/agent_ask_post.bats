@@ -682,6 +682,27 @@ load 'common'
   assert_called 'ptask demo add'
 }
 
+@test "assume-due: a board row ticked done settles its waiting option and queues delivery (ar-12069)" {
+  local id f sheet
+  id="$(post demo 'Land after the deploy key is added?')"
+  f="$(ask_file "$id")"
+  printf '%s\n' 'waits_row: ar-8847' 'waits_option: land' >> "$f"
+  sheet="$HOME/.notes/lab/projects/current/demo/README.md"
+  mkdir -p "$(dirname "$sheet")"
+  printf '%s\n' '- [ ] run(deploy): add key <!-- id:ar-8847 -->' > "$sheet"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: pending' "$f"
+  printf '%s\n' '- [x] run(deploy): add key <!-- id:ar-8847 done:2026-12-22 -->' > "$sheet"
+  run --separate-stderr "$AGENT_ASK" assume-due
+  assert_success
+  [[ "$stderr" == *"$id answered land: board row ar-8847 is done"* ]]
+  run cat "$f"
+  assert_line 'status: answered'
+  assert_line 'answer: land'
+  assert_line 'answered_by: hold'
+  assert_line 'delivery: queued'
+}
+
 @test "assume-due: a routed ask whose row is closed is answered done, as the row's close would; one whose row stands, or that was cancelled, is left (ar-8573)" {
   sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
