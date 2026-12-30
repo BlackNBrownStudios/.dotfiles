@@ -104,6 +104,13 @@ fn a_build_is_queued_as_the_games_job_and_a_form_not_ready_runs_nothing() {
     );
     assert!(r.unwrap_err().contains("X.Y.Z"));
     assert!(said.is_empty());
+    // a value the table's word check would refuse in generic words is the form's too
+    let (r, _) = ran(
+        "build-queue",
+        &[("action", "cut"), ("version", "1.2.3 x")],
+        false,
+    );
+    assert!(r.unwrap_err().contains("X.Y.Z"));
 }
 
 #[test]

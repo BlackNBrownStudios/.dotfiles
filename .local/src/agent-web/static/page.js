@@ -133,9 +133,9 @@ function viewChart(c) {
 const VIEW_FORMS = new Map();
 const viewFormOf = (id) => { if (!VIEW_FORMS.has(id)) VIEW_FORMS.set(id, { f: null, o: {}, vals: {}, done: "", key: null }); return VIEW_FORMS.get(id); };
 const viewFormIn = (f, key) => f.rows.flat().find((i) => i.key === key);
-const viewFormVal = (s, i) => s.vals[i.key] ?? (i.entry.kind === "pick" ? i.entry.opts[0].value : i.entry.kind === "checks" ? [] : "");
+const viewFormVal = (s, i) => s.vals[i.key] ?? (i.entry.kind === "pick" ? (i.entry.opts[0]?.value ?? "") : i.entry.kind === "checks" ? [] : "");
 // Whether a field or note is drawn: it names no field, or the field it names holds its value.
-const viewFormOn = (s, f, x) => !x.shows || viewFormVal(s, viewFormIn(f, x.shows.key)) === x.shows.is;
+const viewFormOn = (s, f, x) => { const k = x.shows && viewFormIn(f, x.shows.key); return !x.shows || (!!k && viewFormVal(s, k) === x.shows.is); };
 const viewFormButton = (f) => dialogButton(f.id, f.name);
 const viewFormDone = (f) => viewFormOf(f.id).done;
 
@@ -169,7 +169,7 @@ function viewFormSync(f, o) {
     dlg.addEventListener("change", (e) => viewFormChange(s, e));
     dlg.addEventListener("close", () => viewFormSync(s.f, s.o));
   }
-  const key = JSON.stringify(f.rows);
+  const key = JSON.stringify([f.rows, f.notes, f.name, f.submit]);
   if ((key === s.key && $(f.id + "-body").innerHTML) || dlg.open) return;
   s.key = key;
   viewFormDraw(s);
@@ -206,7 +206,8 @@ async function viewFormQueue(s) {
   s.done = ""; dialogSay(f.id, "");
   try {
     const out = await mutate({ action: f.action, pending: f.id, params, invalidates: s.o.invalidates, throws: true });
-    s.done = `${f.done}: ${((out && out.output) || "").split(" -> ")[0]}`;
+    const said = ((out && out.output) || "").split(" -> ")[0];
+    s.done = said ? `${f.done}: ${said}` : f.done;
     for (const i of f.rows.flat()) if (i.entry.kind === "text" || i.entry.kind === "checks") delete s.vals[i.key];
     viewFormDraw(s);
     dialogClose(f.id);

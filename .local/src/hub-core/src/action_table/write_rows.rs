@@ -32,16 +32,16 @@ const ADD: &[Param] = &[
     opt("task", Kind::Body),
     opt("after", Kind::Target),
 ];
-/// `players` is the picks a space apart, `at` the time of day; `Req` reads each and says why one
-/// is wrong, in the words the Releases form shows.
+/// Every field is a `Line`, so `Req` is the only judge of a value and says why one is wrong in the
+/// words the Releases form shows; the table's own word check would answer in its generic ones.
 const BUILD: &[Param] = &[
     req("action", Kind::Word),
-    opt("version", Kind::Word),
-    opt("sha", Kind::Word),
-    opt("tag", Kind::Word),
+    opt("version", Kind::Line),
+    opt("sha", Kind::Line),
+    opt("tag", Kind::Line),
     opt("players", Kind::Line),
     opt("when", Kind::Word),
-    opt("at", Kind::Target),
+    opt("at", Kind::Line),
 ];
 const BUMP: &[Param] = &[NAME, req("priority", Kind::Word)];
 /// `from` and `until` are times as `settings::set_argv` reads them (`@<epoch>` or a local minute).
