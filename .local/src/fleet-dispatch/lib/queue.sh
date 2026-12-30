@@ -5,7 +5,7 @@
 # pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
 # items the human placed (`agent-queue place`, a `pos:` number, in pos order, as agent-queue's own order puts them,
 # so a drag or a move up or down is what a pass's starts follow, ar-8544), then the human's urgent items and fresh asks that
-# are not red (runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
+# are not red (runnow.rs runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
 # `cause:` tag a red session handed it, fix-red section 6), then the ready urgent or high chain successors
 # (chain_high: a plan's next phase, a validate item), then the short items
 # (`store short-item`), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
@@ -135,13 +135,14 @@ claude_only_of() { route_store claude-only-items --cache "$LANE_CACHE" --ttl "$L
 # routes each item once more, as it asks model-lane again.
 claude_only_skip() {
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
-  local drop k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
+  local drop k it pl e left rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
   local -a keep=()
   drop=$(claude_only_of "$items")
   [ -n "$drop" ] || return 0
   acct_room || rc=$?
   [ "$rc" = 1 ] || return 0
-  items=$(dispatch_store item-without --items-file <(printf '%s\n' "$drop") <<<"$items")
+  left=$(dispatch_store item-without --items-file <(printf '%s\n' "$drop") <<<"$items") || { say "claude_only_skip: item-without failed, every item stays queued"; return 0; }
+  items=$left
   k=$(grep -c . <<<"$drop")
   # Only the items not stamped "room" yet: item_skip's own read is a process an item.
   while IFS= read -r it; do item_skip "$it" room; done < <(
@@ -184,7 +185,7 @@ start_round_pick() {
 
 # round_picks -- start_round_pick's picks, in the round it opened. A later pick reads only its pool, the items behind the last pick and the one it reserved units for (PICK_RESERVED): pick_item takes the first item nothing holds, and a round only takes units, slots and account room until it launches, so each item ahead of a pick stays held until the next round reads them all again; with nothing pending, the pick that ends the round reads every item, so pick_stop names them all. Why: each pick re-read every held item, so an 11-pick round spent 463 s picking (round-steps pick p90 166 s, 2026-12-23, ar-11624).
 round_picks() {
-  local START_PENDING=0 rc i picked_slug PICK_ACCT_ROWS='' pool=$items
+  local START_PENDING=0 rc i picked_slug left PICK_ACCT_ROWS='' pool=$items
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-} CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}   # base: the round's inputs
@@ -206,8 +207,10 @@ round_picks() {
       { [ "${pool:-$items}" != "$items" ] && pick_item "$items"; } || { pick_stop; return 1; }   # a pool's failed pick reads every item first
     fi
     picked_slug=$(jq -r .slug <<<"$PICKED")
-    items=$(dispatch_store item-without --slug "$picked_slug" <<<"$items")
-    pool=$(dispatch_store round-pool --pick "$picked_slug" --reserved "$(jq -r '.slug // ""' <<<"${PICK_RESERVED:-null}")" <<<"$pool")
+    # a store op that fails (an older binary, a refused call) says so and ends the round: no silent empty queue
+    left=$(dispatch_store item-without --slug "$picked_slug" <<<"$items") || { say "round_picks: item-without failed, the round ends"; return 0; }
+    pool=$(dispatch_store round-pool --pick "$picked_slug" --reserved "$(jq -r '.slug // ""' <<<"${PICK_RESERVED:-null}")" <<<"$pool") || { say "round_picks: round-pool failed, the round ends"; return 0; }
+    items=$left
     i=${#r_it[@]}
     start_item_prep "$PICKED" "$i"; rc=$?
     [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)

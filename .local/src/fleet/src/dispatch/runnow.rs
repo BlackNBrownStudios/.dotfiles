@@ -1,5 +1,5 @@
-//! The queue reads of fleet-dispatch that ASK_JQ (lib/human-ask.sh's `fresh_ask`, plus `runs_now`) and
-//! the chain test decided in jq (plan P130): the order a pass starts items in and the high items queued too long.
+//! The queue reads of fleet-dispatch that jq decided (lib/human-ask.sh's `fresh_ask`, `runs_now`) and
+//! the chain test (plan P130): the order a pass starts items in and the high items queued too long.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); each reads the queue
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
@@ -50,8 +50,7 @@ pub(crate) fn runs_now_label(it: &Value) -> &'static str {
 fn named(c: &Call) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = c.flag("--slug").map(String::from).into_iter().collect();
     if let Some(f) = c.flag("--slugs-file") {
-        // no file is none named, as the awk read that fed it was `2>/dev/null`
-        let text = std::fs::read_to_string(f).unwrap_or_default();
+        let text = c.read_file("--slugs-file", f)?;
         out.extend(text.lines().filter(|l| !l.is_empty()).map(String::from));
     }
     if let Some(f) = c.flag("--items-file") {
@@ -65,19 +64,25 @@ fn named(c: &Call) -> Result<Vec<String>, String> {
 pub(crate) fn item_without<'a>(items: &'a [Value], gone: &[String]) -> Vec<&'a Value> {
     items
         .iter()
-        .filter(|it| !gone.contains(&it.at("slug").text()))
+        .filter(|it| {
+            it.at("slug")
+                .as_str()
+                .is_none_or(|s| !gone.iter().any(|g| g == s))
+        })
         .collect()
 }
 
 /// round_picks' pool once `pick` is taken: the items behind it, and the one `reserved` units for;
 /// with `pick` not in the pool, every item but it.
 pub(crate) fn round_pool<'a>(pool: &'a [Value], pick: &str, reserved: &str) -> Vec<&'a Value> {
-    let at = pool.iter().position(|it| it.at("slug").text() == pick);
+    let at = pool
+        .iter()
+        .position(|it| it.at("slug").as_str() == Some(pick));
     pool.iter()
         .enumerate()
         .filter(|(i, it)| {
-            let slug = it.at("slug").text();
-            slug != pick && (at.is_none_or(|k| *i > k) || slug == reserved)
+            let slug = it.at("slug").as_str();
+            slug != Some(pick) && (at.is_none_or(|k| *i > k) || slug == Some(reserved))
         })
         .map(|(_, it)| it)
         .collect()
