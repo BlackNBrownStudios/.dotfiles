@@ -233,23 +233,19 @@ impl View {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unknown".into());
             let lastrun = read("lastrun").trim().to_string();
-            let manifest = std::fs::read_to_string(&y).unwrap_or_default();
-            let desc = yaml_desc(&manifest);
+            let manifest = std::fs::read_to_string(&y).ok();
+            let desc = yaml_desc(manifest.as_deref().unwrap_or(""));
             let (mut glyph, mut col) = match state.as_str() {
                 "OK" => (OK, c.sel),
                 "TRIP" => (ATTN, c.err),
                 "ERROR" => (ATTN, c.inp),
                 _ => (IDLE, c.dim),
             };
-            let stale = crate::bench::watch::is_stale(&manifest, &lastrun, self.now);
-            if stale && state == "OK" {
+            let flag = freshness(manifest.as_deref(), &lastrun, self.now)
+                .map_or(String::new(), |f| format!(" {}{f}{}", c.inp, c.off));
+            if !flag.is_empty() && state == "OK" {
                 (glyph, col) = (ATTN, c.inp);
             }
-            let flag = if stale {
-                format!(" {}STALE{}", c.inp, c.off)
-            } else {
-                String::new()
-            };
             let what = clip(if desc.is_empty() { name } else { &desc }, 52);
             let disp = format!(
                 "  {col}{glyph} {name:<24}{off} {col}{state:<5}{off} {dim}{what}{DOT}{} ago{off}{flag}",
@@ -614,6 +610,15 @@ fn pick(v: &View) -> i32 {
     }
 }
 
+/// A watch's freshness flag: STALE past three intervals, UNKNOWN when its manifest cannot be read
+/// (neither fresh nor stale, so an unreadable OK is not shown healthy, ar-8863), else none.
+fn freshness(manifest: Option<&str>, lastrun: &str, now: i64) -> Option<&'static str> {
+    match manifest {
+        None => Some("freshness UNKNOWN"),
+        Some(m) => crate::bench::watch::is_stale(m, lastrun, now).then_some("STALE"),
+    }
+}
+
 /// The tmux session you are in, as agent-panel's targets name it: <socket>/<session>.
 fn here_session() -> String {
     let tmux = |f: &str| {
@@ -648,6 +653,16 @@ fn buckets(doc: Option<&crate::json::Value>) -> HashMap<&str, &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_manifest_is_unknown_not_fresh_and_an_old_poll_is_stale() {
+        assert_eq!(freshness(None, "100", 200), Some("freshness UNKNOWN"));
+        assert_eq!(freshness(Some("interval: 60s\n"), "100", 200), None);
+        assert_eq!(
+            freshness(Some("interval: 60s\n"), "100", 100 + 181),
+            Some("STALE")
+        );
+    }
 
     fn view(now: i64) -> View {
         View {
