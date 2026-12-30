@@ -59,6 +59,7 @@ pub fn says(reason: &str) -> &str {
         "nightly" => "waiting for a nightly run",
         "outbox" => "waiting on an outbox line",
         "area" => "behind another row in the same area",
+        "file" => "waiting on a file another item is changing",
         "plan" => "without a plan",
         "child" => "closing with child rows",
         "project" => "in a project that is off",

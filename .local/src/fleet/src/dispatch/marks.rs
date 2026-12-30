@@ -62,7 +62,7 @@ fn queued_items() -> Vec<Value> {
 }
 
 /// `agent-queue set <slug> <pairs>`, silent: whether it took.
-fn set(slug: &str, pairs: &[&str]) -> bool {
+pub(super) fn set(slug: &str, pairs: &[&str]) -> bool {
     let mut args = vec!["set", slug];
     args.extend_from_slice(pairs);
     sys::call_ran(sys::queue(&args)).code == 0

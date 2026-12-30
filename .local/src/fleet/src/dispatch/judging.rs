@@ -21,6 +21,7 @@ use crate::dispatch_constants::{
     DISPATCH_TWIN_CHARS, DISPATCH_TWIN_DAYS, DISPATCH_TWIN_MIN, DISPATCH_TWIN_TOP,
 };
 use crate::json::{self, Value};
+use agent_core::sheet_rows::is_row_id;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -436,16 +437,6 @@ fn count(lines: &str) -> usize {
     lines.lines().filter(|l| !l.is_empty()).count()
 }
 
-/// `^[a-z]{2,4}-[0-9]+$`: a row id, which `#size/` can tag.
-fn is_row_id(key: &str) -> bool {
-    key.split_once('-').is_some_and(|(a, n)| {
-        (2..=4).contains(&a.len())
-            && a.bytes().all(|b| b.is_ascii_lowercase())
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    })
-}
-
 /// judge_work: the prompt block that lists, under each numbered row, the DISPATCH_TWIN_TOP queue items
 /// of its project, active or landed (ok, with a PR) in the last DISPATCH_TWIN_DAYS, whose title shares at
 /// least DISPATCH_TWIN_MIN percent of its words with the row's (the words and share of notes `similar`),
@@ -641,17 +632,6 @@ mod tests {
 
     fn j(t: &str) -> Value {
         json::parse(t).unwrap()
-    }
-
-    #[test]
-    fn a_row_id_is_two_to_four_letters_a_dash_and_digits() {
-        assert!(is_row_id("ar-12"));
-        assert!(is_row_id("game-1"));
-        // NEGATIVE CONTROL: a title, a long prefix, no digits
-        assert!(!is_row_id("fix crash"));
-        assert!(!is_row_id("games-1"));
-        assert!(!is_row_id("ar-"));
-        assert!(!is_row_id("Ar-1"));
     }
 
     #[test]
