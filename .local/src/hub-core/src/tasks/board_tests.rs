@@ -98,34 +98,36 @@ fn grouped(group: &str, reason: &str, on: &str) -> Row {
 fn each_group_s_chip_lists_the_rows_its_count_shows_and_each_row_says_why() {
     use crate::table::{Row as _, Val, View};
     let rows = vec![
-        grouped(READY, "", ""),
-        grouped(BLOCKED, "row", "ar-12"),
-        grouped(BLOCKED, "ask", ""),
+        grouped(NEXT, "", ""),
+        grouped(PLANNED, "row", "ar-12"),
+        grouped(ON_HUMAN, "ask", ""),
         grouped(SCHEDULED, "date", "2026-12-31/0900"),
         grouped(STARTED, "", ""),
         // Held in its sheet's `## Waiting`: open work like the rest.
         Row {
             section_id: Some(WAITING.into()),
-            ..grouped(BLOCKED, "gate", "ask/ab12")
+            ..grouped(STUCK, "gate", "ask/ab12")
         },
         // A group on a human's row, a closed row or an epic counts nowhere, as in the total.
         Row {
             owner: Some("human".into()),
-            ..grouped(BLOCKED, "row", "ar-12")
+            ..grouped(PLANNED, "row", "ar-12")
         },
         Row {
             state: "done".into(),
-            ..grouped(READY, "", "")
+            ..grouped(NEXT, "", "")
         },
         Row {
             section_id: Some("epics".into()),
-            ..grouped(READY, "", "")
+            ..grouped(NEXT, "", "")
         },
     ];
     let chips = View::new::<Row>("", "", "", "").states(&rows);
     for (chip, n) in [
-        (READY, 1),
-        (BLOCKED, 3),
+        (NEXT, 1),
+        (PLANNED, 1),
+        (ON_HUMAN, 1),
+        (STUCK, 1),
         (SCHEDULED, 1),
         (STARTED, 1),
         (OPEN_ROWS, 5),
@@ -161,7 +163,7 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
     };
     assert_eq!(chips(&[sheet_row("agent")]), 0, "no record: never a 0");
     assert_eq!(chips(&[grouped(STARTED, "", "")]), GROUPS.len());
-    let mixed = [grouped(READY, "", ""), sheet_row("agent")];
+    let mixed = [grouped(NEXT, "", ""), sheet_row("agent")];
     assert_eq!(chips(&mixed), 0, "counts that leave a row out");
     assert_eq!(chips(&[sheet_row("human")]), GROUPS.len());
     let no_row = Row {
@@ -191,7 +193,7 @@ fn a_group_dispatch_could_not_give_has_no_chip_and_says_why_but_a_true_0_shows()
         )),
         [stats, why]
     );
-    let sorted = serde_json::json!({"ready": 1, "blocked": 0, "scheduled": 0, "started": 0});
+    let sorted = serde_json::json!({"next": 1, "planned": 0, "scheduled": 0, "human": 0, "stuck": 0, "started": 0});
     assert_eq!(says(feed(serde_json::json!({ "sorted": sorted }))), [stats]);
 }
 
