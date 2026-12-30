@@ -6,21 +6,12 @@
 use super::flow::hm;
 use crate::json::{self, Value};
 
-/// `s` cut to `n` codepoints, its last three `...` when it was longer.
-fn cut(s: &str, n: usize) -> String {
-    if s.chars().count() > n {
-        format!("{}...", json::head(s, n - 3))
-    } else {
-        s.into()
-    }
-}
-
 /// One epic's line.
 fn epic_line(e: &Value) -> String {
     let title = e
         .at("title")
         .as_str()
-        .map_or_else(|| e.at("title").text(), |t| cut(t, 48));
+        .map_or_else(|| e.at("title").text(), |t| agent_core::lines::clip(t, 48));
     let total = json::num(e.at("open").f() + e.at("done").f());
     let mut l = format!(
         "  {}  {title}  [{}]  {}/{total}",

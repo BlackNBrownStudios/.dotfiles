@@ -461,6 +461,113 @@ pub(crate) fn md(env: &Env) -> Vec<String> {
     out
 }
 
+/// Each harness's claude-acct source in harnesses.json (`.harnesses.<h>.source`), read once.
+fn harness_sources() -> HashMap<String, String> {
+    let config = crate::env_set("XDG_CONFIG_HOME").map_or_else(
+        || agent_core::session::home().join(".config"),
+        std::path::PathBuf::from,
+    );
+    let text = std::fs::read_to_string(config.join("agentctl/harnesses.json")).unwrap_or_default();
+    let Some(v) = crate::json::parse(&text) else {
+        return HashMap::new();
+    };
+    v.at("harnesses")
+        .entries()
+        .iter()
+        .filter_map(|(h, e)| Some((h.clone(), e.at("source").as_str()?.to_string())))
+        .filter(|(_, s)| !s.is_empty())
+        .collect()
+}
+
+/// What `agentctl-run resolve HARNESS ROLE MODEL ROUTE` says the run takes: one object of seven short
+/// fields; `{}` when it fails.
+fn resolve(harness: &str, role: &str, model: &str, route: &str) -> crate::json::Value {
+    let (rc, out) = crate::code_and_out(
+        Command::new("agentctl-run")
+            .args(["resolve", harness, role, model, route])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    (rc == 0)
+        .then(|| crate::json::parse(&out))
+        .flatten()
+        .unwrap_or(crate::json::Value::Obj(vec![]))
+}
+
+/// One runner's `list --json` object; `{name, invalid: true}` for a conf that does not load.
+fn json_row(
+    env: &Env,
+    n: &str,
+    a: &Result<Agent, String>,
+    sources: &HashMap<String, String>,
+) -> crate::json::Value {
+    use crate::json::Value;
+    let Ok(a) = a else {
+        return Value::obj(vec![
+            ("name", Value::Str(n.into())),
+            ("invalid", Value::Bool(true)),
+        ]);
+    };
+    // the raw conf for what the loaded one does not carry, a later line winning as in the shell
+    let text = std::fs::read_to_string(env.conf_path(n)).unwrap_or_default();
+    let raw = agent_core::conf::kv(
+        &text,
+        &["ROLE", "ROUTE", "MODEL", "HARNESS", "SOURCE", "DESCRIPTION"],
+        &agent_core::session::home().to_string_lossy(),
+    );
+    let get = |k: &str| raw.get(k).cloned().unwrap_or_default();
+    let harness = Some(get("HARNESS"))
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "claude".into());
+    let mut src = get("SOURCE");
+    if src.is_empty() {
+        src = sources.get(&harness).cloned().unwrap_or_default();
+    }
+    if src.is_empty() && harness == "codex" {
+        src = "codex".into();
+    }
+    let run = resolve(&harness, &get("ROLE"), &get("MODEL"), &get("ROUTE"));
+    let n_ = |s: String| {
+        if s.is_empty() {
+            Value::Null
+        } else {
+            Value::Str(s)
+        }
+    };
+    let r = |k: &str| run.at(k).clone();
+    Value::obj(vec![
+        ("name", Value::Str(n.into())),
+        // the live switch the unit starts on (settings), not the conf's default line
+        ("enabled", Value::Bool(a.get("ENABLED") == "yes")),
+        ("role", n_(get("ROLE"))),
+        ("priority", n_(a.get("PRIORITY").to_string())),
+        ("harness", Value::Str(harness)),
+        ("model", r("model")),
+        ("route", r("route")),
+        ("source", n_(src)),
+        ("description", Value::Str(get("DESCRIPTION"))),
+        ("route_transport", r("route_transport")),
+        ("route_model", r("route_model")),
+        ("route_key", r("route_key")),
+        ("route_payer", r("route_payer")),
+        ("role_error", r("role_error")),
+    ])
+}
+
+/// `list --json`: one object per runner with what it runs on, for the Costs tab's Consumers (hub-core
+/// gateway.rs): enabled, role, priority, harness, description, the claude-acct source it spends from
+/// (SOURCE, else its harness's in harnesses.json, else codex for the codex harness), and what
+/// `agentctl-run resolve` says the run takes: model, route with its transport, model, key source and
+/// payer, and role_error when the role does not load.
+pub(crate) fn json(env: &Env) -> String {
+    let sources = harness_sources();
+    let rows = load_all(env)
+        .iter()
+        .map(|(n, a)| json_row(env, n, a, &sources))
+        .collect();
+    crate::json::Value::Arr(rows).to_pretty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

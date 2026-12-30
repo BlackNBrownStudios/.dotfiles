@@ -136,6 +136,7 @@ pub mod sprint_page;
 pub mod stage_switch;
 pub mod stages;
 pub mod table;
+pub mod task_page;
 pub mod tasks;
 pub mod text;
 pub mod timeline;

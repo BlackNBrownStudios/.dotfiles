@@ -411,10 +411,7 @@ mod tests {
         assert!(table(&v, "al-p").is_none(), "no pending table: {v}");
         let health = &v["page"][0];
         assert_eq!(health["id"], "health");
-        assert_eq!(
-            health["parts"][0]["runs"][0]["text"]["text"],
-            "ntfy no data"
-        );
+        assert_eq!(health["parts"][0]["tiles"][0]["value"]["text"], "no data");
         // negative control: a spool that was listed is no error.
         let v = body(&Alerts::default(), Ok(&vec![]), &[]);
         assert_eq!(v["errors"], serde_json::json!([]));

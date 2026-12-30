@@ -401,6 +401,7 @@ summary > h2.sec { display: inline-flex; gap: var(--sp-2); align-items: baseline
   dialog.tqsheet:not([open]) > :is(.kb-dlg-h, .kb-dlg-foot), .tqf > .thd { display: none; }
 }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.roomy + .cline { margin-top: var(--sp-2); }
 .kb-tiles.stats { margin-bottom: var(--sp-2); }
 .kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
