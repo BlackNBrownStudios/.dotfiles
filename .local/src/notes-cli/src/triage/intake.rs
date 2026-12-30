@@ -579,6 +579,38 @@ mod tests {
         json!({"from": from, "raw": raw, "text": raw, "hash": intake_hash(from, raw), "answer": answer})
     }
 
+    /// A pass whose last filing the board refused with `words`; dry, so it writes nothing.
+    fn refused_with(words: &str) -> Pass {
+        Pass {
+            dry: true,
+            gate_why: words.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_typed_red_the_gate_refuses_is_left_and_counted() {
+        let words = format!("error: agent-runtime {}", crate::gate::GATE_MARK);
+        let mut p = refused_with(&words);
+        p.typed_refused(&line(
+            "agent-runtime",
+            "- [ ] check(watch): x tripped <!-- cause:watch:x origin:fleet-bench -->",
+        ));
+        assert_eq!((p.kept, p.left_why.as_str()), (1, ""));
+    }
+
+    #[test]
+    fn a_typed_red_its_paused_board_refuses_waits_on_the_pause() {
+        // Its why must read `paused:`, or the line is still held once the board reopens.
+        let mut p = refused_with("error: agent-runtime is paused for intake");
+        p.typed_refused(&line(
+            "agent-runtime",
+            "- [ ] check(watch): x tripped <!-- cause:watch:x origin:fleet-bench -->",
+        ));
+        assert_eq!(p.kept, 1);
+        assert!(p.left_why.starts_with("paused: agent-runtime: "));
+    }
+
     #[test]
     fn the_hash_is_the_first_ten_hex_of_sha1_of_source_tab_raw() {
         // printf 'p\t- a' | sha1sum
