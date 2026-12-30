@@ -941,6 +941,19 @@ fn vs(t: &Shown) -> Option<&str> {
     Some(t.full()).filter(|v| !matches!(*v, "" | "-" | "same"))
 }
 
+/// Each workflow of a cut: its result, time, tries and change against the older cut.
+fn runs_text(c: &Cut, workflows: &[String]) -> String {
+    let mut runs = vec![];
+    for ((state, t), wf) in c.states.iter().zip(&c.times).zip(workflows) {
+        let tries = (t.attempts > 1).then(|| format!("try {}", t.attempts));
+        let mut words = vec![wf, state, t.took_text.full()];
+        words.extend(tries.as_deref().into_iter().chain(vs(&t.vs_text)));
+        words.retain(|w| !w.is_empty());
+        runs.push(words.join(" "));
+    }
+    runs.join(", ")
+}
+
 /// The Cuts of `pages`, one app's on a release's page and every app's (named in a first column) on
 /// a version's: each cut's state, each workflow's result, time, tries and change against the
 /// older cut, its wall (slower in red) and runner wait, the channels it reached and its PRs; the
@@ -963,15 +976,7 @@ fn cuts_table(pages: &[&release_page::Page], q: &HashMap<String, String>, says: 
     }
     let row = |c: &Cut| {
         let page = pages.iter().find(|p| p.project == c.app);
-        let workflows = page.map_or(&[][..], |p| &p.workflows);
-        let mut runs = vec![];
-        for ((state, t), wf) in c.states.iter().zip(&c.times).zip(workflows) {
-            let tries = (t.attempts > 1).then(|| format!("try {}", t.attempts));
-            let mut words = vec![wf, state, t.took_text.full()];
-            words.extend(tries.as_deref().into_iter().chain(vs(&t.vs_text)));
-            words.retain(|w| !w.is_empty());
-            runs.push(words.join(" "));
-        }
+        let runs = runs_text(c, page.map_or(&[][..], |p| &p.workflows));
         let more = vs(&c.wall_vs_text)
             .map(|v| Run::new(v, pick(v.starts_with('+'), Tone::Bad, Tone::Dim)));
         let wall = Cell {
@@ -982,7 +987,7 @@ fn cuts_table(pages: &[&release_page::Page], q: &HashMap<String, String>, says: 
             link(&c.tag, &c.href),
             Cell::new(c.at_text.full()),
             Cell::tone(&c.state, verdict(c.level)),
-            Cell::new(&runs.join(", ")),
+            Cell::new(&runs),
             wall,
             Cell::new(c.wait_text.full()),
             Cell::tone(c.reached_text.full(), Tone::Dim),

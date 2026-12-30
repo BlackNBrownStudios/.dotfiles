@@ -150,6 +150,21 @@ pub struct Bar {
     pub dropped: usize,
 }
 
+impl Bar {
+    fn of(rows: &[Row]) -> Bar {
+        let mut bar = Bar::default();
+        for r in rows {
+            match r.state.as_str() {
+                "done" => bar.done += 1,
+                "doing" => bar.doing += 1,
+                "dropped" => bar.dropped += 1,
+                _ => bar.open += 1,
+            }
+        }
+        bar
+    }
+}
+
 /// One app's cut of the version: how its shown cut went, who fixes it when red, and its release
 /// page (None when the app has no cut of the version).
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -442,15 +457,6 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
     if cuts.is_empty() && rows.is_empty() && i.mark.is_none() && !drawn {
         return None;
     }
-    let mut bar = Bar::default();
-    for r in &rows {
-        match r.state.as_str() {
-            "done" => bar.done += 1,
-            "doing" => bar.doing += 1,
-            "dropped" => bar.dropped += 1,
-            _ => bar.open += 1,
-        }
-    }
     let window = i.own.iter().find_map(|l| {
         feed.projects
             .iter()
@@ -477,7 +483,7 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
             &opened
         }),
         due_text: Shown::sub(if due.is_empty() { "no due day" } else { &due }),
-        bar,
+        bar: Bar::of(&rows),
         rows_note: Shown::note_kept(if !rows.is_empty() {
             ""
         } else if errors.is_empty() {
