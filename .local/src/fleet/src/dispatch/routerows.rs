@@ -8,6 +8,7 @@
 //!          the board, started, and the item's session splits it into rows S or M with a brief, or rewrites it
 //!          in place when an open row gates #after/ on it, since a split drops the id that gate reads (ar-1380)
 //! sheet    the row on its board's one open decision sheet (sheet.rs), recommended as row-state's `rec` says
+//!          (a row in `## Waiting` whose gate can never clear too, its dead gates coming off in the same write)
 //! gate     the row tagged with the gate its waits skip named
 //! ungate   each #after/ on a row dropped or never filed comes off, or, where the dropped row's work moved to
 //!          open rows, the row is gated on those instead (movedgates.rs); each dead #outbox/<slug> is swapped for
@@ -195,7 +196,28 @@ fn moves(board: &Value, report: &Value) -> Vec<Move> {
             item,
         });
     }
+    out.extend(report.at("waiting").items().iter().filter_map(stuck));
     out
+}
+
+/// The sheet move row-state gave a row in `## Waiting` whose gate can never clear (a Waiting row has
+/// no other move). It carries its own profile and text, since route's board read leaves Waiting out.
+fn stuck(rec: &Value) -> Option<Move> {
+    if key_text(rec, "move") != "sheet" || key_text(rec, "key").is_empty() {
+        return None;
+    }
+    Some(Move {
+        mv: "sheet".into(),
+        prof: key_text(rec, "profile"),
+        project: key_text(rec, "project"),
+        id: key_text(rec, "key"),
+        gate: key_text(rec, "gate"),
+        rec: key_text(rec, "rec"),
+        item: "-".into(),
+        gated: false,
+        why: key_text(rec, "why").replace(['\t', '\n', '\x1f'], " "),
+        raw: bare(&key_text(rec, "raw")),
+    })
 }
 
 /// A row's text with no checkbox, no trailing comment and no trailing space.
@@ -279,8 +301,9 @@ impl Run {
                     profile: &m.prof,
                     project: p,
                 };
+                let old = if m.gate == "-" { "" } else { m.gate.as_str() };
                 self.sheets
-                    .join(at, id, &m.rec, &text, &self.board, "")
+                    .join(at, id, &m.rec, &text, &self.board, old)
                     .then_some(())
                     .ok_or(format!("{p} {id} did not join its board's decision sheet"))
             }
@@ -492,6 +515,29 @@ mod tests {
             m[2].why,
             "the story row of open item ar-5, which has no row"
         );
+    }
+
+    #[test]
+    fn a_stuck_waiting_row_is_a_sheet_move_with_its_own_text_and_gates() {
+        let report = json::parse(
+            r#"{"rows":[],"waiting":[
+            {"project":"p","key":"w-1","group":"stuck","move":"sheet","rec":"sheet","gate":"ask/k1 after/x","why":"dead","profile":"bnb","raw":"- [ ] old <!-- id:w-1 -->"},
+            {"project":"p","key":"w-2","group":"next"}]}"#,
+        )
+        .unwrap();
+        let m = moves(&board(), &report);
+        assert_eq!(m.len(), 1);
+        let m = &m[0];
+        assert_eq!(
+            (
+                m.mv.as_str(),
+                m.id.as_str(),
+                m.gate.as_str(),
+                m.raw.as_str()
+            ),
+            ("sheet", "w-1", "ask/k1 after/x", "old")
+        );
+        assert_eq!((m.prof.as_str(), m.rec.as_str()), ("bnb", "sheet"));
     }
 
     #[test]

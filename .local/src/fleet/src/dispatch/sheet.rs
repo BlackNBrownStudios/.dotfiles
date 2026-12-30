@@ -259,8 +259,8 @@ fn agent_row(prof: &str, p: &str) -> BoardRow {
 /// Gate the row on `g`, `old` off in the same write; false when the board will not.
 fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
     let mut w = vec!["tag", "--add", g];
-    if !old.is_empty() && old != g {
-        w.extend(["--remove", old]);
+    for o in old.split_whitespace().filter(|o| *o != g) {
+        w.extend(["--remove", o]);
     }
     w.push(id);
     closers::notes(&agent_row(prof, p), &w, &Opt::silent()).ok()
