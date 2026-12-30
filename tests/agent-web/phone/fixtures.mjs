@@ -101,7 +101,12 @@ const qItem = (i, state, o = {}) => ({ slug: `${pick(SLUGS, i)}-${i}`, title: sh
 const qRow = (it, stage, o = {}) => ({ key: it.slug, stage, title: it.title, project: it.project, priority: it.priority, source: it.source, account: it.account, pr: it.pr, in: it.timing.in_state, run: it.timing.run, detail: it, ...o });
 const queue = (() => {
   const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qRow(qItem(i, "queued", { start: i + 1 }), "queued", { order: i + 1 })), table: QUEUE_BAR }, "flow/state");
-  return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], table: p.table, rows: p.rows, all: QUEUE_BAR.total, stuck: 0, only: "", needs_you: 6, sel: null };
+  // Up next's `qt` table as hub_core::flow::items describes it: its start order first, each row
+  // keyed by its item and draggable (its own order, page 1, no search).
+  const cols = [{ key: "order", name: "#", num: true }, { key: "title", name: "title", flex: 20 }, { key: "project", name: "project" }, { key: "priority", name: "priority" }, { key: "in", name: "waited", num: true }, { key: "lands", name: "lands" }];
+  const cells = (r) => [{ v: String(r.order) }, { v: r.title.text }, { v: r.project, href: `#projects/${r.project}` }, { v: r.priority, ...(r.priority === "urgent" ? { tone: "warn" } : {}) }, { v: `${r.in}m` }, { v: "no estimate", tone: "dim" }];
+  const qt = { kind: "table", pre: "", id: "qt", hint: "search, or project:dotfiles kind:fix -acct:k1", view: p.table, cols, rows: p.rows.map((r) => ({ key: r.key, drag: true, cells: cells(r) })) };
+  return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], page: [{ id: "state", parts: [qt] }], rows: p.rows, all: QUEUE_BAR.total, stuck: 0, only: "", needs_you: 6, sel: null };
 })();
 // The agent board's panel: /api/tasks/backlog (preset `stage:backlog owner:agent -state:doing`), the agent
 // board's open rows with fleet-dispatch's ranking joined on, the first page of rows on the shared table.

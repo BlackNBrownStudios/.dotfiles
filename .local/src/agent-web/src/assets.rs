@@ -717,32 +717,6 @@ mod tests {
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
-        // Each picked state's columns are real task list columns (`#` is quoted in the map): the
-        // rows are `tasks::Row`s (`/api/tasks/<stage>`).
-        use hub_core::table::Row;
-        for (sec, key) in [
-            ("ready", "ready"),
-            ("held", "held"),
-            ("running", "running"),
-            ("on a PR", "\"on a PR\""),
-            ("done", "done"),
-        ] {
-            let head = format!("  {key}: {{");
-            let line = js
-                .lines()
-                .find(|l| l.starts_with(&head))
-                .unwrap_or_else(|| panic!("no Q_COLS row for {sec}"));
-            let keys: Vec<&str> = line[head.len()..]
-                .split(": [")
-                .filter_map(|p| p.rsplit([' ', '{']).next())
-                .map(|k| k.trim_matches('"'))
-                .filter(|k| !k.is_empty() && !k.contains(']') && !k.contains('}'))
-                .collect();
-            assert!(keys.contains(&"title"), "{sec}: {keys:?}");
-            for key in keys {
-                assert!(hub_core::tasks::Row::COLUMNS.contains(&key), "{sec}: {key}");
-            }
-        }
     }
 
     #[test]
