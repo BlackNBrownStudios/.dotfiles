@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# remote-build-guard.py: a cargo or rustc build sent to a fleet worker over ssh, or run here on a host whose
+# remote-build-guard.py: a session compiles no Rust that its repo's pull request CI compiles (2026-12-30); elsewhere a cargo or rustc build sent to a fleet worker over ssh, or run here on a host whose
 # user slice is capped, is sent to build-run (epic ar-1282, ar-11404). Pure command parsing: the roster and
 # the cgroup tree are stubs and nothing reaches a host.
 
@@ -25,7 +25,7 @@ SH
 
 capped() { echo 21474836480 >"$BUILD_CGROUP/user.slice/user-$(id -u).slice/memory.max"; }
 
-at() { jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/tmp", tool_input:{command:$c}}' | python3 "$HOOKS/${2:-remote-build-guard}.py"; }
+at() { jq -nc --arg c "$1" --arg d "${CWD:-/tmp}" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$HOOKS/${2:-remote-build-guard}.py"; }
 
 denied() { assert_success; assert_output --partial '"deny"'; assert_output --partial 'remote-build-guard:'; }
 allowed() { assert_success; assert_output ''; }
@@ -110,6 +110,51 @@ allowed() { assert_success; assert_output ''; }
     run at "$c"
     allowed
   done
+}
+
+# ci_checkout: a checkout whose pull request workflow runs cargo, at $CI
+ci_checkout() {
+  CI="$BATS_TEST_TMPDIR/ci"
+  mkdir -p "$CI/.git" "$CI/.github/workflows" "$CI/src/deep"
+  printf 'on:\n  pull_request:\njobs:\n  rust:\n    steps:\n      - run: cargo test\n' >"$CI/.github/workflows/tests.yml"
+}
+
+@test "the 2026-12-30 builds are denied where CI compiles them, filtered or under build-run too, and the deny sends them to the PR" {
+  ci_checkout
+  run at "cd $CI/src/deep && timeout 590 cargo clippy -p fleet --all-targets -- -D warnings"
+  denied
+  assert_output --partial '`cargo clippy`'
+  assert_output --partial 'open the PR'
+  refute_output --partial 'Put build-run'
+  local c
+  for c in "cargo check --tests" "nice cargo build --release -p fleet" "cargo test -p fleet --lib store_sync::" "cargo test --no-run" \
+    "cargo run --bin x" "cargo nextest run a" "~/.local/bin/build-run cargo test a" "timeout 590 build-run cargo check" \
+    "bash -c 'cargo t'" "ssh hp-victus 'cd ~/.worktrees/none && ~/.local/bin/build-run cargo test'" "cargo install --path ."; do
+    CWD="$CI/src" run at "$c"
+    denied
+    assert_output --partial 'open the PR'
+  done
+  run at "cargo test --manifest-path $CI/src/Cargo.toml"
+  denied
+}
+
+@test "in such a checkout fmt, reads and a tool install pass, and so does a build where no pull request runs cargo (negative control)" {
+  ci_checkout
+  local c
+  for c in "cargo fmt" "cargo fmt --check" "cargo metadata" "cargo clippy-driver-x" "cargo install ripgrep" "rg 'cargo test' ." \
+    "git commit -m 'cargo test'" "cd /tmp && cargo test"; do
+    CWD="$CI/src" run at "$c"
+    allowed
+  done
+  printf 'on: push\njobs: {a: {steps: [{run: cargo build}]}}\n' >"$CI/.github/workflows/tests.yml"
+  CWD="$CI/src" run at "cargo test"
+  allowed
+}
+
+@test "this repo's own pull request CI is seen, so its crates are covered" {
+  CWD="$BATS_TEST_DIRNAME" run at "cargo check"
+  denied
+  assert_output --partial 'open the PR'
 }
 
 @test "with no roster to read the build passes: the guard fails open" {

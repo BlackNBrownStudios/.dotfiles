@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""PreToolUse(Bash) guard: a cargo or rustc build that would share a capped user slice goes through build-run.
+"""PreToolUse(Bash) guard: an agent session compiles no Rust that CI compiles; any other build goes through build-run.
+
+In a checkout whose pull request workflow runs cargo (rust_ci), every compiling cargo verb is denied, filtered or
+not, here or on a worker, under build-run or not: the push is the build. 2026-12-30: sessions' own `cargo clippy`,
+`check`, `build` and filtered `test` of the fleet crate held the workstation's 20 agent CPUs at 91% and load 54,
+while the PR's rust job ran the same in 4 to 9 minutes on the CI pool. The rest is for a repo with no such CI:
 
 2026-12-22 00:34-00:42 (epic ar-1282): sessions ran `ssh hp-victus '... nice cargo test ...'`. An ssh
 login has no memory cap of its own, so the builds filled the worker's 6G user slice and systemd-oomd
@@ -14,11 +19,12 @@ Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked
 that compiles, outside build-run; the workers are the roster's, `agent-core hosts list`. Also denied: the
 same build run here, when this host's user slice has a memory limit (build_slice in build-scope.sh, which
 BUILD_CGROUP points elsewhere for tests), since every session here shares that limit. Allowed: any other
-command, a build on a host with no slice limit (the workstation), a remote host that is not a worker. Not
+command, a build of a repo with no Rust CI on a host with no slice limit (the workstation), a remote host that is not a worker. Not
 covered: a build inside a script file or a heredoc sent to `ssh <worker> bash -s`, a script that runs cargo
 itself (`tests/rust.sh`), and a command built by a variable or $(...).
 Fail-open: any error allows the command.
 """
+import glob
 import json
 import os
 import shlex
@@ -44,10 +50,17 @@ LOCAL_MSG = (
     "`~/.local/bin/build-run {use} ...`, with any `cd` before it and no nice or systemd-run around it. It starts a "
     "build when the host has memory and build jobs for it and caps it."
 )
+CI_MSG = (
+    "remote-build-guard: `{what}` compiles what this repo's CI compiles, so no agent session runs it, here or on a "
+    "worker, filtered or not, under build-run or not. Commit, push and open the PR (a draft is fine): its rust jobs run "
+    "clippy and the tests off this machine. Read a red with `gh pr checks <N>` and `gh run view <run> --log-failed`, "
+    "fix and push again. `cargo fmt` and `cargo metadata` pass."
+)
 # A build's memory and jobs stay promised until build-run's command exits, so a program left running under it holds them.
 RUN_MSG = " Then start the built binary without build-run, which holds the build's memory and jobs until its command exits."
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
+SESSION_CWD = None  # the payload's cwd, read for a command that names a directory only the worker has
 
 
 def workers():
@@ -87,6 +100,36 @@ def build_verb(head, argv):
     return None
 
 
+def rust_ci(cwd):
+    """True when the checkout holding cwd has a workflow that runs cargo on a pull request."""
+    d = cwd if os.path.isdir(cwd) else SESSION_CWD
+    while d and not os.path.exists(os.path.join(d, ".git")):
+        d = os.path.dirname(d) if d != os.path.dirname(d) else None
+    if not d:
+        return False
+    for wf in glob.glob(f"{glob.escape(d)}/.[gf]*/workflows/*.y*ml"):
+        with open(wf, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if "pull_request" in text and "cargo" in text:
+            return True
+    return False
+
+
+def ci_build(head, argv, cwd):
+    """The deny reason for a build CI runs instead, build-run's included, or None."""
+    if head == "build-run":
+        argv = wrapped(argv)
+        head = argv[0].rsplit("/", 1)[-1] if argv else ""
+    what = build_verb(head, argv)
+    if not what or what == "cargo install" and "--path" not in argv:
+        return None  # a tool from a registry is no CI job's build
+    for flag, value in zip(argv, argv[1:] + [""]):
+        if flag.startswith("--manifest-path"):
+            manifest = flag.partition("=")[2] or value
+            cwd = os.path.dirname(os.path.join(cwd, os.path.expanduser(manifest))) or cwd
+    return CI_MSG.format(what=what) if rust_ci(cwd) else None
+
+
 def slice_cap_gib():
     """This host's user slice memory limit in GiB, as build_slice reads it (the login user's slice, else the
     container's own cgroup), or None with no limit."""
@@ -106,7 +149,7 @@ def remote_build(head, argv, env, cwd):
     """The build a remote simple command runs outside build-run, or None."""
     if head in WRAPPERS:
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, remote_build)
-    return build_verb(head, argv) or ssh_build(head, argv, env, cwd)
+    return ci_build(head, argv, cwd) or build_verb(head, argv) or ssh_build(head, argv, env, cwd)
 
 
 def ssh_build(head, argv, env, cwd):
@@ -122,7 +165,7 @@ def ssh_build(head, argv, env, cwd):
         return None
     what = remote and FORGE.reason(remote, cwd, remote_build)
     if not what or what.startswith("remote-build-guard:"):
-        return what or None  # a nested ssh names its own host
+        return what or None  # CI's build on any host, or a nested ssh that names its own
     name = host.split("@")[-1].removesuffix("-lan")
     if name not in workers():
         return None
@@ -134,6 +177,9 @@ def session_build(head, argv, env, cwd):
     """The deny reason for one simple command a session runs: a build sent to a worker, or one run here."""
     if head in WRAPPERS:
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, session_build)
+    ci = ci_build(head, argv, cwd)
+    if ci:
+        return ci
     what = build_verb(head, argv)
     if not what:
         return ssh_build(head, argv, env, cwd)
@@ -147,12 +193,13 @@ def session_build(head, argv, env, cwd):
 def decide(data):
     # gate: hook-remote-build-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE
+    global FORGE, SESSION_CWD
     cmd = hooklib.bash_command(data, ("cargo", "rustc"))
     if not cmd:
         return None
     FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, hooklib.cwd_of(data), session_build)
+    SESSION_CWD = hooklib.cwd_of(data)
+    return FORGE.reason(cmd, SESSION_CWD, session_build)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 # shell-test-harness's metadata.replaces rows, read from the real SKILL.md through hand_methods.py:
 # in an agent session in any repo, a test-suite run on the workstation (make test targets,
 # test-files with no single unquoted file, a bats or run-bats.sh run over a directory, a glob, -r or no file at all, the
-# harness's docker.sh and rust.sh, cargo test with no filter, a whole vitest, jest or pytest run) is
+# harness's docker.sh and rust.sh, a whole vitest, jest or pytest run) is
 # denied and pointed at the PR's CI, and so is a whole-tree lint in a dotfiles checkout; one named test file, lint of the changed files, the picker, a build, a search and
 # quoted text naming the forms pass (a bats file named through a variable or a substitution is one file, ar-11898), and so does every run in playtest-bot, which has no pre-merge CI. A human
 # terminal never reaches the hook, so there is nothing of it to test here (epic ar-4846).
@@ -44,9 +44,7 @@ SUITES=(
   'sh -x tests/rust.sh' 'tests/fleet-agent-smoke.sh img' '~/.dotfiles/tests/docker.sh'
   'cd tests && ./rust.sh' 'cd tests && ./docker.sh test-container' 'cd tests && ./fleet-agent-smoke.sh' 'tests/rust-crates.sh' 'cd tests && ./rust-crates.sh'
   'tests/ci-uncovered.sh' 'bash tests/ci-uncovered.sh' 'cd tests && ./ci-uncovered.sh'
-  'cargo test' 'cargo test --release' 'cargo +stable test' 'cargo test -p hub-core' 'cargo test --workspace'
-  'cargo test -- --nocapture' 'cargo nextest run' 'cargo test 2>&1 | tail' 'cargo test --lib'
-  'cd .local/src/notes-cli && cargo test --release'
+ 
   'vitest' 'vitest run' 'pnpm vitest run' 'npx vitest run --project x' 'pnpm exec vitest' 'npx jest --ci'
   'vitest run src/**/*.test.ts' 'vitest run --config vitest.config.ts' 'vitest run src/a.test.ts src/'
   'npx jest src/__tests__/foo.js src' 'bats tests/unit/a.bats tests/unit'
@@ -58,8 +56,7 @@ ONE_FILE=(
   'bats tests/unit/a.bats' 'tests/vendor/bats-core/bin/bats tests/unit/a.bats' 'tests/run-bats.sh tests/unit/a.bats'
   'bats -f name tests/unit/a.bats 2>&1 | tail -20' '~/.dotfiles/tests/run-bats.sh tests/unit/a.bats'
   '(cd tests; ./run-bats.sh unit/a.bats)' 'make -C tests test-files FILES=unit/a.bats'
-  'make FILES=unit/a.bats -C tests test-files' 'cargo test -p hub-core jobs::local' 'cargo test parse_row'
-  'cargo test --test integ_x' 'cargo test -p hub -- name' 'cargo test --no-run' 'cargo test -p hub "a name"'
+  'make FILES=unit/a.bats -C tests test-files'
   'vitest run src/a.test.ts' 'pnpm vitest run apps/x/src/a.spec.tsx' 'npx jest src/__tests__/foo.js'
   'pytest tests/test_a.py' 'pytest tests/test_a.py::test_b -q' 'python -m pytest lab/tests/test_ml.py'
   'bats -f "a name" --jobs 4 tests/unit/a.bats > /tmp/out 2>&1' 'pytest -k foo tests/test_a.py -x --tb=short'
@@ -73,7 +70,7 @@ ONE_FILE=(
 LINT_AND_OTHER=(
   'tests/lint.sh --changed' 'tests/lint.sh --only a.sh b.sh' 'tests/docker.sh --image' 'make -C tests bootstrap'
   'make -C tests help' 'make -C tests clean' 'make -C tests' 'make build' 'tests/pr-files.sh unit origin/main'
-  'cargo build --release' 'cargo check' 'cargo clippy --tests' 'ls tests/unit/*.bats' 'grep -rn bats tests'
+  'ls tests/unit/*.bats' 'grep -rn bats tests'
   'rg -n docker.sh .' 'rg test-pr .' 'git log --grep test' 'git diff tests/run-bats.sh' 'vim tests/unit/x.bats'
   'echo make test' 'git commit -m "make -C tests test-pr is denied"' $'cat <<EOF\nbats tests/unit\nEOF'
   'gh pr checks 12' 'cat ~/.dotfiles/tests/run-bats.sh' 'rg bats ~/.dotfiles/tests'
@@ -90,7 +87,7 @@ LINT_AND_OTHER=(
 }
 
 # One suite run per row: the cwd decides only `where`, so the other repos need not repeat them all.
-ONE_PER_ROW=('make -C tests test-pr' 'make test-files' 'bats tests/unit' 'tests/docker.sh' 'cargo test' 'vitest run' 'pytest')
+ONE_PER_ROW=('make -C tests test-pr' 'make test-files' 'bats tests/unit' 'tests/docker.sh' 'vitest run' 'pytest')
 
 @test "a test-suite run is denied in any repo, the private overlay and another repo included" {
   run expect deny "$WT" "${SUITES[@]}"
@@ -184,7 +181,7 @@ LINT_TREE=(
 @test "negative control: playtest-bot, with no pre-merge CI, keeps its local suite run" {
   local w
   for w in /home/u/dev/bnb/playtest-bot /home/u/.worktrees/playtest-bot-agent-2; do
-    run expect allow "$w" 'cargo test --locked' 'make test' 'bats tests'
+    run expect allow "$w" 'make test' 'bats tests'
     assert_success
   done
 }
