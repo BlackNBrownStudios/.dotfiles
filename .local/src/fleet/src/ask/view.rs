@@ -178,7 +178,7 @@ pub fn judge_line(a: &Ask) -> String {
         )
     });
     let mut what = match j {
-        "human" => "deferred".to_string(),
+        "human" => assumes.map_or("deferred".into(), |a| format!("deferred, {a}")),
         "take-recommend" if live => "answered".into(),
         "take-recommend" => {
             assumes.unwrap_or_else(|| "would take the recommendation, type not proven".into())
@@ -768,6 +768,11 @@ mod tests {
         assert_eq!(
             judge_line(&a("status: pending\njudge: answer:go\nassume_answer: go\nassume_at: 2026-12-10T13:05:00Z\n")),
             "Judge: assumes \"go\" at 13:05 unless you reply"
+        );
+        // A deferral armed by a grace row (GRACE_RULES, ar-8710) says when it takes the recommendation.
+        assert_eq!(
+            judge_line(&a("status: pending\njudge: human\njudge_rule: knowledge\nassume_answer: fix\nassume_at: 2026-12-10T13:05:00Z\n")),
+            "Judge: deferred, assumes \"fix\" at 13:05 unless you reply (knowledge)"
         );
         assert_eq!(
             judge_line(&a("judge: error\njudge_reason: the call failed\n")),

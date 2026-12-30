@@ -180,9 +180,9 @@ fn named_want(ask: &Ask, want: &str) -> String {
     let want_l = want.to_lowercase();
     let wrapped = format!("+{want_l}+");
     let opts = options(ask);
-    // A decision sheet's line or project gate is no option, so no answer picks it: answered, it
-    // reads dead and fleet-dispatch settles it. Only on an ask whose options leave the word out.
-    if want_l == "line" || want_l == "project" {
+    // A decision sheet's line gate is no option, so no answer picks it: answered, it reads dead and
+    // fleet-dispatch settles it. Only on an ask whose options leave the word out.
+    if want_l == "line" {
         let words: Vec<String> = opts.iter().map(|o| option_word(o).to_lowercase()).collect();
         if words.iter().any(|w| !w.is_empty()) && !words.contains(&want_l) {
             return format!("answered {}, not {want}", said());

@@ -1,13 +1,8 @@
 //! Dispatch's reads of its record logs, decided in jq until P130: the verdicts still in force and
 //! the hour's moves and starts.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! latest-verdicts --file F --tries N --skip-cut C   the newest usable verdict of each row in force in the verdicts file F, one JSON line each (the bats helper latest_verdicts; C is epoch seconds or empty)
 
-use super::op::{lines, Ops};
 use super::runnow::slurp;
 use crate::queue::rowtries::{failed_since_clear, tries_left};
-use fleet_base::call::{need, whole};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 
@@ -15,7 +10,7 @@ fn verdict_is(v: &Value, word: &str) -> bool {
     v.at("verdict").as_str() == Some(word)
 }
 
-/// The records in force (`tries`, `skip_cut`) of one row's records in file order: a run of
+/// `in_force`: one row's records in file order: a run of
 /// `tries` failures since the last `cleared` (or one marked `hold`) holds the row on the newest;
 /// else the records after the last failure, less the skips past `skip_cut`'s age that a human lane
 /// or a missing `at` does not exempt.
@@ -58,7 +53,7 @@ fn in_force<'a>(
     Ok(out)
 }
 
-/// The lines of the file that are JSON objects, grouped by
+/// `latest_verdicts`: the lines of the file that are JSON objects, grouped by
 /// project, owner and key; of each group's records in force, the last that is no error, else the
 /// last of them.
 pub fn latest_verdicts(
@@ -137,23 +132,6 @@ pub fn hour_events(events: &[Value], since: i64, reap: &str) -> (Vec<String>, Op
     }
     (out, None)
 }
-
-pub(crate) const OPS: &Ops = &[(
-    "latest-verdicts",
-    &["--file", "--tries", "--skip-cut"],
-    0,
-    |c| {
-        let text = c.read_file("verdicts", need(c, "--file")?)?;
-        let cut = match need(c, "--skip-cut")? {
-            "" => None,
-            n => Some(
-                n.parse()
-                    .map_err(|_| "latest-verdicts: --skip-cut is no number".to_string())?,
-            ),
-        };
-        lines(latest_verdicts(&text, whole(c, "--tries")?, cut)?)
-    },
-)];
 
 /// The values jq read before a text stopped being JSON, and whether it did.
 pub(super) fn slurp_lenient(text: &str) -> (Vec<Value>, bool) {

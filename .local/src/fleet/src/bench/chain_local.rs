@@ -147,9 +147,9 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     format!("copy_stock_over={over}\nfn_over_cap={caps}\n")
 }
 
-/// The dups command's answer (BENCH_DUPS_CMD, words split on blanks), none when it fails or
-/// cannot start.
-pub fn dups(cmd: &str) -> Option<String> {
+/// A count command's answer (BENCH_DUPS_CMD, BENCH_BASH_LEFT_CMD; words split on blanks), none when
+/// it fails or cannot start.
+pub fn command_text(cmd: &str) -> Option<String> {
     let mut words = cmd.split_whitespace();
     let prog = words.next()?;
     let out = fleet_base::output(
@@ -162,6 +162,21 @@ pub fn dups(cmd: &str) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// bash_left and its note from `lint-port-ratchet.py --bash-left`'s answer (tests/lint-port-ratchet.py
+/// holds the one definition of a bash code line): its `bash_left=` line when that is a whole number,
+/// and its `bash_left_note=` line; `bash_left=?` alone when the command failed or printed no count.
+pub fn bash_left_lines(text: Option<&str>) -> String {
+    let text = text.unwrap_or_default();
+    let line = |key: &str| records(text).find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
+    match line("bash_left") {
+        Some(n) if agent_core::digits(n) => match line("bash_left_note") {
+            Some(note) => format!("bash_left={n}\nbash_left_note={note}\n"),
+            None => format!("bash_left={n}\n"),
+        },
+        _ => "bash_left=?\n".into(),
+    }
 }
 
 /// The FAIL lines of the last notes doctor run that doctor_fail counts, as written. A stage-gate
@@ -331,6 +346,24 @@ mod tests {
         assert!(local_figures(&l(Some(doc))).starts_with("doctor_fail=4\ndup_pairs="));
         assert!(local_figures(&l(Some(""))).starts_with("doctor_fail=0\n"));
         assert!(local_figures(&l(None)).starts_with("doctor_fail=?\n"));
+    }
+
+    #[test]
+    fn bash_left_takes_the_count_and_its_note_and_reads_unread_as_a_question_mark() {
+        let out = "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\nunmarked 9 a.sh\n";
+        assert_eq!(
+            bash_left_lines(Some(out)),
+            "bash_left=37952\nbash_left_note=start 70281 on 2026-12-17; 2 bash files\n"
+        );
+        assert_eq!(bash_left_lines(Some("bash_left=5\n")), "bash_left=5\n");
+        for unread in [
+            None,
+            Some(""),
+            Some("bash_left=\n"),
+            Some("bash_left=1.5\nbash_left_note=x\n"),
+        ] {
+            assert_eq!(bash_left_lines(unread), "bash_left=?\n", "{unread:?}");
+        }
     }
 
     #[test]

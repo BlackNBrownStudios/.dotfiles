@@ -3,13 +3,8 @@
 //! `row:` to that row on its project's roadmap, which gives the size, the weight and the kind (the
 //! item's own `type:` when no row is found). A size is calibrated at `min` or more items with
 //! work_min; its measured weight is its median work over the median of the calibrated weight-1
-//! size with the most items. Percentiles are nearest rank. `bands` is the median work of each #pts
-//! band (s, m, l: notes-cli epics::POINTS) over the items closed ok in the last `bdays` days whose
-//! row carries #pts (a bare #size/ tag is not scored by the size rubric, and most closes have only
-//! that), and whether they climb: inverted when l is not slower than m or m not slower than s (a
-//! tie counts), each pair read only when both its bands have `min` items; thin when no pair is out
-//! of order but a band is under that. The size rubric's minutes (.config/inbox-size/rubric.md) are
-//! provisional on that order. Each prints what the jq it replaced printed, byte for byte.
+//! size with the most items. Percentiles are nearest rank. Each prints what the jq it replaced
+//! printed, byte for byte.
 
 use super::kpi::{dash, round_to};
 use fleet_base::clock::epoch;
@@ -23,12 +18,11 @@ type R<T> = Result<T, String>;
 pub struct Inputs {
     pub now: i64,
     pub days: i64,
-    pub bdays: i64,
     /// BENCH_SIZES_MIN
     pub min: i64,
-    /// The done queue items, the earlier of the two windows back.
+    /// The done queue items over the window.
     pub items: Vec<Value>,
-    /// `<project>:<id>` to the row's size, weight, kind and, when it has one, pts.
+    /// `<project>:<id>` to the row's size, weight and kind.
     pub rows: HashMap<String, Value>,
 }
 
@@ -58,15 +52,12 @@ pub fn roadmap(project: &str, out: &str, into: &mut HashMap<String, Value>) {
                 _ => return,
             };
             for r in rows {
-                let Value::Obj(kv) = r else { return };
-                let mut row = vec![
+                let Value::Obj(_) = r else { return };
+                let row = vec![
                     ("size", r.at("size").clone()),
                     ("weight", r.at("weight").clone()),
                     ("kind", r.at("kind").clone()),
                 ];
-                if kv.iter().any(|(k, _)| k == "pts") {
-                    row.push(("pts", r.at("pts").clone()));
-                }
                 into.insert(format!("{project}:{}", r.at("id").text()), Value::obj(row));
             }
         }
@@ -100,9 +91,7 @@ pub fn fetch(cmd: &str, items: &[Value]) -> HashMap<String, Value> {
 /// A done item as the jq's `$read` holds it.
 struct Row {
     fin: f64,
-    ok: bool,
     size: Value,
-    pts: Value,
     weight: Value,
     kind: Value,
     landed: bool,
@@ -160,9 +149,7 @@ fn read(i: &Inputs) -> R<Vec<Row>> {
         let span = |a: Option<i64>| Some((finished? - a?) as f64);
         out.push(Row {
             fin: finished.unwrap_or(0) as f64,
-            ok: item.at("status") == &super::vals::s("ok"),
             size: r.or("size", &super::vals::s("")).clone(),
-            pts: r.at("pts").clone(),
             weight: r.at("weight").clone(),
             kind: if kind == super::vals::s("") {
                 super::vals::s("untyped")
@@ -313,76 +300,9 @@ fn kind_rows(all: &[&Row]) -> Vec<Value> {
     kinds.into_iter().map(|(_, _, row)| row).collect()
 }
 
-/// The bands: the item count and median work of each #pts band over the ok closes since `bsince`.
-fn band_stats(read: &[Row], bsince: f64) -> Vec<(&'static str, (usize, Value))> {
-    let bt: Vec<&Row> = read
-        .iter()
-        .filter(|r| r.fin >= bsince && r.ok && r.work.is_some() && r.pts != Value::Null)
-        .collect();
-    ["s", "m", "l"]
-        .iter()
-        .map(|k| {
-            let w: Vec<&Value> = bt
-                .iter()
-                .filter(|r| r.size == super::vals::s(k))
-                .filter_map(|r| r.work.as_ref())
-                .collect();
-            (*k, (w.len(), pct(w, 50)))
-        })
-        .collect()
-}
-
-/// The bands object: each band, the window, the thin and inverted ones and the status.
-fn bands_obj(i: &Inputs, b: &[(&'static str, (usize, Value))]) -> Value {
-    let min = i.min as f64;
-    let of = |k: &str| &b.iter().find(|(x, _)| *x == k).expect("a band").1;
-    let enough = |k: &str| of(k).0 as f64 >= min;
-    let thin: Vec<&str> = ["s", "m", "l"].into_iter().filter(|k| !enough(k)).collect();
-    let out_of_order: Vec<String> = [("s", "m"), ("m", "l")]
-        .into_iter()
-        .filter(|(lo, hi)| {
-            enough(lo) && enough(hi) && json::cmp(&of(hi).1, &of(lo).1) != Ordering::Greater
-        })
-        .map(|(lo, hi)| format!("{hi} not slower than {lo}"))
-        .collect();
-    let has_pts = i.rows.values().any(|r| r.get("pts").is_some());
-    let status = if !i.rows.is_empty() && !has_pts {
-        "unreadable"
-    } else if !out_of_order.is_empty() {
-        "inverted"
-    } else if !thin.is_empty() {
-        "thin"
-    } else {
-        "ok"
-    };
-    let mut bands: Vec<(&str, Value)> = b
-        .iter()
-        .map(|(k, (n, p50))| {
-            (
-                *k,
-                Value::obj(vec![("n", Value::Num(*n as f64)), ("p50", p50.clone())]),
-            )
-        })
-        .collect();
-    bands.extend([
-        ("days", Value::Num(i.bdays as f64)),
-        (
-            "thin",
-            Value::Arr(thin.iter().map(|k| super::vals::s(k)).collect()),
-        ),
-        (
-            "out_of_order",
-            Value::Arr(out_of_order.iter().map(|k| super::vals::s(k)).collect()),
-        ),
-        ("status", super::vals::s(status)),
-    ]);
-    Value::obj(bands)
-}
-
 /// The sizes object, `Err` where its jq failed.
 pub fn report(i: &Inputs) -> R<Value> {
     let since = (i.now - i.days * 86400) as f64;
-    let bsince = (i.now - i.bdays * 86400) as f64;
     let read = read(i)?;
     let all: Vec<&Row> = read.iter().filter(|r| r.fin >= since).collect();
     let timed: Vec<&Row> = all.iter().copied().filter(|r| r.work.is_some()).collect();
@@ -400,63 +320,10 @@ pub fn report(i: &Inputs) -> R<Value> {
         ("sizes", Value::Arr(sizes)),
         ("unsized", Value::Num(unsized_n as f64)),
         ("kinds", Value::Arr(kind_rows(&all))),
-        ("bands", bands_obj(i, &band_stats(&read, bsince))),
     ]))
 }
 
-/// bands_line: the bands as the one scorecard and probe row.
-pub fn bands_line(j: &Value) -> String {
-    let bands = j.at("bands");
-    let b = |k: &str| {
-        let p50 = bands.at(k).at("p50");
-        let shown = if p50.truthy() { p50.text() } else { "-".into() };
-        format!("{k} {shown} min ({})", bands.at(k).at("n").text())
-    };
-    let status = bands.at("status").text();
-    let names = |k: &str| {
-        let v: Vec<String> = bands.at(k).items().iter().map(Value::text).collect();
-        v.join(", ")
-    };
-    let mut line = format!(
-        "- work p50 by #pts band, last {}d of closes: {}, {}, {}: ",
-        bands.at("days").text(),
-        b("s"),
-        b("m"),
-        b("l")
-    );
-    if status == "inverted" {
-        line += &format!("inverted, {}", names("out_of_order"));
-    }
-    if !bands.at("thin").items().is_empty() {
-        if status == "inverted" {
-            line += "; ";
-        }
-        line += &format!(
-            "too few to order {} (under {})",
-            names("thin"),
-            j.at("min_n").text()
-        );
-    }
-    match status.as_str() {
-        "ok" => line += "climbs",
-        "unreadable" => {
-            line += "unreadable, no roadmap row carries pts (the notes binary predates it)"
-        }
-        _ => {}
-    }
-    line + "\n"
-}
-
-/// `--check`'s exit: 0 for ok and thin, 1 for inverted, 2 for anything else.
-pub fn code(j: &Value) -> i32 {
-    match j.at("bands").at("status").as_str() {
-        Some("ok" | "thin") => 0,
-        Some("inverted") => 1,
-        _ => 2,
-    }
-}
-
-/// The size table, the band row and the kind table.
+/// The size table and the kind table.
 pub fn tables(j: &Value) -> String {
     let mut out = vec![
         "| Size | Weight | Items | Work p50 min | Work p75 min | Min per point | Measured weight |"
@@ -493,7 +360,6 @@ pub fn tables(j: &Value) -> String {
         j.at("unsized").text()
     ));
     let mut text: String = out.iter().map(|l| l.clone() + "\n").collect();
-    text += &bands_line(j);
     text += "\n| Kind | Done | Landed | Work p50 min | Cycle p50 h | Cycle p90 h | Lead p50 h |\n|---|---|---|---|---|---|---|\n";
     for k in j.at("kinds").items() {
         text += &format!(
@@ -560,7 +426,6 @@ mod tests {
         Inputs {
             now: T,
             days: 28,
-            bdays: 7,
             min: 2,
             items,
             rows,
@@ -571,7 +436,7 @@ mod tests {
         roadmap("ar", text, rows);
     }
 
-    const MAP: &str = r#"[{"rows":[{"id":"ar-1","size":"s","weight":1,"kind":"fix","pts":1},{"id":"ar-2","size":"m","weight":3,"kind":"feat","pts":5},{"id":"ar-3","size":"l","weight":8,"kind":"feat","pts":8}]}]"#;
+    const MAP: &str = r#"[{"rows":[{"id":"ar-1","size":"s","weight":1,"kind":"fix"},{"id":"ar-2","size":"m","weight":3,"kind":"feat"},{"id":"ar-3","size":"l","weight":8,"kind":"feat"}]}]"#;
 
     #[test]
     fn the_projects_are_the_ones_the_rows_name() {
@@ -583,42 +448,6 @@ mod tests {
         ];
         let p: Vec<String> = projects(&items).into_iter().collect();
         assert_eq!(p, ["ar", "game"]);
-    }
-
-    #[test]
-    fn the_bands_climb_or_say_why_not() {
-        let climbing = vec![
-            item("ar:ar-1", "10", "ok", 1),
-            item("ar:ar-1", "10", "ok", 2),
-            item("ar:ar-2", "30", "ok", 1),
-            item("ar:ar-2", "30", "ok", 2),
-            item("ar:ar-3", "90", "ok", 1),
-            item("ar:ar-3", "90", "ok", 2),
-        ];
-        let j = report(&inputs(climbing, MAP)).unwrap();
-        assert_eq!(j.at("bands").at("status").as_str(), Some("ok"));
-        assert_eq!(code(&j), 0);
-        assert_eq!(
-            bands_line(&j),
-            "- work p50 by #pts band, last 7d of closes: s 10 min (2), m 30 min (2), l 90 min (2): climbs\n"
-        );
-        let flat = vec![
-            item("ar:ar-1", "30", "ok", 1),
-            item("ar:ar-1", "30", "ok", 2),
-            item("ar:ar-2", "30", "ok", 1),
-            item("ar:ar-2", "30", "ok", 2),
-            item("ar:ar-3", "20", "ok", 1),
-        ];
-        let j = report(&inputs(flat, MAP)).unwrap();
-        assert_eq!(j.at("bands").at("status").as_str(), Some("inverted"));
-        assert_eq!(code(&j), 1);
-        assert!(bands_line(&j).ends_with(
-            "l 20 min (1): inverted, m not slower than s; too few to order l (under 2)\n"
-        ));
-        let no_pts = r#"[{"rows":[{"id":"ar-1","size":"s","weight":1,"kind":"fix"}]}]"#;
-        let j = report(&inputs(vec![item("ar:ar-1", "5", "ok", 1)], no_pts)).unwrap();
-        assert_eq!(code(&j), 2);
-        assert!(bands_line(&j).contains("unreadable, no roadmap row carries pts"));
     }
 
     #[test]
@@ -650,7 +479,7 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(
             rows["ar:ar-1"].to_json(),
-            r#"{"size":"s","weight":1,"kind":"fix","pts":1}"#
+            r#"{"size":"s","weight":1,"kind":"fix"}"#
         );
         let mut none = HashMap::new();
         roadmap("ar", "not json", &mut none);

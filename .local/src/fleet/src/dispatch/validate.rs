@@ -169,7 +169,7 @@ pub fn hash6(s: &str) -> String {
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
 pub fn plan_land_args(it: &Value) -> String {
     let (plan, ph) = (key_text(it, "plan"), key_text(it, "phases"));
-    if plan.is_empty() || ph.is_empty() || !ph.bytes().all(|b| b.is_ascii_digit()) {
+    if plan.is_empty() || ph.is_empty() || !crate::queue::plan::is_label(&ph) {
         return String::new();
     }
     let open: Vec<Value> = crate::plans::phase_list(&plan)

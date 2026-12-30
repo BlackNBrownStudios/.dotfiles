@@ -6,7 +6,7 @@
 //! The bash functions other bash still calls are one-line store wrappers over these ops
 //! (cli.rs routes each call to this table):
 //! item-tier --cleanup LIST < item        the queue item's tier: its text, its `tier<N>` tag, a harness project, else 1 (core.sh item_tier)
-//! policy-sig --policy FILE --doc FILE    the 12-hex sig of the judge policy and the capabilities doc's acts (row-facts.sh policy_sig)
+//! policy-sig                            the sig a verdict made now carries: the judge's policy and the capabilities doc's acts (the tests' fixture verdicts)
 
 use super::op::{item, Ops};
 use fleet_base::call::{emit as emit_line, need};
@@ -19,16 +19,16 @@ pub(super) const OPS: &Ops = &[
         emit_line(item_tier(&item(c)?, need(c, "--cleanup")?).to_string());
         Ok(0)
     }),
-    ("policy-sig", &["--policy", "--doc"], 0, |c| {
-        emit_line(policy_sig(
-            Path::new(need(c, "--policy")?),
-            Path::new(need(c, "--doc")?),
-        ));
-        Ok(0)
+    ("policy-sig", &[], 0, |_| match super::verbs::sig() {
+        Ok(sig) => {
+            emit_line(sig);
+            Ok(0)
+        }
+        Err(rc) => Ok(rc),
     }),
 ];
 
-/// verdicts.sh `cmd_verdicts`: each record as a compact JSON line with `plan: true` for a skip by one
+/// The `verdicts` verb: each record as a compact JSON line with `plan: true` for a skip by one
 /// of the space-separated `rules`.
 pub fn verdict_lines(rows: &[String], rules: &str) -> Vec<String> {
     let rules: Vec<&str> = rules.split(' ').filter(|r| !r.is_empty()).collect();
@@ -47,7 +47,7 @@ pub fn verdict_lines(rows: &[String], rules: &str) -> Vec<String> {
         .collect()
 }
 
-/// verdicts.sh `cmd_report`: two lines per record, sorted by the tab-joined fields as `sort` orders
+/// The `report` verb: two lines per record, sorted by the tab-joined fields as `sort` orders
 /// them: the verdict, size, tier, project, owner, area and key, then the reason on its own line,
 /// marked stale when the policy changed since a verdict that is not a failure was made.
 pub fn report_lines(rows: &[String], sig: &str) -> Vec<String> {
@@ -134,7 +134,7 @@ pub fn item_tier(it: &Value, cleanup: &str) -> u8 {
     }
 }
 
-/// row-facts.sh `policy_sig`: the 12-hex sig of the judge policy's text and then each of the
+/// `policy_sig`: the 12-hex sig of the judge policy's text and then each of the
 /// capabilities doc's acts as a `<key>: <act>` line; an unreadable file adds nothing.
 pub fn policy_sig(policy: &Path, doc: &Path) -> String {
     let mut data = std::fs::read(policy).unwrap_or_default();

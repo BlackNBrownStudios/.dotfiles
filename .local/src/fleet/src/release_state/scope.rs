@@ -1,5 +1,5 @@
-//! A project's registry facts as project-name.sh reads them for release-state: a scalar tracker
-//! field (`project_field`), its repo key and checkout (`project_repo_name`, `project_repo_path`),
+//! A project's registry facts as project-name.sh reads them for release-state, beyond what
+//! `project_map::Registry` answers itself (`field`, `repo_name`): its checkout (`project_repo_path`),
 //! and the tags it owns (`project_tag_scope`); and the release-cut lane's registry.
 
 use fleet_base::json::Value;
@@ -39,27 +39,6 @@ pub fn cut_rows() -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `project_field <p> <k>`: a scalar field of the project's tracker as `jq -r` prints it, empty
-/// for a missing, null, false, object or array value.
-pub fn field(reg: &Registry, proj: &str, key: &str) -> String {
-    match reg.tracker(proj).and_then(|t| t.get(key)) {
-        Some(v) if v.is_string() => v.as_str().unwrap_or_default().to_string(),
-        Some(v) if v.is_number() => v.to_string(),
-        Some(v) if v.as_bool() == Some(true) => "true".into(),
-        _ => String::new(),
-    }
-}
-
-/// `project_repo_name <p>`: the tracker's `repo`, else the project's own name.
-pub fn repo_name(reg: &Registry, proj: &str) -> String {
-    reg.tracker(proj)
-        .and_then(|t| t.get("repo"))
-        .and_then(|r| r.as_str())
-        .filter(|r| !r.is_empty())
-        .unwrap_or(proj)
-        .to_string()
-}
-
 /// `project_repo_path <p>`: the checkout path the registry gives the project's repo, empty when
 /// none names it.
 pub fn repo_path(reg: &Registry, proj: &str) -> String {
@@ -82,7 +61,7 @@ pub fn tag_scope(reg: &Registry, proj: &str) -> Option<Scope> {
     if !super::tags::has_git(&repo) {
         return None;
     }
-    let name = repo_name(reg, proj);
+    let name = reg.repo_name(proj).to_string();
     let builds = build_tags(reg, proj);
     let not: Vec<String> = reg
         .trackers()
@@ -91,7 +70,7 @@ pub fn tag_scope(reg: &Registry, proj: &str) -> Option<Scope> {
         .flat_map(|k| build_tags(reg, k))
         .map(|g| format!("!{g}"))
         .collect();
-    let mut glob = field(reg, proj, "tagGlob");
+    let mut glob = reg.field(proj, "tagGlob");
     if !glob.is_empty() && !not.is_empty() {
         glob = format!("{glob} {}", not.join(" "));
     }

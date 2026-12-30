@@ -396,7 +396,7 @@ impl Land {
     /// A row to be on the agent board of the item's project; none for a project with no board, which has no row for a
     /// release to read.
     fn agent_board(&self) -> Option<Row> {
-        let reg = super::place::registry()?;
+        let reg = crate::registry()?;
         let board = reg.board(&self.c.of("project"))?;
         let lab = reg.tracker(&board).and_then(|t| t.get("lab"));
         Some(Row {

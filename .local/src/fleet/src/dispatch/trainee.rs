@@ -1,41 +1,13 @@
-//! What a trainee run is made of: an item's points, the kind of no-diff a run declared, the order
-//! the floor walks the trainee harnesses in, a run's brief and the pairs a route offers. Which rows
-//! a run takes is trainee_gate's; its verbs are trainee_verbs'.
+//! What a trainee run is made of: the kind of no-diff a run declared, the order the floor walks the
+//! trainee harnesses in, a run's brief and the pairs a route offers. Which rows a run takes is
+//! trainee_gate's; its verbs are trainee_verbs'.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
 
 use super::op::{json_of, lines, Ops};
-use fleet_base::ere::word_char;
 use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashMap};
-
-/// The item's points: its board row's now (`points`, which runnable joins from the board), else the
-/// #pts/N its task was queued with (any case, the digits ending at a non-word character), or none.
-/// The row is the one size store: a row sized after it was queued kept its item off every trainee.
-pub fn points(it: &Value) -> Option<String> {
-    let p = it.at("points").text();
-    if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(p);
-    }
-    let task = match it.at("task") {
-        Value::Str(t) => t.as_str(),
-        v if !v.truthy() => "",
-        _ => return None,
-    };
-    let low = task.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = low[from..].find("#pts/") {
-        let start = from + i + 5;
-        let n = task[start..].bytes().take_while(u8::is_ascii_digit).count();
-        let next = task[start + n..].chars().next();
-        if n > 0 && !next.is_some_and(word_char) {
-            return Some(task[start..start + n].to_string());
-        }
-        from = start;
-    }
-    None
-}
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,
 /// that line's bytes; the trainee brief): already-fixed, blocked, or other for a line whose first word
@@ -190,31 +162,6 @@ mod tests {
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
-    }
-
-    #[test]
-    fn points_read_the_row_then_the_task_tag() {
-        assert_eq!(
-            points(&v(r##"{"points":3,"task":"x #pts/8"}"##)).as_deref(),
-            Some("3")
-        );
-        assert_eq!(points(&v(r##"{"points":"5"}"##)).as_deref(), Some("5"));
-        assert_eq!(
-            points(&v(r##"{"points":null,"task":"fix #PTS/13 now"}"##)).as_deref(),
-            Some("13")
-        );
-        assert_eq!(
-            points(&v(r##"{"task":"#pts/2_ then #pts/7-"}"##)).as_deref(),
-            Some("7")
-        );
-        assert_eq!(
-            points(&v(r##"{"task":"end #pts/21"}"##)).as_deref(),
-            Some("21")
-        );
-        // NEGATIVE CONTROL: a tag glued to a word, a bare tag and a fraction carry no points
-        assert_eq!(points(&v(r##"{"task":"#pts/3x #pts/ #pts/"}"##)), None);
-        assert_eq!(points(&v(r##"{"points":2.5}"##)), None);
-        assert_eq!(points(&Value::Null), None);
     }
 
     #[test]

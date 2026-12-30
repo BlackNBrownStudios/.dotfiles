@@ -24,7 +24,7 @@ pub fn history(run: &Run, proj: &str) -> Value {
         return no_tags("", Value::Null, text("no checkout"));
     };
     let repo = sc.repo.as_str();
-    let path = scope::field(&run.reg, proj, "path");
+    let path = run.reg.field(proj, "path");
     let name = remote::name_url(repo)
         .map(|u| remote::store_name(&remote::url_host(&u), &remote::url_repo(&u)))
         .unwrap_or_default();
@@ -189,7 +189,7 @@ pub fn tag_prs(repo: &str, prev: &str, tag: &str, pf: &str, limit: usize) -> Vec
 /// The branch the project releases from: its registry `branch`, else the branch of the checkout's
 /// default ref (merge_proof_ref). The release-cut lane cuts at it. None when it has neither.
 pub fn head_branch(run: &Run, proj: &str, dir: &str) -> Option<String> {
-    let b = scope::field(&run.reg, proj, "branch");
+    let b = run.reg.field(proj, "branch");
     if !b.is_empty() {
         return Some(b);
     }

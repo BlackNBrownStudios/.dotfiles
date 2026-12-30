@@ -13,7 +13,6 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `.claude/` | Claude Code skills, agents, hooks and path-scoped rules (`.claude/rules` is not stowed) |
 | `.aws/` | AWS CLI config (no credentials) |
 | `.termux/` | Termux config for the phone |
-| `.fonts/` | Bundled font files, left out of stow; `install_fonts` downloads its Nerd Fonts to `~/.local/share/fonts` on its own |
 | `.githooks/` | The pre-commit leak scan and its token list |
 | `.agent-land/` | What `kblab land merge` reads for this repo: the steps it queues after a merge (`after-merge`) and the checks `--outage` runs in place of CI (`outage`) |
 | `.github/` | CI workflows |

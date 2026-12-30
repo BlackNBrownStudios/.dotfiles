@@ -106,7 +106,6 @@ impl Land {
     pub(super) fn new(a: &Args, argv: Vec<String>) -> Result<Land, String> {
         let k = Knobs::new();
         let mut c = args::places(a, k.queue_tries)?;
-        c.review_share = args::review_share()?;
         if !a.dry {
             c.scratch = place::scratch().ok_or_else(|| {
                 format!(
@@ -158,7 +157,7 @@ impl Land {
             canon_seen: HashMap::new(),
             row: None,
             part_row: None,
-            gates: None,
+            def: None,
         }
     }
 

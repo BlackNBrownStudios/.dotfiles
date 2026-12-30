@@ -26,14 +26,12 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3 and the judge refuse" {
+@test "store reads fail closed: a stale binary without the op makes the tier 3" {
   dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
-  run policy_sig
-  assert_failure
 }
 
-@test "report: a policy path only the conf sets is the one its sig hashes, as the judge's bash stamps it" {
+@test "report: a policy path only the conf sets is the one its sig hashes, as the judge stamps it" {
   local other="$SANDBOX/other-policy.md"
   printf '%s\n' 'policy' '- (fits) another file' > "$other"
   unset DISPATCH_POLICY
@@ -172,7 +170,7 @@ J
   project game beta "$SANDBOX/repos/game"
   row game agent 'judged' "- [ ] judged $T"
   verdict game agent 'judged' skip
-  echo '{"fleet": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
+  echo '{"board": {"max_tier": 1, "lane": "agent"}}' > "$DISPATCH_WORKERS"
   run cmd_candidates
   assert_output ''
   echo 'policy v3' >> "$DISPATCH_POLICY"

@@ -533,6 +533,7 @@ const STORE_VERBS: &[&str] = &[
     "answer",
     "return",
     "said",
+    "paused",
     "drop",
     "restore",
     "edit",

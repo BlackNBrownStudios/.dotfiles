@@ -10,6 +10,7 @@
 //! for a box whose taken rows other work closed ([`tick_taken`]).
 
 use super::addops::die;
+use super::plan;
 use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
@@ -49,7 +50,12 @@ fn tick_one(l: &Landed) -> io::Result<bool> {
         refs => refs.split_whitespace().collect::<Vec<_>>().join(", "),
     };
     rewrite(&l.plan, &proof, |text| {
-        let row = plans::open_row(text, l.n);
+        let label = l.n.to_string();
+        let pick = match l.n.sub {
+            None => Pick::Number(l.n.n),
+            Some(_) => Pick::Sub(&label),
+        };
+        let row = plans::open_row(text, &pick);
         (row.is_some(), row)
     })
 }
@@ -129,10 +135,11 @@ pub(super) fn settled(
     let mut out = text.to_vec();
     let mut said = Vec::new();
     for p in plans::phase_list_text(&read) {
-        let Some((n, (mark, note, why))) = phase_n(&p).zip(settle_of(&p, closed)) else {
+        let Some((pick, (mark, note, why))) = phase_pick(&p).zip(settle_of(&p, closed)) else {
             continue;
         };
-        let Found::Open(at) = find(&read, &Pick::Number(n), &note) else {
+        let n = plan::n_text(p.at("n"));
+        let Found::Open(at) = find(&read, &pick, &note) else {
             continue;
         };
         let verb = match (mark, dry) {
@@ -148,10 +155,11 @@ pub(super) fn settled(
     (said, changed.then_some(out))
 }
 
-/// The number of a phase a box can be found by: none for a sub-phase's label.
-fn phase_n(p: &Value) -> Option<u64> {
+/// How a phase's box is found: by its number, or by a sub-phase's label (`1b`).
+fn phase_pick(p: &Value) -> Option<Pick<'_>> {
     match p.at("n") {
-        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64().map(|n| n as u64),
+        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64().map(|n| Pick::Number(n as u64)),
+        Value::Str(s) => Some(Pick::Sub(s)),
         _ => None,
     }
 }
@@ -491,6 +499,28 @@ mod tests {
         assert_eq!(
             said[1],
             "would drop phase 2 of p.md: its row gm-7 was dropped"
+        );
+    }
+
+    #[test]
+    fn a_sub_phase_box_is_found_and_settled_by_its_label() {
+        let text =
+            "## Phases\n- [x] P1 a (o/r#4)\n- [ ] P1b a2 (after 1) <!-- row:gm-5 -->\n- [ ] P2 b\n";
+        assert_eq!(find(text, &Pick::Sub("1b"), "o/r#42"), Found::Open(2));
+        assert_eq!(find(text, &Pick::Sub("1c"), "o/r#42"), Found::Unnamed(0));
+        assert_eq!(plans::open_row(text, &Pick::Sub("1b")), Some(2));
+        let feed = r#"{"rows":[{"id":"gm-5","closed":"2026-12-20","dup":null,"marker":"id:gm-5 done:2026-12-20","prs":["o/r#12"]}]}"#;
+        let ids = row_ids(&plans::phase_list_text(text));
+        let closed = closes_of(ids.into_iter(), &|_| Some(feed.to_string())).unwrap();
+        let (said, new) = settled(text.as_bytes(), "/x/p.md", &closed, false);
+        assert_eq!(
+            said,
+            ["ticked phase 1b of p.md: its row gm-5 closed (o/r#12)"]
+        );
+        let new = String::from_utf8(new.unwrap()).unwrap();
+        assert!(
+            new.contains("- [x] P1b a2 (after 1) <!-- row:gm-5 --> (o/r#12)\n"),
+            "{new}"
         );
     }
 

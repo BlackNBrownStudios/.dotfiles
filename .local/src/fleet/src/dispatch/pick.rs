@@ -26,7 +26,7 @@ use super::key_text;
 use super::op::{int, Ops};
 use super::pace::cluster_item;
 use super::route::Placer;
-use super::runnow::runs_now;
+use super::runnow::{runs_now, runs_now_label};
 use super::startrows::item_units;
 use crate::dispatch_constants::setting;
 use fleet_base::call::{need, Call};
@@ -81,15 +81,6 @@ struct Reads<'a> {
 impl Reads<'_> {
     fn runs_now(&self, it: &Value) -> bool {
         runs_now(it, self.now, self.fresh_h).unwrap_or(false)
-    }
-}
-
-/// `urgent` or `ask`: the word the run log names an item that runs now by.
-fn runs_now_label(it: &Value) -> &'static str {
-    if it.at("priority").as_str() == Some("urgent") {
-        "urgent"
-    } else {
-        "ask"
     }
 }
 

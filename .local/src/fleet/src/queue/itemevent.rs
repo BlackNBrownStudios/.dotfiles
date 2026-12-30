@@ -2,8 +2,9 @@
 //! row's key (item_row), its PR and merge commit, and its writer; and the dispatch wake an add or a
 //! close sends. Every verb writes it in process (addrun.rs and the native verbs).
 //!
-//! `notes ingest record` is spawned by the process that holds the queue lock, so every chain log line
-//! is written by the lock's holder, and it never inherits the lock: a detached child of it would keep
+//! `notes ingest record` and the wake are spawned after the queue lock is let go: notes waits on its own
+//! lock with no bound, so a writer that held `.lock` through them held every reader behind it (an add did,
+//! ar-12129; a move never). A child never inherits the lock either: a detached child of it would keep
 //! `.lock` held after its holder let go (agent_queue_lock.bats, ar-5532). The wake is
 //! lib/dispatch-wake.sh, run as a program: the wake file is written only there.
 //!

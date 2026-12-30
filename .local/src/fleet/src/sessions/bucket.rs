@@ -561,9 +561,18 @@ fn asked_bucket(f: &Facts, b: String) -> String {
 }
 
 /// A session with an open question carries on with what does not depend on the answer: the
-/// bucket stays NEEDS, but one whose activity alone would read working says so.
+/// bucket stays NEEDS, but one whose activity alone would read working says so, and one whose own PR
+/// conflicts says so too, so the conflict is a fact of its own to nudge: the ask does not stop the base
+/// merge, and a PR left conflicting behind an ask stayed blocked past pr_blocked_h_max (.dotfiles#7335, ar-12104).
 fn ask_bucket(f: &Facts, rule: &Rule) -> String {
     let alone = session_bucket(&f.with(3, "0"), rule);
+    if alone == format!("STALLED PR #{} conflicts with the default branch", f.pr()) {
+        return format!(
+            "NEEDS {} pending ask(s), PR #{} conflicts with the default branch",
+            f.asks(),
+            f.pr()
+        );
+    }
     let busy = ["WORKING busy", "WORKING shell", "WORKING subagent"]
         .iter()
         .any(|p| alone.starts_with(p))
@@ -928,6 +937,26 @@ pub(crate) mod tests {
         );
         assert_eq!(
             session_bucket(&f("idle 0 1 0 30 1 0 0 - - - 1"), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+    }
+
+    #[test]
+    fn an_ask_beside_a_conflicting_ready_pr_names_the_conflict() {
+        let r = rule();
+        let ask = "idle 0 1 0 30 1 0 0 9 OPEN PASS 1 - - - yes";
+        assert_eq!(
+            session_bucket(&f(ask), &r),
+            "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch"
+        );
+        // CI running: the conflict is not the blocker yet, the ask reads as before.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "PENDING")]), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        // CI red: the conflict rides on the red's reason and is no conflict nudge, ask or not.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "FAIL")]), &r),
             "NEEDS 1 pending ask(s)"
         );
     }

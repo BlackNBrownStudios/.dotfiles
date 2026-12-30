@@ -14,6 +14,8 @@
 //! (ar-9893). The item is stamped `fix_human: <head> <owner>...` (hub-core reads it); a push starts the
 //! count again, and the stamp quiets only the owners it names (#2182 sat in review green with nobody on
 //! it). A session reap cannot witness (`unrecorded`, a cloud run) is never read as gone here.
+//! An item a hold:<resource> tag holds (an agent-hold in force that grants it nothing) stays parked
+//! whole until that frees: no rerun, lander, headless land or ask (ar-12197).
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! own-parked-pr --fields F [--snap LINE] [--validating V] [--held WHY [--remote 1]] -- SLUG SESSION HEAD CI [MERGEABLE] [RUNS] [JOBS] < item
@@ -157,6 +159,10 @@ fn owner_of(mergeable: &str, ci: &str, it: &Value) -> Option<Owner> {
 /// own_parked_pr: what it did to the item, None when it left it parked (module doc).
 pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
     let (slug, head, unrecorded) = (p.slug, p.head, r.session == "unrecorded");
+    if let Some(why) = tag_held(it) {
+        logline(&format!("queue item {slug}: held on {why}: its PR stays parked, no lander, no land try and no ask"));
+        return None;
+    }
     let ci = match runner_cut(p, it, r) {
         Ok(ci) => ci,
         Err(out) => return out,
@@ -204,6 +210,17 @@ pub(super) fn own_parked_pr(p: &Pr, it: &Value, r: &Read) -> Option<String> {
         human: &human,
     };
     ask_human(p, it, &o, r, &asked)
+}
+
+/// The hold:<resource> tag holding the item now (queue::hold::resource_held), None for none. Judged
+/// before any rerun, lander, headless land or ask: a land try on a paused item spent its tries and moved
+/// it to queued/, and a green PR landed past the pause (ar-12197: #7178, hold ar-8003-rewrites).
+fn tag_held(it: &Value) -> Option<String> {
+    let tags = key_text(it, "tags");
+    if !tags.contains("hold:") {
+        return None;
+    }
+    crate::queue::hold::resource_held(&super::verbs::hold_bin(), &tags, &key_text(it, "file"))
 }
 
 /// INFRA (a pr-ci line, or a FAIL of jobs that ran no step or stopped at the image pull): the runners'

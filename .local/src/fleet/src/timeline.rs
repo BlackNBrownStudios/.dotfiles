@@ -118,7 +118,7 @@ fn source(reg: &Registry, proj: &str) -> Option<Source> {
     if dir.is_empty() || !Path::new(&dir).join(".git").exists() {
         return None;
     }
-    let declared = scope::field(reg, proj, "branch");
+    let declared = reg.field(proj, "branch");
     let (mut rf, branch) = if declared.is_empty() {
         let rf = merge_proof_ref(&dir, "", "").unwrap_or_else(|| "origin/main".into());
         let b = rf
@@ -150,8 +150,8 @@ fn source(reg: &Registry, proj: &str) -> Option<Source> {
         .map(|s| tag_dates(&dir, &tags::tags(&s.repo, proj, s.scoped, &s.glob)))
         .unwrap_or_default();
     Some(Source {
-        path: scope::field(reg, proj, "path"),
-        filter: scope::field(reg, proj, "prFilter"),
+        path: reg.field(proj, "path"),
+        filter: reg.field(proj, "prFilter"),
         dir,
         rf,
         branch,

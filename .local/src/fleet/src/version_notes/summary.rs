@@ -211,7 +211,7 @@ fn process_file(
     let body = note_body(&text);
     let canon = reg.canonical(project);
     let repo = scope::repo_path(reg, &canon);
-    let pf = scope::field(reg, &canon, "path");
+    let pf = reg.field(&canon, "path");
     let subjects = git_subjects(reg, &repo, project, &pf, prev, ver);
     let tickets = extract_tickets(&format!("{body}\n{subjects}"));
 

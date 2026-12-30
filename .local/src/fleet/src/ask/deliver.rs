@@ -35,6 +35,10 @@ pub(crate) fn answer_said(ask: &Ask, answer: &str, by: &str) -> String {
         v.strip_suffix('.').unwrap_or(v).to_string()
     };
     match by {
+        "judge" if ask.get("judge") == "human" => format!(
+            "{answer} (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this {} ask; the human can override in this session)",
+            ask.get("judge_rule")
+        ),
         "judge" => format!(
             "{answer} (the judge, {}: {}; the human can override in this session)",
             ask.get("judge_rule"),
@@ -162,14 +166,18 @@ pub(crate) fn start_resume(env: &Env, id: &str, who: &str) {
     );
 }
 
+/// The option an answer names: its first word, lowercased, without trailing punctuation.
+fn pick_of(answer: &str) -> String {
+    let word = answer.split(' ').next().unwrap_or("");
+    word.strip_suffix(['.', ',', ';', ':', '!'])
+        .unwrap_or(word)
+        .to_lowercase()
+}
+
 /// The queue items this answer releases: those held on the ask with no option named, or with the
 /// answer's first word among theirs (agent-queue ask_pending).
 fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
-    let word = answer.split(' ').next().unwrap_or("");
-    let pick = word
-        .strip_suffix(['.', ',', ';', ':', '!'])
-        .unwrap_or(word)
-        .to_lowercase();
+    let pick = pick_of(answer);
     env.queue()
         .holds
         .iter()
@@ -434,7 +442,16 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         runs
     };
     let named = named::rows_to_reopen(env, &run.ask, &run.answer);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty();
+    // A board row gated `#ask/<id>` starts from this answer (dispatch clears the gate), so it is the
+    // answer's carrier as a held item is: a second row would land its PR without the answer's terms.
+    let pick = pick_of(&run.answer);
+    let gated =
+        agent_core::sheet_rows::ask_gate_open(&agent_core::sheet_rows::notes_dir(), &id, &pick);
+    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty() && !gated;
+    if gated {
+        run.went
+            .push(format!("its board row gated #ask/{id} starts from it"));
+    }
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.start(file, (&resume, runs, took), &held, &named);
     finish(file, &stamp, &run);
@@ -740,6 +757,14 @@ mod tests {
         assert!(answer_said(&a, "go", "agent").starts_with("go (answered by another agent session"));
         assert_eq!(answer_said(&a, "go", "human"), "go");
         assert_eq!(answer_said(&a, "go", ""), "go");
+        // A grace answer (GRACE_RULES, ar-8710): the judge deferred, so the answer is the asker's own.
+        let g = ask(
+            "id: A2\njudge: human\njudge_rule: knowledge\njudge_reason: only the human knows\n",
+        );
+        assert_eq!(
+            answer_said(&g, "fix", "judge"),
+            "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"
+        );
     }
 
     #[test]

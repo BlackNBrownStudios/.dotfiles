@@ -83,23 +83,22 @@ pub fn sources_brief(attr: &str) -> Option<json::Value> {
 }
 
 /// kpi.sh `sizes_run`: the size calibration over BENCH_SIZES_DAYS, printed as `store sizes` prints
-/// it for `flags` (`--json`, `--check`); 70 when the done queue items cannot be read.
+/// it for `flags` (`--json`); 70 when the done queue items cannot be read.
 pub fn sizes_run(now: i64, flags: &[String], cache: &Cache) -> i32 {
-    let (Ok(days), Ok(bdays), Ok(min)) = (
+    let (Ok(days), Ok(min)) = (
         conf::whole("BENCH_SIZES_DAYS"),
-        conf::whole("BENCH_BANDS_DAYS"),
         conf::whole("BENCH_SIZES_MIN"),
     ) else {
         io::say("sizes: a BENCH_SIZES_* setting is not a whole number");
         return 1;
     };
-    let (since, bsince) = (now - days * 86400, now - bdays * 86400);
+    let since = now - days * 86400;
     let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
     argv.extend([
         "--keys".into(),
         conf::DONE_KEYS_SIZES.into(),
         "--since".into(),
-        clock::local_day(since.min(bsince)),
+        clock::local_day(since),
     ]);
     let (rc, items) = cache.read(&argv);
     if rc != 0 {
@@ -113,8 +112,6 @@ pub fn sizes_run(now: i64, flags: &[String], cache: &Cache) -> i32 {
         io::s(now),
         "--days".into(),
         io::s(days),
-        "--bands-days".into(),
-        io::s(bdays),
         "--min".into(),
         io::s(min),
         "--items".into(),

@@ -11,6 +11,7 @@ mod close;
 pub mod conf;
 mod epics_run;
 mod gate_rows;
+mod guards;
 mod io;
 mod kept_run;
 mod kpi_run;

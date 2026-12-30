@@ -20,7 +20,7 @@ use super::{active, ledgers, snap, verbs};
 use crate::ask::sys::{run, Opt};
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::queue::itemevent::chain_event;
-use fleet_base::call::{emit, need, say, Call};
+use fleet_base::call::{need, say, Call};
 use fleet_base::json::{self, Value};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -35,8 +35,6 @@ const FLAGS: &[&str] = &[
     "--fresh",
     "--judge-rc",
     "--nowait",
-    "--batch",
-    "--entry",
     "--pull-secs",
     "--wake-file",
     "--rounds",
@@ -61,9 +59,6 @@ struct Fill {
     dry: bool,
     /// A pass asks the judge for one batch only; the rest is the board-save promote's.
     nowait: bool,
-    batch: usize,
-    /// The bash entry, which answers `judge-batch`.
-    entry: String,
     pull_secs: String,
     wake_file: PathBuf,
     rounds: u32,
@@ -96,8 +91,6 @@ impl Fill {
         Ok(Fill {
             dry: on("--dry") == "1",
             nowait: on("--nowait") == "1",
-            batch: number("--batch")?,
-            entry: on("--entry").to_string(),
             pull_secs: on("--pull-secs").to_string(),
             wake_file: PathBuf::from(on("--wake-file")),
             rounds: number("--rounds")? as u32,
@@ -243,7 +236,7 @@ impl Fill {
                 let count = rows.lines().count().max(1);
                 if rc != sys_budget()
                     && self.nowait
-                    && count > self.batch
+                    && count > super::judging::BATCH
                     && !agent_core::files::touch(&self.wake_file)
                 {
                     say(
@@ -251,7 +244,7 @@ impl Fill {
                         &format!(
                             "judge: could not touch {}, so the rows past the first {} wait for the next pass or board save",
                             self.wake_file.display(),
-                            self.batch
+                            super::judging::BATCH
                         ),
                     );
                 }
@@ -284,30 +277,14 @@ impl Fill {
         }
     }
 
-    /// The bash judge over `rows`: its exit, its reason kept for the settle line.
+    /// The judge over `rows`: its exit, its reason kept for the settle line.
     fn judge(&mut self, rows: &str) -> i32 {
         if rows.is_empty() {
             return 0;
         }
-        let why = std::env::temp_dir().join(format!("fill-judge-why.{}", std::process::id()));
-        let why_s = why.display().to_string();
-        let mut words = vec![self.entry.as_str(), "judge-batch", "--why-file", &why_s];
-        if self.nowait {
-            words.push("--nowait");
-        }
-        let ran = run(
-            &words,
-            &Opt {
-                stdin: Some(rows),
-                ..Opt::default()
-            },
-        );
-        if !ran.out.is_empty() {
-            emit(ran.out.trim_end_matches('\n'));
-        }
-        self.judge_why = std::fs::read_to_string(&why).unwrap_or_default();
-        let _ = std::fs::remove_file(&why);
-        ran.code
+        let (rc, why) = super::judging::judge_rows(rows, self.nowait);
+        self.judge_why = why;
+        rc
     }
 
     /// After every pass, promote every row the board offers, whatever held the pass's starts: only

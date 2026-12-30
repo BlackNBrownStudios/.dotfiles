@@ -3,7 +3,7 @@
 //! a row with the wrong owner.
 
 use super::candidates::{self, Input};
-use super::rowstate_contract::{bare_asks, Contract, Facts, Judged, Skip};
+use super::rowstate_contract::{Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, plan_wait, reads, walk, Id};
 use super::{covered, picks, sys, verbs};
 use crate::ask::list;
@@ -16,7 +16,6 @@ use fleet_base::json::{self, field, Value};
 use fleet_base::var;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
-use std::path::Path;
 
 /// `{board_unowned_rows, counts, rows}`, and whether the count is above 0.
 pub(super) struct Report {
@@ -67,8 +66,7 @@ fn story(items: &[Value]) -> HashSet<String> {
         .collect()
 }
 
-/// Why dispatch takes nothing of each project with an agent row, and the decision sheets the human
-/// answered among the bare #ask/<id> gates of those projects' open rows.
+/// Why dispatch takes nothing of each project with an agent row.
 fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
     let rows = board.at("rows").items().iter();
     let agent: Vec<&Value> = rows.filter(|r| field(r, "owner") == "agent").collect();
@@ -84,20 +82,6 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
         "notes projects failed, so which projects dispatch lists is unknown"
     })?;
     facts.unlisted = unlisted.into_iter().collect();
-    let asks: BTreeSet<&str> = agent
-        .into_iter()
-        .filter(|r| field(r, "state") == "open")
-        .filter(|r| {
-            let p = field(r, "project");
-            facts.off.contains_key(p) || facts.unlisted.contains_key(p)
-        })
-        .flat_map(bare_asks)
-        .collect();
-    let root = agent_core::asks::root();
-    let sheets = asks
-        .into_iter()
-        .filter(|id| candidates::sheet_answered(&root, id));
-    facts.sheets = sheets.map(str::to_string).collect();
     Ok(())
 }
 
@@ -158,7 +142,8 @@ fn judged() -> Result<HashMap<Id, Judged>, String> {
     let verdicts = candidates::latest()
         .map_err(|_| format!("the verdict cache {} did not parse", var("VERDICTS")))?;
     let sig = verbs::sig().ok();
-    let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
+    let policy = verbs::judge_files().map(|f| f.0).unwrap_or_default();
+    let rules = crate::judge::rules(&policy);
     let agent = verdicts.iter().filter(|v| field(v, "owner") == "agent");
     let held = agent.filter_map(|v| Some((id_of(v), holds(v, sig.as_deref(), &rules)?)));
     Ok(held.collect())
@@ -226,10 +211,14 @@ fn asked(gates: &candidates::Gates) -> Result<HashSet<String>, String> {
 
 /// No key read is no fact: with none, every keyed skip would read as a decision and go to an ask.
 fn capabilities() -> Result<Vec<String>, String> {
-    let doc = var("DISPATCH_CAPABILITIES_DOC");
-    let keys = agent_core::capabilities::keys(Path::new(&doc));
+    let (_, doc) =
+        verbs::judge_files().map_err(|_| "the dispatch conf did not read".to_string())?;
+    let keys = agent_core::capabilities::keys(&doc);
     if keys.is_empty() {
-        return Err(format!("no key in the human-only table of {doc}"));
+        return Err(format!(
+            "no key in the human-only table of {}",
+            doc.display()
+        ));
     }
     Ok(keys)
 }

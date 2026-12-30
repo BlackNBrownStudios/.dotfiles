@@ -11,8 +11,7 @@ use std::process::Stdio;
 
 /// The bash `die`: the message on stderr, exit 2.
 pub fn die(msg: &str) -> i32 {
-    eprintln!("fleet-shepherd: {msg}");
-    2
+    crate::die("fleet-shepherd", msg)
 }
 
 /// `HH:MM UTC MM-DD`, a log line's stamp.

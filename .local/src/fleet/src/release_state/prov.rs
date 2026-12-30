@@ -86,8 +86,8 @@ pub fn core(v: &str) -> String {
 
 impl Line {
     pub fn load(reg: &Registry, proj: &str) -> Line {
-        let from = scope::field(reg, proj, "releaseFrom");
-        let repo = scope::repo_name(reg, proj);
+        let from = reg.field(proj, "releaseFrom");
+        let repo = reg.repo_name(proj).to_string();
         // The lane keys its rows by project (cut-bnb-studios.yml cuts bnb-studios in bnb-platform);
         // a game with no row of its own is cut by its repo's (unity-core-playground's cut.yml).
         let rows = scope::cut_rows();

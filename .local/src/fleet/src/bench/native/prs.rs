@@ -409,6 +409,22 @@ fn asked(items: &mut [Value]) {
     }
 }
 
+/// Marks each review item a hold:<resource> tag holds now as `held: <tag> (<why>)`, judged as dispatch's
+/// parked-PR owner judges it (queue::hold::resource_held): that owner leaves its PR parked with no lander
+/// until the hold frees, so the PR waits on the hold, not an agent (`prs::orphan`, ar-12197).
+fn held(items: &mut [Value]) {
+    let bin = crate::dispatch::verbs::hold_bin();
+    for i in items.iter_mut() {
+        let tags = i.str_at("tags").to_string();
+        if i.at("state").as_str() != Some("review") || !tags.contains("hold:") {
+            continue;
+        }
+        if let Some(why) = crate::queue::hold::resource_held(&bin, &tags, i.str_at("file")) {
+            i.put("held", Value::Str(why));
+        }
+    }
+}
+
 /// {as_of, bounds, prs, branches}, classed by `bench::prs::prs` (its doc says how). Each PR the
 /// search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past
 /// BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are
@@ -431,6 +447,7 @@ fn prs_json(t: i64) -> Result<Value, String> {
     let mut items = board::values_in(&items, "the queue items")?;
     items.extend(returned_items(&cache, t, &lim)?);
     asked(&mut items);
+    held(&mut items);
     let mut input = prs::PrsIn {
         prs: all,
         items,

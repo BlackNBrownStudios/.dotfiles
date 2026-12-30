@@ -770,8 +770,19 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
     store::newest_done(named.collect::<Vec<_>>())
 }
 
+/// Whether a returned item holds what a new item filed from its row would lose, so the row's promote
+/// reopens it (addrun returned_work): a PR, a pushed branch, a salvage, a reviewed PR (a validate item's
+/// work, with its verdict), or the origin of an item another item filed (`from: item:`, with its `takes`
+/// and `run`, which a row cannot carry).
+pub fn carries_work(field: &dyn Fn(&str) -> String) -> bool {
+    ["pr", "branch", "salvage", "review_pr"]
+        .iter()
+        .any(|k| !field(k).is_empty())
+        || field("from").starts_with("item:")
+}
+
 /// The rows, `<board>:<key>` lowercased, whose newest done item (newest_done's order) went back to them
-/// holding a PR or a branch, which the row's promote reopens (addrun returned_work). Read in one pass
+/// holding what a new item would lose (carries_work), which the row's promote reopens (addrun returned_work). Read in one pass
 /// over the done items: a board walk asks it of every row a file lock holds.
 pub fn rows_with_returned_work(dir: &Path) -> HashSet<String> {
     let mut newest = HashMap::new();
@@ -784,8 +795,7 @@ pub fn rows_with_returned_work(dir: &Path) -> HashSet<String> {
             let mut at = head.filter_map(|l| l.strip_prefix(k)?.strip_prefix(':'));
             at.next().unwrap_or("").trim()
         };
-        let work = field("end_reason") == "returned"
-            && !(field("pr").is_empty() && field("branch").is_empty());
+        let work = field("end_reason") == "returned" && carries_work(&|k| field(k).to_string());
         let mtime = fs::metadata(&f).and_then(|m| m.modified()).ok();
         let run = (field("finished").to_string(), mtime, f.clone(), work);
         let from = field("from").strip_prefix("board:").unwrap_or("");
@@ -1328,6 +1338,7 @@ mod tests {
         let back = "end_reason: returned\nfinished: 2026-12-02T10:00:00Z";
         done("2/a", &format!("{back}\nrow: ar:AR-1\nbranch: b"));
         done("2/b", &format!("{back}\nfrom: board:ar:ar-2\npr: o/r#1"));
+        done("2/f", &format!("{back}\nrow: ar:ar-5\nfrom: item:other"));
         // none of these: no work on it, and a later run that ended
         done("2/c", &format!("{back}\nrow: ar:ar-3"));
         done("2/d", &format!("{back}\nrow: ar:ar-4\nbranch: b"));
@@ -1335,7 +1346,7 @@ mod tests {
             "3/e",
             "finished: 2026-12-03T10:00:00Z\nrow: ar:ar-4\npr: o/r#2",
         );
-        let want = ["ar:ar-1", "ar:ar-2"].map(String::from);
+        let want = ["ar:ar-1", "ar:ar-2", "ar:ar-5"].map(String::from);
         assert_eq!(rows_with_returned_work(&s.0), HashSet::from(want));
     }
 

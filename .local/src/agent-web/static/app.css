@@ -216,7 +216,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .rnode.sel .rdot { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rcount { font-size: var(--fs-md); font-weight: 650; } .rnode.hot .rcount { color: var(--b-stalled); } .rnode.stopped .rcount { color: var(--b-needs); }
 .rlabel { font-size: var(--fs-sm); } .rnode.sel .rlabel { font-weight: 650; } .rsub { font: var(--fs-xs) var(--mono); color: var(--muted); } .rsub.hot { color: var(--b-stalled); }
-/* The picked entry's panel under the rail: a card with the Stack flow head (.fhead), its controls' row, facts grid, moves and problems; the one table follows it. */
+/* The picked entry's panel under the rail on Work: a card with the Stack flow head (.fhead) and its controls' row; the one table follows it. */
 .spanel { margin: var(--sp-3) 0 var(--sp-3); max-width: none; font-size: var(--fs-sm); }
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); }
 .spanel .rstop { margin: 0 0 var(--sp-2); }
@@ -396,6 +396,14 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .tqbar input[data-tsearch]:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .tqf:empty { display: none; }
+/* The filter sheet (table.js tblBar): on a desk it is never opened, so its frame goes and its sort, facets and
+   window sit in the bar, less the facets the header row already drew (.thd). On a phone the bar is the search and
+   the Filters button, and the sheet (kbUi.sheet) is web-kit's bottom sheet. */
+.tqfb { display: none; }
+@media (min-width: 761px) {
+  dialog.tqsheet:not([open]), dialog.tqsheet:not([open]) > .kb-dlg-sb { display: contents; }
+  dialog.tqsheet:not([open]) > :is(.kb-dlg-h, .kb-dlg-foot), .tqf > .thd { display: none; }
+}
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .kb-tiles.stats { margin-bottom: var(--sp-2); }
 .kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
@@ -545,13 +553,11 @@ span.warn { color: var(--b-stalled); }
 /* An open row's detail reads at the box's width, however far the table is scrolled. */
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 .sdet .why { white-space: pre-line; }
-/* An opened row's head (flow.js, queue.js): its identity and facts. */
+/* The picked entry's panel head (flow.js, queue.js): its title and question. */
 .fhead { margin: var(--sp-half) 0 var(--sp-3); }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
 .ftitle h3.sec { margin: 0; }
 .fhead .fq { margin: var(--sp-half) 0 var(--sp-2); }
-.fhead dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
-.fhead dt { color: var(--muted); } .fhead dd { margin: 0; overflow-wrap: anywhere; }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone
    drops the From column. */
@@ -628,11 +634,16 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
      detail is left alone. */
   .tsort { display: inline-block; }
   .tbl.tphone, .tbl.tphone > tbody { display: block; font-size: var(--fs-md); }
-  .tbl.tphone > * > tr[data-phone=head] { display: none; }
-  /* The filter row folds to a strip of pills over the rows, empty cells gone, the menu full width. */
-  .tbl.tphone > * > tr[data-phone=filters] { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) 0; }
-  .tbl.tphone > * > tr[data-phone=filters] > td { display: none; }
-  .tbl.tphone > * > tr[data-phone=filters] > th { border: 0; padding: 0; }
+  /* The header's filter row goes with the header: its facets are in the bar's filter sheet. */
+  .tbl.tphone > * > tr:is([data-phone=head], [data-phone=filters]) { display: none; }
+  /* The bar is one line, the search and the Filters button; the state chips are one line that scrolls. */
+  .tqbar { flex-wrap: nowrap; }
+  .tqfb { display: contents; }
+  .tqfbtn { flex: none; }
+  .tqfbtn .n { font: var(--fs-xs) var(--mono); }
+  .tqsheet .tqf { flex-direction: column; align-items: stretch; }
+  .fseg.kb-scroll:not(.istrip) { flex-wrap: nowrap; scrollbar-width: none; }
+  .fseg.kb-scroll:not(.istrip) > * { flex: none; white-space: nowrap; }
   .tfacet > summary { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; font-size: var(--fs-md); }
   .tfmenu { left: 4px !important; right: 4px; max-width: none; }
   .tfmenu label, .tfclear { min-height: 44px; box-sizing: border-box; font-size: var(--fs-md); }

@@ -182,10 +182,11 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
                 &format!("refs/remotes/{rem}/{gh}"),
             ],
         );
-    let branch = if confirmed {
-        gh
+    let base = if confirmed {
+        format!("{rem}/{gh}")
     } else {
-        merge_proof_branch(rem, dir)
+        agent_core::merge_proof::merge_proof_ref(dir, rem, &agent_core::merge_proof::env_branch())
+            .unwrap_or_else(|| format!("{rem}/main"))
     };
     // Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call
     // must not pin it.
@@ -193,10 +194,9 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
         if let Some(parent) = key.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = files::replace(key, format!("{rem}/{branch}\n"));
+        let _ = files::replace(key, format!("{base}\n"));
     }
-    let branch = if branch.is_empty() { "main" } else { &branch };
-    format!("{rem}/{branch}\n")
+    format!("{base}\n")
 }
 
 /// The default branch of `dir` on remote `rem` by its remote refs alone (agent_core::merge_proof,
@@ -296,6 +296,111 @@ pub(crate) mod tests {
             pass.to_string_lossy().into_owned(),
             main.to_string_lossy().into_owned(),
         )
+    }
+
+    /// ar-12202: shaping returns its item without a plan or PR. The mirror's HEAD names the
+    /// canonical ref; rebuilding it with the mirror's remote leaves a false unlanded-file blocker.
+    #[test]
+    fn a_finished_shaping_session_closes_at_the_full_remote_head_ref() {
+        let s = Scratch::new("base-shaping-close");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        sh(&wt, &["checkout", "-qb", "shape"]);
+        std::fs::write(wt.join("f"), "landed\n").unwrap();
+        sh(&wt, &["add", "f"]);
+        sh(&wt, &["commit", "-qm", "landed"]);
+        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        sh(
+            &wt,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/forgejo/master",
+            ],
+        );
+        let (pass, main) = dirs(&s);
+        seed_forge(&pass, d, "origin");
+        let base = default_base(
+            d,
+            &Base {
+                cache: &pass,
+                main_cache: &main,
+                ttl: 3600,
+            },
+        );
+        for (unlanded, want) in [(false, "now"), (true, "keep")] {
+            if unlanded {
+                std::fs::write(wt.join("f"), "unlanded\n").unwrap();
+                sh(&wt, &["commit", "-qam", "unlanded"]);
+            }
+            let row = close_checkout(d, &base);
+            assert_eq!(
+                row.at("close").at("verdict").text(),
+                want,
+                "{}",
+                row.to_json()
+            );
+            assert_eq!(row.at("finished").truthy(), !unlanded);
+        }
+        assert_eq!(base, "forgejo/master");
+    }
+
+    fn close_checkout(d: &str, base: &str) -> fleet_base::json::Value {
+        use crate::sessions::{bucket, close, gitfacts, items};
+        use fleet_base::json::{self, Value};
+
+        let item = items::item_of(
+            "done\tlab:s1\tsid-9\tshape\t1000\t-\tcancelled\t-\n",
+            "sid-9",
+            "lab:s1",
+            "1",
+            "0",
+            "",
+        );
+        let rule = bucket::tests::rule();
+        let panel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/fleet-worker-panel.sh");
+        let lib = panel.parent().unwrap();
+        let (dirty, ahead) =
+            gitfacts::unlanded_here(lib.to_str().unwrap(), d, base, |_| String::new());
+        let words = format!("idle 0 0 0 90 1 {dirty} {ahead} - - - 1 - - - - - - -");
+        let mut words: Vec<String> = words.split_whitespace().map(str::to_string).collect();
+        words.push(item);
+        let facts = bucket::Facts::new(&words);
+        let blocked = bucket::work_blockers("", &facts, &rule);
+        let mut row = json::parse(r#"{"session_id":"sid-9","target":"lab/s1:1","idle_min":90,"age_min":300,"own_asks":0,"labels":[]}"#).unwrap();
+        row.put(
+            "bucket",
+            Value::Str(
+                bucket::session_bucket(&facts, &rule)
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .into(),
+            ),
+        );
+        row.put(
+            "finished",
+            Value::Bool(bucket::session_finished(&facts, &rule)),
+        );
+        row.put(
+            "blockers",
+            Value::Arr(
+                blocked
+                    .split("; ")
+                    .filter(|b| !b.is_empty())
+                    .map(|b| Value::Str(b.into()))
+                    .collect(),
+            ),
+        );
+        close::add(
+            &mut row,
+            &close::Cfg {
+                idle_close: Value::Num(60.0),
+                chat_close_h: Value::Num(24.0),
+                asker: String::new(),
+            },
+        );
+        row
     }
 
     fn drop_bases(dir: &str) {
