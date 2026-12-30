@@ -26,8 +26,9 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// A guard on one agent-core build, counted from when build-scope starts it. The wait for a build job has no limit:
 /// it ends when a running build exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171).
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
-/// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
-const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
+/// measured: a cold dev build, which each gate's own target makes every build, took 145s, the fleet crate alone 130s
+/// (razer-laptop at load 10, 2026-12-30, ar-12445); a no-op one 0s.
+const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 4x the cold build
 /// A guard on one GitHub call for a CI build of agent-core: past it the gate builds here. measured: a download of the
 /// 61M fleet-bin artifact took 21.5s (workstation, 2026-12-28).
 const CI_TIMEOUT: &str = "120"; // mechanism: a guard on a hung download, about 6x the measured one
@@ -791,7 +792,7 @@ fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
 /// main, with each private caller of a `.local/bin` command the tree adds or deletes that the pair lacks (`calls`) as one more red, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
-/// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
+/// the two land back to back and the line says so, and only while the private PR can land at once (`ready`). A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
     checked(c, &Conf::from_env(c))
@@ -940,7 +941,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at}, where a private row is missing, one it drops is still listed, or a private file still calls a command it deletes: {reds}; no open Forgejo .dotfiles-private PR names {item} on its first Item: line, so open one that adds or drops that row or call, land it (agent-land <N> --repo <owner>/.dotfiles-private --item {item} --partial), then re-run this landing"));
     };
     let (of, n) = ppr.rsplit_once('#').unwrap_or((&ppr, ""));
-    let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
+    let own = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
         hold::pair_held(c, &format!("fetching {ppr}'s head"), "")?;
         // gate: al-overlay-gate
         die(format!(
@@ -953,7 +954,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         conf,
         &t.path("priv"),
         (ppr.as_str(), "private main", &fix),
-        &theirs,
+        &own,
         main,
     )?;
     let still = t.new_in((base, main), (head, &theirs))?;
@@ -962,6 +963,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
         return die(format!("overlay: #{pr} is red against private main {at} and still red with {ppr} applied: {}; fix {ppr} or this head so the two pass together, then re-run", still.join("; ")));
     }
     if !t.new_in((base, main), (base, &theirs))?.is_empty() {
+        ready::ready(t, pr, &ppr, (&own, main))?;
         conf.say(format!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"));
         return Ok(());
     }
@@ -970,6 +972,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 }
 
 mod calls;
+mod ready;
 
 #[cfg(test)]
 mod flow;

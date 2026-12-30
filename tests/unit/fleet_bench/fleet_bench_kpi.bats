@@ -495,16 +495,8 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_equal "$(jq -c --argjson all "$all" 'map(select(.kpi as $k | $all | has($k) | not) | .kpi)' <<<"$output")" '[]'
 }
 
-@test "scorecard opens with Vitals, above the KPI table, and the gauge lists the same rows with no value of its own" {
+@test "the vitals gauge lists the BENCH_VITALS rows with no value of its own" {
   kpi_setup; kpi_fixture
-  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
-  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
-  "$SUBJECT" scorecard
-  run grep -m2 '^## ' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_line --index 0 '## Vitals'
-  assert_line --index 1 '## KPIs'
-  run grep -c '^| you | buzzes_per_day ' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_output 1
   BENCH_VITALS='q1=revert_rate q2=sessions,nope' run bench_gauges
   assert_line 'agent_bench_vital{question="q1",kpi="revert_rate"} 0'
   assert_line 'agent_bench_vital{question="q2",kpi="sessions"} 1'
@@ -598,13 +590,6 @@ STUB
   assert_failure 2
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
-  # the scorecard section names an unreadable queue only for that; another failure shows its own error
-  run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" store scorecard-part --now "$T0" sizes
-  assert_line '- sizes: ? (the done queue items are unreadable)'
-  echo '"not an object"' >> "$ITEMS"
-  run "$SUBJECT" store scorecard-part --now "$T0" sizes
-  assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
-  assert_line --partial 'a done item that is not an object'
 }
 
 @test "sizes: one read of the done items covers BENCH_SIZES_DAYS, and the table carries no band row; --check is no mode" {

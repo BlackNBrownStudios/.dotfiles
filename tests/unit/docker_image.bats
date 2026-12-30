@@ -172,6 +172,12 @@ FAKE
   done
 }
 
+@test "tests/Dockerfile fetches GNU sources through the mirror redirector, never ftp.gnu.org alone" {
+  run grep -nE '^[^#]*https?://ftp\.gnu\.org' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_failure 1
+  grep -q 'https://ftpmirror\.gnu\.org/bash/' "$BATS_TEST_DIRNAME/../Dockerfile" || fail "the bash stage no longer fetches from ftpmirror.gnu.org"
+}
+
 @test "the shard's tree time reaches the container by name" {
   touch "$BATS_TEST_TMPDIR/present"
   SHARD_TREE_AT=1 run "$T/tests/docker.sh" --run x

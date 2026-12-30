@@ -562,7 +562,7 @@ mod tests {
     /// private overlay ships it, so CI cannot read its verbs. A bin not here is unresolved until
     /// it is added with where it ships from.
     const SHIPPED: &[(&str, &[&str])] = &[
-        ("agentctl", &["../../bin/agentctl"]),
+        ("agentctl", &["../fleet/src/agentctl/help.txt"]),
         (
             "agent-queue",
             &[

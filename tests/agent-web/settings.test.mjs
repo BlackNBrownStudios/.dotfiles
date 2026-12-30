@@ -99,13 +99,13 @@ const served = (p) => {
   const { projects, ...rest } = p;
   if (rest.page) return rest;
   const items = p.groups.filter((g) => g.inner === "fleet").flatMap((g) => g.items.map((it) => ({ ...it, section: g.title })));
-  return { ...rest, items, page: [fleetSection(items, p.tally)], groups: p.groups.filter((g) => g.inner === "intake" || g.inner === "dispatch") };
+  return { ...rest, items, page: [fleetSection(items, p.tally)], groups: p.groups.filter((g) => g.inner === "dispatch") };
 };
-// hub_core::flow::gates as agent-web sends it: the Gates section (the registry control, then the boards' table).
+// hub_core::flow::gates as agent-web sends it: the Gates section (the boards' table).
 const gateCell = (ctl, r, field, on, off) => ({ v: r[field] === on ? on : off, tone: r[field] === on ? "" : "warn", ctl: { ctl, target: `${r.profile}/${r.name}`, flip: { to: r[field] !== on, confirm: false } } });
 const gatesSection = (rows) => ({
   id: "intake-gates", head: { name: lname("Gates"), count: `${rows.length} boards`, tone: "plain" },
-  parts: [{ kind: "ctl", ctl: "settings-group", target: "intake" }, {
+  parts: [{
     kind: "table", pre: "gb", id: "flow-gb", hint: "search, or intake:paused", view: summary(rows.length, ["project", "intake", "inbox"]),
     cols: [{ key: "project", name: "project" }, { key: "intake", name: "intake" }, { key: "inbox", name: "inbox" }],
     rows: rows.map((r) => ({ cells: [{ v: `${r.profile}/${r.name}` }, gateCell("gate-intake", r, "intake", "open", "paused"), gateCell("gate-inbox", r, "inbox", "on", "off")] })),
@@ -777,7 +777,6 @@ test("a refused write shows the server's words under its section, and a section 
 const intakePage = (o = {}) => page([item()], {
   groups: [
     { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
-    { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.HANDOFF_KEEP_D", label: lname("Handoff note keep"), kind: "int", value_text: "14", source: "default", source_text: sub("default"), overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", prio: "normal", focus_until: "" }] },
   ...o,
@@ -812,8 +811,6 @@ test("Flow's intake panel draws the admission window and each project's intake a
   assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3>/, "the head is the description's");
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
-  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.HANDOFF_KEEP_D"/, "Settings draws no intake group");
-  assert.match(h, /<tr class="setrow" data-key="queue\.HANDOFF_KEEP_D">.*?data-sf="value" value="14">/s, "the registry rows are Settings' own");
   assert.match(h, /<td>personal\/demo<\/td><td>open <button[^>]*data-pp="personal\/demo" data-pf="intake" data-pv="paused"[^>]*>Pause<\/button>/, "an open board offers to pause it");
   assert.match(h, /<td>on <button[^>]*data-pp="personal\/demo" data-pf="inbox" data-pv="off"[^>]*>Turn off<\/button>/);
   assert.match(h, /<td class="warn">paused <button[^>]*data-pp="personal\/calm" data-pf="intake" data-pv="open"[^>]*>Open<\/button>/, "a paused board offers to open it");
@@ -833,11 +830,10 @@ test("Flow's intake panel says per hour what came in, what the gate did, and wha
   assert.match(h, /<td class="n muted">0<\/td>/, "a zero is dim");
 });
 
-test("the registry rows stay when the projects read has failed", () => {
+test("a failed projects read is said on the panel, with no board switch", () => {
   showGates(intakePage());
   run("sset.projects = null; sset.projectsErr = 'projects: boom'");
   run("st.tab = 'flow'; intakePaint(); st.tab = 'settings'");
-  assert.match(gates.innerHTML, /data-key="queue\.HANDOFF_KEEP_D"/);
   assert.match(gates.innerHTML, /projects: boom/);
   assert.doesNotMatch(gates.innerHTML, /data-pp=/, "no board switch without the boards");
   run("sset.projectsErr = null");
@@ -848,7 +844,7 @@ test("a failed hours read says so and still draws the gates", () => {
   assert.match(h, /Reading the intake record/);
   run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
   assert.match(gates.innerHTML, /notes log: boom/);
-  assert.match(gates.innerHTML, /data-key="queue\.HANDOFF_KEEP_D"/);
+  assert.match(gates.innerHTML, /personal\/demo/);
   run("fin.err = null");
 });
 

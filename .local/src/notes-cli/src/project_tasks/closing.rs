@@ -181,7 +181,7 @@ pub fn move_to_project(
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
 /// frozen sprint and the twin check do not apply; the agent's ready door does, and to the human
-/// an automated writer's move needs a capability key ([`human_door`]). An active queue
+/// an automated writer's move needs a capability key ([`human_door`], else exit `agent_core::capabilities::NO_KEY_EXIT`). An active queue
 /// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
@@ -213,7 +213,10 @@ pub fn set_owner(
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
     door(p, name, to, &row, &brief, "given to the agent")?;
     if to == Lane::Human {
-        human_door(writer, &row, &brief)?;
+        if let Some(refused) = human_door(writer, &row, &brief)? {
+            eprintln!("{refused}");
+            return Ok(agent_core::capabilities::NO_KEY_EXIT);
+        }
     }
     let Some((new, line)) = relane_in(&content, &pick, to, details) else {
         eprintln!("no open task {id} on {name}'s sheet");
@@ -859,6 +862,7 @@ pub fn tag(
         eprintln!("nothing tagged: no open row is above the closed parent");
         return Ok(1);
     }
+    refuse_self_gate(p, name, pick, &add)?;
     let row = |l: &str| relinked(&retag(l, &add, &remove), &moves);
     refuse_rewrite(p, name, pick, writer, row)?;
     let change = add
@@ -880,6 +884,20 @@ pub fn tag(
     Ok(rc)
 }
 
+/// Refuse an `#after/` in `add` naming the row `pick` finds: a row gated on itself never starts, and
+/// neither does any row gated on it. Why: ar-12333 got `#after/ar-12333` and held every row behind
+/// it (ar-12444).
+fn refuse_self_gate(p: &Profile, name: &str, pick: &Pick, add: &[String]) -> Result<()> {
+    let Some(id) = picked_row(p, name, pick)?.and_then(|(_, l)| md::row_id(&l)) else {
+        return Ok(());
+    };
+    let own = format!("#after/{id}");
+    if add.iter().any(|t| t.eq_ignore_ascii_case(&own)) {
+        bail!("{id} cannot wait on itself: {own} would hold it and every row behind it for good, so nothing was tagged");
+    }
+    Ok(())
+}
+
 /// `line` moved under each move's open row, or unlinked when none is open, and off the closed
 /// parent should it carry that link already, unless the open row is `line` itself: a row tagged
 /// under its own closed child would name itself. Why: tagging a row with the closed parent it
@@ -895,7 +913,7 @@ fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
 /// names (`#owner/bob`) can come off with `tag --remove`; everything else as [`tag_token`].
 pub(crate) fn untag_token(t: &str) -> Result<String> {
     let w = t.trim().trim_start_matches('#');
-    let owner = crate::agent_sheet::OWNER;
+    let owner = agent_core::rows::OWNER;
     if w.len() > owner.len()
         && w[..owner.len()].eq_ignore_ascii_case(owner)
         && !w.contains(char::is_whitespace)
@@ -915,7 +933,7 @@ pub(crate) fn tag_token(t: &str) -> Result<String> {
     if md::is_version_tag(t) {
         bail!("#{t} is a release: use move, promote or demote");
     }
-    let owner = crate::agent_sheet::OWNER;
+    let owner = agent_core::rows::OWNER;
     if let Some(who) = t
         .get(..owner.len())
         .filter(|n| n.eq_ignore_ascii_case(owner))
@@ -952,7 +970,7 @@ pub(crate) fn retag(line: &str, add: &[String], remove: &[String]) -> String {
             .map(str::to_string)
             .collect()
     };
-    let owner_prefix = format!("#{}", crate::agent_sheet::OWNER);
+    let owner_prefix = format!("#{}", agent_core::rows::OWNER);
     let old_why = replaced("#why/");
     let old_owner = replaced(&owner_prefix);
     let mut l = old
