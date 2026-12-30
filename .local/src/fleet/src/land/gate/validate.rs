@@ -2,7 +2,7 @@
 //! `.local/src/docs/factory.md`) say which ready head goes to review, and one that does merges only on a pass from a
 //! validate item's session (`review` posts it). The proof is that status on the commit, never a line the author writes.
 
-use agent_core::factory::{Factory, Facts, Route, WorkLevel, DONE, LAND, READY, REVIEW};
+use agent_core::factory::{Factory, Facts, Route, WorkLevel, DONE, LAND, LAND_READY, REVIEW};
 
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
@@ -106,7 +106,7 @@ fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
         work_level: Some(work_level),
         paths: files.lines().map(str::to_string).collect(),
         reviewed: Some(false),
-        verdict: Some(READY.into()),
+        verdict: Some(LAND_READY.into()),
         ..c.gate_facts()
     };
     let mut seen = Seen::default();

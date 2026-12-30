@@ -304,7 +304,7 @@ fn ready(edit: impl FnOnce(&mut Facts)) -> Facts {
         work_level: Some(WorkLevel::Repo),
         gate_label: Some(false),
         reviewed: Some(false),
-        verdict: Some(READY.into()),
+        verdict: Some(LAND_READY.into()),
         draw: Some(7),
         ..Facts::default()
     };

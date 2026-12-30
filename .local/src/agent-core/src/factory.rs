@@ -67,7 +67,7 @@ pub const LAND: &str = "land";
 pub const REVIEW: &str = "review";
 
 /// The output [`LAND`] ends on when the checks and gates before `second-review` passed.
-pub const READY: &str = "ready";
+pub const LAND_READY: &str = "ready";
 
 /// The facts [`LAND`]'s rules may read: agent-land knows each once the checks are green. Kind and size
 /// are the row's, which a landing does not read.
@@ -479,7 +479,7 @@ pub fn validate(f: &Factory, names: &Names) -> Result<(), String> {
     gates(&f.gates).map_err(|e| format!("gates: {e}"))
 }
 
-/// [`LAND`] is there, ends on [`READY`], reads only [`LAND_FACTS`], lets no [`MUST_REVIEW`] landing reach done
+/// [`LAND`] is there, ends on [`LAND_READY`], reads only [`LAND_FACTS`], lets no [`MUST_REVIEW`] landing reach done
 /// unreviewed, and lands every landing the review passed.
 fn landed(f: &Factory) -> Result<(), String> {
     let land = f
@@ -489,9 +489,9 @@ fn landed(f: &Factory) -> Result<(), String> {
     if land.worker.is_some() {
         return Err("agent-land runs it, so it has no worker".into());
     }
-    if !land.outputs.iter().any(|o| o == READY) {
+    if !land.outputs.iter().any(|o| o == LAND_READY) {
         return Err(format!(
-            "it has no output {READY:?}, the landing the checks passed"
+            "it has no output {LAND_READY:?}, the landing the checks passed"
         ));
     }
     for r in &land.to {
@@ -565,7 +565,7 @@ fn first<'a>(
 ) -> Result<(), &'a Route> {
     let facts = Facts {
         reviewed: Some(reviewed),
-        verdict: Some(READY.into()),
+        verdict: Some(LAND_READY.into()),
         ..facts
     };
     let fixed: Vec<&str> = fixed
