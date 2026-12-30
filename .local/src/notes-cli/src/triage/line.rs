@@ -40,7 +40,11 @@ pub(super) fn opt_arg(flag: &str, args: &[String]) -> String {
         if args[i] == flag {
             return args[i + 1].clone();
         }
-        i += if matches!(args[i].as_str(), "--why" | "--as" | "--want") { 2 } else { 1 };
+        i += if matches!(args[i].as_str(), "--why" | "--as" | "--want") {
+            2
+        } else {
+            1
+        };
     }
     String::new()
 }
@@ -48,12 +52,18 @@ pub(super) fn opt_arg(flag: &str, args: &[String]) -> String {
 /// The first row id a written row's marker carries in `ptask` output.
 fn row_id(out: &str) -> String {
     let re = Ere::new(ROW_MARK);
-    out.lines().find(|l| re.is_match(l)).map(|l| re.group(l, 1)).unwrap_or_default()
+    out.lines()
+        .find(|l| re.is_match(l))
+        .map(|l| re.group(l, 1))
+        .unwrap_or_default()
 }
 
 /// A last line of `err` (else `dflt`), cleaned to 160 characters.
 fn last_clean(err: &str, dflt: &str) -> String {
-    clean(err.lines().last().filter(|l| !l.is_empty()).unwrap_or(dflt), 160)
+    clean(
+        err.lines().last().filter(|l| !l.is_empty()).unwrap_or(dflt),
+        160,
+    )
 }
 
 impl Pass {
@@ -63,7 +73,9 @@ impl Pass {
         if self.dry {
             return;
         }
-        let mut a = vec!["ingest", "record", "--action", action, "--from", from, "--why", why];
+        let mut a = vec![
+            "ingest", "record", "--action", action, "--from", from, "--why", why,
+        ];
         if !near.is_empty() {
             a.extend(["--near", near]);
         }
@@ -94,7 +106,14 @@ impl Pass {
     /// One outbox line into `p`'s inbox, `why` on its `moved` event; `moved_raw` the line as the
     /// inbox now holds it (its `#p:` word gone). A name that is no project is refused, unless the
     /// line was `tagged` with it: then it is the caller's to route (Err EX_NO_PROJECT).
-    pub(super) fn move_out(&mut self, p: &str, raw: &str, text: &str, why: &str, tagged: bool) -> Result<(), i32> {
+    pub(super) fn move_out(
+        &mut self,
+        p: &str,
+        raw: &str,
+        text: &str,
+        why: &str,
+        tagged: bool,
+    ) -> Result<(), i32> {
         self.moved_raw = raw.to_string();
         if self.dry {
             println!("would move [outbox -> {p}] {raw}");
@@ -113,8 +132,17 @@ impl Pass {
             return Err(EX_NO_PROJECT);
         }
         let err = o.err.trim_end();
-        let tail = if err.is_empty() { String::new() } else { format!(" ({err})") };
-        Err(self.refused("outbox", &format!("outbox: not moved to {p}, left in the outbox: {raw}{tail}"), &last_clean(err, "not moved"), text))
+        let tail = if err.is_empty() {
+            String::new()
+        } else {
+            format!(" ({err})")
+        };
+        Err(self.refused(
+            "outbox",
+            &format!("outbox: not moved to {p}, left in the outbox: {raw}{tail}"),
+            &last_clean(err, "not moved"),
+            text,
+        ))
     }
 
     /// One `ptask file`, counted, `filed_id` the first row it wrote (or the open row a twin or
@@ -122,10 +150,15 @@ impl Pass {
     /// caller to leave or keep the line, recording nothing; else 1, the refusal recorded. The row
     /// is linked and regated on the board it was filed on, `--project`'s else `p`'s (ar-9700).
     pub(super) fn file_line(&mut self, p: &str, raw: &str, text: &str, args: &[String]) -> i32 {
-        let on = Some(opt_arg("--project", args)).filter(|o| !o.is_empty()).unwrap_or_else(|| p.to_string());
+        let on = Some(opt_arg("--project", args))
+            .filter(|o| !o.is_empty())
+            .unwrap_or_else(|| p.to_string());
         (self.filed_id, self.door_why, self.gate_why) = Default::default();
         if self.dry {
-            let q: Vec<String> = args.iter().map(|a| agent_core::conf::shell_quote(a)).collect();
+            let q: Vec<String> = args
+                .iter()
+                .map(|a| agent_core::conf::shell_quote(a))
+                .collect();
             println!("would file [{p}] {raw}: {}", q.join(" "));
             self.filed += 1;
             return 0;
@@ -138,8 +171,15 @@ impl Pass {
             println!("{}", o.out.trim_end_matches('\n'));
         }
         if o.ok() {
-            let twin = o.out.lines().find_map(|l| l.strip_prefix("  twin of open row ")).unwrap_or("");
-            self.filed_id = [row_id(&o.out), twin.to_string(), opt_arg("--dup", args)].into_iter().find(|i| !i.is_empty()).unwrap_or_default();
+            let twin = o
+                .out
+                .lines()
+                .find_map(|l| l.strip_prefix("  twin of open row "))
+                .unwrap_or("");
+            self.filed_id = [row_id(&o.out), twin.to_string(), opt_arg("--dup", args)]
+                .into_iter()
+                .find(|i| !i.is_empty())
+                .unwrap_or_default();
             self.filed += 1;
             self.link_item(&on, &o.out);
             let id = self.filed_id.clone();
@@ -151,8 +191,17 @@ impl Pass {
             GATE_RC => self.gate_why = err.to_string(),
             DOOR_RC => self.door_why = last_clean(err, ""),
             _ => {
-                let tail = if err.is_empty() { String::new() } else { format!(" ({err})") };
-                return self.refused(p, &format!("{p}: not filed, left in the inbox: {raw}{tail}"), &last_clean(err, "refused"), text);
+                let tail = if err.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({err})")
+                };
+                return self.refused(
+                    p,
+                    &format!("{p}: not filed, left in the inbox: {raw}{tail}"),
+                    &last_clean(err, "refused"),
+                    text,
+                );
             }
         }
         o.code
@@ -161,8 +210,12 @@ impl Pass {
     /// The profile of a board's project, for `agent-queue link` and `outbox-filed`.
     fn profile_arg(&self, p: &str) -> Option<String> {
         let projects = self.board_v["projects"].as_array().into_iter().flatten();
-        let prof = projects.filter(|r| field(r, "project") == p).map(|r| field(r, "profile")).next();
-        prof.filter(|s| !s.is_empty()).map(|s| format!("profile={s}"))
+        let prof = projects
+            .filter(|r| field(r, "project") == p)
+            .map(|r| field(r, "profile"))
+            .next();
+        prof.filter(|s| !s.is_empty())
+            .map(|s| format!("profile={s}"))
     }
 
     /// A row written with the detail `item: <slug>` is agent-queue's story row for an item that
@@ -171,17 +224,30 @@ impl Pass {
     /// stands for it in `filed_id` (empty on another board).
     fn link_item(&mut self, p: &str, out: &str) {
         let item = Ere::new("^ {4,}item: ([a-z0-9][a-z0-9.-]*)$");
-        let slug = out.lines().filter(|l| item.is_match(l)).map(|l| item.group(l, 1)).last().unwrap_or_default();
+        let slug = out
+            .lines()
+            .filter(|l| item.is_match(l))
+            .map(|l| item.group(l, 1))
+            .last()
+            .unwrap_or_default();
         let id = row_id(out);
         if slug.is_empty() || id.is_empty() {
             return;
         }
-        let show = run_cmd(Command::new("agent-queue").args(["show", &slug, "--json"]), None);
-        let had = serde_json::from_str::<Value>(&show.out).ok().map(|v| field(&v, "row").to_string()).unwrap_or_default();
+        let show = run_cmd(
+            Command::new("agent-queue").args(["show", &slug, "--json"]),
+            None,
+        );
+        let had = serde_json::from_str::<Value>(&show.out)
+            .ok()
+            .map(|v| field(&v, "row").to_string())
+            .unwrap_or_default();
         let here = format!("{p}:{id}");
         if !had.is_empty() && had != here {
             let why = format!("a second story row of item {slug}, which works {had}");
-            let o = self.notes(&["ptask", p, "--owner", "agent", "drop", "--why", &why, "--", &id]);
+            let o = self.notes(&[
+                "ptask", p, "--owner", "agent", "drop", "--why", &why, "--", &id,
+            ]);
             if o.ok() {
                 self.say(&format!("{p}: {id} dropped, {why}"));
                 self.filed_id = had.strip_prefix(&format!("{p}:")).unwrap_or("").to_string();
@@ -197,7 +263,11 @@ impl Pass {
         if o.ok() {
             self.say(&format!("{p}: {id} is the row of item {slug}"));
         } else {
-            self.say(&format!("{p}: {id} not linked to item {slug} ({}): agent-queue {}", o.last(), a.join(" ")));
+            self.say(&format!(
+                "{p}: {id} not linked to item {slug} ({}): agent-queue {}",
+                o.last(),
+                a.join(" ")
+            ));
         }
     }
 
@@ -209,16 +279,27 @@ impl Pass {
         if slug.is_empty() || id.is_empty() {
             return;
         }
-        let mut a = vec!["outbox-filed".to_string(), slug.clone(), format!("{p}:{id}")];
+        let mut a = vec![
+            "outbox-filed".to_string(),
+            slug.clone(),
+            format!("{p}:{id}"),
+        ];
         a.extend(self.profile_arg(p));
         if super::route::blocker_line(raw) {
             a.push("blocker=yes".into());
         }
         let o = run_cmd(Command::new("agent-queue").args(&a), None);
         if !o.ok() {
-            self.say(&format!("{p}: rows gated #outbox/{slug} not moved to #after/{id} ({}): agent-queue {}", o.last(), a.join(" ")));
+            self.say(&format!(
+                "{p}: rows gated #outbox/{slug} not moved to #after/{id} ({}): agent-queue {}",
+                o.last(),
+                a.join(" ")
+            ));
         } else if !o.out.trim().is_empty() {
-            self.say(&format!("{p}: {id} filed from {slug}: {}", o.out.replace('\n', " ")));
+            self.say(&format!(
+                "{p}: {id} filed from {slug}: {}",
+                o.out.replace('\n', " ")
+            ));
         }
     }
 
@@ -228,7 +309,9 @@ impl Pass {
         let o: Out = if from == "outbox" {
             self.notes(&["outbox", "drop", "--exact", "--why", why, "--", raw])
         } else {
-            self.notes(&["ptask", from, "--exact", "inbox", "drop", "--why", why, "--", raw])
+            self.notes(&[
+                "ptask", from, "--exact", "inbox", "drop", "--why", why, "--", raw,
+            ])
         };
         if o.ok() {
             return true;
@@ -253,15 +336,34 @@ impl Pass {
     }
 
     /// The `improvement` verdict: only a session's follow-up on a project of the board is kept.
-    pub(super) fn keep_improvement(&mut self, from: &str, raw: &str, text: &str, dest: &str, why: &str) -> bool {
+    pub(super) fn keep_improvement(
+        &mut self,
+        from: &str,
+        raw: &str,
+        text: &str,
+        dest: &str,
+        why: &str,
+    ) -> bool {
         if !is_session(text) {
-            self.left(from, text, "improvement verdict on a line that is not a session's");
+            self.left(
+                from,
+                text,
+                "improvement verdict on a line that is not a session's",
+            );
             return false;
         }
-        let dest = if from != "outbox" && dest.is_empty() { from } else { dest };
+        let dest = if from != "outbox" && dest.is_empty() {
+            from
+        } else {
+            dest
+        };
         if !self.on_board(dest) {
             let none = if dest.is_empty() { "none" } else { dest };
-            self.left(from, text, &format!("improvement of no project on the board: {none}"));
+            self.left(
+                from,
+                text,
+                &format!("improvement of no project on the board: {none}"),
+            );
             return false;
         }
         self.improve_line(from, raw, text, dest, why)
@@ -272,22 +374,37 @@ impl Pass {
     /// or an unknown project (3), and such a line is left.
     pub(super) fn keep_idea(&mut self, from: &str, raw: &str, text: &str, dest: &str) -> bool {
         if from != "outbox" {
-            self.left(from, text, "idea verdict on a line that is not in the outbox");
+            self.left(
+                from,
+                text,
+                "idea verdict on a line that is not in the outbox",
+            );
             return false;
         }
         if !self.on_board(dest) {
             let none = if dest.is_empty() { "none" } else { dest };
-            self.left(from, text, &format!("idea of no project on the board: {none}"));
+            self.left(
+                from,
+                text,
+                &format!("idea of no project on the board: {none}"),
+            );
             return false;
         }
         if self.dry {
             println!("would keep idea [{dest}] {raw}");
             return true;
         }
-        match self.notes(&["outbox", "idea", "--project", dest, "--", raw]).code {
+        match self
+            .notes(&["outbox", "idea", "--project", dest, "--", raw])
+            .code
+        {
             0 => true,
             rc @ (2 | 3) => {
-                self.left(from, text, &format!("idea refused by notes outbox idea (exit {rc})"));
+                self.left(
+                    from,
+                    text,
+                    &format!("idea refused by notes outbox idea (exit {rc})"),
+                );
                 false
             }
             _ => {
@@ -299,16 +416,28 @@ impl Pass {
     }
 
     pub(super) fn on_board(&self, p: &str) -> bool {
-        self.board_v["projects"].as_array().into_iter().flatten().any(|r| field(r, "project") == p)
+        self.board_v["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| field(r, "project") == p)
     }
 
     /// A session's nice-to-have goes to `dest`'s improvements.md (`notes improve`) and leaves its
     /// outbox or inbox, the write first. Health work `notes improve` refuses (exit 3) is left.
-    pub(super) fn improve_line(&mut self, from: &str, raw: &str, text: &str, dest: &str, why: &str) -> bool {
+    pub(super) fn improve_line(
+        &mut self,
+        from: &str,
+        raw: &str,
+        text: &str,
+        dest: &str,
+        why: &str,
+    ) -> bool {
         let rc = if self.dry {
             self.notes(&["improve", dest, "--check", "--", text]).code
         } else {
-            self.notes(&["improve", dest, "--why", why, "--", text]).code
+            self.notes(&["improve", dest, "--why", why, "--", text])
+                .code
         };
         if rc == 3 {
             self.left(from, text, "board work, not an improvement");
@@ -317,11 +446,19 @@ impl Pass {
         if self.dry {
             println!("would improve [{from} -> {dest}] {raw} ({why})");
         } else if rc != 0 {
-            self.say(&format!("{from}: not kept as an improvement of {dest}, left: {raw}"));
+            self.say(&format!(
+                "{from}: not kept as an improvement of {dest}, left: {raw}"
+            ));
             self.why("notes improve failed");
             self.failed += 1;
             return false;
-        } else if !self.remove_line(from, raw, text, &format!("improvement: kept in {dest} improvements.md"), true) {
+        } else if !self.remove_line(
+            from,
+            raw,
+            text,
+            &format!("improvement: kept in {dest} improvements.md"),
+            true,
+        ) {
             return false;
         }
         self.improved += 1;
@@ -332,28 +469,68 @@ impl Pass {
     /// read-only call answers it and `notes outbox answer` writes question and answer to today's
     /// notes inbox. A failed call leaves the line for the next sweep; no block, the cap or no
     /// question records it refused, so it waits for the person.
-    pub(super) fn ask_line(&mut self, look: &str, raw: &str, question: &str, text: &str, details: &str) -> i32 {
+    pub(super) fn ask_line(
+        &mut self,
+        look: &str,
+        raw: &str,
+        question: &str,
+        text: &str,
+        details: &str,
+    ) -> i32 {
         let investigate = look == "investigate";
-        let (var, turns, lines) = if investigate { ("INBOX_INVESTIGATE_CMD", 25, 30) } else { ("INBOX_ASK_CMD", 8, 12) };
-        let cmd = super::words(var, &format!("agentctl-run --agent {} --role observe --context full --max-turns {turns}", super::NAME));
-        let q = clean(question, usize::MAX).split_whitespace().collect::<Vec<_>>().join(" ");
+        let (var, turns, lines) = if investigate {
+            ("INBOX_INVESTIGATE_CMD", 25, 30)
+        } else {
+            ("INBOX_ASK_CMD", 8, 12)
+        };
+        let cmd = super::words(
+            var,
+            &format!(
+                "agentctl-run --agent {} --role observe --context full --max-turns {turns}",
+                super::NAME
+            ),
+        );
+        let q = clean(question, usize::MAX)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         if q.is_empty() {
-            self.note("refused", "outbox", &format!("the #{look} line holds no question"), text, "");
+            self.note(
+                "refused",
+                "outbox",
+                &format!("the #{look} line holds no question"),
+                text,
+                "",
+            );
             self.failed += 1;
             return 1;
         }
         if self.dry {
-            println!("would {} [outbox] {raw}", if investigate { "investigate" } else { "answer" });
+            println!(
+                "would {} [outbox] {raw}",
+                if investigate { "investigate" } else { "answer" }
+            );
             self.answered += 1;
             return 0;
         }
         let ev = (lines - 4).to_string();
-        let vars = [("investigate", if investigate { "1" } else { "" }), ("details", details), ("evidence_lines", ev.as_str()), ("q", q.as_str())];
+        let vars = [
+            ("investigate", if investigate { "1" } else { "" }),
+            ("details", details),
+            ("evidence_lines", ev.as_str()),
+            ("q", q.as_str()),
+        ];
         let out = match self.call_model("ask.md", &vars, 1, look, Some(&cmd)) {
             Ok(o) => o,
             Err(rc) => {
                 if rc == super::CALLS_RC_CAPPED {
-                    self.note("refused", "outbox", "the answer call stopped at the per-call cap", text, "");
+                    self.note(
+                        "refused",
+                        "outbox",
+                        "the answer call stopped at the per-call cap",
+                        text,
+                        "",
+                    );
                     self.failed += 1;
                 }
                 return rc;
@@ -361,12 +538,26 @@ impl Pass {
         };
         let reply = answer_block(&out, lines);
         if reply.trim().is_empty() {
-            self.say(&format!("outbox: the answer came back with no block, left: {raw}"));
-            self.note("refused", "outbox", "the model returned no answer block", text, "");
+            self.say(&format!(
+                "outbox: the answer came back with no block, left: {raw}"
+            ));
+            self.note(
+                "refused",
+                "outbox",
+                "the model returned no answer block",
+                text,
+                "",
+            );
             self.failed += 1;
             return 1;
         }
-        if self.notes_in(&["outbox", "answer", "--", raw], Some(&format!("{reply}\n"))).ok() {
+        if self
+            .notes_in(
+                &["outbox", "answer", "--", raw],
+                Some(&format!("{reply}\n")),
+            )
+            .ok()
+        {
             self.answered += 1;
             0
         } else {
@@ -380,9 +571,23 @@ impl Pass {
     /// judge never answers. Recorded `asked` with the ask's id, which keeps the line out of later
     /// routing and is how `--answer` finds it. Over the sweep's cap the line is only held for the
     /// rest of the sweep (`deferred`), so the next sweep asks it.
-    pub(super) fn ask_project(&mut self, text: &str, why: &str, context: &str, projects: &[String]) {
+    pub(super) fn ask_project(
+        &mut self,
+        text: &str,
+        why: &str,
+        context: &str,
+        projects: &[String],
+    ) {
         let Some(first) = projects.first() else {
-            self.left("outbox", text, if why.is_empty() { "unclear which project" } else { why });
+            self.left(
+                "outbox",
+                text,
+                if why.is_empty() {
+                    "unclear which project"
+                } else {
+                    why
+                },
+            );
             return;
         };
         if self.asked >= ASK_PROJECT_MAX {
@@ -390,32 +595,75 @@ impl Pass {
             self.deferred.insert(text.to_string());
             return;
         }
-        let mut opts: String = projects.iter().map(|p| format!("{p}=file it on {p}|")).collect();
+        let mut opts: String = projects
+            .iter()
+            .map(|p| format!("{p}=file it on {p}|"))
+            .collect();
         opts += "drop=take the line out of the outbox, it needs no row";
         // Names every option's project, so a name like zmk_config is not refused as an undefined term.
         let sep = if context.is_empty() { "" } else { ". " };
-        let context = format!("{context}{sep}The projects it could go to: {}", projects.join(" "));
-        let t = if text.chars().count() <= 100 { text.to_string() } else { format!("{}...", text.chars().take(97).collect::<String>()) };
+        let context = format!(
+            "{context}{sep}The projects it could go to: {}",
+            projects.join(" ")
+        );
+        let t = if text.chars().count() <= 100 {
+            text.to_string()
+        } else {
+            format!("{}...", text.chars().take(97).collect::<String>())
+        };
         let q = format!("Which project is this outbox line for: \"{t}\"?");
         if self.dry {
             println!("would ask [{}] {q}", projects.join(" "));
             self.asked += 1;
             return;
         }
-        let why = if why.is_empty() { "the likeliest of the projects it could be" } else { why };
+        let why = if why.is_empty() {
+            "the likeliest of the projects it could be"
+        } else {
+            why
+        };
         // Not this runner's session or pane: the ask is the line's, and the runner must not read as blocked on it.
         let mut c = Command::new("agent-ask");
-        c.env_remove("CLAUDE_CODE_SESSION_ID").env_remove("TMUX").env_remove("TMUX_PANE").env_remove("AGENTCTL_NAME");
-        c.args(["post", "--kind", "approval", "--project", first, "--options", &opts, "--recommend", first, "--why", why]);
-        c.args(["--context", &context, "--resume", "run:notes inbox-triage --answer", "--", &q]);
+        c.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AGENTCTL_NAME");
+        c.args([
+            "post",
+            "--kind",
+            "approval",
+            "--project",
+            first,
+            "--options",
+            &opts,
+            "--recommend",
+            first,
+            "--why",
+            why,
+        ]);
+        c.args([
+            "--context",
+            &context,
+            "--resume",
+            "run:notes inbox-triage --answer",
+            "--",
+            &q,
+        ]);
         let o = run_cmd(&mut c, None);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if o.ok() && !id.is_empty() {
             self.note("asked", "outbox", &id, text, "");
             self.asked += 1;
         } else {
-            self.say(&format!("outbox: the which-project ask did not post: {}", o.err.lines().last().unwrap_or("")));
-            self.left("outbox", text, &format!("unclear which project (likeliest {first}); the ask did not post"));
+            self.say(&format!(
+                "outbox: the which-project ask did not post: {}",
+                o.err.lines().last().unwrap_or("")
+            ));
+            self.left(
+                "outbox",
+                text,
+                &format!("unclear which project (likeliest {first}); the ask did not post"),
+            );
         }
     }
 
@@ -423,17 +671,26 @@ impl Pass {
     /// and a decide row is closed by it. No open row is left.
     pub(super) fn answer(&mut self, id: &str, raw: &str, text: &str, board: &Value) -> bool {
         let rows = board["rows"].as_array().into_iter().flatten();
-        let Some(r) = rows.into_iter().find(|r| field(r, "id") == id && !r["owner"].is_null()) else {
+        let Some(r) = rows
+            .into_iter()
+            .find(|r| field(r, "id") == id && !r["owner"].is_null())
+        else {
             self.left("outbox", text, &format!("no open row {id}"));
             return true;
         };
-        let (p, lane, ty) = (field(r, "project").to_string(), field(r, "owner").to_string(), field(r, "type").to_string());
+        let (p, lane, ty) = (
+            field(r, "project").to_string(),
+            field(r, "owner").to_string(),
+            field(r, "type").to_string(),
+        );
         let how = format!("id answer: {id}");
         if self.move_out(&p, raw, text, &how, false).is_err() {
             return false;
         }
         let raw = self.moved_raw.clone();
-        let args: Vec<String> = ["--dup", id, "--owner", &lane, "--why", &how].map(String::from).to_vec();
+        let args: Vec<String> = ["--dup", id, "--owner", &lane, "--why", &how]
+            .map(String::from)
+            .to_vec();
         if self.file_line(&p, &raw, text, &args) != 0 {
             return false;
         }
@@ -460,8 +717,17 @@ impl Pass {
             .filter_map(|l| {
                 let f: Vec<&str> = l.splitn(3, '\t').collect();
                 let [id, pct, t] = f[..] else { return None };
-                let lane = if format!(" {t} ").contains(" #owner/agent ") { "agent" } else { "human" };
-                (id != "-").then(|| (pct.trim().parse::<i64>().unwrap_or(0), format!("{n}\t{id}\t{pct}\t{lane}\t{t}")))
+                let lane = if format!(" {t} ").contains(" #owner/agent ") {
+                    "agent"
+                } else {
+                    "human"
+                };
+                (id != "-").then(|| {
+                    (
+                        pct.trim().parse::<i64>().unwrap_or(0),
+                        format!("{n}\t{id}\t{pct}\t{lane}\t{t}"),
+                    )
+                })
             })
             .collect();
         rows.sort_by_key(|(pct, _)| std::cmp::Reverse(*pct));
@@ -482,10 +748,17 @@ impl Pass {
 
 /// The projects whose code lives in another project's repo, `name (in repo)`, from the registry.
 pub(super) fn shared_repos() -> String {
-    let Some(reg) = project_map::cached() else { return String::new() };
+    let Some(reg) = project_map::cached() else {
+        return String::new();
+    };
     let named: Vec<String> = reg
         .trackers()
-        .filter_map(|(k, v)| v.get("repo").and_then(Value::as_str).filter(|r| *r != k).map(|r| format!("{k} (in {r})")))
+        .filter_map(|(k, v)| {
+            v.get("repo")
+                .and_then(Value::as_str)
+                .filter(|r| *r != k)
+                .map(|r| format!("{k} (in {r})"))
+        })
         .collect();
     named.join(", ")
 }
@@ -493,12 +766,30 @@ pub(super) fn shared_repos() -> String {
 /// The project of the asks a line names by id (six letters and digits, found in the store),
 /// when all of them are on that one project; None when it names none, or asks on two projects.
 pub(super) fn ask_project_of(text: &str) -> Option<String> {
-    let words: String = text.chars().map(|c| if c.is_ascii_alphanumeric() || "_-".contains(c) { c } else { ' ' }).collect();
+    let words: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "_-".contains(c) {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
     let root = agent_core::asks::root();
     let mut p: Option<String> = None;
-    for w in words.split_whitespace().filter(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_alphanumeric())) {
-        let Some(f) = agent_core::asks::find(&root, w) else { continue };
-        let dir = f.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    for w in words
+        .split_whitespace()
+        .filter(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
+        let Some(f) = agent_core::asks::find(&root, w) else {
+            continue;
+        };
+        let dir = f
+            .parent()
+            .and_then(|d| d.file_name())
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
         match &p {
             Some(q) if *q != dir => return None,
             _ => p = Some(dir),
@@ -510,8 +801,15 @@ pub(super) fn ask_project_of(text: &str) -> Option<String> {
 /// The answer between INBOX-ANSWER-START and -END, cleaned to printable lines of 300 characters,
 /// its first `lines` lines.
 fn answer_block(out: &str, lines: usize) -> String {
-    let body = out.lines().skip_while(|l| *l != "INBOX-ANSWER-START").skip(1).take_while(|l| *l != "INBOX-ANSWER-END");
-    body.map(|l| clean(l, 300)).take(lines).collect::<Vec<_>>().join("\n")
+    let body = out
+        .lines()
+        .skip_while(|l| *l != "INBOX-ANSWER-START")
+        .skip(1)
+        .take_while(|l| *l != "INBOX-ANSWER-END");
+    body.map(|l| clean(l, 300))
+        .take(lines)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -524,7 +822,10 @@ mod tests {
 
     #[test]
     fn opt_arg_skips_free_text_values() {
-        assert_eq!(opt_arg("--dup", &s(&["--why", "--dup x", "--dup", "ar-1"])), "ar-1");
+        assert_eq!(
+            opt_arg("--dup", &s(&["--why", "--dup x", "--dup", "ar-1"])),
+            "ar-1"
+        );
         assert_eq!(opt_arg("--project", &s(&["--owner", "agent"])), "");
     }
 

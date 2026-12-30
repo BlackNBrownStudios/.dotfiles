@@ -155,7 +155,11 @@ impl Pass {
 
     /// [`Pass::epic_new`] with what happened: Ok(Some((id, twin))), Ok(None) under `--dry-run`,
     /// Err the reason it was not filed.
-    pub(super) fn epic_add(&mut self, p: &str, epic: &str) -> Result<Option<(String, bool)>, String> {
+    pub(super) fn epic_add(
+        &mut self,
+        p: &str,
+        epic: &str,
+    ) -> Result<Option<(String, bool)>, String> {
         let text = untagged(epic);
         let sys_ok = |s: &str| {
             s.starts_with(|c: char| c.is_ascii_lowercase())
@@ -179,10 +183,20 @@ impl Pass {
         let both = format!("{}{}", o.out, o.err);
         if !matches!(o.code, 0 | 3) {
             let last = both.lines().rfind(|l| !l.is_empty()).unwrap_or("");
-            let why: String = last.trim_start_matches("Error: ").chars().take(160).collect();
-            return Err(if why.is_empty() { format!("notes exited {}", o.code) } else { why });
+            let why: String = last
+                .trim_start_matches("Error: ")
+                .chars()
+                .take(160)
+                .collect();
+            return Err(if why.is_empty() {
+                format!("notes exited {}", o.code)
+            } else {
+                why
+            });
         }
-        printed_id(&both).map(|id| Some((id, o.code == 3))).ok_or_else(|| "notes printed no epic id".to_string())
+        printed_id(&both)
+            .map(|id| Some((id, o.code == 3)))
+            .ok_or_else(|| "notes printed no epic id".to_string())
     }
 
     /// One row under an epic. An area that already names a system (its id or an alias) stays; any

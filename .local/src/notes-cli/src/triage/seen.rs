@@ -53,7 +53,9 @@ impl Pass {
         for l in o.out.lines() {
             let f: Vec<&str> = l.split('\t').collect();
             match f.as_slice() {
-                [p, "intake", "paused", ..] if !self.paused.iter().any(|x| x == p) => self.paused.push(p.to_string()),
+                [p, "intake", "paused", ..] if !self.paused.iter().any(|x| x == p) => {
+                    self.paused.push(p.to_string())
+                }
                 [p, "dispatch", "off", ..] => {
                     self.held.insert(p.to_string(), "off".into());
                 }
@@ -68,8 +70,13 @@ impl Pass {
 
     /// The chain event log's events, none when it is missing; None when a line does not parse.
     pub(super) fn events(&self) -> Option<Vec<Event>> {
-        let Ok(text) = std::fs::read_to_string(&self.record) else { return Some(Vec::new()) };
-        text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str::<Event>(l).ok()).collect()
+        let Ok(text) = std::fs::read_to_string(&self.record) else {
+            return Some(Vec::new());
+        };
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str::<Event>(l).ok())
+            .collect()
     }
 
     /// The chain event log read for the seen map; `since` is the newest change of the binary or route.md.
@@ -96,21 +103,35 @@ impl Pass {
                     }
                     if e.action == "left" && e.from == "outbox" {
                         if let Some(n) = e.near.as_deref().filter(|n| !n.is_empty()) {
-                            s.near.insert(e.text.clone(), n.split(',').filter(|p| !p.is_empty()).map(String::from).collect());
+                            s.near.insert(
+                                e.text.clone(),
+                                n.split(',')
+                                    .filter(|p| !p.is_empty())
+                                    .map(String::from)
+                                    .collect(),
+                            );
                         }
                     }
                 }
                 _ => {}
             }
         }
-        s.seen = last.into_iter().filter(|(_, v)| *v).map(|(k, _)| k).collect();
+        s.seen = last
+            .into_iter()
+            .filter(|(_, v)| *v)
+            .map(|(k, _)| k)
+            .collect();
         s
     }
 
     /// Does a left or refused line still wait, by its reason?
     fn still_waits(&self, e: &Event, today: &str, since: i64) -> bool {
         let why = e.why.as_deref().unwrap_or("");
-        let named = |pre: &str| why.strip_prefix(pre).and_then(|r| r.split_once(':')).map(|(p, _)| p.to_string());
+        let named = |pre: &str| {
+            why.strip_prefix(pre)
+                .and_then(|r| r.split_once(':'))
+                .map(|(p, _)| p.to_string())
+        };
         if why.starts_with("paused: ") {
             return named("paused: ").is_some_and(|p| self.paused.contains(&p));
         }
@@ -137,7 +158,9 @@ impl Pass {
                 let r = row.group(&l.text, 1);
                 let why = format!("names its row {r}, returned for you to look at: notes ptask {} reopen --why <why> {r} takes it back", l.from);
                 self.left(&l.from, &l.text, &why);
-            } else if let (true, Some(mode), true) = (l.from != "outbox", mode, was.is_match(&l.text)) {
+            } else if let (true, Some(mode), true) =
+                (l.from != "outbox", mode, was.is_match(&l.text))
+            {
                 let (r, p) = (was.group(&l.text, 1), &l.from);
                 let why = format!("unfiled: {p}: unfiled as {r} while {p}'s dispatch switch reads {mode}, so it waits here, not filed again: notes ptask {p} reopen --why <why> {r} takes it back");
                 self.left(&l.from, &l.text, &why);
@@ -164,7 +187,9 @@ impl Pass {
                 }
                 Ok(None) => rest.push(l),
                 Err(why) => {
-                    self.say(&format!("validate: {why}; leaving the line for the next sweep"));
+                    self.say(&format!(
+                        "validate: {why}; leaving the line for the next sweep"
+                    ));
                     self.why(&format!("validate: {why}"));
                     self.kept += 1;
                 }
@@ -180,7 +205,10 @@ fn validate_line(l: &Line) -> bool {
     let bare = Ere::new(fleet::board_keys::BOARD_TAGS_ERE).replace(&l.text, "", false);
     Ere::new(VALIDATE_LINE).is_match(&bare)
         && (Ere::new(super::line::SESSION_RE).is_match(&l.text)
-            || l.details.iter().any(|d| Ere::new("^item:[[:space:]]+validate-").is_match(d) || d.contains("This is agent-queue item validate-")))
+            || l.details.iter().any(|d| {
+                Ere::new("^item:[[:space:]]+validate-").is_match(d)
+                    || d.contains("This is agent-queue item validate-")
+            }))
 }
 
 /// Why a validate line is dropped: its item, else any item reviewing its PR, live or done in
@@ -192,7 +220,8 @@ fn validate_item_why(text: &str, details: &[String]) -> Result<Option<String>, S
         let o: Out = q(&["show", &slug, "--json"]);
         match o.code {
             0 => {
-                let v: serde_json::Value = serde_json::from_str(&o.out).map_err(|_| format!("agent-queue show {slug} did not parse"))?;
+                let v: serde_json::Value = serde_json::from_str(&o.out)
+                    .map_err(|_| format!("agent-queue show {slug} did not parse"))?;
                 if pr_ok(&v, &pr) {
                     return Ok(Some(why_line(&v)));
                 }
@@ -204,7 +233,16 @@ fn validate_item_why(text: &str, details: &[String]) -> Result<Option<String>, S
     if pr.is_empty() {
         return Ok(None);
     }
-    let o = q(&["list", "--json", "--state", "all", "--since", "2000-01-01", "--keys", "slug,status,review_pr"]);
+    let o = q(&[
+        "list",
+        "--json",
+        "--state",
+        "all",
+        "--since",
+        "2000-01-01",
+        "--keys",
+        "slug,status,review_pr",
+    ]);
     if !o.ok() {
         return Err(format!("agent-queue list failed (exit {})", o.code));
     }
@@ -224,7 +262,10 @@ fn validate_item_why(text: &str, details: &[String]) -> Result<Option<String>, S
 fn pr_ok(v: &serde_json::Value, pr: &str) -> bool {
     let rp = super::field(v, "review_pr").to_ascii_lowercase();
     !rp.is_empty()
-        && matches!(super::field(v, "state"), "queued" | "running" | "review" | "done")
+        && matches!(
+            super::field(v, "state"),
+            "queued" | "running" | "review" | "done"
+        )
         && (pr.is_empty() || rp == pr || (!pr.contains('/') && rp.ends_with(&format!("/{pr}"))))
 }
 
@@ -234,7 +275,11 @@ fn why_line(v: &serde_json::Value) -> String {
         ("done", s) => format!("done ({s})"),
         (s, _) => s.to_string(),
     };
-    format!("already in agent-queue: validate item {} is {state} for {}", super::field(v, "slug"), super::field(v, "review_pr"))
+    format!(
+        "already in agent-queue: validate item {} is {state} for {}",
+        super::field(v, "slug"),
+        super::field(v, "review_pr")
+    )
 }
 
 /// (slug, PR) a validate line names, each empty for none: the slug from the details' last `item:`
@@ -248,18 +293,24 @@ fn validate_refs(text: &str, details: &[String]) -> (String, String) {
     });
     let brief = || {
         details.iter().find_map(|d| {
-            d.match_indices("This is agent-queue item ").find_map(|(i, m)| {
-                let r = &d[i + m.len()..];
-                let n = r.find(|c| !SLUG_CHARS.contains(c)).unwrap_or(r.len());
-                (r[n..].starts_with(':') && slug_ok(&r[..n])).then(|| r[..n].to_string())
-            })
+            d.match_indices("This is agent-queue item ")
+                .find_map(|(i, m)| {
+                    let r = &d[i + m.len()..];
+                    let n = r.find(|c| !SLUG_CHARS.contains(c)).unwrap_or(r.len());
+                    (r[n..].starts_with(':') && slug_ok(&r[..n])).then(|| r[..n].to_string())
+                })
         })
     };
     let word = || {
-        Ere::new("(^|[[:space:],(])validate-[a-z0-9][a-z0-9._-]*").each(text).into_iter().find_map(|m| {
-            let s = m.trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == '(').trim_end_matches(['.', '_', '-']);
-            slug_ok(s).then(|| s.to_string())
-        })
+        Ere::new("(^|[[:space:],(])validate-[a-z0-9][a-z0-9._-]*")
+            .each(text)
+            .into_iter()
+            .find_map(|m| {
+                let s = m
+                    .trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == '(')
+                    .trim_end_matches(['.', '_', '-']);
+                slug_ok(s).then(|| s.to_string())
+            })
     };
     let slug = item.or_else(brief).or_else(word).unwrap_or_default();
     let named: Vec<String> = details.iter().flat_map(|d| full_prs(d)).collect();
@@ -267,7 +318,13 @@ fn validate_refs(text: &str, details: &[String]) -> (String, String) {
     let pr = full_prs(text).into_iter().next().or_else(|| match &short {
         Some(s) => {
             let tail = format!("/{}", s.to_ascii_lowercase());
-            Some(named.iter().find(|n| n.to_ascii_lowercase().ends_with(&tail)).cloned().unwrap_or_else(|| s.clone()))
+            Some(
+                named
+                    .iter()
+                    .find(|n| n.to_ascii_lowercase().ends_with(&tail))
+                    .cloned()
+                    .unwrap_or_else(|| s.clone()),
+            )
         }
         None => named.first().cloned(),
     });
@@ -304,15 +361,34 @@ mod tests {
 
     #[test]
     fn validate_refs_reads_the_item_line_then_the_brief_then_the_text() {
-        assert_eq!(validate_refs("check(validate): x", &d(&["item: validate-a-1", "item: validate-b-2 "])).0, "validate-b-2");
-        assert_eq!(validate_refs("x", &d(&["This is agent-queue item validate-c: a review"])).0, "validate-c");
-        assert_eq!(validate_refs("check(validate): (validate-d-9.) go", &[]).0, "validate-d-9");
-        assert_eq!(validate_refs("no slug here", &d(&["item:validate-x"])).0, "");
+        assert_eq!(
+            validate_refs(
+                "check(validate): x",
+                &d(&["item: validate-a-1", "item: validate-b-2 "])
+            )
+            .0,
+            "validate-b-2"
+        );
+        assert_eq!(
+            validate_refs("x", &d(&["This is agent-queue item validate-c: a review"])).0,
+            "validate-c"
+        );
+        assert_eq!(
+            validate_refs("check(validate): (validate-d-9.) go", &[]).0,
+            "validate-d-9"
+        );
+        assert_eq!(
+            validate_refs("no slug here", &d(&["item:validate-x"])).0,
+            ""
+        );
     }
 
     #[test]
     fn the_texts_pr_wins_and_the_details_add_its_owner() {
-        assert_eq!(validate_refs("check .dotfiles#6593", &d(&["see kb/.dotfiles#6593"])).1, "kb/.dotfiles#6593");
+        assert_eq!(
+            validate_refs("check .dotfiles#6593", &d(&["see kb/.dotfiles#6593"])).1,
+            "kb/.dotfiles#6593"
+        );
         assert_eq!(validate_refs("check repo#12", &[]).1, "repo#12");
         assert_eq!(validate_refs("check O/R#7 and o/r#8", &[]).1, "o/r#7");
         assert_eq!(validate_refs("x", &d(&["pr o/r#3"])).1, "o/r#3");
@@ -323,25 +399,56 @@ mod tests {
     fn pr_ok_matches_a_bare_repo_by_its_tail_and_needs_a_live_state() {
         let v = serde_json::json!({"slug": "validate-x", "state": "done", "status": "ok", "review_pr": "kb/.dotfiles#5"});
         assert!(pr_ok(&v, ".dotfiles#5") && pr_ok(&v, "") && !pr_ok(&v, "other/.dotfiles#5"));
-        assert_eq!(why_line(&v), "already in agent-queue: validate item validate-x is done (ok) for kb/.dotfiles#5");
-        assert!(!pr_ok(&serde_json::json!({"state": "dropped", "review_pr": "a/b#1"}), ""));
+        assert_eq!(
+            why_line(&v),
+            "already in agent-queue: validate item validate-x is done (ok) for kb/.dotfiles#5"
+        );
+        assert!(!pr_ok(
+            &serde_json::json!({"state": "dropped", "review_pr": "a/b#1"}),
+            ""
+        ));
     }
 
     #[test]
     fn a_validate_line_needs_a_session_or_a_validate_item() {
-        let l = |t: &str, det: &[&str]| Line { text: t.into(), details: d(det), ..Default::default() };
+        let l = |t: &str, det: &[&str]| Line {
+            text: t.into(),
+            details: d(det),
+            ..Default::default()
+        };
         assert!(validate_line(&l("#high check(validate): x #from/s1", &[])));
-        assert!(validate_line(&l("check(validate): x", &["item: validate-a"])));
+        assert!(validate_line(&l(
+            "check(validate): x",
+            &["item: validate-a"]
+        )));
         assert!(!validate_line(&l("check(validate): x", &[])));
         assert!(!validate_line(&l("fix: check(validate): x #from/s1", &[])));
     }
 
     #[test]
     fn a_held_projects_was_line_is_left_and_others_go_untyped() {
-        let mut p = Pass { dry: true, ..Default::default() };
+        let mut p = Pass {
+            dry: true,
+            ..Default::default()
+        };
         p.held.insert("a".into(), "off".into());
-        let l = |from: &str, t: &str| Line { from: from.into(), text: t.into(), typed: true, ..Default::default() };
-        let rest = p.leave_row_refs(vec![l("a", "x (was ar-1)"), l("b", "y (was ar-2)"), l("b", "z (row ar-3)"), l("outbox", "w (row ar-4)")]);
-        assert_eq!(rest.iter().map(|l| (l.text.as_str(), l.typed)).collect::<Vec<_>>(), [("y (was ar-2)", false), ("w (row ar-4)", true)]);
+        let l = |from: &str, t: &str| Line {
+            from: from.into(),
+            text: t.into(),
+            typed: true,
+            ..Default::default()
+        };
+        let rest = p.leave_row_refs(vec![
+            l("a", "x (was ar-1)"),
+            l("b", "y (was ar-2)"),
+            l("b", "z (row ar-3)"),
+            l("outbox", "w (row ar-4)"),
+        ]);
+        assert_eq!(
+            rest.iter()
+                .map(|l| (l.text.as_str(), l.typed))
+                .collect::<Vec<_>>(),
+            [("y (was ar-2)", false), ("w (row ar-4)", true)]
+        );
     }
 }

@@ -133,7 +133,12 @@ impl Pass {
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
                 return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}")));
             }
-            CALLS_RC_CAPPED => return Err(self.cap(rc, &format!("{label}: the call stopped at its per-call cap"))),
+            CALLS_RC_CAPPED => {
+                return Err(self.cap(
+                    rc,
+                    &format!("{label}: the call stopped at its per-call cap"),
+                ))
+            }
             fleet::EX_TEMPFAIL => {
                 self.budget_stop = true;
                 self.fail(&format!("{label}: stopped at its budget"));

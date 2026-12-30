@@ -120,14 +120,18 @@ impl Out {
     /// The last non-empty line of stderr, else of stdout.
     pub fn last(&self) -> String {
         let last = |s: &str| s.lines().rfind(|l| !l.trim().is_empty()).map(String::from);
-        last(&self.err).or_else(|| last(&self.out)).unwrap_or_default()
+        last(&self.err)
+            .or_else(|| last(&self.out))
+            .unwrap_or_default()
     }
 }
 
 /// Run `c` with `stdin` (none: an empty stdin).
 pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
     use std::io::Write;
-    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let child = c.spawn().and_then(|mut ch| {
         if let Some(mut w) = ch.stdin.take() {
             let _ = w.write_all(stdin.unwrap_or("").as_bytes());
@@ -140,7 +144,11 @@ pub(super) fn run_cmd(c: &mut Command, stdin: Option<&str>) -> Out {
             out: String::from_utf8_lossy(&o.stdout).into_owned(),
             err: String::from_utf8_lossy(&o.stderr).into_owned(),
         },
-        Err(e) => Out { code: 127, out: String::new(), err: format!("{:?}: {e}", c.get_program()) },
+        Err(e) => Out {
+            code: 127,
+            out: String::new(),
+            err: format!("{:?}: {e}", c.get_program()),
+        },
     }
 }
 
@@ -219,7 +227,11 @@ pub(crate) fn run(a: &Args) -> i32 {
         Ok(mut p) => p.run(a),
         Err(e) => {
             eprintln!("{NAME}: {e:#}");
-            if a.priority || a.link { 2 } else { 1 }
+            if a.priority || a.link {
+                2
+            } else {
+                1
+            }
         }
     }
 }
@@ -235,22 +247,52 @@ fn conf_number(n: &str, max: i64) -> Result<i64> {
 
 /// The flag combinations no mode takes, as the line that says so.
 fn misuse(a: &Args) -> Option<&'static str> {
-    let verbs = usize::from(a.verb.is_some()) + usize::from(!a.change.is_empty()) + usize::from(a.report);
+    let verbs =
+        usize::from(a.verb.is_some()) + usize::from(!a.change.is_empty()) + usize::from(a.report);
     let pass = a.priority || a.link;
     let hash = |h: &str| h.len() == 10 && h.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
     [
-        (a.retag.as_deref().is_some_and(|w| !agent_core::priority::is_word(w)), "--retag takes urgent, high, normal or low"),
-        (!a.only.iter().all(|h| hash(h)), "--only takes a line hash (--report lists them)"),
-        (a.change.first().is_some_and(|h| !hash(h)), "--change takes a line hash and a JSON answer"),
+        (
+            a.retag
+                .as_deref()
+                .is_some_and(|w| !agent_core::priority::is_word(w)),
+            "--retag takes urgent, high, normal or low",
+        ),
+        (
+            !a.only.iter().all(|h| hash(h)),
+            "--only takes a line hash (--report lists them)",
+        ),
+        (
+            a.change.first().is_some_and(|h| !hash(h)),
+            "--change takes a line hash and a JSON answer",
+        ),
         (a.priority && a.link, "--link goes without --priority"),
-        (a.retag.is_some() && !a.priority, "--retag goes with --priority"),
+        (
+            a.retag.is_some() && !a.priority,
+            "--retag goes with --priority",
+        ),
         (a.reasons && !a.priority, "--reasons goes with --priority"),
-        (a.report && pass, "--report goes without --priority or --link"),
-        (!a.only.is_empty() && a.verb.is_none(), "--only goes with apply"),
+        (
+            a.report && pass,
+            "--report goes without --priority or --link",
+        ),
+        (
+            !a.only.is_empty() && a.verb.is_none(),
+            "--only goes with apply",
+        ),
         (a.json && !a.report, "--json goes with --report"),
-        (verbs > 1 || (verbs == 1 && (pass || a.watch || a.dry_run || a.answer.is_some())), "--report, --change and apply go alone, with --project at most"),
-        (pass && (a.watch || a.answer.is_some()), "--priority and --link go without --watch or --answer"),
-        (a.watch && (a.dry_run || a.project.is_some()), "--watch takes no --dry-run or --project"),
+        (
+            verbs > 1 || (verbs == 1 && (pass || a.watch || a.dry_run || a.answer.is_some())),
+            "--report, --change and apply go alone, with --project at most",
+        ),
+        (
+            pass && (a.watch || a.answer.is_some()),
+            "--priority and --link go without --watch or --answer",
+        ),
+        (
+            a.watch && (a.dry_run || a.project.is_some()),
+            "--watch takes no --dry-run or --project",
+        ),
     ]
     .into_iter()
     .find_map(|(bad, why)| bad.then_some(why))
@@ -301,7 +343,11 @@ impl Pass {
 
     /// A `--priority` or `--link` pass, its summary said and its verdict reported.
     fn board_pass(&mut self, priority: bool) -> i32 {
-        let rc = if priority { self.priority_pass() } else { self.link_pass() };
+        let rc = if priority {
+            self.priority_pass()
+        } else {
+            self.link_pass()
+        };
         let (batch, kept, failed) = (
             fleet::budget::batch(&self.env, NAME, self.max),
             self.kept,
@@ -309,7 +355,10 @@ impl Pass {
         );
         let (count, summary) = if priority {
             let t = self.tagged;
-            (t, format!("priority: tagged {t}, left {kept}, refused {failed}, batch {batch}"))
+            (
+                t,
+                format!("priority: tagged {t}, left {kept}, refused {failed}, batch {batch}"),
+            )
         } else {
             let (l, s, n) = (self.linked, self.standing, self.new_epics);
             (l + s, format!("link: feature {l}, standing {s}, new epics {n}, left {kept}, refused {failed}, batch {batch}"))
@@ -347,7 +396,12 @@ impl Pass {
 
     /// `notes <args>` of this binary under the runner's name, with `stdin`.
     fn notes_in(&self, args: &[&str], stdin: Option<&str>) -> Out {
-        run_cmd(Command::new(&self.exe).args(args).env("AGENTCTL_NAME", NAME), stdin)
+        run_cmd(
+            Command::new(&self.exe)
+                .args(args)
+                .env("AGENTCTL_NAME", NAME),
+            stdin,
+        )
     }
 
     fn notes(&self, args: &[&str]) -> Out {
@@ -503,7 +557,11 @@ fn managed(mut b: Value) -> Value {
 /// The command `var` names, split on whitespace, else `default`'s words.
 fn words(var: &str, default: &str) -> Vec<String> {
     let v = std::env::var(var).ok().filter(|c| !c.trim().is_empty());
-    v.as_deref().unwrap_or(default).split_whitespace().map(String::from).collect()
+    v.as_deref()
+        .unwrap_or(default)
+        .split_whitespace()
+        .map(String::from)
+        .collect()
 }
 
 /// Why a call that exited 75 was not made: "off" when the runner's switch
@@ -512,13 +570,27 @@ fn stop_word() -> &'static str {
     let dir = agent_core::paths::env_path("AGENTCTL_CONF_DIR")
         .unwrap_or_else(|| agent_core::session::home().join(".config/agentctl/agents"));
     let conf = dir.join(format!("{NAME}.conf"));
-    let o = run_cmd(Command::new("agent-core").arg("settings").arg("runner-enabled").arg(NAME).arg(&conf), None);
-    if o.out.trim() == "yes" { "budget" } else { "off" }
+    let o = run_cmd(
+        Command::new("agent-core")
+            .arg("settings")
+            .arg("runner-enabled")
+            .arg(NAME)
+            .arg(&conf),
+        None,
+    );
+    if o.out.trim() == "yes" {
+        "budget"
+    } else {
+        "off"
+    }
 }
 
 /// Now, or `INBOX_NOW` (a test's clock), in epoch seconds.
 fn now() -> i64 {
-    std::env::var("INBOX_NOW").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| chrono::Local::now().timestamp())
+    std::env::var("INBOX_NOW")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| chrono::Local::now().timestamp())
 }
 
 /// A row's string field, empty when it is absent or not a string.

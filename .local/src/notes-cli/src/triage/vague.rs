@@ -35,13 +35,18 @@ pub(super) struct Asked {
 /// `agent-ask show <id>`'s first `<key>: ` line, or "".
 pub(super) fn ask_field(show: &str, key: &str) -> String {
     let pre = format!("{key}: ");
-    show.lines().find_map(|l| l.strip_prefix(&pre)).unwrap_or("").to_string()
+    show.lines()
+        .find_map(|l| l.strip_prefix(&pre))
+        .unwrap_or("")
+        .to_string()
 }
 
 /// The first word of an answer as a slug: `Drop.` and `drop, all` both read drop.
 pub(super) fn first_word(ans: &str) -> String {
     let w = ans.split_whitespace().next().unwrap_or("").to_lowercase();
-    w.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')).collect()
+    w.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect()
 }
 
 /// The per-line replies in a free-text answer, (n, words) each. An entry is `<n>: <words>` (a
@@ -54,7 +59,9 @@ pub(super) fn replies(ans: &str) -> Vec<(usize, String)> {
             continue;
         }
         let d = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-        let ws = b.get(i + d + 1..).map_or(0, |r| r.iter().take_while(|c| c.is_ascii_whitespace()).count());
+        let ws = b.get(i + d + 1..).map_or(0, |r| {
+            r.iter().take_while(|c| c.is_ascii_whitespace()).count()
+        });
         if d > 0 && b.get(i + d) == Some(&b':') && ws > 0 {
             if let Ok(n) = ans[i..i + d].parse() {
                 marks.push((i, n, i + d + 1 + ws));
@@ -66,7 +73,14 @@ pub(super) fn replies(ans: &str) -> Vec<(usize, String)> {
         .iter()
         .zip(ends)
         .filter(|((_, _, body), end)| body <= end)
-        .map(|(&(_, n, body), end)| (n, ans[body..end].trim_end_matches(|c: char| c == ';' || c.is_whitespace()).to_string()))
+        .map(|(&(_, n, body), end)| {
+            (
+                n,
+                ans[body..end]
+                    .trim_end_matches(|c: char| c == ';' || c.is_whitespace())
+                    .to_string(),
+            )
+        })
         .collect()
 }
 
@@ -74,7 +88,16 @@ impl Pass {
     /// Route's skip verdict: a session's follow-up that asks for no work leaves; a vague line of
     /// the human's own waits for the sweep's one ask; any other stays (`leave`). False when a
     /// drop failed.
-    pub(super) fn route_skip(&mut self, from: &str, raw: &str, text: &str, how: &str, class: &str, why: &str, leave: &mut dyn FnMut(&mut Pass, &str)) -> bool {
+    pub(super) fn route_skip(
+        &mut self,
+        from: &str,
+        raw: &str,
+        text: &str,
+        how: &str,
+        class: &str,
+        why: &str,
+        leave: &mut dyn FnMut(&mut Pass, &str),
+    ) -> bool {
         if is_session(text) {
             return self.drop_session(from, raw, text, how);
         }
@@ -108,8 +131,17 @@ impl Pass {
             entries.push(e);
         }
         let ctx = entries.join("; ");
-        let proj = self.vague.iter().map(|v| v.0.as_str()).find(|f| *f != "outbox").unwrap_or(ASK_PROJECT).to_string();
-        let q = format!("{} line(s) of yours are too vague to act on: what did each mean, or drop it?", self.vague.len());
+        let proj = self
+            .vague
+            .iter()
+            .map(|v| v.0.as_str())
+            .find(|f| *f != "outbox")
+            .unwrap_or(ASK_PROJECT)
+            .to_string();
+        let q = format!(
+            "{} line(s) of yours are too vague to act on: what did each mean, or drop it?",
+            self.vague.len()
+        );
         if self.dry {
             println!("would ask [vague] {q}: {ctx}");
             self.asked += 1;
@@ -120,19 +152,43 @@ impl Pass {
             self.vague_days
         );
         let mut c = Command::new("agent-ask");
-        c.env_remove("CLAUDE_CODE_SESSION_ID").env_remove("TMUX").env_remove("TMUX_PANE").env_remove("AGENTCTL_NAME");
+        c.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AGENTCTL_NAME");
         c.args(["post", "--kind", "approval", "--project", &proj]);
-        c.args(["--options", "drop=drop every line listed|reply=answer one entry per line: its new words, or drop"]);
-        c.args(["--recommend", "drop", "--why", "a line nobody can read is cheaper dropped than guessed at"]);
-        c.args(["--context", &ctx, "--resume", "run:notes inbox-triage --answer", "--", &q]);
+        c.args([
+            "--options",
+            "drop=drop every line listed|reply=answer one entry per line: its new words, or drop",
+        ]);
+        c.args([
+            "--recommend",
+            "drop",
+            "--why",
+            "a line nobody can read is cheaper dropped than guessed at",
+        ]);
+        c.args([
+            "--context",
+            &ctx,
+            "--resume",
+            "run:notes inbox-triage --answer",
+            "--",
+            &q,
+        ]);
         let o = run_cmd(&mut c, None);
         let id = o.out.lines().last().unwrap_or("").to_string();
         if !o.ok() || id.is_empty() {
-            self.say(&format!("vague: the ask did not post: {}", o.err.lines().last().unwrap_or("")));
+            self.say(&format!(
+                "vague: the ask did not post: {}",
+                o.err.lines().last().unwrap_or("")
+            ));
             return false;
         }
         for (from, text, _) in std::mem::take(&mut self.vague) {
-            let a = ["ingest", "record", "--action", "asked", "--from", &from, "--to", "vague", "--why", &id, "--", &text];
+            let a = [
+                "ingest", "record", "--action", "asked", "--from", &from, "--to", "vague", "--why",
+                &id, "--", &text,
+            ];
             if !self.notes(&a).ok() {
                 self.say(&format!("{from}: not recorded as asked: {text}"));
             }
@@ -144,7 +200,13 @@ impl Pass {
     /// The lines put to the human, one per vague `asked` record (of ask `id`, or of every ask).
     pub(super) fn vague_records(&self, id: Option<&str>) -> Vec<Asked> {
         let ev = self.events().unwrap_or_default();
-        let r: Vec<_> = ev.iter().filter(|e| matches!(e.action.as_str(), "dropped" | "left") || (e.action == "asked" && e.to == "vague")).collect();
+        let r: Vec<_> = ev
+            .iter()
+            .filter(|e| {
+                matches!(e.action.as_str(), "dropped" | "left")
+                    || (e.action == "asked" && e.to == "vague")
+            })
+            .collect();
         let mut by_ask: BTreeMap<&str, Vec<_>> = BTreeMap::new();
         for e in r.iter().filter(|e| e.action == "asked") {
             let w = e.why.as_deref().unwrap_or("");
@@ -158,7 +220,14 @@ impl Pass {
                 let last = r.iter().rfind(|e| e.from == v.from && e.text == v.text);
                 let open = last.is_some_and(|l| l.action == "asked" && l.why.as_deref() == Some(w));
                 let at = chrono::DateTime::parse_from_rfc3339(&v.ts).map_or(0, |t| t.timestamp());
-                out.push(Asked { id: w.into(), index: i + 1, from: v.from.clone(), text: v.text.clone(), open, at });
+                out.push(Asked {
+                    id: w.into(),
+                    index: i + 1,
+                    from: v.from.clone(),
+                    text: v.text.clone(),
+                    open,
+                    at,
+                });
             }
         }
         out
@@ -172,18 +241,33 @@ impl Pass {
         }
         let to = format!("--to={reply}");
         let ok = if from == "outbox" {
-            self.notes(&["outbox", "edit", "--exact", &to, "--", raw]).ok()
+            self.notes(&["outbox", "edit", "--exact", &to, "--", raw])
+                .ok()
         } else {
             // an outbox edit records the old words as dropped itself; a sheet's inbox edit does not
-            let ok = self.notes(&["ptask", from, "--exact", "inbox", "edit", &to, "--", raw]).ok();
+            let ok = self
+                .notes(&["ptask", from, "--exact", "inbox", "edit", &to, "--", raw])
+                .ok();
             if ok {
-                self.note("dropped", from, "edited by the vague ask's answer", text, "");
+                self.note(
+                    "dropped",
+                    from,
+                    "edited by the vague ask's answer",
+                    text,
+                    "",
+                );
             }
             ok
         };
         if !ok {
             self.say(&format!("{from}: not edited, left: {text}"));
-            self.note("refused", from, "the vague ask's answer could not be applied", text, "");
+            self.note(
+                "refused",
+                from,
+                "the vague ask's answer could not be applied",
+                text,
+                "",
+            );
             self.failed += 1;
         }
         ok
@@ -193,26 +277,49 @@ impl Pass {
     /// there is none (removed or reworded by hand, its project gone), recorded `dropped` so no later
     /// sweep retries it; any other unreadable list is a failure, nothing recorded.
     fn vague_find(&mut self, id: &str, from: &str, text: &str) -> Option<String> {
-        let list: Vec<&str> = if from == "outbox" { vec!["outbox", "list", "--json"] } else { vec!["ptask", from, "inbox", "--json"] };
+        let list: Vec<&str> = if from == "outbox" {
+            vec!["outbox", "list", "--json"]
+        } else {
+            vec!["ptask", from, "inbox", "--json"]
+        };
         let o = self.notes(&list);
         let lines: Vec<serde_json::Value> = match (o.ok(), serde_json::from_str(&o.out)) {
             (true, Ok(v)) => v,
             // `notes` exits 1 for a missing project as for a broken read: only its message tells them apart.
-            _ if o.err.contains(&format!("no current project named '{from}'")) => Vec::new(),
+            _ if o
+                .err
+                .contains(&format!("no current project named '{from}'")) =>
+            {
+                Vec::new()
+            }
             _ => {
-                self.say(&format!("{from}: cannot read its lines, so ask {id}'s line waits: {text}"));
+                self.say(&format!(
+                    "{from}: cannot read its lines, so ask {id}'s line waits: {text}"
+                ));
                 self.why(&format!("{from}: cannot read its lines"));
                 self.failed += 1;
                 return None;
             }
         };
-        let raws: Vec<&str> = lines.iter().filter(|l| l["text"] == text).filter_map(|l| l["raw"].as_str()).collect();
+        let raws: Vec<&str> = lines
+            .iter()
+            .filter(|l| l["text"] == text)
+            .filter_map(|l| l["raw"].as_str())
+            .collect();
         let ticked = |r: &&&str| ["- [x]", "- [X]", "- [/]"].iter().any(|p| r.starts_with(p));
         if let Some(r) = raws.iter().find(|r| !ticked(r)).or(raws.first()) {
             return Some(r.to_string());
         }
-        self.say(&format!("{from}: ask {id}'s line is no longer there: {text}"));
-        self.note("dropped", from, &format!("vague (ask {id}): the line was already gone"), text, "");
+        self.say(&format!(
+            "{from}: ask {id}'s line is no longer there: {text}"
+        ));
+        self.note(
+            "dropped",
+            from,
+            &format!("vague (ask {id}): the line was already gone"),
+            text,
+            "",
+        );
         None
     }
 
@@ -224,7 +331,10 @@ impl Pass {
         }
         let o = run_cmd(Command::new("agent-ask").args(["drop", id, why]), None);
         if !o.ok() {
-            self.say(&format!("ask {id}: not closed: {}", o.err.lines().last().unwrap_or("")));
+            self.say(&format!(
+                "ask {id}: not closed: {}",
+                o.err.lines().last().unwrap_or("")
+            ));
             self.why(&format!("ask {id} did not close"));
             self.failed += 1;
         }
@@ -235,18 +345,35 @@ impl Pass {
     /// asks, never a show per ask ever posted.
     fn vague_settled(&mut self) {
         let recs = self.vague_records(None);
-        let open: HashSet<&str> = recs.iter().filter(|r| r.open).map(|r| r.id.as_str()).collect();
-        let settled: HashSet<String> = recs.iter().filter(|r| !open.contains(r.id.as_str())).map(|r| r.id.clone()).collect();
+        let open: HashSet<&str> = recs
+            .iter()
+            .filter(|r| r.open)
+            .map(|r| r.id.as_str())
+            .collect();
+        let settled: HashSet<String> = recs
+            .iter()
+            .filter(|r| !open.contains(r.id.as_str()))
+            .map(|r| r.id.clone())
+            .collect();
         if settled.is_empty() {
             return;
         }
-        let o = run_cmd(Command::new("agent-ask").args(["list", "--all", "--open"]), None);
+        let o = run_cmd(
+            Command::new("agent-ask").args(["list", "--all", "--open"]),
+            None,
+        );
         if !o.ok() {
             self.fail("cannot list the pending asks");
             self.failed += 1;
             return;
         }
-        let pending: Vec<String> = o.out.lines().filter_map(|l| l.split('\t').next()).filter(|id| settled.contains(*id)).map(String::from).collect();
+        let pending: Vec<String> = o
+            .out
+            .lines()
+            .filter_map(|l| l.split('\t').next())
+            .filter(|id| settled.contains(*id))
+            .map(String::from)
+            .collect();
         for id in pending {
             self.vague_close(&id, "vague: its lines are settled");
         }
@@ -276,22 +403,40 @@ impl Pass {
             rep.entry(1).or_insert_with(|| ans.clone());
         }
         for r in recs.iter().filter(|r| r.open) {
-            let Some(raw) = self.vague_find(id, &r.from, &r.text) else { continue };
-            let words: String = rep.get(&r.index).map(|s| s.chars().filter(|c| !c.is_control()).collect()).unwrap_or_default();
+            let Some(raw) = self.vague_find(id, &r.from, &r.text) else {
+                continue;
+            };
+            let words: String = rep
+                .get(&r.index)
+                .map(|s| s.chars().filter(|c| !c.is_control()).collect())
+                .unwrap_or_default();
             let mut reply = words.split_whitespace().collect::<Vec<_>>().join(" ");
             if reply == "reply" {
                 reply.clear(); // the option's own name, picked with no words
             }
             if whole || first_word(&reply) == "drop" {
-                self.drop_session(&r.from, &raw, &r.text, &format!("vague (ask {id} answered drop)"));
+                self.drop_session(
+                    &r.from,
+                    &raw,
+                    &r.text,
+                    &format!("vague (ask {id} answered drop)"),
+                );
             } else if reply == r.text {
-                self.left(&r.from, &r.text, &format!("ask {id}'s answer repeats the line"));
+                self.left(
+                    &r.from,
+                    &r.text,
+                    &format!("ask {id}'s answer repeats the line"),
+                );
             } else if !reply.is_empty() {
                 if self.vague_edit(&r.from, &raw, &r.text, &reply) {
                     self.answered += 1;
                 }
             } else {
-                self.left(&r.from, &r.text, &format!("ask {id} named no entry {} for this line", r.index));
+                self.left(
+                    &r.from,
+                    &r.text,
+                    &format!("ask {id} named no entry {} for this line", r.index),
+                );
             }
         }
         i32::from(self.failed != before)
@@ -313,7 +458,9 @@ impl Pass {
             }
             let show = run_cmd(Command::new("agent-ask").args(["show", &r.id]), None).out;
             let mut status = ask_field(&show, "status");
-            if status == "cancelled" && ask_field(&show, "closed_reason").starts_with("vague: unanswered") {
+            if status == "cancelled"
+                && ask_field(&show, "closed_reason").starts_with("vague: unanswered")
+            {
                 status = "expired".into();
             }
             let id = r.id.clone();
@@ -322,19 +469,34 @@ impl Pass {
                     self.vague_answer(&id);
                 }
                 "pending" | "expired" => {
-                    if status == "pending" && (t - r.at < days * DAY_S || !self.vague_close(&id, &format!("vague: unanswered {days}d, its lines dropped"))) {
+                    if status == "pending"
+                        && (t - r.at < days * DAY_S
+                            || !self.vague_close(
+                                &id,
+                                &format!("vague: unanswered {days}d, its lines dropped"),
+                            ))
+                    {
                         continue;
                     }
                     for l in self.vague_records(Some(&id)).into_iter().filter(|l| l.open) {
                         if let Some(raw) = self.vague_find(&id, &l.from, &l.text) {
-                            self.drop_session(&l.from, &raw, &l.text, &format!("vague (ask {id} unanswered {days}d)"));
+                            self.drop_session(
+                                &l.from,
+                                &raw,
+                                &l.text,
+                                &format!("vague (ask {id} unanswered {days}d)"),
+                            );
                         }
                     }
                 }
                 "" => self.say(&format!("ask {id}: cannot read it; its vague lines wait")),
                 _ => {
                     for l in self.vague_records(Some(&id)).into_iter().filter(|l| l.open) {
-                        self.left(&l.from, &l.text, &format!("its vague ask {id} ended {status} with no answer"));
+                        self.left(
+                            &l.from,
+                            &l.text,
+                            &format!("its vague ask {id} ended {status} with no answer"),
+                        );
                     }
                 }
             }
@@ -348,7 +510,10 @@ impl Pass {
     pub(super) fn vague_wake(&self) -> Option<i64> {
         let span = self.vague_days * DAY_S;
         let recs = self.vague_records(None);
-        recs.iter().filter(|r| r.open && r.at + span > self.vague_swept).map(|r| r.at + span).min()
+        recs.iter()
+            .filter(|r| r.open && r.at + span > self.vague_swept)
+            .map(|r| r.at + span)
+            .min()
     }
 }
 
@@ -359,7 +524,10 @@ mod tests {
     #[test]
     fn replies_split_at_each_numbered_entry_and_keep_a_time_as_words() {
         let r = replies("1: the menu one, at 3:00; 2: drop");
-        assert_eq!(r, vec![(1, "the menu one, at 3:00".into()), (2, "drop".into())]);
+        assert_eq!(
+            r,
+            vec![(1, "the menu one, at 3:00".into()), (2, "drop".into())]
+        );
         assert!(replies("drop").is_empty());
         assert_eq!(first_word("Drop, all of them"), "drop");
     }
@@ -370,7 +538,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let rec = dir.join("ingest.jsonl");
         let ev = |a: &str, to: &str, why: &str, text: &str, ts: &str| {
-            format!(r#"{{"ts":"{ts}","action":"{a}","from":"outbox","to":"{to}","text":"{text}","why":"{why}"}}"#)
+            format!(
+                r#"{{"ts":"{ts}","action":"{a}","from":"outbox","to":"{to}","text":"{text}","why":"{why}"}}"#
+            )
         };
         let lines = [
             ev("asked", "vague", "a-1", "x", "2026-12-01T00:00:00Z"),
@@ -378,12 +548,22 @@ mod tests {
             ev("dropped", "", "gone", "y", "2026-12-02T00:00:00Z"),
         ];
         std::fs::write(&rec, lines.join("\n")).unwrap();
-        let p = Pass { record: rec, vague_days: 3, ..Default::default() };
+        let p = Pass {
+            record: rec,
+            vague_days: 3,
+            ..Default::default()
+        };
         let r = p.vague_records(None);
-        assert_eq!((r[0].index, r[0].open, r[1].index, r[1].open), (1, true, 2, false));
+        assert_eq!(
+            (r[0].index, r[0].open, r[1].index, r[1].open),
+            (1, true, 2, false)
+        );
         assert_eq!(p.vague_wake(), Some(r[0].at + 3 * DAY_S));
         // Past its span the ask sets no wake, so the watcher does not rerun every second.
-        let late = Pass { vague_swept: r[0].at + 4 * DAY_S, ..p };
+        let late = Pass {
+            vague_swept: r[0].at + 4 * DAY_S,
+            ..p
+        };
         assert_eq!(late.vague_wake(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

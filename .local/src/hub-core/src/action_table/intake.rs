@@ -101,7 +101,9 @@ fn answer(a: &Args) -> Result<serde_json::Value, String> {
 
 fn change(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let json = answer(a)?.to_string();
-    Ok(one(sa::argv(&[TRIAGE, &["--change", &a["target"], &json]].concat())))
+    Ok(one(sa::argv(
+        &[TRIAGE, &["--change", &a["target"], &json]].concat(),
+    )))
 }
 
 fn apply(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {

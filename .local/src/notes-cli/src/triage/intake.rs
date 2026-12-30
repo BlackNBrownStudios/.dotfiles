@@ -36,19 +36,39 @@ fn says(e: &Value) -> String {
     let mut s = match x {
         "typed" => "file as written".to_string(),
         "file" => {
-            let p = Some(field(a, "project")).filter(|p| !p.is_empty()).unwrap_or(field(e, "from"));
-            let lane = if field(a, "lane") == "agent" { " (agent)" } else { "" };
-            let rows: Vec<&str> = a["rows"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let p = Some(field(a, "project"))
+                .filter(|p| !p.is_empty())
+                .unwrap_or(field(e, "from"));
+            let lane = if field(a, "lane") == "agent" {
+                " (agent)"
+            } else {
+                ""
+            };
+            let rows: Vec<&str> = a["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
             format!("file on {p}{lane}: {}", rows.join(" + "))
         }
         "dup" => match field(a, "line_key") {
-            "" => format!("dup of {}", Some(field(a, "id")).filter(|i| !i.is_empty()).unwrap_or("no row")),
+            "" => format!(
+                "dup of {}",
+                Some(field(a, "id"))
+                    .filter(|i| !i.is_empty())
+                    .unwrap_or("no row")
+            ),
             k => format!("dup of the line {}", k.rsplit('\0').next().unwrap_or(k)),
         },
         x => x.to_string(),
     };
     if field(a, "by") == "human" {
-        s += &if why.is_empty() || why == CHANGED { " (changed)".to_string() } else { format!(" (changed: {why})") };
+        s += &if why.is_empty() || why == CHANGED {
+            " (changed)".to_string()
+        } else {
+            format!(" (changed: {why})")
+        };
     } else if x != "typed" && !why.is_empty() {
         s += &format!(" ({why})");
     }
@@ -64,7 +84,9 @@ fn change_ok(c: &Value) -> bool {
         _ => false,
     };
     let action = o.get("action").map_or(Some("file"), Value::as_str);
-    o.keys().all(|k| CHANGE_KEYS.contains(&k.as_str())) && action.is_some_and(|a| CHANGE_ACTIONS.contains(&a)) && rows_ok
+    o.keys().all(|k| CHANGE_KEYS.contains(&k.as_str()))
+        && action.is_some_and(|a| CHANGE_ACTIONS.contains(&a))
+        && rows_ok
 }
 
 /// The answer `c` makes of kept entry `e`'s: the human's, its why the change's or CHANGED.
@@ -76,7 +98,10 @@ fn changed(e: &Value, c: &Map<String, Value>) -> Value {
     if a.get("action").and_then(Value::as_str) == Some("typed") {
         a.insert("action".into(), "file".into());
     }
-    let no_rows = a.get("rows").and_then(Value::as_array).is_none_or(Vec::is_empty);
+    let no_rows = a
+        .get("rows")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
     if a.get("action").and_then(Value::as_str) == Some("file") && no_rows {
         a.insert("rows".into(), json!([field(e, "text")]));
     }
@@ -101,29 +126,59 @@ struct Replay {
 
 fn replay(lines: &[Line], kept: &[Value]) -> Replay {
     let by: HashMap<String, &Line> = lines.iter().map(|l| (line_key(l), l)).collect();
-    let pairs: Vec<(&Line, &Value)> = kept.iter().filter_map(|e| by.get(&key(field(e, "from"), field(e, "raw"))).map(|l| (*l, &e["answer"]))).collect();
-    let (t, m): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|(_, a)| field(a, "action") == "typed");
+    let pairs: Vec<(&Line, &Value)> = kept
+        .iter()
+        .filter_map(|e| {
+            by.get(&key(field(e, "from"), field(e, "raw")))
+                .map(|l| (*l, &e["answer"]))
+        })
+        .collect();
+    let (t, m): (Vec<_>, Vec<_>) = pairs
+        .into_iter()
+        .partition(|(_, a)| field(a, "action") == "typed");
     let mk: HashSet<String> = m.iter().map(|(l, _)| line_key(l)).collect();
-    let r: Vec<_> = m.into_iter().filter(|(_, a)| field(a, "line_key").is_empty() || mk.contains(field(a, "line_key"))).collect();
+    let r: Vec<_> = m
+        .into_iter()
+        .filter(|(_, a)| field(a, "line_key").is_empty() || mk.contains(field(a, "line_key")))
+        .collect();
     let keys: Vec<String> = r.iter().map(|(l, _)| line_key(l)).collect();
-    let done: HashSet<String> = keys.iter().cloned().chain(t.iter().map(|(l, _)| line_key(l))).collect();
+    let done: HashSet<String> = keys
+        .iter()
+        .cloned()
+        .chain(t.iter().map(|(l, _)| line_key(l)))
+        .collect();
     let answers = r
         .iter()
         .enumerate()
         .map(|(k, (_, a))| {
             let mut o = a.as_object().cloned().unwrap_or_default();
-            let lk = o.remove("line_key").and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+            let lk = o
+                .remove("line_key")
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default();
             o.insert("n".into(), json!(k + 1));
             if !lk.is_empty() {
-                o.insert("line".into(), json!(keys.iter().position(|x| *x == lk).map_or(0, |i| i + 1)));
+                o.insert(
+                    "line".into(),
+                    json!(keys.iter().position(|x| *x == lk).map_or(0, |i| i + 1)),
+                );
             }
             Value::Object(o).to_string()
         })
         .collect();
     // Each replayed line takes the first of its words' copies; the others wait as they are.
     let mut first: HashSet<String> = HashSet::new();
-    let rest = lines.iter().filter(|l| !(done.contains(&line_key(l)) && first.insert(line_key(l)))).cloned().collect();
-    Replay { typed: t.into_iter().map(|(l, _)| l.clone()).collect(), lines: r.into_iter().map(|(l, _)| l.clone()).collect(), answers, rest }
+    let rest = lines
+        .iter()
+        .filter(|l| !(done.contains(&line_key(l)) && first.insert(line_key(l))))
+        .cloned()
+        .collect();
+    Replay {
+        typed: t.into_iter().map(|(l, _)| l.clone()).collect(),
+        lines: r.into_iter().map(|(l, _)| l.clone()).collect(),
+        answers,
+        rest,
+    }
 }
 
 impl Pass {
@@ -142,7 +197,13 @@ impl Pass {
             .flatten()
             .flatten()
             .filter(|e| e.metadata().is_ok_and(|m| m.len() > 0))
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_prefix("intake-")?.strip_suffix(".jsonl").map(String::from)))
+            .filter_map(|e| {
+                e.file_name().to_str().and_then(|n| {
+                    n.strip_prefix("intake-")?
+                        .strip_suffix(".jsonl")
+                        .map(String::from)
+                })
+            })
             .filter(|s| self.only.is_empty() || *s == self.only)
             .collect();
         s.sort();
@@ -152,7 +213,10 @@ impl Pass {
     /// The cache that holds kept answer `h`.
     fn intake_find(&self, h: &str) -> Option<PathBuf> {
         let needle = format!("\"hash\":\"{h}\"");
-        self.intake_sources().into_iter().map(|s| self.intake_cache(&s)).find(|c| std::fs::read_to_string(c).is_ok_and(|t| t.contains(&needle)))
+        self.intake_sources()
+            .into_iter()
+            .map(|s| self.intake_cache(&s))
+            .find(|c| std::fs::read_to_string(c).is_ok_and(|t| t.contains(&needle)))
     }
 
     /// `entries` (from, raw, text, answer) into their sources' caches, each replacing the kept
@@ -161,16 +225,25 @@ impl Pass {
         let mut by: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for (from, raw, text, answer) in entries {
             let hash = intake_hash(&from, &raw);
-            by.entry(from.clone()).or_default().push(json!({"from": from, "raw": raw, "text": text, "hash": hash, "answer": answer}));
+            by.entry(from.clone()).or_default().push(
+                json!({"from": from, "raw": raw, "text": text, "hash": hash, "answer": answer}),
+            );
         }
         for (from, add) in by {
             let c = self.intake_cache(&from);
             let drop: HashSet<&str> = add.iter().map(|e| field(e, "hash")).collect();
             let old = std::fs::read_to_string(&c).unwrap_or_default();
-            let mut out: String = old.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|e| !drop.contains(field(e, "hash"))).map(|e| format!("{e}\n")).collect();
+            let mut out: String = old
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .filter(|e| !drop.contains(field(e, "hash")))
+                .map(|e| format!("{e}\n"))
+                .collect();
             out.extend(add.iter().map(|e| format!("{e}\n")));
             let tmp = c.with_extension("jsonl.tmp");
-            let wrote = std::fs::create_dir_all(self.intake_dir()).and_then(|()| std::fs::write(&tmp, out)).and_then(|()| std::fs::rename(&tmp, &c));
+            let wrote = std::fs::create_dir_all(self.intake_dir())
+                .and_then(|()| std::fs::write(&tmp, out))
+                .and_then(|()| std::fs::rename(&tmp, &c));
             if wrote.is_err() {
                 self.read_failed(&format!("the kept answers {}", c.display()));
             }
@@ -180,11 +253,21 @@ impl Pass {
     /// A dry run's route answers kept against their lines, so `apply` writes what it printed.
     /// An `ask` answer is not kept: the human answers it in the ask.
     pub(super) fn intake_keep(&mut self, lines: &[Line], answers: &[String]) {
-        let at = |v: &Value| v.as_f64().map(f64::floor).filter(|f| *f >= 1.0).and_then(|f| lines.get(f as usize - 1));
+        let at = |v: &Value| {
+            v.as_f64()
+                .map(f64::floor)
+                .filter(|f| *f >= 1.0)
+                .and_then(|f| lines.get(f as usize - 1))
+        };
         let mut seen: HashSet<String> = HashSet::new();
         let mut put = Vec::new();
-        for a in answers.iter().filter_map(|a| serde_json::from_str::<Value>(a).ok()) {
-            let (Some(o), Some(x)) = (a.as_object(), at(&a["n"])) else { continue };
+        for a in answers
+            .iter()
+            .filter_map(|a| serde_json::from_str::<Value>(a).ok())
+        {
+            let (Some(o), Some(x)) = (a.as_object(), at(&a["n"])) else {
+                continue;
+            };
             if field(&a, "action") == "ask" || !seen.insert(line_key(x)) {
                 continue;
             }
@@ -193,7 +276,12 @@ impl Pass {
             if let Some(y) = o.remove("line").as_ref().and_then(at) {
                 o.insert("line_key".into(), line_key(y).into());
             }
-            put.push((x.from.clone(), x.raw.clone(), x.text.clone(), Value::Object(o)));
+            put.push((
+                x.from.clone(),
+                x.raw.clone(),
+                x.text.clone(),
+                Value::Object(o),
+            ));
         }
         self.intake_put(put);
     }
@@ -201,12 +289,24 @@ impl Pass {
     /// A typed line filed as written; a dry run keeps it as such.
     pub(super) fn file_typed(&mut self, l: &Line) {
         if self.dry {
-            self.intake_put(vec![(l.from.clone(), l.raw.clone(), l.text.clone(), json!({"action": "typed"}))]);
+            self.intake_put(vec![(
+                l.from.clone(),
+                l.raw.clone(),
+                l.text.clone(),
+                json!({"action": "typed"}),
+            )]);
         }
-        let mut args: Vec<String> = if is_session(&l.text) { vec!["--owner".into(), "agent".into()] } else { vec!["--want".into(), want_channel(&l.from).into()] };
+        let mut args: Vec<String> = if is_session(&l.text) {
+            vec!["--owner".into(), "agent".into()]
+        } else {
+            vec!["--want".into(), want_channel(&l.from).into()]
+        };
         args.extend(["--why".into(), "typed".into()]);
         match self.file_line(&l.from, &l.raw, &l.text, &args) {
-            GATE_RC => self.say(&format!("{}: left in place, the board's intake refused it: {}", l.from, l.raw)),
+            GATE_RC => self.say(&format!(
+                "{}: left in place, the board's intake refused it: {}",
+                l.from, l.raw
+            )),
             DOOR_RC => {
                 let how = format!("the door: {}; typed", self.door_why);
                 self.leave_for_plan(l, &l.from, "agent", &how, false);
@@ -226,7 +326,11 @@ impl Pass {
             if !std::fs::metadata(&c).is_ok_and(|m| m.len() > 0) {
                 continue;
             }
-            let rows: Vec<Value> = lines.iter().filter(|l| l.from == s).map(|l| json!({"project": s, "raw": l.raw})).collect();
+            let rows: Vec<Value> = lines
+                .iter()
+                .filter(|l| l.from == s)
+                .map(|l| json!({"project": s, "raw": l.raw}))
+                .collect();
             match self.answers_kept(&c, s, &rows) {
                 Ok(k) => out.extend(k),
                 Err(_) => {
@@ -235,18 +339,30 @@ impl Pass {
                 }
             }
         }
-        out.retain(|e| self.only_hashes.is_empty() || self.only_hashes.iter().any(|h| h == field(e, "hash")));
+        out.retain(|e| {
+            self.only_hashes.is_empty() || self.only_hashes.iter().any(|h| h == field(e, "hash"))
+        });
         Some(out)
     }
 
     /// The lines with a kept answer filed by it, no model; then, outside a dry run, every cache
     /// pruned to the lines still waiting. Returns (no step failed, the lines left to ask).
     pub(super) fn intake_replayed(&mut self, lines: Vec<Line>) -> (bool, Vec<Line>) {
-        let any = std::fs::read_dir(self.intake_dir()).into_iter().flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("intake-") && n.ends_with(".jsonl")));
+        let any = std::fs::read_dir(self.intake_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("intake-") && n.ends_with(".jsonl"))
+            });
         if !any {
             return (true, lines);
         }
-        let Some(kept) = self.intake_kept(&lines) else { return (false, lines) };
+        let Some(kept) = self.intake_kept(&lines) else {
+            return (false, lines);
+        };
         let mut ok = true;
         let mut rest = lines;
         if !kept.is_empty() {
@@ -270,13 +386,22 @@ impl Pass {
         let mut all = Vec::new();
         for s in self.intake_sources() {
             if s == "outbox" {
-                let got: Vec<Line> = match self.notes_json::<Vec<Value>>(&["outbox", "list", "--json"]) {
-                    Ok(v) => v.iter().map(|o| Line { from: "outbox".into(), raw: field(o, "raw").into(), text: field(o, "text").into(), ..Default::default() }).collect(),
-                    Err(e) => {
-                        self.fail(&format!("notes outbox list failed: {e}"));
-                        return None;
-                    }
-                };
+                let got: Vec<Line> =
+                    match self.notes_json::<Vec<Value>>(&["outbox", "list", "--json"]) {
+                        Ok(v) => v
+                            .iter()
+                            .map(|o| Line {
+                                from: "outbox".into(),
+                                raw: field(o, "raw").into(),
+                                text: field(o, "text").into(),
+                                ..Default::default()
+                            })
+                            .collect(),
+                        Err(e) => {
+                            self.fail(&format!("notes outbox list failed: {e}"));
+                            return None;
+                        }
+                    };
                 all.extend(got);
             } else {
                 all.extend(self.project_inbox(&s)?);
@@ -287,15 +412,28 @@ impl Pass {
 
     /// Each cache rewritten to the answers whose line still waits, removed when none does.
     fn intake_prune(&mut self) -> bool {
-        let Some(live) = self.intake_live() else { return false };
+        let Some(live) = self.intake_live() else {
+            return false;
+        };
         for s in self.intake_sources() {
             let c = self.intake_cache(&s);
-            let rows: Vec<Value> = live.iter().filter(|l| l.from == s).map(|l| json!({"project": s, "raw": l.raw})).collect();
+            let rows: Vec<Value> = live
+                .iter()
+                .filter(|l| l.from == s)
+                .map(|l| json!({"project": s, "raw": l.raw}))
+                .collect();
             let Ok(kept) = self.answers_kept(&c, &s, &rows) else {
                 self.read_failed(&format!("{s}'s kept answers"));
                 return false;
             };
-            let wrote = if kept.is_empty() { std::fs::remove_file(&c) } else { std::fs::write(&c, kept.iter().map(|v| format!("{v}\n")).collect::<String>()) };
+            let wrote = if kept.is_empty() {
+                std::fs::remove_file(&c)
+            } else {
+                std::fs::write(
+                    &c,
+                    kept.iter().map(|v| format!("{v}\n")).collect::<String>(),
+                )
+            };
             if wrote.is_err() {
                 self.read_failed(&format!("the kept answers {}", c.display()));
                 return false;
@@ -313,14 +451,26 @@ impl Pass {
                 ok = false;
             }
         }
-        let Some(b) = self.board(&[]) else { return false };
+        let Some(b) = self.board(&[]) else {
+            return false;
+        };
         self.board_v = b;
-        let Some(off) = self.inbox_off() else { return false };
-        let Some(live) = self.intake_live() else { return false };
-        let live = live.into_iter().filter(|l| !off.contains(&l.from)).collect();
+        let Some(off) = self.inbox_off() else {
+            return false;
+        };
+        let Some(live) = self.intake_live() else {
+            return false;
+        };
+        let live = live
+            .into_iter()
+            .filter(|l| !off.contains(&l.from))
+            .collect();
         let (k, rest) = self.intake_replayed(live);
         if self.only_hashes.is_empty() && !rest.is_empty() {
-            self.say(&format!("{} waiting lines have no kept answer and are left; a --dry-run asks about them", rest.len()));
+            self.say(&format!(
+                "{} waiting lines have no kept answer and are left; a --dry-run asks about them",
+                rest.len()
+            ));
         }
         ok && k
     }
@@ -349,7 +499,11 @@ impl Pass {
                 .collect()
         });
         let tmp = f.with_extension("jsonl.tmp");
-        if out.is_none_or(|o| std::fs::write(&tmp, o).and_then(|()| std::fs::rename(&tmp, &f)).is_err()) {
+        if out.is_none_or(|o| {
+            std::fs::write(&tmp, o)
+                .and_then(|()| std::fs::rename(&tmp, &f))
+                .is_err()
+        }) {
             self.say(&format!("answer {h} not changed"));
             return 1;
         }
@@ -359,10 +513,21 @@ impl Pass {
 
     /// `--report [--json]`: the kept answers whose line still waits, by source.
     pub(super) fn intake_report(&mut self, as_json: bool) -> i32 {
-        let Some(live) = self.intake_live() else { return 1 };
-        let Some(kept) = self.intake_kept(&live) else { return 1 };
+        let Some(live) = self.intake_live() else {
+            return 1;
+        };
+        let Some(kept) = self.intake_kept(&live) else {
+            return 1;
+        };
         if as_json {
-            let v: Vec<Value> = kept.iter().map(|e| { let mut e = e.clone(); e["says"] = says(&e).into(); e }).collect();
+            let v: Vec<Value> = kept
+                .iter()
+                .map(|e| {
+                    let mut e = e.clone();
+                    e["says"] = says(&e).into();
+                    e
+                })
+                .collect();
             println!("{}", Value::Array(v));
             return 0;
         }
@@ -372,7 +537,12 @@ impl Pass {
         for (from, g) in super::grouped(&kept, |e| field(e, "from").to_string()) {
             println!("\n## {from}\n\n| hash | answer | line |\n|---|---|---|");
             for e in g {
-                println!("| {} | {} | {} |", field(&e, "hash"), cell(&says(&e)), cell(field(&e, "text")));
+                println!(
+                    "| {} | {} | {} |",
+                    field(&e, "hash"),
+                    cell(&says(&e)),
+                    cell(field(&e, "text"))
+                );
             }
         }
         0
@@ -384,7 +554,12 @@ mod tests {
     use super::*;
 
     fn line(from: &str, raw: &str) -> Line {
-        Line { from: from.into(), raw: raw.into(), text: raw.into(), ..Default::default() }
+        Line {
+            from: from.into(),
+            raw: raw.into(),
+            text: raw.into(),
+            ..Default::default()
+        }
     }
 
     fn kept(from: &str, raw: &str, answer: Value) -> Value {
@@ -400,29 +575,63 @@ mod tests {
 
     #[test]
     fn the_replay_renumbers_and_points_a_repeat_at_its_line_and_drops_one_whose_line_is_gone() {
-        let lines = vec![line("p", "a"), line("p", "b"), line("p", "c"), line("p", "a"), line("q", "t")];
+        let lines = vec![
+            line("p", "a"),
+            line("p", "b"),
+            line("p", "c"),
+            line("p", "a"),
+            line("q", "t"),
+        ];
         let k = vec![
-            kept("p", "b", json!({"action": "dup", "line_key": key("p", "c")})),
+            kept(
+                "p",
+                "b",
+                json!({"action": "dup", "line_key": key("p", "c")}),
+            ),
             kept("p", "c", json!({"action": "file", "rows": ["c"]})),
-            kept("p", "a", json!({"action": "dup", "line_key": key("p", "gone")})),
+            kept(
+                "p",
+                "a",
+                json!({"action": "dup", "line_key": key("p", "gone")}),
+            ),
             kept("q", "t", json!({"action": "typed"})),
         ];
         let r = replay(&lines, &k);
         assert_eq!(r.typed, vec![line("q", "t")]);
         assert_eq!(r.lines, vec![line("p", "b"), line("p", "c")]);
-        let a: Vec<Value> = r.answers.iter().map(|a| serde_json::from_str(a).unwrap()).collect();
-        assert_eq!(a, vec![json!({"action": "dup", "line": 2, "n": 1}), json!({"action": "file", "n": 2, "rows": ["c"]})]);
+        let a: Vec<Value> = r
+            .answers
+            .iter()
+            .map(|a| serde_json::from_str(a).unwrap())
+            .collect();
+        assert_eq!(
+            a,
+            vec![
+                json!({"action": "dup", "line": 2, "n": 1}),
+                json!({"action": "file", "n": 2, "rows": ["c"]})
+            ]
+        );
         // both copies of a wait (its answer was dropped), as do the lines with none
         assert_eq!(r.rest, vec![line("p", "a"), line("p", "a")]);
     }
 
     #[test]
     fn a_change_is_the_humans_and_a_typed_answer_becomes_a_file_of_its_words() {
-        let e = kept("p", "x", json!({"action": "typed", "own": "o", "line_key": "k"}));
+        let e = kept(
+            "p",
+            "x",
+            json!({"action": "typed", "own": "o", "line_key": "k"}),
+        );
         let c = json!({"project": "q"});
         let a = changed(&e, c.as_object().unwrap());
-        assert_eq!(a, json!({"action": "file", "by": "human", "why": CHANGED, "project": "q", "rows": ["x"], "line_key": "k"}));
-        assert_eq!(says(&json!({"from": "p", "answer": a})), "file on q: x (changed)");
+        assert_eq!(
+            a,
+            json!({"action": "file", "by": "human", "why": CHANGED, "project": "q", "rows": ["x"], "line_key": "k"})
+        );
+        assert_eq!(
+            says(&json!({"from": "p", "answer": a})),
+            "file on q: x (changed)"
+        );
         assert!(change_ok(&json!({"action": "skip", "why": "w"})));
         assert!(!change_ok(&json!({"action": "ask"})));
         assert!(!change_ok(&json!({"rows": [1]})));
@@ -432,9 +641,21 @@ mod tests {
     #[test]
     fn says_names_a_dup_by_its_line_or_row_and_the_models_why() {
         let d = |a: Value| says(&json!({"from": "p", "answer": a}));
-        assert_eq!(d(json!({"action": "dup", "line_key": key("p", "- [ ] b")})), "dup of the line - [ ] b");
-        assert_eq!(d(json!({"action": "dup", "id": "ar-1", "why": "same"})), "dup of ar-1 (same)");
-        assert_eq!(d(json!({"action": "file", "lane": "agent", "rows": ["a", "b"]})), "file on p (agent): a + b");
-        assert_eq!(d(json!({"action": "skip", "by": "human", "why": "noise"})), "skip (changed: noise)");
+        assert_eq!(
+            d(json!({"action": "dup", "line_key": key("p", "- [ ] b")})),
+            "dup of the line - [ ] b"
+        );
+        assert_eq!(
+            d(json!({"action": "dup", "id": "ar-1", "why": "same"})),
+            "dup of ar-1 (same)"
+        );
+        assert_eq!(
+            d(json!({"action": "file", "lane": "agent", "rows": ["a", "b"]})),
+            "file on p (agent): a + b"
+        );
+        assert_eq!(
+            d(json!({"action": "skip", "by": "human", "why": "noise"})),
+            "skip (changed: noise)"
+        );
     }
 }

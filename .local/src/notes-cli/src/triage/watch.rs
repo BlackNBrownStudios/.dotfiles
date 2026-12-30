@@ -20,7 +20,10 @@ const RETRY_MAX_S: i64 = 7200;
 
 /// The next wait after a failed sweep: RETRY_S (or `INBOX_RETRY_S`) first, then doubled, capped.
 fn backoff(wait: i64) -> i64 {
-    let first = std::env::var("INBOX_RETRY_S").ok().and_then(|v| v.parse().ok()).unwrap_or(RETRY_S);
+    let first = std::env::var("INBOX_RETRY_S")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(RETRY_S);
     if wait == 0 { first } else { wait * 2 }.min(RETRY_MAX_S)
 }
 
@@ -31,7 +34,9 @@ fn mtime(p: &std::path::Path) -> Option<SystemTime> {
 /// Recv from `rx`, for `secs` at most when given: Ok(line), Err(true) on timeout, Err(false) when it ended.
 fn next(rx: &Receiver<String>, secs: Option<i64>) -> Result<String, bool> {
     match secs {
-        Some(s) => rx.recv_timeout(Duration::from_secs(s.max(1) as u64)).map_err(|e| e == RecvTimeoutError::Timeout),
+        Some(s) => rx
+            .recv_timeout(Duration::from_secs(s.max(1) as u64))
+            .map_err(|e| e == RecvTimeoutError::Timeout),
         None => rx.recv().map_err(|_| false),
     }
 }
@@ -41,13 +46,21 @@ impl Pass {
     /// holds the inbox), and the holds directory, for a runners hold going away.
     fn watch_dirs(&self) -> Vec<PathBuf> {
         let mut d: Vec<PathBuf> = Vec::new();
-        if let Some(h) = agent_core::paths::env_path("AGENT_HOLD_DIR").or_else(|| agent_core::store::dir("holds").ok()) {
+        if let Some(h) = agent_core::paths::env_path("AGENT_HOLD_DIR")
+            .or_else(|| agent_core::store::dir("holds").ok())
+        {
             let _ = std::fs::create_dir_all(&h);
             d.push(h);
         }
         d.extend(self.outbox.parent().map(PathBuf::from));
         let board: serde_json::Value = self.notes_json(&["board", "--json"]).unwrap_or_default();
-        d.extend(board["projects"].as_array().into_iter().flatten().map(|p| PathBuf::from(field(p, "dir"))));
+        d.extend(
+            board["projects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| PathBuf::from(field(p, "dir"))),
+        );
         d.retain(|p| p.is_dir());
         d.sort();
         d.dedup();
@@ -57,12 +70,24 @@ impl Pass {
     /// inotifywait over `dirs`, its lines on a channel.
     fn watcher(&self, dirs: &[PathBuf]) -> std::io::Result<(Child, Receiver<String>)> {
         let mut c = Command::new("inotifywait")
-            .args(["-m", "-q", "-e", "close_write,moved_to,delete", "--format", "%w%f", "--include", INCLUDE])
+            .args([
+                "-m",
+                "-q",
+                "-e",
+                "close_write,moved_to,delete",
+                "--format",
+                "%w%f",
+                "--include",
+                INCLUDE,
+            ])
             .args(dirs)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()?;
-        let out = c.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?;
+        let out = c
+            .stdout
+            .take()
+            .ok_or_else(|| std::io::Error::other("no stdout"))?;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             use std::io::BufRead;
@@ -138,9 +163,15 @@ impl Pass {
     /// fleet-promote.path starts `fleet-dispatch fill --wake` and a row that turned ready is
     /// queued in about a minute, not at the next timed pass.
     fn board_changed(&self) {
-        let f = std::fs::OpenOptions::new().create(true).append(true).open(&self.board_flag);
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.board_flag);
         if f.and_then(|f| f.set_modified(SystemTime::now())).is_err() {
-            self.say(&format!("cannot touch {}, so promote waits for the next pass", self.board_flag.display()));
+            self.say(&format!(
+                "cannot touch {}, so promote waits for the next pass",
+                self.board_flag.display()
+            ));
         }
     }
 
@@ -149,14 +180,25 @@ impl Pass {
     /// budget takes the backoff too: the retry is what notices a raise or midnight.
     fn watch_sweep(&mut self, wait: &mut i64, child: &mut Child, started: Option<SystemTime>) {
         if mtime(&self.exe) != started {
-            self.say(&format!("{} changed since this watcher started; running the new code", self.exe.display()));
+            self.say(&format!(
+                "{} changed since this watcher started; running the new code",
+                self.exe.display()
+            ));
             let _ = child.kill();
-            let e = Command::new(&self.exe).args(std::env::args_os().skip(1)).exec();
-            self.say(&format!("the new binary did not start ({e}); this one runs on"));
+            let e = Command::new(&self.exe)
+                .args(std::env::args_os().skip(1))
+                .exec();
+            self.say(&format!(
+                "the new binary did not start ({e}); this one runs on"
+            ));
         }
         let rc = self.sweep(true);
         if rc == 0 {
-            *wait = [self.hold_wake, self.ask_wake].into_iter().flatten().min().map_or(0, |w| (w - now()).max(1));
+            *wait = [self.hold_wake, self.ask_wake]
+                .into_iter()
+                .flatten()
+                .min()
+                .map_or(0, |w| (w - now()).max(1));
             return;
         }
         *wait = backoff(*wait);
@@ -168,8 +210,13 @@ impl Pass {
             _ => format!("the sweep failed; it runs again in {w}s unless a save comes first"),
         });
         let at = now() + w;
-        let hm = chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default();
-        self.agentctl_report(&[&format!("detail={}; retry {hm}", self.summary), &format!("next={at}")]);
+        let hm = chrono::DateTime::from_timestamp(at, 0)
+            .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+            .unwrap_or_default();
+        self.agentctl_report(&[
+            &format!("detail={}; retry {hm}", self.summary),
+            &format!("next={at}"),
+        ]);
     }
 }
 
@@ -187,7 +234,12 @@ mod tests {
     #[test]
     fn the_include_pattern_takes_sheets_the_outbox_and_runners_holds() {
         let re = fleet::ere::Ere::new(INCLUDE);
-        for p in ["/a/README.md", "/n/outbox.md", "/h/runners", "/h/runners.razer"] {
+        for p in [
+            "/a/README.md",
+            "/n/outbox.md",
+            "/h/runners",
+            "/h/runners.razer",
+        ] {
             assert!(re.is_match(p), "{p}");
         }
         assert!(!re.is_match("/a/notes.md") && !re.is_match("/h/cpu"));
