@@ -216,6 +216,10 @@ impl Janitor {
         Some(self.age(t))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn moved(&mut self, from: &Path, to: &Path) -> bool {
         match fs::rename(from, to) {
             Ok(()) => {
@@ -320,6 +324,10 @@ impl Janitor {
 
     /// The links to a plan `name` just moved into `dest_dir` (`_archive/_live`): a project dir's link
     /// goes, an archived dir's is re-pointed, and an alias in `_live` moves along with it.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn follow_links(&self, name: &str, dest_dir: &Path, aliases: &[(PathBuf, String)]) {
         // Links match by exact target, never a pattern, so a name's glob characters match only themselves.
         for d in entries(&self.root) {
@@ -350,6 +358,10 @@ impl Janitor {
     }
 
     /// Step 3: loose `*.md` at the root go to `_archive/_root/`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn loose(&mut self) {
         let loose: Vec<PathBuf> = entries(&self.root)
             .into_iter()
@@ -372,6 +384,10 @@ impl Janitor {
     }
 
     /// Step 4: a `.dotfiles/` dir merges into `dotfiles/`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "moves a plan file or its link into the archive"
+    )]
     fn dotfiles(&mut self) {
         let from = self.root.join(".dotfiles");
         if !from.is_dir() {

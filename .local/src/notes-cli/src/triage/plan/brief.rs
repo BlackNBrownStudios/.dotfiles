@@ -319,8 +319,8 @@ mod tests {
 
     #[test]
     fn a_keyed_red_keeps_its_words_and_a_model_row_loses_the_writers_tags() {
-        let red = "#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault";
-        let want = "fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #high #why/runtime-fault #agent #from/fleet-bench";
+        let red = "#agent #from/fleet-bench fix(runner): nightly-sync is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault";
+        let want = "fix(runner): nightly-sync is FAILED: 2026-12-12 why: conduct exit 1 #high #why/runtime-fault #agent #from/fleet-bench";
         assert_eq!(plan_words(&keyed_title(red).unwrap()), want);
         assert_eq!(keyed_title("a brand kit"), None);
         assert_eq!(

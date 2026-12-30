@@ -1,151 +1,13 @@
-//! The landing reads of a session's open PR: whether a train wait lapsed (nobody lands the train),
-//! the board rows a held PR keeps waiting (its critical path), the item that owns a PR (a land
-//! step or an item whose `pr:` lists it), the wait an open PR reads (its train, the landing queue,
-//! the slot holder, its chain, its validate verdict, GitHub's merge queue, a base red another item
-//! owns) and whether a row's branch PR is this session's work. The PR-store files they read are
-//! filled by the bash (`prs_fill`) before it calls them.
+//! The landing reads of a session's open PR: the item that owns a PR (a land step or an item
+//! whose `pr:` lists it), the wait an open PR reads (its chain, its validate verdict, GitHub's
+//! merge queue, a base red another item owns) and whether a row's branch PR is this session's
+//! work. The PR-store files they read are filled before it calls them (fills.rs).
 
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
 use crate::json::{self, Value};
 use crate::queue::owners::Item;
-use agent_core::forge::remote;
-use std::path::Path;
-
-/// Something lands open train `n` of `dir`'s repo: its own CI is not finished in the PR store
-/// `key` (a row whose second column is `n` and fourth is not PASS or FAIL, or no row, or no file),
-/// or the pid train.py land recorded for it (`<drivers>/driver-<sha1 of origin's URL, 10>-<n>`) is
-/// alive and still a train.py (a recycled pid is not). An empty key (no store) lands nothing.
-fn train_landing(key: &str, drivers: &str, dir: &str, n: &str) -> bool {
-    if key.is_empty() {
-        return false;
-    }
-    let ci = std::fs::read_to_string(key).ok().and_then(|t| {
-        t.lines().find_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            (f.get(1) == Some(&n)).then(|| f.get(3).copied().unwrap_or("").to_string())
-        })
-    });
-    if !matches!(ci.as_deref(), Some("PASS" | "FAIL")) {
-        return true;
-    }
-    let Some(url) = remote::git(dir, &["config", "remote.origin.url"]).filter(|u| !u.is_empty())
-    else {
-        return false;
-    };
-    let sha = crate::sha1::hex(url.as_bytes());
-    let file = Path::new(drivers).join(format!("driver-{}-{n}", &sha[..10]));
-    let Ok(pid) = std::fs::read_to_string(file) else {
-        return false;
-    };
-    let pid = pid.trim_end_matches('\n');
-    !pid.is_empty()
-        && pid.bytes().all(|b| b.is_ascii_digit())
-        && std::fs::read(format!("/proc/{pid}/cmdline"))
-            .is_ok_and(|c| c.windows(8).any(|w| w == b"train.py"))
-}
-
-/// A session's train wait and what holds it: `wait` and `land` (collect's wait_on and land_wait),
-/// its host (`-` for this machine), its queue gate minutes (`-` for none), its open job, its clone,
-/// and the PR store `key` and train driver dir.
-pub struct TrainWait<'a> {
-    pub wait: &'a str,
-    pub land: &'a str,
-    pub host: &'a str,
-    pub qwait: &'a str,
-    pub job: &'a str,
-    pub dir: &'a str,
-    pub key: &'a str,
-    pub drivers: &'a str,
-}
-
-/// `wait`, or `lapsed <wait>` for a train wait with no gate of the session's own and nobody landing
-/// the train (`train_landing`): its gate-and-land exited and the train sits, so the session
-/// restarts it (ar-5089). A live gate, test or build of its own keeps the wait, and so does a host
-/// row, whose processes and lander are not readable here.
-pub fn train_lapse(t: &TrainWait) -> String {
-    let lapsed = t.wait.strip_prefix("train #").is_some_and(|n| {
-        t.wait == t.land
-            && t.host == "-"
-            && t.qwait == "-"
-            && !matches!(t.job, "queue" | "gate" | "test" | "build")
-            && !train_landing(t.key, t.drivers, t.dir, n)
-    });
-    if lapsed {
-        format!("lapsed {}", t.wait)
-    } else {
-        t.wait.to_string()
-    }
-}
-
-/// `<gating row id> TAB <id> TAB <priority>` of each open #high or #urgent row of the board JSON
-/// gated #after/<row id>, one a line. A board it cannot read names no rows.
-fn after_high_rows(board: &str) -> String {
-    let mut out = String::new();
-    let rows = json::parse(board).map(|b| b.at("rows").items().to_vec());
-    for row in rows.unwrap_or_default() {
-        let p = row.at("priority").as_str().unwrap_or("");
-        if row.at("state").as_str() != Some("open") || !matches!(p, "high" | "urgent") {
-            continue;
-        }
-        let Ok(id) = json::tsv_cell(row.at("id")) else {
-            continue;
-        };
-        let tags = row.at("tags").items().iter().filter_map(Value::as_str);
-        for gate in tags.filter_map(|t| t.strip_prefix("after/")) {
-            out.push_str(&format!("{gate}\t{id}\t{p}\n"));
-        }
-    }
-    out
-}
-
-/// The open #high and #urgent board rows gated #after/<row>, as `<id> #<priority>` joined by
-/// commas, or `-`: the rows a session's held PR keeps waiting. One board read a pass (`cache`'s
-/// `board.json`, read into `after_high`).
-fn critical_rows(cache: &str, row: &str) -> String {
-    let file = Path::new(cache).join("after_high");
-    let board = || {
-        after_high_rows(
-            &std::fs::read_to_string(Path::new(cache).join("board.json")).unwrap_or_default(),
-        )
-    };
-    let rows = git::pass_fill(&file, board);
-    let named: Vec<String> = rows
-        .lines()
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            (f[0] == row)
-                .then(|| format!("{} #{}", f.get(1).unwrap_or(&""), f.get(2).unwrap_or(&"")))
-        })
-        .collect();
-    if named.is_empty() {
-        "-".into()
-    } else {
-        named.join(",")
-    }
-}
-
-/// `<rows> TAB <place>`, or `- TAB -`: a PR held by the landing slot (`land`, collect's wait_on)
-/// whose item came from board row `irow` (`project:id`, `-` for none) is the critical path of the
-/// #high and #urgent rows gated #after/ on that row, and where it stands: the train it rides, the
-/// slot holder that refused it, else its place in the PR store `key` (ar-3761).
-pub fn critical_of(cache: &str, key: &str, land: &str, irow: &str, pr: &str) -> String {
-    if land.is_empty() || irow == "-" {
-        return "-\t-".into();
-    }
-    let crit = critical_rows(cache, irow.split_once(':').map_or(irow, |(_, id)| id));
-    let place = if crit == "-" {
-        "-".to_string()
-    } else if land.starts_with("train #") {
-        format!("rides {land}")
-    } else if land.starts_with("slot holder #") {
-        format!("behind the {land}")
-    } else {
-        prs::queue_place(key, pr)
-    };
-    format!("{crit}\t{place}")
-}
 
 /// Which item states may own a PR: any but done (a base red's owner), or a live one (queued,
 /// running or review, `queue::store::ACTIVE`: a handed PR's).
@@ -260,38 +122,16 @@ pub struct OpenPr<'a> {
     pub health: &'a str,
 }
 
-/// Where the PR waits for the landing slot: the open train it rides, the landing queue
-/// (`queue_label` set and its CI not red), or the slot holder that refused it while its CI runs.
-fn landing_wait(p: &OpenPr, key: &str, queue_label: &str) -> String {
-    if p.gd == "-" {
+/// The wait the bucket reads (empty for none). A green or unknown-CI PR waits on its chain, else
+/// carries its item's validate verdict (ar-5286), else waits on GitHub's merge queue (ar-9157). A
+/// red PR on a RED base that another item claims waits on that item (ar-1513). `q` is the queue
+/// lines, `key` the PR store.
+pub fn pr_wait(q: &str, p: &OpenPr, key: &str, base: &Base) -> String {
+    if p.g != "1" || p.state != "OPEN" || p.xr != "-" {
         return String::new();
     }
-    let train = (p.oid != "-")
-        .then(|| prs::train_of(key, p.gd, p.pr, p.oid))
-        .flatten();
-    if let Some(n) = train.filter(|n| !n.is_empty()) {
-        return format!("train #{n}");
-    }
-    if p.ci != "FAIL" && !queue_label.is_empty() && prs::queued_in(key, p.pr) {
-        return "the landing queue".into();
-    }
-    match prs::refused_wait(key, p.pr) {
-        Some(h) if p.ci == "PENDING" && !h.is_empty() => format!("slot holder #{h}"),
-        _ => String::new(),
-    }
-}
-
-/// The landing-slot wait, then the wait the bucket reads (each empty for none). A green or
-/// unknown-CI PR with no landing wait waits on its chain, else carries its item's validate verdict
-/// (ar-5286), else waits on GitHub's merge queue (ar-9157). A red PR on a RED base that another
-/// item claims waits on that item (ar-1513). `q` is the queue lines, `key` the PR store.
-pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -> [String; 2] {
-    if p.g != "1" || p.state != "OPEN" || p.xr != "-" {
-        return Default::default();
-    }
-    let land = landing_wait(p, key, queue_label);
-    let mut w = land.clone();
-    if w.is_empty() && !matches!(p.ci, "FAIL" | "PENDING" | "NOSTART") {
+    let mut w = String::new();
+    if !matches!(p.ci, "FAIL" | "PENDING" | "NOSTART") {
         if !p.chain.is_empty() {
             w = format!("after: {}", p.chain);
         } else if !matches!(p.islugs, "" | "-") && !matches!(p.oid, "" | "-") {
@@ -311,7 +151,7 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -
             w = format!("base red, owned by {h}");
         }
     }
-    [land, w]
+    w
 }
 
 /// What of the row's branch PR is not this session's work, None when all of it is. `pr`, the whole
@@ -341,7 +181,6 @@ pub fn pr_not_here(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
 
     fn ask<'a>(own: &'a str, sid: &'a str, me: &'a str) -> Ask<'a> {
         Ask {
@@ -480,87 +319,6 @@ mod tests {
     }
 
     #[test]
-    fn a_train_wait_lapses_when_nobody_lands_the_train() {
-        let s = Scratch::new("landing-train");
-        let key = s.0.join("prs");
-        write(&key, "x\t4\ty\tPASS\nx\t5\ty\tPENDING\n");
-        let (key, drivers) = (key.display().to_string(), s.0.display().to_string());
-        let mut t = TrainWait {
-            wait: "train #4",
-            land: "train #4",
-            host: "-",
-            qwait: "-",
-            job: "",
-            dir: "/none",
-            key: &key,
-            drivers: &drivers,
-        };
-        assert_eq!(
-            train_lapse(&t),
-            "lapsed train #4",
-            "a finished train with no clone to name its lander"
-        );
-        t.job = "gate";
-        assert_eq!(train_lapse(&t), "train #4", "its own gate keeps the wait");
-        t.job = "";
-        t.wait = "train #5";
-        t.land = "train #5";
-        assert_eq!(
-            train_lapse(&t),
-            "train #5",
-            "a train whose CI runs is landing"
-        );
-        t.wait = "train #6";
-        t.land = "train #6";
-        assert_eq!(
-            train_lapse(&t),
-            "train #6",
-            "a train the store has not reported on is landing"
-        );
-        t.key = "";
-        assert_eq!(train_lapse(&t), "lapsed train #6", "no store lands nothing");
-        t.host = "box";
-        assert_eq!(train_lapse(&t), "train #6", "a host row keeps the wait");
-        t.wait = "the landing queue";
-        assert_eq!(train_lapse(&t), "the landing queue");
-    }
-
-    #[test]
-    fn a_held_pr_is_the_critical_path_of_the_rows_gated_after_its_row() {
-        let s = Scratch::new("landing-critical");
-        let board = r#"{"rows":[
-            {"id":"ar-2","state":"open","priority":"high","tags":["after/ar-1","x",3]},
-            {"id":"ar-3","state":"open","priority":"urgent","tags":["after/ar-1"]},
-            {"id":"ar-4","state":"open","priority":"low","tags":["after/ar-1"]},
-            {"id":"ar-5","state":"done","priority":"high","tags":["after/ar-1"]},
-            {"id":"ar-6","state":"open","priority":"high","tags":["after/ar-9"]}]}"#;
-        write(&s.0.join("board.json"), board);
-        let cache = s.0.display().to_string();
-        let of = |land: &str, irow: &str| critical_of(&cache, "", land, irow, "7");
-        assert_eq!(
-            of("train #3", "agent-runtime:ar-1"),
-            "ar-2 #high,ar-3 #urgent\trides train #3"
-        );
-        assert_eq!(
-            of("slot holder #8", "agent-runtime:ar-1"),
-            "ar-2 #high,ar-3 #urgent\tbehind the slot holder #8"
-        );
-        assert_eq!(
-            of("the landing queue", "agent-runtime:ar-1"),
-            "ar-2 #high,ar-3 #urgent\twaiting its landing turn"
-        );
-        assert_eq!(of("train #3", "agent-runtime:ar-7"), "-\t-");
-        assert_eq!(of("", "agent-runtime:ar-1"), "-\t-");
-        assert_eq!(of("train #3", "-"), "-\t-");
-        write(&s.0.join("board.json"), "");
-        assert_eq!(
-            of("train #3", "p:ar-9"),
-            "ar-6 #high\trides train #3",
-            "one board read a pass"
-        );
-    }
-
-    #[test]
     fn an_open_pr_waits_on_its_chain_and_a_finished_one_needs_a_transcript() {
         let base = Base {
             cache: "",
@@ -579,23 +337,14 @@ mod tests {
             islugs: "-",
             health: "-",
         };
-        assert_eq!(
-            pr_wait("", &p, "", "", &base),
-            [String::new(), "after: ar-1".into()]
-        );
+        assert_eq!(pr_wait("", &p, "", &base), "after: ar-1");
         let closed = OpenPr {
             state: "MERGED",
             ..p
         };
-        assert_eq!(
-            pr_wait("", &closed, "", "", &base),
-            [String::new(), String::new()]
-        );
+        assert_eq!(pr_wait("", &closed, "", &base), "");
         let red = OpenPr { ci: "FAIL", ..p };
-        assert_eq!(
-            pr_wait("", &red, "", "", &base),
-            [String::new(), String::new()]
-        );
+        assert_eq!(pr_wait("", &red, "", &base), "");
         let claim = Claim {
             dir: "/none",
             n: "9",

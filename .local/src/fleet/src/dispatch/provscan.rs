@@ -265,12 +265,10 @@ fn scan_op(c: &Call) -> Result<i32, String> {
     for line in &out.said {
         sys::logline(line);
     }
-    let tmp = format!("{file}.tmp");
-    std::path::Path::new(file)
-        .parent()
+    let at = std::path::Path::new(file);
+    at.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&tmp, &out.ledger))
-        .and_then(|()| std::fs::rename(&tmp, file))
+        .and_then(|()| agent_core::files::replace(at, &out.ledger))
         .map_err(|e| format!("provider-hold-scan: {file}: {e}"))?;
     Ok(0)
 }

@@ -642,11 +642,11 @@ mod tests {
             title(&mut p, "a brand kit for the studio", model),
             "feat(brand): a brand kit #size/m"
         );
-        let red = "#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault";
-        let want = "fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #high #why/runtime-fault #agent #from/fleet-bench #size/m";
+        let red = "#agent #from/fleet-bench fix(runner): nightly-sync is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault";
+        let want = "fix(runner): nightly-sync is FAILED: 2026-12-12 why: conduct exit 1 #high #why/runtime-fault #agent #from/fleet-bench #size/m";
         assert_eq!(title(&mut p, red, m.clone()), want);
         let why = "the reason ".repeat(12);
-        let long = format!("#urgent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: {why}#size/s #why/runtime-fault");
+        let long = format!("#urgent #from/fleet-bench fix(runner): nightly-sync is FAILED: 2026-12-12 why: {why}#size/s #why/runtime-fault");
         assert!(title(&mut p, &long, json!({"size": "s", "split": []}))
             .ends_with("the reason #why/runtime-fault #urgent #from/fleet-bench #size/s"));
         let mine = json!({"row": "fix(train): cache the shape gate", "size": "m", "split": []});
