@@ -130,7 +130,7 @@ fn seen(srv: &str, sess: &str) {
 
 /// (epoch, server, session, dir) of each session seen and closed since, newest first. A record past
 /// the window is deleted; one whose directory is gone or whose world is hidden is skipped.
-fn closed() -> Vec<(i64, String, String, String)> {
+fn closed() -> Vec<Closed> {
     let cut = crate::clock::now_f64() as i64 - RECENT_DAYS * 86400;
     let mut v = Vec::new();
     for e in std::fs::read_dir(tm::state("sessions"))
@@ -171,12 +171,60 @@ fn age(t: i64) -> String {
     }
 }
 
-fn display(r: &(i64, String, String, String)) -> String {
+fn display(r: &Closed) -> String {
     let dir = agent_core::paths::tilde_in(
         std::path::Path::new(&crate::var("HOME")),
         std::path::Path::new(&r.3),
     );
     format!("{:<4} {}/{}  {dir}", age(r.0), r.1, r.2)
+}
+
+type Closed = (i64, String, String, String);
+
+/// The closed session chosen in fzf; None on a cancel or an empty list, Err the exit code.
+fn picked(rows: &[Closed]) -> Result<Option<Closed>, i32> {
+    if rows.is_empty() {
+        println!("tmx: no session closed in the last {RECENT_DAYS} days");
+        return Ok(None);
+    }
+    if !tm::has_program("fzf") {
+        return Err(die(
+            "fzf not installed (tmx recent --list works without it)",
+        ));
+    }
+    let input: String = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| format!("{i}\t{}\n", display(r)))
+        .collect();
+    let mut c = tm::fzf(
+        "2",
+        "reopen > ",
+        "Enter: reopen it where it was . Esc: cancel",
+    );
+    let choice = tm::fed(&mut c, &input);
+    Ok(choice
+        .split('\t')
+        .next()
+        .and_then(|i| i.parse::<usize>().ok())
+        .and_then(|i| rows.get(i))
+        .cloned())
+}
+
+/// The newest closed session named `name` or `<server>/<session>`, saying so when it is one of
+/// several.
+fn named(rows: &[Closed], name: &str) -> Option<Closed> {
+    let mut hits = rows
+        .iter()
+        .filter(|r| r.2 == name || format!("{}/{}", r.1, r.2) == name);
+    let first = hits.next()?;
+    if hits.next().is_some() {
+        eprintln!(
+            "tmx: more than one session named '{name}' closed; taking the newest, {}/{} (name one as <server>/<session>)",
+            first.1, first.2
+        );
+    }
+    Some(first.clone())
 }
 
 /// recent [--list | <session> | <server>/<session>]: reopen a session closed in the last week, in
@@ -188,48 +236,19 @@ pub fn recent(arg: &str) -> i32 {
             rows.iter().for_each(|r| println!("{}", display(r)));
             return 0;
         }
-        "" => {
-            if rows.is_empty() {
-                println!("tmx: no session closed in the last {RECENT_DAYS} days");
-                return 0;
-            }
-            if !tm::has_program("fzf") {
-                return die("fzf not installed (tmx recent --list works without it)");
-            }
-            let input: String = rows
-                .iter()
-                .enumerate()
-                .map(|(i, r)| format!("{i}\t{}\n", display(r)))
-                .collect();
-            let mut c = tm::fzf("2", "reopen > ", "Enter: reopen it where it was . Esc: cancel");
-            let choice = tm::fed(&mut c, &input);
-            match choice
-                .split('\t')
-                .next()
-                .and_then(|i| i.parse::<usize>().ok())
-                .and_then(|i| rows.get(i))
-            {
-                Some(r) => r.clone(),
-                None => return 0,
-            }
-        }
-        name => {
-            let mut hits = rows
-                .iter()
-                .filter(|r| r.2 == name || format!("{}/{}", r.1, r.2) == name);
-            let Some(first) = hits.next() else {
+        "" => match picked(&rows) {
+            Ok(Some(r)) => r,
+            Ok(None) => return 0,
+            Err(rc) => return rc,
+        },
+        name => match named(&rows, name) {
+            Some(r) => r,
+            None => {
                 return die(&format!(
                     "no session '{name}' closed in the last {RECENT_DAYS} days (tmx recent --list)"
-                ));
-            };
-            if hits.next().is_some() {
-                eprintln!(
-                    "tmx: more than one session named '{name}' closed; taking the newest, {}/{} (name one as <server>/<session>)",
-                    first.1, first.2
-                );
+                ))
             }
-            first.clone()
-        }
+        },
     };
     let (_, srv, sess, dir) = pick;
     if worlds::hidden(&srv) {

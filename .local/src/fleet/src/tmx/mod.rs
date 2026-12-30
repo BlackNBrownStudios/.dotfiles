@@ -112,6 +112,18 @@ fn hop_take(tok: &str) -> i32 {
     0
 }
 
+/// Whether a hop client's key was handed to the machine it came from. The verbs a script, a hook
+/// or a picker runs act here.
+fn redirected(verb: &str, a: &[&str]) -> bool {
+    match verb {
+        "ls" | "list" | "client" | "popup" | "land" | "mark" | "ensure" | "rows" | "tree-rows"
+        | "tree-enter" | "tree-fold" | "reload" | "hop-take" | "goto" | "ssh" | "scratch"
+        | "redirect" | "-h" | "--help" => false,
+        "pick" => hop_redirect(&["popup", "tmx", verb]),
+        _ => hop_redirect(if a.is_empty() { &["pick"] } else { a }),
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     if !tm::has_program("tmux") {
         return die("tmux not installed");
@@ -119,14 +131,7 @@ pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let verb = a.first().copied().unwrap_or("pick");
     let arg = |i: usize| a.get(i).copied().unwrap_or("");
-    let redirected = match verb {
-        "ls" | "list" | "client" | "popup" | "land" | "mark" | "ensure" | "rows" | "tree-rows"
-        | "tree-enter" | "tree-fold" | "reload" | "hop-take" | "goto" | "ssh" | "scratch"
-        | "redirect" | "-h" | "--help" => false,
-        "pick" => hop_redirect(&["popup", "tmx", verb]),
-        _ => hop_redirect(if a.is_empty() { &["pick"] } else { &a }),
-    };
-    if redirected {
+    if redirected(verb, &a) {
         return 0;
     }
     match verb {
@@ -148,20 +153,8 @@ pub fn run(args: &[String]) -> i32 {
         "mark" => places::mark(&args[1..]),
         "ensure" => ensure::cmd(arg(1), arg(2)),
         "pick" => rows::pick(),
-        "rows" => {
-            print!("{}", rows::all_rows());
-            0
-        }
-        "tree-rows" => {
-            print!("{}", rows::tree_rows(arg(1)));
-            0
-        }
-        "tree-enter" => {
-            print!("{}", rows::tree_enter(arg(1)));
-            0
-        }
-        "tree-fold" => {
-            print!("{}", rows::tree_fold(arg(1)));
+        "rows" | "tree-rows" | "tree-enter" | "tree-fold" => {
+            print!("{}", rows::text(verb, arg(1)));
             0
         }
         "reload" => land::reload(),
@@ -202,7 +195,9 @@ mod tests {
         assert!(!hop_redirect(&["root", "hub"]));
         assert!(!hop_redirect(&["x\ny"]));
         assert_eq!(run(&["--help".to_string()]), 0);
-        let redirect: Vec<String> = ["redirect", "popup", "tmx", "pick"].map(String::from).into();
+        let redirect: Vec<String> = ["redirect", "popup", "tmx", "pick"]
+            .map(String::from)
+            .into();
         assert_eq!(run(&redirect), 1);
     }
 }

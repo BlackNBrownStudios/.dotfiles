@@ -250,22 +250,13 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
         Ok(v) => tm::tty(&mut command_of(&v)),
         Err(rc) => rc,
     };
-    let mut req: Vec<String> = Vec::new();
-    if rc == HOP_RC {
-        let take = ["tmx", "hop-take", &tok].map(String::from).to_vec();
-        if let Ok(v) = host_ssh::argv(host, take, &ssh_env(false)) {
-            req = tm::lines_of(command_of(&v).stdin(Stdio::null()));
-        }
-        if !req.is_empty() && !request_ok(&req) {
-            eprintln!(
-                "tmx: {host} asked for a request this machine does not run: {}",
-                req.join(" ")
-            );
-            req.clear();
-        }
-        if !req.is_empty() {
-            rc = 0;
-        }
+    let req = if rc == HOP_RC {
+        taken_request(host, &tok)
+    } else {
+        Vec::new()
+    };
+    if !req.is_empty() {
+        rc = 0;
     }
     if back.is_empty() {
         if req.is_empty() {
@@ -290,6 +281,23 @@ fn land_remote(target: &str, host: &str, srv: &str, mode: &str, a: &Arrive) -> i
     }
     let (bsrv, bmode) = back.split_once('/').unwrap_or((&back, &back));
     land(bsrv, bmode, &a)
+}
+
+/// The request a world key on `host` recorded under `tok`, when it is one this machine runs.
+fn taken_request(host: &str, tok: &str) -> Vec<String> {
+    let take = ["tmx", "hop-take", tok].map(String::from).to_vec();
+    let Ok(v) = host_ssh::argv(host, take, &ssh_env(false)) else {
+        return Vec::new();
+    };
+    let req = tm::lines_of(command_of(&v).stdin(Stdio::null()));
+    if !req.is_empty() && !request_ok(&req) {
+        eprintln!(
+            "tmx: {host} asked for a request this machine does not run: {}",
+            req.join(" ")
+        );
+        return Vec::new();
+    }
+    req
 }
 
 /// Whether a request a worker sent back is one a world key sends: no popup command but tmx's picker
@@ -725,7 +733,13 @@ mod tests {
         std::fs::write(d.0.join("src/a.sh"), "").unwrap();
         let full = d.0.join("src/a.sh").display().to_string();
         assert_eq!(shipped_in(&d.0, "@src/a.sh"), Some(full));
-        for bad in ["@src/../src/a.sh", "@/etc/passwd", "@", "src/a.sh", "@src/b.sh"] {
+        for bad in [
+            "@src/../src/a.sh",
+            "@/etc/passwd",
+            "@",
+            "src/a.sh",
+            "@src/b.sh",
+        ] {
             assert_eq!(shipped_in(&d.0, bad), None, "{bad}");
         }
         assert!(r(&["hub"]));

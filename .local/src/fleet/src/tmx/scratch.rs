@@ -106,6 +106,53 @@ fn lab_name(c: &Conf, name: &str, id: &str) -> String {
     n
 }
 
+/// The scratch's Claude in `pane`: (session id, cwd, name, pid), or why it cannot be sent.
+fn scratch_claude(c: &Conf, pane: &str) -> Result<(String, String, String, String), String> {
+    let (f, pid) = match session_file(c, pane) {
+        Err(e) => {
+            return Err(format!(
+                "the live sessions do not read ({e}), so the scratch's Claude cannot be found"
+            ))
+        }
+        Ok(None) => return Err("no Claude is running in the scratch".into()),
+        Ok(Some(x)) => x,
+    };
+    let v = std::fs::read_to_string(&f)
+        .ok()
+        .and_then(|t| crate::json::parse(&t))
+        .unwrap_or_default();
+    let (id, cwd) = (v.at("sessionId").text(), v.at("cwd").text());
+    if id.is_empty() || !std::path::Path::new(&cwd).is_dir() {
+        return Err(format!(
+            "the scratch's session file has no id or cwd: {}",
+            f.display()
+        ));
+    }
+    if v.at("status").text() == "busy" {
+        return Err("the scratch is mid-turn; send it once it is idle".into());
+    }
+    Ok((id, cwd, v.at("name").text(), pid))
+}
+
+/// Resume conversation `id` as session `name` on the lab server; false when the start failed.
+fn resume_on_lab(c: &Conf, id: &str, cwd: &str, name: &str) -> bool {
+    let mut d = Command::new("fleet-dispatch");
+    d.args([
+        "start",
+        "--resume",
+        id,
+        "--cwd",
+        cwd,
+        "--server",
+        &c.to,
+        "--session",
+        name,
+    ])
+    .env("START_ORIGIN", "scratch")
+    .stdout(Stdio::null());
+    crate::output(&mut d).is_ok_and(|o| o.status.success())
+}
+
 /// send: move the scratch's conversation to its own session on lab.
 fn send() -> i32 {
     let c = conf();
@@ -118,30 +165,11 @@ fn send() -> i32 {
     if pane.is_empty() {
         return fail(&format!("no {} session on {}", c.session, c.server));
     }
-    let (f, pid) = match session_file(&c, pane) {
-        Err(e) => {
-            return fail(&format!(
-                "the live sessions do not read ({e}), so the scratch's Claude cannot be found"
-            ))
-        }
-        Ok(None) => return fail("no Claude is running in the scratch"),
-        Ok(Some(x)) => x,
+    let (id, cwd, title, pid) = match scratch_claude(&c, pane) {
+        Ok(x) => x,
+        Err(e) => return fail(&e),
     };
-    let v = std::fs::read_to_string(&f)
-        .ok()
-        .and_then(|t| crate::json::parse(&t))
-        .unwrap_or_default();
-    let (id, cwd) = (v.at("sessionId").text(), v.at("cwd").text());
-    if id.is_empty() || !std::path::Path::new(&cwd).is_dir() {
-        return fail(&format!(
-            "the scratch's session file has no id or cwd: {}",
-            f.display()
-        ));
-    }
-    if v.at("status").text() == "busy" {
-        return fail("the scratch is mid-turn; send it once it is idle");
-    }
-    let name = lab_name(&c, &v.at("name").text(), &id);
+    let name = lab_name(&c, &title, &id);
     // Claude exits when its pane goes; the resume waits for that, so two never hold the conversation.
     let hold = format!("printf 'sending to {}...\\n'; exec cat >/dev/null", c.to);
     tm::ok(&c.server, &["respawn-pane", "-k", "-t", &at, &hold]);
@@ -152,24 +180,7 @@ fn send() -> i32 {
         "-f",
         "/dev/null",
     ]));
-    let mut d = Command::new("fleet-dispatch");
-    d.args([
-        "start",
-        "--resume",
-        &id,
-        "--cwd",
-        &cwd,
-        "--server",
-        &c.to,
-        "--session",
-        &name,
-    ])
-    .env("START_ORIGIN", "scratch")
-    .stdout(Stdio::null());
-    if crate::output(&mut d)
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
+    if !resume_on_lab(&c, &id, &cwd, &name) {
         tm::ok(
             &c.server,
             &[

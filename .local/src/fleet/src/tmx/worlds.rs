@@ -93,7 +93,8 @@ pub fn files() -> Vec<(String, PathBuf)> {
 
 /// A manifest's session and window lines as written: (name, dir, command). `~` stays unexpanded.
 pub fn entries(manifest: &Path) -> Vec<(String, String, String)> {
-    std::fs::read_to_string(manifest).unwrap_or_default()
+    std::fs::read_to_string(manifest)
+        .unwrap_or_default()
         .lines()
         .map(split3)
         .filter(|(n, _, _)| !(n.is_empty() || n.starts_with('#') || n.starts_with('@')))
@@ -145,7 +146,11 @@ fn directive(key: &str) -> Vec<(String, String)> {
     let at = format!("@{key}");
     let mut v = Vec::new();
     for (w, f) in files() {
-        for (k, d, _) in std::fs::read_to_string(&f).unwrap_or_default().lines().map(split3) {
+        for (k, d, _) in std::fs::read_to_string(&f)
+            .unwrap_or_default()
+            .lines()
+            .map(split3)
+        {
             if k == at {
                 let d = expand(d);
                 v.push((w.clone(), d.strip_suffix('/').unwrap_or(&d).to_string()));

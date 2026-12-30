@@ -32,7 +32,7 @@ pub fn ensure(srv: &str, want: &str) -> Option<String> {
         );
         return None;
     }
-    let (mut made, mut kept, mut skipped, mut deferred) = (0, 0, 0, 0);
+    let mut n = [0; 4];
     let want_sess = want.split(':').next().unwrap_or("");
     for (name, dir, cmd) in worlds::entries(&manifest) {
         if dir.is_empty() {
@@ -46,89 +46,114 @@ pub fn ensure(srv: &str, want: &str) -> Option<String> {
             Some(n) => (n.to_string(), true),
             None => (name, false),
         };
-        let have_dir = std::path::Path::new(&dir).is_dir();
-        if let Some((sess, win)) = name.split_once(':') {
-            // A window of a session declared above; it never creates the session.
-            if !tm::has(&srv, sess) || !have_dir {
-                skipped += 1;
-                continue;
-            }
-            // Found by @tmx_window, not by name: the zsh prompt hook renames windows to the git
-            // branch. The name is the fallback for windows made before the tag.
-            let wins = tm::out(
-                &srv,
-                &[
-                    "list-windows",
-                    "-t",
-                    &format!("={sess}"),
-                    "-F",
-                    "#{?@tmx_window,#{@tmx_window},#{window_name}}",
-                ],
-            );
-            if wins.lines().any(|l| l == win) {
-                kept += 1;
-                continue;
-            }
-            if ondemand && name != want {
-                deferred += 1;
-                continue;
-            }
-            let Some(wid) = tm::on(
-                &srv,
-                &[
-                    "new-window",
-                    "-d",
-                    "-P",
-                    "-F",
-                    "#{window_id}",
-                    "-t",
-                    &format!("{sess}:"),
-                    "-n",
-                    win,
-                    "-c",
-                    &dir,
-                ],
-            ) else {
-                continue;
-            };
-            let wid = wid.trim();
-            // Before the startup command, so the shell's first prompt already sees it.
-            tm::ok(&srv, &["set-option", "-w", "-t", wid, "@tmx_window", win]);
-            made += 1;
-            if !cmd.is_empty() {
-                tm::ok(&srv, &["send-keys", "-t", wid, &cmd, "Enter"]);
-            }
-            continue;
-        }
-        if tm::has(&srv, &name) {
-            kept += 1;
-            continue;
-        }
-        if ondemand && name != want_sess {
-            deferred += 1;
-            continue;
-        }
-        if !have_dir {
-            skipped += 1;
-            continue;
-        }
-        // -d so ensure never steals the terminal.
-        if !tm::ok(&srv, &["new-session", "-d", "-s", &name, "-c", &dir]) {
-            continue;
-        }
-        made += 1;
-        // Keystrokes, not `new-session <cmd>`: quitting the editor lands back in a shell. The target
-        // is "name:", since `=` is only valid for a SESSION target.
-        if !cmd.is_empty() {
-            tm::ok(
-                &srv,
-                &["send-keys", "-t", &format!("{name}:"), &cmd, "Enter"],
-            );
+        let line = Line {
+            dir: &dir,
+            cmd: &cmd,
+            have_dir: std::path::Path::new(&dir).is_dir(),
+        };
+        let got = match name.split_once(':') {
+            Some((sess, win)) => line.window(&srv, sess, win, ondemand && name != want),
+            None => line.session(&srv, &name, ondemand && name != want_sess),
+        };
+        if let Some(i) = got {
+            n[i as usize] += 1;
         }
     }
+    let [made, kept, skipped, deferred] = n;
     Some(format!(
         "tmx: {srv} \u{2014} {made} created, {kept} already up, {skipped} skipped (no dir), {deferred} on demand"
     ))
+}
+
+/// What one manifest line came to, the summary's four counts in order.
+#[derive(Clone, Copy)]
+enum Got {
+    Made,
+    Kept,
+    Skipped,
+    Deferred,
+}
+
+/// One manifest line: its expanded dir and startup command.
+struct Line<'a> {
+    dir: &'a str,
+    cmd: &'a str,
+    have_dir: bool,
+}
+
+impl Line<'_> {
+    /// A `session:window` line: a window of a session declared above; it never creates the
+    /// session. `defer` when it is on demand and not the one asked for. None on a tmux failure.
+    fn window(&self, srv: &str, sess: &str, win: &str, defer: bool) -> Option<Got> {
+        if !tm::has(srv, sess) || !self.have_dir {
+            return Some(Got::Skipped);
+        }
+        // Found by @tmx_window, not by name: the zsh prompt hook renames windows to the git
+        // branch. The name is the fallback for windows made before the tag.
+        let wins = tm::out(
+            srv,
+            &[
+                "list-windows",
+                "-t",
+                &format!("={sess}"),
+                "-F",
+                "#{?@tmx_window,#{@tmx_window},#{window_name}}",
+            ],
+        );
+        if wins.lines().any(|l| l == win) {
+            return Some(Got::Kept);
+        }
+        if defer {
+            return Some(Got::Deferred);
+        }
+        let new = [
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-t",
+            &format!("{sess}:"),
+            "-n",
+            win,
+            "-c",
+            self.dir,
+        ];
+        let wid = tm::on(srv, &new)?;
+        let wid = wid.trim();
+        // Before the startup command, so the shell's first prompt already sees it.
+        tm::ok(srv, &["set-option", "-w", "-t", wid, "@tmx_window", win]);
+        if !self.cmd.is_empty() {
+            tm::ok(srv, &["send-keys", "-t", wid, self.cmd, "Enter"]);
+        }
+        Some(Got::Made)
+    }
+
+    /// A session line. `defer` as for [`Line::window`].
+    fn session(&self, srv: &str, name: &str, defer: bool) -> Option<Got> {
+        if tm::has(srv, name) {
+            return Some(Got::Kept);
+        }
+        if defer {
+            return Some(Got::Deferred);
+        }
+        if !self.have_dir {
+            return Some(Got::Skipped);
+        }
+        // -d so ensure never steals the terminal.
+        if !tm::ok(srv, &["new-session", "-d", "-s", name, "-c", self.dir]) {
+            return None;
+        }
+        // Keystrokes, not `new-session <cmd>`: quitting the editor lands back in a shell. The target
+        // is "name:", since `=` is only valid for a SESSION target.
+        if !self.cmd.is_empty() {
+            tm::ok(
+                srv,
+                &["send-keys", "-t", &format!("{name}:"), self.cmd, "Enter"],
+            );
+        }
+        Some(Got::Made)
+    }
 }
 
 /// [`ensure`] as the verb: its summary on stdout.

@@ -218,101 +218,38 @@ pub fn all_rows() -> String {
     all_rows_with(Fleet::load())
 }
 
+/// What the rows of every world are read against: the fleet state (None when it is old), the
+/// sessions some manifest declares, the clock and $HOME.
+struct Ctx<'a> {
+    fleet: Option<&'a Fleet>,
+    declared: HashSet<String>,
+    now: i64,
+    home: String,
+}
+
+/// One session's line of its world.
+enum Sess {
+    /// No agent holds it and no manifest declares it.
+    Stranded(String),
+    /// Its row, then its window rows, and how many of its windows need you.
+    Live(String, usize),
+}
+
 fn all_rows_with(fleet: Option<Fleet>) -> String {
-    let now = crate::clock::now_f64() as i64;
     let known = land::known_servers();
-    let declared: HashSet<String> = if fleet.is_some() {
-        worlds::declared().into_iter().map(|(n, _)| n).collect()
-    } else {
-        HashSet::new()
-    };
     let fl = fleet.as_ref();
-    let empty = Fleet::default();
-    let f = fl.unwrap_or(&empty);
-    let home = crate::var("HOME");
+    let ctx = Ctx {
+        fleet: fl,
+        declared: match fl {
+            Some(_) => worlds::declared().into_iter().map(|(n, _)| n).collect(),
+            None => HashSet::new(),
+        },
+        now: crate::clock::now_f64() as i64,
+        home: crate::var("HOME"),
+    };
     let (mut body, mut stranded) = (String::new(), Vec::new());
     for s in land::all_servers() {
-        let fmt = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_path}\t#{session_created}\t#{session_activity}\t#{?@fav,1,0}";
-        let sessions = tm::out(&s, &["list-sessions", "-F", fmt]);
-        let n = sessions.lines().count();
-        if n == 0 {
-            body += &(row(&s, "", "", &format!("{s}  not running")) + "\n");
-            continue;
-        }
-        let what = what_of(&tm::out(
-            &s,
-            &[
-                "list-panes",
-                "-a",
-                "-F",
-                "#{session_name}\t#{pane_current_command}",
-            ],
-        ));
-        let w = windows(&s, f);
-        let (mut rows, mut need) = (String::new(), 0);
-        for line in sessions.lines() {
-            let x: Vec<&str> = line.splitn(7, '\t').collect();
-            let get = |i: usize| x.get(i).copied().unwrap_or("");
-            let sess = get(0);
-            if sess.is_empty() {
-                continue;
-            }
-            let (wins, att, starred) = (get(1), get(2) == "1", get(6) == "1");
-            let num = |i: usize| get(i).parse::<i64>().unwrap_or(0);
-            let spath = match get(3).strip_prefix(home.as_str()) {
-                Some(rest) if !home.is_empty() => format!("~{rest}"),
-                _ => get(3).to_string(),
-            };
-            let wh = what.get(sess).map(String::as_str).unwrap_or("");
-            if fl.is_some()
-                && !f.sessions.contains(&format!("{s}/{sess}"))
-                && num(4) <= f.epoch
-                && !declared.contains(sess)
-            {
-                let disp = format!(
-                    "  {s}  {:<w$} {wh}  idle {}  stranded",
-                    mid(sess, SESSION_NAME_WIDTH),
-                    idle_text((now - num(5)) / 60),
-                    w = SESSION_NAME_WIDTH
-                );
-                stranded.push(row(&s, sess, "", &fav(disp, starred)));
-                continue;
-            }
-            let col = w.col.get(sess).cloned().unwrap_or_default();
-            need += w.need.get(sess).copied().unwrap_or(0);
-            let mut disp = if wins == "1" && !col.is_empty() {
-                format!(
-                    "  {:<w$} {col}  {}",
-                    mid(sess, SESSION_NAME_WIDTH),
-                    w.title.get(sess).map(String::as_str).unwrap_or(""),
-                    w = SESSION_NAME_WIDTH
-                )
-            } else {
-                format!(
-                    "  {:<13} {:<22} {wins:>2} win  {wh}",
-                    mid(sess, SESSION_NAME_WIDTH),
-                    mid(&spath, SESSION_NAME_WIDTH)
-                )
-            };
-            if att {
-                disp += "  (attached)";
-            }
-            rows += &(row(&s, sess, "", &fav(disp, starred)) + "\n");
-            if wins != "1" {
-                rows += w.rows.get(sess).map(String::as_str).unwrap_or("");
-            }
-        }
-        let mut disp = format!("{s}  {n} {}", if n == 1 { "session" } else { "sessions" });
-        if need > 0 {
-            disp += &format!("  {need} need you");
-        }
-        if !known.contains(&s) {
-            disp += "  (no manifest)";
-            if fl.is_some() {
-                stranded.push(row(&s, "", "", &format!("  {s}  (no manifest)  stranded")));
-            }
-        }
-        body += &(row(&s, "", "", &disp) + "\n" + &rows);
+        body += &server_rows(&ctx, &s, known.contains(&s), &mut stranded);
     }
     let mut out = String::new();
     if fl.is_none() {
@@ -333,10 +270,112 @@ fn all_rows_with(fleet: Option<Fleet>) -> String {
         stranded.iter().for_each(|r| out += &(r.clone() + "\n"));
     }
     out += &body;
-    if fl.is_some() {
+    if let Some(f) = fl {
         out += &remote_rows(f);
     }
     out + &host_rows()
+}
+
+/// World `s`: its header row and its sessions' rows; a stranded session goes on `stranded`.
+fn server_rows(ctx: &Ctx, s: &str, known: bool, stranded: &mut Vec<String>) -> String {
+    let fmt = "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_path}\t#{session_created}\t#{session_activity}\t#{?@fav,1,0}";
+    let sessions = tm::out(s, &["list-sessions", "-F", fmt]);
+    let n = sessions.lines().count();
+    if n == 0 {
+        return row(s, "", "", &format!("{s}  not running")) + "\n";
+    }
+    let what = what_of(&tm::out(
+        s,
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{session_name}\t#{pane_current_command}",
+        ],
+    ));
+    let empty = Fleet::default();
+    let w = windows(s, ctx.fleet.unwrap_or(&empty));
+    let (mut rows, mut need) = (String::new(), 0);
+    for line in sessions.lines() {
+        match session_row(ctx, s, line, &what, &w) {
+            Some(Sess::Stranded(r)) => stranded.push(r),
+            Some(Sess::Live(r, k)) => {
+                rows += &r;
+                need += k;
+            }
+            None => {}
+        }
+    }
+    let mut disp = format!("{s}  {n} {}", if n == 1 { "session" } else { "sessions" });
+    if need > 0 {
+        disp += &format!("  {need} need you");
+    }
+    if !known {
+        disp += "  (no manifest)";
+        if ctx.fleet.is_some() {
+            stranded.push(row(s, "", "", &format!("  {s}  (no manifest)  stranded")));
+        }
+    }
+    row(s, "", "", &disp) + "\n" + &rows
+}
+
+/// One `list-sessions` line of world `s`; None for a line with no name.
+fn session_row(
+    ctx: &Ctx,
+    s: &str,
+    line: &str,
+    what: &HashMap<String, String>,
+    w: &Windows,
+) -> Option<Sess> {
+    let x: Vec<&str> = line.splitn(7, '\t').collect();
+    let get = |i: usize| x.get(i).copied().unwrap_or("");
+    let sess = get(0);
+    if sess.is_empty() {
+        return None;
+    }
+    let (wins, att, starred) = (get(1), get(2) == "1", get(6) == "1");
+    let num = |i: usize| get(i).parse::<i64>().unwrap_or(0);
+    let wh = what.get(sess).map(String::as_str).unwrap_or("");
+    if ctx.fleet.is_some_and(|f| {
+        !f.sessions.contains(&format!("{s}/{sess}"))
+            && num(4) <= f.epoch
+            && !ctx.declared.contains(sess)
+    }) {
+        let disp = format!(
+            "  {s}  {:<w$} {wh}  idle {}  stranded",
+            mid(sess, SESSION_NAME_WIDTH),
+            idle_text((ctx.now - num(5)) / 60),
+            w = SESSION_NAME_WIDTH
+        );
+        return Some(Sess::Stranded(row(s, sess, "", &fav(disp, starred))));
+    }
+    let col = w.col.get(sess).cloned().unwrap_or_default();
+    let mut disp = if wins == "1" && !col.is_empty() {
+        format!(
+            "  {:<w$} {col}  {}",
+            mid(sess, SESSION_NAME_WIDTH),
+            w.title.get(sess).map(String::as_str).unwrap_or(""),
+            w = SESSION_NAME_WIDTH
+        )
+    } else {
+        let spath = match get(3).strip_prefix(ctx.home.as_str()) {
+            Some(rest) if !ctx.home.is_empty() => format!("~{rest}"),
+            _ => get(3).to_string(),
+        };
+        format!(
+            "  {:<13} {:<22} {wins:>2} win  {wh}",
+            mid(sess, SESSION_NAME_WIDTH),
+            mid(&spath, SESSION_NAME_WIDTH)
+        )
+    };
+    if att {
+        disp += "  (attached)";
+    }
+    let mut rows = row(s, sess, "", &fav(disp, starred)) + "\n";
+    if wins != "1" {
+        rows += w.rows.get(sess).map(String::as_str).unwrap_or("");
+    }
+    Some(Sess::Live(rows, w.need.get(sess).copied().unwrap_or(0)))
 }
 
 /// The agents on fleet workers, from the fleet state: a header per worker world, its agents under it.
@@ -470,6 +509,17 @@ pub fn tree_enter(key: &str) -> String {
     "accept\n".into()
 }
 
+/// The text of a row verb: `rows`, or a picker's `tree-rows <query>`, `tree-enter <key>` or
+/// `tree-fold <key>`.
+pub fn text(verb: &str, arg: &str) -> String {
+    match verb {
+        "tree-rows" => tree_rows(arg),
+        "tree-enter" => tree_enter(arg),
+        "tree-fold" => tree_fold(arg),
+        _ => all_rows(),
+    }
+}
+
 /// pick: the tree in fzf, then go to the chosen row.
 pub fn pick() -> i32 {
     if !tm::has_program("fzf") {
@@ -515,6 +565,11 @@ pub fn pick() -> i32 {
     let choice = tm::fed(&mut c, &tree_rows(""));
     // Before the hop: enter may exec tmux.
     let _ = std::fs::remove_dir_all(&dir);
+    go_row(&choice)
+}
+
+/// Go to the row fzf printed: a fleet host's shell, a worker's world, a world, a window or a session.
+fn go_row(choice: &str) -> i32 {
     let f: Vec<&str> = choice.trim_end_matches('\n').split('\t').collect();
     if f.len() < 4 || f[0].is_empty() {
         return 0;
