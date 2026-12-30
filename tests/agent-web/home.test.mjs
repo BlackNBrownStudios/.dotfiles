@@ -516,8 +516,8 @@ test("Since last night shows only what is not ok, links each row and folds the o
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");
   // Each area is a table row, so a phone draws it as a row card (table.js tblStamp), never a hairline feed row.
   assert.match(html, /<table class="tbl" id="home-night"><tr><th data-role="lead" data-label="area">area<\/th><th data-role="status" data-label="state">state<\/th><th data-role="glance" data-label="what">what<\/th><th data-role="glance" data-label="fix">fix<\/th><th data-role="" data-label="details">details<\/th><\/tr>/, "a fix's outcome stays on the card's facts line");
-  assert.match(html, /<tr><td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip bad">bad<\/span><\/td><td><span title="Workers overnight line">Workers overnight line<\/span><\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td><div title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td><\/tr>/);
-  assert.match(html, /<tr><td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip warn">warn<\/span><\/td><td><span title="Sessions line">Sessions line<\/span><\/td><td><\/td><td><\/td><\/tr>/, "a warn row has no fix");
+  assert.match(html, /<tr><td><a href="#fleet\?s=failed">Workers overnight<\/a><\/td><td><span class="cchip bad">bad<\/span><\/td><td><div class="c12" title="Workers overnight line">Workers overnight line<\/div><\/td><td><button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/td><td><div class="c12" title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/td><\/tr>/);
+  assert.match(html, /<tr><td><a href="#sessions">Sessions<\/a><\/td><td><span class="cchip warn">warn<\/span><\/td><td><div class="c12" title="Sessions line">Sessions line<\/div><\/td><td><\/td><td><\/td><\/tr>/, "a warn row has no fix");
   assert.doesNotMatch(html, /class="pr"/, "no hairline feed rows");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
@@ -539,11 +539,11 @@ test("an area's cut line and each detail draw cut, one line per detail, the whol
   const html = drawNight(night({
     rows: [area("Delivery", "warn", { line: note("5 merged; 9 failed", "5 merged; 9 failed in full"), details: [note(whole.slice(0, 197) + "...", whole), note("and 6 more")] })],
   }));
-  assert.ok(html.includes(`<div title="${whole}">`), "the whole is the hover");
-  assert.match(html, /<span title="5 merged; 9 failed in full">5 merged; 9 failed<\/span>/);
-  assert.match(html, /<div title="and 6 more">and 6 more<\/div><\/td>/);
+  assert.ok(html.includes(`<div class="c12" title="${whole}">`), "the whole is the hover");
+  assert.match(html, /<div class="c12" title="5 merged; 9 failed in full">5 merged; 9 failed<\/div>/);
+  assert.match(html, /<div class="c12" title="and 6 more">and 6 more<\/div><\/td>/);
   assert.ok(!html.includes(whole.slice(0, 198) + " "), "no run-on is drawn as text");
-  assert.equal(html.match(/<div title=/g).length, 2, "one line per detail, not one joined line");
+  assert.equal(html.match(/<div class="c12" title=/g).length, 3, "the area line and one line per detail, not one joined line");
 });
 
 test("a failed briefing read says why instead of an all-clear", () => {

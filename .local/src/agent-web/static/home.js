@@ -340,11 +340,11 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
 // cap, whole on hover.
 const NIGHT_COLS = { area: ["area"], state: ["state"], what: ["what"], fix: ["fix"], details: ["details"] };
 function nightRow(r) {
-  const f = hst.fix[r.name], said = (s, tag = "span") => `<${tag} title="${esc(shownFull(s))}">${esc(s.text)}</${tag}>`;
+  const f = hst.fix[r.name], said = (s) => clamp1(esc(s.text), shownFull(s));
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
     : f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
     : `<button class="btn sm" data-fix="${esc(r.name)}"${pendingAttrs(`fix:${r.name}`)}>Queue a fix</button>`;
-  const det = r.details.map((d) => said(d, "div")).join("");
+  const det = r.details.map(said).join("");
   return `<tr><td><a href="${esc(r.link)}">${esc(r.name)}</a></td><td>${cchip(r.level, r.level)}</td><td>${said(r.line)}</td><td>${act}</td><td>${det}</td></tr>`;
 }
 
