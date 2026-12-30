@@ -271,7 +271,7 @@ load 'common'
   grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
 }
 
-# 2026-12-15: the human interrupted the turn while plan-approved.sh ran, after its ledger line and before its
+# 2026-12-15: the human interrupted the turn while agent-queue plan-approved ran, after its ledger line and before its
 # proposal, and every reconcile pass refused the approved plan until plans_unqueued tripped.
 @test "add --plan: an approved plan whose epic: new was never proposed is proposed by the add; an approval older than notes' record asks (ar-11552)" {
   story_notes; echo 50 > "$NOTES_FIXTURE/story.seq"
@@ -466,11 +466,8 @@ EOF2
   # took carried its own #after on p14's row: p14 waited on p11, which waited on p14.
   story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [range(1; 5) | {project: "level", id: "lv-\(.)", state: "open", priority: "normal"}]}' > "$NOTES_FIXTURE/board.json"
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
-  { printf '## Phases\n\n- [x] P9 Landed\n- [ ] P10 Open work\n'
-    for i in 1 2 3 4; do
-      printf -- '- [ ] %s\n' "$(plan_loose_phase_text "$(jq -cn --arg r "lv-$i" '{row: $r, title: "fix(x): found \($r)"}')" "$((10 + i))")"
-    done; } > "$SANDBOX/loose.md"
+  printf '## Phases\n\n- [x] P9 Landed\n- [ ] P10 Open work\n' > "$SANDBOX/loose.md"
+  for i in 1 2 3 4; do jq -cn --arg r "lv-$i" '{row: $r, title: "fix(x): found \($r)"}'; done | "$AQ" store plan-take-loose -- "$SANDBOX/loose.md" > /dev/null
   grep -qxF -- '- [ ] P11 close out lv-1: fix(x): found lv-1 (takes lv-1) (independent)' "$SANDBOX/loose.md"
   run "$AQ" add --plan "$SANDBOX/loose.md" --project level --dry-run
   assert_success
@@ -609,8 +606,7 @@ EOF2
   assert_line "held labelled-p8 -> level:lv-3 (#after/lv-2)"
   assert_line "held labelled-p10 -> level:lv-4 (#after/lv-3)"
   # The ticked box and the open phase are read by the same number: p9 landed, p8 did not.
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
-  [ "$(plan_phase_list "$SANDBOX/labelled.md" | jq -c 'map(.n)')" = "[1,7,9,8,10]" ]
+  [ "$("$AQ" store plan-phase-list -- "$SANDBOX/labelled.md" | jq -c 'map(.n)')" = "[1,7,9,8,10]" ]
   printf '## Phases\n\n- [ ] P2 Two\n- [ ] P2 Again\n' > "$SANDBOX/dup.md"
   run "$AQ" add --plan "$SANDBOX/dup.md" --project level --slug dup --dry-run
   assert_failure
@@ -894,16 +890,16 @@ EOF
   exec 9>&- 6>&-
 }
 
-# ar-9990: plan-approved.sh's add filled the hook's 120 s timeout on a busy queue (6 tries of two LOCK_WAITs), so the
+# ar-9990: agent-queue plan-approved's add filled the hook's 120 s timeout on a busy queue (6 tries of two LOCK_WAITs), so the
 # hook was killed with nothing told or logged. Now it tries twice, tells the session and logs each outcome.
-@test "plan-approved.sh on a locked queue gives up after two tries, tells the session and logs timed out; freed, it logs filed" {
+@test "plan-approved on a locked queue gives up after two tries, tells the session and logs timed out; freed, it logs filed" {
   printf '# hk\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/hk.md"
   mkdir -p "$AGENT_QUEUE_DIR" "$HOME/.config/shared-hooks" "$SANDBOX/aq"
   printf '#!/bin/sh\nexec "%s" "$@"\n' "$AQ" > "$SANDBOX/aq/agent-queue"
   chmod +x "$SANDBOX/aq/agent-queue"
   hook() {
     jq -nc --arg f "$SANDBOX/hk.md" --arg c "$REPO" '{session_id: "s-1", cwd: $c, tool_name: "ExitPlanMode", tool_response: {filePath: $f}}' \
-      | PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" PATH="$SANDBOX/aq:$PATH" AGENT_QUEUE_LOCK_WAIT=1 bash "$REPO_ROOT/.claude/hooks/plan-approved.sh" 9>&-
+      | PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" PATH="$SANDBOX/aq:$PATH" AGENT_QUEUE_LOCK_WAIT=1 "$AQ" plan-approved 9>&-
   }
   LOG="$HOME/.agent/plans/approved-chains.jsonl"
   exec 9> "$AGENT_QUEUE_DIR/.lock"
@@ -936,8 +932,7 @@ EOF
   # position 5 would now be "4. Fourth" and 6 would be "5. Fifth", ticked: p6 would close, never worked.
   sed -i 's/^- \[x\] 1\. Landed thing: details/&\n- [x] 1b. Follow-up of phase 1 (#7)/; s/^- \[ \] 5\. Fifth/- [x] 5. Fifth/' "$SANDBOX/my-plan.md"
   # NEGATIVE CONTROL: by position this list would be [1,2,3,4,5,6,7] and p6 would read ticked.
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
-  [ "$(plan_phase_list "$SANDBOX/my-plan.md" | jq -c 'map(.n)')" = '[1,"1b",2,3,4,5,6]' ]
+  [ "$("$AQ" store plan-phase-list -- "$SANDBOX/my-plan.md" | jq -c 'map(.n)')" = '[1,"1b",2,3,4,5,6]' ]
   # An open 1b is a queue item of its own (`phases: 1b`), phase 2 keeps its number, and a phase
   # that names it waits on its item (ar-11893: hc-2407 started before its P1b ran).
   printf '## Phases\n\n- [x] 1. One (#1)\n- [ ] 1b. Follow-up\n- [ ] 2. Two (after 1b; needs the follow-up)\n' > "$SANDBOX/sub.md"
@@ -951,7 +946,7 @@ EOF
   # the P4 after it, and the add refused the whole plan with "two phases carry the same number".
   # NEGATIVE CONTROL: before the fix this list read [1,2,3,4,4] and the add below failed.
   printf '## Phases\n\n- [x] P1 One (#1)\n- [ ] P2 Two\n- [x] P3a Three A (#2)\n- [ ] P3b Three B\n- [ ] P4 Four (after 2; needs two)\n' > "$SANDBOX/letter.md"
-  [ "$(plan_phase_list "$SANDBOX/letter.md" | jq -c 'map(.n)')" = '[1,2,"3a","3b",4]' ]
+  [ "$("$AQ" store plan-phase-list -- "$SANDBOX/letter.md" | jq -c 'map(.n)')" = '[1,2,"3a","3b",4]' ]
   run "$AQ" add --plan "$SANDBOX/letter.md" --project game --slug letter --dry-run
   assert_success
   assert_line --regexp '^would queue letter-p2	phases 2	after -$'
@@ -959,7 +954,7 @@ EOF
   assert_line --regexp '^would queue letter-p4	phases 4	after letter-p2$'
   # Names that only look like a label are phases with a place: `P2P sync`, `3D models`, `2D. Layout`.
   printf '## Phases\n\n- [ ] P2P sync\n- [ ] 3D models\n- [ ] 2D. Layout\n' > "$SANDBOX/look.md"
-  [ "$(plan_phase_list "$SANDBOX/look.md" | jq -c 'map(.n)')" = '[1,2,3]' ]
+  [ "$("$AQ" store plan-phase-list -- "$SANDBOX/look.md" | jq -c 'map(.n)')" = '[1,2,3]' ]
 }
 
 # The stub that replaces a session's own plan names the phase the add queued, not the plan's first open one

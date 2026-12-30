@@ -42,7 +42,7 @@ GH
   assert_output --partial "patch: #urgent fix(es) $1 on a green full run"
 }
 
-# plan_add <name>: $SANDBOX/<name>.md filed as plan-approved.sh files it, from inside the human's session.
+# plan_add <name>: $SANDBOX/<name>.md filed as agent-queue plan-approved files it, from inside the human's session.
 # The caller is named: notes would else read it off the process tree, which holds a claude only on a
 # machine an agent runs the suite on, and a locked sprint's guard lets a caller with no session through.
 plan_add() {

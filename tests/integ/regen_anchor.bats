@@ -19,6 +19,8 @@ setup() {
   sandbox_init basic
 
   REGEN="$REPO_ROOT/.claude/skills/memory/project-index/regen-anchor.sh"
+  # Active plans asks `agent-queue store plan-open` by name: the build under test, not whatever is on PATH.
+  sandbox_split_tool agent-queue
   HOOK="$REPO_ROOT/.claude/hooks/stop-post.d/87-regen-anchor.sh"
 
   # The script reads its libs from the STOWED path, which sandbox_init has rewritten;

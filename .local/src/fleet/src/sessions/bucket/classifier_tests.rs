@@ -872,7 +872,7 @@ fn a_queue_item_decides_a_clean_planless_branch_moved_on_done_running_here_stall
 #[test]
 fn a_deferred_phase_counts_as_done_every_phase_done_or_queued_holds_the_item_open() {
     // ar-2244, 2026-11-13 agent-32, fuzzy-napping-music-p3: the session parked its phase with [-]
-    // under a board row. plan_phases reading [-] as done is plan-phases.sh's, still in its bats case.
+    // under a board row. plan-phases reading [-] as done is plans.rs's, pinned by its tests.
     assert_eq!(
         b(
             &conf(),

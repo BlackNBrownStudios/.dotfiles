@@ -1,9 +1,9 @@
 //! What every verb reads: the registry lines, the running sessions, a session's transcript and
 //! the few facts read off one (its AI title, last branch, working directory).
 
-use super::Env;
+use super::{file, Env};
 use crate::json::{self, Value};
-use crate::jsonl;
+use crate::outcomes::Seen;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -94,32 +94,34 @@ pub(crate) fn marker(id: &str) -> &'static str {
 
 /// The registry lines of `project`, or of every project for `--all`.
 pub(crate) fn registry(env: &Env, project: &str) -> Vec<Value> {
-    if project == "--all" {
-        return all(env).to_vec();
+    match project {
+        "--all" => all(env).to_vec(),
+        "" => Vec::new(),
+        one => read(env, one),
     }
-    jsonl::values(&env.root.join(project).join("sessions.jsonl"))
 }
 
 fn all(env: &Env) -> &'static [Value] {
     static A: OnceLock<Vec<Value>> = OnceLock::new();
-    A.get_or_init(|| {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&env.root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path().join("sessions.jsonl"))
-            .filter(|f| f.is_file())
-            .collect();
-        files.sort();
-        files.iter().flat_map(|f| jsonl::values(f)).collect()
-    })
+    A.get_or_init(|| read(env, ""))
 }
 
-/// Field `f` of the first registry line, of any project, for session `id`; empty when none has it.
+fn read(env: &Env, project: &str) -> Vec<Value> {
+    file::read(&env.root, project, "fleet-sessions")
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .collect()
+}
+
+/// Field `f` of session `id`'s newest registry line, of any project; empty when none has it.
 pub(crate) fn lookup(env: &Env, id: &str, f: &str) -> String {
     all(env)
         .iter()
-        .find(|v| v.str_at("session_id") == id)
+        .filter(|v| v.str_at("session_id") == id)
+        .reduce(|kept, v| match Seen::of(v).before(&Seen::of(kept)) {
+            true => kept,
+            false => v,
+        })
         .map(|v| match v.at(f) {
             Value::Null => String::new(),
             x => x.text(),

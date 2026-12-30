@@ -329,6 +329,16 @@ impl Registry {
         self.index.get(&name.to_lowercase()).map(String::as_str) == Some(name)
     }
 
+    /// The checkout paths the `paths` section registers, as written.
+    pub fn checkout_paths(&self) -> Vec<String> {
+        self.raw
+            .get("paths")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys().cloned())
+            .collect()
+    }
+
     /// The project keys the `paths` section names, sorted and unique.
     pub fn path_projects(&self) -> Vec<String> {
         let mut names: Vec<String> = self

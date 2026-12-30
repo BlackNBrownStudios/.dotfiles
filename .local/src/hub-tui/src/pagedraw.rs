@@ -225,7 +225,7 @@ impl Draw<'_> {
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
             Part::Field { label, runs } => out.extend(self.field(label, runs)),
             // A control the web wires; the terminal reaches it by the keys its Keys part names.
-            Part::Ctl(_) => {}
+            Part::Ctl(_) | Part::Form(_) => {}
             Part::Legend { marks } => out.push(self.legend(marks)),
             Part::Lanes(l) => self.lanes(l, out),
             Part::Tiles { tiles } => {
