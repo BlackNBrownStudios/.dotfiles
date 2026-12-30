@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# build-run <command> [args...] - run one build the way this host's own builds run: in the host's one
-# build slot, once the user slice has room, capped at that room, nice and as the OOM killer's first pick.
+# build-run <command> [args...] - run one build the way this host's own builds run: in one of the host's
+# build slots, once the user slice has room, capped at that room, nice and as the OOM killer's first pick.
 #
 # For a cargo or rustc run started by hand or over ssh, which otherwise has no cap of its own: on
 # 2026-12-22 such runs filled hp-victus's 6 GiB slice and systemd-oomd killed two agent sessions.
@@ -13,6 +13,9 @@ set -u
 . "$(dirname "$(readlink -f "$0")")/../lib/build-scope.sh"
 
 [ $# -gt 0 ] || { echo "usage: build-run <command> [args...]" >&2; exit 2; }
+# cargo fmt and rustfmt compile nothing, so they run here, outside the slots: a `cargo fmt --check` waited in the queue
+# with about 20 builds (2026-12-29 23:21, ar-12288).
+if [ "${1##*/}" = rustfmt ] || { [ "${1##*/}" = cargo ] && [[ " ${*:2} " =~ ^\ (\+[^ ]+\ )?fmt\  ]]; }; then exec "$@"; fi
 rc=0
 build_run '' '' "$BUILD_TEST_NEED_MB" "$@" || rc=$?
 case $rc in 75 | 76) echo "build-run: $(build_slot_why "$rc"), not run: $*" >&2 ;; esac

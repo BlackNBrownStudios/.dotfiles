@@ -146,7 +146,7 @@ if picked=$(tests/rust-changed.sh <<<"$changed"); then
     # target shared by worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
     # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
-    # The gate builds in the host's one build slot, capped at the room the user slice has (build_slot,
+    # The gate builds in one of the host's build slots, capped at the room the user slice has (build_slot,
     # .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
     # sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
     # 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says

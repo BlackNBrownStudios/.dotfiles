@@ -34,6 +34,47 @@ setup() {
   [ -e "$T/ran" ]
 }
 
+# hold_slot0 <res line|''>: this test holds slot 0, its build on record as <res line> (none: a build that says nothing).
+hold_slot0() {
+  mkdir -p "${SLOT%/*}" "$T/bin" "$T/dropins"
+  printf '#!/bin/sh\necho 64\n' >"$T/bin/nproc" && chmod +x "$T/bin/nproc"
+  export PATH="$T/bin:$PATH" FLEET_CAP_DROPIN_DIR="$T/dropins"
+  [ -z "$1" ] || echo "$1" >"$SLOT.res"
+  exec 8>"$SLOT"
+  flock 8
+}
+
+@test "a build takes an extra slot beside one whose reservation leaves room and idle CPUs, and puts its own on record (ar-12288)" {
+  slice_fixture "$T/cg" 65536 2000
+  hold_slot0 "1000 1 $$"
+  run "$RUN" bash -c 'cat "$1"' _ "$SLOT.1.res" 8>&-
+  exec 8>&-
+  assert_success
+  assert_output --regexp '^[0-9]+ [1-9][0-9]* [0-9]+$'
+}
+
+@test "no extra slot while the build in slot 0 holds the room, or says nothing of what it holds (ar-12288)" {
+  slice_fixture "$T/cg" 65536 2000
+  hold_slot0 "55000 1 $$"
+  run "$BATS_TEST_DIRNAME/../../.local/bin/build-scope" 1 '' touch "$T/ran" 8>&-
+  assert_failure 75
+  assert_output --partial 'another build held the build slot'
+  rm "$SLOT.res"
+  run "$BATS_TEST_DIRNAME/../../.local/bin/build-scope" 1 '' touch "$T/ran" 8>&-
+  exec 8>&-
+  assert_failure 75
+  [ ! -e "$T/ran" ]
+}
+
+@test "cargo fmt runs at once, outside the slots (ar-12288)" {
+  hold_slot0 ''
+  printf '#!/bin/sh\necho "cargo $*"\n' >"$T/bin/cargo" && chmod +x "$T/bin/cargo"
+  run "$RUN" cargo fmt --check 8>&-
+  exec 8>&-
+  assert_success
+  assert_output 'cargo fmt --check'
+}
+
 @test "a slice with no room for a test build past the limit runs nothing and says why (hc-2417)" {
   slice_fixture "$T/cg" 9216 8156
   sleep() { SECONDS=999999; } # the wait's clock moves, not the test's

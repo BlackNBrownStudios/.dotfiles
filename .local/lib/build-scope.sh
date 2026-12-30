@@ -48,6 +48,8 @@ BUILD_ROOM_MB='' # set by build_room: the room the slice had for the build that 
 BUILD_ROOM_SHORT='' # set by build_room: what the slice lacked, said once by build_slot
 BUILD_ROOM_NEED='' # set by build_room: the need it found room for, the least build_mem_mb gives the build
 BUILD_SLOT_HELD='' # set by build_slot in the (sub)shell that holds the slot, with room found; build_argv refuses without it
+BUILD_SLOT_FILE='' # set by build_slot: the slot file this shell holds on fd 7, empty while it holds none
+BUILD_SLOT_JOBS='' # set by build_admit: the jobs the build holding the slot may run, build_argv's default
 
 # build_slice -> the cgroup whose memory limit every session and build here shares: the login user's slice, or in a
 # container its own cgroup; fails where neither has a limit. BUILD_CGROUP points it at another tree (tests).
@@ -97,16 +99,28 @@ build_mem_mb() {
   echo "$m"
 }
 
-# build_room [MiB]: build_slice has room now for <MiB> (BUILD_NEED_MB with none), and the build is held to at least
+# build_room [MiB] [extra]: build_slice has room now for <MiB> (BUILD_NEED_MB with none), less the room every other slot's
+# build was given and has not filled (build_held), and the build is held to at least
 # that (BUILD_ROOM_NEED) and at most the room there is (BUILD_ROOM_MB); rc 76 with the shortfall in BUILD_ROOM_SHORT
 # when it has not. No limit on the slice: always room. Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB,
 # beside 6.3 and 6.5 GiB of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two of the sessions. A
 # cap of half the slice alone allows both builds (ar-11029). The need is never cut to fit a smaller budget: a scope
 # under the peak is a build the kernel kills (hc-2392).
 build_room() {
-  local need=${1:-$BUILD_NEED_MB} free
+  local need=${1:-$BUILD_NEED_MB} free mb jobs pid spent
   BUILD_ROOM_MB='' BUILD_ROOM_NEED=''
   free=$(build_free_mb)
+  # An extra slot on a host with no slice limit still needs the host's memory: MemAvailable less an eighth of MemTotal.
+  [ -n "$free" ] || [ "${2:-}" != extra ] ||
+    free=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t) { f = a - t / 8; printf "%d\n", (f < 0 ? 0 : f) / 1024 } }' /proc/meminfo 2>/dev/null)
+  # Less what the other builds holding a slot were given and have not filled yet: a build just let in holds nothing yet.
+  if [ -n "$free" ]; then
+    while read -r mb jobs pid; do
+      spent=$(build_spent "$pid")
+      [ "$mb" -le "$spent" ] || free=$((free - mb + spent))
+    done < <(build_held)
+    [ "$free" -ge 0 ] || free=0
+  fi
   if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
     BUILD_ROOM_SHORT="a build needs ${need} MiB and the user slice has ${free} MiB of room"
     return 76
@@ -128,10 +142,14 @@ build_cpus() {
   echo "$c"
 }
 
-# The host's one build slot. build_mem_mb caps one build, not how many run: each scope may hold half of
-# the user slice, so two at once fill it. ctl-hel1, 2026-12-18 13:44: two fleet-node
-# install runs and an autopull pass built at once, three rustc at 2.2, 1.8 and 1.6 GB in the 6 GB
-# user@1000 slice, and the kernel killed at the slice, not in a scope (ar-10550).
+# The host's build slots, each a lock file held on fd 7 by the build in it. build_mem_mb caps one build, not how many run:
+# each scope may hold half of the user slice, so two let in on the same reading fill it. ctl-hel1, 2026-12-18 13:44: two
+# fleet-node install runs and an autopull pass built at once, three rustc at 2.2, 1.8 and 1.6 GB in the 6 GB user@1000
+# slice, and the kernel killed at the slice, not in a scope (ar-10550). So a build is let in only under BUILD_ROOM_LOCK,
+# against the room left once every other slot's build has what it was given (build_room, build_held). build.lock is slot 0,
+# the one the deploy's and the after round's claims order; a build that finds it held takes an extra slot, build.lock.<i>,
+# while the host has room and idle CPUs (build_extra). Why: one slot queued about 20 build-run cargo jobs, the oldest 42
+# minutes, while the CPU sat 62% idle (2026-12-29 23:21, ar-12288).
 BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull/build}/build.lock"
 
 # The deploy's claim on the slot's next turn: a dotfiles-autopull pass holds it (build_first) from its first staged build
@@ -140,6 +158,8 @@ BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfi
 # landing's overlay builds (agent-land, two cold agent-core builds each) took the slot ahead of the deploy: razer-laptop,
 # 2026-12-23 21:53 and 22:08, two passes spent their 900s budget waiting behind four landings and left main undeployed
 # (ar-11632). The after round never holds this claim: its hour-long builds would hold every landing off (BUILD_NEXT). fd 6 for the claim and 5 for a look at it: dotfiles-autopull holds 7 to 9 for its own locks.
+BUILD_ROOM_LOCK="${BUILD_SLOT%/*}/build.room" # held for an instant by each build_admit, so no two count the same room
+
 BUILD_FIRST="${BUILD_SLOT%/*}/build.first"
 BUILD_FIRST_HELD='' # set by build_first in the shell that holds the claim on fd 6; build_slot there takes the slot as its own
 
@@ -206,32 +226,134 @@ build_claim_wait() {
   return "$rc"
 }
 
-# build_slot [secs] [MiB] [next]: hold the host's one build slot on fd 7, with room for <MiB> (build_room), until the calling
-# (sub)shell exits. The room is read while holding the slot, so no two builds count the same room, and the slot is let
+# build_held -> "<MiB> <jobs> <pid>" for each build in a slot other than this shell's: what build_admit gave it, and the
+# shell that holds it. A slot file nobody holds is a build that ended, whatever its .res still says. rc 1 when a held
+# slot says nothing of its build (a build_slot from before build_admit, as a deploy rolls out): its build may fill
+# every room, so build_extra lets nothing in beside it.
+build_held() {
+  local f line rc=0
+  for f in "$BUILD_SLOT" "$BUILD_SLOT".[0-9]*; do
+    case $f in *.res) continue ;; esac
+    [ -e "$f" ] && [ "$f" != "$BUILD_SLOT_FILE" ] || continue
+    if { flock -n -s 5; } 2>/dev/null 5<"$f"; then continue; fi
+    if read -r line 2>/dev/null <"$f.res" && [[ "$line" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] && kill -0 "${line##* }" 2>/dev/null; then echo "$line"; else rc=1; fi
+  done
+  return "$rc"
+}
+
+# build_spent <pid> -> the MiB the builds under shell <pid> hold now: memory.current of each cgroup its descendants run in,
+# other than its own (each build's scope, build_argv). 0 when it runs none, so its whole reservation counts.
+build_spent() {
+  local cg=${BUILD_CGROUP:-/sys/fs/cgroup} own p path cur total=0 seen=' '
+  own=$(sed -n 's/^0:://p' "/proc/$1/cgroup" 2>/dev/null) && [ -n "$own" ] || { echo 0; return 0; }
+  for p in $(ps -e -o pid=,ppid= 2>/dev/null | awk -v r="$1" '{ kid[$2] = kid[$2] " " $1 }
+      END { q[n = 1] = r; while (n) { p = q[n--]; m = split(kid[p], k, " "); for (i = 1; i <= m; i++) { print k[i]; q[++n] = k[i] } } }'); do
+    path=$(sed -n 's/^0:://p' "/proc/$p/cgroup" 2>/dev/null) || continue
+    [ -n "$path" ] && [ "$path" != "$own" ] && [[ "$seen" != *" $path "* ]] || continue
+    seen+="$path "
+    read -r cur 2>/dev/null <"$cg$path/memory.current" && [[ "$cur" =~ ^[0-9]+$ ]] && total=$((total + cur))
+  done
+  echo $((total / 1048576))
+}
+
+# build_admit <MiB|''> [extra]: under BUILD_ROOM_LOCK, the slot this shell holds on fd 7 gets its build: build_room for
+# <MiB>, and jobs on the CPUs the other slots' builds leave. Slot 0 runs build_jobs, at least one. An extra slot also needs
+# an idle CPU once the load is counted (load1 lags, so it counts at least the jobs held), takes half the idle ones, so each
+# build let in leaves CPUs for the next, and is capped at its jobs' peak, the need and BUILD_JOB_MB a job past the first.
+# It writes "<MiB> <jobs> <pid>" to the slot's .res for build_held, the MiB being that peak (no more than its cap): the
+# room the build will fill, not slot 0's slack. rc 76 as build_room's, 75 with no idle CPU or a stuck lock.
+build_admit() {
+  local n busy=0 load jobs mb pid peak
+  BUILD_SLOT_JOBS=''
+  {
+    # mechanism: a guard on a stuck holder, against holds of one reading
+    flock -w 10 3 || { BUILD_ROOM_SHORT='the build room lock stayed held' && return 75; }
+    build_room "${1:-}" "${2:-}" || return
+    n=$(build_ncpu)
+    while read -r mb jobs pid; do busy=$((busy + jobs)); done < <(build_held)
+    jobs=$(build_jobs)
+    if [ "${2:-}" = extra ]; then
+      load=$(awk '{ printf "%d", $1 + 0.999 }' /proc/loadavg 2>/dev/null)
+      [ "${load:-0}" -le "$busy" ] || busy=$load
+      [ $((n - busy)) -ge 1 ] || { BUILD_ROOM_SHORT="no idle CPU: $busy of $n busy" && return 75; }
+      [ "$jobs" -le $(((n - busy) / 2)) ] || jobs=$(((n - busy) / 2))
+    else
+      [ "$jobs" -le $((n - busy)) ] || jobs=$((n - busy))
+    fi
+    [ "$jobs" -ge 1 ] || jobs=1
+    BUILD_SLOT_JOBS=$jobs
+    peak=$((BUILD_ROOM_NEED + (jobs - 1) * BUILD_JOB_MB))
+    [ "${2:-}" != extra ] || [ -z "$BUILD_ROOM_MB" ] || [ "$BUILD_ROOM_MB" -le "$peak" ] || BUILD_ROOM_MB=$peak
+    mb=$(build_mem_mb)
+    [ -z "$mb" ] || [ "$mb" -ge "$peak" ] || peak=$mb
+    pid=${BASHPID:-$$}
+    echo "$peak $jobs $pid" >"$BUILD_SLOT_FILE.res" || return 1
+  } 3>>"$BUILD_ROOM_LOCK"
+}
+
+# build_claim_ahead: a deploy's or an after round's claim this shell does not hold is held now, so slot 0 is theirs next
+# and no extra slot is taken around it (the deploy needs the room it would take).
+build_claim_ahead() {
+  local f
+  for f in "$BUILD_FIRST" "$BUILD_NEXT"; do
+    [ "$f" != "$BUILD_FIRST" ] || [ -z "$BUILD_FIRST_HELD" ] || continue
+    [ "$f" != "$BUILD_NEXT" ] || [ -z "$BUILD_NEXT_HELD" ] || continue
+    [ -r "$f" ] || continue
+    { flock -n 5; } 2>/dev/null 5<"$f" || return 0
+  done
+  return 1
+}
+
+# build_extra [MiB]: slot 0 is held; take the first free extra slot when no claim is ahead and build_admit lets it in.
+# At most one per CPU, since each runs a job at least. rc 1 with none taken, fd 7 then back on slot 0, unlocked.
+build_extra() {
+  local i n
+  build_claim_ahead && return 1
+  build_held >/dev/null || return 1
+  n=$(build_ncpu)
+  for ((i = 1; i < n; i++)); do
+    exec 7>>"$BUILD_SLOT.$i" || break
+    flock -n 7 || continue
+    BUILD_SLOT_FILE=$BUILD_SLOT.$i
+    build_admit "${1:-}" extra && return 0
+    break
+  done
+  exec 7>>"$BUILD_SLOT"
+  BUILD_SLOT_FILE=''
+  return 1
+}
+
+# build_slot [secs] [MiB] [next]: hold one of the host's build slots on fd 7, with room for <MiB> (build_room), until the
+# calling (sub)shell exits. The room is read under BUILD_ROOM_LOCK, so no two builds count the same room, and slot 0 is let
 # go while there is none, so a build that waits for memory never blocks one that fits. Call it in the subshell that runs
 # the build, and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot
-# after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as the slot is held,
-# and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slot stayed held, 76 when no room came
-# (build_slot_why). While the deploy holds its claim (build_first), the slot goes to it first; with next, this build's own
-# claim (build_next) puts it ahead of every other. No flock (macOS): no wait
-# for the slot.
+# after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as every slot is held,
+# and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slots stayed held, 76 when no room came
+# (build_slot_why). While the deploy holds its claim (build_first), slot 0 goes to it first and no extra slot is taken;
+# with next, this build's own claim (build_next) puts it ahead of every other. While slot 0 is held it tries for an extra
+# slot every BUILD_ROOM_POLL seconds (build_extra): memory and load send no event. No flock (macOS): no wait for the slot.
 build_slot() {
   local secs=${1:-} start=$SECONDS left rc said_slot='' said_room=''
   mkdir -p "${BUILD_SLOT%/*}" && exec 7>>"$BUILD_SLOT" || return 1
+  BUILD_SLOT_FILE=''
   while :; do
     [ "${3:-}" != next ] || build_next
     if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
-      [ -n "$said_slot" ] || echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
+      if build_extra "${2:-}"; then BUILD_SLOT_HELD=1 && build_next_end && return 0; fi
+      [ -n "$said_slot" ] || echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it and leaves no room or idle CPU beside it" >&2
       said_slot=1
-      left=$((${secs:-0} - SECONDS + start))
-      if [ -z "$secs" ]; then flock 7 || return 1; else flock -w "$((left > 0 ? left : 0))" 7 || { build_next_end; return 75; }; fi
+      left=${secs:+$((secs - SECONDS + start))}
+      [ -z "$left" ] || [ "$left" -gt 0 ] || { build_next_end; return 75; }
+      flock -w "$((${left:-$BUILD_ROOM_POLL} < BUILD_ROOM_POLL ? ${left:-$BUILD_ROOM_POLL} : BUILD_ROOM_POLL))" 7 || continue
     fi
     if command -v flock >/dev/null 2>&1; then
       left=${secs:+$((secs - SECONDS + start))}
       build_claims_wait "$left" || { rc=$? && [ "$rc" -eq 74 ] && continue; build_next_end; return "$rc"; }
     fi
     build_next_end
-    build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }
+    BUILD_SLOT_FILE=$BUILD_SLOT
+    if command -v flock >/dev/null 2>&1; then build_admit "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }; else build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }; fi
+    BUILD_SLOT_FILE=''
     ! command -v flock >/dev/null 2>&1 || flock -u 7
     if [ -z "$said_room" ]; then
       echo "waiting for memory: $BUILD_ROOM_SHORT" >&2
@@ -277,14 +399,10 @@ build_pin_ok() {
   [ "${BUILD_PIN_OK#*:}" = yes ]
 }
 
-# build_jobs -> how many jobs a cargo build on this host runs: half of nproc (which counts only the CPUs of
-# this process's cpuset) or of build_cpus when that holds fewer, at least 1, and no more than the memory
-# budget holds at BUILD_JOB_MB each. build_argv gives it to a build of our own tools, session-preflight.sh to
-# a Claude session's own cargo runs. Why half: at cargo's default (every CPU) a cold build held ctl-hel1 at
-# load 8.78 on 4 CPUs (hc-2223); nice does not lower the load average, the job count does.
-build_jobs() {
-  local n c mem cap cpus jobs
-  mem=$(build_mem_mb)
+# build_ncpu -> how many CPUs builds may use: nproc (which counts only the CPUs of this process's cpuset), or build_cpus
+# when that holds fewer.
+build_ncpu() {
+  local n c cpus
   cpus=$(build_cpus)
   n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
   case $n in '' | *[!0-9]*) n=2 ;; esac
@@ -292,6 +410,18 @@ build_jobs() {
     c=$(tr ', ' '\n\n' <<<"$cpus" | awk -F- 'NF == 1 && $1 != "" { n++ } NF == 2 { n += $2 - $1 + 1 } END { print n + 0 }')
     [ "$c" -lt 1 ] || [ "$c" -ge "$n" ] || n=$c
   fi
+  echo "$n"
+}
+
+# build_jobs -> how many jobs a cargo build on this host runs: half of nproc (which counts only the CPUs of
+# this process's cpuset) or of build_cpus when that holds fewer, at least 1, and no more than the memory
+# budget holds at BUILD_JOB_MB each. build_argv gives it to a build of our own tools, session-preflight.sh to
+# a Claude session's own cargo runs. Why half: at cargo's default (every CPU) a cold build held ctl-hel1 at
+# load 8.78 on 4 CPUs (hc-2223); nice does not lower the load average, the job count does.
+build_jobs() {
+  local n mem cap jobs
+  mem=$(build_mem_mb)
+  n=$(build_ncpu)
   jobs=$((n / 2 < 1 ? 1 : n / 2))
   if [ -n "$mem" ]; then
     cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
@@ -312,7 +442,7 @@ build_argv() {
   mem=$(build_mem_mb)
   cpus=$(build_cpus)
   [ -z "$cpus" ] || pin=(-p "AllowedCPUs=$cpus")
-  case $jobs in '' | *[!0-9]* | 0) jobs=$(build_jobs) ;; esac
+  case $jobs in '' | *[!0-9]* | 0) jobs=${BUILD_SLOT_JOBS:-$(build_jobs)} ;; esac
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1 && build_scope_ok; then
     [ -z "$cpus" ] || build_pin_ok "$cpus" || pin=()

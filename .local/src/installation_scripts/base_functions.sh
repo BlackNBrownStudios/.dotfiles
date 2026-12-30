@@ -487,7 +487,7 @@ local_rust_tools() {
         hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
-# build_tool <name> <build dir>: its release build, in the host's one build slot and its own scope (build-scope.sh). A
+# build_tool <name> <build dir>: its release build, in one of the host's build slots and its own scope (build-scope.sh). A
 # failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.
 build_tool() {
     local rc=0
@@ -548,7 +548,7 @@ build_local_rust_tools() {
     else
         # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
         # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
-        # in the host's one build slot (ar-10550).
+        # in one of the host's build slots (ar-10550).
         # shellcheck source=../../lib/build-scope.sh
         . "$HOME/.dotfiles/.local/lib/build-scope.sh"
     fi

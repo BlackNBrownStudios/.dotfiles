@@ -6,7 +6,7 @@ login has no memory cap of its own, so the builds filled the worker's 6G user sl
 killed 12 logins and 2 agent sessions. 2026-12-29 15:15-15:21 (ar-11404): sessions on razer-laptop ran
 `cargo check` and `cargo test` of the hub crates in their own scopes at once, 3.7 GiB each, the 20G slice
 reached 14.5 GiB of agent scopes alone, and systemd-oomd killed agent-web, sentinel and one session.
-`.local/bin/build-run <cmd>` takes the host's one build slot, waits for room in the slice and caps the
+`.local/bin/build-run <cmd>` takes one of the host's build slots, waits for room in the slice and caps the
 build at it (.local/lib/build-scope.sh).
 
 Denied: `ssh <worker>` or `fleet-host-run <worker>` whose remote command, walked as shell code (env,
@@ -35,14 +35,16 @@ MSG = (
     "remote-build-guard: `{what}` on {host} would run outside the host's build slot with no memory cap, and "
     "builds sent there over ssh have filled its user slice and got agent sessions killed (2026-12-22). Put "
     "build-run right before the build: `~/.local/bin/build-run {use} ...`, with any `cd` before it and no "
-    "nice or systemd-run around it. It runs one build at a time per host, waits for memory and caps the build."
+    "nice or systemd-run around it. It runs builds side by side while the host has memory and idle CPUs, else "
+    "waits, and caps each build; cargo fmt needs none of it."
 )
 LOCAL_MSG = (
     "remote-build-guard: `{what}` here would run in this session's own scope, outside the host's build slot, and "
     "every session on this host shares one user slice capped at {cap} GiB: session builds side by side filled "
     "razer-laptop's slice and got agent sessions killed (2026-12-29). Put build-run right before the build: "
     "`~/.local/bin/build-run {use} ...`, with any `cd` before it and no nice or systemd-run around it. It runs one "
-    "build at a time per host, waits for memory and caps the build."
+    "build per free slot, side by side while the host has memory and idle CPUs, else waits, and caps each build; "
+    "cargo fmt needs none of it."
 )
 # The slot is held until build-run's command exits, so a program left running under it would block every build there.
 RUN_MSG = " Then start the built binary without build-run, which holds the slot until its command exits."
