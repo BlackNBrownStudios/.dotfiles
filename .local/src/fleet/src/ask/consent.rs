@@ -57,6 +57,36 @@ pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
     (!names.is_empty()).then(|| paths.split_terminator('\0').filter(hit).collect())
 }
 
+/// The entries of `list`'s "Protected lines", each a path part and a line start split at `|`: a path
+/// that contains the part is protected when its change adds or removes a line with that start.
+fn line_rules(list: &str) -> Vec<(String, String)> {
+    crate::judge::floor(list, "Protected lines")
+        .into_iter()
+        .filter_map(|e| {
+            let (part, start) = e.split_once('|')?;
+            (!part.is_empty() && !start.is_empty()).then(|| (part.to_string(), start.to_string()))
+        })
+        .collect()
+}
+
+/// Whether PATCH (git's `--patch` output) adds or removes a line that starts with one of STARTS once
+/// its leading blanks and an `export ` are dropped. Only a hunk's lines count, so a file header never does.
+fn changes_line(patch: &str, starts: &[&str]) -> bool {
+    let mut in_hunk = false;
+    patch.lines().any(|l| {
+        if l.starts_with("diff --git ") {
+            in_hunk = false;
+        } else if l.starts_with("@@") {
+            in_hunk = true;
+        } else if let Some(body) = l.strip_prefix(['+', '-']).filter(|_| in_hunk) {
+            let body = body.trim_start();
+            let body = body.strip_prefix("export ").unwrap_or(body).trim_start();
+            return starts.iter().any(|s| body.starts_with(s));
+        }
+        false
+    })
+}
+
 /// The git words that print every path a change touches, a rename's old one too. `-z` or git quotes
 /// a path that is not ASCII, which then names no file; a repo's `ignore = all` hides no submodule.
 pub const NAMES: [&str; 6] = [
@@ -73,11 +103,28 @@ pub const NAMES: [&str; 6] = [
 /// seen from any of them is refused until the base is merged in.
 pub fn touched(list: &str, base: &str) -> Result<(String, Vec<String>), String> {
     let range = format!("{base}...HEAD");
+    let rules = line_rules(list);
     let hits = |of: &[&str]| -> Result<Vec<String>, String> {
         let paths = git(&[&NAMES[..], of].concat())?;
         let found = protected(list, &paths)
             .ok_or_else(|| format!("{list} cannot be read or names no file"))?;
-        Ok(found.into_iter().map(String::from).collect())
+        let mut out: Vec<String> = found.iter().map(|p| p.to_string()).collect();
+        for p in paths.split_terminator('\0').filter(|p| !found.contains(p)) {
+            let starts: Vec<&str> = rules
+                .iter()
+                .filter(|(part, _)| p.contains(part.as_str()))
+                .map(|(_, start)| start.as_str())
+                .collect();
+            if starts.is_empty() {
+                continue;
+            }
+            let file = format!(":(top,literal){p}");
+            let patch = git(&[&DIFF[..], of, &["--", file.as_str()][..]].concat())?;
+            if changes_line(&patch, &starts) {
+                out.push(p.to_string());
+            }
+        }
+        Ok(out)
     };
     let bases = git(&["merge-base", "--all", base, "HEAD"])?;
     if bases.lines().count() > 1 {
@@ -472,6 +519,37 @@ mod tests {
         assert_eq!(at("list.md"), None);
         std::fs::remove_file(&list).unwrap();
         assert_eq!(at("list.md"), None);
+    }
+
+    #[test]
+    fn a_protected_line_is_a_hunk_line_with_a_listed_start_and_a_header_is_none() {
+        let d = crate::test_util::Scratch::new("protected-lines");
+        let list = d.0.join("protected-files.md");
+        std::fs::write(
+            &list,
+            "### Protected files\n- `list.md`\n### Protected lines\n- `agents/|BUDGET_CALL_USD=`\n- `no-start|`\n",
+        )
+        .unwrap();
+        let rules = line_rules(list.to_str().unwrap());
+        assert_eq!(
+            rules,
+            vec![("agents/".to_string(), "BUDGET_CALL_USD=".to_string())]
+        );
+        let budget = SLOTS
+            .replace("-slots: 46", "-BUDGET_CALL_USD=1")
+            .replace("+slots: 19", "+  export BUDGET_CALL_USD=8");
+        assert!(changes_line(&budget, &["BUDGET_CALL_USD="]));
+        assert!(changes_line(
+            &budget.replace("+  export BUDGET_CALL_USD=8\n", ""),
+            &["BUDGET_CALL_USD="]
+        ));
+        assert!(!changes_line(SLOTS, &["BUDGET_CALL_USD="]));
+        assert!(!changes_line(
+            &budget.replace("BUDGET_CALL_USD", "# BUDGET_CALL_USD"),
+            &["BUDGET_CALL_USD="]
+        ));
+        let header = "diff --git a/s b/s\n--- a/BUDGET_CALL_USD=\n+++ b/BUDGET_CALL_USD=\n@@ -1 +1 @@\n-a\n+b\n";
+        assert!(!changes_line(header, &["BUDGET_CALL_USD="]));
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! agent-land's protected files: a PR that changes one `.config/agent-ask/protected-files.md` names
-//! merges only on the human's own yes to an ask this gate posts (ask/consent.rs). It stands beside the
+//! agent-land's protected files: a PR that changes one `.config/agent-ask/protected-files.md` names,
+//! or a line its Protected lines section names, merges only on the human's own yes to an ask this gate posts (ask/consent.rs). It stands beside the
 //! second agent's review, never in its place. An `agent-land store` op, which takes the landing
 //! (`--pr --repo --fj --pr-ref --base`):
 //! - `protected-gate --remote R --item SLUG --project P --list FILE`: run at the PR's head, it reads
