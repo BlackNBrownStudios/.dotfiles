@@ -808,25 +808,20 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     a.runner = Arc::new(Fake::default());
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
     let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
-    let row = |state: &'static str, what: &str, when: String| hub_core::worklog::Work {
-        state: state.into(),
-        when: Some(when),
-        project: "notes".into(),
-        what: hub_core::display::Shown::name(what),
-        plan: None,
-        kind: None,
-        ci: None,
-        pr: None,
-        url: None,
-        cost: None,
-        slug: None,
-        unproven: false,
+    let row = |status: &str, what: &str, when: String| hub_core::tasks::Row {
+        stage: "done".into(),
+        state: "done".into(),
+        status: Some(status.into()),
+        finished: Some(when),
+        project: Some("notes".into()),
+        title: hub_core::display::Shown::name(what),
+        ..Default::default()
     };
     a.handle(Msg::Work(Box::new(hub_core::worklog::Gathered {
         rows: vec![
             row("failed", "row broke", today.clone()),
-            row("done", "row shipped", today),
-            row("done", "row ancient", "2020-01-02T09:30".into()),
+            row("ok", "row shipped", today),
+            row("ok", "row ancient", "2020-01-02T09:30".into()),
         ],
         ..Default::default()
     })));
@@ -838,9 +833,14 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
         "Work leads the tab, under the strip, on a page of its own: {s}"
     );
     a.handle(key('W'));
+    for c in "/status:ok".chars() {
+        a.handle(key(c));
+    }
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
+    assert_eq!(a.log_inner, "work", "/ is the table's query");
+    assert_eq!(a.work_table.view.q, "status:ok");
     a.handle(key('f'));
-    assert_eq!(a.log_inner, "work", "f is the table's chip");
-    assert_eq!(a.work_table.view.state, "done");
+    assert_eq!(a.work_table.view.state, "", "Work has no state chips");
     a.handle(key('d'));
     a.handle(key('d'));
     a.handle(key('d'));
