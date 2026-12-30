@@ -1,6 +1,8 @@
 //! `agent-core wt <verb>`: `wt`'s repo plumbing for its bash ([`crate::wt`]). A yes-or-no verb answers
 //! by its exit code alone (0 yes, 1 no); a verb that names something prints it, one a line.
 //!
+//! - `ready`: exit 0, so `wt` can tell this group is in the agent-core it runs (a build behind its bash
+//!   would answer every yes-or-no verb no, and an editor or process check read no as nothing inside)
 //! - `trunk-remote <repo>`: the remote the repo lands on
 //! - `default-branch <repo>`, `base-ref <repo> <branch>`: the trunk's name and the ref to cut from (1: none)
 //! - `branch-name <repo> <n> [<stamp>]`: a fresh `agent-<n>-<stamp>` branch name (stamp: now, UTC)
@@ -62,6 +64,7 @@ pub fn run(args: &[String]) -> i32 {
         ["editor-open", p] => yes(repo::editor_open(p)),
         ["pids-inside", p] => print_lines(repo::pids_inside(p, "cwd")),
         ["pids-inside", p, "exe"] => print_lines(repo::pids_inside(p, "exe")),
+        ["ready"] => 0,
         ["landed", p, base] => yes(merged::landed(p, base, &Scan::from_env())),
         ["in-merged-pr", d, b, rev] => yes(merged::in_merged_pr(d, b, rev, &Scan::from_env())),
         ["merged-pr-heads", d, b] => print_lines(merged::merged_pr_heads(d, b, &Scan::from_env())),

@@ -160,6 +160,10 @@ WT_LIB="${SELF%/*}/lib"
 . "$WT_LIB/worktree-done.sh" || exit 1      # cmd_done, wt_prune_branches, cmd_gc
 # shellcheck source=lib/worktree-orphans.sh
 . "$WT_LIB/worktree-orphans.sh" || exit 1   # wt_live_panes .. cmd_orphans
+# The repo plumbing is agent-core's: one built before its wt group answers every yes-or-no verb with
+# a usage error, which the editor, process and submodule checks would read as nothing there, so wt
+# refuses to run on it rather than reap a tree in use.
+agent-core wt ready 2>/dev/null || panel_die "agent-core on PATH is older than wt and has no wt group; the deploy's build replaces it"
 
 # ── Picker ───────────────────────────────────────────────────────────────────
 
