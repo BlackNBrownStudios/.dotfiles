@@ -129,6 +129,15 @@ fn ages_are_unknown_without_a_timestamp_and_never_negative() {
         table(&[&l], None, &BTreeSet::new(), 100).rows[0].cells[3].value,
         "0m"
     );
+    l.since = Some(0);
+    assert_eq!(
+        table(&[&l], None, &BTreeSet::new(), 67 * 3600).rows[0].cells[3].value,
+        "2.8d"
+    );
+    assert_eq!(
+        table(&[&l], None, &BTreeSet::new(), 90).rows[0].cells[3].value,
+        "2m"
+    );
 }
 
 #[test]
