@@ -460,7 +460,7 @@ item_pinned() {
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
 # Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
 # item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).
-# A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
+# A job item is no session: it takes no run unit and no pace, so start-jobs (jobs.rs) starts it and no pick or count sees it.
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
 # (by: its live session), merge-queue (by: its PR, in its merge queue) or files (by: the item that holds a lock it names,

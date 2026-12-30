@@ -12,7 +12,9 @@ job_fixture() {
   export AGENTCTL_CONF_DIR="$SANDBOX/agents" AGENT_QUEUE_NOW=12:00 DISPATCH_REAP_GRACE=60
   project game beta "$SANDBOX/repos/game"
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
-  stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
+  # busy is agentctl's own rule (tests/integ/agentctl_start_args.bats); here it reads the stub unit's state.
+  stub agentctl 'if [ "$1" = busy ]; then case "$(cat "$NOTES_FIXTURE/unit.state" 2>/dev/null)" in active | activating | reloading | deactivating) exit 0 ;; esac; exit 1; fi
+echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemctl '[ "$2" != reset-failed ] || { echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; exit 0; }; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
   stub agent-hold '[ ! -e "$NOTES_FIXTURE/dispatch.held" ] || [ "$2" != dispatch ] || exit 1
@@ -101,6 +103,28 @@ job_running() {
     [ -n "$(qitem queued waits)" ] || fail "a $st runner claimed the item"
   done
   assert_not_called "agentctl start"
+}
+
+@test "a kick with no run unit free starts a queued job whose runner is idle, and leaves it queued while the runner is live (ar-12166)" {
+  job_fixture
+  job_add deploy "at:01:00"
+  run_room 0
+  fleet_state 0
+  echo active > "$NOTES_FIXTURE/unit.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "game-build is running, so it stays queued"
+  assert_output --partial "kick: run units full"
+  assert_not_called "agentctl start"
+  [ -n "$(qitem queued deploy)" ] || fail "a kick claimed a job whose runner is live"
+  # The runner's stop wakes the next kick, which starts the job with every unit still full.
+  echo inactive > "$NOTES_FIXTURE/unit.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "kick: run units full"
+  assert_output --partial "started job deploy: game-build"
+  assert_called "agentctl start game-build --no-block -- all beta"
+  [ -n "$(qitem running deploy)" ] || fail "the kick did not start the job"
 }
 
 @test "a refused start keeps the item's hold: tag, which the claim strips" {

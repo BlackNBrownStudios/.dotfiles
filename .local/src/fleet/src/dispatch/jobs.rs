@@ -6,7 +6,6 @@
 //! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (startrun.rs)
 //! reap-jobs --grace S < active items    close each running job item whose runner has a finished run since its start (settle.sh)
 
-use super::gate::unit_property;
 use super::op::{int, Ops};
 use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
@@ -70,12 +69,10 @@ fn runner_name(s: &str) -> bool {
     sys::harness_word(s) && !s.starts_with('-')
 }
 
-/// The runner's unit is active, starting or stopping (its stop report still runs).
+/// A run of the runner is in flight: `agentctl busy`, the rule its own start with arguments waits on
+/// (active, starting, or stopping before its stop report ran; ar-12166).
 fn unit_live(name: &str) -> bool {
-    matches!(
-        unit_property(&runner_unit(name), "ActiveState").as_str(),
-        "active" | "activating" | "reloading" | "deactivating"
-    )
+    run(&["agentctl", "busy", name], &Opt::quiet()).ok()
 }
 
 /// The systemd unit agentctl runs runner `name` in.
