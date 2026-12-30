@@ -4,8 +4,8 @@ name: fleet-agent image
 # starts it on throwaway volumes, then probe_hosts' own readiness probe runs in it over ssh
 # (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (node-install ->
 # installation_scripts) and the scripts the smoke drives (fleet-node, fleet-hosts.sh); a push to main also
-# runs it for three crate paths (claude-acct's source in fleet, agent-web, agent-panel), fleet-dispatch's
-# bash tree, skill-deploy and wt, so a break there shows on main and never reaches :latest, and costs no PR run
+# runs it for five crate paths (claude-acct's, fleet-node's and skill-deploy's source in fleet, agent-web,
+# agent-panel), fleet-dispatch's bash tree and wt, so a break there shows on main and never reaches :latest, and costs no PR run
 # (ar-7176, ar-10938: a crate edit moves the tools key, so its PR run compiled every tool, about 10 minutes of a
 # pool pod). Any other crate source (the rest of fleet, kblab, hub-core, hub-tui) has no push path: the next main
 # run or the daily one builds it. Its heavy stages, the
@@ -42,6 +42,7 @@ on:
       - .local/bin/claude-acct
       - .local/src/fleet/src/acct/**
       - .local/bin/skill-deploy
+      - .local/src/fleet/src/deploy/**
       - .local/bin/wt
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**

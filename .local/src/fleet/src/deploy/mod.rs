@@ -95,8 +95,16 @@ pub fn nul_records(out: Option<Vec<u8>>) -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many paths `real` resolved on this thread: what a deploy pass costs per deployed path.
+    static REAL_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `readlink -f`, as text; empty when it cannot resolve.
 pub fn real(p: impl AsRef<Path>) -> String {
+    #[cfg(test)]
+    REAL_CALLS.with(|n| n.set(n.get() + 1));
     crate::acct::link::readlink_f(p.as_ref())
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()

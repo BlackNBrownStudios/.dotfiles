@@ -224,11 +224,11 @@ fn install(c: &Ctx, rest: &[&str]) -> i32 {
     crate::status(&mut cmd).map_or(127, crate::rc_of)
 }
 
-/// `ready [claude|tools]`.
+/// `ready [claude|tools]`; words after the first are ignored, as the bash did.
 fn ready(c: &Ctx, rest: &[&str]) -> i32 {
     match rest {
-        ["claude"] => i32::from(!needs::unsigned_accounts(c).is_empty()),
-        ["tools"] => {
+        ["claude", ..] => i32::from(!needs::unsigned_accounts(c).is_empty()),
+        ["tools", ..] => {
             let mut all = needs::lease_needs(c, None);
             all.extend(needs::tools_needs(c));
             report(&all)

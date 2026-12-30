@@ -828,3 +828,70 @@ fn mirror_detail(src: &str, copy: &str) -> String {
         format!("served by a copy at {at} (CONTENT DIFFERS from the tracked source)")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::REAL_CALLS;
+    use super::*;
+
+    /// How many paths one pass resolves over a home of `n` deployed links, each served correctly.
+    fn resolved(n: usize, only_missing: bool) -> usize {
+        let root = std::env::temp_dir().join(format!(
+            "deploy-cost-{n}-{only_missing}-{}",
+            std::process::id()
+        ));
+        let (home, repo) = (root.join("home"), root.join("repo"));
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::create_dir_all(repo.join("bin")).unwrap();
+        let dir = repo.to_string_lossy().into_owned();
+        let mut manifest = Vec::new();
+        for i in 0..n {
+            let path = format!("bin/t{i}");
+            std::fs::write(repo.join(&path), "x").unwrap();
+            std::os::unix::fs::symlink(format!("../../repo/{path}"), home.join(&path)).unwrap();
+            manifest.push(Entry {
+                path,
+                owner: "public".into(),
+                dir: dir.clone(),
+                mode: "100644".into(),
+            });
+        }
+        let mut s = State {
+            home: home.to_string_lossy().into_owned(),
+            pub_dir: dir.clone(),
+            priv_dir: String::new(),
+            repos: vec![(dir, "public".into())],
+            skipped: Vec::new(),
+            manifest,
+            holds_ignored: HashSet::new(),
+            unbuilt: HashMap::new(),
+            fold_repo: HashMap::new(),
+            fold_other: HashMap::new(),
+            folded_at: HashSet::new(),
+            retired: Some(HashSet::new()),
+            held: Vec::new(),
+            only_missing,
+            only_paths: Vec::new(),
+            apply: false,
+            findings: Vec::new(),
+            applied: 0,
+            failed: 0,
+            stamp: String::new(),
+        };
+        let before = REAL_CALLS.with(|c| c.get());
+        s.classify_all();
+        let calls = REAL_CALLS.with(|c| c.get()) - before;
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(s.findings.is_empty(), "{:?}", s.findings);
+        calls
+    }
+
+    /// Every pass of autopull runs --missing; resolving each deployed path for the copy checks it
+    /// drops cost ctl-hel1 about 35 s a pass (hc-2234).
+    #[test]
+    fn a_missing_only_pass_resolves_no_deployed_path() {
+        assert_eq!(resolved(12, true), resolved(2, true));
+        // Negative control: the full check does resolve every path, so the count is live.
+        assert!(resolved(12, false) >= resolved(2, false) + 10);
+    }
+}
