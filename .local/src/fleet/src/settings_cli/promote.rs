@@ -61,7 +61,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     if let Some(why) = s.refusal(key, &Cx::actor()) {
         return die(why);
     }
-    let val = standing(&cx.live(), key);
+    let val = standing(&cx.live()?, key);
     if val.is_empty() {
         return die(format!("{key} has no standing override to promote (a window ends by itself; settings set {key} <value> lays one)"));
     }
