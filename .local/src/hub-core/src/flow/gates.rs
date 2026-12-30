@@ -4,8 +4,7 @@
 //! draws them with its Settings drawer. The writers (a setting, a board's switch) go through the
 //! action table, reached by the hubs' controls.
 
-use chrono::{Local, TimeZone};
-
+use crate::capacity;
 use crate::display::Shown;
 use crate::intake_trace::Hour;
 use crate::settings_page::ProjectRow;
@@ -38,13 +37,6 @@ fn figure(n: usize, warn: bool) -> Cell {
     )
 }
 
-fn clock(at: i64) -> String {
-    Local
-        .timestamp_opt(at, 0)
-        .single()
-        .map_or_else(|| "-".into(), |d| d.format("%H:%M").to_string())
-}
-
 /// The last hours, newest first; the head sums the hours shown.
 pub fn hours(hours: &[Hour], errors: &[Shown]) -> Section {
     let sum = |f: fn(&Hour) -> usize| hours.iter().map(f).sum::<usize>();
@@ -66,7 +58,7 @@ pub fn hours(hours: &[Hour], errors: &[Shown]) -> Section {
             .iter()
             .map(|h| {
                 Row::of(vec![
-                    Cell::new(&clock(h.at)),
+                    Cell::new(&capacity::clock(h.at)),
                     figure(h.came_in, false),
                     figure(h.admitted, false),
                     figure(h.refused, true),
