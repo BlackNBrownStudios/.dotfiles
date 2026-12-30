@@ -41,6 +41,7 @@ const TABLES: &[&Ops] = &[
     super::claude_start::OPS,
     super::trainee_pool::OPS,
     bash_fns::OPS,
+    super::headroom::OPS,
     super::held::OPS,
     super::heldrows::OPS,
     super::hosts::OPS,
@@ -54,6 +55,7 @@ const TABLES: &[&Ops] = &[
     super::probe::OPS,
     super::board::OPS,
     super::runend::OPS,
+    super::provscan::OPS,
     super::roundnext::OPS,
     super::closers::OPS,
     super::partial::OPS,
@@ -63,7 +65,9 @@ const TABLES: &[&Ops] = &[
     super::inboxplan::OPS,
     super::askhome::OPS,
     super::stuck::OPS,
-    super::verdicts::OPS,
+    super::mergeask::OPS,
+    super::parked::OPS,
+    super::headless::OPS,
     super::rowfacts::OPS,
     super::walk::OPS,
     super::rank::OPS,
@@ -83,10 +87,12 @@ const TABLES: &[&Ops] = &[
     super::snap::OPS,
     super::ladder::OPS,
     super::runnow::OPS,
-    super::records::OPS,
     super::active::OPS,
     super::ahead::OPS,
     super::lost::OPS,
+    super::routerows::OPS,
+    super::judging::OPS,
+    super::sheet::OPS,
     super::live::OPS,
     super::locks::OPS,
     super::stalled::OPS,
@@ -94,7 +100,6 @@ const TABLES: &[&Ops] = &[
     super::pass_lines::OPS,
     super::reads::OPS,
     super::record::OPS,
-    crate::dispatch::validate::OPS,
     crate::dispatch::scope::OPS,
     super::queued::OPS,
 ];
@@ -146,10 +151,6 @@ mod tests {
         assert_eq!(
             call(&["item-cause"]),
             Err("item-cause needs --fallback".into())
-        );
-        assert_eq!(
-            call(&["could-start", "--slots", "two", "--runnable", "3"]),
-            Err("could-start: --slots two is not a whole number".into())
         );
         assert_eq!(
             call(&["host-fails", "--days", "7d"]),

@@ -227,13 +227,6 @@ pub fn queue_quiet(call: Call) -> i32 {
     call.run_shown().rc
 }
 
-/// `agent-queue <args>`: its exit, what it prints shown.
-pub fn queue_shown(args: &[&str]) -> i32 {
-    let r = queue(args).run_shown();
-    print!("{}", r.out);
-    r.rc
-}
-
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
 pub fn cancel_item(slug: &str, why: &str) -> i32 {
     queue_quiet(queue(&[
@@ -357,6 +350,26 @@ pub fn harness_word(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_path_is_the_environment_else_its_default() {
+        let s = crate::test_util::calls::Script::new();
+        s.env("LANE_CACHE", "/c/lanes")
+            .env("ITEM_SKIPS", "")
+            .env("FLEET_DISPATCH_STATE", "/st")
+            .env("DISPATCH_TRAINEE_REPOS", "")
+            .env("DOTFILES", "/pub");
+        assert_eq!(lane_cache(), "/c/lanes");
+        assert_eq!(item_skips(), "/st/item-skips.tsv");
+        assert_eq!(trainee_repos(), "/pub");
+        s.env("LANE_CACHE", "")
+            .env("ITEM_SKIPS", "/s/skips")
+            .env("DISPATCH_TRAINEE_REPOS", "/a /b");
+        // NEGATIVE CONTROL: an empty LANE_CACHE is unset, so the default under the dispatch dir.
+        assert!(lane_cache().ends_with("/lane-cache"));
+        assert_eq!(item_skips(), "/s/skips");
+        assert_eq!(trainee_repos(), "/a /b");
+    }
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {

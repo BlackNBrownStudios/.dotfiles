@@ -43,6 +43,7 @@ impl Row for Slot {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "host";
     const GLANCE: &'static [&'static str] = &["state", "ran", "job"];
+    const STATUS: &'static str = "state";
 
     fn val(&self, col: &str) -> Val {
         match col {

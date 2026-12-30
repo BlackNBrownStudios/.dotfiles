@@ -156,6 +156,10 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
         "timeout 30 store-sync-age --peers --notes",
     ),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    (
+        "BENCH_BASH_LEFT_CMD",
+        "timeout 60 $PUB/tests/lint-port-ratchet.py --root $PUB --bash-left origin/main",
+    ),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
     ("PRIO_SAMPLE", "3"),
@@ -209,7 +213,7 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // a roster host whose newest row is older reads dark, a dead runner is not a flat count
     ("WORKTREE_GC_STALE_H", "48"),
     // the config repos by HEAD, colon-separated
-    ("BENCH_CANARY_CONFIG_REPOS", "$PUB:$PRIV"),
+    ("BENCH_CONFIG_REPOS", "$PUB:$PRIV"),
     ("BENCH_GATES_CMD", "gate-guard"),
     // the judge lanes scored against their ground truth: `kpi --json`
     ("BENCH_JUDGE_CMD", "judge-eval"),

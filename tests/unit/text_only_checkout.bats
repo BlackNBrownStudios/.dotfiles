@@ -226,3 +226,45 @@ YML
   run once_only "$BATS_TEST_TMPDIR/wf.yml"
   assert_output $'lone: uncapped\nlone: no second try\nskips: scan is skipped after a second try'
 }
+
+# said_script -> the run block of tests.yml's &checkout-said step, unindented, with its one expression
+# filled in, so a test runs what a job runs.
+said_script() {
+  sed -n '/^      - &checkout-said$/,/^      - /p' "$WF/tests.yml" \
+    | sed -n '/^ \{8\}run: |$/,/^ \{10\}exit 0$/p' | sed '1d; s/^ \{10\}//; s/\${{ steps.checkout.outcome }}/failure/'
+}
+
+@test "every retry checkout in tests.yml comes right after the one &checkout-said step (ar-10918)" {
+  # A step's head is its `      - ` line; a retry is a step named "Check out again..." or an alias of one.
+  run awk '
+    /^      - / { prev = head; head = $0; said = (prev ~ /^      - [&*]checkout-said$/) }
+    /^      - \*(full|base)-checkout-again$/ || /^( {6}- | {8})name: Check out again after a stalled checkout$/ {
+      n++; if (!said) print "retry after: " prev
+    }
+    END { print n " retries" }
+  ' "$WF/tests.yml"
+  assert_success
+  refute_output --partial 'retry after:'
+  (( ${output% retries} >= 6 )) || fail "found $output"
+}
+
+@test "&checkout-said prints disk, inodes, DNS, node and .git on an arc- runner and exits 0 (ar-10918)" {
+  local script
+  script=$(said_script)
+  [[ $script == *'exit 0' ]] || fail "could not read the &checkout-said run block"
+  mkdir -p "$BATS_TEST_TMPDIR/ws/.git"
+  RUNNER_NAME=arc-repo-dotfiles-pods-x GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/ws" NODE_NAME= run bash -e -c "$script"
+  assert_success
+  assert_line --index 0 --partial '::warning::the first checkout ended failure'
+  assert_output --partial 'node not set'
+  assert_output --partial 'Inodes'
+  assert_output --partial 'resolving github.com:'
+  assert_output --regexp 'real'
+  assert_output --partial "$BATS_TEST_TMPDIR/ws/.git"
+}
+
+@test "&checkout-said prints only the warning off ARC (ar-10918)" {
+  RUNNER_NAME=GitHub-Actions-1 run bash -e -c "$(said_script)"
+  assert_success
+  assert_equal "${#lines[@]}" 1
+}

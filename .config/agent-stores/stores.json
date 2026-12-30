@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 46,
+  "extra_writers_pinned": 45,
   "no_writer_pinned": 0,
   "paths_pinned": 0,
   "stores": {
@@ -11,13 +11,13 @@
     "ask-sweep": {"writer": ".local/bin/ask-sweep", "holds": "the ask sweep's per-board since cursors"},
     "asks": {"writers": [".local/src/fleet/src/ask/post.rs", ".local/src/fleet/src/store/set.rs"], "holds": "agent asks, one markdown file each, per project"},
     "audit": {"writer": ".local/src/agent-core/src/audit.rs", "holds": "the operator action audit log"},
-    "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet/src/bench/canary_cmd/mod.rs", ".local/src/fleet/src/bench_store/mod.rs", ".local/src/fleet/src/bench/native/chain_verbs.rs", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index", ".local/src/fleet/src/docs_cleanup/bench.rs"], "holds": "fleet-bench samples, scores, canary rows and doctor record, and the docs-cleanup nightly counts and copy-stock scan (stock.last)"},
+    "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet/src/bench_store/mod.rs", ".local/src/fleet/src/bench/native/chain_verbs.rs", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index", ".local/src/fleet/src/docs_cleanup/bench.rs"], "holds": "fleet-bench samples, scores and doctor record, and the docs-cleanup nightly counts and copy-stock scan (stock.last)"},
     "boots": {"writer": ".local/bin/boot-cause", "holds": "each host's boot-cause records"},
     "budget": {"writer": ".local/src/fleet/src/usage/budget/mod.rs", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
     "daylog": {"writers": [".local/src/fleet/src/day_log/settings.rs"], "holds": "day-log JSON records, daily and weekly"},
-    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
+    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet/src/dispatch/judging.rs", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project"},
     "evidence": {"writer": ".local/src/fleet-dispatch/epics.sh", "holds": "files a verify session keeps as an epic's proof (screenshots, a saved feed), named <epic>-<what>-<date>-<time>; reconcile_epics makes it and its brief names it, so the session saves there by hand", "lazy": true},

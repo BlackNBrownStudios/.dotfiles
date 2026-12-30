@@ -5,7 +5,6 @@
 //! Its `fleet-dispatch store` ops, each with the machine table on stdin (place_store in hosts.sh
 //! writes it, with `var queue`, `var own` and `var fails` for host-rows):
 //! host-rows    a JSON row a machine: each worker, then this one while it holds the fleet lease
-//! host-sizes   `{"<worker>": <size>}` for each worker the last probe read
 
 use super::op::Ops;
 use super::place::Table;
@@ -139,7 +138,7 @@ fn size(t: &Table, name: &str) -> Option<i64> {
     Some(held + t.room_word(name, 0).parse().unwrap_or(0))
 }
 
-fn sizes(t: &Table) -> Value {
+pub(super) fn sizes(t: &Table) -> Value {
     let one = |h: &str| Some((h.to_string(), Value::Num(size(t, h)? as f64)));
     Value::Obj(t.workers().filter_map(one).collect())
 }
@@ -214,28 +213,22 @@ fn rows(
     out
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("host-rows", &[], 0, |c| {
-        let t = Table::load(c)?;
-        let (items, now) = (queue(&t), clock::now());
-        let count = |name: &str| {
-            if t.var("queue").trim().is_empty() {
-                return Value::Null;
-            }
-            let past = past_start(&items, name, now, DISPATCH_REAP_GRACE);
-            stuck(&past, |names| transcripts(name, names)).map_or(Value::Null, json::count)
-        };
-        let holds = lease_held();
-        for r in rows(&t, holds, count, alerts) {
-            emit(r.to_json());
+pub(crate) const OPS: &Ops = &[("host-rows", &[], 0, |c| {
+    let t = Table::load(c)?;
+    let (items, now) = (queue(&t), clock::now());
+    let count = |name: &str| {
+        if t.var("queue").trim().is_empty() {
+            return Value::Null;
         }
-        Ok(0)
-    }),
-    ("host-sizes", &[], 0, |c| {
-        emit(sizes(&Table::load(c)?).to_json());
-        Ok(0)
-    }),
-];
+        let past = past_start(&items, name, now, DISPATCH_REAP_GRACE);
+        stuck(&past, |names| transcripts(name, names)).map_or(Value::Null, json::count)
+    };
+    let holds = lease_held();
+    for r in rows(&t, holds, count, alerts) {
+        emit(r.to_json());
+    }
+    Ok(0)
+})];
 
 #[cfg(test)]
 mod tests {

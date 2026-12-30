@@ -155,15 +155,11 @@ first_prompt_lessons() {
   [ -z "$plans" ] ||
     plans="## Plans whose titles match the first prompt (a question about past work: run \`sessions plans <topic>\` and read the Phases and Results first)"$'\n'"$plans"
   pick="$pick${pick:+${plans:+$'\n'}}$plans"
-  # Not for a canary: the context ablation's full condition (fleet-bench canary ablate) scores runs
-  # against the context its first ones had, and the hub pages were not in it (ar-11588).
-  if [ "$(jq -r '.from // empty' <<<"$item_json" 2>/dev/null)" != canary ]; then
-    hint=$(knowledge_hint "$query" "$project")
-    if [ -n "$hint" ] && [ $(( $(bytes "$pick") + $(bytes "$hint") + 1 + PREFLIGHT_RESERVE )) -le "$PREFLIGHT_BUDGET" ]; then
-      pick="$pick${pick:+$'\n'}$hint"
-    elif [ -n "$hint" ]; then
-      echo "session-preflight: the first prompt's lessons and plans leave no room in the ${PREFLIGHT_BUDGET} B budget, so no hub page is named" >&2
-    fi
+  hint=$(knowledge_hint "$query" "$project")
+  if [ -n "$hint" ] && [ $(( $(bytes "$pick") + $(bytes "$hint") + 1 + PREFLIGHT_RESERVE )) -le "$PREFLIGHT_BUDGET" ]; then
+    pick="$pick${pick:+$'\n'}$hint"
+  elif [ -n "$hint" ]; then
+    echo "session-preflight: the first prompt's lessons and plans leave no room in the ${PREFLIGHT_BUDGET} B budget, so no hub page is named" >&2
   fi
   [ -n "$pick" ] || return 0
   jq -nc --arg c "$pick" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'

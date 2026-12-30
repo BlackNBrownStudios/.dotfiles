@@ -11,7 +11,9 @@ const START: &str = "INBOX-TRIAGE-START";
 const END: &str = "INBOX-TRIAGE-END";
 
 /// Model text as one printable ASCII line of at most `width` characters, punctuation folded
-/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed).
+/// rather than dropped (`md_ascii`, then every other byte outside space..~ removed), cut at a
+/// word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`) beside the
+/// whole tag the filer carries back (ar-12175). One word wider than `width` is cut at it.
 pub(super) fn clean(s: &str, width: usize) -> String {
     let s = s.replace('\u{2014}', " - ").replace('\u{2026}', "...");
     let s = s.replace('\u{2192}', "->").replace('\u{2190}', "<-");
@@ -23,7 +25,18 @@ pub(super) fn clean(s: &str, width: usize) -> String {
         ' '..='~' => Some(c),
         _ => None,
     };
-    s.chars().filter_map(fold).take(width).collect()
+    let v: Vec<char> = s.chars().filter_map(fold).collect();
+    if v.len() <= width {
+        return v.into_iter().collect();
+    }
+    let mut s: String = v[..width].iter().collect();
+    if v[width] != ' ' {
+        if let Some(i) = s.rfind(' ') {
+            s.truncate(i);
+        }
+    }
+    s.truncate(s.trim_end_matches(' ').len());
+    s
 }
 
 /// The lines between each `INBOX-TRIAGE-START` and the `INBOX-TRIAGE-END` after it (or the end
@@ -216,6 +229,21 @@ mod tests {
         assert_eq!(clean("a \u{2014} b\u{2026} \u{e9}x", 100), "a  -  b... x");
         assert_eq!(clean("abcdef", 3), "abc");
         assert_eq!(clean("two\nlines\ttab", 100), "twolinestab");
+    }
+
+    #[test]
+    fn clean_cuts_at_the_last_whole_word() {
+        let row = "#agent #from/verify-gm-3-1 fix(ui): the menu flickers when a scene loads over the last one and the pause screen opens at the same time, too #size/s #of/gm-3 #owner/agent";
+        let want = "#agent #from/verify-gm-3-1 fix(ui): the menu flickers when a scene loads over the last one and the pause screen opens at the same time, too #size/s";
+        assert_eq!(clean(row, 150), want);
+        assert_eq!(row[..150], format!("{want} #o")); // control: a character cut left the stub
+        assert_eq!(clean("ab cd ef", 5), "ab cd");
+        assert_eq!(clean("ab cd  ef", 7), "ab cd");
+        assert_eq!(
+            clean("fix(ui): a row #size/s", 40),
+            "fix(ui): a row #size/s"
+        );
+        assert_eq!(clean("abcdefgh", 5), "abcde");
     }
 
     #[test]

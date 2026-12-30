@@ -340,7 +340,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
             - [ ] Fix(Area): wrong case #low\n\
             - [ ] feat(ok): {long} #low\n\
             - [ ] feat(two): both #urgent #c1104 #low #c1105\n\
-            - [ ] chore(old): dead tags #oneshot #ci #high\n\
+            - [ ] chore(old): dead tags #oneshot #ci #o #high\n\
             - [ ] chore(old): stamped the old way #high <!-- since:2026-10-01 -->\n\
             - [x] fix(done): closed rows skip the grammar #c1101 #c1102 <!-- pr:3 -->\n"
     );
@@ -352,6 +352,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
                 "line 8: #c1104 #c1105 created stamps, keep the first",
                 "line 9: #oneshot is retired (nothing reads it)",
                 "line 9: #ci is retired (nothing reads it)",
+                "line 9: #o is retired (nothing reads it)",
                 "line 10: since: is retired, the created stamp is #cMMDD",
                 "2 open row(s) not in `type(area): title` form (first: line 5; `notes doctor --projects --untyped` proposes each)",
                 "1 open row(s) with a title over 80 chars, detail goes on an indented line (first: line 7)",
@@ -360,7 +361,7 @@ fn row_lint_holds_agent_rows_to_the_grammar_and_flags_retired_stamps() {
         );
     assert_eq!(
         row_findings(&sheet, false).len(),
-        5,
+        6,
         "the human sheet takes free text: only the stamp checks apply"
     );
     let clean = "- [ ] fix(a-b2): fine #high <!-- id:xy-1 -->\n\

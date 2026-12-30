@@ -26,7 +26,6 @@ load 'fleet_dispatch_run_harness'
   assert_equal "$(qfield "$f" agent)" gotrain
   assert_called 'srt --settings'
   assert_called 'fleet-dispatch trainee-review t-one'
-  assert_not_called 'fleet-bench canary'
   assert_called '--lane trainee --by rule'
   # t-one takes go's last slot (claude-acct counts every item live on the source), so the next one-point
   # row takes the verdict's fit.

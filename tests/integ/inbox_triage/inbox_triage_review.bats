@@ -2,7 +2,6 @@
 # notes inbox-triage, the intake review-then-apply (triage/intake.rs): a plain --dry-run keeps its
 # answers, --report prints them, --change sets one, and apply files them through ptask file.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 20 (estimated: four tests of a few sweeps each; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

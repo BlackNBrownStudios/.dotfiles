@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue the queue lock: a reader that waits, a writer that gets in, lock-miss lines, and what a child process inherits.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 10 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -240,11 +239,12 @@ load 'common'
   done
 }
 
-@test "a child a lock holder starts does not keep .lock open: fuser on .lock lists only the holder (ar-5532)" {
+@test "an add records its event after it lets .lock go, and no child keeps .lock open (ar-5532, ar-12129)" {
   command -v fuser >/dev/null || skip "no fuser"
-  # Every notes call asks fuser who has .lock open. The add records its event (item_event's notes ingest record)
-  # under the exclusive lock, so there the holder ($PPID) must be listed; no notes call may ever be, since an
-  # inherited fd 8 (and a detached child of it, such as lab-refresh) would keep .lock held after its holder let go.
+  # Every notes call asks fuser who has .lock open. notes waits on its own lock with no bound, so the add's
+  # ingest record must run with .lock let go: a dispatch pass promoting a batch held it 1s at a time against
+  # session-preflight's reads (ar-12129). No notes call may have .lock open at all, since an inherited fd 8 (and
+  # a detached child of it, such as lab-refresh) would keep .lock held after its holder let go.
   story_notes
   sed -i "2i printf '%s %s %s-%s :%s\\\\n' \"\$\$\" \"\$PPID\" \"\$1\" \"\${2-}\" \"\$(fuser \"\$AGENT_QUEUE_DIR/.lock\" 2>/dev/null)\" >> '$SANDBOX/holders'" "$SANDBOX/bin/notes"
   run "$AQ" add --running --project game --row lv-2 --slug held "feat(menu): the row's work"
@@ -252,7 +252,6 @@ load 'common'
   grep -q ' ingest-record :' "$SANDBOX/holders" || fail "the add recorded no event: $(cat "$SANDBOX/holders")"
   local self parent call pids
   while read -r self parent call pids; do
-    [ "$call" != ingest-record ] || [[ " ${pids#:} " == *" $parent "* ]] || fail "the holder $parent did not have .lock open: ${pids#:}"
-    [[ " ${pids#:} " != *" $self "* ]] || fail "notes $call ($self) kept .lock open: ${pids#:}"
+    [ -z "${pids#:}" ] || fail "notes $call ($self) ran with .lock open by: ${pids#:}"
   done < "$SANDBOX/holders"
 }

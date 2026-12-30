@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # notes inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 96 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

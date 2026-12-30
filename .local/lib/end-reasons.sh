@@ -11,9 +11,8 @@ unset _end_reasons_lib
 
 # The ends of a canary or trainee run that say nothing about the model (UNRATED_ENDS and a timeout: a timeout rates as
 # before for a Claude run, but a ladder run's pass rate grades the diff a finished session left and its minutes already
-# show a slow model) are the `outside_ends` of those run types in run-types.json, read through lib/run-types.sh: the
-# canary scores such a run not run (pass null), and it is queued again, never closed ok or filed as a model redo
-# (fleet-dispatch canary-close, trainee-reject --end).
+# show a slow model) are the `outside_ends` of those run types in run-types.json, read through lib/run-types.sh: such
+# a run is queued again, never closed ok or filed as a model redo (trainee-reject --end).
 
 # unrated_json -- UNRATED_ENDS as a JSON array, for jq (--argjson, or spliced into a def).
 unrated_json() { local s; printf -v s '"%s",' $UNRATED_ENDS; printf '[%s]' "${s%,}"; }

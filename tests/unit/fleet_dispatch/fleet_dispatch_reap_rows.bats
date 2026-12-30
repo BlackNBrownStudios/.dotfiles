@@ -540,7 +540,7 @@ STUB
   local d="$HOME/.agent/asks/game" k
   printf '%s\n' 'id: sheet9' 'status: answered' 'kind: approval' 'answered_by: human' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
-    'context: Decision sheet terms: pick one. Lines: - gm-1 (start): its last 2 runs failed - gm-2 (sheet, capability: physical): a device run - gm-3 (leave): held - gm-4 (sheet): a call - gm-5 (start): flaky - gm-6 (leave): stale' \
+    'context: Decision sheet terms: pick one. Lines: - gm-1 (start): its last 2 runs failed - gm-2 (sheet, capability: physical): a device run - gm-3 (leave): held - gm-4 (sheet): a call - gm-5 (start): flaky - gm-6 (leave): stale - gm-10 (sheet): no key' \
     'options: recs|start-all|sheet-all|leave-all' 'answer: gm-4 leave, gm-6 drop, rest recs' > "$d/sheet9.md"
   printf '%s\n' 'id: sheet8' 'status: cancelled' 'kind: approval' 'closed_reason: stale' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
@@ -548,7 +548,8 @@ STUB
   printf '%s\n' 'id: sheet7' 'status: cancelled' 'kind: approval' 'closed_reason: human 2026-12-10: drop these' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
     'context: Decision sheet terms: pick one. Lines: - gm-9 (leave): held' 'options: recs|start-all|sheet-all|leave-all' > "$d/sheet7.md"
-  for k in 1 2 3 4 5 6 7; do row game agent "gm-$k" "- [ ] fix(game): row $k $T #ask/sheet9/line <!-- id:gm-$k -->"; done
+  touch "$NOTES_FIXTURE/owner.fail.gm-10"
+  for k in 1 2 3 4 5 6 7 10; do row game agent "gm-$k" "- [ ] fix(game): row $k $T #ask/sheet9/line <!-- id:gm-$k -->"; done
   row game agent gm-8 "- [ ] fix(game): row 8 $T #ask/sheet8/line <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] fix(game): row 9 $T #ask/sheet7/line <!-- id:gm-9 -->"
   run settle_answered_gates
@@ -560,6 +561,9 @@ STUB
   # sheet: the row becomes the human's (ptask owner) with the capability its line names, its gate and #worker/ tag off
   grep -qxF 'notes --profile bnb ptask game owner gm-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^- \[ \] fix(game): row 2 #tier/1 <!-- id:gm-2 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
+  # sheet that notes refuses (no capability key): the row goes on the next sheet with why, never left on an answered one
+  grep -q '#ask/sheet1/line <!-- id:gm-10 -->' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-10 (sheet): .*notes would not move it to your sheet' "$d/sheet1.md" || fail "$(cat "$d/sheet1.md")"
   # leave, by the line's recommendation (gm-3) or the row's own word over it (gm-4): no sheet asks about it again
   grep -q '^- \[ \] fix(game): row 3 .*#ask/sheet9/left <!-- id:gm-3 -->' <<<"$rows"
   grep -q '^- \[ \] fix(game): row 4 .*#ask/sheet9/left <!-- id:gm-4 -->' <<<"$rows"
@@ -1023,8 +1027,8 @@ ended_on_row() {
   # both rows keep their gate; each new sheet no row took is cancelled, never left open with no line gated on it
   grep -q $'\t- \\[ \\] .*#ask/hold1/b <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q $'\t- \\[ \\] .*#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
-  grep -q '^agent-ask drop sheet1 ' "$NOTES_FIXTURE/calls.log"
-  grep -q '^agent-ask drop sheet2 ' "$NOTES_FIXTURE/calls.log"
+  grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet1.md"
+  grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet2.md"
   mv "$SANDBOX/bin/notes-real" "$SANDBOX/bin/notes"
   run settle_answered_gates
   assert_success
@@ -1041,8 +1045,7 @@ ended_on_row() {
   run settle_answered_gates
   assert_success
   assert_output --partial 'could not retag game row gm-4 from #ask/gone1/a to #ask/rep1'
-  run grep -E '^agent-ask drop ' "$NOTES_FIXTURE/calls.log"
-  assert_failure
+  grep -qx 'status: pending' "$HOME/.agent/asks/game/rep1.md" || fail "the re-post was dropped: $(cat "$HOME/.agent/asks/game/rep1.md")"
   mv "$SANDBOX/bin/notes.real" "$SANDBOX/bin/notes"
   run settle_answered_gates
   assert_success
