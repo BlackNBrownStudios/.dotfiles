@@ -532,7 +532,7 @@ const cas = tblTab({
 });
 const shutSuite = () => Object.assign(cas, { run: null, tier: "", suite: "", key: null, data: null, err: null });
 
-const TST_COLS = { state: ["state"], tier: ["tier"], suite: ["suite"], tests: ["tests", "n"], failed: ["failed", "n"], quarantined: ["quarantined", "n"], skipped: ["skipped", "n"], time: ["time", "n"] };
+const TST_COLS = { state: ["state"], tier: ["tier"], suite: ["suite"], tests: ["tests", "n"], failed: ["failed", "n", true], quarantined: ["quarantined", "n"], skipped: ["skipped", "n"], time: ["time", "n"] };
 // A suite is opened by its run, tier and file: two lanes can run a file of the same name.
 const tstKey = (run, r) => `${run.id}|${r.tier}|${r.suite}`;
 // A dotted name (Playground.PlayTests.Suite.Case) has no space to wrap at, so one long name pushed
