@@ -234,8 +234,11 @@ fn line_text(p: &Part) -> Option<(String, Tone, Option<String>)> {
     }
 }
 
-/// A tile row's tiles as label, value, tone and link.
-fn tiles_of(p: &Part) -> Option<Vec<(String, String, Tone, Option<String>)>> {
+/// A tile as label, value, tone and link.
+type Drawn = (String, String, Tone, Option<String>);
+
+/// A tile row's tiles, each as `Drawn`.
+fn tiles_of(p: &Part) -> Option<Vec<Drawn>> {
     match p {
         Part::Tiles { tiles } => Some(
             tiles
