@@ -98,7 +98,7 @@ rs_stub() {
   assert_not_called 'drop'
   # A sheet notes cannot parse fails the run rather than filing a twin of every row on it.
   board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
-  mkdir -p "$HOME/bin"; printf '#!/usr/bin/env bash\n[ "$1" != row ] || exit 1\n' > "$HOME/bin/notes"; chmod +x "$HOME/bin/notes"
+  wrap_notes '"row "*' 1
   : > "$NOTES_FIXTURE/calls.log"
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 2

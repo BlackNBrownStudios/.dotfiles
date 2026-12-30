@@ -11,7 +11,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 | `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
 | `components.css` | The primitives a page draws by class: `.kb-card`, `.kb-tiles` and `.kb-tile`, `.kb-badge`, `.kb-scroll` and `.kb-rowcard`, with their tones and phone layout. Needs `tokens.css` |
-| `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `pageHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `dialog` and its calls, `esc` |
+| `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `pageHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `dialog`, `sheet` and the dialog calls, `esc` |
 | `inter.woff2`, `jetbrains-mono.woff2` | Latin-subset fonts, with their OFL licences beside them |
 
 ## Markup contract
@@ -75,6 +75,7 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 | `secHead(id, title, n, level, tag)` | `<h2 class="sec" id="sec-<id>">` with the title and its count; `level` `warn` or `bad` hues the title |
 | `pageHead(id, title, n, action, level)` | a page's head (ui.md rule 7): `.kb-phead`, the `secHead` title on the left and its one action (html) on the right |
 | `dialog(id, title, body, {submit})` | the one create or edit form (ui.md rule 7): a native `<dialog class="kb-dlg">` holding `#<id>-form`, fields (html) in `#<id>-body`, `#<id>-msg` and Cancel and submit in the foot; a centred panel at desktop width, a bottom sheet at phone width. Body classes: a `label` over its field, `.kb-dlg-row` for fields side by side (stacked at phone width), `<fieldset class="kb-dlg-checks">` for a set of checkboxes |
+| `sheet(id, title, body, {cls})` | a dialog of controls that act as they change (a table's filters): no form or submit, a close button that takes focus, Done in the foot, the controls in `.kb-dlg-sb` (no field rules, so a page may lay them out in place while it is shut); opened by `data-dlgopen` like `dialog` |
 | `dialogButton(id, label, kind)` | the head's button that opens dialog `id` (`data-dlgopen`); `data-dlgclose` or a backdrop click closes it, with no wiring |
 | `dialogMount(id, title, body, o)`, `dialogOpen(id)`, `dialogClose(id)`, `dialogSay(id, msg)` | mount once at the end of `<body>`, outside every repainted element, so a re-read never wipes a draft; open with its `[autofocus]` field focused, else its first field; close; say a message. The submit carries `data-pending="<id>"`, so the site's write layer (agent-web's mutate, `pending: id`) marks it busy while the write runs |
 | `errPanel(msg, {card, tag, id, cls})` | `.err`, the error hue; an empty `msg` keeps a line's height as a live region |

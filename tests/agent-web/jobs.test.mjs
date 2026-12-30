@@ -74,7 +74,8 @@ test("the table draws the server's rows, sort, chips and dropdowns", () => {
   assert.match(h, /<input type="checkbox" data-tq data-fv="agentctl" value="source:ci source:agentctl"> /, "ticking another adds it to the column's picks");
   assert.match(h, /<details class="tfacet" data-fkey="result" data-fq="source:ci"><summary[^>]*>result<\/summary><div class="tfmenu"><label>/, "a column not filtering has no clear item");
   assert.doesNotMatch(parts["jobs-facets"]?.innerHTML ?? "", /tfacet/);
-  assert.equal((h.match(/data-fkey="source"/g) || []).length, 1, "a facet whose column is drawn is not also in the bar");
+  assert.equal((h.match(/data-fkey="source"/g) || []).length, 2, "a facet whose column is drawn is in the header and the phone's Filters sheet");
+  assert.match(h, /<details class="tfacet on thd" data-fkey="source"/, "the sheet's copy is marked thd, so a desk shows only the header's");
   assert.match(h, /id="jobs-q" data-tsearch placeholder="[^"]*" value="source:ci"/);
   assert.ok(h.indexOf("playground / Tests") < h.indexOf("platform / e2e"), "the server's order is kept");
   // ui.md rule 4: a state word is a soft pill, never hued text.
@@ -152,7 +153,7 @@ test("a refresh while the search box has focus leaves the box alone", () => {
   assert.match(parts["jobs-body"].innerHTML, /playground \/ Tests/);
   assert.match(parts["jobs-tiles"].innerHTML, /data-ts="failed"/);
   assert.match(parts["jobs-facets"].innerHTML, /data-tsv/, "the bar keeps its sort dropdown");
-  assert.doesNotMatch(parts["jobs-facets"].innerHTML, /tfacet/, "the facets are in the body's filter row");
+  assert.match(parts["jobs-facets"].innerHTML, /class="tfacet[^"]* thd"/, "the Filters sheet's facets, marked thd: a desk draws them in the body's filter row");
   assert.match(parts["jobs-body"].innerHTML, /data-fkey="source"/);
 });
 

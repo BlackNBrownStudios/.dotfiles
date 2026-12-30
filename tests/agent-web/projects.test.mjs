@@ -168,7 +168,7 @@ test("a re-read keeps the search box the human is typing in", () => {
   assert.equal(box("p-cards").innerHTML, "the box in use");
   assert.match(box("projects-tiles").innerHTML, /in flight/);
   assert.match(box("projects-facets").innerHTML, /data-tsv/, "the bar keeps its sort dropdown");
-  assert.doesNotMatch(box("projects-facets").innerHTML, /data-fkey="stage"/, "stage's dropdown is in the filter row under its header, not again in the bar");
+  assert.match(box("projects-facets").innerHTML, /class="tfacet[^"]* thd" data-fkey="stage"/, "stage's dropdown is in the filter row under its header, and in the bar only for the phone's sheet");
 });
 
 test("with a project open every card is read, and an answer for a list no longer on screen is dropped", async () => {
