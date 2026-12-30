@@ -50,14 +50,6 @@ _fh_core() {
     FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_HOST="$FLEET_HOST" agent-core hosts "$@"
 }
 
-# fleet_inventory_repo -> home-config's checkout, from the project map; rc 1 with no word on a
-# machine whose map names none (it has no fleet).
-fleet_inventory_repo() { _fh_core repo; }
-
-# fleet_roster_ref <checkout> -> its default branch's remote-tracking ref, such as forgejo/master, on
-# the remote it lands on, else origin.
-fleet_roster_ref() { _fh_core ref "$1"; }
-
 # fleet_inventory -> where the roster is read from: FLEET_INVENTORY, else
 # "<checkout> <ref>:ansible/inventory.yml".
 fleet_inventory() { _fh_core inventory; }
@@ -65,10 +57,6 @@ fleet_inventory() { _fh_core inventory; }
 # fleet_roster_fetch: fetch that ref alone; rc 1, said on stderr, when it fails, and the roster stays
 # as last fetched.
 fleet_roster_fetch() { _fh_core fetch; }
-
-# fleet_roster_fresh <checkout>: fetch the roster when it is due, one reader at a time under a lock
-# beside the stamp, the others reading what it fetched.
-fleet_roster_fresh() { _fh_core fresh "$1"; }
 
 # fleet_hosts -> one JSON object a line per host of FLEET_HOSTS_GROUP, in file order: {name, dest,
 # port, place, repos, first, harnesses, agent_cpus, local} (each field: hosts.rs `parse`). Nothing
@@ -87,7 +75,6 @@ fleet_cap_hosts() { _fh_core cap; }
 # fleet_ci_only_hosts -> the name of each FLEET_CI_HOSTS_GROUP host that sets no agent_cpus and is no
 # fleet worker, one a line: a host that runs CI and no agent work.
 fleet_ci_only_hosts() { _fh_core ci-only; }
-
 
 # fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
 # machine's name; rc 1 when no holder is known. Only a machine `fleet-node tools` passes (rbw, the admin

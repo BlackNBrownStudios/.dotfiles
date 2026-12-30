@@ -378,13 +378,10 @@ realrepo() {
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  # the tree files the real lint reads: the layout check
-  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/bin/repo-layout-check)
+  # the tree files the real lint reads
+  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
-  # the layout table (RULE 19): one glob row for whatever a test puts at the root
-  mkdir -p "$W/docs"
-  printf '## Layout\n\n| Path | Holds |\n| --- | --- |\n| `*` | the fixture |\n' >"$W/docs/architecture.md"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
   mkdir -p "$W/.config/shape-grow" "$W/.local/src/fleet/src"
   printf 'layer 1 agent-queue\nmodule agent-queue queue\n' >"$W/.config/shape-grow/coupling.conf"

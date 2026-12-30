@@ -2,9 +2,9 @@
 //! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS) is read
 //! from the environment, else [`crate::hosts::DEFAULTS`].
 //!
-//! - `repo`, `ref CHECKOUT`, `stamp CHECKOUT`, `inventory`: the roster's home-config checkout, the ref
-//!   it is read at, its fetch stamp, and where it is read from; exit 1 when there is none
-//! - `fresh CHECKOUT`: fetch the roster when due (always exit 0); `fetch`: fetch it now, exit 1 on failure
+//! - `stamp CHECKOUT`, `inventory`: the roster's fetch stamp and where it is read from; exit 1 when
+//!   there is none
+//! - `fetch`: fetch the roster now, exit 1 on failure
 //! - `list`, `cap`, `ci-only`: the roster's workers, every host with agent_cpus, and the
 //!   CI-only host names, one a line (nothing when it does not read)
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name
@@ -49,17 +49,8 @@ pub fn run(args: &[String]) -> i32 {
     let cfg = Cfg::from_env();
     let rc = (|| -> Result<i32, i32> {
         Ok(match (verb.as_str(), a.as_slice()) {
-            ("repo", []) => line(hosts::inventory_repo()),
-            ("ref", [hc]) => line(hosts::roster_ref(hc)),
             ("stamp", [hc]) => line(hosts::stamp(hc).map(|p| p.to_string_lossy().into_owned())),
             ("inventory", []) => line(hosts::inventory(&cfg)),
-            ("fresh", [hc]) => {
-                let t = need(&cfg.timing)?;
-                if let Some(rf) = hosts::roster_ref(hc) {
-                    hosts::fresh(hc, &rf, &t);
-                }
-                0
-            }
             ("fetch", []) => i32::from(!hosts::fetch(&cfg, need(&cfg.timing)?.fetch_secs)),
             ("list", []) => print_lines(hosts::list(&cfg, &cfg.group).iter().map(|h| h.to_json())),
             ("cap", []) => print_lines(hosts::cap(&cfg).iter().map(|h| h.to_json())),

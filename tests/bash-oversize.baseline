@@ -28,7 +28,6 @@
 .local/bin/ask-resume 134
 .local/bin/ask-sweep 206
 .local/bin/boot-cause 217
-.local/bin/ci-lost-runner 70
 .local/bin/claude-cloud-run 47
 .local/bin/control-menu 195
 .local/bin/coord-watch 129
@@ -49,8 +48,6 @@
 .local/bin/gh 396
 .local/bin/gh-app 94
 .local/bin/gh-run-wait 103
-.local/bin/git-store-fsck 71
-.local/bin/knowledge-retired 61
 .local/bin/notes-roll 165
 .local/bin/notes-version-summary 208
 .local/bin/pool-test-failures 111
@@ -60,7 +57,6 @@
 .local/bin/project-stage-check 801
 .local/bin/project-timeline 140
 .local/bin/provider-status 154
-.local/bin/repo-layout-check 77
 .local/bin/research-pick 157
 .local/bin/runner-host-dark 50
 .local/bin/sessions 725
