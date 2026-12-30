@@ -65,9 +65,11 @@ fn render(b: &Builds, q: &Query) -> String {
     let scope = Scope::named(&q.scope);
     let s = b.scoped(scope);
     let view = View::new::<Run>(&q.bq, &q.bs, &q.bsort, &q.bdir);
-    let (mut rows, mut table) = view.summary(&s.rows);
-    let page = q.bpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("runs"));
+    let (rows, table) = view.shown_page(
+        &s.rows,
+        q.bpg.parse().unwrap_or(1),
+        layout::page_rows("runs"),
+    );
     let rows: Vec<&Run> = rows.into_iter().copied().collect();
     let page = builds::runs_page(b, scope, &rows, table.clone(), 0, "Runs", now());
     let out = Drawn {
@@ -170,8 +172,7 @@ fn sections(
     view: &View,
     page: usize,
 ) -> Vec<hub_core::view::Section> {
-    let (mut kept, mut jobs_table) = view.summary(&d.jobs);
-    table::page(&mut kept, &mut jobs_table, page, layout::page_rows("jobs"));
+    let (kept, jobs_table) = view.shown_page(&d.jobs, page, layout::page_rows("jobs"));
     builds::run_sections(run, d, &kept, Some(jobs_table))
 }
 

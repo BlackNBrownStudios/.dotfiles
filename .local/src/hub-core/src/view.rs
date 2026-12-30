@@ -216,6 +216,9 @@ pub struct Ctl {
     /// A flag's switch: the value a click commits, and whether it asks first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip: Option<Flip>,
+    /// The web draws it in place of the cell's value: a setting's editor, which shows the value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sole: bool,
 }
 
 /// A triage control; the hubs supply its form and action-table execution.
@@ -269,6 +272,7 @@ impl Ctl {
             lead: false,
             intake: vec![],
             flip: None,
+            sole: false,
         }
     }
 }

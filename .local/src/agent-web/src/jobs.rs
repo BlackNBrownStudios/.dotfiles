@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hub_core::jobs::{self, Job, Jobs, LogRef, Opts, Paths, Source};
 use hub_core::layout;
-use hub_core::table::{self, View};
+use hub_core::table::View;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{failed, off, Keep, ReadCache};
@@ -70,9 +70,11 @@ fn collect(
 
 fn render(js: &Jobs, q: &JobsQuery) -> String {
     let view = View::new::<Job>(&q.q, &q.s, &q.sort, &q.dir);
-    let (mut rows, mut table) = view.summary(&js.jobs);
-    let page = q.pg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("jobs"));
+    let (rows, table) = view.shown_page(
+        &js.jobs,
+        q.pg.parse().unwrap_or(1),
+        layout::page_rows("jobs"),
+    );
     let name = q.name.as_deref().filter(|n| !n.is_empty());
     let at = jobs::now();
     let out = Shown {
