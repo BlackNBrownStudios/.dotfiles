@@ -10,7 +10,7 @@ use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
 use crate::json::{self, Value};
-use crate::land::gate::ctx::{git, git_ok, run, Ctx};
+use crate::land::gate::ctx::{git, git_ok, Ctx};
 use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
 

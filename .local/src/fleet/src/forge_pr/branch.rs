@@ -3,7 +3,8 @@
 use super::{failed, forgejo_repo, said, Sys};
 use crate::ask::sys::Ran;
 use crate::json::Value;
-use agent_core::forge::api::{self, PAGE};
+use agent_core::forge::api;
+use agent_core::forge::PAGE;
 
 /// How many pages of a Forgejo pull list a read takes at most.
 const PAGES: usize = 10; // mechanism: home-config's whole list, read newest first (ar-9665)
