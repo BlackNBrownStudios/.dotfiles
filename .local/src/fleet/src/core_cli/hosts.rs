@@ -2,9 +2,9 @@
 //! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS) is read
 //! from the environment, else [`crate::hosts::DEFAULTS`].
 //!
-//! - `repo`, `ref CHECKOUT`, `stamp CHECKOUT`, `inventory`: the roster's home-config checkout, the ref
-//!   it is read at, its fetch stamp, and where it is read from; exit 1 when there is none
-//! - `fresh CHECKOUT`: fetch the roster when due (always exit 0); `fetch`: fetch it now, exit 1 on failure
+//! - `stamp CHECKOUT`, `inventory`: the roster's fetch stamp and where it is read from; exit 1 when
+//!   there is none
+//! - `fetch`: fetch the roster now, exit 1 on failure
 //! - `list`, `cap`, `ci-only`: the roster's workers, every host with agent_cpus, and the
 //!   CI-only host names, one a line (nothing when it does not read)
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name

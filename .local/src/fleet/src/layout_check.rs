@@ -43,7 +43,9 @@ fn layout_rows(arch: &str) -> Vec<String> {
         let mut parts = cell.split('`');
         parts.next();
         while let (Some(path), Some(_)) = (parts.next(), parts.next()) {
-            rows.push(path.strip_suffix('/').unwrap_or(path).to_string());
+            if !path.is_empty() {
+                rows.push(path.strip_suffix('/').unwrap_or(path).to_string());
+            }
         }
     }
     rows

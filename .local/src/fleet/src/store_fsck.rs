@@ -189,7 +189,10 @@ fn check(repo: &str) -> Option<String> {
         "--no-reflogs",
         "--no-progress",
     ]);
-    let out = crate::output(&mut cmd).ok()?;
+    let out = match crate::output(&mut cmd) {
+        Ok(out) => out,
+        Err(e) => return Some(format!("{repo}: git fsck could not run: {e}")),
+    };
     if out.status.success() {
         return None;
     }

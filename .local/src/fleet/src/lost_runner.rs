@@ -9,7 +9,7 @@
 //! is its pod's), else the host `github_runner_state` gives the runner; its boot is
 //! `node_boot_time_seconds`, by host or by node name. The first boot since the job started, when it
 //! came before the job ended, is the reboot that cut it; a last boot before the start says the
-//! machine stayed up and the runner went. `<owner/repo>` may be gh's `{owner}/{repo}`; a job id of `-`
+//! machine stayed up and the runner went. `LOST_RUNNER_RE` is a POSIX ERE (no `\d`, `\s` or `(?i)`). `<owner/repo>` may be gh's `{owner}/{repo}`; a job id of `-`
 //! (a check that is no job) is skipped.
 //! Why: deskslim-1 rebooted at 09:04 on 2026-12-02 and cut every job on it; the reds read "lost
 //! communication" and nothing named the machine or the reboot (ar-7471).
