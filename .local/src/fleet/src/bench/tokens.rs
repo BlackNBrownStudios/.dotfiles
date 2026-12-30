@@ -120,8 +120,9 @@ pub(super) fn ratios(tw: &[&Value]) -> Reads {
     rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }
 
-/// The token KPIs over the sessions the snapshots list; the compacted share only over the snapshots
-/// that count both its hand sessions and those that compacted.
+/// The token KPIs over the sessions the snapshots list. The compacted share reads only the snapshots
+/// that count both: each day's hand sessions first compacted that day over its hand sessions active
+/// that day, so a session active on two days counts twice below the line (no snapshot names it).
 pub(super) fn sessions(tw: &[&Value]) -> Reads {
     let hand = |k: &str| {
         let each = tw
