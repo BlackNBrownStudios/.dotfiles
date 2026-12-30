@@ -15,7 +15,7 @@
 # image, queue-bin, queue-bin-base and notes-bin build the test image, the fleet fronts and the notes binary (minutes cold); queue-bin-save copies the fronts to the LAN registry. ui, notes and fail-before run
 # in that image after those builds. skills: the full skill lint took 11.8 s here (2026-12-08, ar-8168).
 # rust checks the crates whose directory, or a tests/rust-inputs.txt input of theirs, the push changes; their dependents and the
-# rust gate's own files are CI's (its rust job gates every crate). Clippy is left to CI while a load hold is in force, and rust while another build holds the host's build slot or the user slice has no room for one. The working tree is what gets
+# rust gate's own files are CI's (its rust job gates every crate). Clippy is left to CI while a load hold is in force, and rust while other builds hold the host's build jobs or the user slice has no room for one. The working tree is what gets
 # checked, so only a push of the checked-out HEAD is; another ref is left to CI and said so, and a
 # tracked file that differs from HEAD refuses the push (#6170: an uncommitted rustfmt passed here, CI failed the commit).
 # Bare slot branches (agent-N) are refused: cuts start on agent-N-<stamp> (#1702).
@@ -140,15 +140,15 @@ if command -v agent-hold >/dev/null 2>&1; then
   load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
 fi
 
-# The rust step and the ledger's own scan build in the host's one build slot, capped at the room the user slice has
-# (build_slot, .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
+# The rust step and the ledger's own scan build once the host has the room and a build job for them, capped at their
+# share (build_slot, .local/lib/build-scope.sh), never in the pushing session's scope: on 2026-12-28 razer-laptop's
 # sessions pushed at once, their clippy runs filled the 20G slice and systemd-oomd killed 13 units,
 # 5 agent sessions among them (ar-11404). It waits for neither, and a run its scope's cap killed says
 # nothing of the sources (build_oom).
 # shellcheck source=../.local/lib/build-scope.sh
 . .local/lib/build-scope.sh
 
-# in_slot <label> <cmd...>: <cmd> in the build slot as build_argv wraps it, its output in $out. rc 0, the
+# in_slot <label> <cmd...>: <cmd> in its build turn as build_argv wraps it, its output in $out. rc 0, the
 # command's rc, or 75 with $slot_why set when it never ran or its scope's cap killed it.
 in_slot() {
   local label=$1 r
@@ -203,7 +203,7 @@ fi
 # the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760),
 # unless the push changes the scan itself: then the deployed one is the old scan, which refused #7396's
 # exemption of the launcher until it was deployed, so this worktree's fleet-bench is built and run (ar-12283).
-# A build that never ran (no cargo, slot, room, cap or load hold) leaves the step to the private ledger.yml on merge,
+# A build that never ran (no cargo, build job, room, cap or load hold) leaves the step to the private ledger.yml on merge,
 # as a work machine does.
 # shellcheck source=../.local/lib/machine-role.sh
 . .local/lib/machine-role.sh

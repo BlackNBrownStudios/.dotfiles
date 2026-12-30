@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; a tool no home linked; the workspace build per member (ar-10965); a staged build before an after build on the build slot (ar-11118); a merge that moves where a tool builds (ar-11431); a merge that deletes a front's bash entry (ar-11572); the installer's builds (--build).
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; a tool no home linked; the workspace build per member (ar-10965); a staged build before an after build for its turn (ar-11118); a merge that moves where a tool builds (ar-11431); a merge that deletes a front's bash entry (ar-11572); the installer's builds (--build).
 
 bats_require_minimum_version 1.5.0
 
@@ -294,24 +294,25 @@ LANDING
   assert_not_called 'src/.local/src/hub-tui'
 }
 
-@test "a warm-up step is skipped, not run beside a build, while the build slot is held or the user slice has no room (ar-11029)" {
+@test "a warm-up step is skipped, not run beside a build, while builds hold every build job or the user slice has no room (ar-11029)" {
   printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
   export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
-  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock" log="$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
-  hold_lock "$slot"
+  local log="$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  hold_build "$XDG_CACHE_HOME/dotfiles-autopull/build"
   run "$PULL" --now "$PUB"
-  exec {held}>&-
+  exec {HELD}>&-
   assert_success
   refute_output --partial 'kept-step'
-  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran beside the build that holds the slot'
-  run grep -c 'bench-stub kept-step: skipped, another build held the build slot' "$log"
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran beside builds that hold every job'
+  run grep -c "bench-stub kept-step: skipped, other builds held the host's build jobs" "$log"
   assert_output 1
   # 9216 - 1152 - 7500 - 200 = 364 MiB of room, under what a warm-up needs.
   slice_fixture "$SANDBOX/cg" 9216 9000
   run "$PULL" --now "$PUB"
   assert_success
   [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran in a slice with no room'
-  # Negative control: with the slot free and room for it, under what a compile needs, it runs.
+  # Negative control: with a build job free and room for it, under what a compile needs, it runs.
   slice_fixture "$SANDBOX/cg" 9216 8156
   run "$PULL" --now "$PUB"
   assert_success
@@ -609,7 +610,7 @@ BODY
   assert_not_called 'respawn-pane -k -t %2 '
 }
 
-@test "a staged build with nothing to compile takes no build slot and runs no cargo, so a merge with no Rust input moves while another build holds the slot (ar-11118)" {
+@test "a staged build with nothing to compile takes no turn and runs no cargo, so a merge with no Rust input moves while builds hold every job (ar-11118)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
   add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
@@ -618,14 +619,14 @@ BODY
   assert_success
   assert_line '~: rebuilt agent-queue (cargo build --release)'
   : >"$NOTES_FIXTURE/calls.log"
-  hold_lock "$(build_dir)/build.lock"
+  hold_build "$(build_dir)"
   merge pub v2
   # Before ar-11118 this build waited out the budget on the held slot, and the cut kept main at v1.
   DOTFILES_AUTOPULL_BUILD_SECS=5 run "$PULL" --now "$PUB"
-  exec {held}>&-
+  exec {HELD}>&-
   assert_success
   assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
-  refute_output --partial "waiting for the host's build slot"
+  refute_output --partial 'waiting for a build job'
   assert_not_called 'cargo build'
   assert_equal "$(cat "$PUB/f")" v2
 }
@@ -661,7 +662,7 @@ BODY
   assert_output --partial 'built from f=v2 '
 }
 
-@test "an after build that starts while a staged build already waits for the slot gives way at once, and one with no live waiter builds (ar-11118)" {
+@test "an after build that starts while a staged build already waits for its turn gives way at once, and one with no live waiter builds (ar-11118)" {
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   rust_tool agent-web agent-web 500
   touch "$SANDBOX/cargo.builds"
@@ -689,7 +690,7 @@ spared_round() {
   touch "$SANDBOX/cargo.builds"
   mkfifo "$SANDBOX/after.started" "$SANDBOX/after.go"
   sed -i "2i case \" \$* \" in *' --bin agent-web '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; [ $1 = 0 ] || exec sleep 120; read -r _ <\"$SANDBOX/after.go\"; } ;; esac" "$SANDBOX/bin/cargo"
-  printf '#!/usr/bin/env bash\ncase "$*" in "-w 450 "*/build.lock" true") echo spared >>"%s"; [ %s = 0 ] || exit 1; echo >"%s" ;; esac\nexec %s "$@"\n' \
+  printf '#!/usr/bin/env bash\ncase "$*" in "-w 450 "*/runs/*" true") echo spared >>"%s"; [ %s = 0 ] || exit 1; echo >"%s" ;; esac\nexec %s "$@"\n' \
     "$SANDBOX/spared" "$1" "$SANDBOX/after.go" "$(command -v flock)" >"$SANDBOX/bin/flock"
   chmod +x "$SANDBOX/bin/flock"
   mkdir -p "$(build_dir)/after/target/.local/src"
@@ -728,37 +729,42 @@ spared_round() {
   assert_equal "$(cat "$SANDBOX/spared")" spared
 }
 
-@test "a waiting after build takes the build slot's next turn, ahead of a build that waited before it (ar-12119)" {
+@test "a waiting after build marks its ticket next, so it takes the next free build job ahead of other builds (ar-12119, ar-12259)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
-  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   rust_tool agent-web agent-web 500
   touch "$SANDBOX/cargo.builds"
-  export SANDBOX
-  sed -i "2i case \" \$* \" in *' --bin agent-web '*) echo agent-web >>\"$SANDBOX/order\" ;; esac" "$SANDBOX/bin/cargo"
-  # Each wait for the slot says it began on a fifo, so events set the order of the waits, never time.
-  # Held open both ways, so a read never sees the end of file one writer leaves before the next opens.
-  local waits
+  # A build's second admission says whose it is on a fifo: its first was refused, so it waits with its ticket in. Held
+  # open both ways, so a read never sees the end of file one writer leaves before the next opens.
+  local waits t
   mkfifo "$SANDBOX/waits" && exec {waits}<>"$SANDBOX/waits"
-  printf '#!/bin/sh\ncase " $* " in *" -n "*) ;; *" 7 ") echo wait >"%s" ;; esac\nexec %s "$@"\n' \
-    "$SANDBOX/waits" "$(command -v flock)" >"$SANDBOX/bin/flock"
+  printf '#!/bin/sh\ncase " $* " in *" 4 ") echo >>"%s/asks.$PPID"; [ "$(wc -l <"%s/asks.$PPID")" -ne 2 ] || echo "$PPID" >"%s" ;; esac\nexec %s "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX/waits" "$(command -v flock)" >"$SANDBOX/bin/flock"
   chmod +x "$SANDBOX/bin/flock"
-  mkdir -p "$(build_dir)"
-  hold_lock "$(build_dir)/build.lock"
-  # Another agent's build waits first, so a slot with no order, or first come first served, gives it the turn.
-  DOTFILES_AUTOPULL_BUILD_DIR="$(build_dir)" bash -c '. "$1" && build_slot 60 && echo other >>"$SANDBOX/order"' _ \
-    "$REPO_ROOT/.local/lib/build-scope.sh" {held}>&- 2>/dev/null &
-  local other=$!
-  read -r _ <&"$waits"
-  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {held}>&- &
+  # A running build holds every build job.
+  hold_build "$(build_dir)"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 {HELD}>&- &
   local round=$!
   read -r _ <&"$waits"
-  exec {held}>&-
+  # The ordering by that mark: install_rust_tools.bats.
+  for t in "$(build_dir)"/runs/build-*; do
+    run cat "$t"
+    assert_output --regexp '^wait [0-9]+ [0-9]+ 1$'
+  done
+  exec {HELD}>&-
   wait "$round"
+  run cat "$SANDBOX/after.out"
+  assert_line --partial 'rebuilt agent-web'
+  # Negative control: a build not told next waits unmarked.
+  hold_build "$(build_dir)"
+  DOTFILES_AUTOPULL_BUILD_DIR="$(build_dir)" bash -c '. "$1" && BUILD_ROOM_POLL=0.1 && build_slot' _ \
+    "$REPO_ROOT/.local/lib/build-scope.sh" {HELD}>&- 2>/dev/null &
+  local other=$!
+  read -r _ <&"$waits"
+  run cat "$(build_dir)/runs/build-$other-"*
+  assert_output --regexp '^wait [0-9]+ [0-9]+ 0$'
+  exec {HELD}>&-
   wait "$other"
   exec {waits}>&-
-  run cat "$SANDBOX/order"
-  assert_line --index 0 agent-web
-  assert_line --index 1 other
 }
 
 # moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
