@@ -30,7 +30,7 @@ The agent runtime itself: the machinery that takes a piece of agent work from in
 
 - Runners: one conf per runner becomes a `systemd --user` service and timer. `agentctl list`, `status`, `start`, `stop`, `enable`, `disable`, `pause`, `resume`, `logs`, `reload`, `budget` manage them (`~/.config/agentctl/README.md` has the conf schema and lanes).
 - One launcher for every model call: `agentctl-run` resolves a role (what the agent may do), a route (whose wire and data) and a harness (`claude`, `opencode`, `raw`) into one invocation, and refuses when it cannot enforce the role (`.local/src/agent-run/docs/contract.md`).
-- Budgets: each automated call carries a per-call cap, a per-day cap and a calls-per-hour cap, checked from `calls.jsonl` before the call (`.local/src/agent-run/lib/budget.sh`). Over one, the run is BLOCKED and exits 75.
+- Budgets: each automated call carries a per-call cap, a per-day cap and a calls-per-hour cap, checked from `calls.jsonl` before the call (`.local/src/fleet/src/budget.rs`). Over one, the run is BLOCKED and exits 75.
 - Work queue: `agent-queue` is the one intake and the only writer of the store under `~/.agent/queue/`, one file per item, state is the directory.
 - Dispatch: `fleet-dispatch run` starts queue items as interactive sessions behind the account, idle and rate gates, and tops the queue up from board rows a judge picks.
 - Sessions: `fleet-sessions` computes each session's bucket and writes the state document every view renders (`fleet-states.md`). `fleet-shepherd` nudges stalled ones.

@@ -12,8 +12,6 @@
 # verdicts.jsonl) and carries judge_call, the id of its line in calls.jsonl; the caller passes it
 # to agentctl-run as AGENTCTL_CALL_ID.
 
-# shellcheck source=../src/agent-run/lib/calls.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib/calls.sh"
 # shellcheck source=fmt.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/fmt.sh"   # JQ_EPOCH, for judge-eval
 

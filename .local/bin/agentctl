@@ -644,15 +644,13 @@ cmd_skill() {
 }
 
 # list --json: one object per runner with what it runs on, for the Costs tab's Consumers (hub-core
-# gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, model, the route it resolves (route.sh
-# route_resolve) with that route's transport, model, key source and payer, and the claude-acct source
-# it spends from (SOURCE, else its harness's `source` in harnesses.json, else codex for the codex
-# harness). A conf that does not load is {name, invalid: true}. The role's pins (ROLE_MODEL,
-# ROLE_ROUTE) come from role_load and win as role_run_model and route_resolve say, the functions
-# agentctl-run calls; a role that does not load is named in role_error.
+# gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, description, the
+# claude-acct source it spends from (SOURCE, else its harness's `source` in harnesses.json, else
+# codex for the codex harness), and what `agentctl-run resolve` says the run takes: its model, the
+# route with that route's transport, model, key source and payer, and role_error when the role
+# does not load. A conf that does not load is {name, invalid: true}.
 cmd_list_json() {
-    local lib name conf harnesses="${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json" sources
-    lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib"
+    local name conf harnesses="${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json" sources
     # Each harness's claude-acct source, read once: one "<harness> <source>" line each.
     sources=$(jq -r '.harnesses // {} | to_entries[] | select(.value.source) | "\(.key) \(.value.source)"' \
         "$harnesses" 2>/dev/null || true)
@@ -661,7 +659,7 @@ cmd_list_json() {
             jq -nc --arg n "$name" '{name: $n, invalid: true}'; continue
         fi
         (
-            unset ROLE ROUTE MODEL HARNESS SOURCE PRIORITY ENABLED DESCRIPTION ROLE_MODEL ROLE_ROUTE
+            unset ROLE ROUTE MODEL HARNESS SOURCE PRIORITY ENABLED DESCRIPTION
             # shellcheck disable=SC1090
             source "$CONFIG_DIR/$name.conf"
             # enabled is the live switch, the one the unit starts on, not the conf's default line
@@ -669,36 +667,18 @@ cmd_list_json() {
             # already resolved it, so this cannot fail here.
             resolve_enabled "$name"
             harness=${HARNESS:-claude}
-            SELF_DIR="$lib/.."
-            # shellcheck source=../src/agent-run/lib/route.sh
-            . "$lib/route.sh"
-            # shellcheck source=../src/agent-run/lib/role.sh
-            . "$lib/role.sh"
-            # A role that does not load refuses the run, so its pins are unknown: say so, not guess.
-            role_err=''
-            if [ -n "${ROLE:-}" ]; then
-                if role_err=$( (role_load "$ROLE") 2>&1 >/dev/null ); then
-                    role_load "$ROLE" >/dev/null 2>&1
-                else
-                    role_err=${role_err:-role $ROLE does not load}
-                fi
-            fi
-            model=$(AGENTCTL_MODEL=${MODEL:-} ANTHROPIC_MODEL='' role_run_model)
-            route=$(AGENTCTL_ROUTE='' route_resolve)
             src=${SOURCE:-$(awk -v h="$harness" '$1 == h {print $2; exit}' <<<"$sources")}
             [ -n "$src" ] || [ "$harness" != codex ] || src=codex
-            ROUTE_TRANSPORT='' ROUTE_MODEL_RAW='' ROUTE_MODEL_CLAUDE='' ROUTE_KEY_SOURCE='' ROUTE_PAYER=''
-            f=$(route_file "$route") && { . "$f" 2>/dev/null || true; }
+            run=$(agentctl-run resolve "$harness" "${ROLE:-}" "${MODEL:-}" "${ROUTE:-}") || run='{}'
+            # bounded: resolve prints one object of seven short fields
             jq -nc --arg name "$name" --arg enabled "${ENABLED:-yes}" --arg role "${ROLE:-}" \
-                --arg priority "$(kv_get PRIORITY <<<"$conf")" --arg harness "$harness" --arg model "$model" \
-                --arg route "$route" --arg source "$src" --arg desc "${DESCRIPTION:-}" \
-                --arg transport "$ROUTE_TRANSPORT" --arg rmodel "${ROUTE_MODEL_RAW:-$ROUTE_MODEL_CLAUDE}" \
-                --arg key "$ROUTE_KEY_SOURCE" --arg payer "$ROUTE_PAYER" --arg role_err "$role_err" '
+                --arg priority "$(kv_get PRIORITY <<<"$conf")" --arg harness "$harness" \
+                --arg source "$src" --arg desc "${DESCRIPTION:-}" --argjson run "$run" '
                 def n: if . == "" then null else . end;
                 {name: $name, enabled: ($enabled == "yes"), role: ($role | n), priority: ($priority | n),
-                 harness: $harness, model: ($model | n), route: $route, source: ($source | n),
-                 description: $desc, route_transport: ($transport | n), route_model: ($rmodel | n),
-                 route_key: ($key | n), route_payer: ($payer | n), role_error: ($role_err | n)}'
+                 harness: $harness, model: $run.model, route: $run.route, source: ($source | n),
+                 description: $desc, route_transport: $run.route_transport, route_model: $run.route_model,
+                 route_key: $run.route_key, route_payer: $run.route_payer, role_error: $run.role_error}'
         )
     done | jq -s .
 }
@@ -1210,7 +1190,7 @@ EOF
 # the retry. The template's Restart=on-failure is for the persistent runners, and its
 # 5-in-5-minutes cap misses a oneshot that fails slower than a minute, which then restarts
 # all night. A conf's RESTART=on-abnormal retries a run a signal killed, and only that.
-# 75 is a budget stop (lib/budget.sh): the runner reported BLOCKED, and a cap holding is not a
+# 75 is a budget stop (budget.rs): the runner reported BLOCKED, and a cap holding is not a
 # failed unit. A conf's START_LIMIT=off (an event runner, a .path unit starts it) drops the
 # template's 5-starts-in-5-minutes limit: a refused start would fail the unit and stop its .path.
 # RuntimeMaxSec is the hard cap (AGENTCTL_MAX_RUNTIME, a conf's MAX_RUNTIME): a run past it is
@@ -1386,7 +1366,7 @@ Usage:
   agentctl list --json           Each runner's priority, harness, model, route and source as JSON (the Costs tab's Consumers)
   agentctl status <name>         Detailed status for one agent
   agentctl skill <name>          The skill its conf names (SKILL=); --dangling lists those that name nothing
-  agentctl budget                Spend against each runner's caps today (lib/budget.sh)
+  agentctl budget                Spend against each runner's caps today (budget.rs)
   agentctl budget <n> raise <usd> [calls]  Lift <n>'s day cap (and hour cap) for the rest of today
   agentctl report [k=v ...]      Publish this runner's status (runner-side; see below)
   agentctl start <name> [--no-block] [-- args...]  Start agent (oneshot: run now; persistent: spawn; call: refused, its caller starts it); args are this run's, read by the runner (proof_start_args)
@@ -1425,23 +1405,20 @@ The status contract (what a headless runner publishes, and readers consume):
 EOF
 }
 
-# budget [<name> raise <usd> [calls]]: spend against each runner's caps (lib/budget.sh), or
-# lift one runner's caps for the rest of today. A raise adds to what is already raised today.
+# budget [<name> raise <usd> [calls]]: spend against each runner's caps (`agent-core budget`,
+# budget.rs), or lift one runner's caps for the rest of today. A raise adds to what is already
+# raised today.
 cmd_budget() {
-    local lib; lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib"
-    # shellcheck source=../src/agent-run/lib/calls.sh
-    . "$lib/calls.sh"
-    # shellcheck source=../src/agent-run/lib/budget.sh
-    . "$lib/budget.sh"
     if [ $# -gt 0 ]; then
-        local name="$1" usd="${3:-}" calls="${4:-0}" have hc
+        local name="$1" usd="${3:-}" calls="${4:-0}" have hc dir
         [ "${2:-}" = raise ] && [[ "$usd" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ "$calls" =~ ^[0-9]+$ ]] \
             || die "usage: agentctl budget <name> raise <usd> [calls]"
         [ -f "$CONFIG_DIR/$name.conf" ] || die "no such agent: $name"
-        read -r have hc < <(budget_raise "$name")
-        mkdir -p "$(budget_state "$name")"
+        read -r have hc < <(agent-core budget raise "$name")
+        dir="$(proof_state_dir)/$name"
+        mkdir -p "$dir"
         printf '%s %s %s\n' "$(date +%F)" "$(awk -v a="$have" -v b="$usd" 'BEGIN { print a + b }')" \
-            "$((hc + calls))" > "$(budget_state "$name")/budget-raise"
+            "$((hc + calls))" > "$dir/budget-raise"
         _budget_row "$name"
         return 0
     fi
@@ -1454,11 +1431,11 @@ cmd_budget() {
 # keys and no call today never calls a model, so it is left out.
 _budget_row() {
     local v=() usd hour day cap
-    mapfile -t v < <(AGENTCTL_CONF_DIR="$CONFIG_DIR" budget_conf "$1")
-    read -r usd hour < <(budget_spent "$1")
+    mapfile -t v < <(AGENTCTL_CONF_DIR="$CONFIG_DIR" agent-core budget conf "$1")
+    read -r usd hour < <(agent-core budget spent "$1")
     [ -n "${v[0]}${v[1]}${v[2]}" ] || [ "$usd" != 0 ] || [ "$hour" != 0 ] || return 0
-    read -r day cap < <(BUDGET_DAY_USD="${v[1]}" MAX_CALLS_HOUR="${v[2]}" budget_caps "$1")
-    printf '%-18s %8s %16s %12s\n' "$1" "\$${v[0]:-$BUDGET_DEFAULT_CALL_USD}" "\$$usd of \$$day" "$hour of $cap"
+    read -r day cap < <(BUDGET_DAY_USD="${v[1]}" MAX_CALLS_HOUR="${v[2]}" agent-core budget caps "$1")
+    printf '%-18s %8s %16s %12s\n' "$1" "\$$(AGENTCTL_NAME="$1" BUDGET_CALL_USD="${v[0]}" agent-core budget call-usd)" "\$$usd of \$$day" "$hour of $cap"
 }
 
 # ----------------------------------------------------------------------

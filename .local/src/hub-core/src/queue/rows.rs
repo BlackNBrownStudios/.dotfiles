@@ -44,8 +44,8 @@ impl Stuck {
         match self {
             Stuck::Stalled => "stalled",
             Stuck::NoSession => "no session",
-            Stuck::PrRed => "PR red, escalated",
-            Stuck::PrGreen => "PR green, escalated",
+            Stuck::PrRed => "PR red",
+            Stuck::PrGreen => "PR green",
         }
     }
 }

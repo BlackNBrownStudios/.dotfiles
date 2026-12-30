@@ -147,11 +147,11 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/queue/admit.rs` | `board_hold` | branch | a trainee item waits on no gate | item_match | keep |
 | `.local/src/fleet/src/queue/admit.rs` | `row_guard` | branch | --row refuses a trainee origin | item_match | keep |
 | `.local/src/fleet/src/queue/handverbs.rs` | `claim_locked` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
-| `.local/src/agent-run/agentctl-run` | `(top)` | branch | a call context outside claude needs a role | - | keep |
-| `.local/src/agent-run/lib/role.sh` | `role_family_of` | name | a model id with codex or luna is the openai family | - | keep |
-| `.local/src/agent-run/lib/route.sh` | `route_apply` | branch | an openai-native route is the Codex CLI's own login | harnesses | keep |
-| `.local/src/agent-run/lib/route.sh` | `route_load` | name | the route fields name the claude, raw and opencode models | - | keep |
-| `.local/src/agent-run/lib/route.sh` | `route_resolve` | branch | a codex harness defaults to the chatgpt route, agy to antigravity | harnesses | keep |
+| `.local/src/fleet/src/run/mod.rs` | `run` | branch | a call context outside claude needs a role | - | keep |
+| `.local/src/fleet/src/run/role.rs` | `family_of` | name | a model id with codex or luna is the openai family | - | keep |
+| `.local/src/fleet/src/run/route.rs` | `apply` | branch | an openai-native route is the Codex CLI's own login | harnesses | keep |
+| `.local/src/fleet/src/run/route.rs` | `load` | name | the route fields name the claude, raw and opencode models | - | keep |
+| `.local/src/fleet/src/run/route.rs` | `resolve` | branch | a codex harness defaults to the chatgpt route, agy to antigravity | harnesses | keep |
 | `.local/src/fleet/src/sandbox.rs` | `codex_flags` | owner | the codex flags and permission profile for a lane sandbox | - | keep |
 | `.local/src/fleet/src/sandbox.rs` | `codex_refusal` | owner | what a codex sandbox cannot hold | - | keep |
 | `.local/src/fleet/src/sandbox.rs` | `agy_settings` | owner | the agy settings for a lane sandbox | - | keep |

@@ -677,7 +677,7 @@ impl App {
             None => self.reading("agent-queue"),
             Some(q) => {
                 let rail = self.rail(q, now);
-                let (l, at) = queuetab::page(
+                let (mut l, at) = queuetab::page(
                     q,
                     &self.qv,
                     self.candidates.as_ref(),
@@ -691,6 +691,7 @@ impl App {
                     w,
                     win,
                 );
+                l.extend(queuetab::stats(&self.flow_stats(q, now), self.p, w));
                 (l, at.map(|a| ("", a)).into_iter().collect())
             }
         }

@@ -90,7 +90,7 @@ session_launches() {
     '\b(exec|command)[[:space:]]+"?claude"?([[:space:]]|$)|"claude -r' \
     -- . ':!*.md' ':!tests/**' ':!**/tests/**') \
     | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//|echo )' \
-    | grep -vE '^(\.ai-rc|\.local/bin/(claude-acct|claude-lazer)|\.local/src/agent-run/harnesses/claude\.sh):'
+    | grep -vE '^(\.ai-rc|\.local/bin/(claude-acct|claude-lazer)|\.local/src/fleet/src/run/harness/claude\.rs):'
 }
 
 @test "every claude session start goes through claude-acct run or agentctl-run" {
@@ -141,10 +141,10 @@ exec claude "$@"
 
 @test "only agent-run's own harnesses may call a model's HTTP API (negative control)" {
   local d="$BATS_TEST_TMPDIR/fixture"
-  mkdir -p "$d/src/agent-run/harnesses" "$d/src/agent-run/lib"
-  printf '#!/bin/sh\ncurl -s "${LLM_BASE_URL%%/}/chat/completions" -d @-\n' > "$d/src/agent-run/harnesses/raw.sh"
-  cp "$d/src/agent-run/harnesses/raw.sh" "$d/src/agent-run/lib/sneak.sh"
+  mkdir -p "$d/src/fleet/src/run/harness"
+  printf '#!/bin/sh\ncurl -s "${LLM_BASE_URL%%/}/chat/completions" -d @-\n' > "$d/src/fleet/src/run/harness/raw.sh"
+  cp "$d/src/fleet/src/run/harness/raw.sh" "$d/src/fleet/src/run/sneak.sh"
   run headless_launches "$d"
-  assert_line --partial 'lib/sneak.sh:2:'
-  refute_output --partial 'harnesses/raw.sh'
+  assert_line --partial 'run/sneak.sh:2:'
+  refute_output --partial 'harness/raw.sh'
 }
