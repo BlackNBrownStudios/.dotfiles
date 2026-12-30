@@ -1,6 +1,7 @@
 //! The relative link stow writes (stow-link.sh) and the crate links of `.local/bin` (crate-links.sh).
 
 use super::{basename, dirname, is_link, link_text, phys_dir};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -113,16 +114,17 @@ pub fn crate_borrow(from: &Path, to: &Path) -> bool {
             all = false;
             continue;
         }
-        // Through a temp name and a rename, so a binary a process still runs is replaced, never
+        // Through the one temp-and-rename, so a binary a process still runs is replaced, never
         // written into.
-        let tmp = PathBuf::from(format!("{}.borrow.{}", built.display(), std::process::id()));
         let copied = built
             .parent()
             .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-            && std::fs::copy(&src, &tmp).is_ok()
-            && std::fs::rename(&tmp, &built).is_ok();
+            && std::fs::read(&src).is_ok_and(|bytes| {
+                let mode =
+                    std::fs::metadata(&src).map_or(0o755, |m| m.permissions().mode() & 0o7777);
+                agent_core::files::replace_mode(&built, &bytes, mode).is_ok()
+            });
         if !copied {
-            let _ = std::fs::remove_file(&tmp);
             eprintln!("crate_borrow: {name}: could not copy {}", src.display());
             all = false;
             continue;
