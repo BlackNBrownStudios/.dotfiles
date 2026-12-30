@@ -29,15 +29,12 @@ pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 pub const PAUSE_WANT: &str = "notes-pause-want";
 /// The per-project pause: a person at a terminal.
 pub const PAUSE_PERSON: &str = "notes-pause-person";
-/// The per-project pause: agent-queue's story row of an item already started.
-pub const PAUSE_STORY: &str = "notes-pause-story";
-/// The per-project pause: a plan's phase row, whose plan is already approved.
-pub const PAUSE_PLAN: &str = "notes-pause-plan";
+/// The per-project pause: a row that continues work already under way: a follow-up of a live queue
+/// item, a plan's phase, agent-queue's story row, or the rows `ptask split` writes in place of a row.
+pub const CONTINUE: &str = "notes-continue";
 /// The per-project pause: a row whose `#why/` is a reason at level urgent, a fault happening now. A
 /// `#why/` at high still waits.
 pub const PAUSE_URGENT: &str = "notes-pause-urgent";
-/// The per-project pause: the rows `ptask split` writes in place of a board row.
-pub const PAUSE_SPLIT: &str = "notes-pause-split";
 /// The cause door: a plan's phase row, which its plan owns.
 pub const CAUSE_PLAN: &str = "notes-cause-plan";
 /// The cause door: agent-queue's story row, which its item owns.
@@ -106,10 +103,8 @@ mod tests {
             GATE_HAND_TOOL,
             PAUSE_WANT,
             PAUSE_PERSON,
-            PAUSE_STORY,
-            PAUSE_PLAN,
+            CONTINUE,
             PAUSE_URGENT,
-            PAUSE_SPLIT,
             CAUSE_PLAN,
             CAUSE_STORY,
             CAUSE_ASK,
