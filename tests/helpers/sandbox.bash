@@ -29,14 +29,15 @@ source_untraced() {
   eval "$_su_trap"
 }
 
-FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
+# fleet-view, the built binary (CI builds the workspace before the bats tiers).
+FLEET="$REPO_ROOT/.local/src/target/release/fleet-view"
 STATUS_BIN="$REPO_ROOT/.local/bin/claude-status"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
 AGENT_ASK="$REPO_ROOT/.local/bin/agent-ask"
 ASK_RESUME="$REPO_ROOT/.local/bin/ask-resume"
 # The headless version roll (agentctl-wave-roll and the release runbook call it).
 NOTES_ROLL="$REPO_ROOT/.local/bin/notes-roll"
-# The REAL agentctl, by path. `agentctl` on PATH is a stub (fleet.sh's mutation verbs are
+# The REAL agentctl, by path. `agentctl` on PATH is a stub (fleet-view's mutation verbs are
 # asserted through it), so a test of agentctl's own contract must not go through PATH.
 AGENTCTL_BIN="$REPO_ROOT/.local/bin/agentctl"
 # The shared lab-feed parser, same reason again. Its other consumer lives in the private
@@ -422,7 +423,7 @@ sandbox_fixture() {
 
 # sandbox_deployed -> the deployed lib links and the agentctl and watch state roots
 sandbox_deployed() {
-  # fleet.sh's four data roots. They already default under $HOME, so the HOME redirect in sandbox_home
+  # fleet-view's four data roots. They already default under $HOME, so the HOME redirect in sandbox_home
   # relocates them for free; they are exported explicitly anyway so a test can point
   # one at an empty dir to exercise the "nothing here" branch without touching the others.
   # Mirror the DEPLOYED lib path. Several subjects source ~/.local/lib/*.sh directly
@@ -508,7 +509,7 @@ sandbox_init() {
 }
 
 # seed_runner <name> [activity-line]
-# A runner exists because its .conf exists — that is the whole roster contract fleet.sh
+# A runner exists because its .conf exists — that is the whole roster contract fleet-view
 # enforces, so seeding one is exactly "drop a conf in".
 seed_runner() {
   local name="$1" activity="${2:-}"

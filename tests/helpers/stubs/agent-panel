@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stub for the `agent-panel` Rust binary.
 #
-# fleet.sh consumes two subcommands -- `agent-panel list`, whose contract is
+# fleet-view consumes two subcommands -- `agent-panel list`, whose contract is
 # `target<TAB>glyph<TAB>project<TAB>summary` with target `<server>/<session>:<window>`,
 # one live Claude pane per line, and `agent-panel jump <target>`. Serving that
 # from a fixture lets the "agents in OTHER sessions" filter be tested deterministically:

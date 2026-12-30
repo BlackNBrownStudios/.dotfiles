@@ -71,6 +71,24 @@ clean_week() { local d; for d in 25 26 27 28 29 30 31; do cost_day "2025-12-$d" 
   assert_output --partial 'opus main reply 9.0 cents (baseline 0 days)'
 }
 
+@test "check --cost: a day one lane trips stays a clean day for the family's other lanes (ar-11819)" {
+  local d
+  for d in 23 24 25; do cost_day "2025-12-$d" claude-opus-5-5 5 0 2.5 200; done
+  for d in 26 27 28 29 30 31; do cost_day "2025-12-$d" claude-opus-5-5 5 0 5; done
+  cost_day 2026-01-01 claude-opus-5-5 5 0 2.5
+  run "$AU" tokens check --cost
+  assert_success
+  assert_output --partial 'opus main reply 5.0 cents against 5.0 cents on clean days (+0%)'
+}
+
+@test "check --cost: one dear task of a model the family rarely ran does not move its median (ar-11819)" {
+  clean_week; cost_day 2026-01-01 claude-opus-5-5 5 0 2.5
+  jq '.landed_tasks += [{model: "claude-opus-5-6", size: "s", tasks: 1, median_usd: 30}]' "$TOKENS_DIR/2026-01-01.json" > "$HOME/t" && mv "$HOME/t" "$TOKENS_DIR/2026-01-01.json"
+  run "$AU" tokens check --cost
+  assert_success
+  assert_output --partial 'opus size s landed task $2.50 against $2.50 on clean days (+0%)'
+}
+
 @test "check --cost: too few replies or tasks are not compared, and the tasks say so" {
   clean_week; cost_day 2026-01-01 claude-opus-5-5 50 90 50 299 14
   run "$AU" tokens check --cost

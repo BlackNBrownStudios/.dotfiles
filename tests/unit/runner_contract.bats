@@ -19,46 +19,6 @@ setup() {
   sandbox_init basic
 }
 
-# ── the glyph precedence ─────────────────────────────────────────────────────
-
-# render_runner <reported-state> <systemd-ActiveState> -> the glyph fleet.sh would pick
-#
-# Lifted from fleet.sh's precedence chain rather than driving the whole function, which
-# would need a systemd. The assertion is about which source WINS, not about formatting.
-_glyph_for() {
-  local r_state="$1" state="$2"
-  local G_ATTN='!' G_BUSY='~' G_IDLE='.' rc=0
-  if [ "$r_state" = blocked ] || [ "$r_state" = error ]; then echo "$G_ATTN"
-  elif [ "$r_state" = working ]; then echo "$G_BUSY"
-  elif [ "$state" = active ]; then echo "$G_BUSY"
-  elif [ -n "$rc" ] && [ "$rc" != 0 ]; then echo "$G_ATTN"
-  else echo "$G_IDLE"
-  fi
-}
-
-@test "a runner reporting working shows busy even when its unit is inactive" {
-  # A runner that detaches with setsid leaves its unit inactive for the whole pass. The
-  # contract says working, so the glyph must too, not dim-idle.
-  assert_equal "$(_glyph_for working inactive)" '~'
-}
-
-@test "blocked and error still outrank the unit state" {
-  assert_equal "$(_glyph_for blocked active)" '!'
-  assert_equal "$(_glyph_for error active)" '!'
-}
-
-@test "a runner that reports nothing still falls back to the unit state" {
-  # Adoption is per-runner, never a flag day - a non-adopter must keep working.
-  assert_equal "$(_glyph_for '' active)" '~'
-  assert_equal "$(_glyph_for '' inactive)" '.'
-}
-
-@test "fleet.sh actually contains the working branch" {
-  # The helper above is a model of the real chain; this pins the real chain to it.
-  run grep -F 'r_state" = working' "$FLEET"
-  assert_success
-}
-
 # ── one launcher ─────────────────────────────────────────────────────────────
 #
 # agentctl-run is the only headless claude entry: it applies the role, the route and

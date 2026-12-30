@@ -164,9 +164,11 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
     let scored = repo.and_then(|n| file?.repo(n));
     let cases: &[flake_read::Entry] = scored.map_or(&[], |s| &s.cases);
     let view = View::new::<flake_read::Entry>(&q.fq, &q.fs, &q.fsort, &q.fdir);
-    let (mut rows, mut table) = view.summary(cases);
-    let page = q.fpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("quarantine"));
+    let (rows, table) = view.shown_page(
+        cases,
+        q.fpg.parse().unwrap_or(1),
+        layout::page_rows("quarantine"),
+    );
     Flake {
         repo: repo
             .and_then(|n| file?.repos.keys().find(|k| k.eq_ignore_ascii_case(n)))
@@ -188,9 +190,11 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
 fn held(b: &Builds, q: &Query) -> Option<Section> {
     let entries = quarantine::entries(&b.quarantine);
     let view = View::new::<Entry>(&q.qq, &q.qs, &q.qsort, &q.qdir);
-    let (mut rows, mut table) = view.summary(&entries);
-    let page = q.qpg.parse().unwrap_or(1);
-    table::page(&mut rows, &mut table, page, layout::page_rows("quarantine"));
+    let (rows, table) = view.shown_page(
+        &entries,
+        q.qpg.parse().unwrap_or(1),
+        layout::page_rows("quarantine"),
+    );
     page_quarantine::section(&b.quarantine, b.quarantine_error.as_ref(), &rows, table)
 }
 
