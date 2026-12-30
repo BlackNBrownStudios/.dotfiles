@@ -255,6 +255,25 @@ mod tests {
         ])
     }
 
+    /// A merged alert fix whose close stamped its rule's 1h window (redclose.rs alert_clears) stands past the 30m
+    /// patience a merge alone gets, until the window plus that patience has passed (ar-12512).
+    #[test]
+    fn an_alert_rules_window_stamped_at_the_close_holds_past_the_patience() {
+        let stamped = |ago: i64| {
+            let mut i = closed(ago, "abc", Some(3600 - ago));
+            i.put("proves_run", Value::Str(utc_z(NOW + 3600 - ago)));
+            i
+        };
+        for (item, tries, why) in [
+            (stamped(1860), -1, "the window, at 31m"),
+            (closed(1860, "abc", None), 1, "no stamp, at 31m"),
+            (stamped(5460), 1, "the window and the patience past"),
+        ] {
+            assert_eq!(cause().tries(&[&item]), tries, "{why}");
+            assert_eq!(cause().proving(&[&item]), tries < 0, "{why}");
+        }
+    }
+
     #[test]
     fn a_closed_fix_stands_until_its_patience_past_its_proves_at() {
         for (item, tries, proving, why) in [
@@ -278,12 +297,6 @@ mod tests {
                 "just merged: held, its row kept",
             ),
             (closed(7200, "abc", None), 1, false, "merged, no proves_at"),
-            (
-                closed(1860, "abc", None),
-                1,
-                false,
-                "merged, no proves_at, past its 30m patience",
-            ),
             (closed(90000, "abc", Some(86400)), 1, false, "past the most"),
             (closed(7200, "", Some(3600)), -1, true, "a fix with no PR"),
             (closed(60, "", None), 1, false, "closed with no fix"),
@@ -291,12 +304,10 @@ mod tests {
             assert_eq!(cause().tries(&[&item]), tries, "{why}");
             assert_eq!(cause().proving(&[&item]), proving, "{why}");
         }
-        // With a time stamped beside it, a proves_at counts up to `longest` after the close, its fixer's own later than
-        // that run too. An alert rule's 1h window stamped at the close holds past the 30m patience (ar-12512).
+        // With a CronJob's run stamped beside it, a proves_at counts up to `longest` after the close, its fixer's own
+        // later than that run too.
         const DAY: i64 = 86400;
         for (ago, proves, run, tries, why) in [
-            (1860, 1740, 1740, -1, "an alert rule's 1h window, at 31m"),
-            (5460, -1860, -1860, 1, "an alert rule's 1h window, aged out"),
             (2 * DAY, DAY, DAY, -1, "the job's run"),
             (2 * DAY, 5 * DAY, 38 - 2 * DAY, -1, "its fixer's, later"),
             (2 * DAY, -3600, DAY, 1, "its fixer's, earlier"),

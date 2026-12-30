@@ -1069,10 +1069,7 @@ mod tests {
         let p = fake(&[], &[("prom", 0, NO_SERIES), ("rules ", 0, OOM_RULES)]);
         let title = "fix(telemetry): CoreHostRoom asus-laptop firing reason=oom";
         let hour = clock::utc_z(NOW + 3600);
-        assert_eq!(
-            close_run(&alert(title, "abc"), &p, NOW),
-            (hour, None)
-        );
+        assert_eq!(close_run(&alert(title, "abc"), &p, NOW), (hour, None));
         assert_eq!(p.calls.borrow().last().unwrap(), "rules CoreHostRoom");
         // The longest window of the rule named, not of its neighbours; one with none stamps nothing.
         let disk = "fix(telemetry): CoreHostDisk asus-laptop firing";
