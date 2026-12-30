@@ -606,71 +606,59 @@ fn plant_item(h: &Home, state: &str, slug: &str) {
     .unwrap();
 }
 
+/// Six unrelated faults at high, so no row twins another and the evidence gate passes each: only the
+/// pause decides them.
+const FAULTS: [&str; 6] = [
+    "fix(a1): the export drops its last page #high #why/runtime-fault #size/s",
+    "fix(a2): the lobby timer skips a second #high #why/runtime-fault #size/s",
+    "fix(a3): a reaped item restarts twice #high #why/runtime-fault #size/s",
+    "fix(a4): the sync log grows unbounded #high #why/runtime-fault #size/s",
+    "fix(a5): the theme switch loses its accent #high #why/runtime-fault #size/s",
+    "fix(a6): the dock badge never clears #high #why/runtime-fault #size/s",
+];
+
+/// `row`'s title as the board shows it.
+fn title(row: &str) -> &str {
+    row.split(": ")
+        .nth(1)
+        .and_then(|t| t.split(" #").next())
+        .unwrap()
+}
+
 #[test]
 fn on_a_paused_board_a_live_items_follow_up_files_and_a_new_want_still_waits() {
     let h = Home::new();
     h.pause();
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let done_today = format!("done/{today}");
-    for (state, slug) in [
+    let done_today = format!("done/{}", chrono::Local::now().format("%Y-%m-%d"));
+    let items = [
         ("running", "dm-10"),
         ("review", "dm-11"),
         (done_today.as_str(), "dm-12"),
-    ] {
+        ("done/2020-01-01", "dm-13"),
+    ];
+    for (state, slug) in items {
         plant_item(&h, state, slug);
     }
-    plant_item(&h, "done/2020-01-01", "dm-13");
     let queue = h.0.join(".agent/queue").to_string_lossy().to_string();
-    // A runtime fault at high passes the evidence gate, so only the pause decides it.
-    // Six unrelated faults, so no row twins another.
-    let what = |n: &str| match n {
-        "1" => "the export drops its last page",
-        "2" => "the lobby timer skips a second",
-        "3" => "a reaped item restarts twice",
-        "4" => "the sync log grows unbounded",
-        "5" => "the theme switch loses its accent",
-        _ => "the dock badge never clears",
-    };
-    let row = |n: &str| format!("fix(a{n}): {} #high #why/runtime-fault #size/s", what(n));
+    let q = ("AGENT_QUEUE_DIR", queue.as_str());
     // A follow-up of an item running, in review or landed today continues work under way:
     // `notes-continue` passes it, the item read off the writer.
-    for (n, item) in [("1", "dm-10"), ("2", "dm-11"), ("3", "dm-12")] {
-        let env = [
-            ("AGENT_QUEUE_ITEM", item),
-            ("AGENT_QUEUE_DIR", queue.as_str()),
-            TRIAGE_OFF,
-        ];
-        ok(&h.add(&env, &[], &row(n)));
-        assert!(h.tasks().contains(what(n)), "{item}: {}", h.tasks());
+    for (row, item) in FAULTS.iter().zip(["dm-10", "dm-11", "dm-12"]) {
+        ok(&h.add(&[("AGENT_QUEUE_ITEM", item), q, TRIAGE_OFF], &[], row));
+        assert!(h.tasks().contains(title(row)), "{item}: {}", h.tasks());
     }
     // NEGATIVE CONTROLS: an item done before today, an item the queue does not hold, and a session
     // with no item each file a new want, which the pause still holds.
-    for (n, env) in [
-        (
-            "4",
-            vec![
-                ("AGENT_QUEUE_ITEM", "dm-13"),
-                ("AGENT_QUEUE_DIR", queue.as_str()),
-                TRIAGE_OFF,
-            ],
-        ),
-        (
-            "5",
-            vec![
-                ("AGENT_QUEUE_ITEM", "dm-99"),
-                ("AGENT_QUEUE_DIR", queue.as_str()),
-                TRIAGE_OFF,
-            ],
-        ),
-        (
-            "6",
-            vec![SESSION[0], ("AGENT_QUEUE_DIR", queue.as_str()), TRIAGE_OFF],
-        ),
-    ] {
-        let o = h.add(&env, &[], &row(n));
+    let writers = [
+        [("AGENT_QUEUE_ITEM", "dm-13"), q, TRIAGE_OFF],
+        [("AGENT_QUEUE_ITEM", "dm-99"), q, TRIAGE_OFF],
+        [SESSION[0], q, TRIAGE_OFF],
+    ];
+    for (row, env) in FAULTS[3..].iter().zip(writers) {
+        let o = h.add(&env, &[], row);
         let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(o.status.code(), Some(6), "{n}: {err}");
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
         assert!(err.contains("paused for intake"), "{err}");
-        assert!(!h.tasks().contains(what(n)), "{}", h.tasks());
+        assert!(!h.tasks().contains(title(row)), "{}", h.tasks());
     }
 }

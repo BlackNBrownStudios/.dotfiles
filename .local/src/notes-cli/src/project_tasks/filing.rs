@@ -32,31 +32,6 @@ pub(crate) fn carried_origin(text: &str) -> Option<&'static str> {
         .find(|o| tags.iter().any(|t| t.strip_prefix("origin/") == Some(*o)))
 }
 
-/// Whether a row continues work already under way, so a paused board takes it while
-/// `notes-continue` is on: a carried origin's row (a plan's phase, agent-queue's story row of an item
-/// already started), or a follow-up of a live queue item. `from` is the item notes read off the
-/// writer (the derived caller's, or the `#from/` notes stamped first on its outbox line), never a tag
-/// the caller typed. The rows `ptask split` writes pass by the same row (split.rs).
-fn continues(origin: Option<&str>, from: Option<&str>) -> bool {
-    admission::exempt(admission::CONTINUE)
-        && (origin.is_some_and(|o| CARRIED_ORIGINS.contains(&o))
-            || from.is_some_and(|f| {
-                let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
-                live_item(&queue, f, &fleet::clock::today())
-            }))
-}
-
-/// Whether item `slug` of the queue at `queue` is live: queued, running or in review, or finished on
-/// `day` (its done day dir), since a session files its follow-up as its item lands. A slug that names
-/// no item (a session id, a runner's name) is none.
-fn live_item(queue: &Path, slug: &str, day: &str) -> bool {
-    use fleet::queue::store;
-    !slug.is_empty()
-        && !slug.contains('/')
-        && (!store::active_copies(queue, slug).is_empty()
-            || !store::slug_files(slug, &[queue.join("done").join(day)]).is_empty())
-}
-
 /// Refuse a caller's `#origin/plan` or `#origin/agent-queue`: only [`inbox_followup`] writes the
 /// tag, for a writer it vouched, so no line a caller types (`ptask add`, `outbox add`) can forge
 /// the gate and pause skip a carried line gets when triage files it ([`followup_refusal`]).
@@ -1476,37 +1451,4 @@ pub(super) fn next_id_n(proj_dir: &Path, code: &str) -> u64 {
         }
     }
     max + 1
-}
-
-#[cfg(test)]
-mod continue_tests {
-    use super::*;
-
-    #[test]
-    fn a_live_item_is_active_or_done_that_day_and_a_writer_name_is_none() {
-        let q = std::env::temp_dir().join(format!("notes-continue-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&q);
-        let put = |dir: &str, slug: &str| {
-            let d = q.join(dir);
-            fs::create_dir_all(&d).unwrap();
-            let f = d.join(format!("20261201-100000-{slug}.md"));
-            fs::write(f, format!("slug: {slug}\n---\n")).unwrap();
-        };
-        put("queued", "ar-1");
-        put("running", "ar-2");
-        put("review", "ar-3");
-        put("done/2026-12-30", "ar-4");
-        put("done/2026-12-29", "ar-5");
-        // `x-ar-6`'s file name holds `ar-6`, but its header names another item.
-        put("running", "x-ar-6");
-        for slug in ["ar-1", "ar-2", "ar-3", "ar-4"] {
-            assert!(live_item(&q, slug, "2026-12-30"), "{slug}");
-        }
-        // NEGATIVE CONTROLS: done the day before, a slug the header does not name, no item, a
-        // session id, a path.
-        for slug in ["ar-5", "ar-6", "ar-9", "abcdef0123456789", "", "../ar-2"] {
-            assert!(!live_item(&q, slug, "2026-12-30"), "{slug}");
-        }
-        let _ = fs::remove_dir_all(&q);
-    }
 }
