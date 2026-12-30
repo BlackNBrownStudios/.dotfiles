@@ -1,7 +1,7 @@
 //! judge-eval, all of it: the scoring itself (a bare call, lanes, `--all`, `--any-prompt`,
 //! `--days N`, `--json`), `kpi [--json]`, `prompts [lane|--all]` (prompts.rs), `calls <lane>...`,
 //! what a run off a lease holder or a peer reads of this machine's calls over ssh, and the answer
-//! judge's `log`, `cells` and `promote` (ask.rs). `--help` prints `usage.txt`. [`report_json`] and
+//! judge's `log`, `cells` and `promote` (ask.rs). `--help` prints `help.txt`. [`report_json`] and
 //! [`prompts_page`] are what hub-core reads in process.
 
 use super::collect::{collect, registry};
@@ -11,7 +11,7 @@ use crate::call::{answer, say};
 use crate::json::Value;
 
 /// What `--help` prints.
-const USAGE: &str = include_str!("usage.txt");
+const HELP: &str = include_str!("help.txt");
 /// The wrong answers a lane lists.
 const MISSES: usize = 10; // mechanism: a display length, the list the report prints
 /// Verdicts one read carries to the dashboards: about a week of asks, so a filter still has rows.
@@ -24,7 +24,7 @@ const SETTLE_H: f64 = 48.0; // mechanism: the truth's definition, judges.md's 48
 pub fn main(args: &[String]) -> i32 {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("-h" | "--help") => print(USAGE),
+        Some("-h" | "--help") => print(HELP),
         Some("prompts") => super::prompts::run(rest),
         Some("calls") => calls(rest),
         Some("kpi") => kpi(rest),

@@ -263,36 +263,51 @@ fn statuses(
         let b = bar(c);
         o.put("bar", b.map_or(Value::Null, Value::Num));
         o.put("demoted", Value::Bool(demoted.contains(&format!("{ty}@{level}"))));
-        let plo = c.at("precision_lo").text();
         let (status, why) = if hard.contains(&ty) {
             ("held", "a hard stop: the human answers it by rule".to_string())
-        } else if let Some(b) = b.filter(|_| !under(c)) {
-            if narrow.is_empty() {
-                let n = crate::json::num(scored(c));
-                ("candidate", format!("low bound {plo}% past the {}% bar over {n} scored", crate::json::num(b)))
-            } else {
-                let open: Vec<String> = narrow
-                    .iter()
-                    .map(|n| match bar(n) {
-                        None => format!("{} (no bar)", n.at("level").text()),
-                        Some(_) => format!("{} (low bound {}%)", n.at("level").text(), n.at("precision_lo").text()),
-                    })
-                    .collect();
-                ("held", format!("the row would also open {}, under its bar", open.join(", ")))
-            }
-        } else if b.is_none() {
-            ("held", format!("no bar for {level}: only the human promotes it"))
-        } else if scored(c) == 0.0 {
-            ("below", "no scored answers yet".to_string())
         } else {
-            let b = crate::json::num(b.unwrap_or(0.0));
-            ("below", format!("low bound {plo}% under the {b}% bar"))
+            judged(c, b, under(c), &narrow, &bar)
         };
         o.put("status", Value::Str(status.into()));
         o.put("why", Value::Str(why));
         out.push(o);
     }
     out
+}
+
+/// A cell's status and why when it is no hard stop: `b` its bar, `under` whether it sits under it,
+/// `narrow` the narrower shadow cells of its type that are under theirs.
+fn judged(
+    c: &Value,
+    b: Option<f64>,
+    under: bool,
+    narrow: &[&&Value],
+    bar: &dyn Fn(&Value) -> Option<f64>,
+) -> (&'static str, String) {
+    let plo = c.at("precision_lo").text();
+    let level = c.at("level").text();
+    if let Some(b) = b.filter(|_| !under) {
+        if narrow.is_empty() {
+            let n = crate::json::num(scored(c));
+            ("candidate", format!("low bound {plo}% past the {}% bar over {n} scored", crate::json::num(b)))
+        } else {
+            let open: Vec<String> = narrow
+                .iter()
+                .map(|n| match bar(n) {
+                    None => format!("{} (no bar)", n.at("level").text()),
+                    Some(_) => format!("{} (low bound {}%)", n.at("level").text(), n.at("precision_lo").text()),
+                })
+                .collect();
+            ("held", format!("the row would also open {}, under its bar", open.join(", ")))
+        }
+    } else if b.is_none() {
+        ("held", format!("no bar for {level}: only the human promotes it"))
+    } else if scored(c) == 0.0 {
+        ("below", "no scored answers yet".to_string())
+    } else {
+        let b = crate::json::num(b.unwrap_or(0.0));
+        ("below", format!("low bound {plo}% under the {b}% bar"))
+    }
 }
 
 /// The cells already asked, `<type>@<level>`: a promotion ask pending, or answered or closed inside
