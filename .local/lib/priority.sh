@@ -77,3 +77,4 @@ prio_text_word() {
   [[ " $1 " =~ [[:space:]]"#$w"[[:space:]] ]] && echo "$w"
   return 0
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

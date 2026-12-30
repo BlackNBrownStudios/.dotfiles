@@ -5,17 +5,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{capped, crates, last_line, merged, resolve, secs, units, Ctx};
+use super::{capped, crates, last_line, merged, resolve, units, Ctx};
 
 /// A guard on a hung deploy check, never a budget.
-fn check_secs() -> u64 {
-    secs("DOTFILES_AUTOPULL_CHECK_SECS", 600) // mechanism: a guard on a hung deploy check
-}
+const CHECK_SECS: u64 = 600; // mechanism: a guard on a hung deploy check
 
 /// A guard on a wedged tmux server, which holds its socket and never answers.
-fn tmux_secs() -> u64 {
-    secs("DOTFILES_AUTOPULL_TMUX_SECS", 10) // mechanism: a guard on a wedged tmux server
-}
+const TMUX_SECS: u64 = 10; // mechanism: a guard on a wedged tmux server
 
 /// One line per stdin line, "<built path>[<TAB><the copy that runs>]" (notes runs a published copy,
 /// which the bash's notes_live finds): one line per unit restarted and per pane respawned. A failed
@@ -58,7 +54,7 @@ fn deploy_check(c: &Ctx, krate: &Path) {
         return;
     }
     let shown = check.to_string_lossy().into_owned();
-    let (rc, out) = merged(&mut capped(check_secs(), &shown, &[]));
+    let (rc, out) = merged(&mut capped(CHECK_SECS, &shown, &[]));
     if rc == 0 {
         c.announce(&format!("~: {}", last_line(&out)));
     } else {
@@ -158,7 +154,7 @@ fn panes(c: &Ctx, runs: &[String]) {
         co: co.to_string_lossy().into_owned(),
         want,
     };
-    let tsecs = tmux_secs();
+    let tsecs = TMUX_SECS;
     let tmux = |srv: &str, args: &[&str]| {
         let mut a = vec!["-L", srv];
         a.extend_from_slice(args);

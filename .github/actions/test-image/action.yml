@@ -35,6 +35,11 @@ inputs:
   tmux:
     description: TMUX_REF for the image; empty is tests/docker.sh's default
     default: ''
+  path:
+    description: >-
+      The tree whose tests/docker.sh names and builds the image: '.' (the checkout) by default, the
+      merge base's copy for fail-before's base image (tests.yml, ar-11846)
+    default: '.'
   registry:
     description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
     default: ''
@@ -50,6 +55,7 @@ runs:
   steps:
     - id: tag
       shell: bash
+      working-directory: ${{ inputs.path }}
       env:
         TMUX_REF: ${{ inputs.tmux }}
         SEED: ${{ inputs.seed }}
@@ -132,7 +138,7 @@ runs:
     # then pushes. A pool pod's load never reaches here: the reg step ended it.
     - id: cache
       if: steps.tag.outputs.present != 'true' && steps.reg.outputs.pulled != 'true' && inputs.seed != 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/test-image.tar
         key: test-image-${{ steps.tag.outputs.tag }}-${{ steps.tag.outputs.week }}
@@ -152,6 +158,7 @@ runs:
     - id: build
       if: steps.tag.outputs.present != 'true' && steps.reg.outputs.pulled != 'true' && steps.cache.outputs.cache-hit != 'true' && (inputs.seed != 'true' || steps.reg.outputs.login == 'true')
       shell: bash
+      working-directory: ${{ inputs.path }}
       env:
         TMUX_REF: ${{ inputs.tmux }}
         TAG: ${{ steps.tag.outputs.tag }}
@@ -186,7 +193,7 @@ runs:
         TAG: ${{ steps.tag.outputs.tag }}
       run: docker save -o "$RUNNER_TEMP/test-image.tar" "$TAG"
     - if: steps.save.outcome == 'success'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/test-image.tar
         key: test-image-${{ steps.tag.outputs.tag }}-${{ steps.tag.outputs.week }}

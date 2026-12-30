@@ -44,8 +44,6 @@ case "$1 $2" in
     if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else echo '0123456789abcdef MERGEABLE'; fi ;;
   # the base...head pair so_gh_pr_files diffs when GitHub cannot render the diff
   *baseRefOid,headRefOid*) printf '{"baseRefOid":"5eedbase5eedbase","headRefOid":"0123456789abcdef"}' | jq -r "${@: -1}" || exit 1 ;;
-  # sup.json: the PR --supersedes names, its state, head, body and open time (closed, its body naming ship, by default)
-  *state,headRefOid,body,createdAt*) { cat "$NOTES_FIXTURE/sup.json" 2>/dev/null || echo '{"state":"CLOSED","headRefOid":"5eed","body":"Item: ship","createdAt":"2026-11-11T03:00:00Z"}'; } | jq -r "${@: -1}" || exit 1 ;;
   # merged.at: when the PR merged
   *'--json mergedAt '*) cat "$NOTES_FIXTURE/merged.at" 2>/dev/null || echo 2026-11-11T08:39:08Z ;;
   *headRefOid*)
@@ -79,10 +77,8 @@ case "$1 $2" in
   jq -c --arg s "$st" --arg c "$cx" --arg d "$ds" '[{state: $s, context: $c, description: $d}] + .' <<<"$(cat "$NOTES_FIXTURE/review.json" 2>/dev/null || echo '[]')" >"$NOTES_FIXTURE/review.json.new"
   mv "$NOTES_FIXTURE/review.json.new" "$NOTES_FIXTURE/review.json"
   echo '{}' ;;
-# files: the PR's changed paths, one a line (none when absent); files.fail: the call fails;
-# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout)
+# files: the PR's changed paths, one a line (none when absent); files.fail: the call fails
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
-  [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
@@ -100,16 +96,13 @@ case "$1 $2" in
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
 'run list')
   case "$*" in
-  # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty.
-  # A line "ERR <text>": that read fails with <text>
+  # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty
   *workflowName*) q="$NOTES_FIXTURE/runs.open" r='[]'
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
-  # runs.queued: one count per poll, popped as read; 0 once empty. A line "ERR <text>": that read fails with <text>
+  # runs.queued: one count per poll, popped as read; 0 once empty
   *) q="$NOTES_FIXTURE/runs.queued" r=0
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   esac ;;
 'pr checks')
@@ -120,13 +113,12 @@ case "$1 $2" in
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
-  # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
-  *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;
+  # whether all checks on the PR are in the skipping bucket: never, in these cases
+  *'"skipping"'*) echo false ;;
   # checks.cancelled: the checks as JSON after a green watch (agent-land picks the cancelled ones), one
-  # answer per read, popped as read; [] once empty. A line "ERR <text>": that read fails with <text>
+  # answer per read, popped as read; [] once empty
   *--json*) q="$NOTES_FIXTURE/checks.cancelled" r='[]'
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   # checks.seq: one plain read's result per call (green, pending: gh's exit 8, or the output of a failed read), popped as read; then checks.out
   *) q="$NOTES_FIXTURE/checks.seq"
@@ -207,12 +199,11 @@ ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remot
 for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
 # worktree.list: what `git worktree list --porcelain` prints (nothing when absent); add makes the tree, remove takes it
 worktree) case "$2" in add) mkdir -p "${*: -2:1}" ;; remove) rmdir "${*: -1}" ;; *) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;; esac ;;
-# not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
-# merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
+# merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead)
 # behind.<oid>: an open PR's head <oid> lacks the base's tip (merge-base --is-ancestor origin/main <oid> fails)
 # off.base.<rev>: <rev> (a merge's parent, <oid>^1 or <oid>^2) is not on the base
-merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; elif [ -f "$NOTES_FIXTURE/off.base.$3" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; else [ ! -f "$NOTES_FIXTURE/off.base.$3" ]; fi ;;
 # msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
 log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
@@ -247,8 +238,8 @@ diff) case "$*" in *' -U0 '*)
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
   *) cat "$NOTES_FIXTURE/own.${*: -1}" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   esac ;;
-# no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
-ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
+# the head has an Actions workflow dir; tree: more paths it lists
+ls-tree) echo .github/workflows; cat "$NOTES_FIXTURE/tree" 2>/dev/null || true ;;
 # ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it);
 # ci.shape.dir: only a workflow in the directory it names does, so the grep must read that one
 grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape.dir") "* ]]; else [ -f "$NOTES_FIXTURE/ci.shape" ]; fi ;;
@@ -280,16 +271,11 @@ EOF
   # schedules-sync: the shared stub; it logs its call, exits ss.rc (0 by default) with ss.err on stderr
   ss_stub
 
-  # provider-status: outage_wait's read. Each call is logged to provider.calls (not calls.log, which the
-  # call-order cases read) and answers the next line of provider.seq, popped as read, then provider.json,
-  # then GitHub all clear; it exits 1 on an incident as the real one does
+  # provider-status: outage_wait's read, always GitHub all clear, so no case reads the real status page
+  # (the outage cases run in Rust: src/land/run/checks/none/outage.rs)
   cat >"$SANDBOX/bin/provider-status" <<'EOF'
 #!/usr/bin/env bash
-printf 'provider-status %s\n' "$*" >>"$NOTES_FIXTURE/provider.calls"
-q="$NOTES_FIXTURE/provider.seq"
-if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; else r=$(cat "$NOTES_FIXTURE/provider.json" 2>/dev/null || echo '[{"name":"GitHub","state":"ok","incidents":[]}]'); fi
-echo "$r"
-case "$r" in *'"incident"'*) exit 1 ;; esac
+echo '[{"name":"GitHub","state":"ok","incidents":[]}]'
 EOF
   chmod +x "$SANDBOX/bin/provider-status"
 
@@ -327,34 +313,12 @@ item() {
   } >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
 }
 
-# second_wait: the catch-up push was followed by a second checks wait, before the merge
-second_wait() {
-  assert_success
-  assert_line 'checks: waiting on them for the pushed head'
-  assert_line 'landed #42'
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output 2
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" ]
-  [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
-}
-
 # own_lines_move: the base's move changes a file the head changes, with no readable hunk (which counts
 # as near), so base_touches_head holds and a moved base is merged up and re-checked on any base: the
 # cases about the merge-up itself use it, since a non-strict base lands any other move behind (ar-6934)
 own_lines_move() {
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
-}
-
-# moved_again <pushes> <checks>: the base moved on during the checks (after any merge-up before them)
-# and the head landed; <pushes> catch-up pushes and <checks> check waits in all
-moved_again() {
-  assert_success
-  assert_line 'landed #42'
-  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output "$1"
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output "$2"
 }
 
 # gh's watch exits 0 when the only Checks is a cancelled run, while the newer run on the same head
@@ -393,53 +357,9 @@ clock_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\necho $(($(cat "$AGENT_LAND_CLOCK") + $1)) >"$AGENT_LAND_CLOCK"\n' >"$SANDBOX/bin/sleep"
 }
 
-# A PR opened and pushed to in the same second got two pull_request runs on one head; concurrency
-# cancelled the older, whose gate failed on its cancelled needs and whose matrix job, cancelled before
-# it expanded, kept its template name, so gh still listed it after the newer run went green
-# (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095).
-TWIN_CANCELLED='[{"name":"fast tier (${{ matrix.tier }} ${{ matrix.shard }})","bucket":"cancel","workflow":"shell tests"}]'
+# twin_entry and twin_rollup: a rollup entry, and the rollup a watch that timed out reads (checks.rollup).
 twin_entry() { printf '{"name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$@"; }   # <name> <workflow> <conclusion> <run> <job>
 twin_rollup() { printf '{"statusCheckRollup":[%s]}\n' "$(IFS=,; echo "$*")" >"$NOTES_FIXTURE/checks.rollup"; }
-TWIN_TEMPLATE=$(twin_entry 'fast tier (${{ matrix.tier }} ${{ matrix.shard }})' 'shell tests' CANCELLED 100 7)
-TWIN_OLD_GATE=$(twin_entry gate 'shell tests' FAILURE 100 8)
-TWIN_NEW_GATE=$(twin_entry gate 'shell tests' SUCCESS 101 9)
-TWIN_NEW_FAST=$(twin_entry 'fast tier (unit 1)' 'shell tests' SUCCESS 101 10)
-
-# The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red,
-# and unity-core-playground#2492 gave its landing slot back (2026-11-21, ar-3447).
-STALE='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-21T15:05:34Z"}]'
-
-# The Item-line edit re-ran Checks while the gate-line edit's run was still cancelling: the re-run opened
-# 28s before the cancelled run's aggregate Checks failed, so only its run id says it is newer
-# (unity-core-playground#3108, 2026-11-21 22:25 local, so 06:25Z on the 22nd, ar-2940).
-STALE_LINKED='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-22T06:26:12Z","link":"https://github.com/o/r/actions/runs/44993658091/job/137120075783"}]'
-
-# loose gate: a row a phase's item filed is the plan's work (planning.md, Found work:), so the phase lands only once
-# a phase line takes it. ship files ar-77 (inbox-triage, #from/ship) and ar-78 (a direct add); ar-79 is another
-# item's, ar-80 a phase row of a chain, ar-81 closed and ar-82 the human's, so none of those holds it.
-loose_fixture() {
-  printf '%s\n' '# plan' '' '## Phases' '' '- [x] 1. first (#1)' '- [ ] 2. last' >"$PLAN"
-  "$SANDBOX/bin/agent-queue" set ship "plan=$PLAN" >/dev/null
-  jq -nc '{action: "filed", id: "ar-77", lane: "agent", by: "inbox-triage", to: "agent-runtime", text: "the blocker #from/ship #size/s"},
-    {action: "added", id: "ar-78", lane: "agent", by: "ship", to: "agent-runtime", text: "a second blocker"},
-    {action: "filed", id: "ar-79", lane: "agent", by: "inbox-triage", to: "agent-runtime", text: "not ours #from/shipper"},
-    {action: "added", id: "ar-80", lane: "agent", by: "ship", to: "agent-runtime", text: "a phase row"},
-    {action: "added", id: "ar-81", lane: "agent", by: "ship", to: "agent-runtime", text: "closed already"},
-    {action: "added", id: "ar-82", lane: "human", by: "ship", to: "agent-runtime", text: "the human'"'"'s"},
-    {action: "added", lane: "agent", by: "ship", text: "an outbox add has no id"}' >"$NOTES_FIXTURE/log.jsonl"
-  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open"},
-    {project: "agent-runtime", owner: "agent", id: "ar-78", state: "open"},
-    {project: "agent-runtime", owner: "agent", id: "ar-79", state: "open"},
-    {project: "agent-runtime", owner: "agent", id: "ar-80", state: "open", details: ["Phase 3 of the plan /x/other.md: three."]},
-    {project: "agent-runtime", owner: "human", id: "ar-82", state: "open"}],
-    done: [{project: "agent-runtime", owner: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
-}
-
-# repo_map -> a registry where o/r's checkout is the project `tools` and `level` is a game inside repo `game`
-repo_map() {
-  export PROJECT_MAP_FILE="$SANDBOX/map.json"
-  jq -n '{paths: {"/x/r": "tools", "/x/game": "game"}, trackers: {level: {repo: "game", path: "Assets/Level"}, tools: {}}}' >"$PROJECT_MAP_FILE"
-}
 
 # untouched <slug> -> asserts nothing past the refusal ran: no body edit, check, merge or board write, and the item has no PR
 untouched() {
@@ -469,9 +389,7 @@ real_notes_board() {
 }
 
 # A Forgejo PR: curl answers the Forgejo API for o/r from the same fixtures gh reads (state, body,
-# head.oid, merge.oid); fj.status is the head's statuses, every post (one green check by default; page N>1
-# is fj.status.N, else none), and
-# fj.files the changed files. Each call logs as "curl METHOD <path under repos/o/r/> [data]".
+# head.oid, merge.oid), and fj.files the changed files. Each call logs as "curl METHOD <path under repos/o/r/> [data]".
 forgejo() {
   export SO_FORGEJO_HOSTS=forgejo.example SO_RBW="$SANDBOX/bin/rbw"
   printf '#!/usr/bin/env bash\necho tok\n' >"$SANDBOX/bin/rbw"
@@ -506,36 +424,21 @@ case "$method $path" in
       base: {ref: "main", repo: {full_name: "o/r"}}, head: {sha: $h, ref: "pr-42", repo: {full_name: "o/r"}},
       html_url: "https://forgejo.example/o/r/pulls/42", mergeable: true,
       merge_commit_sha: (if $st == "MERGED" then $m else null end)}' ;;
-# fj.gate: the next N body edits are refused by the CrowdSec bouncer in front of Forgejo, a plain
-# "Forbidden" with --fail-with-body's exit 22, before Forgejo sees them
-'PATCH pulls/42') n=$(cat "$F/fj.gate" 2>/dev/null || echo 0)
-  [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.gate"; echo Forbidden; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
-  jq -j .body <<<"$data" >"$F/body" && echo '{}' ;;
-# fj.status.gate: the next N status reads are refused by the bouncer, a plain "Forbidden"
-# fj.status.reset: the next status read loses its connection, once
-# fj.status.once: the statuses the next read answers, once (a pending one would hold fj_wait_checks to its deadline)
-'GET commits/'*'/statuses'*) n=$(cat "$F/fj.status.gate" 2>/dev/null || echo 0)
-  [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.status.gate"; echo Forbidden; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
-  [ ! -f "$F/fj.status.reset" ] || { rm "$F/fj.status.reset"; echo 'curl: (56) Recv failure: Connection reset by peer' >&2; exit 56; }
-  pg=${path##*page=}
-  [ "$pg" = 1 ] || { cat "$F/fj.status.$pg" 2>/dev/null || echo '[]'; exit 0; }
-  [ ! -f "$F/fj.status.once" ] || { cat "$F/fj.status.once"; rm "$F/fj.status.once"; exit 0; }
-  cat "$F/fj.status" 2>/dev/null || echo '[{"id":1,"status":"success","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"}]' ;;
-# fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
-'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
-  cp "$F/merged.state" "$F/state" ;;
+# the body edit
+'PATCH pulls/42') jq -j .body <<<"$data" >"$F/body" && echo '{}' ;;
+# the head's statuses: one green check on page 1, none after
+'GET commits/'*'/statuses'*) [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
+  echo '[{"id":1,"status":"success","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"}]' ;;
+'POST pulls/42/merge') cp "$F/merged.state" "$F/state" ;;
 # fj.mirror.refuse: a mirror-sync POST is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST mirror-sync') [ ! -f "$F/fj.mirror.refuse" ] || { cat "$F/fj.mirror.refuse"; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; } ;;
 # fj.mirror.lacks: the mirror's next N reads of a commit find none (a 404); then it has it
 'GET git/commits/'*) n=$(cat "$F/fj.mirror.lacks" 2>/dev/null || echo 0)
   [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.mirror.lacks"; echo '{"message":"object does not exist"}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }
   echo '{}' ;;
-# fj.protections.403: the token is no repo admin, so the rules read is refused (home-config, ar-10593)
-'GET branch_protections') [ ! -f "$F/fj.protections.403" ] || { echo '{"message":"user should be an owner or a collaborator with admin write of a repository"}'; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
-  cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
-# fj.branch: the base's own branch read, which needs no admin; fj.branch.fail: it fails too
-'GET branches/'*) [ ! -f "$F/fj.branch.fail" ] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }
-  cat "$F/fj.branch" 2>/dev/null || echo '{"name":"main","protected":false,"enable_status_check":false}' ;;
+# the base's rules: none, and an unprotected branch
+'GET branch_protections') echo '[]' ;;
+'GET branches/'*) echo '{"name":"main","protected":false,"enable_status_check":false}' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
@@ -555,66 +458,9 @@ EOF
   chmod +x "$SANDBOX/bin/rbw" "$SANDBOX/bin/curl"
 }
 
-# sub_fixture: real git, no stubs. A superproject on branch pr pins sub at c1 with its checkout there,
-# then merges a main that pins c2, a commit pushed to sub's origin only after sub was cloned, so the
-# move has to fetch it, as a merge of a busy base does. PRE is the head before that merge. c1 brings
-# a.txt, so a test can dirty the checkout.
-sub_fixture() {
-  export PATH="${PATH#"$SANDBOX/bin:"}"
-  # file:// submodules are refused by default since git 2.38.1; this sandbox is all local.
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-  local w="$SANDBOX/subwork"
-  git init -q --bare -b main "$SANDBOX/sub.git"
-  git clone -q "$SANDBOX/sub.git" "$w" 2>/dev/null
-  echo one >"$w/a.txt" && git -C "$w" add a.txt && git -C "$w" commit -q -m c1
-  C1=$(git -C "$w" rev-parse HEAD)
-  git -C "$w" push -q origin main
-  SUP="$SANDBOX/super"
-  git init -q -b main "$SUP"
-  cd "$SUP"
-  git submodule add -q "$SANDBOX/sub.git" sub
-  # Detached, as `git submodule update --init` (wt new) leaves every agent worktree's checkout.
-  git -C sub checkout -q --detach
-  git commit -q -m 'sub at c1'
-  git -C "$w" commit -q --allow-empty -m c2
-  C2=$(git -C "$w" rev-parse HEAD)
-  git -C "$w" push -q origin main
-  git checkout -q -b pr
-  git commit -q --allow-empty -m 'pr work'
-  PRE=$(git rev-parse HEAD)
-  git update-index --cacheinfo "160000,$C2,sub"
-  git commit -q -m 'sub at c2'
-  git branch -q -f main HEAD
-  git reset -q --hard "$PRE"
-  [ "$(git -C sub rev-parse HEAD)" = "$C1" ]
-  export C1 C2 PRE SUP
-}
-
 # gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).
 gate_alone() { "$LAND" store gate -- "${@:2}" <<<"$1"; }
 
-follow() { git merge -q --no-edit main && gate_alone '{}' submodules "$PRE"; }
-
-# lock_busy <verb> <n>: the sandbox agent-queue answers its next <n> <verb> calls with exit 75, what
-# the real one exits when its lock wait runs out, then runs for real.
-lock_busy() {
-  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the gates call the queue in process (kept.rs)
-  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  cat >"$SANDBOX/bin/agent-queue" <<EOS
-#!/usr/bin/env bash
-if [ "\$1" = "$1" ]; then
-  n=\$(cat "$SANDBOX/busy.n" 2>/dev/null || echo $2)
-  if [ "\$n" -gt 0 ]; then
-    echo \$((n - 1)) >"$SANDBOX/busy.n"
-    echo "agent-queue: the queue is locked by another writer" >&2
-    exit 75
-  fi
-fi
-exec "$SANDBOX/bin/agent-queue.real" "\$@"
-EOS
-  chmod +x "$SANDBOX/bin/agent-queue"
-}
 
 # --- validate gate: critical work merges only on a second agent's pass (ar-1689) ---
 

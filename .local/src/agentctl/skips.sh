@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
-# passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
+# passes liveness holds a runner to, and the catch-up of a start a runners hold skipped. Sourced by .local/bin/agentctl, which defines STATE_DIR,
 # runners_held, _stage_held, the LIVENESS_* tunables (the fault-count ones and LIVENESS_PEEK are set below) and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
@@ -38,6 +38,39 @@ _skip_kvs() {
     n=$((n + 1))
     { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
     printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
+}
+
+# cmd_catch_up: start once each runner whose newest start a runners hold skipped, now that none stands.
+# The skip's mark is its status line `detail=held: <runners hold>` (_skip_kvs), which the next start
+# clears. A timer fire skipped by a hold is never retried, so a nightly lane missed every night of a
+# pause until its next fire: the human's runners hold of 2026-12-23..28 left project-index's sheet sweep
+# unrun and 40 closed rows past the Done window (ar-11820). runners-catch-up.path runs it on any change
+# to the holds store: a release here, or one store-sync pulls. A singleton whose lease another machine
+# holds is the holder's to run, so it is left alone. A hold that only lapses by --until changes no file;
+# its lanes run at their next fire.
+cmd_catch_up() {
+    [ $# -eq 0 ] || die "usage: agentctl catch-up"
+    local hrc=0 f n d started=0
+    runners_held >/dev/null || hrc=$?
+    case $hrc in
+        0) echo "catch-up: $RUNNERS_HELD is held, nothing started"; return 0 ;;
+        2) echo "catch-up: the runners holds could not be read, nothing started" >&2; return 1 ;;
+    esac
+    for f in "$STATE_DIR"/*/status; do
+        [ -f "$f" ] || continue
+        d=$(kv_get detail < "$f")
+        case "$d" in "held: "*) d=${d#held: } ;; *) continue ;; esac
+        case " ${RUNNERS_HOLDS[*]} " in *" $d "*) ;; *) continue ;; esac
+        n=${f%/status}; n=${n##*/}
+        # Only a timer's fire: a called or path-started runner's start carried its caller's arguments or
+        # event, which a replay would not (agent-hold release wakes fleet-dispatch-kick itself).
+        [ -n "$(load_agent "$n" 2>/dev/null | kv_get SCHEDULE)" ] || continue
+        fleet-lease "$n" >/dev/null 2>&1 || continue
+        if systemctl --user start --no-block "agentctl@$n.service"; then
+            echo "catch-up: started $n, its last start skipped by $d"; started=$((started + 1))
+        fi
+    done
+    echo "catch-up: $started started"
 }
 
 # _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine
@@ -112,6 +145,46 @@ _outcome_standing() {
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
 
+# _fail_filed NAME - a session item owns NAME's FAILED: fail_filed, which job_fail_session writes once that item is on the
+# queue, holds "<epoch the failed run finished> <item slug>". Not when last-outcome was written after that run (a later
+# start, or the runner's command run by hand), nor when the item ended other than ok or does not read: then the FAILED is
+# a fault again. Why: a red release held fleet-liveness red until the next release, though an item owned it (ar-2940).
+_fail_filed() {
+    local at slug
+    read -r at slug 2>/dev/null < "$STATE_DIR/$1/fail_filed" && [[ "$at" =~ ^[0-9]+$ ]] || return 1
+    [ "$(stat -c %Y "$(_outcome_file "$1")")" -le "$at" ] || return 1
+    agent-queue show "$slug" --json 2>/dev/null | jq -e '.state != "done" or .status == "ok"' >/dev/null
+}
+
+# A FAILED on a runner with no SCHEDULE and no AUTOSTART (a job, an event or a hand start put it on the roster) that
+# no fail_filed item owns is a liveness fault for this long after its run (last-outcome's mtime). Past that a
+# counting pass hands it to a board row (_fail_handoff), since no timer will run it again to clear the verdict.
+# Why: game-build's FAILED of 2026-12-22 had no item and held fleet-liveness red for days, 9 urgent pages (ar-11940).
+LIVENESS_UNSCHEDULED_FAIL_S=86400
+LIVENESS_HANDOFF_BOARD=agent-runtime
+
+# _fail_handoff NAME SCHEDULE AUTOSTART NOW - 0 when NAME's FAILED is a board row's: NAME has no SCHEDULE and no
+# AUTOSTART, the run is LIVENESS_UNSCHEDULED_FAIL_S old, and its row is filed. A counting pass (not --peek) files it
+# once per run with `notes ptask add` (0 filed, 3 an open twin, 4 to the outbox, which inbox-triage files) under the
+# vouched origin agentctl (this script's name) and the cause runner-failed:NAME, so a later run's FAILED joins an
+# open row for NAME rather than filing a second, and
+# records the run's epoch in fail_posted; any other exit leaves the fault standing, so it is tried again next pass.
+# A later run rewrites last-outcome, so its FAILED is a fault again until it ages or an item owns it.
+_fail_handoff() {
+    local f at posted why rc=0
+    [ -z "$2" ] && [ "$3" != yes ] || return 1
+    f=$(_outcome_file "$1"); at=$(stat -c %Y "$f") || return 1
+    [ $(($4 - at)) -ge "$LIVENESS_UNSCHEDULED_FAIL_S" ] || return 1
+    read -r posted 2>/dev/null < "$STATE_DIR/$1/fail_posted" && [ "$posted" = "$at" ] && return 0
+    [ "$LIVENESS_PEEK" = 0 ] || return 1
+    why=$(grep -a 'outcome=FAILED' "$STATE_DIR/$1/activity.log" 2>/dev/null | tail -n 1 | cut -c1-300)
+    notes ptask "$LIVENESS_HANDOFF_BOARD" --owner agent add \
+        "fix(runner): $1 FAILED on $(date -d "@$at" +%F) and nothing will run it again: rerun it or close the row #high #size/s" \
+        --detail "agentctl liveness handed this off after $((LIVENESS_UNSCHEDULED_FAIL_S / 3600))h; last run: ${why:-no activity.log line}; state $STATE_DIR/$1" \
+        --origin agentctl --cause "runner-failed:$1" >/dev/null 2>&1 || rc=$?
+    case $rc in 0|3|4) printf '%s\n' "$at" > "$STATE_DIR/$1/fail_posted" ;; *) return 1 ;; esac
+}
+
 # Every liveness line pages only when the same fault shows on this many liveness passes in a row (fault_streak
 # in the runner's state dir; a fleet-level line's under $STATE_DIR/.liveness/<key>). A run slow to start or a unit
 # between restarts looks like one for a single 15-minute pass: ar-7120 counted 6 urgent trips in 7 hours, each back
@@ -158,3 +231,4 @@ _fault() {
     # shellcheck disable=SC2059
     printf "$4\n" "${@:5}"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

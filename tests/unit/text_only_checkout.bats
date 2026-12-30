@@ -179,31 +179,92 @@ workflow_env() {
   assert_output orphan
 }
 
-# jobpod_checkouts FILE -> "capped JOB" or "uncapped JOB" for each actions/checkout step in a job whose
-# runs-on is &job-pod or *job-pod, capped when the step has its own timeout-minutes (8 spaces, never the job's).
-jobpod_checkouts() {
-  awk '
-    function end_step() { if (co) print (to ? "capped " : "uncapped ") job; co = 0; to = 0 }
-    /^  [A-Za-z0-9_-]+:/ { end_step(); job = $1; sub(/:$/, "", job); pod = 0; next }
-    /^    runs-on: [&*]job-pod( |$)/ { pod = 1 }
-    /^      - / { end_step() }
-    pod && /^( {6}- | {8})uses: actions\/checkout@/ { co = 1 }
-    pod && /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
-    END { end_step() }
-  ' "$1"
+# once_only FILE -> "JOB: fault" for each job whose checkout is not a capped pair: a first with id: checkout,
+# a step timeout and continue-on-error, then one more capped actions/checkout with the same `with:`, run when the
+# first did not succeed. A step that runs after a failure must also accept the second try, or it is skipped green.
+# The gate job is left out: its checkout only draws results, and a failure there is reported, not fatal.
+once_only() {
+  python3 -I -c 'import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    cos = [s for s in job.get("steps", []) if str(s.get("uses", "")).startswith("actions/checkout@")]
+    if name == "gate" or not cos:
+        continue
+    if any("timeout-minutes" not in s for s in cos):
+        print(name + ": uncapped")
+    first, again = cos[0], cos[1] if len(cos) == 2 else {}
+    if not (first.get("id") == "checkout" and first.get("continue-on-error") is True and again.get("if") == "steps.checkout.outcome != \x27success\x27"
+            and not again.get("continue-on-error") and first.get("with") == again.get("with")):
+        print(name + ": no second try")
+    for s in job["steps"]:
+        cond = str(s.get("if", ""))
+        if "steps.checkout.outcome == " in cond and "steps.%s.outcome == " % again.get("id") not in cond:
+            print("%s: %s is skipped after a second try" % (name, s.get("name")))' "$1"
 }
 
-@test "every checkout on a job-pod job in tests.yml has its own step guard (ar-10235)" {
-  # queue-bin's checkout, on a job pod then, printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
-  # a step guard fails it at the checkout step in 2 minutes instead.
-  run jobpod_checkouts "$WF/tests.yml"
+@test "every job in tests.yml checks out at most twice, each try capped (ar-10235, ar-1304)" {
+  # Lint had one try; its checkout hung on a hosted runner and threw a queue build out (run 52424562781).
+  run once_only "$WF/tests.yml"
   assert_success
-  refute_output --partial uncapped
-  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} job-pod checkouts, expected queue-bin-base, notes-bin, notes, lint, ui and fail-before"
+  assert_output ''
 }
 
-@test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {
-  printf '  a:\n    runs-on: *job-pod\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo\n        timeout-minutes: 1\n  b:\n    runs-on: *pool\n    steps:\n      - uses: actions/checkout@v4\n  c:\n    runs-on: *job-pod\n    steps:\n      - uses: actions/checkout@v4\n        timeout-minutes: 2\n' > "$BATS_TEST_TMPDIR/wf.yml"
-  run jobpod_checkouts "$BATS_TEST_TMPDIR/wf.yml"
-  assert_output $'uncapped a\ncapped c'
+@test "once_only names an uncapped checkout, a lone one, and a step the second try would skip" {
+  cat > "$BATS_TEST_TMPDIR/wf.yml" <<'YML'
+jobs:
+  lone:
+    steps:
+      - uses: actions/checkout@v4
+  gate:
+    steps:
+      - uses: actions/checkout@v4
+  skips:
+    steps:
+      - {id: checkout, uses: actions/checkout@v4, timeout-minutes: 2, continue-on-error: true}
+      - {id: checkout-again, if: "steps.checkout.outcome != 'success'", uses: actions/checkout@v4, timeout-minutes: 2}
+      - {name: scan, if: "!cancelled() && steps.checkout.outcome == 'success'", run: scan}
+YML
+  run once_only "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output $'lone: uncapped\nlone: no second try\nskips: scan is skipped after a second try'
+}
+
+# said_script -> the run block of tests.yml's &checkout-said step, unindented, with its one expression
+# filled in, so a test runs what a job runs.
+said_script() {
+  sed -n '/^      - &checkout-said$/,/^      - /p' "$WF/tests.yml" \
+    | sed -n '/^ \{8\}run: |$/,/^ \{10\}exit 0$/p' | sed '1d; s/^ \{10\}//; s/\${{ steps.checkout.outcome }}/failure/'
+}
+
+@test "every retry checkout in tests.yml comes right after the one &checkout-said step (ar-10918)" {
+  # A step's head is its `      - ` line; a retry is a step named "Check out again..." or an alias of one.
+  run awk '
+    /^      - / { prev = head; head = $0; said = (prev ~ /^      - [&*]checkout-said$/) }
+    /^      - \*(full|base)-checkout-again$/ || /^( {6}- | {8})name: Check out again after a stalled checkout$/ {
+      n++; if (!said) print "retry after: " prev
+    }
+    END { print n " retries" }
+  ' "$WF/tests.yml"
+  assert_success
+  refute_output --partial 'retry after:'
+  (( ${output% retries} >= 6 )) || fail "found $output"
+}
+
+@test "&checkout-said prints disk, inodes, DNS, node and .git on an arc- runner and exits 0 (ar-10918)" {
+  local script
+  script=$(said_script)
+  [[ $script == *'exit 0' ]] || fail "could not read the &checkout-said run block"
+  mkdir -p "$BATS_TEST_TMPDIR/ws/.git"
+  RUNNER_NAME=arc-repo-dotfiles-pods-x GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/ws" NODE_NAME= run bash -e -c "$script"
+  assert_success
+  assert_line --index 0 --partial '::warning::the first checkout ended failure'
+  assert_output --partial 'node not set'
+  assert_output --partial 'Inodes'
+  assert_output --partial 'resolving github.com:'
+  assert_output --regexp 'real'
+  assert_output --partial "$BATS_TEST_TMPDIR/ws/.git"
+}
+
+@test "&checkout-said prints only the warning off ARC (ar-10918)" {
+  RUNNER_NAME=GitHub-Actions-1 run bash -e -c "$(said_script)"
+  assert_success
+  assert_equal "${#lines[@]}" 1
 }

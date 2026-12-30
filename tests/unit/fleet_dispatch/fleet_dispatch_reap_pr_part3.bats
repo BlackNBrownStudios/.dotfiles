@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 164 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_reap_pr'
 
@@ -164,13 +163,13 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h2" FAIL
   run cmd_reap
   assert_output --partial 'try 2 of 2'
-  # spent: one ask the item waits on, keyed by its PR, and no board row (ar-9811).
+  # spent: one ask keyed by its PR, which its own row waits on, and no new board row (ar-9811, ar-11992).
   # NEGATIVE CONTROL: before ar-4765 this was a human-sheet row and a page; before ar-9811, a #red #escalate row.
   fix_ended "$h2" FAIL
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries, ask $id, queued on ask $id)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h2 fix"
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries, ask $id, returned to its board row behind ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix"
   grep -q '^blocker: fleet-dispatch/game:pr-game-12$' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id is not keyed by its PR"
   run cmd_reap
   refute_output --partial 'fix-crash'
@@ -178,6 +177,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(grep -c 'ptask game add' "$NOTES_FIXTURE/calls.log")" 0
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # a push moved the head and it is red: the count starts again
   fix_ended "$h1" FAIL
@@ -236,6 +236,27 @@ taken_over() {
   # This item's own run is gone all the same: its red PR gets an owner.
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
   assert_equal "$(agent-queue show later --json | jq -r .state)" running
+}
+
+# A running item on the session is live there whatever its start reads or Claude it shares: ar-11358's handoff close
+# ended plesa-wlak-me-through-expressive-p119's run two minutes after it took lab:dotfiles-agent-56 on razer-laptop
+# (2026-12-23, ar-11491). NEGATIVE CONTROL: with session_reused's rule (a later start, no shared Claude) as the read
+# before the close, both runs here were closed.
+@test "reap: a handed-off review item leaves its reused session open while any running item records it (ar-11491)" {
+  taken_over 's/^started: .*/started: 2000-01-01T00:00:00Z/'
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show later --json | jq -r .state)" running
+}
+
+@test "reap: a handed-off review item leaves its session open to a running item that shares its Claude (ar-11491)" {
+  taken_over 's/^agent: claude$/agent: claude\nsessions: c1/'
+  sed -i 's/^agent: claude$/agent: claude\nsessions: c0 c1/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
 # start_record writes session: and then moves the item to running, so a run mid-start reads queued with no started.

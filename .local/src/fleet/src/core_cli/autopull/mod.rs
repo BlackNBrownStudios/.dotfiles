@@ -169,13 +169,6 @@ fn last_line(out: &str) -> &str {
     out.lines().last().unwrap_or("")
 }
 
-/// `${NAME:-default}` as seconds.
-fn secs(name: &str, default: u64) -> u64 {
-    crate::env_set(name)
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
 /// A path as `readlink -f` resolves it: every link followed, the last part allowed to be missing.
 fn resolve(p: &Path) -> Option<PathBuf> {
     if let Ok(c) = std::fs::canonicalize(p) {

@@ -4,7 +4,6 @@
 # (ar-7988). common.bash turns kept reads off (DISPATCH_KEPT_MIN=0), so each case here turns them on. The hop off
 # the holder: fleet_dispatch_starved_stats.bats. Then the lease holder's own row in that table (ar-11071).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 25 (an estimate: about 2 s a test measured here, doubled for CI, plus one more real pass)
 
 load 'main'
 
@@ -12,8 +11,7 @@ fd() { "$REPO_ROOT/.local/bin/fleet-dispatch" "$@"; }
 
 @test "headroom answers from the last pass's headroom.json while it is under DISPATCH_KEPT_MIN old; --live and an older one read now" {
   two_items
-  export ACCT_FLEET_CAP=6
-  fleet_state 5
+  run_room 1
   run fd headroom --json
   assert_equal "$(jq -r .could_start <<<"$output")" 1
   jq -c '.could_start = 7' <<<"$output" > "$FLEET_DISPATCH_DIR/headroom.json"
@@ -116,7 +114,7 @@ probe_here() { probe_hosts || :; }
   [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
   assert_equal "$(jq -c 'map(.name)' "$snap")" '["razer-laptop","state"]'
   assert_equal "$(jq -c '.[1] | [.holder, .kit, .harness_ready]' "$snap")" '[true,["claude","codex","ghwf"],["ocfree"]]'
-  assert_equal "$(jq -c '.[1] | [.max_live, .free]' "$snap")" "$(jq -c '[(.units_max // .max_live), ([.slots_free, 0] | max)]' "$FLEET_DISPATCH_DIR/headroom.json")"
+  assert_equal "$(jq -c '.[1] | [.max_live, .free]' "$snap")" "$(jq -c '[.units_max, ([.slots_free, 0] | max)]' "$FLEET_DISPATCH_DIR/headroom.json")"
   # ar-11071 review: --live showed the probe's room for the holder while the pass held starts there.
   run --separate-stderr fd hosts --json --live
   assert_equal "$(jq -sc '.[1] | [.name, .max_live, .free, .room_why]' <<<"$output")" "$(jq -c '.[1] | [.name, .max_live, .free, .room_why]' "$snap")"
@@ -138,21 +136,18 @@ probe_here() { probe_hosts || :; }
   probe_here
   HOST_PROBE=([state]="0.5 16 1 50 0 1 - 1 1" [razer-laptop]=unreachable)
   HOST_ROOM=([state]="9 0 50 0 x" [razer-laptop]="0 0 0 -")
-  assert_equal "$(host_why state)" ''   # the control: by its own row it takes a session
   assert_equal "$(probed_workers)" razer-laptop
   assert_equal "$(workers_free)" 0
   run remote_open
   assert_failure
-  assert_equal "$(host_sizes | jq -c .)" '{}'
-  run place_host '{"slug":"fix-menu","project":"game"}'
-  assert_output state
-  # Its own pace closes its row (machine_why, read by the caller as SELF_PACE).
-  SELF_PACE='load high' run place_host '{"slug":"fix-menu","project":"game"}'
-  assert_failure
+  DRY=0; pick_item '{"slug":"fix-menu","project":"game"}' || fail "no row took it: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-menu|'
+  # Its own pace closes its row (machine_why, read by the pick as SELF_PACE).
+  ( machine_why() { echo 'load high'; }; UNITS_FREE=4; pick_item '{"slug":"fix-menu","project":"game"}' && fail "it started past its pace"
+    assert_equal "${PICK_WHY%%:*}" 'machine pace' )
   # Negative control: the same figures on the worker are room, a size and an open fleet.
   HOST_PROBE[razer-laptop]=${HOST_PROBE[state]} HOST_ROOM[razer-laptop]=${HOST_ROOM[state]}
   assert_equal "$(workers_free)" 9
-  assert_equal "$(host_sizes | jq -c .)" '{"razer-laptop":9}'
   remote_open || fail "a free worker did not open the fleet"
 }
 

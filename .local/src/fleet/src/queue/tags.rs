@@ -253,9 +253,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         refuse(
             tag == "needs:cluster"
                 || tag == "needs:workflow-scope"
-                || tag == "needs:fleet-ssh"
-                || tag == "needs:lease",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, starts only on the tools lease holder) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
+                || tag == "needs:fleet-ssh",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, or to the fleet lease holder, starts only on the tools lease holder), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -353,9 +352,9 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     }
     let spec = after(tag, "ask:");
     let routed = ask_standing(tag, &(asks.pending)(spec))?;
-    // A board gate names a decision sheet's line or project on purpose: no option, but the human's.
+    // A board gate names a decision sheet's line on purpose: no option, but the human's.
     let last = tag.rsplit('=').next().unwrap_or(tag);
-    if ctx.board_gate && (last == "line" || last == "project") {
+    if ctx.board_gate && last == "line" {
         return Ok(());
     }
     let opts = (asks.options)(spec.split('=').next().unwrap_or(spec));
@@ -575,7 +574,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -612,6 +611,8 @@ mod tests {
         assert!(refuse("hold:..").starts_with("a hold tag"));
         assert!(refuse("hold:a/b").starts_with("a hold tag"));
         assert!(refuse("needs:gpu").starts_with("a needs tag"));
+        // deleted in ar-12139: only one machine could start such an item, so it sat while others had room
+        assert!(refuse("needs:lease").starts_with("a needs tag"));
         assert!(refuse("rbw:nokey").starts_with("an rbw tag"));
         assert!(refuse("rbw:dev/").starts_with("an rbw tag"));
         assert!(refuse("rbw:de v/k").starts_with("an rbw tag"));
@@ -696,14 +697,15 @@ mod tests {
     }
 
     #[test]
-    fn a_board_gate_may_name_a_sheets_line_or_project_and_an_item_may_not() {
+    fn a_board_gate_may_name_a_sheets_line_and_an_item_may_not() {
         let ctx = Ctx {
             board_gate: true,
             ..Ctx::default()
         };
         check_with("ask:A1=line", &ctx).unwrap();
-        check_with("ask:A1=project", &ctx).unwrap();
-        assert!(check_with("ask:A1=lines", &ctx).is_err());
+        for gone in ["lines", "project", "left"] {
+            assert!(check_with(&format!("ask:A1={gone}"), &ctx).is_err());
+        }
         assert!(check_with("ask:A1=line", &Ctx::default()).is_err());
     }
 
@@ -732,5 +734,26 @@ mod tests {
     #[test]
     fn the_first_bad_tag_is_the_one_refused() {
         assert!(refuse("at:09:00 hold:.. needs:gpu").starts_with("a hold tag"));
+    }
+
+    /// tests/fixtures/requested-tags.tsv: the table human_ask.bats holds the jq `requested` def to.
+    #[test]
+    fn requested_answers_the_shared_tag_table() {
+        let rows = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/requested-tags.tsv"
+        ))
+        .unwrap();
+        let mut n = 0;
+        for line in rows
+            .lines()
+            .filter(|l| !l.starts_with("# ") && !l.is_empty())
+        {
+            let (tags, want) = line.split_once('\t').unwrap();
+            let tags = if tags == "-" { "" } else { tags };
+            assert_eq!(requested(tags), want == "true", "tags={tags:?}");
+            n += 1;
+        }
+        assert!(n >= 7, "{n} rows read");
     }
 }

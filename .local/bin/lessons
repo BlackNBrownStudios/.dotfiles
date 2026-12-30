@@ -483,7 +483,7 @@ END {
 '
 
 cmd_seen() {
-  local min="${LESSON_SEEN_MIN:-1}" arg f files=()
+  local min=1 arg f files=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --min) min="${2:-}"; shift $(($# > 1 ? 2 : 1)) ;;
@@ -771,3 +771,4 @@ case "${1:-}" in
   -h|--help|'') usage ;;
   *) echo "lessons: unknown command '$1'" >&2; usage 2 ;;
 esac
+# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: notes

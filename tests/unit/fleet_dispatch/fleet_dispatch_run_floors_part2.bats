@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_floors.bats (see its header), split so CI shards can spread them (ar-5740).
 # The setup and fixtures all use are in fleet_dispatch_run_floors.bash beside it.
-# shard-seconds: 122 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_floors'
 
@@ -39,6 +38,7 @@ load 'fleet_dispatch_run_floors'
 
 @test "starved: an approved plan's ready phase behind a full fleet is held like a plain high one, not starved" {
   full_fleet
+  units_left 0; dispatch_sessions 3
   local old; old=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item p high "$old"
   run starved_run
@@ -49,8 +49,8 @@ load 'fleet_dispatch_run_floors'
   run starved_run
   assert_success
   assert_output --partial 'held by a full fleet'
-  # Negative control: under the target, the same old phase starves at once.
-  fleet_state 0
+  # Negative control: with a unit free, the same old phase starves at once.
+  units_left 1
   run starved_run
   assert_failure
   assert_output --partial 'pa-p1 (high'

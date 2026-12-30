@@ -9,11 +9,10 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a trainee harness that does not spend the gateway starts on a red cluster (ar-4889)" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   gateway_up
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   harness_set '.harnesses.gotrain.launcher = "codex"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   # The floor and route let t-one through to the start; what refuses it there is the launcher's own allowlist guard.
@@ -24,8 +23,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: with no queued row it takes, it promotes and starts the top board row naming only tracked shell, bats or docs files; a cargo-tree, untracked or sensitive row stays" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts" "$r/crate/src"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -34,10 +32,10 @@ load 'fleet_dispatch_run_trainee'
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
   local k
   for k in rs:crate/src/main.rs crate:crate/build.sh gone:scripts/gone.sh word:'scripts/setup secretword'; do
-    row game agent "tr-${k%%:*}" "- [ ] fix(menu): fix ${k#*:} #pts/1 #high $T <!-- id:tr-${k%%:*} -->"
+    row game agent "tr-${k%%:*}" "- [ ] fix(menu): fix ${k#*:} #size/s #high $T <!-- id:tr-${k%%:*} -->"
     verdict game agent "tr-${k%%:*}" dispatch
   done
-  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #size/s #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -49,7 +47,7 @@ load 'fleet_dispatch_run_trainee'
     refute_output --partial "started queue item tr-$k on gotrain"
   done
   # Each refusal here is the public check's: the item passes every row test before it.
-  pub() { run trainee_why "{\"project\":\"game\",\"tags\":\"tier1\",\"points\":1,\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
+  pub() { run trainee_why "{\"project\":\"game\",\"tags\":\"tier1\",\"size\":\"s\",\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
   pub crate/src/main.rs; assert_failure; assert_output 'it names crate/src/main.rs, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   pub crate/build.sh; assert_failure; assert_output 'it names crate/build.sh, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   # Editing markdown needs no cargo or npm, so a crate's or a package's README passes, and naming it
@@ -62,25 +60,26 @@ load 'fleet_dispatch_run_trainee'
   assert_output 'it names web/index.js, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   pub scripts/gone.sh; assert_failure; assert_output "it names scripts/gone.sh, which $r does not track"
   pub 'scripts/setup secretword'; assert_failure; assert_output "its words match $r/.githooks/sensitive-tokens.txt"
-  # A row that names no file passes: the lane sandbox keeps the work in the repo, and the diff's files are checked (ar-4739).
-  pub 'the menu'; assert_success
+  # In a repo with a cargo or npm tree, a row that names no file is refused: its fix mostly sat in that tree, a .yml or
+  # another repo, and 9 of 13 such runs ended blocked (ar-11912). With no such tree it still passes (ar-4739, trainee-pool below).
+  pub 'the menu'; assert_failure; assert_output "it names no file the sandbox can build, and $r holds a cargo or npm tree"
   pub scripts/setup; assert_success
   # A bare word the repo does not track (a jq field, a runtime file) and a template path are no file
   # the row names, so they do not refuse it (ar-71, ar-77 on 2026-11-18).
   pub 'scripts/setup when .fact in state.json differs'; assert_success
   pub 'scripts/setup and its unit@<name>.service.d/x.conf'; assert_success
-  # A row that names no file reaches a trainee, so its brief names the files the diff review takes,
-  # with the repo's cargo and npm trees, and the way out when the task needs another (ar-5117).
-  HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix the menu"}' gotrain
+  # A trainee's brief names the files the diff review takes, with the repo's cargo and npm trees, and the way out
+  # when the task needs another (ar-5117).
+  HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix scripts/setup"}' gotrain
   assert_success
-  assert_line --index 0 'fix the menu'
-  assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
+  assert_line --index 0 'fix scripts/setup'
+  assert_output --partial "in no directory holding a crate's Cargo.toml (one with a [package] table) or a package.json (crate, web), and leave no scratch file"
   assert_output --partial 'If the task needs another file, change nothing and write blocked in .no-diff.'
   # The end-of-run contract: edits or a .no-diff, a final message counts for nothing, and a command is run in the foreground (ar-4265).
   assert_output --partial 'Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed'
   assert_output --partial 'Your final message is thrown away'
   assert_output --partial 'Run each command in the foreground and wait for it'
-  pub 'the .fact in state.json'; assert_success
+  pub 'the .fact in state.json'; assert_failure; assert_output "it names no file the sandbox can build, and $r holds a cargo or npm tree"
   # Words with one slash and no dot, or no letter, are no path (ar-5747), and a :line suffix names its file.
   pub 'scripts/setup and/or 0/5 of 11-20/21 per /86400, see /wind-down and ar-60/#3320'; assert_success
   pub 'scripts/setup:12 and scripts/setup:3-9. and scripts/setup:12:5'; assert_success
@@ -100,16 +99,15 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: it reads every area's rows, so a row behind a higher one of its area that it cannot take still starts" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
   # One area (menu): the top row names a file the repo does not track, the one behind it a tracked one.
-  row game agent tr-top "- [ ] fix(menu): fix scripts/gone.sh #pts/1 #high $T <!-- id:tr-top -->"
+  row game agent tr-top "- [ ] fix(menu): fix scripts/gone.sh #size/s #high $T <!-- id:tr-top -->"
   verdict game agent tr-top dispatch S 1 menu
-  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #size/s #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch S 1 menu
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -119,27 +117,26 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: counts the board rows a trainee takes and each refusal of the rest, by the floor's own checks" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
   local k
-  for k in ok1:'fix scripts/setup #pts/1' ok2:'fix scripts/setup again #pts/1' nofile1:'fix the menu #pts/1' nofile2:'fix the save #pts/1' \
-    big:'fix scripts/setup #pts/8' nopts:'fix scripts/setup'; do
+  for k in ok1:'fix scripts/setup #size/s' ok2:'fix scripts/setup again #size/s' nofile1:'fix the menu #size/s' nofile2:'fix the save #size/s' \
+    big:'fix scripts/setup #size/l' nopts:'fix scripts/setup'; do
     row game agent "tp-${k%%:*}" "- [ ] fix(menu): ${k#*:} #low $T <!-- id:tp-${k%%:*} -->"
     verdict game agent "tp-${k%%:*}" dispatch S 1 "area-${k%%:*}"
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success
   # The fixture board holds one more row of its own, so count by reason, and the rows by their sum.
-  # A row that names no file is one a trainee takes (ar-4739).
+  # In a repo with no cargo or npm tree, a row that names no file is one a trainee takes (ar-4739, ar-11912).
   assert_equal "$(jq -r '.eligible' <<<"$output")" 4
   assert_equal "$(jq -r '.rows - .eligible - ([.refused[].count] | add)' <<<"$output")" 0
   assert_equal "$(jq -r '[.refused[] | select(.why | test("names no file"))] | length' <<<"$output")" 0
-  assert_equal "$(jq -r '.refused[] | select(.why | test("points")) | "\(.count) \(.why)"' <<<"$output")" "1 it is N points, and a trainee takes N at most"
-  assert_equal "$(jq -r '.refused[] | select(.why | test("no #pts")) | .why' <<<"$output")" "it carries no #pts/N"
+  # The l row and the unsized one are refused for the same reason: no band the lane takes.
+  assert_equal "$(jq -r '.refused[] | select(.why | test("no #size/")) | "\(.count) \(.why)"' <<<"$output")" "2 it carries no #size/ a trainee takes (s)"
   # The text form leads with the count a pass would draw from.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool
   assert_success
@@ -154,7 +151,7 @@ load 'fleet_dispatch_run_trainee'
     '["go",3,"40 rpm over 13 a run",1,true,"gotrain","board"]'
   [[ "$(jq -r '.sources[0].next[0].id' <<<"$output")" =~ ^tp-(ok|nofile)[12]$ ]] || fail "next row: $output"
   # A queued item it takes comes first, as the floor's own pick does.
-  agent-queue add --project game --slug tp-q --priority low --tags tier1 "Fix scripts/setup once more #pts/1" >/dev/null
+  agent-queue add --project game --slug tp-q --priority low --tags tier1 "Fix scripts/setup once more #size/s" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool
   assert_success
   assert_line 'source go: 3 slots (40 rpm over 13 a run), 1 busy, open'
@@ -172,7 +169,7 @@ load 'fleet_dispatch_run_trainee'
   trainee_ready
   local s
   for s in w-1 w-2; do
-    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #size/s" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
     agent-queue move "$s" running >/dev/null
   done
@@ -208,8 +205,8 @@ load 'fleet_dispatch_run_trainee'
 # sample (agy:neon fix/s at rated 4 of 10, landed 3 of 5) and no pair was ever promoted (ar-10652).
 @test "a trainee row of a class goes to the harness's pair nearest the bar's sample there; past the bar, or in another class, the slug picks" {
   trainee_ready
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"points":1,"reviewer":"opus","reviewer_model":"opus","sample":{"min_rated":10,"min_landed":5}}'
-  agent-queue add --project game --slug tr-near --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus","sample":{"min_rated":10,"min_landed":5}}'
+  agent-queue add --project game --slug tr-near --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   it=$(agent-queue show tr-near --json)
   # The slug's own pick (cksum, the candidates in lanes.yaml order); the leader is the other pair, so a pick by the slug alone fails.
   local models=(glm kimi) n cks lead

@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_run_trainee.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 110 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_run_trainee.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'fleet_dispatch_run_trainee'
 
@@ -24,14 +23,13 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness with a slot and no row it takes marks the pool dry, starved names it past DISPATCH_STARVED_MIN without tripping, and a start clears it (ar-4739, ar-5747)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
-  # Only a row over the trainee's points: the slot finds nothing.
-  row game agent tr-big "- [ ] fix(menu): fix scripts/setup #pts/8 #high $T <!-- id:tr-big -->"
+  # Only a row of a size the trainee does not take: the slot finds nothing.
+  row game agent tr-big "- [ ] fix(menu): fix scripts/setup #size/l #high $T <!-- id:tr-big -->"
   verdict game agent tr-big dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'gotrain has a slot, and no queued or board row is one it takes'
@@ -53,7 +51,7 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   refute_output --partial 'trainee pool dry since '
   # A row it takes starts, and the mark goes.
-  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #size/s #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item tr-ok on gotrain'
@@ -70,13 +68,13 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: a harness the floor passes over takes no row in the readout, so the next harness shows it (ar-7624)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
   srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
   TRAINEE_LANE=$(jq -c '.candidates += [{harness: "atrain", model: "glm"}]' <<<"$TRAINEE_LANE"); export TRAINEE_LANE
   : > "$DISPATCH_LANE_RUNS"
-  row game agent tr-one "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-one -->"
+  row game agent tr-one "- [ ] fix(menu): the pause menu title is wrong #size/s #high $T <!-- id:tr-one -->"
   verdict game agent tr-one dispatch
   # Negative control: atrain open walks first by name and shows the row.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
@@ -95,10 +93,10 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness one of whose trainee routes the upstream refuses is shut, and trainee-pool shows its source shut with that why (ar-7867)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   : > "$DISPATCH_LANE_RUNS"
-  row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-go -->"
+  row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #size/s #high $T <!-- id:tr-go -->"
   verdict game agent tr-go dispatch
   # Negative control: both routes admit a start, so go is open and gotrain takes the row.
   TRAINEE_CONF=$TRAINEE_LANE run ladder_open_why gotrain
@@ -129,11 +127,11 @@ load 'fleet_dispatch_run_trainee'
   trainee_ready
   acct main:ok
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #pts/1" >/dev/null
+  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #size/s" >/dev/null
   agent-queue set w-1 agent=gotrain trainee=gotrain:glm >/dev/null
   agent-queue move w-1 running >/dev/null; agent-queue move w-1 review >/dev/null
   printf 'diff --git a/x b/x\n' > "$d/w-1.patch"; echo base0 > "$d/w-1.base"
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   local log="$SANDBOX/floor.calls"
   : > "$log"
   trainee_floor_why() { FLOOR_WHY='infra: Prometheus not answering, and the gateway is not ready (https://gw.test/health/readiness: no answer)'; }
@@ -150,7 +148,7 @@ load 'fleet_dispatch_run_trainee'
   assert_not_called 'opencode run'
   # Claude's own dispatch hold still holds trainee_land_start and trainee_batch_start.
   : > "$log"
-  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; [ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
   DRY=0 run trainee_floor_start
   assert_equal "$status" "$FLOOR_SHUT"
   assert_line 'fleet-dispatch: trainee floor: the batch review and a trainee PR'"'"'s owner (claude) wait: held (agent-hold dispatch) by human: a test; the trainee floor is shut'

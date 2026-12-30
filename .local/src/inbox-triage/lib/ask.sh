@@ -3,8 +3,10 @@
 # Functions only, sourced by .local/bin/agentctl-inbox-triage, which owns the globals they read and the
 # passes that call them. No top-level side effect, so the sourcing order does not matter.
 
-# clean <width>: model text as one printable ASCII line, punctuation folded rather than dropped.
-clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
+# clean <width>: model text as one printable ASCII line, punctuation folded rather than dropped, cut to
+# <width> at a word's end, never inside one: a row cut mid-tag kept the stub (`#o` of `#of/<id>`, `#w`,
+# `#c12`) beside the whole tag the filer carries back (ar-12175). One word wider than <width> is cut at it.
+clean() { md_ascii | tr -cd ' -~' | awk -v n="$1" 'length($0) > n { s = substr($0, 1, n); if (substr($0, n + 1, 1) != " " && (i = match(s, / [^ ]*$/))) s = substr(s, 1, i - 1); sub(/ +$/, "", s); $0 = s } { print }'; }
 
 # ask <template> <items> <label> [cmd [sized]]: one model call over <items> lines or rows, its
 # prompt <template> filled from the caller's variables (agentctl-run records the template's sha),
@@ -17,12 +19,13 @@ clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 ask() {
   local wd err rc first prompt cmd="${4:-$INBOX_TRIAGE_CMD}" sized=1
   [ -n "${4:-}" ] && [ "${5:-}" != sized ] && sized=0
-  if ! prompt_render_into prompt "$1"; then
+  # The template's values go to the renderer on stdin as NUL-ended name=value records; the x keeps a trailing newline.
+  if ! prompt="$(for _v in $(agent-core prompt vars "$1"); do [ -z "${!_v+x}" ] || printf '%s=%s\0' "$_v" "${!_v}"; done | agent-core prompt render "$1" && printf x)"; then
     say "$3: its prompt $1 did not render"
     proof_why "$3: its prompt did not render"
     return 1
   fi
-  wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { [ -z "$wd" ] || rm -rf -- "$wd"; say "$3: no scratch dir for the model call"; proof_why "$3: no scratch dir for the model call"; return 1; }
+  prompt="${prompt%x}" wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { [ -z "$wd" ] || rm -rf -- "$wd"; say "$3: no scratch dir for the model call"; proof_why "$3: no scratch dir for the model call"; return 1; }
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   OUT="$(cd "$wd" && $cmd --rendered-prompt "$1" -p <<<"$prompt" 2>"$err")"; rc=$?
   [ -s "$err" ] && head -n 20 "$err" >&2
@@ -540,3 +543,4 @@ row_types() {
   say "notes row types failed (an old notes? notes-bootstrap --build-only)"
   proof_why "notes row types failed"; return 1
 }
+# Rust or bash: Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | carried by: outbox: inbox-triage asks and backlog passes in Rust | system: notes

@@ -1,16 +1,17 @@
-//! Reads of the active queue items once a pass (bash-callgraph's depth 1 of settle and fill, plan
+//! Reads of the active queue items once a pass (the call graph's depth 1 of settle and fill, plan
 //! P128): each item's session line, and the live sessions each project class is short of its floor.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the items on stdin:
 //! item-sessions --me HOST                a \x1f-joined line for each started item (settle.sh item_sessions)
-//! session-reused --me HOST --session S --host H --started T --sessions IDS --starting yes|no
-//!                                        exit 0 when another run holds that session (settle.sh session_reused)
+//! session-reused --me HOST --session S --host H --started T --sessions IDS --closing SLUG
+//!                                        exit 0 when another run holds that session (settle.sh session_reused);
+//!                                        with a SLUG, when an item but it may be live there (session_held)
 //! slot-holder --me HOST --slug X --session S --host H
 //!                                        the other item past queued on that session (reconcile.sh reap_archive)
 
 use super::op::{lines, text_out, verdict, Ops};
 use crate::call::{need, Call};
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
@@ -22,7 +23,7 @@ pub(crate) const OPS: &Ops = &[
             "--host",
             "--started",
             "--sessions",
-            "--starting",
+            "--closing",
         ],
         0,
         session_reused_op,
@@ -97,24 +98,16 @@ pub fn item_sessions(items: &[Value], me: &str) -> Vec<String> {
         .collect()
 }
 
-/// An item's text field, empty when it has none.
-fn text<'a>(it: &'a Value, key: &str) -> &'a str {
-    it.at(key).as_str().unwrap_or("")
-}
-
 /// Whether an item records `session` (server:name) on `host`, which is empty for `me`, as the item's
 /// own `host:` of that name reads.
 fn on_session(it: &Value, me: &str, session: &str, host: &str) -> bool {
-    let h = text(it, "host");
-    text(it, "session") == session && (if h == me { "" } else { h }) == host
+    let h = field(it, "host");
+    field(it, "session") == session && (if h == me { "" } else { h }) == host
 }
 
 /// session_reused: whether an item holds the session for a run other than the one that started at
-/// `started` as the Claude `sessions`: one started later or, with `starting`, a queued item that
-/// records it (a requeue drops session:, so that is a start between its two writes, or one whose move
-/// to running failed). An item naming one of those Claude sessions is one the same live session filed
-/// itself, and still owns the PR. `starting` is for the read before a close, where a stale record only
-/// leaves a session open; read as a holder elsewhere, it would end a live run.
+/// `started` as the Claude `sessions`: one started later. An item naming one of those Claude sessions
+/// is one the same live session filed itself, and still owns the PR.
 ///
 /// A session name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot
 /// is free, so its live pane is another item's and the reviewed item has ended. Read as live, its PR
@@ -128,13 +121,35 @@ pub fn session_reused(
     host: &str,
     started: &str,
     sessions: &str,
-    starting: bool,
 ) -> bool {
     let mine: Vec<&str> = sessions.split(' ').filter(|s| !s.is_empty()).collect();
     items.iter().any(|it| {
         on_session(it, me, session, host)
-            && (text(it, "started") > started || (starting && text(it, "state") == "queued"))
-            && !text(it, "sessions").split(' ').any(|s| mine.contains(&s))
+            && field(it, "started") > started
+            && !field(it, "sessions").split(' ').any(|s| mine.contains(&s))
+    })
+}
+
+/// session_held: whether an item but `slug` may be live on the session, so closing it would end that
+/// run: one running or queued (a start between its two writes, or one whose move to running failed)
+/// that records it, or one started after `started`. This is the read before a close (session-reused --closing), so a stale record
+/// only leaves a session open. Unlike session_reused it needs no `started` and spares no shared Claude:
+/// a running item on the session is live there whatever it shares. ar-11358's handoff close ended
+/// plesa-wlak-me-through-expressive-p119's run two minutes after it took lab:dotfiles-agent-56 on
+/// razer-laptop (2026-12-23, ar-11491).
+pub fn session_held(
+    items: &[Value],
+    me: &str,
+    slug: &str,
+    session: &str,
+    host: &str,
+    started: &str,
+) -> bool {
+    items.iter().any(|it| {
+        field(it, "slug") != slug
+            && on_session(it, me, session, host)
+            && (matches!(field(it, "state"), "running" | "queued")
+                || field(it, "started") > started)
     })
 }
 
@@ -149,11 +164,11 @@ pub fn slot_holder<'a>(
     items
         .iter()
         .find(|it| {
-            text(it, "slug") != slug
-                && text(it, "state") != "queued"
+            field(it, "slug") != slug
+                && field(it, "state") != "queued"
                 && on_session(it, me, session, host)
         })
-        .map(|it| text(it, "slug"))
+        .map(|it| field(it, "slug"))
 }
 
 /// project_gaps (fill.rs reads it): `<gap> <projects>` for each class of the mix whose min_live its projects' live
@@ -196,17 +211,16 @@ fn item_sessions_op(c: &Call) -> Result<i32, String> {
     lines(item_sessions(&json::values(&c.stdin_text()?), me))
 }
 
-/// session-reused, the active items on stdin: exit 0 when the session is another run's.
+/// session-reused, the active items on stdin: exit 0 when the session is another run's, or with a
+/// --closing slug, when an item but that one may be live on it.
 fn session_reused_op(c: &Call) -> Result<i32, String> {
-    let yes = session_reused(
-        &json::values(&c.stdin_text()?),
-        need(c, "--me")?,
-        need(c, "--session")?,
-        need(c, "--host")?,
-        need(c, "--started")?,
-        need(c, "--sessions")?,
-        need(c, "--starting")? == "yes",
-    );
+    let items = json::values(&c.stdin_text()?);
+    let (me, session, host) = (need(c, "--me")?, need(c, "--session")?, need(c, "--host")?);
+    let started = need(c, "--started")?;
+    let yes = match need(c, "--closing")? {
+        "" => session_reused(&items, me, session, host, started, need(c, "--sessions")?),
+        slug => session_held(&items, me, slug, session, host, started),
+    };
     Ok(verdict(yes))
 }
 
@@ -263,26 +277,49 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_another_runs_when_a_later_or_starting_item_records_it() {
-        let read = |line: &str, starting| {
-            session_reused(&items(line), "me", "lab:a-1", "", "T2", "c1 c2", starting)
-        };
-        let held = |line: &str| read(line, true);
+    fn a_session_is_another_runs_when_a_later_item_records_it() {
+        let held = |line: &str| session_reused(&items(line), "me", "lab:a-1", "", "T2", "c1 c2");
         assert!(held(
             r#"{"session":"lab:a-1","state":"running","started":"T3","host":"me"}"#
         ));
-        let queued = r#"{"session":"lab:a-1","state":"queued"}"#;
-        assert!(held(queued));
-        // NEGATIVE CONTROL: outside the read before a close, a queued record holds nothing
-        assert!(!read(queued, false));
-        // NEGATIVE CONTROL: an earlier run, another session or host, and the same Claude's own item
+        // NEGATIVE CONTROL: a queued record, an earlier run, another session or host, and the same Claude's own item
         for line in [
+            r#"{"session":"lab:a-1","state":"queued"}"#,
             r#"{"session":"lab:a-1","state":"review","started":"T1"}"#,
             r#"{"session":"lab:a-2","state":"running","started":"T3"}"#,
             r#"{"session":"lab:a-1","state":"running","started":"T3","host":"razer"}"#,
             r#"{"session":"lab:a-1","state":"running","started":"T3","sessions":"c9 c2"}"#,
         ] {
             assert!(!held(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_session_is_held_by_any_running_starting_or_later_item_on_it() {
+        let read =
+            |line: &str, started| session_held(&items(line), "me", "mine", "lab:a-1", "", started);
+        for line in [
+            // an earlier start, or one sharing this item's Claude, is live there all the same
+            r#"{"slug":"p","session":"lab:a-1","state":"running","started":"T1","host":"me"}"#,
+            r#"{"slug":"p","session":"lab:a-1","state":"running","sessions":"c1"}"#,
+            r#"{"slug":"q","session":"lab:a-1","state":"queued"}"#,
+            r#"{"slug":"r","session":"lab:a-1","state":"review","started":"T3"}"#,
+        ] {
+            assert!(read(line, "T2"), "{line}");
+        }
+        // with no start of its own, any other item on the session holds it
+        assert!(read(
+            r#"{"slug":"r","session":"lab:a-1","state":"review","started":"T1"}"#,
+            ""
+        ));
+        // NEGATIVE CONTROL: itself, an earlier review item, another session or host
+        for line in [
+            r#"{"slug":"mine","session":"lab:a-1","state":"running","started":"T3"}"#,
+            r#"{"slug":"r","session":"lab:a-1","state":"review","started":"T1"}"#,
+            r#"{"slug":"p","session":"lab:a-2","state":"running","started":"T3"}"#,
+            r#"{"slug":"p","session":"lab:a-1","state":"running","started":"T3","host":"razer"}"#,
+        ] {
+            assert!(!read(line, "T2"), "{line}");
         }
     }
 

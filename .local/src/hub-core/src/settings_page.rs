@@ -23,18 +23,15 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
-    ("capacity", "Capacity", &["pace", "source", "gh"]),
+    ("capacity", "Capacity", &["pace", "gh"]),
     ("runners", "Runners", &["runner"]),
-    ("hooks", "Hooks", &["hook"]),
     (
         "sessions",
         "Sessions and landing",
         &["session", "land", "propose", "notify", "settings"],
     ),
-    ("models", "Models", &["model"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
-    ("classes", "Class mix", &["classes"]),
     // `locked` is no registry group: every locked row comes here, whatever its key's
     ("locked", "Locked", &["locked"]),
 ];
@@ -46,7 +43,7 @@ pub const INTAKE_GROUPS: &[&str] = &["queue"];
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
 /// Settings' Fleet.
-pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes"];
+pub const DISPATCH_GROUPS: &[&str] = &["dispatch"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -658,13 +655,13 @@ mod tests {
         "settings":[
           {{"key":"pace.PACE_SLACK_PCT","group":"pace","label":"Pace slack","type":"int","value":9,"default":5,"source":"override","min":0,"max":50,"description":"d","reader":"claude-acct room"}},
           {{"key":"pace.WAKE_SETTLE_MIN","group":"pace","type":"int","value":5,"default":5,"source":"default","min":1,"max":60}},
-          {{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
+          {{"key":"pace.EXAMPLE_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
           {{"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":null,"default":10,"source":"malformed"}},
           {{"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"}}],
         "schedule":[
           {{"key":"pace.PACE_SLACK_PCT","value":9,"from":{OLD},"until":null,"by":"hand","state":"in_force"}},
-          {{"key":"pace.BURN_OVER_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
-          {{"key":"pace.BURN_OVER_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
+          {{"key":"pace.EXAMPLE_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
+          {{"key":"pace.EXAMPLE_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
             NOW_END = NOW + 70_000,
             OLD = NOW - 20 * 86_400,
             FROM = NOW - 600,
@@ -713,9 +710,7 @@ mod tests {
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.HANDOFF_KEEP_D","group":"queue","type":"int","value":14,"default":14,"source":"default"},
-              {"key":"dispatch.FIX_TRIES","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
-              {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"model.gate.on","group":"model","type":"bool","value":true,"default":true,"source":"default"}],
+              {"key":"dispatch.FIX_TRIES","group":"dispatch","type":"int","value":2,"default":2,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -729,10 +724,8 @@ mod tests {
             inner,
             [
                 ("capacity", "fleet"),
-                ("models", "fleet"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
-                ("classes", "dispatch"),
             ]
         );
     }

@@ -192,6 +192,39 @@ SH
   refute_output --partial 'code "'
 }
 
+@test "releaseFrom: a project the release-cut lane cuts with no releaseFrom fails and names it (ar-11678)" {
+  clean_map
+  export RELEASE_CUT_CONF="$HOME/release-cut.json"
+  printf '{"_doc": "d", "alpha": {"cut_workflow": "cut-alpha.yml"}}' > "$RELEASE_CUT_CONF"
+  run "$DOCTOR" "$MAP"
+  assert_failure
+  assert_output --partial 'trackers.alpha has no releaseFrom, yet cut-alpha.yml cuts it'
+  # Negative control: with the line's start set, the check passes and names nothing.
+  jq '.trackers.alpha.releaseFrom = "v1.0.0"' "$MAP" > "$MAP.t" && mv "$MAP.t" "$MAP"
+  run "$DOCTOR" "$MAP"
+  assert_output --partial 'PASS  every project the release-cut lane cuts has a releaseFrom'
+  refute_output --partial 'has no releaseFrom'
+  # A cut project with no tracker at all fails too, never passes for want of a field to read.
+  printf '{"ghost": {"cut_workflow": "cut-ghost.yml"}}' > "$RELEASE_CUT_CONF"
+  run "$DOCTOR" "$MAP"
+  assert_failure
+  assert_output --partial 'trackers.ghost has no releaseFrom, yet cut-ghost.yml cuts it'
+}
+
+@test "releaseFrom: no release-cut registry is a SKIP and a broken one a FAIL, never a PASS" {
+  clean_map
+  export RELEASE_CUT_CONF="$HOME/no-such.json"
+  run "$DOCTOR" "$MAP"
+  assert_output --partial 'SKIP  no release-cut registry at'
+  refute_output --partial 'every project the release-cut lane cuts'
+  # A registry that does not parse fails, never reads as a registry with nothing to check.
+  printf '{"alpha": {' > "$HOME/no-such.json"
+  run "$DOCTOR" "$MAP"
+  assert_failure
+  assert_output --partial 'is not a JSON object'
+  refute_output --partial 'PASS  every project the release-cut lane cuts'
+}
+
 @test "a names that is not a list of names, or a slug that is not owner/repo, fails" {
   clean_map
   jq '.trackers["mono-canon"].names = "mono" | .trackers.alpha.forgejo = "alpha"' "$MAP" > "$MAP.t" && mv "$MAP.t" "$MAP"
@@ -489,7 +522,7 @@ JSON
   printf '# shooter\nVersion: v0.1.0 #%s\n\n## Inbox\n' "$1" > "$r/summary.md"
   printf 'draft dev alpha beta prod\n' > "$NOTES_FIXTURE/stages"
   printf 'lab_roots() { printf "%%s\\n" "%s"; }\n' "$HOME/vault/personal/projects/current" > "$HOME/lab-roots.sh"
-  export LAB_ROOTS_LIB="$HOME/lab-roots.sh" LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
+  export LAB_ROOTS_LIB="$HOME/lab-roots.sh" LAB_CURRENT="$HOME/vault/personal/projects/current" LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
 }
 
 @test "game stage: a lab tag equal to the game status on origin/main passes" {

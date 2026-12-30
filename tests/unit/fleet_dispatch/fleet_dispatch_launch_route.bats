@@ -2,7 +2,6 @@
 # fleet-dispatch, a start's launch env and sandbox, the briefs, route and fill-codex, hosts, focus and the pass order.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 131 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -135,25 +134,6 @@ load 'main'
 }
 
 
-@test "item_brief: a verify item starts on its own task and closes on proof, never a PR, whatever its title parses as" {
-  project game beta "$SANDBOX/repos/game"
-  it='{"slug": "verify-gm-5-3", "mode": "oneshot", "project": "agent-runtime", "title": "check(ui): verify gm-5 ranked matches", "task": "Verify epic gm-5 on game.", "type": "check", "tags": "verify", "row": "game:gm-9", "owner": "agent"}'
-  run item_brief "$it"
-  assert_line --index 0 'Verify epic gm-5 on game.'
-  assert_output --partial 'a verify row: it ends on live proof, never a PR or agent-land'
-  assert_output --partial 'agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'red-fix gate'
-  refute_output --partial 'already opened'
-  echo '{"harnesses": {"opencode": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
-  run item_brief "$it" opencode
-  assert_line --index 0 'Verify epic gm-5 on game.'
-  refute_output --partial 'SKILL.md'
-  # negative control: without the tag the same check item is a /one-shot that lands a PR
-  run item_brief "${it/\"tags\": \"verify\", /}"
-  assert_line --index 0 --partial '/one-shot'
-}
-
 
 @test "item_brief: a measure-only item, by its measure tag or a headline opening with re-measure, closes on proof, never a PR (ar-1079)" {
   project game beta "$SANDBOX/repos/game"
@@ -185,16 +165,6 @@ load 'main'
   assert_output --partial 'already opened o/game#12'
   run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
   assert_output --partial 'already opened o/.dotfiles#7'
-}
-
-@test "item_brief for claude-cloud names the Item and Task lines and leaves out local tooling" {
-  run item_brief '{"slug": "cloud-fix", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}' claude-cloud
-  assert_success
-  assert_output --partial 'fix(game): x'
-  assert_output --partial 'The PR body carries the line "Item: cloud-fix"'
-  assert_output --partial 'Never merge it'
-  refute_output --partial '/one-shot'
-  refute_output --partial 'agent-land <N>'
 }
 
 
@@ -327,4 +297,20 @@ load 'main'
   start ''
   assert_failure 78
   assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
+}
+
+
+# ar-12201: agy-dispatch-live-check named a harness no file of it could be built for and was skipped no-route on every pass for three hours.
+@test "route answers rc 3 for an item its own harness refuses for what it is, and rc 2 for one only claude takes" {
+  route_ready
+  HARNESSES=$DISPATCH_HARNESSES MATRIX=$HOME/.config/fleet-bench/matrix.json
+  local ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST='' rc=0
+  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
+  agent-queue add --project game --slug x "fix prod dns" >/dev/null
+  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns","agent":"codex","model":"sol"}' '' || rc=$?
+  # Its harness refuses it by what it is: no pass lifts that, so the item goes back to its row behind an ask (ar-12201).
+  assert_equal "$rc" 3
+  # Negative control: unpinned, the same item is claude-only (rc 2, waits on its account), never rc 3.
+  rc=0; route_place '{"slug":"x","project":"game","mode":"oneshot","title":"fix prod dns"}' '' || rc=$?
+  assert_equal "$rc" 2
 }

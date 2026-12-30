@@ -1,6 +1,6 @@
 //! The hub's one action menu (dashboards.md rule 8): the controls agent-web draws on a record, as
 //! a list the keys walk. A page builds its entries from the registry that names them (the Flow
-//! tab from flow.json's `actions` for a row's state, `queuetab::acts`), each entry runs through
+//! tab from the pipeline's `actions` for a row's state, `queuetab::acts`), each entry runs through
 //! action-table rows, including the board writes supplied by each record,
 //! and the menu asks for what the record does not supply, then for the row's confirm, before it
 //! hands the run back. It runs nothing itself.

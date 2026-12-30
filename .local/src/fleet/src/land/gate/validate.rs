@@ -1,10 +1,13 @@
-//! Whether the PR waits on a second agent, and on whose verdict: critical work, a workflow change, a human-only label or
-//! a sampled tier-3 item merges only on a pass from a validate item's session (`review` posts it). The proof is that status on the commit, never a line the author writes.
+//! Whether the PR waits on a second agent, and on whose verdict: the factory definition's land rules (`factory::LAND`,
+//! `.local/src/docs/factory.md`) say which ready head goes to review, and one that does merges only on a pass from a
+//! validate item's session (`review` posts it). The proof is that status on the commit, never a line the author writes.
+
+use agent_core::factory::{Factory, Facts, Route, WorkLevel, DONE, LAND, LAND_READY, REVIEW};
 
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
 use super::{fail, Gate, Stop};
-use crate::ancestry::merges_clean;
+use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::json::Value;
 use crate::judge;
@@ -20,8 +23,9 @@ const VALIDATE_WAIT: i32 = 5; // mechanism: agent-land's own exit, read by one-s
 /// The protected-gate op's exit when the human has not said yes (land/protected.rs): no fault, so none is recorded.
 const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
 
-pub fn gate(c: &mut Ctx) -> Gate {
-    let Some(why) = why(c)? else {
+pub fn gate(c: &mut Ctx, def: &Factory) -> Gate {
+    let (why, mut facts) = why(c, def)?;
+    let Some(why) = why else {
         return Ok(());
     };
     claim(c)?;
@@ -34,14 +38,16 @@ pub fn gate(c: &mut Ctx) -> Gate {
         .filter(|v| !v.is_empty())
         .and_then(|v| c.show(v));
     if let Some(vit) = &vit {
-        let covered = covers(c, &c.head, head_of(&vslug)) && merged_clean(c, &vslug);
+        let covered = covers(c, &c.head, head_of(&vslug));
         let got = if covered {
             posted(c, &vslug, vit)?
         } else {
+            say_merged_by_hand(c, &vslug);
             Posted::None
         };
         if let Posted::Verdict(v) = got {
-            return judged(c, &vslug, vit, &v, &why);
+            judged(c, &vslug, vit, &v, &why)?;
+            return passed(c, def, &mut facts);
         }
         if live(vit) {
             if covered && !matches!(got, Posted::Stale) {
@@ -67,14 +73,14 @@ pub fn gate(c: &mut Ctx) -> Gate {
     wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
 }
 
-/// Why this PR waits on a second agent; None, said, when it does not.
-fn why(c: &Ctx) -> Gate<Option<String>> {
+/// Why this PR waits on a second agent, by the land rule a ready head the review has not passed takes; None, said,
+/// when that rule lands it. With the facts it was judged on.
+fn why(c: &Ctx, def: &Factory) -> Gate<(Option<String>, Facts)> {
     let pr = &c.pr;
     let files = c.files_read().or_else(|e| {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
-    protected(c)?;
     let policy = judge::conf(
         "PROMPT",
         &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
@@ -84,25 +90,111 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
         // gate: al-validate-gate
         return fail("validate", format!("could not read the ask policy (ask-judge.conf PROMPT), so whether #{pr} is critical is unknown"));
     };
-    if level == "critical" {
-        return Ok(Some(format!("critical: {evidence}")));
-    }
-    let why = review::why(c, &files).or_else(|e| {
+    let work_level = match level.as_str() {
+        "repo" => WorkLevel::Repo,
+        "fleet" => WorkLevel::Fleet,
+        "critical" => WorkLevel::Critical,
         // gate: al-validate-gate
-        fail(
-            "validate",
-            format!("{e}, so whether #{pr} waits on a second agent is unknown; re-run"),
-        )
-    })?;
-    if why.is_none() {
+        _ => {
+            return fail(
+                "validate",
+                format!("the ask policy gave #{pr} work level {level:?}, which no land rule reads"),
+            )
+        }
+    };
+    let mut facts = Facts {
+        work_level: Some(work_level),
+        paths: files.lines().map(str::to_string).collect(),
+        reviewed: Some(false),
+        verdict: Some(LAND_READY.into()),
+        ..c.gate_facts()
+    };
+    let mut seen = Seen::default();
+    let rule = route(c, def, &mut facts, &mut seen)?;
+    if rule.stage == DONE {
         println!("validate: {level} work, no second agent needed");
+        return Ok((None, facts));
     }
-    Ok(why)
+    // A rule to a stage that names a fact gives it: the evidence, the label, the share.
+    let mut why = rule
+        .why
+        .clone()
+        .unwrap_or_else(|| "the factory definition's land rules send it to review".into());
+    let reads = rule.when.reads();
+    if reads.iter().any(|k| k == "work_level") {
+        why = format!("{why}: {evidence}");
+    }
+    if let Some(label) = seen
+        .label
+        .filter(|_| reads.iter().any(|k| k == "gate_label"))
+    {
+        why = format!("{why}: {label}");
+    }
+    if let Some(n) = rule.when.sample {
+        why = format!("{why}, one in {n}");
+    }
+    Ok((Some(why), facts))
+}
+
+/// What a rule read that the landing reads only when a rule names it: the label gate-guard names, when the PR has it.
+#[derive(Default)]
+struct Seen {
+    label: Option<String>,
+}
+
+/// The land rule FACTS take, reading the label and the item's draw only when a rule names them, as each is a call. A
+/// rule to a stage agent-land does not run (neither review nor done) stops the landing.
+fn route<'a>(c: &Ctx, def: &'a Factory, facts: &mut Facts, seen: &mut Seen) -> Gate<&'a Route> {
+    let pr = &c.pr;
+    let rules = def.stages.get(LAND).map_or(&[][..], |s| s.to.as_slice());
+    for r in rules {
+        let reads = r.when.reads();
+        if facts.gate_label.is_none() && reads.iter().any(|k| k == "gate_label") {
+            seen.label = review::gate_label(c).or_else(|e| unknown(pr, &e))?;
+            facts.gate_label = Some(seen.label.is_some());
+        }
+        if facts.draw.is_none() && r.when.sample.is_some() {
+            facts.draw = Some(review::sample(&c.item).or_else(|e| unknown(pr, &e))?);
+        }
+        if !r.when.holds(facts) {
+            continue;
+        }
+        if r.stage != DONE && r.stage != REVIEW {
+            // gate: al-validate-gate
+            return fail("validate", format!("the factory definition's land rules send #{pr} to {}, a stage agent-land does not run", r.stage));
+        }
+        return Ok(r);
+    }
+    // gate: al-validate-gate
+    fail(
+        "validate",
+        format!("no land rule in the factory definition takes #{pr}"),
+    )
+}
+
+/// A fact the land rules read could not be.
+fn unknown<T>(pr: &str, e: &str) -> Gate<T> {
+    // gate: al-validate-gate
+    fail(
+        "validate",
+        format!("{e}, so whether #{pr} waits on a second agent is unknown; re-run"),
+    )
+}
+
+/// A head the review passed goes on when the land rules send a reviewed head to done.
+fn passed(c: &Ctx, def: &Factory, facts: &mut Facts) -> Gate {
+    facts.reviewed = Some(true);
+    let rule = route(c, def, facts, &mut Seen::default())?;
+    if rule.stage == DONE {
+        return Ok(());
+    }
+    // gate: al-validate-gate
+    fail("validate", format!("#{}'s review passed, but the factory definition's land rules send a reviewed head to {}, not {DONE}", c.pr, rule.stage))
 }
 
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
-fn protected(c: &Ctx) -> Gate {
+pub fn protected(c: &Ctx) -> Gate {
     let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
@@ -267,20 +359,18 @@ fn wait(c: &Ctx, why: &str) -> Gate {
     Err(Stop::Exit(VALIDATE_WAIT))
 }
 
-/// Whether HEAD adds to the head VSLUG reviews only git's own merges of the base. A merge that resolved a conflict (often
-/// the very fix a fail asked for) is the author's own code, which no verdict or waiting review on the older head saw, so
-/// a new validate item reviews it.
-fn merged_clean(c: &Ctx, vslug: &str) -> bool {
+/// HEAD descends from the head VSLUG reviews but merged the base with changes of its own (a conflict resolved by hand,
+/// often the very fix a fail asked for), which is why `covers` turned the review down: said, so the new validate item
+/// it gets reads as that (ar-11537).
+fn say_merged_by_hand(c: &Ctx, vslug: &str) {
     let vhead = head_of(vslug);
-    if c.head.starts_with(vhead) || merges_clean(".", "HEAD", vhead, &c.onto()) {
-        return true;
+    if is_ancestor(".", vhead, "HEAD") && !merges_clean(".", "HEAD", vhead, &c.onto()) {
+        println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
     }
-    println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
-    false
 }
 
-/// Whether the fail VSLUG posted on SHA, which HEAD covers by git's own merges alone, holds on HEAD. A fail on the body
-/// alone holds while the body reads as it did.
+/// Whether the fail VSLUG posted on SHA holds on HEAD, which `covers` already read as SHA plus git's own merges of the
+/// base alone. A fail on the body alone holds while the body reads as it did.
 fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
     let body = if marked(&desc) {
         review::body_now(c).or_else(|e| {

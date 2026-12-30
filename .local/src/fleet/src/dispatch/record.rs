@@ -11,7 +11,7 @@
 
 use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
-use super::sys::{logline, var, TOOL};
+use super::sys::{logline, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{say, Call};
 use crate::clock;
@@ -31,9 +31,9 @@ use std::process::{Command, Stdio};
 /// A start of dotfiles-autopull that fails on a host that answers is a fault to say, not a minute retry.
 const PULL_TRIES: u32 = 3; // mechanism: tries before the pair is dropped, said with the command to run
 /// A lost server this soon after a planned reboot's boot does not page.
-const PLANNED_REBOOT_WINDOW_S: i64 = 1800; // mechanism: the boot window in which a lost server is the planned reboot's own; env of this name
+const PLANNED_REBOOT_WINDOW_S: i64 = 1800; // mechanism: the boot window in which a lost server is the planned reboot's own
 /// One worker's read; ssh answers or the next minute asks again.
-const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the minute tick, which the next tick repeats; env of this name
+const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the minute tick, which the next tick repeats
 /// The longest local end of each worker call of the fan-out; a tighter FLEET_SSH_DEADLINE wins. The
 /// `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and the
 /// command never returned, 2026-12-10, ar-8759) never starts it.
@@ -76,7 +76,7 @@ pub fn verb(args: &[String]) -> i32 {
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
-    let given = var("FLEET_SSH_WEDGED_DIR");
+    let given = crate::env_set("FLEET_SSH_WEDGED_DIR");
     let own = if given.is_none() { wedged_dir() } else { None };
     let fleet = Fleet::read("record");
     let mut env = vec![
@@ -104,7 +104,9 @@ fn wedged_dir() -> Option<String> {
 }
 
 fn number(name: &str, default: i64) -> i64 {
-    var(name).and_then(|v| v.parse().ok()).unwrap_or(default)
+    crate::env_set(name)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 fn path_or_home(name: &str, rel: &str) -> PathBuf {
@@ -151,7 +153,7 @@ impl Fleet {
 /// agent-panel lists every harness, and the record's `claude` field is a Claude conversation restore
 /// reopens, so only harness claude rows are joined.
 fn record_here() -> bool {
-    let panes = crate::dispatch_conf::dir().join("panes");
+    let panes = agent_core::store::dispatch_dir().join("panes");
     let lock = fs::create_dir_all(&panes).and_then(|()| File::create(panes.join(".lock")));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
         say(TOOL, "record: cannot lock the pane records");
@@ -215,7 +217,7 @@ fn record_world(panes: &Path, server: &str, panel: Option<&[Value]>) {
     }
     let at = clock::local_is(clock::now());
     let doc = world(server, inst, &at, &listed.out, panel);
-    if let Err(e) = replace(&file, &format!("{}\n", doc.to_pretty())) {
+    if let Err(e) = replace(&file, format!("{}\n", doc.to_pretty())) {
         say(TOOL, &format!("record: {}: {e}", file.display()));
     }
 }
@@ -301,7 +303,7 @@ fn planned_reboot() -> bool {
     else {
         return false;
     };
-    let boot = var("FLEET_BOOT_TIME")
+    let boot = crate::env_set("FLEET_BOOT_TIME")
         .and_then(|v| v.parse().ok())
         .or_else(|| {
             text(Path::new("/proc/stat"))
@@ -309,13 +311,17 @@ fn planned_reboot() -> bool {
                 .find_map(|l| l.strip_prefix("btime "))
                 .and_then(|v| v.trim().parse().ok())
         });
-    let window = number("PLANNED_REBOOT_WINDOW_S", PLANNED_REBOOT_WINDOW_S);
-    boot.is_some_and(|b: i64| (marked.as_secs() as i64) < b && clock::now() - b < window)
+    boot.is_some_and(|b| planned(marked.as_secs() as i64, b, clock::now()))
+}
+
+/// The marker set at `marked` predates the boot at `boot`, and the boot is under the window old at `now`.
+fn planned(marked: i64, boot: i64, now: i64) -> bool {
+    marked < boot && now - boot < PLANNED_REBOOT_WINDOW_S
 }
 
 /// A walk that left wakes owed walks again once the wake budget has room.
 fn restore_tick() {
-    let owed = crate::dispatch_conf::dir().join("panes/.restore-owed");
+    let owed = super::restore::owed_file();
     if !owed.exists() {
         return;
     }
@@ -329,25 +335,15 @@ fn restore_tick() {
     if !room.out.trim().parse::<i64>().is_ok_and(|n| n > 0) {
         return;
     }
-    let start = run(
-        &[
-            "systemctl",
-            "--user",
-            "start",
-            "--no-block",
-            "fleet-restore.service",
-        ],
-        &Opt::default(),
-    );
-    if start.code != 0 {
+    if super::restore::start_walk() != 0 {
         say(TOOL, &format!("restore: could not start fleet-restore.service; {} still wait (fleet-dispatch restore)", waiting()));
     }
 }
 
 /// This minute's /proc/stat sample, kept for CPU_SPAN_MAX seconds in a file of this machine's.
 fn cpu_sample() {
-    let allow = cpu_set(&var("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
-    let stat = var("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
+    let allow = cpu_set(&crate::env_set("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
+    let stat = crate::env_set("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let Some(jiffies) = super::pace::cpu_jiffies(&text(Path::new(&stat)), &allow) else {
         return;
     };
@@ -456,7 +452,7 @@ fn worker_records(names: &[String], env: &Env) {
 fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     let cursor = dir.join(name);
     let cur = text(&cursor);
-    let secs = number("WORKER_RECORD_SECS", WORKER_RECORD_SECS).to_string();
+    let secs = WORKER_RECORD_SECS.to_string();
     let read = r#"f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" 'substr($0, 8, length(c)) >= c' "$f""#;
     let host_run = hosts::host_run();
     let got = run(
@@ -646,7 +642,7 @@ fn take_rewind(ingest: &str, rewound: &Path) {
         .filter_map(|l| l.trim().parse::<u64>().ok())
         .min();
     if let Some(low) = lowest {
-        let _ = replace(rewound, &format!("{low}\n"));
+        let _ = replace(rewound, format!("{low}\n"));
     }
     let _ = fs::remove_file(taken);
 }
@@ -797,15 +793,22 @@ fn pull_one(pair: &Pair, here: bool, env: &Env) -> i32 {
 /// again (ar-6516). It keeps no TMPDIR inside the unit's RuntimeDirectory, which goes with the unit
 /// (ar-8416), and none of the ssh bound.
 fn pull_here(dir: &str) -> i32 {
-    let autopull = var("DOTFILES_AUTOPULL").unwrap_or_else(|| {
+    let autopull = crate::env_set("DOTFILES_AUTOPULL").unwrap_or_else(|| {
         crate::front::local()
             .map(|l| l.join("bin/dotfiles-autopull").display().to_string())
             .unwrap_or_else(|_| "dotfiles-autopull".to_string())
     });
-    let mut cmd = match var("INVOCATION_ID") {
+    let mut cmd = match crate::env_set("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
-            c.args(["--user", "--scope", "--quiet", "--collect", &autopull]);
+            c.args([
+                "--user",
+                "--scope",
+                "--expand-environment=no",
+                "--quiet",
+                "--collect",
+                &autopull,
+            ]);
             c
         }
         None => Command::new(&autopull),
@@ -816,8 +819,8 @@ fn pull_here(dir: &str) -> i32 {
         .stderr(Stdio::null())
         .env_remove("FLEET_SSH_DEADLINE")
         .env_remove("FLEET_SSH_WEDGED_DIR");
-    if let Some(runtime) = var("RUNTIME_DIRECTORY") {
-        let tmp = var("TMPDIR").unwrap_or_default();
+    if let Some(runtime) = crate::env_set("RUNTIME_DIRECTORY") {
+        let tmp = crate::env_set("TMPDIR").unwrap_or_default();
         let inside = |d: &str| !d.is_empty() && Path::new(&tmp).starts_with(d);
         if runtime.split(':').any(inside) {
             cmd.env_remove("TMPDIR");
@@ -857,6 +860,8 @@ mod tests {
         );
         let (_, ts) = newest_event(lines).unwrap();
         assert_eq!(ts, "2026-11-01T01:10:00-08:00");
+        // NEGATIVE CONTROL: a start on a worker frees no slot and adds nothing, so it wakes nothing.
+        assert_eq!(newest_event(lines.lines().nth(2).unwrap()), None);
         assert_eq!(epoch_ns("1970-01-01T00:00:01.5Z"), Some(1_500_000_000));
     }
 
@@ -896,6 +901,17 @@ mod tests {
             recorded_instance("{\"instance\":\"7 8\"}\n").as_deref(),
             Some("7 8")
         );
+    }
+
+    #[test]
+    fn a_lost_server_is_the_planned_reboot_s_only_when_the_marker_predates_a_recent_boot() {
+        let now = 1_000_000;
+        // session-snapshot down 10 minutes ago, the boot 2 minutes ago: no page.
+        assert!(planned(now - 600, now - 120, now));
+        // A marker newer than the boot (down, no reboot yet) still pages.
+        assert!(!planned(now, now - 3600, now));
+        // A marker an `up` never cleared, before a boot past the window, pages too.
+        assert!(!planned(now - 10_000, now - PLANNED_REBOOT_WINDOW_S, now));
     }
 
     #[test]

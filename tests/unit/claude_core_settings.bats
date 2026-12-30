@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .claude/core/settings.json, the work machine's Claude settings, holds the same env and a subset of
-# the deny list of .claude/settings.json, and no hook but large-read-guard, failed-output-note and the wind-down pair, so
+# the deny list of .claude/settings.json, and no hook but large-read-guard and failed-output-note, so
 # the two cannot drift and no fleet hook reaches a work machine (docs/operations/work-machine.md).
 
 setup() {
@@ -16,12 +16,13 @@ setup() {
   assert_output true
 }
 
-# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it. The env
-# name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
+# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it: Bash was 14.4M of
+# 18.5M tool chars in hand sessions before their first compaction (2026-12-28), so the cap is 6000 (ar-12211).
+# The env name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
 @test "both settings cap a command's output in the context, and neither sets the env name that does not" {
   run jq -r '[.bashOutputMaxChars, (.env | has("BASH_MAX_OUTPUT_LENGTH"))] | join(" ")' "$CORE" "$FULL"
   assert_success
-  assert_output $'12000 false\n12000 false'
+  assert_output $'6000 false\n6000 false'
 }
 
 # A context edit that drops old history rewrites the cached conversation from that point on each
@@ -41,6 +42,14 @@ setup() {
   assert_output ''
 }
 
+# The human's own sessions run Opus 5.6 and dispatch pins 5.5 (DISPATCH_OPUS_MODEL), so a level saved for 5.6 alone
+# raises theirs and leaves every dispatched session at the default. An entry for another model would raise the fleet.
+@test "only Opus 5.6 has a saved effort level, and it is high" {
+  run jq -c '.modelSettings | map_values(.effortLevel)' "$FULL"
+  assert_success
+  assert_output '{"claude-opus-5-6":"high"}'
+}
+
 @test "every core deny rule is in the personal deny list" {
   run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '$c[0].permissions.deny - $f[0].permissions.deny | .[]'
   assert_success
@@ -53,11 +62,9 @@ setup() {
   assert_line 'Read(**/.env)'
 }
 
-@test "the core hooks are large-read-guard, failed-output-note and the wind-down disarm and fire, nothing else" {
+@test "the core hooks are large-read-guard and failed-output-note, nothing else" {
   run jq -r '[.hooks | to_entries[] | .key as $e | .value[].hooks[] | "\($e) \(.command)"] | sort | join("\n")' "$CORE"
   assert_output "$(printf '%s\n' \
     'PostToolUseFailure python3 ~/.claude/hooks/failed-output-note.py || true' \
-    'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true' \
-    'Stop bash ~/.claude/hooks/stop-post.d/95-wind-down.sh' \
-    'UserPromptSubmit bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm')"
+    'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true')"
 }

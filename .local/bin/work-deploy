@@ -9,7 +9,8 @@
 #
 # Manifest rows, one per line, # starts a comment:
 #   <path>            the public repo's <path> links to ~/<path>
-#   <dir>/            every tracked file under <dir> links to ~/<same path>, one link each
+#   <dir>/ [:!<path>]...  every tracked file under <dir> links to ~/<same path>, one link each,
+#                     less each git pathspec exclude after it (a file, or a sub dir/)
 #   <path> -> <dest>  <path> (a file or a directory) links to ~/<dest> as one link
 # A path in $HOME that is not a link into a dotfiles repo is never touched, except a plain file with
 # the source's exact bytes, which becomes the link; any other in the manifest's way is a CONFLICT.
@@ -28,7 +29,7 @@ for a in "$@"; do
     --apply) apply=1 ;;
     --check) apply='' ;;
     --quiet) quiet=1 ;;
-    -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "work-deploy: unknown argument $a" >&2; exit 2 ;;
   esac
 done
@@ -74,9 +75,9 @@ while IFS= read -r line || [ -n "$line" ]; do
     src="${line%% -> *}" dest="${line#* -> }"
     [ -e "$PUB/$src" ] || { echo "work-deploy: manifest row '$line': no $src in $PUB" >&2; exit 2; }
     want[$dest]="$PUB/$src"
-  elif [[ $line == */ ]]; then
+  elif [[ ${line%% *} == */ ]]; then
     n=0
-    while IFS= read -r -d '' f; do want[$f]="$PUB/$f"; n=$((n + 1)); done < <(git -C "$PUB" ls-files -z -- "$line")
+    while IFS= read -r -d '' f; do want[$f]="$PUB/$f"; n=$((n + 1)); done < <(git -C "$PUB" ls-files -z -- $line)
     [ "$n" -gt 0 ] || { echo "work-deploy: manifest row '$line': no tracked file under it" >&2; exit 2; }
   else
     [ -e "$PUB/$line" ] || { echo "work-deploy: manifest row '$line': no such path in $PUB" >&2; exit 2; }
@@ -177,3 +178,4 @@ fi
 [ "$conflicts" -eq 0 ] || exit 1
 [ -n "$apply" ] || [ "$changed" -eq 0 ] || exit 1
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

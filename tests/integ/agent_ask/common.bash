@@ -11,7 +11,7 @@ setup() {
   sandbox_init basic
   # the board agent-ask batch reads for #ask/<id> gates: empty unless a test writes rows (a missing one reads unreadable)
   printf '{"rows":[]}\n' > "$NOTES_FIXTURE/board.json"
-  # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
+  # the judge's precedents cap is the PRECEDENTS line of its conf, its one home
   agent_conf_set ask-judge PRECEDENTS 30
 }
 
@@ -129,4 +129,3 @@ sheet_row() {
 
 # close_row <project>: the human ticks every row of the project's sheet.
 close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
-

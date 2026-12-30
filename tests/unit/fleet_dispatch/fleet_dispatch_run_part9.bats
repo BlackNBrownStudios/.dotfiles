@@ -1,12 +1,11 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run.bats (see its header), split off fleet_dispatch_run_part3.bats to keep each file under 220 s (ar-10489).
 # The setup and fixtures all of them use are in run.bash beside it.
-# shard-seconds: 118 (main run 50370465881's per-test JUnit times for these tests, before the two ar-4554 tests joined them; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 
 @test "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   harness_set '.harnesses.codex |= del(.resume)'
@@ -16,6 +15,7 @@ load 'run'
   assert_not_called 'agent-codex'
   # With resume, codex takes a plan item: it posts the plan and is resumed on the answer.
   harness_set '.harnesses.codex.resume = true'
+  run_room 2   # a plan item is heavy
   agent-queue add --project game --slug plan-next --mode plan --priority urgent "Plan the next menu" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item plan-next on codex (sol)'

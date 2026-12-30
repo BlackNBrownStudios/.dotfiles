@@ -3,7 +3,7 @@
 //! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
 //! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
-//! agent-queue's settle-after read both too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
+//! agent-queue's settle-after read both too.
 
 use agent_core::conf::shell_quote;
 use agent_core::settings::{model_ok, MODEL_WORDS};
@@ -11,11 +11,6 @@ use std::path::{Path, PathBuf};
 
 /// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
 pub const EX_CONFIG: i32 = 78;
-
-/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
-pub fn dir() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
-}
 
 pub struct Conf {
     file: PathBuf,
@@ -119,8 +114,8 @@ impl Conf {
     }
 
     /// The launch-line prefix that says which model the names `opus` and `sonnet` mean in a session
-    /// the fleet starts or resumes, its subagents included: settings `dispatch.OPUS_MODEL` and
-    /// `dispatch.SONNET_MODEL`. A name with no conf line keeps Claude Code's own meaning, the newest.
+    /// the fleet starts or resumes, its subagents included: the conf's `DISPATCH_OPUS_MODEL` and
+    /// `DISPATCH_SONNET_MODEL` lines. A name with no conf line keeps Claude Code's own meaning, the newest.
     /// Never in .claude/settings.json: the human's own sessions keep the model they pick (ar-11600).
     pub fn model_env(&self) -> Result<String, String> {
         let mut out = String::new();
@@ -141,15 +136,16 @@ impl Conf {
 }
 
 /// Whether an item's `origin` says a start of the fleet opened its session, so a resume of it takes
-/// [`Conf::model_env`]. None is the human's own session, which filed the item itself; `resume` and
-/// `scratch` may be, so both keep the model they had.
+/// [`Conf::model_env`]. None is the human's own session, which filed the item itself, and a resume of
+/// one keeps none; `resume` is a fleet item resumed (start.sh records it only on an item with an
+/// origin), so a second resume keeps the pin too (ar-11643). `scratch` is the human's own send.
 pub fn fleet_started(origin: &str) -> bool {
-    matches!(origin, "run" | "hand" | "ask")
+    matches!(origin, "run" | "hand" | "ask" | "resume")
 }
 
 /// The dispatch store's verdicts file.
 pub fn verdicts_file() -> PathBuf {
-    dir().join("verdicts.jsonl")
+    agent_core::store::dispatch_dir().join("verdicts.jsonl")
 }
 
 #[cfg(test)]

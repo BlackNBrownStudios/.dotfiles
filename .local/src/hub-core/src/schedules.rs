@@ -22,6 +22,7 @@ use crate::tasks;
 use crate::vocab::Level;
 
 mod ci_state;
+pub mod page;
 use agent_core::fmt::age;
 pub use ci_state::{
     ci_state, layers, state_path, CiJob, CiRepo, CiRun, CiState, CiWorkflow, NightSet,
@@ -224,6 +225,7 @@ impl Row for Schedule {
     const FACETS: &'static [&'static str] = &["kind", "state", "repo", "result"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "last", "streak"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         (JobState::Failing.word(), JobState::Failing.means()),
         (JobState::Stale.word(), JobState::Stale.means()),

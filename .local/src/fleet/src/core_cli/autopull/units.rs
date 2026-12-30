@@ -5,12 +5,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{capped, quiet, secs, Ctx};
+use super::{capped, quiet, Ctx};
 
 /// A guard on a hung user bus; `show '*'` measured 0.4s.
-fn manager_secs() -> u64 {
-    secs("DOTFILES_AUTOPULL_MANAGER_SECS", 30) // mechanism: a guard, not a budget
-}
+const MANAGER_SECS: u64 = 30; // mechanism: a guard, not a budget
 
 pub(super) fn has_systemctl() -> bool {
     crate::which("systemctl").is_some()
@@ -20,7 +18,7 @@ pub(super) fn has_systemctl() -> bool {
 fn systemctl(args: &[&str]) -> (bool, String) {
     let mut a = vec!["--user"];
     a.extend_from_slice(args);
-    quiet(&mut capped(manager_secs(), "systemctl", &a))
+    quiet(&mut capped(MANAGER_SECS, "systemctl", &a))
 }
 
 /// `show` output, blank-line separated blocks of `Prop=value`, as one map per unit.

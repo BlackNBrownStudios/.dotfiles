@@ -10,15 +10,10 @@
 //! of a split item (another open PR names the item): the brief's agent-land lands it with
 //! --partial, and with no --plan/--phase, which agent-land refuses beside it.
 //!
-//! The store ops the bash still calls (`fleet-dispatch store <op>`):
-//! - `plan-land-args` < item: ` --plan <file> --phase '<line>'` for an item holding one open
-//!   phase of a plan (agent-land ticks that box when it lands), else nothing (reap, brief.rs land).
-//!
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
 use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
 use crate::call::say;
-use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 
@@ -126,9 +121,7 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
-    // A review that ruled is asked for again only once its fail stopped holding (the validate
-    // gate's `ruled`): on an unchanged head that is new work under a finished slug.
-    words.extend((was("verdict") == "fail").then_some("--repeat"));
+    words.extend((prior.is_some() && asks_again(&was("verdict"))).then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
     let r = call_ran(add);
     if !r.ok() {
@@ -142,6 +135,14 @@ fn file(a: &Ask) -> i32 {
     ));
     say(TOOL, &format!("validate: queued {vslug}"));
     0
+}
+
+/// Whether a finished review of this head is filed again, as new work under its slug: once its fail
+/// stopped holding (the validate gate's `ruled`), or when its session closed it with no verdict at
+/// all, so no `review` status will ever come. Why: a review closed ok without ruling held its PR
+/// unmergeable, every re-file refused as finished ok (ar-11744).
+fn asks_again(verdict: &str) -> bool {
+    matches!(verdict, "fail" | "")
 }
 
 /// validate-<item>-<head:0:8>, the second agent's review of <item>'s PR at <head>; given no head,
@@ -232,10 +233,6 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
     )
 }
 
-pub(crate) const OPS: &Ops = &[("plan-land-args", &[], 0, |c| {
-    Ok(text_out(&plan_land_args(&item(c)?)))
-})];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +264,13 @@ mod tests {
             format!("{pre}01234567")
         );
         assert_eq!(validate_slug("crit", ""), "validate-crit-");
+    }
+
+    #[test]
+    fn a_fail_or_no_ruling_is_asked_again_and_a_pass_is_not() {
+        assert!(asks_again("fail"));
+        assert!(asks_again(""));
+        assert!(!asks_again("pass"));
     }
 
     #[test]

@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 156 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -114,7 +113,7 @@ load 'fleet_dispatch_reap_ended'
   rm "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, returned to its board row behind ask $id)"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_not_called 'ptask game --owner agent add'

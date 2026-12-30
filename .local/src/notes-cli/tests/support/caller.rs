@@ -14,10 +14,11 @@ pub const SETTINGS_REGISTRY: &str = concat!(
     "/../../../tests/fixtures/settings/settings.json"
 );
 
-/// The stage registry the ledger checks a write against: the public fixture, never the overlay's.
-pub const STAGES_FILE: &str = concat!(
+/// The factory definition whose pipeline the ledger checks a write against: the public fixture, never the
+/// overlay's.
+pub const FACTORY_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/fixtures/flow/flow.json"
+    "/../../../tests/fixtures/factory/factory"
 );
 
 /// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
@@ -115,6 +116,6 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
         .env("AGENT_ADMISSION_FILE", admission)
         .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
-        .env("AGENT_FLOW_FILE", STAGES_FILE)
+        .env("AGENT_FACTORY_DIR", FACTORY_DIR)
         .env("PATH", format!("{}:{path}", settings_bin().display()));
 }

@@ -7,7 +7,9 @@
 pub mod acct;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
+pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
 pub mod call;
@@ -21,9 +23,11 @@ pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
+pub mod docs_cleanup;
 pub mod ere;
 pub mod forge;
 pub mod hash;
+pub mod host_ssh;
 pub mod hosts;
 pub mod json;
 pub mod jsonl;
@@ -41,8 +45,10 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod pmap;
 pub mod pr_ci;
 pub mod procs;
+pub mod prompt;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
@@ -57,17 +63,19 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
-pub mod test_pick;
 pub mod text;
+pub mod timeline;
 pub mod triage_files;
 pub mod usage;
+pub mod version_notes;
 
-/// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
-/// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
+/// The usage error (sysexits EX_USAGE), every front's: at the crate root, so naming it pulls in no
+/// other module.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
@@ -106,7 +114,27 @@ pub(crate) fn busy_retry<T>(
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(test)]
+    if let Some(o) = test_util::calls::ran(cmd) {
+        return Ok(o);
+    }
     busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
+pub(crate) fn die(tool: &str, msg: &str) -> i32 {
+    eprintln!("{tool}: {msg}");
+    2
+}
+
+/// The project registry, None when it cannot be read.
+pub(crate) fn registry() -> Option<project_map::Registry> {
+    project_map::Registry::from_path(&map_path())
+}
+
+/// The project map's path, its variables read through [`var`], so a test's scripted variables reach it.
+pub(crate) fn map_path() -> std::path::PathBuf {
+    project_map::map_path_by(var)
 }
 
 /// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
@@ -142,8 +170,12 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// `$k`, empty when unset or not unicode.
+/// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub(crate) fn var(k: &str) -> String {
+    #[cfg(test)]
+    if let Some(v) = test_util::calls::var(k) {
+        return v;
+    }
     std::env::var(k).unwrap_or_default()
 }
 
@@ -158,9 +190,14 @@ pub(crate) fn var_or(k: &str, default: &str) -> String {
     env_set(k).unwrap_or_else(|| default.into())
 }
 
+/// The default a `(NAME, default)` settings table gives `name`, None for a name it does not list.
+pub(crate) fn table_default(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    Some(var(name)).filter(|v| !v.is_empty())
 }
 
 /// The first executable `name` on PATH, as `command -v` finds it.
@@ -197,11 +234,9 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
-            "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
-            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }
@@ -420,6 +455,9 @@ pub mod front {
 
 #[cfg(test)]
 pub(crate) mod test_util {
+    pub mod calls;
+    pub mod sub;
+
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -443,6 +481,12 @@ pub(crate) mod test_util {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+
+    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
+    pub const TIME_USE_CONF: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.config/agent-panel/time-use.conf"
+    );
 
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -657,7 +701,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["fleet-dispatch", "judge-eval", "release-state"] {
+        for other in ["fleet-dispatch", "judge-eval"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
@@ -674,6 +718,7 @@ mod tests {
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
         assert!(front::version_line("agent-land").ends_with(" bash none"));
         assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
+        assert!(front::version_line("release-state").ends_with(" bash none"));
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
@@ -695,6 +740,33 @@ mod tests {
                 body.lines().any(|l| l.trim() == line),
                 "[{table}] must set {line}"
             );
+        }
+    }
+
+    /// Every bin whose source calls `fleet::front` sets `required-features = ["front"]`, or a build
+    /// with no default features (hub-core's) fails on the missing `main`s (#7160's review).
+    #[test]
+    fn every_front_bin_requires_the_front_feature() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = include_str!("../Cargo.toml");
+        for bin in manifest.split("\n[[bin]]\n").skip(1) {
+            let bin = bin.split("\n[").next().unwrap_or_default();
+            let field = |k: &str| {
+                bin.lines()
+                    .find_map(|l| l.strip_prefix(k)?.trim().strip_prefix('=').map(str::trim))
+                    .map(|v| v.trim_matches('"').to_string())
+            };
+            let (Some(name), Some(path)) = (field("name"), field("path")) else {
+                continue;
+            };
+            let src = std::fs::read_to_string(dir.join(&path)).unwrap();
+            if src.contains("fleet::front::") {
+                assert_eq!(
+                    field("required-features").as_deref(),
+                    Some("[\"front\"]"),
+                    "[[bin]] {name} calls fleet::front, so it needs required-features = [\"front\"]"
+                );
+            }
         }
     }
 }

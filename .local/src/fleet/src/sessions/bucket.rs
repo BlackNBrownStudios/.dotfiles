@@ -29,7 +29,7 @@ pub struct Rule {
 ///                <main_red: workflows this session's merged PR is a suspect for, or -> \
 ///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
 ///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
-///                <open job: gate|queue|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a gate-test-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
@@ -224,10 +224,10 @@ pub fn canary_open(item: &str, rule: &Rule) -> Option<String> {
         .map(str::to_string)
 }
 
-/// What an open canary does next, as its brief words it (canary-queue.sh canary_brief).
+/// What an open canary does next: nothing scores it since the canary command went (ar-12044).
 pub fn canary_step(slug: &str) -> String {
     format!(
-        "canary {slug} still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close {slug}; a canary opens no PR"
+        "canary {slug} still open: the canary command is gone (ar-12044), so its run is not scored; drop it with kblab item drop {slug} --as moot; a canary opens no PR"
     )
 }
 
@@ -561,9 +561,18 @@ fn asked_bucket(f: &Facts, b: String) -> String {
 }
 
 /// A session with an open question carries on with what does not depend on the answer: the
-/// bucket stays NEEDS, but one whose activity alone would read working says so.
+/// bucket stays NEEDS, but one whose activity alone would read working says so, and one whose own PR
+/// conflicts says so too, so the conflict is a fact of its own to nudge: the ask does not stop the base
+/// merge, and a PR left conflicting behind an ask stayed blocked past pr_blocked_h_max (.dotfiles#7335, ar-12104).
 fn ask_bucket(f: &Facts, rule: &Rule) -> String {
     let alone = session_bucket(&f.with(3, "0"), rule);
+    if alone == format!("STALLED PR #{} conflicts with the default branch", f.pr()) {
+        return format!(
+            "NEEDS {} pending ask(s), PR #{} conflicts with the default branch",
+            f.asks(),
+            f.pr()
+        );
+    }
     let busy = ["WORKING busy", "WORKING shell", "WORKING subagent"]
         .iter()
         .any(|p| alone.starts_with(p))
@@ -633,11 +642,15 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     if detached == "-" || job == "agent" {
         return Continue(note);
     }
-    let what = if job == "test" { "test" } else { "gate" };
+    let what = if matches!(job, "test" | "marked") {
+        "test"
+    } else {
+        "gate"
+    };
     if ge(idle, rule.idle_min) && session_finished(f, rule) {
         return Continue(format!(", detached {what} still running"));
     }
-    if !(lt(idle, stale) || job == "queue") {
+    if !(lt(idle, stale) || matches!(job, "queue" | "marked")) {
         return Continue(format!(", detached {what} idle over {stale}m"));
     }
     // A wait the facts name (CI running, a train, the landing queue) says more.
@@ -670,8 +683,9 @@ fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     } else if quiet && (job == "jobs" || job == "none") {
         // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
         ", background shell is not a gate or test".into()
-    } else if lt(idle, stale) || job == "queue" {
-        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346).
+    } else if lt(idle, stale) || matches!(job, "queue" | "marked") {
+        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346); marked: a
+        // gate-test-run the session marked, which its own cap ends (ar-11860).
         return Break(format!("WORKING shell{cn}"));
     } else {
         // The threshold, not the minutes: a reason that changed every pass would re-nudge.
@@ -855,10 +869,10 @@ fn plan_blockers(f: &Facts, w: &mut Blockers) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn rule() -> Rule {
+    pub(crate) fn rule() -> Rule {
         Rule {
             idle_min: 10,
             stale_min: 120,
@@ -869,7 +883,7 @@ mod tests {
     }
 
     /// Facts from bash-style words: `b idle 0 0 0 30 1 ...`.
-    fn f(words: &str) -> Facts {
+    pub(crate) fn f(words: &str) -> Facts {
         Facts::new(
             &words
                 .split(' ')
@@ -923,6 +937,26 @@ mod tests {
         );
         assert_eq!(
             session_bucket(&f("idle 0 1 0 30 1 0 0 - - - 1"), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+    }
+
+    #[test]
+    fn an_ask_beside_a_conflicting_ready_pr_names_the_conflict() {
+        let r = rule();
+        let ask = "idle 0 1 0 30 1 0 0 9 OPEN PASS 1 - - - yes";
+        assert_eq!(
+            session_bucket(&f(ask), &r),
+            "NEEDS 1 pending ask(s), PR #9 conflicts with the default branch"
+        );
+        // CI running: the conflict is not the blocker yet, the ask reads as before.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "PENDING")]), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        // CI red: the conflict rides on the red's reason and is no conflict nudge, ask or not.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "FAIL")]), &r),
             "NEEDS 1 pending ask(s)"
         );
     }
@@ -1325,3 +1359,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod classifier_tests;

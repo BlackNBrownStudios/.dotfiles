@@ -346,3 +346,24 @@ fn an_unreadable_subagent_fails_the_read_never_a_row_without_its_pr() {
     let gone = reader.read(&dir.0.join("gone.jsonl")).unwrap_err();
     assert!(gone.contains("gone.jsonl: unreadable"), "{gone}");
 }
+
+#[test]
+fn effort_is_the_last_assistant_lines_and_mixed_when_they_differ() {
+    let line = |effort: &str| {
+        format!(r#"{{"type":"assistant","effort":"{effort}","message":{{"id":"m","content":[]}}}}"#)
+    };
+    let fields = |m: &Value| {
+        format!(
+            "{} {}",
+            m.at("effort").to_json(),
+            m.at("effort_mixed").to_json()
+        )
+    };
+    let one = format!("{}\n{}\n", line("medium"), line("medium"));
+    assert_eq!(fields(&read(&one)), r#""medium" false"#);
+    let two = format!("{}\n{}\n", line("high"), line("medium"));
+    assert_eq!(fields(&read(&two)), r#""medium" true"#);
+    // A transcript older than the field records none: null, not a guess.
+    let none = r#"{"type":"assistant","message":{"id":"m","content":[]}}"#;
+    assert_eq!(fields(&read(&format!("{none}\n"))), "null false");
+}

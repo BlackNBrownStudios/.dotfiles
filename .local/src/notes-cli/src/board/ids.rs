@@ -323,7 +323,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     // Newest close first across every project; equal days keep feed order.
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
-    feed.totals = totals_of(&feed.rows, &feed.projects);
+    feed.totals = agent_board::totals(&mut feed.rows, &feed.projects);
     feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();

@@ -505,10 +505,12 @@ plans_build_into() {
   find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
   touch "$tmp.stamp"
-  # Every plan file is a row, except a project copy of a plan that also sits in _live.
-  find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
+  # Every plan file is a row, except a second copy of a plan that also sits in _live.
+  # The nightly plan-archive runner moves a finished plan to _archive/_live, a level deeper, and it stays a row.
+  { find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null
+    find "$PLAN_STORE/_archive/_live" -maxdepth 1 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null; } \
     | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); n++; mt[n] = int($1); p[n] = $2; base[n] = b
-        if ($2 ~ /\/_live\/[^\/]*$/) live[b] = 1; else proj[n] = 1 }
+        if ($2 ~ /\/_live\/[^\/]*$/ && !live[b]) live[b] = 1; else proj[n] = 1 }
         END { for (i = 1; i <= n; i++) if (!(proj[i] && live[base[i]])) printf "%s\t%s\n", mt[i], p[i] }' > "$tmp.m"
   cut -f2 "$tmp.m" | tr '\n' '\0' | plan_headings > "$tmp.h"
   awk -F'\t' 'NR == FNR { h[$1] = $2; next } ($2 in h) && h[$2] != "" { print $1 "\t" $2 "\t" h[$2] }' \
@@ -942,6 +944,13 @@ cmd_resume() {
     echo "          'cl -r $id --fork-session' branches a new session from it." >&2
     return 1
   fi
+  # load_live shows a failed read as no sessions; only rc 1 (read, and not running) may resume.
+  local rc=0; "$SESSIONS_CORE" live alive "$id" || rc=$?
+  if [ "$rc" != 1 ]; then
+    echo "sessions: $id may already be running (agent-core live alive: rc $rc), so not resumed." >&2
+    echo "          If it is not: claude-acct run -r $id" >&2
+    return 1
+  fi
 
   local dir; dir="$(session_cwd "$id")"
 
@@ -1028,3 +1037,4 @@ case "$sub" in
   -h|--help|help) usage ;;
   *) echo "sessions: unknown command '$sub'" >&2; usage; exit 1 ;;
 esac
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

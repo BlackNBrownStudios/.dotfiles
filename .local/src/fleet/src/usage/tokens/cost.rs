@@ -55,16 +55,6 @@ fn top(m: &BTreeMap<String, f64>) -> Option<(&str, f64)> {
         .map(|(k, v)| (k.as_str(), *v))
 }
 
-fn median(mut v: Vec<f64>) -> Option<f64> {
-    v.sort_by(f64::total_cmp);
-    let mid = v.len() / 2;
-    match v.len() {
-        0 => None,
-        n if n % 2 == 1 => Some(v[mid]),
-        _ => Some((v[mid - 1] + v[mid]) / 2.0),
-    }
-}
-
 /// A day's lanes by "<family> <thread>", its models and versions summed, those with enough replies.
 fn replies(day: &Value, min: f64) -> BTreeMap<String, Point> {
     let mut out: BTreeMap<String, Point> = BTreeMap::new();
@@ -203,7 +193,7 @@ impl Judged {
     /// The day's value against the median of the clean days.
     fn compare(&mut self, key: &str, unit: &Unit, p: &Point, c: &Clean) {
         let (name, money) = (format!("{key} {}", unit.name), unit.money);
-        let med = median(c.points.iter().map(|p| p.value).collect())
+        let med = agent_core::median(&c.points.iter().map(|p| p.value).collect::<Vec<_>>())
             .filter(|_| c.points.len() >= MIN_CLEAN);
         let Some(med) = med else {
             if c.tripped >= MIN_CLEAN {
@@ -290,11 +280,11 @@ fn volume(days: &[Value], day: &Value) -> String {
     let rises: BTreeMap<String, f64> = work(day)
         .into_iter()
         .map(|(k, v)| {
-            let was = median(
-                before
+            let was = agent_core::median(
+                &before
                     .iter()
                     .map(|d| d.get(&k).copied().unwrap_or(0.0))
-                    .collect(),
+                    .collect::<Vec<_>>(),
             );
             (k, v - was.unwrap_or(0.0))
         })
@@ -340,7 +330,17 @@ pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, Strin
         .filter(|d| !d.at("lanes").items().is_empty() && d.str_at("date") >= b.from.as_str())
         .collect();
     if newest.at("lanes").items().is_empty() {
-        // Quiet only while no snapshot has the breakdown yet; after that an empty one is a failed read.
+        // A day every reader and peer answered for and the bill counts no session on is idle (2026-12-27); otherwise
+        // an empty breakdown after the first one is a failed read. The bill prices the same scan, so an unread peer
+        // (in errors) can zero it too.
+        if newest.at("fleet_cost").at("total").at("sessions").as_f64() == Some(0.0)
+            && newest.at("errors").items().is_empty()
+        {
+            return (
+                0,
+                format!("{date}: no session that day, nothing to compare"),
+            );
+        }
         return (
             if days.is_empty() { 0 } else { 2 },
             format!("{date}: no cost by model in this snapshot"),

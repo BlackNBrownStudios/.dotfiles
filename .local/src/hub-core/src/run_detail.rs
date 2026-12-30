@@ -203,6 +203,7 @@ impl Row for JobRow {
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "job";
     const GLANCE: &'static [&'static str] = &["result", "took", "cost"];
+    const STATUS: &'static str = "result";
 
     fn val(&self, col: &str) -> Val {
         let secs = |s: Option<i64>| Val::from(s.map(|s| s as f64));
@@ -279,7 +280,7 @@ pub struct RunDetail {
     pub page: Option<crate::run_page::Page>,
 }
 
-fn short_sha(s: &str) -> &str {
+pub(crate) fn short_sha(s: &str) -> &str {
     s.get(..7).unwrap_or(s)
 }
 

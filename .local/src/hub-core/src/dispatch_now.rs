@@ -30,12 +30,12 @@ pub struct Limit {
 }
 
 /// The queue counted once, as the rail counts it: items ready to start, items a gate holds, and
-/// items waiting on the human's answer to an ask. `ready` and `held` are None from an agent-queue
-/// older than the stats field, so the page says `-`, never zero.
+/// of those the ones waiting on the human's answer to an ask. `ready` and `held` are None when the
+/// list was not read, so the page says `-`, never zero.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
-    pub ready: Option<u64>,
-    pub held: Option<u64>,
+    pub ready: Option<usize>,
+    pub held: Option<usize>,
     pub asks: usize,
 }
 
@@ -75,13 +75,12 @@ fn num(v: &Value) -> String {
 }
 
 /// Which limit held the pass, from `fleet-dispatch headroom`'s `held` and its `held_kind`, a
-/// gates.tsv id: `pace`, `units`, the machine gate when it held on load, or `gate` for any other
+/// gates.tsv id: `units`, the machine gate when it held on load, or `gate` for any other
 /// hold (an account, fleet-assess, an unreadable fleet state). None when nothing held it.
 fn binding_of(h: &Value) -> Option<&'static str> {
     let held = h["held"].as_str().filter(|s| !s.is_empty())?;
     match h["held_kind"].as_str() {
         None => None,
-        Some("pace") => Some("pace"),
         Some("units") => Some("units"),
         Some("machine") if held.starts_with("load ") => Some("load"),
         Some(_) => Some("gate"),
@@ -103,14 +102,6 @@ fn row(key: &str, label: &str, now: &str, cap: &str, room: Option<String>, note:
 /// The limits every pass judges.
 fn fixed_limits(h: &Value) -> Vec<Limit> {
     vec![
-        row(
-            "pace",
-            "Pace",
-            &format!("{} live", num(&h["total_live"])),
-            &num(&h["target"]),
-            None,
-            "live Claude sessions against the target",
-        ),
         row(
             "units",
             "Run units",
@@ -152,8 +143,8 @@ pub fn limits(h: &Value) -> Vec<Limit> {
 pub fn counts(q: &Queue) -> Counts {
     let queued = q.queued_counts();
     Counts {
-        ready: queued.ready,
-        held: queued.held,
+        ready: queued.map(|c| c.ready),
+        held: queued.map(|c| c.held),
         asks: q
             .items
             .iter()
@@ -216,7 +207,7 @@ mod tests {
     use serde_json::json;
 
     fn headroom(held: Value, kind: Value) -> Value {
-        json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
+        json!({"total_live":28,"live_runs":6,"units_max":6,"slots_free":0,
             "load":12.0,"load_cap":12.6,"load_room":0.6,"could_start":0,
             "held":held,"held_kind":kind})
     }
@@ -245,17 +236,18 @@ mod tests {
     }
 
     #[test]
-    fn the_pace_target_and_the_load_bind_apart() {
-        let pace = limits(&headroom(
-            json!("pace target: 50 live sessions, the pace target is 50"),
-            json!("pace"),
+    fn the_run_units_and_the_load_bind_apart() {
+        let units = limits(&headroom(
+            json!("run units: every one of the 6 is used"),
+            json!("units"),
         ));
         assert_eq!(
-            pace.iter()
+            units
+                .iter()
                 .filter(|l| l.binding)
                 .map(|l| l.key.as_str())
                 .collect::<Vec<_>>(),
-            ["pace"]
+            ["units"]
         );
         let load = limits(&headroom(
             json!("load 19.4 over the 12.6 cap"),
@@ -339,7 +331,10 @@ mod tests {
 
     #[test]
     fn each_source_fails_alone() {
-        let q = Queue::default();
+        let q = Queue {
+            errors: vec![Shown::note(crate::queue::LIST_FAILED)],
+            ..Queue::default()
+        };
         let d = build(
             Err("no state".into()),
             Err("stale".into()),
@@ -352,7 +347,7 @@ mod tests {
         assert_eq!(
             d.counts,
             Some(Counts::default()),
-            "no stats reads as none, never zero"
+            "an unread list reads as none, never zero"
         );
     }
 }

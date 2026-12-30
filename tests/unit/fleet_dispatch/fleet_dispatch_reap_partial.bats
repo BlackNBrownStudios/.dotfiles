@@ -77,6 +77,9 @@ parked_partial() {
   parked_partial FAIL
   run cmd_reap
   assert_output --partial 'try 1 of 2'
+  # Its lander runs and ends: a queued item no session worked is refused review (ar-11963).
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-2 >/dev/null
   agent-queue move fix-crash review >/dev/null
   agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
   echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
@@ -157,6 +160,9 @@ open_pr_partial() {
   assert_output --partial 'Its PR o/game#14 is open and green'
   assert_output --partial 'gh pr checkout 14 -R o/game'
   # Its lander ends with the PR merged after the item parked: the next pass goes back for the final landing, once.
+  # Its lander runs and ends: a queued item no session worked is refused review (ar-11963).
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-2 >/dev/null
   agent-queue move fix-crash review >/dev/null
   agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
   set_pr 14 'MERGED 2026-06-01T00:00:00Z'

@@ -33,6 +33,7 @@ case "$noun $verb" in
   "ask target") exec agent-ask target "$@" ;;
   "ask live") exec agent-ask live-sessions "$@" ;;
   "ask titles") exec agent-ask titles "$@" ;;
+  "factory show") exec agent-core factory show "$@" ;;
   "bench headline") exec fleet-bench headline "$@" ;;
   "bench eta") exec fleet-bench eta "$@" ;;
   "setting mode") exec "${REPO_ROOT:?}/.local/bin/machine-mode" "$@" ;;

@@ -135,7 +135,7 @@ test("the page opens on the Fleet strip and says what is changed, every key a ro
 });
 
 test("a row's hover title is its detail when it has one, else its description; the opened row shows the description, then the detail", () => {
-  const detail = "Counted against the burn the week sustains, so a high value lets a committed account keep starting sessions.";
+  const detail = "Counted against the burn the week sustains, so a high value lets a busy account keep starting sessions.";
   const h = show(page([item({ detail: shown(detail) })]));
   assert.match(h, /<div class="c1 muted" title="Counted against the burn[^"]*">How far past the line a session may start\.<\/div>/, "the line is the description, the hover the detail");
   assert.match(opened(), /<div class="sdet"><div>How far past the line a session may start\.<\/div><div>Counted against the burn[^<]*<\/div><div class="cline"><b>Default<\/b>/);
@@ -512,22 +512,20 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   assert.match(failed, /projects: stats failed/);
 });
 
-test("Flow's dispatch panel draws the dispatch and class mix groups as setting rows, and Settings' Fleet no longer does", () => {
+test("Flow's dispatch panel draws the dispatch group as setting rows, and Settings' Fleet no longer does", () => {
   const p = page([item()], {
     groups: [
       { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
       { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.ORPHAN_HOURS", label: lname("Orphan hours"), value_text: "2" })] },
-      { id: "classes", inner: "dispatch", title: { role: "title", text: "Class mix" }, items: [item({ key: "classes.on", label: lname("Class mix"), kind: "bool", value_text: "true" })] },
     ],
   });
   const h = showControls(p);
   assert.match(h, /<h3 class="sec">Dispatch <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="dispatch\.ORPHAN_HOURS">/);
-  assert.match(h, /<tr class="setrow" data-key="classes\.on">/);
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "Pace stays on Settings' Fleet");
   const fleet = show(p);
   assert.match(fleet, /<tr class="setrow" data-key="pace\.PACE_SLACK_PCT">/);
-  assert.doesNotMatch(fleet, /dispatch\.ORPHAN_HOURS|classes\.on|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
+  assert.doesNotMatch(fleet, /dispatch\.ORPHAN_HOURS|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
 });
 
 test("the old KPI links open the vitals: the bars are no settings (ar-11681)", () => {

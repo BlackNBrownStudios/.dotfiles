@@ -331,7 +331,7 @@ tool_needs() {
     # dotfiles-autopull's unlinked_tools skips agent-web too
     [ "$name" != agent-web ] || continue
     [ -x "$HOME/.local/bin/$name" ] ||
-      echo "$name is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (link_unlinked), as the installer does (build_local_rust_tools)"
+      echo "$name is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (agent-core autopull relink), as the installer does (build_local_rust_tools)"
   done
   # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
   # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
@@ -977,3 +977,4 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

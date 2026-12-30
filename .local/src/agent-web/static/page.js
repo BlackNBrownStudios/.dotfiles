@@ -1,0 +1,176 @@
+"use strict";
+// A page hub-core describes (hub_core::view): each section's head, lines, tiles, switches, tables
+// and charts, drawn as the hub TUI's pagedraw.rs draws the same description. A word, a figure or
+// a column is the description's; this file only draws it, so a tab built on it (costs.js, schedules.js) keeps
+// its wiring and nothing else.
+
+// A tone as its class; a hue as its colour.
+const VIEW_TONE = { plain: "", dim: "muted", head: "", ok: "ok", warn: "warn", bad: "bad" };
+const viewHue = (h) => `var(--${h || "c-other"})`;
+const viewCls = (tone) => VIEW_TONE[tone || "plain"] || "";
+
+// One run: its words in its tone, a link when it has an href (one off the site opens a tab).
+function viewRun(r) {
+  const cls = viewCls(r.tone), text = esc(shownFull(r.text));
+  if (r.href) {
+    const out = /^https?:/.test(r.href) ? ' target="_blank" rel="noopener"' : "";
+    return `<a${cls ? ` class="${cls}"` : ""} href="${esc(r.href)}"${out}>${text}</a>`;
+  }
+  return cls ? `<span class="${cls}">${text}</span>` : text;
+}
+const viewRuns = (runs) => runs.map(viewRun).join(" ");
+
+// A switch: one button per choice, each the view value it sets (data-vk, data-vv).
+const viewSwitch = (s) => `<div class="seg fseg"><span class="muted">${esc(s.label)}</span>` + s.opts.map((o) =>
+  `<button class="${o.on ? "on" : ""}" data-vk="${esc(s.key)}" data-vv="${esc(o.pick)}">${esc(shownFull(o.name))}</button>`).join("") + `</div>`;
+
+// The tab's own controls by kind (hub_core::view::Ctl): a tab registers each one it wires
+// (alerts.js), and a control no tab registered draws nothing. `cell` says it sits in a table cell.
+const VIEW_CTL = {};
+const viewCtl = (c, cell = false) => (Object.hasOwn(VIEW_CTL, c.ctl) ? VIEW_CTL[c.ctl](c, cell) : "");
+
+// A cell: its value in its tone (a link when it has an href), a meter before it, its full words on
+// hover when cut, then the runs and the control after it.
+function viewCell(c, col) {
+  // A column that takes the room left (hub_core::view::Col::flex) wraps; the rest stay on one line.
+  const cls = [col.num ? "n" : "", col.flex ? "wrap" : "", viewCls(c.tone)].filter(Boolean).join(" ");
+  const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
+  const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
+  const text = c.href ? viewRun({ text: { text: c.v }, href: c.href }) : esc(c.v);
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
+  const more = c.more?.length ? ` ${viewRuns(c.more)}` : "";
+  return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}${more}${c.ctl ? viewCtl(c.ctl, true) : ""}</td>`;
+}
+
+const VIEW_ROW = { total: "allrow", sel: "sel" };
+// A row: its cells in the order its columns are drawn; a row a click acts on carries what it sets.
+function viewRow(r, cols, order) {
+  const go = r.go ? ` data-vk="${esc(r.go.key)}" data-vv="${esc(r.go.pick)}" data-vhow="${r.go.how}"` : "";
+  // A row a click acts on reads as one (app.css tr.click).
+  const cls = [VIEW_ROW[r.kind], r.go && "click"].filter(Boolean).join(" ");
+  const cells = order.map((i) => {
+    let td = viewCell(r.cells[i], cols[i]);
+    if (i === order[0] && (r.depth || r.opens != null)) {
+      const mark = r.opens == null ? "" : `<span class="muted">${r.opens ? "-" : "+"}</span> `;
+      td = td.replace(/^<td([^>]*)>/, `<td$1${r.depth ? ` style="padding-left:${r.depth * 1.5}em"` : ""}>${mark}`);
+    }
+    return td;
+  }).join("");
+  return `<tr${go}${cls ? ` class="${cls}"` : ""}>${cells}</tr>`;
+}
+
+// A table's labels for tblHead. Its columns are drawn in the description's order (a cut puts its
+// key column first), each one the view's summary carries.
+const viewLabels = (t) => Object.fromEntries(t.cols.map((c) => [c.key, [c.name, c.num ? "n" : ""]]));
+
+// A table's rows under its head, or its empty words, then what it leaves out.
+function viewRows(t) {
+  const more = t.more ? `<div class="muted more">${esc(shownFull(t.more))}</div>` : "";
+  if (!t.rows.length && t.empty) return t.view ? tblEmpty(t.view, shownFull(t.empty), "panel muted") : `<div class="panel muted">${esc(shownFull(t.empty))}</div>`;
+  const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
+  const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
+  const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
+  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
+}
+
+// A table: with a view and a search, its own bar and pager (its prefix routes their events); with
+// a view and no search, a sortable head alone; with no view, a fixed list. The tab's own table
+// (prefix "") is the tab's tblTab, drawn by viewPart's `own`.
+function viewTable(t) {
+  if (!t.view) return viewRows(t);
+  if (t.hint) return tblBlock(t.pre, t.id, t.view, t.hint, () => viewRows(t));
+  return `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(t.view, () => viewRows(t))}</div></div>`;
+}
+
+// A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
+// its key (data-vk on the chart).
+function viewChart(c) {
+  const cols = c.bars.map((b, i) => ({
+    key: b.key, tip: shownFull(b.tip), label: i % c.every === c.every - 1 || i === c.bars.length - 1 ? b.bar_label : "",
+    segs: b.none ? [] : b.segs.map((s) => ({ v: s.v, color: viewHue(s.hue) })),
+  }));
+  const key = c.legend.length ? " " + legend(c.legend.map((s) => [shownFull(s.name), viewHue(s.hue)])) : "";
+  const go = c.go ? ` data-vchart="${esc(c.go)}"${c.seek ? ` data-vseek="${esc(c.seek)}"` : ""}` : "";
+  return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: usd })}</div></div>`;
+}
+
+// A part's drawer, by its kind. Keys are the TUI's alone; a control is the tab's (VIEW_CTL).
+const VIEW_PART = {
+  // A line of dim runs is a caption (one row at phone width); one that carries a plain figure
+  // is body text and may wrap.
+  line: (p) => `<div class="cline${p.runs.every((r) => r.tone === "dim") ? "" : " cbody"}">${viewRuns(p.runs)}</div>`,
+  tiles: (p) => `<div class="kb-tiles roomy">` + p.tiles.map((t) =>
+    tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub))).join("") + `</div>`,
+  switch: viewSwitch,
+  table: viewTable,
+  chart: viewChart,
+  field: (p) => kvLine(esc(p.label), viewRuns(p.runs)),
+  fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
+  ctl: (p) => viewCtl(p),
+};
+// `own` is drawn where the tab's own table sits (its tblTab's bar and rows).
+const viewPart = (p, open, own = "") => (p.kind === "table" && !p.pre && p.hint ? own
+  : Object.hasOwn(VIEW_PART, p.kind) ? VIEW_PART[p.kind](p, open) : "");
+const viewParts = (parts, open, own = "") => parts.map((p) => viewPart(p, open, own)).join("");
+
+// A section: its head (folded when it folds: open until the reader shuts it, a phone fold shut
+// until tapped, under its own key so a desk's state never sticks there), its says line, its parts,
+// `own` where the tab's own table sits.
+function viewSection(s, open, own = "") {
+  const h = s.head, parts = viewParts(s.parts, open, own);
+  if (!h) return `<div id="sec-${esc(s.id)}">${parts}</div>`;
+  const level = h.tone === "warn" || h.tone === "bad" ? h.tone : null;
+  const says = h.says ? `<div class="cline ${h.tone === "ok" || level ? viewCls(h.tone) : "muted"}">${esc(shownFull(h.says))}</div>` : "";
+  if (!h.fold) return secHead(s.id, shownFull(h.name), h.count, level) + says + parts;
+  const phone = h.fold.phone_shut && isPhone(), k = phone ? `${h.fold.key}-phone` : h.fold.key;
+  return fold("csec", secHead("", shownFull(h.name), h.count, level), says + parts,
+    { k, id: `sec-${s.id}`, open: phone ? !!(open && open[k]) : secOpen(open, k) });
+}
+
+// The sections of a page, each in its inner tab's group.
+const viewPage = (tab, sections, open) => sections.map((s) => innerWrap(tab, s.id, viewSection(s, open))).join("");
+
+// The page split around the tab's own table (prefix ""), in the section `id`: the sections before
+// it, that section's parts over the bar (its switches), the table, the parts under its rows, and
+// the rest. A tab draws the table through its tblTab and the rest through viewPage and viewParts.
+function viewSplit(d, id = "table") {
+  const page = d?.page || [], at = page.findIndex((s) => s.id === id);
+  if (at < 0) return { before: page, lead: [], table: null, rest: [], after: [] };
+  const parts = page[at].parts, i = parts.findIndex((p) => p.kind === "table" && !p.pre);
+  if (i < 0) return { before: page.slice(0, at), lead: parts, table: null, rest: [], after: page.slice(at + 1) };
+  return { before: page.slice(0, at), lead: parts.slice(0, i), table: parts[i], rest: parts.slice(i + 1), after: page.slice(at + 1) };
+}
+
+// Every table of a page with its own bar (a prefix and a search), for the tab's tblTab wiring.
+function viewTables(sections) {
+  const out = [];
+  const walk = (parts) => parts.forEach((p) => {
+    if (p.kind === "table" && p.pre && p.view) out.push(p);
+    if (p.kind === "fold") walk(p.parts);
+  });
+  sections.forEach((s) => walk(s.parts));
+  return out;
+}
+
+// A click's view change from a page: a switch or a row sets its key, a row that flips clears it
+// when it is already set, a row that joins adds or drops its path in the key's comma list, and a
+// chart bar sets the chart's key. Null when the click was on none. `v` is the URL's view.
+function viewClick(e, v) {
+  const t = e.target;
+  if (!t.closest || t.closest("a[href]")) return null;
+  const bar = t.closest("[data-vchart] [data-key]");
+  if (bar) {
+    const c = bar.closest("[data-vchart]");
+    return { patch: { [c.dataset.vchart]: bar.dataset.key }, seek: c.dataset.vseek || null };
+  }
+  const el = t.closest("[data-vk]");
+  if (!el) return null;
+  const k = el.dataset.vk, x = el.dataset.vv;
+  if (el.dataset.vhow === "flip") return { patch: { [k]: v.get(k) === x ? "" : x } };
+  if (el.dataset.vhow === "join") {
+    const on = new Set((v.get(k) || "").split(",").filter(Boolean));
+    if (!on.delete(x)) on.add(x);
+    return { patch: { [k]: [...on].join(",") } };
+  }
+  return { patch: { [k]: x } };
+}

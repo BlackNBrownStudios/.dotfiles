@@ -10,11 +10,11 @@
 //! again. `run` scans nightly; fleet-bench's KPI `lesson_held_share` reads `lessons --cached --json`.
 
 use super::super::{percent, whole_days};
-use super::{sigs, Lesson};
+use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
 use crate::call;
 use crate::clock;
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::json::{self, count, Value};
 use crate::jsonl;
 use crate::outcome_rows::{DAY, NAME};
@@ -58,27 +58,49 @@ fn cache_file(env: &Env) -> PathBuf {
     env.out.join("lesson-effect.jsonl")
 }
 
-/// The cached windows of `days` days. A torn line is no window, so its scan runs again.
-fn cached(env: &Env, days: i64) -> Vec<Value> {
-    let text = std::fs::read(cache_file(env)).unwrap_or_default();
+/// The cached windows of `days` days. A torn line is no window, so its scan runs again; no cache yet is
+/// none cached, and a cache that does not read is an error, never every lesson early.
+fn cached(env: &Env, days: i64) -> Result<Vec<Value>, String> {
+    let file = cache_file(env);
+    let text = match std::fs::read(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{} did not read: {e}", file.display())),
+    };
     let rows = String::from_utf8_lossy(&text);
     let of = |r: &Value| r.at("days").as_f64() == Some(days as f64);
-    rows.lines().filter_map(json::parse).filter(of).collect()
+    Ok(rows.lines().filter_map(json::parse).filter(of).collect())
 }
 
 fn is_window(row: &Value, lesson: &Lesson, window: &str) -> bool {
     row.at("sig").as_str() == Some(&lesson.sig)
         && row.at("since").as_str() == Some(&lesson.since)
+        && row.at("project").as_str() == Some(lesson.project())
         && row.at("window").as_str() == Some(window)
 }
 
-/// Scans every whole window of the default length not yet in the cache, for `run`; how many it added.
-pub fn refresh(env: &Env) -> Result<usize, String> {
-    scan(env, &sigs(&super::dir()), DAYS)
+/// Scans every whole window of the default length not yet in the cache, for `run`: what it says of the
+/// scan, how many windows it added and whether a lesson file did not read.
+pub fn refresh(env: &Env) -> Result<String, String> {
+    refresh_in(env, &super::dir())
+}
+
+/// `refresh` over a given lesson corpus.
+pub(super) fn refresh_in(env: &Env, dir: &Path) -> Result<String, String> {
+    let (lessons, part) = sigs(dir);
+    let n = scan(env, &lessons, DAYS)?;
+    Ok(format!(
+        "{n} window(s) scanned{}",
+        if part {
+            format!(", {PART}")
+        } else {
+            String::new()
+        }
+    ))
 }
 
 fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
-    let cache = cached(env, days);
+    let cache = cached(env, days)?;
     let mut due = Vec::new();
     for lesson in lessons {
         let Some(day) = clock::epoch_of(&lesson.since) else {
@@ -196,26 +218,33 @@ fn commands(transcript: &Path) -> Result<Vec<Value>, String> {
 
 /// `lessons`: the windows' counts and a verdict per lesson, after a scan unless `--cached`. `--seen` adds
 /// to the JSON `seen`, the lessons the dream sweep found again (`[{title, seen, last, claim, file}]`): with the
-/// sigs, what fleet-triage's retro makes the lesson guard rows from.
+/// sigs, what fleet-triage's retro makes the lesson guard rows from. A lesson file that did not read fails
+/// `--json` alone, since it feeds a share some lessons cannot give; the table says it under its rows, and
+/// `--seen` gives it as `unread`, so the retro keeps the rows of the lessons that read and retires none.
 pub fn verb(args: &[String]) -> i32 {
-    let (mut days, mut as_json, mut with_seen, mut only_cached) = (DAYS, false, false, false);
+    let mut ask = Ask {
+        days: DAYS,
+        as_json: false,
+        with_seen: false,
+        only_cached: false,
+    };
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
-            "--json" => as_json = true,
-            "--seen" => with_seen = true,
-            "--cached" => only_cached = true,
+            "--json" => ask.as_json = true,
+            "--seen" => ask.with_seen = true,
+            "--cached" => ask.only_cached = true,
             "--days" => match rest.next().and_then(|n| whole_days(n)) {
-                Some(n) => days = n,
+                Some(n) => ask.days = n,
                 None => return usage(),
             },
             _ => return usage(),
         }
     }
-    if with_seen && !as_json {
+    if ask.with_seen && !ask.as_json {
         return usage();
     }
-    match report(days, as_json, with_seen, only_cached) {
+    match report(&ask) {
         Ok(text) => {
             call::emit(text);
             0
@@ -227,51 +256,83 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
+/// `lessons --cached --json`, made in this process: the JSON fleet-bench's ledger reads (bench/own_reads.rs).
+pub fn lessons_cached_json() -> Result<String, String> {
+    report(&Ask {
+        days: DAYS,
+        as_json: true,
+        with_seen: false,
+        only_cached: true,
+    })
+}
+
 fn usage() -> i32 {
     eprintln!("usage: {NAME} {USAGE}");
     2
 }
 
-fn report(days: i64, as_json: bool, with_seen: bool, only_cached: bool) -> Result<String, String> {
+/// What `lessons` was asked for.
+pub(super) struct Ask {
+    pub days: i64,
+    pub as_json: bool,
+    pub with_seen: bool,
+    pub only_cached: bool,
+}
+
+fn report(ask: &Ask) -> Result<String, String> {
     let env = Env::load()?;
-    let dir = super::dir();
-    let lessons = sigs(&dir);
-    if !only_cached {
-        scan(&env, &lessons, days).map_err(|e| format!("scan failed: {e}"))?;
-    }
     let bar = Bar {
         ratio: setting("SO_LESSON_HELD_RATIO", HELD_RATIO)?,
         min: setting("SO_LESSON_MIN_SESSIONS", MIN_SESSIONS)?,
     };
-    let cache = cached(&env, days);
-    let rows: Vec<Row> = lessons.iter().map(|l| Row::of(l, &cache, &bar)).collect();
-    let corpus = super::files(&dir);
+    report_in(&env, &super::dir(), &bar, ask)
+}
+
+/// `report` over a given output folder, lesson corpus and verdict bar.
+pub(super) fn report_in(env: &Env, dir: &Path, bar: &Bar, ask: &Ask) -> Result<String, String> {
+    let (lessons, part) = sigs(dir);
+    if part && ask.as_json && !ask.with_seen {
+        return Err(PART.to_string());
+    }
+    if !ask.only_cached {
+        scan(env, &lessons, ask.days).map_err(|e| format!("scan failed: {e}"))?;
+    }
+    let cache = cached(env, ask.days)?;
+    let rows: Vec<Row> = lessons.iter().map(|l| Row::of(l, &cache, bar)).collect();
+    let (corpus, _) = super::files(dir);
     let lines = corpus.iter().flat_map(|(_, text)| text.lines());
     let dream: Vec<&str> = lines.filter(|l| l.contains("dream sweep")).collect();
     let with_sig = dream.iter().filter(|l| l.contains("<!-- sig:")).count();
-    Ok(match as_json {
+    let days = ask.days;
+    Ok(match ask.as_json {
         true => {
             let mut out = document(&rows, days, dream.len(), with_sig);
-            if with_seen {
-                out.put("seen", Value::Arr(super::seen(&dir)?));
+            if ask.with_seen {
+                out.put("seen", Value::Arr(super::seen(dir)?));
+                if part {
+                    out.put("unread", json::text(PART));
+                }
             }
             out.to_json()
         }
-        false => table(&rows, days, dream.len(), with_sig),
+        false => match part {
+            true => format!("{}; {PART}", table(&rows, days, dream.len(), with_sig)),
+            false => table(&rows, days, dream.len(), with_sig),
+        },
     })
 }
 
 fn setting(name: &str, default: f64) -> Result<f64, String> {
-    let Some(v) = var(name) else {
+    let Some(v) = env_set(name) else {
         return Ok(default);
     };
     v.parse().map_err(|_| format!("{name}='{v}' is no number"))
 }
 
 /// What the verdict words mean.
-struct Bar {
-    ratio: f64,
-    min: f64,
+pub(super) struct Bar {
+    pub ratio: f64,
+    pub min: f64,
 }
 
 /// A window's counts.

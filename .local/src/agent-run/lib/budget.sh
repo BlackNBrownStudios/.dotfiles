@@ -74,8 +74,7 @@ budget_caps() { _budget_core caps "$1"; }
 budget_spent() { _budget_core spent "$1"; }
 
 # budget_conf <name> -> the name's BUDGET_CALL_USD, BUDGET_DAY_USD and MAX_CALLS_HOUR, one a line, empty
-# for a key it leaves out: its conf's line under a live override of runner.<name>.<KEY> (the settings
-# registry). A malformed override row closes the budget (0) rather than reverting to the conf's value.
+# for a key it leaves out: its conf's line, the budget's one home, changed by a PR.
 budget_conf() { _budget_core conf "$1"; }
 
 # budget_over <name> -> why, and success, when the name is over its day or hour cap (budget_caps,
@@ -111,3 +110,4 @@ budget_check() { _budget_core check "${_AGENT_PROOF_WHY[@]}" || exit; }
 budget_call_usd() { _budget_core call-usd; }
 
 budget_explain() { _budget_core explain; }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

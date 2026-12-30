@@ -198,7 +198,7 @@ fn agy_end(ids: &[String], t: &str, p: &EndPaths) -> Option<String> {
 fn claude_end(ids: &[String], projects: &str) -> Option<String> {
     let t = ids
         .iter()
-        .filter(|id| sys::id_word(id))
+        .filter(|id| crate::queue::asks::is_id(id))
         .find_map(|id| glob(&format!("{projects}/*/{id}.jsonl")).into_iter().next())?;
     let text = std::fs::read(&t).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
@@ -306,7 +306,7 @@ fn end_of_words(verb: &str, args: &[String]) -> Result<Option<String>, i32> {
         return Err(2);
     }
     let ids = &args[1..];
-    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
+    if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
         say(TOOL, &format!("{verb}: {id} is not a session id"));
         return Err(2);
     }
@@ -331,8 +331,9 @@ pub fn record_end_verb(args: &[String]) -> i32 {
     }
 }
 
-fn item_end_op(c: &Call) -> Result<i32, String> {
-    let p = EndPaths {
+/// The record paths item_end reads, from item-end's flags (provider-hold-scan takes the same).
+pub(crate) fn end_paths(c: &Call) -> Result<EndPaths, String> {
+    Ok(EndPaths {
         harnesses: need(c, "--harnesses")?.to_string(),
         run_types: need(c, "--run-types")?.to_string(),
         claude_projects: need(c, "--claude-projects")?.to_string(),
@@ -342,12 +343,17 @@ fn item_end_op(c: &Call) -> Result<i32, String> {
         oc_jq: need(c, "--oc-jq")?.to_string(),
         agy_runs: need(c, "--agy-runs")?.to_string(),
         agy_jq: need(c, "--agy-jq")?.to_string(),
-    };
+    })
+}
+
+fn item_end_op(c: &Call) -> Result<i32, String> {
+    let p = end_paths(c)?;
     Ok(print(item_end(&item(c)?, &p, c.flag("--me").unwrap_or(""))))
 }
 
-/// item-end's flags: the record paths item_end reads, as the bash passes them (core.sh item_end).
-const ITEM_END_FLAGS: &[&str] = &[
+/// The record paths item_end reads, as the bash passes them (core.sh end_store): item-end's and
+/// provider-hold-scan's flags.
+pub(crate) const ITEM_END_FLAGS: &[&str] = &[
     "--harnesses",
     "--run-types",
     "--claude-projects",

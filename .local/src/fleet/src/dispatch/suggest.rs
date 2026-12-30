@@ -10,7 +10,7 @@ use super::{board, candidates, picks, rowfacts, sys, verbs};
 use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::call::{emit, say, Call};
 use crate::ere::{has_word, Ere};
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use crate::triage_files;
 use crate::var;
 use std::collections::{HashMap, HashSet};
@@ -108,11 +108,6 @@ pub(super) fn row_id(v: &Value) -> [String; 3] {
     ["project", "owner", "key"].map(|f| v.at(f).to_json())
 }
 
-/// A field's text, empty for a null, a false or a missing one (jq's `// ""`).
-pub(super) fn word<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.at(key).as_str().unwrap_or("")
-}
-
 /// The row-key regexes of lib/board-keys.sh.
 pub(super) struct Keys {
     key: Ere,
@@ -158,7 +153,7 @@ pub(super) struct Facts {
     board: String,
     /// The titles of its keyed rows, reds apart, that a route queues.
     routed: HashSet<String>,
-    /// TRIAGE_SPENT_FILE, when a triage pass wrote it in the last TRIAGE_SPENT_STALE_MIN.
+    /// TRIAGE_SPENT_FILE, when a triage pass wrote it in the last `triage_files::SPENT_STALE_MIN`.
     spent: String,
 }
 
@@ -188,8 +183,8 @@ impl Facts {
         // route can hold. An unreadable table routes none.
         let titles = rows
             .clone()
-            .filter(|r| word(r, "project") == board)
-            .map(|r| keys.title(word(r, "text")))
+            .filter(|r| field(r, "project") == board)
+            .map(|r| keys.title(field(r, "text")))
             .filter(|t| keys.key.is_match(t) && !keys.red(t));
         let table = triage_files::table_at(None).map_err(|e| {
             say(sys::TOOL, &e);
@@ -199,13 +194,16 @@ impl Facts {
             .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
             .map(str::to_string)
             .collect();
-        let stale = var("TRIAGE_SPENT_STALE_MIN").parse().unwrap_or(0);
         let spent = var("TRIAGE_SPENT_FILE");
-        let spent =
-            triage_files::fresh(Path::new(&spent), stale, SystemTime::now()).unwrap_or_default();
+        let spent = triage_files::fresh(
+            Path::new(&spent),
+            triage_files::SPENT_STALE_MIN,
+            SystemTime::now(),
+        )
+        .unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
-            rules: crate::judge::rules(Path::new(&var("DISPATCH_POLICY"))),
+            rules: crate::judge::rules(&verbs::judge_files()?.0),
             games: rowfacts::game_areas(rows.clone()),
             board,
             routed,
@@ -218,11 +216,11 @@ impl Facts {
     /// The verdict `d` as it stands for row `c`: unjudged when its rule or the row's text moved on.
     pub(super) fn verdict<'a>(&self, c: &Value, d: Option<&'a Value>) -> &'a str {
         let Some(d) = d else { return "unjudged" };
-        let said = word(d, "verdict");
+        let said = field(d, "verdict");
         if said == "failed" {
             return "failed";
         }
-        let rule = word(d, "rule");
+        let rule = field(d, "rule");
         let usable = candidates::usable(said, rule, &self.rules);
         if !usable || !covers(d, c) {
             return "unjudged";
@@ -242,7 +240,7 @@ impl Facts {
 
     /// A watch or alert row triage keyed.
     pub(super) fn is_red(&self, c: &Value) -> bool {
-        self.keys.red(self.keys.title(word(c, "text")))
+        self.keys.red(self.keys.title(field(c, "text")))
     }
 
     /// The title of a row of KPI_BOARD that triage_promote alone queues: a red, or a keyed row its
@@ -250,7 +248,7 @@ impl Facts {
     /// its tries and the row came back at every close (ar-6096, ar-7445).
     fn triage_title<'a>(&self, row: &'a Value) -> Option<&'a str> {
         let title =
-            (word(row, "project") == self.board).then(|| self.keys.title(word(row, "text")));
+            (field(row, "project") == self.board).then(|| self.keys.title(field(row, "text")));
         title.filter(|t| self.keys.red(t) || self.routed.contains(*t))
     }
 
@@ -261,27 +259,27 @@ impl Facts {
     /// Whether the verdict `d` in force keeps row `c` from the trainee floor: a failure, a gated
     /// row's compliance skip no sign-off lifts, or another row's skip that still covers its text.
     pub(super) fn holds_back(&self, c: &Value, d: &Value) -> bool {
-        let said = word(d, "verdict");
+        let said = field(d, "verdict");
         if said == "failed" {
             return true;
         }
         if c.at("gated") == &Value::Bool(true) {
             return picks::unsigned(c, d);
         }
-        said == "skip" && candidates::usable(said, word(d, "rule"), &self.rules) && covers(d, c)
+        said == "skip" && candidates::usable(said, field(d, "rule"), &self.rules) && covers(d, c)
     }
 
     /// ROW_JQ's row_area: the first game of its project the row's text names before the trailing
     /// comment, else the area the verdict named, lowercased.
     pub(super) fn area(&self, c: &Value, d: &Value) -> String {
-        let text = word(c, "text").split("<!--").next().unwrap_or("");
+        let text = field(c, "text").split("<!--").next().unwrap_or("");
         let text = text.to_ascii_lowercase();
-        let games = self.games.at(word(c, "project")).items();
+        let games = self.games.at(field(c, "project")).items();
         let named = games
             .iter()
             .filter_map(Value::as_str)
             .find(|g| has_word(&text, g));
-        named.map_or_else(|| word(d, "area").to_ascii_lowercase(), str::to_string)
+        named.map_or_else(|| field(d, "area").to_ascii_lowercase(), str::to_string)
     }
 
     /// The row with auto, area, stale, verdict, size, reason and blocked.
@@ -290,15 +288,15 @@ impl Facts {
         let had = d.unwrap_or(&null);
         let verdict = self.verdict(&row, d);
         let stale = d.is_some()
-            && word(had, "verdict") != "failed"
+            && field(had, "verdict") != "failed"
             && had.at("policy").as_str() != Some(&self.sig);
-        let size = match word(&row, "row_size") {
-            "" => word(had, "size"),
+        let size = match field(&row, "row_size") {
+            "" => field(had, "size"),
             s => s,
         }
         .to_string();
-        let reason = word(had, "reason").to_string();
-        row.put("auto", Value::Bool(!word(&row, "worker").is_empty()));
+        let reason = field(had, "reason").to_string();
+        row.put("auto", Value::Bool(!field(&row, "worker").is_empty()));
         row.put("area", Value::Str(self.area(&row, had)));
         row.put("stale", Value::Bool(stale));
         row.put("verdict", Value::Str(verdict.to_string()));
@@ -316,12 +314,12 @@ impl Facts {
                 out.push(why.to_string());
             }
         };
-        add(word(row, "off"));
-        add(word(row, "nobody"));
+        add(field(row, "off"));
+        add(field(row, "nobody"));
         if row.at("plan").truthy() {
             add("waits on a plan");
         }
-        add(word(row, "gate_wait"));
+        add(field(row, "gate_wait"));
         if let Some(title) = self.triage_title(row) {
             add(&match spent_on(&self.spent, title) {
                 None => "fleet-bench triage queues it".to_string(),
@@ -329,12 +327,12 @@ impl Facts {
                 Some(ask) => format!("fleet-bench triage spent its cause: ask {ask} decides it"),
             });
         }
-        let (gated, verdict) = (row.at("gated").truthy(), word(row, "verdict"));
-        if !gated && matches!(word(row, "size"), "L" | "XL") {
+        let (gated, verdict) = (row.at("gated").truthy(), field(row, "verdict"));
+        if !gated && matches!(field(row, "size"), "L" | "XL") {
             add("size/l: too big for a pick");
         }
         if (!gated && verdict == "skip") || verdict == "failed" {
-            match word(row, "reason") {
+            match field(row, "reason") {
                 "" => add(&format!("judge: {verdict}")),
                 reason => add(&format!("judge: {verdict}, {reason}")),
             }
@@ -358,7 +356,7 @@ fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
 /// RANK_JQ's `rank`: what the human asked for, sprint, cleanup, then an idle pool within a million
 /// of the feed's rank, the feed's rank, worker, kind and stage, then a tier-3 row's own order.
 pub(super) fn rank(rows: Vec<Value>) -> Vec<Value> {
-    let pools = rows.iter().any(|r| !word(r, "pool_idle").is_empty());
+    let pools = rows.iter().any(|r| !field(r, "pool_idle").is_empty());
     json::sort_by(rows, |r| {
         let or = |key: &str, unset: f64| match r.at(key) {
             v if v.truthy() => v.clone(),
@@ -372,11 +370,11 @@ pub(super) fn rank(rows: Vec<Value>) -> Vec<Value> {
         ];
         if pools {
             let frank = or("frank", 1e15).as_f64().unwrap_or(1e15);
-            let idle = !word(r, "pool_idle").is_empty();
+            let idle = !field(r, "pool_idle").is_empty();
             by.push(Value::Num((frank / 1e6).floor()));
             by.push(Value::Num(if idle { 0.0 } else { 1.0 }));
         }
-        let stage = match word(r, "stage") {
+        let stage = match field(r, "stage") {
             "prod" => 0.0,
             "beta" => 1.0,
             _ => 2.0,
@@ -409,10 +407,10 @@ fn text_line(r: &Value) -> String {
     };
     format!(
         "{auto}  {:<8.8}  {} {}  [{}]{blocked}",
-        word(r, "verdict"),
-        word(r, "project"),
-        word(r, "key"),
-        word(r, "why"),
+        field(r, "verdict"),
+        field(r, "project"),
+        field(r, "key"),
+        field(r, "why"),
     )
 }
 
@@ -453,7 +451,7 @@ mod tests {
                {"key":"idle","req":1,"frank":1000002,"pool_idle":"p"}
                {"key":"asked","req":0}"#,
         ));
-        let keys: Vec<&str> = ranked.iter().map(|r| word(r, "key")).collect();
+        let keys: Vec<&str> = ranked.iter().map(|r| field(r, "key")).collect();
         assert_eq!(keys, ["asked", "idle", "busy", "late"]);
     }
 }

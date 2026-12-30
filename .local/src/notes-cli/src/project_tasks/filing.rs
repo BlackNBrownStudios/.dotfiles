@@ -690,7 +690,7 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
     GATE_KINDS.iter().copied().find(|k| tag.starts_with(k))
 }
 
-/// `new` plus the `#size/x` and `#pts/N` of `old` when `new` types neither, and each gate tag of
+/// `new` plus the `#size/x` of `old` when `new` types none, and each gate tag of
 /// `old` ([`GATE_KINDS`]) as it was cased, for each kind `new` types none of: the sizing is the
 /// row's estimate and a gate is what the row waits on, neither is words, so a retext keeps both.
 /// Every other tag is exactly what `--text` types, so leaving `#plan` out clears it. A `new` that
@@ -704,7 +704,7 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// reason, so it takes none from `old`. The row's owner rides over too
 /// ([`crate::agent_sheet::carry_owner`]).
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
-    let sizing = |t: &String| t.starts_with("size/") || t.starts_with("pts/");
+    let sizing = |t: &String| t.starts_with("size/");
     let typed = md::find_hashtags(new);
     let out = if typed.iter().any(sizing) {
         new.trim().to_string()
@@ -773,6 +773,7 @@ pub(super) fn new_rows(
         let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::at_gate::refuse_unread("", &typed)?;
+        projects::refuse_retired_tag("", &typed)?;
         let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {
@@ -985,8 +986,7 @@ pub(super) fn file_via(
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
-    let linked = pass.linked().is_some();
-    let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
+    let dup_id = dup_target(&how.how, as_is, pass.linked(), &dest.base, &line);
     let spec = RowSpec::of(&how.how, &details, as_is);
     let (new_dest, written) = match (dup_id.as_deref(), spec) {
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,

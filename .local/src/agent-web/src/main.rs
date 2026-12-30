@@ -286,8 +286,13 @@ async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
     actions::cap_children(child_data_limit());
-    // The queue table draws a `pts` column, so every list here joins the board rows' points.
-    hub_core::queue::join_points();
+    // Live reader and writer CLIs at once: the two refresh slots, the warm's step, and a few
+    // cold reads and clicks. A slow one past RUN_MAX keeps its place until it ends, so under load
+    // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
+    const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
+    actions::limit_children(CHILDREN_MAX);
+    // The queue table draws a `size` column, so every list here joins the board rows' sizes.
+    hub_core::queue::join_sizes();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
@@ -443,7 +448,14 @@ fn router(state: Shared) -> Router {
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
         .merge(api.merge(phone_routes(&state)));
-    hosts::mount(guard_writes(app, state.oauth.base()), &state)
+    outer_layers(app, state)
+}
+
+/// The layers over every route, innermost first: the viewer refusal, the write guards, the site
+/// by Host, the audit log, the asset headers, the request log, compression.
+fn outer_layers(app: Router<Shared>, state: Shared) -> Router {
+    let app = guard_writes(reads_only(app, &state), state.oauth.base());
+    hosts::mount(app, &state)
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
         .layer(middleware::map_response(assets::headers))
         .layer(middleware::from_fn(reqlog::log))
@@ -516,7 +528,17 @@ fn cookie_header(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn signed_in(s: &AppState, headers: &HeaderMap) -> Option<String> {
-    auth::cookie(cookie_header(headers), auth::SESSION_COOKIE).and_then(|id| s.sessions.user(id))
+    session(s, headers).map(|(user, _)| user)
+}
+
+/// The signed-in user and role of the request's session cookie. The role is read from the lists
+/// now, so a login moved to `AGENT_WEB_VIEWERS` is read-only at once and one taken off both lists
+/// is signed out, its open sessions included.
+fn session(s: &AppState, headers: &HeaderMap) -> Option<(String, auth::Role)> {
+    let user = auth::cookie(cookie_header(headers), auth::SESSION_COOKIE)
+        .and_then(|id| s.sessions.user(id))?;
+    let role = s.oauth.role(&user)?;
+    Some((user, role))
 }
 
 async fn require_auth(
@@ -529,6 +551,23 @@ async fn require_auth(
         Some(_) => next.run(req).await,
         None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
     }
+}
+
+/// A viewer session (`AGENT_WEB_VIEWERS`) reads, signs out and signs in again, nothing else:
+/// any other request on any route is a 403, `/api/send` included. Over every route, so a route
+/// added later is covered. What a viewer may read: README `AGENT_WEB_VIEWERS`.
+fn reads_only(app: Router<Shared>, state: &Shared) -> Router<Shared> {
+    app.layer(middleware::from_fn_with_state(state.clone(), viewer_reads))
+}
+
+async fn viewer_reads(State(s): State<Shared>, req: Request, next: Next) -> Response {
+    let viewer = session(&s, req.headers()).is_some_and(|(_, role)| role == auth::Role::Viewer);
+    let read = [Method::GET, Method::HEAD].contains(req.method())
+        || ["/logout", "/login/key"].contains(&req.uri().path());
+    if viewer && !read {
+        return (StatusCode::FORBIDDEN, "this sign-in is read-only").into_response();
+    }
+    next.run(req).await
 }
 
 /// The write guards every route sits behind: `same_origin`, and a body limit pinned to the

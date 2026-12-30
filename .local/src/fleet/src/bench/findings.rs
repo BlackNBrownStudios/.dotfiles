@@ -3,16 +3,13 @@
 //! snapshots sample.sh gathers, the merge rows, the progress tail, the findings and responses stores,
 //! Sentinel's watch states); these compute over them.
 
-use super::vals::{kv_json, opt, round1};
+use super::vals::round1;
 use super::watch;
+pub use crate::bench_store::findings::{kpi_limits, open, stale, Limits, DEFAULTS};
+use crate::bench_store::findings::{newest_each, num_of, vs_num};
 use crate::clock;
 use crate::json::{self, Value};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-
-fn num_of(v: &Value) -> Option<f64> {
-    v.as_f64()
-}
 
 /// jq's `tonumber` on a string: `None` where it fails (a space, a hex, a word other than inf or
 /// infinity) or reads `nan`; an overflow is an infinity, as jq reads it.
@@ -32,11 +29,6 @@ fn units(x: Option<f64>) -> String {
     x.map_or("?".into(), |x| json::num(round1(x)))
 }
 
-/// jq's comparison of a value with a number (`.epoch > $t` and the like).
-fn vs_num(v: &Value, x: f64) -> Ordering {
-    json::cmp(v, &Value::Num(x))
-}
-
 /// The seconds between the snapshots an evaluation reads: the sampler's cadence, so "on 2 samples" holds
 /// on replay.
 pub const SAMPLE_S: i64 = 600; // mechanism: the sampler timer's cadence, which a replay has to match
@@ -51,81 +43,6 @@ pub const REQUIRED_SERIES: [&str; 6] = [
     "cc:pool_busy",
     "cc:pool_slots",
 ];
-
-/// The finding_* bars before kpi-thresholds: finding_live_floor is one session for the 2h, less one
-/// missed sampler tick (11 of 12 samples). Starting points set from the 10-29 replay; a
-/// kpi-thresholds `finding_<name>=<number>` line overrides any of them.
-pub const DEFAULTS: &str = r#"{"finding_pool_wait_s":3600,"finding_pool_idle_share":0.75,"finding_pool_admitted_share":0.5,"finding_merge_ratio":0.5,"finding_demand_ratio":0.7,"finding_merge_floor_h":2,"finding_live_floor":0.9,"finding_host_load_per_core":2,"finding_clear_min":60,"finding_human_after_min":60}"#;
-
-/// The finding_* bars: DEFAULTS under kpi-thresholds, as `finding_limits` prints them.
-pub struct Limits {
-    pool_wait_s: f64,
-    pool_idle_share: f64,
-    pool_admitted_share: f64,
-    merge_ratio: f64,
-    demand_ratio: f64,
-    merge_floor_h: f64,
-    live_floor: f64,
-    host_load_per_core: f64,
-    clear_min: f64,
-    human_after_min: f64,
-}
-
-impl Limits {
-    pub fn parse(s: &str) -> Result<Limits, String> {
-        Limits::of(&json::parse(s).ok_or("--limits is not JSON")?)
-    }
-
-    /// The bars of a `limits` object; Err names the first that is no number.
-    pub fn of(v: &Value) -> Result<Limits, String> {
-        let f = |k: &str| {
-            num_of(v.at(&format!("finding_{k}")))
-                .ok_or(format!("--limits has no number finding_{k}"))
-        };
-        Ok(Limits {
-            pool_wait_s: f("pool_wait_s")?,
-            pool_idle_share: f("pool_idle_share")?,
-            pool_admitted_share: f("pool_admitted_share")?,
-            merge_ratio: f("merge_ratio")?,
-            demand_ratio: f("demand_ratio")?,
-            merge_floor_h: f("merge_floor_h")?,
-            live_floor: f("live_floor")?,
-            host_load_per_core: f("host_load_per_core")?,
-            clear_min: f("clear_min")?,
-            human_after_min: f("human_after_min")?,
-        })
-    }
-
-    /// `$l.finding_clear_min * 60`: how long a finding outlives its last firing.
-    fn clear_s(&self) -> f64 {
-        self.clear_min * 60.0
-    }
-}
-
-/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (vals::bars' text of
-/// kpi-thresholds) over it, in the default's place or after them; a value that is no number (null in
-/// kv_json) keeps the default.
-pub fn kpi_limits(kpi: &str) -> Value {
-    let bar = |l: &&str| {
-        let key = l.split('=').next().unwrap_or_default();
-        l.contains('=')
-            && key.strip_prefix("finding_").is_some_and(|n| {
-                !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            })
-    };
-    let lines: String = kpi
-        .split('\n')
-        .filter(bar)
-        .map(|l| format!("{l}\n"))
-        .collect();
-    let mut out = json::parse(DEFAULTS).expect("DEFAULTS is JSON");
-    for (k, v) in kv_json(&lines).entries() {
-        if *v != Value::Null {
-            out.put(k, v.clone());
-        }
-    }
-    out
-}
 
 /// finding_facts: everything the rules read, as one object. `prom` is the three snapshots, now
 /// and one and two samples back (null when unreadable), and any other count fails it; `merges` the merge_rows text ("!project"
@@ -347,6 +264,19 @@ impl Pool<'_> {
             && sc.pods == Some(0.0)
             && sc.pending == Some(0.0)
     }
+
+    /// Demand is over the capacity of the registered slots that match its jobs' labels: the
+    /// conclusion that ends "demand is over the matching slots' capacity", which more runners
+    /// with those labels answer (shepherd/capacity.rs files that row). Every other read names
+    /// another binding: off, node room, a set's listener, a pin, labels or admission.
+    fn over_matching(&self, bind: &str) -> bool {
+        bind == "capacity"
+            && self.ms.is_some_and(|s| s > 0.0)
+            && self.mu.is_some()
+            && !self.pod_backed()
+            && !self.set_idle()
+            && !pinned(self)
+    }
 }
 
 /// The repos whose jobs wait in a pool, null when unread.
@@ -501,8 +431,8 @@ fn pinned(p: &Pool) -> bool {
 fn pool_numbers(p: &Pool) -> Value {
     let mut n = Value::obj(vec![
         ("waiting", Value::Num(p.waiting)),
-        ("busy", opt(p.k.u)),
-        ("slots", opt(p.k.s)),
+        ("busy", crate::json::num_or_null(p.k.u)),
+        ("slots", crate::json::num_or_null(p.k.s)),
         ("oldest_s", Value::Num(p.wait)),
     ]);
     if p.ms.is_some() {
@@ -511,14 +441,14 @@ fn pool_numbers(p: &Pool) -> Value {
         } else {
             ("pool_busy", "pool_slots")
         };
-        n.put(bk, opt(p.own.u));
-        n.put(sk, opt(p.own.s));
+        n.put(bk, crate::json::num_or_null(p.own.u));
+        n.put(sk, crate::json::num_or_null(p.own.s));
         n.put("labels", p.want.clone().map_or(Value::Null, Value::Str));
-        n.put("runners", opt(p.mr));
+        n.put("runners", crate::json::num_or_null(p.mr));
         if p.pod_backed() {
             n.put("sets", p.scale.sets.clone().map_or(Value::Null, Value::Str));
-            n.put("pods", opt(p.scale.pods));
-            n.put("pending", opt(p.scale.pending));
+            n.put("pods", crate::json::num_or_null(p.scale.pods));
+            n.put("pending", crate::json::num_or_null(p.scale.pending));
         }
     } else if p.unread {
         n.put("match_unread", Value::Num(1.0));
@@ -533,7 +463,10 @@ fn bind_why(p: &Pool, bind: &str, l: &Limits) -> String {
     } else if bind == "labels" {
         "admission or labels bind, not capacity".to_string()
     } else if bind == "admission" {
-        let (ms, mr) = (opt(p.ms).text(), opt(p.mr).text());
+        let (ms, mr) = (
+            crate::json::num_or_null(p.ms).text(),
+            crate::json::num_or_null(p.mr).text(),
+        );
         format!("only {ms} of the {mr} runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand")
     } else if p.ms.is_none() && p.s.is_some_and(|s| s > 0.0) && p.k.under(l.pool_idle_share) {
         format!("its own jobs hold {} of its {} slots; jobs of other kinds may hold the rest, or labels bind, unread", units(p.k.u), units(p.k.s))
@@ -638,6 +571,7 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
             why,
             format!("{} jobs waiting", json::num(p.waiting)),
         );
+        r.put("over_capacity", Value::Bool(p.over_matching(bind)));
         r.put("repos", p.repos);
         r.put("bind", Value::Str(bind.into()));
         out.push(r);
@@ -741,29 +675,6 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
     out
 }
 
-/// The newest row of each `[rule, scope]` among `rows`, in jq's `group_by` order (the last of
-/// equal epochs, as `max_by` keeps it).
-fn newest_each<'a>(rows: impl Iterator<Item = &'a Value>) -> Vec<&'a Value> {
-    // `[.rule, .scope]` compared as jq compares the pair, without building it
-    let key = |a: &Value, b: &Value| {
-        json::cmp(a.at("rule"), b.at("rule")).then_with(|| json::cmp(a.at("scope"), b.at("scope")))
-    };
-    let mut rs: Vec<&Value> = rows.collect();
-    rs.sort_by(|a, b| key(a, b));
-    let mut out: Vec<&Value> = Vec::new();
-    for r in rs {
-        match out.last_mut() {
-            Some(last) if key(last, r).is_eq() => {
-                if json::cmp(r.at("epoch"), last.at("epoch")).is_ge() {
-                    *last = r;
-                }
-            }
-            _ => out.push(r),
-        }
-    }
-    out
-}
-
 /// finding_stamp: `rows` with their epoch, time and episode. An episode is the time a rule first
 /// fired for a scope, and it outlives a gap shorter than finding_clear_min, so a rule that
 /// flickers is one episode and a recurrence is a new one; `prior` is the findings store. A
@@ -806,43 +717,6 @@ pub fn stamp(rows: Vec<Value>, prior: &[Value], t: i64, l: &Limits) -> Vec<Value
             r
         })
         .collect()
-}
-
-/// The line that says a store nobody has evaluated since `last` (findings.last, 0 for never) is not
-/// current, because its emptiness is not health; None while the last pass is inside the clear window.
-pub fn stale(t: i64, last: i64, l: &Limits) -> Option<String> {
-    if t - last <= l.clear_s().floor() as i64 {
-        return None;
-    }
-    let since = if last == 0 {
-        "ever".to_string()
-    } else {
-        clock::local_hm(last)
-    };
-    Some(format!(
-        "no evaluation since {since}, so this list is not current"
-    ))
-}
-
-/// findings_open: the newest row of each finding still inside its episode, worst class first.
-pub fn open(store: &[Value], t: i64, l: &Limits) -> Vec<Value> {
-    let tf = t as f64;
-    let mut rows: Vec<&Value> =
-        newest_each(store.iter().filter(|r| vs_num(r.at("epoch"), tf).is_le()))
-            .into_iter()
-            .filter(|r| num_of(r.at("epoch")).is_some_and(|e| tf - e <= l.clear_s()))
-            .collect();
-    let rank = |r: &Value| {
-        let class = match r.at("decision_class").as_str() {
-            Some("human") => Value::Num(0.0),
-            Some("shepherd") => Value::Num(1.0),
-            Some("report") => Value::Num(2.0),
-            _ => Value::Null,
-        };
-        Value::Arr(vec![class, r.at("episode").clone()])
-    };
-    rows.sort_by(|a, b| json::cmp(&rank(a), &rank(b)));
-    rows.into_iter().cloned().collect()
 }
 
 /// The first of `rows` with the least epoch (`min_by(.epoch)`), its epoch; null when none.
@@ -1087,40 +961,6 @@ mod tests {
     }
 
     #[test]
-    fn kpi_limits_lay_each_finding_line_that_is_a_number_over_the_defaults() {
-        let kpi = "finding_clear_min=30\nfinding_demand_ratio=x\nfinding_a1=3\nfinding_=1\n\
-                   finding_new=1\nother_bar=5\nfinding_human_after_min\nfinding_merge_ratio=0.25=9\n";
-        let l = kpi_limits(kpi);
-        assert_eq!(l.at("finding_clear_min"), &Value::Num(30.0));
-        assert_eq!(l.at("finding_demand_ratio"), &Value::Num(0.7), "no number");
-        assert_eq!(
-            l.at("finding_merge_ratio"),
-            &Value::Num(0.25),
-            "a second = dropped"
-        );
-        assert_eq!(l.at("finding_new"), &Value::Num(1.0));
-        assert_eq!(l.at("finding_human_after_min"), &Value::Num(60.0), "no =");
-        for k in ["finding_a1", "finding_", "other_bar"] {
-            assert_eq!(l.at(k), &Value::Null, "{k} is no finding bar");
-        }
-        let keys: Vec<&str> = l.entries().iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(
-            keys[8], "finding_clear_min",
-            "an override keeps the default's place"
-        );
-        assert_eq!(
-            keys[10], "finding_new",
-            "a new bar comes after the defaults"
-        );
-        assert_eq!(kpi_limits("").to_json(), v(DEFAULTS).to_json());
-        assert!(
-            Limits::of(&kpi_limits("")).is_ok(),
-            "the defaults hold every bar"
-        );
-        assert!(Limits::parse("{}").is_err(), "a missing bar fails");
-    }
-
-    #[test]
     fn facts_take_three_snapshots_and_average_live_sessions_per_project() {
         let progress = [
             v(r#"{"epoch":1799999400,"project":"a","bucket":"WORKING"}"#),
@@ -1209,6 +1049,11 @@ mod tests {
         let one = |a: &Value| {
             let r = starved(a, &lim());
             assert_eq!(r.len(), 1, "{r:?}");
+            assert_eq!(
+                r[0].at("over_capacity"),
+                &Value::Bool(false),
+                "pods, not slots"
+            );
             (r[0].at("bind").text(), r[0].at("conclusion").text())
         };
         assert_eq!(
@@ -1234,6 +1079,37 @@ mod tests {
             "admission",
             "parked runners are not masked by a pod"
         );
+    }
+
+    /// ar-11977: pool macos waited 4h23m on its one matching slot, read DARK on pages alone.
+    #[test]
+    fn only_demand_over_the_matching_slots_is_over_capacity() {
+        let one = |s: &str| {
+            let r = starved(&v(s), &lim());
+            assert_eq!(r.len(), 1, "{r:?}");
+            (
+                r[0].at("over_capacity").clone(),
+                r[0].at("conclusion").text(),
+            )
+        };
+        let (over, why) = one(
+            r#"{"cc:pool_waiting":{"macos":5},"cc:pool_oldest_wait_seconds":{"macos":15815},"cc:pool_match_slots":{"macos":1},"cc:pool_match_busy":{"macos":1},"cc:pool_match_runners":{"macos":1},"cc:pool_match_labels":{"macos/macos,self-hosted,unity-mac":1}}"#,
+        );
+        assert_eq!(over, Value::Bool(true));
+        assert!(
+            why.ends_with("demand is over the matching slots' capacity"),
+            "{why}"
+        );
+        // No matching slots read: the pool's own slots, which may hold other kinds.
+        let (over, why) = one(
+            r#"{"cc:pool_waiting":{"unity-build":1},"cc:pool_oldest_wait_seconds":{"unity-build":9316},"cc:pool_slots":{"unity-build":3},"cc:pool_busy":{"unity-build":3}}"#,
+        );
+        assert_eq!(over, Value::Bool(false), "{why}");
+        // Free matching slots: labels bind.
+        let (over, _) = one(
+            r#"{"cc:pool_waiting":{"macos":5},"cc:pool_oldest_wait_seconds":{"macos":15815},"cc:pool_match_slots":{"macos":4},"cc:pool_match_busy":{"macos":1},"cc:pool_match_runners":{"macos":4},"cc:pool_match_labels":{"macos/macos":1}}"#,
+        );
+        assert_eq!(over, Value::Bool(false));
     }
 
     #[test]
@@ -1273,51 +1149,6 @@ mod tests {
         );
         assert_eq!(r[0].at("epoch"), &Value::Num(T as f64));
         assert_eq!(r[0].at("at").text(), clock::local_iso(T));
-    }
-
-    #[test]
-    fn open_lists_the_newest_row_of_each_live_finding_worst_class_first() {
-        let store = [
-            v(
-                r#"{"epoch":1799999000,"rule":"throughput-drop","scope":"p","decision_class":"report","episode":1799990000}"#,
-            ),
-            v(
-                r#"{"epoch":1799998000,"rule":"starved","scope":"pool:a","decision_class":"shepherd","episode":1799998000}"#,
-            ),
-            v(
-                r#"{"epoch":1799999400,"rule":"starved","scope":"pool:a","decision_class":"human","episode":1799998000}"#,
-            ),
-            v(
-                r#"{"epoch":1799990000,"rule":"starved","scope":"pool:old","decision_class":"human","episode":1799990000}"#,
-            ),
-            v(
-                r#"{"epoch":1800000600,"rule":"starved","scope":"pool:later","decision_class":"human","episode":1800000600}"#,
-            ),
-        ];
-        let r = open(&store, T, &lim());
-        assert_eq!(rule_scopes(&r), ["starved pool:a", "throughput-drop p"]);
-        assert_eq!(
-            r[0].at("decision_class").as_str(),
-            Some("human"),
-            "the newest row of pool:a"
-        );
-    }
-
-    #[test]
-    fn a_store_unevaluated_past_the_clear_window_is_not_current() {
-        let say = |last: i64| stale(T, last, &lim());
-        assert_eq!(
-            say(0).as_deref(),
-            Some("no evaluation since ever, so this list is not current")
-        );
-        let since = clock::local_hm(T - 3601);
-        assert_eq!(
-            say(T - 3601),
-            Some(format!(
-                "no evaluation since {since}, so this list is not current"
-            ))
-        );
-        assert_eq!(say(T - 3600), None, "an hour is inside the clear window");
     }
 
     #[test]
@@ -1383,6 +1214,18 @@ mod tests {
             "C\nstale flows name: w9 names Ghost\n"
         );
         assert_eq!(health_coverage("A\tOK\tw1=OK\n"), "");
+    }
+
+    #[test]
+    fn a_part_takes_its_worst_reading_error_over_trip_over_ok() {
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\n"),
+            "R\tTRIP\ta=OK, b=TRIP\n"
+        );
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\nc\tR\tERROR\n"),
+            "R\tERROR\ta=OK, b=TRIP, c=ERROR\n"
+        );
     }
 
     #[test]

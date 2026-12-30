@@ -114,9 +114,8 @@ cmd_sample() {
     [ "$rows_rc" != 0 ] || say "no live session"
     publish_window "$t"
     findings_run "$t"
-    epics_step "$t"
     fleet_cost_step
-    kept_step
+    "$SPLIT_BIN/fleet-bench" kept-step
     case $rows_rc in
       0) report_outcome NOOP "no live session" ;;
       2) report_outcome BLOCKED "the session rows are unreadable: $why" ;;
@@ -130,17 +129,13 @@ cmd_sample() {
   [ -n "$est" ] && printf '%s\n' "$est" >> "$ESTIMATES"
   sc=$(new_scores) || { report_outcome FAILED "score step failed"; return 1; }
   [ -n "$sc" ] && printf '%s\n' "$sc" >> "$SCORES"
-  local fs
-  fs=$(bench_store new-forecast-scores --dir "$DIR" --now "$t" --horizon "$BENCH_FORECAST_HORIZON_H") || { report_outcome FAILED "forecast score step failed"; return 1; }
-  [ -n "$fs" ] && printf '%s\n' "$fs" >> "$FORECAST_SCORES"
   local n e s
   n=$(grep -c . <<<"$rows"); e=$(grep -c . <<<"$est"); s=$(grep -c . <<<"$sc")
   say "$n sessions, $e new estimates, $s new scores"
   publish_window "$t"
   findings_run "$t"
-  epics_step "$t"
   fleet_cost_step
-  kept_step
+  "$SPLIT_BIN/fleet-bench" kept-step
   report_outcome WORKED "$n sessions, $e estimates, $s scores"
 }
 
@@ -176,12 +171,6 @@ fleet_cost_step() {
   state_file_step "$BENCH_FLEET_COST_FILE" "$BENCH_FLEET_COST_EVERY_MIN" "$BENCH_FLEET_COST_TIMEOUT" fleet-cost $BENCH_FLEET_COST_CMD
 }
 
-# epics_step <now>: freeze the epic baselines and write the scores this sample owes. A failure is
-# said and the sample goes on: the session ETAs do not wait on the roadmaps.
-epics_step() {
-  bench_store epics-sample --now "$1" --read-cache "${BENCH_READ_CACHE:-}" || say "epics: the step failed; nothing frozen or scored"
-}
-
 # latest_live -> the newest sample's rows joined with each session's newest estimate, and
 # late_min when the ETA it shows is already behind that sample. The estimate is not redone:
 # it is scored as it was made. phase_since_epoch is the first sample at the session's current
@@ -194,7 +183,7 @@ latest_live() {
 }
 
 # live_now -> latest_live without the phase history (phase_since_epoch, phase_active_base): the newest
-# sample alone (`store live-now`, src/bench/native/reads.rs), for a reader of where each session stands now (the forecast, requests)
+# sample alone (`store live-now`, src/bench/native/reads.rs), for a reader of where each session stands now (requests)
 live_now() { bench_store live-now; }
 
 cmd_eta() {
@@ -228,15 +217,6 @@ cmd_report() {
       (map(select(.horizon_min >= 480)) | line("horizon over 8h")),
       (map(select(.done_bound == "upper")) | if length > 0 then "  \(length) finished before their first sample, so their real error is smaller than shown" else empty end)
     ' "$SCORES"
-  fi
-  echo
-  echo "Fleet forecast accuracy (ratio = actual over predicted time to the last session's finish)"
-  if [ ! -s "$FORECAST_SCORES" ]; then
-    echo "  nothing scored yet: a baseline is scored when its sessions are all done, or after ${BENCH_FORECAST_HORIZON_H}h"
-  else
-    jq -rs "$JQ_LIB"'
-      "  \(length) baselines scored: median ratio \(map(.ratio_p50 // empty) | median // "-")x as calibrated, \(map(.ratio_slow // empty) | median // "-")x at the slow end; \(map(select(.within_slow)) | length) of \(length) done inside the slow end",
-      (.[-3:][] | "  \(.label): \(.resolved_by), \(.ratio_p50 // "-")x\(if .bound == "lower" then " or more (\(.open) still open)" else "" end), error \(.error_min // "-") min, \(.in) phases came in at \(.in_per_h)/h against \(.in_per_h_frozen)/h frozen")' "$FORECAST_SCORES"
   fi
   echo
   local r st
@@ -356,3 +336,4 @@ publish_window() {
   has_progress || return 0
   prom_textfile fleet_bench.prom bench_prom "$1" "$pl" || say "could not write fleet_bench.prom"
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry

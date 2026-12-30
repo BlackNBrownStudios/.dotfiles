@@ -4,15 +4,13 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::{capped, merged, quiet, secs, units, Ctx};
+use super::{capped, merged, quiet, units, Ctx};
 
 /// The step names `attach` takes, in the order a pass runs them.
 pub(super) const STEPS: &[&str] = &["missing", "wanted", "skills", "runners", "timers"];
 
 /// A guard on a hung deploy, never a budget.
-fn deploy_secs() -> u64 {
-    secs("DOTFILES_AUTOPULL_DEPLOY_SECS", 120) // mechanism: a guard on a hung deploy
-}
+const DEPLOY_SECS: u64 = 120; // mechanism: a guard on a hung deploy
 
 pub(super) fn step(c: &Ctx, name: &str) {
     match name {
@@ -74,7 +72,7 @@ fn missing(c: &Ctx) {
         return;
     }
     let (rc, out) = merged(&mut capped(
-        deploy_secs(),
+        DEPLOY_SECS,
         &deploy.to_string_lossy(),
         &["--apply", "--missing"],
     ));
@@ -106,7 +104,7 @@ fn skills(c: &Ctx) {
         return;
     }
     let (rc, out) = merged(&mut capped(
-        deploy_secs(),
+        DEPLOY_SECS,
         &sd.to_string_lossy(),
         &["--quiet"],
     ));
@@ -155,7 +153,7 @@ fn timers(c: &Ctx) {
         return;
     }
     let (rc, out) = merged(&mut capped(
-        deploy_secs(),
+        DEPLOY_SECS,
         "agentctl",
         &["reload", "--if-stale"],
     ));

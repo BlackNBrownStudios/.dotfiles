@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Waybar module: one stage of the work chain, custom/chain-<state> (plan jsut-vectorized-crown P3).
-# They sit after the heart, Needs and Projects, in flow.json order, each its flow.json chip icon:
+# They sit after the heart, Needs and Projects, in pipeline order, each its pipeline chip icon:
 #   <mail> 1.4k | <list> 49 | <robot> 27 x2 | CI r:7 q:3 | <check> 10 (the board is on Projects, CI is ci_runners.sh)
 # It lays out one node of `hub bar --json` .chain (hub-core chain.rs), which the fleet lease
 # holder's agent-mqtt-publish sends retained as agents/<host>/summary/bar, and counts nothing
@@ -13,12 +13,12 @@
 # line per machine, from hub-core's `.hosts` figures), the node's rows (worst first, at most 8, then
 # +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
 #
-# Usage: chain.sh <state>    a flow.json state id with a chip (inbox queued running done). The
+# Usage: chain.sh <state>    a pipeline state id with a chip (inbox queued running done). The
 #                          bar has no review chip: a PR is its session's (the sessions PR column), and
 #                          the CI place is custom/ci, the runner view (ci_runners.sh).
 #
-# Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FLOW_FILE (the chip
-# word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.
+# Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FACTORY_DIR (the factory
+# definition whose pipeline gives the chip word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -44,8 +44,8 @@ LINES="${LINES:-45}" WIDTH="${WIDTH:-120}"
 # The chip word with no document: the registry's, else the state id.
 word() {
   local w
-  w="$(jq -r --arg k "$key" '.states[]? | select(.id == $k) | .chip // empty' \
-    "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}" 2>/dev/null)"
+  w="$(kblab factory show --json 2>/dev/null |
+    jq -r --arg k "$key" '.definition.pipeline.states[]? | select(.id == $k) | .chip // empty' 2>/dev/null)"
   printf '%s' "${w:-$key}"
 }
 # not_read <why>: the chip as `<word> ?` in amber, the hover why (pango.sh waybar_unknown exits 0).

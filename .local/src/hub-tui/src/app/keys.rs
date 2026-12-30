@@ -126,7 +126,7 @@ impl App {
             let feed = self.tasks.as_ref().and_then(|t| t.as_ref().ok());
             if self.pv.page_key(&mut self.tv, k, pg, feed, self.page) {
                 self.scroll = 0;
-                self.read_sprint_due();
+                self.read_inner_due();
                 return true;
             }
         }
@@ -239,7 +239,7 @@ impl App {
         took
     }
 
-    /// The action menu on the Flow selection: an item's from its state's flow.json actions (at
+    /// The action menu on the Flow selection: an item's from its state's pipeline actions (at
     /// `arm`'s confirm for `c`), a candidate's, or, on an inbox line or with the open inbox below
     /// nothing, the inbox's.
     fn open_menu(&mut self, arm: Option<&'static str>) {
@@ -760,7 +760,7 @@ impl App {
     /// side by side, so the printed page waits for the slowest read, not their sum.
     pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
-            self.controls.read(Some(&b.watch.state), None);
+            self.controls.read(&b.watch.state);
         }
         let runner = self.runner.as_ref();
         let (items, gather) = (self.queue_items(), self.seams.gather);
@@ -773,9 +773,8 @@ impl App {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            let costs = s.spawn(|| {
-                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
-            });
+            let costs =
+                s.spawn(|| hub_core::costs::read_card(&hub_core::costs::Paths::from_env(), now));
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
             let schedules = s.spawn(move || {
                 let paths = hub_core::fleet::Paths::from_env();
@@ -1022,10 +1021,9 @@ impl App {
 
     /// The Schedules table's keys. Enter opens the row's pane, or an agentctl row's runner page,
     /// which already says all the pane would.
-    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` shows or folds the ok watches
-    /// (on Watches). On
-    /// Firing, the table's (/ f s S x; a new view shuts the opened row), j/k and the page keys
-    /// move its selection, Enter opens the row under it, `o` its fix PR, `i` its queue item; Esc
+    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` opens Watches. On Firing, the
+    /// table's (/ f s S x; a new view shuts the opened row), j/k and the page keys move its
+    /// selection, Enter opens the row under the table, `o` its fix PR, `i` its queue item; Esc
     /// shuts the row, then clears the view, then is the global Esc. The other inner tabs scroll.
     pub(super) fn alerts_key(&mut self, k: KeyEvent) -> bool {
         if k.modifiers
@@ -1042,9 +1040,8 @@ impl App {
                 self.av.follow = true;
                 return true;
             }
-            // `w` shows or folds the ok watches, on Watches, which opens at its top.
+            // `w` opens Watches at its top.
             KeyCode::Char('w') if !typing => {
-                self.av.ok_watches = !self.av.ok_watches || self.av.on() != "watches";
                 self.av.inner = "watches";
                 self.scroll = 0;
                 self.av.follow = true;

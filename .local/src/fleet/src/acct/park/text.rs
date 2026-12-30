@@ -7,6 +7,9 @@ use agent_core::conf::shell_quote;
 
 /// The `from` of a session that ran on the gateway, the name agent-panel gives it: never an account dir.
 pub const GATEWAY_FROM: &str = agent_core::account::GATEWAY;
+/// The one flag kept only for some values: a settings file (the hand window) holds for the resumed
+/// session too, while a lane sandbox's inline JSON is built for one start.
+const CARRY_FILE: &str = "--settings";
 /// Flags a resumed claude keeps from the one it replaces, with a value; the rest (a brief, --resume) are spent.
 const CARRY_VALUE: [&str; 3] = ["--model", "--permission-mode", "--disallowedTools"];
 const CARRY_BARE: [&str; 2] = [
@@ -268,13 +271,19 @@ pub fn carry_flags(argv: &[String]) -> String {
         if CARRY_BARE.contains(&a) {
             out.push(a);
         }
-        for f in CARRY_VALUE {
+        for f in CARRY_VALUE.into_iter().chain([CARRY_FILE]) {
             let next = argv.get(i + 1).map_or("", String::as_str);
+            let kept = |v: &str| f != CARRY_FILE || !v.trim_start().starts_with('{');
             if a == f && !next.is_empty() {
-                out.extend([a, next]);
+                if kept(next) {
+                    out.extend([a, next]);
+                }
                 i += 1;
+                break;
             } else if let Some(v) = a.strip_prefix(f).and_then(|r| r.strip_prefix('=')) {
-                out.extend([f, v]);
+                if kept(v) {
+                    out.extend([f, v]);
+                }
             }
         }
         i += 1;
@@ -315,7 +324,6 @@ pub fn resume_prompt(
         }
     };
     let cause = match why {
-        "preempt" => "so an urgent queue item could take its run unit: its claude exited at the end of a turn".to_string(),
         "budget" => "at a budget checkpoint, its queue item past its budget: its claude exited at the end of a turn, and it now runs one more budget before the next".into(),
         "human" => "by the human (the hub's Park)".into(),
         "pr" => format!("waiting on {}: its claude exited while that PR's checks or merge were pending", ref_or("its PR")),
@@ -585,6 +593,19 @@ mod tests {
             "--dangerously-skip-permissions --model sonnet "
         );
         assert_eq!(carry_flags(&argv(&["claude"])), "");
+        // The hand window's file stays; a lane sandbox's inline JSON was built for that one start.
+        let hand = argv(&["claude", "--settings", "/d/hand.json", "-r", "sid-1"]);
+        assert_eq!(carry_flags(&hand), "--settings /d/hand.json ");
+        let hand = argv(&["claude", "--settings=/d/hand.json"]);
+        assert_eq!(carry_flags(&hand), "--settings /d/hand.json ");
+        let lane = argv(&[
+            "claude",
+            "--settings",
+            "{\"sandbox\":{}}",
+            "--model",
+            "opus",
+        ]);
+        assert_eq!(carry_flags(&lane), "--model opus ");
         assert_eq!(carry_flags(&argv(&["claude", "--model"])), "");
     }
 
@@ -688,6 +709,10 @@ mod tests {
             .contains("Parking stopped your background waits"));
         assert!(resume_prompt("move", "main", "alt", "idle", "", "")
             .contains("moved from the main Claude account to alt"));
+        assert!(!resume_prompt("move", "main", "alt", "idle", "", "")
+            .contains("The move stopped your background shells"));
+        assert!(resume_prompt("move", "main", "alt", "shell", "", "")
+            .contains("The move stopped your background shells: restart any you still need."));
         let lazer = resume_prompt("move", GATEWAY_FROM, "alt", "shell", "", "");
         assert!(lazer
             .contains("from the Lazer gateway to alt, because the gateway refused it on budget"));
@@ -707,7 +732,6 @@ mod tests {
         );
         assert!(resume_prompt("human", "main", "alt", "idle", "", "")
             .contains("by the human (the hub's Park)"));
-        assert!(resume_prompt("preempt", "m", "a", "idle", "", "").contains("urgent queue item"));
         assert!(resume_prompt("budget", "m", "a", "idle", "", "").contains("budget checkpoint"));
     }
 
@@ -853,6 +877,35 @@ mod tests {
                 .unwrap()
                 .to_name,
             "alt"
+        );
+    }
+
+    #[test]
+    fn move_reads_the_command_line_in_its_own_words_and_refuses_parks_flags() {
+        let err = |v: &str, w: &[&str]| parse_args(v, &argv(w)).unwrap_err();
+        assert_eq!(
+            err("move", &[]),
+            "claude-acct: move: name the tmux session, window or pane to move"
+        );
+        assert_eq!(
+            err("move", &["a", "--force"]),
+            "claude-acct: move: unknown flag '--force'"
+        );
+        assert_eq!(
+            err("move", &["a", "--server"]),
+            "claude-acct: move: --server needs a value"
+        );
+        assert_eq!(
+            err("move", &["a", "--pr", "o/r#1"]),
+            "claude-acct: move: --pr is for park"
+        );
+        assert_eq!(
+            err("park", &["a", "--why", "pr", "--pr", "o/r"]),
+            "claude-acct: park: --pr needs <owner>/<repo>#<N>"
+        );
+        assert_eq!(
+            err("park", &["a", "--for", "two words"]),
+            "claude-acct: park: --for needs a lowercase word"
         );
     }
 }

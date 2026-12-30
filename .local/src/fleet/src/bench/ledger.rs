@@ -73,15 +73,6 @@ fn wait(a: &Ask) -> String {
     agent_core::fmt::age((a.age_min * 60.0) as i64)
 }
 
-/// A field shown as `-` when it is "".
-fn or_dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
-    }
-}
-
 /// A question as a table cell: its pipes escaped, past 140 codepoints cut with "...".
 fn cell(q: &str) -> String {
     let q = q.replace('|', "\\|");
@@ -108,8 +99,8 @@ fn section(out: &mut String, asks: &[&Ask], head: &str, who: fn(&Ask) -> &str) {
             a.id,
             who(a),
             wait(a),
-            or_dash(&a.holds),
-            or_dash(&a.recommend),
+            crate::text::dash(&a.holds),
+            crate::text::dash(&a.recommend),
             cell(&a.question)
         );
     }
@@ -279,6 +270,24 @@ mod tests {
         let none = v(r#"{"needs":[],"errors":[]}"#);
         assert_eq!(page(&none, "never").unwrap().matches("None.").count(), 2);
         assert_eq!(line(&none, 1, 160.0).unwrap(), "");
+    }
+
+    #[test]
+    fn a_question_too_long_for_the_line_is_named_by_its_topic_and_never_cut() {
+        let doc = |q: &str| {
+            v(&format!(
+                r#"{{"errors":[],"needs":[{{"kind":"ask","id":"a","project":"game","text":{{"role":"note","text":"{q}"}},"score":{{"session":false,"holds":{{"role":"note","text":""}},"age_min":120}}}}]}}"#
+            ))
+        };
+        let long = "should the nightly retry every red shard on the spare runner pool before it pages anyone";
+        assert_eq!(
+            line(&doc(&format!("Nightly retries: {long}")), 1, 160.0).unwrap(),
+            "1 question waits on you, none holding up a session. Top: Nightly retries, ask a (2h). List: fleet-bench asks.\n"
+        );
+        assert_eq!(
+            line(&doc("Should the nightly retry every red shard on the spare runner pool before it pages anyone"), 1, 100.0).unwrap(),
+            "1 question waits on you, none holding up a session. Top: a game question, ask a (2h). List: fleet-bench asks.\n"
+        );
     }
 
     #[test]

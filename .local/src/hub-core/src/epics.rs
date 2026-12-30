@@ -70,18 +70,6 @@ pub struct Item {
     pub row_id: String,
 }
 
-/// The epic's finish estimate, epoch seconds; `cal_p50` once its basis has scored epics.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Eta {
-    pub p50: i64,
-    pub slow: i64,
-    /// The method the estimate came from (`queue`, `pace`, `project-median(232) x1.12`).
-    #[serde(rename = "basis")]
-    pub eta_basis: String,
-    pub cal_p50: Option<i64>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Epic {
@@ -109,12 +97,6 @@ pub struct Epic {
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
     pub prs: Vec<String>,
-    pub eta: Option<Eta>,
-    /// Why an open epic has no ETA.
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
-    pub no_eta: Option<crate::display::Shown>,
-    /// `on track` or `behind` its frozen baseline, once it has one.
-    pub track: Option<String>,
     /// Whole hours since the epic last moved (`fleet-bench epics --json`'s idle fields).
     pub idle_h: Option<f64>,
     /// Whether epic_idle_h grades it: open, an open agent row, no item running.
@@ -232,21 +214,16 @@ mod tests {
         }
     }
 
-    // trimmed from a live `fleet-bench epics --json --project agent-runtime`, with the fields
-    // this module does not type (pace, accuracy, baseline, score) left in to prove they are skipped
+    // trimmed from a live `fleet-bench epics --json --project agent-runtime`
     const OUT: &str = r#"{"made_epoch":1793984926,"projects":[{"project":"agent-runtime","profile":"personal","repo":"dotfiles",
-      "pace":{"P":1344,"S":900,"basis":"project-median(232) x1.12"},
       "flow":{"ideas":19,"briefs":2,"plans":1,"epics":1,"rows":13,"landed":0,"verified":0},
       "unlinked":{"rows":["ar-10","ar-100"],"plans":["/p/i-think-it-s-snug-cupcake.md"]},
-      "accuracy":{"scored":0,"median_ratio":null},
       "epics":[{"id":"ar-374","title":"one project page","version":"","state":"open","verified":false,"proof":"",
         "open":9,"done":4,"open_weight":16,"done_weight":4,"progress":0.2,"step":"rows","brief":"/b/brief.md",
         "plans":[{"file":"/p/humble-flurry.md","done":4,"total":8,"open":["P3 join"],"queued":4}],
         "rows":[{"id":"ar-405","kind":"untyped","title":"P2","size":"s","state":"done","prs":["1093"]}],
         "items":[{"slug":"x-p4","state":"running","pr":null,"row":"ar-439"},{"slug":"x-p3","state":"done","pr":"o/r#1149","row":"ar-438"}],
-        "prs":["1093","o/r#1149"],
-        "eta":{"p50":1794003682,"slow":1794003682,"basis":"queue","scheduled":4,"unscheduled":5,"factor":null,"cal_p50":null},
-        "no_eta":null,"baseline":null,"track":null,"score":null}]}]}"#;
+        "prs":["1093","o/r#1149"]}]}]}"#;
 
     #[test]
     fn the_chain_reads_one_project_from_fleet_bench_and_types_its_join() {
@@ -275,8 +252,6 @@ mod tests {
         assert_eq!(e.rows[0].prs, ["1093"]);
         assert_eq!(e.items[0].pr, None);
         assert_eq!(e.items[1].pr.as_deref(), Some("o/r#1149"));
-        assert_eq!(e.eta.as_ref().unwrap().p50, 1794003682);
-        assert_eq!(e.track, None);
     }
 
     fn idle_chain(epics: &str) -> Vec<Chain> {

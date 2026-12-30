@@ -37,13 +37,9 @@
 # Public API:
 #   git_latest_tag    <repo> <name> [glob]                          -> one tag, or ""
 #   git_product_tag   <repo> <product> [glob]                       -> one tag, or ""
-#   git_tag_for_version <repo> <product> <version> [glob]          -> the tag that shipped it, or ""
 #   git_shipping_next <repo> <tag> <branch> [pathfilter] [limit]     -> N subject lines
 #   git_tags          <repo> <name> <scoped> [glob]                  -> every tag, newest first
-#   git_prev_tag      <repo> <name> <scoped> <glob> <tag>            -> the release before <tag>
-#   git_tag_changes   <repo> <prev> <tag> [pathfilter] [limit]       -> N subject lines
 #   git_tags_since    <repo> <name> <scoped> <glob> <YYYY-MM-DD>     -> tags created that day or later, oldest version first
-#   git_tag_at        <repo> <tag>                                   -> "<sha> <epoch> [<tagger>]"
 #   git_tag_date      <repo> <tag>                                   -> YYYY-MM-DD
 #   git_version_ge    <a> <b>                                        -> 0 when a >= b
 #   git_version_max   < versions                                     -> the highest line
@@ -199,6 +195,22 @@ _gr_glob() {
   done
 }
 
+# git_checkout <dir> - whether <dir> is a checkout of its own, which every read here needs: its
+# .git is a directory, or a submodule's file naming its git dir under the parent's .git/modules/.
+# A worktree's .git file names .git/worktrees/ and is none. fleet's release_state::tags::has_git
+# is the same rule in Rust.
+git_checkout() {
+  [ -n "${1:-}" ] || return 1
+  [ ! -d "$1/.git" ] || return 0
+  local line=""
+  [ -f "$1/.git" ] && { IFS= read -r line < "$1/.git" || [ -n "$line" ]; } || return 1
+  case "$line" in
+    */worktrees/*) return 1 ;;
+    "gitdir: "*.git/modules/*) return 0 ;;
+  esac
+  return 1
+}
+
 # git_latest_tag <repo> <name> [glob] - the CURRENT RELEASE tag, highest
 # version wins.
 #
@@ -219,7 +231,7 @@ _gr_glob() {
 # worse than the empty string it asked for.
 git_latest_tag() {
   local repo="$1" name="$2" glob="${3:-}" g=""
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && command -v git >/dev/null 2>&1 || return 0
 
   g=$(_gr_glob "$repo" "$name" 0 "$glob")
   if [ -n "$g" ]; then
@@ -257,46 +269,11 @@ git_latest_tag() {
 # dangerous.
 git_product_tag() {
   local repo="$1" product="$2" glob="${3:-}" g=""
-  [ -n "$repo" ] && [ -n "$product" ] && [ -d "$repo/.git" ] \
+  [ -n "$repo" ] && [ -n "$product" ] && git_checkout "$repo" \
     && command -v git >/dev/null 2>&1 || return 0
   g=$(_gr_glob "$repo" "$product" 1 "$glob")
   [ -n "$g" ] && _gr_highest "$repo" "$g"
   return 0
-}
-
-# git_tag_for_version <repo> <product> <version> [glob] -> the tag that SHIPPED this exact
-# version, or "" if none did. `version` is the bare `v1.13.0`. A <glob> (the registry's
-# `tagGlob`) is authoritative, as in _gr_glob: the tag is the one of that family whose
-# git_tag_version is the version, so the portfolio's `portfolio-v1.6.4` ships v1.6.4.
-#
-# The asymmetry with git_product_tag is the point: that one answers "what is the
-# newest thing shipped", this one answers "was THIS number shipped". A roll needs
-# the second, and `newest == v1.12.2` tells you nothing about whether v1.13.0 exists.
-#
-# Shares git_product_tag's glob ladder on purpose - a second list would drift from
-# it silently, and that failure refuses a version that really did ship. Exact match
-# only: `v1.13.0-rc1` is not `v1.13.0` shipping.
-git_tag_for_version() {
-  local repo="$1" product="$2" version="$3" glob t
-  [ -n "$repo" ] && [ -n "$product" ] && [ -n "$version" ] && [ -d "$repo/.git" ] \
-    && command -v git >/dev/null 2>&1 || return 0
-  if [ -n "${4:-}" ]; then
-    _gr_pats "$4"
-    while IFS= read -r t; do
-      [ "$(git_tag_version "$t")" = "${version#v}" ] && { printf '%s' "$t"; return 0; }
-    done < <(_gr_tags "$repo")
-    return 0
-  fi
-  for glob in "${product}-${version}" "${product}-web-${version}" "${version}"; do
-    if git -C "$repo" rev-parse -q --verify "refs/tags/${glob}" >/dev/null 2>&1; then
-      printf '%s' "$glob"
-      return 0
-    fi
-  done
-  # `<product>-*-v*` is a pattern, not a literal, so it needs a listing rather than
-  # a ref lookup -- an anchored grep so `-v1.13.0` cannot match `-v1.13.0-rc1`.
-  git -C "$repo" tag --list "${product}-*-${version}" 2>/dev/null \
-    | grep -m1 -xE ".*-${version//./\\.}" || true
 }
 
 # git_shipping_next <repo> <tag> <branch> [pathfilter] [limit] — merged since the
@@ -311,7 +288,7 @@ git_tag_for_version() {
 # because the output is read as "what a human would call a change".
 git_shipping_next() {
   local repo="$1" tag="$2" branch="$3" pf="${4:-}" limit="${5:-6}" ref
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
 
   ref="origin/$branch"
   git -C "$repo" rev-parse --verify -q "$ref" >/dev/null 2>&1 || ref="$branch"
@@ -339,28 +316,11 @@ _gr_subjects() {
 # <scoped> is _gr_glob's: 0 for a project that is its repo, 1 for a product in a monorepo.
 git_tags() {
   local repo="$1" name="$2" scoped="$3" glob="${4:-}" g
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && command -v git >/dev/null 2>&1 || return 0
   g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
   [ -n "$g" ] || return 0
   _gr_pats "$g"
   _gr_tags "$repo" --sort=-v:refname || true
-}
-
-# git_prev_tag <repo> <name> <scoped> <glob> <tag> - the release before <tag> on its own
-# history: the highest tag of the line that is an ancestor of <tag>'s parent. A release skips
-# its own release candidates and builds, so v1.10.0 compares against v1.9.0, not v1.10.0-rc1;
-# a prerelease compares against whatever came before it. Empty for the first tag.
-git_prev_tag() {
-  local repo="$1" name="$2" scoped="$3" glob="${4:-}" tag="$5" g all
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
-  g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
-  [ -n "$g" ] || return 0
-  _gr_pats "$g"
-  all=$(_gr_tags "$repo" --merged "${tag}^" --sort=-v:refname) || return 0
-  if ! grep -qE -- "$_GR_PRERELEASE" <<<"$tag"; then
-    all=$(printf '%s\n' "$all" | grep -vE -- "$_GR_PRERELEASE" || true)
-  fi
-  printf '%s' "${all%%$'\n'*}"
 }
 
 # git_tags_since <repo> <name> <scoped> <glob> <YYYY-MM-DD> - every tag in the family whose
@@ -369,7 +329,7 @@ git_prev_tag() {
 # for-each-ref, not one git_tag_date per tag, since a family can hold a hundred tags.
 git_tags_since() {
   local repo="$1" name="$2" scoped="$3" glob="${4:-}" since="$5" g t d
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$since" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && [ -n "$since" ] && command -v git >/dev/null 2>&1 || return 0
   g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
   [ -n "$g" ] || return 0
   _gr_pats "$g"
@@ -378,50 +338,12 @@ git_tags_since() {
   return 0
 }
 
-# git_tag_at <repo> <tag> -> "<sha> <epoch> [<tagger>]": the commit the tag names (peeled
-# through an annotated tag), git's creatordate (the tagger date of an annotated tag or the
-# commit date of a lightweight one, a lower bound), and the annotated tag's tagger name, which
-# may hold spaces and is absent on a lightweight tag. The one reader of when a tag was cut and
-# who cut it (cut.yml tags as `cut.yml`; release-state's provenance reads it). Empty when the
-# tag does not exist.
-git_tag_at() {
-  [ -n "$1" ] && [ -d "$1/.git" ] && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
-  git -C "$1" for-each-ref --count=1 \
-    --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(creatordate:unix)%(if)%(taggername)%(then) %(taggername)%(end)' \
-    "refs/tags/$2" 2>/dev/null || true
-}
-
-# git_tag_date <repo> <tag> -> the day of git_tag_at's creatordate, in the tag's own timezone,
+# git_tag_date <repo> <tag> -> the day of the tag's creatordate (an annotated tag's tagger date, a
+# lightweight tag's commit date), in the tag's own timezone,
 # YYYY-MM-DD, or "". git formats it, so no platform `date` is involved.
 git_tag_date() {
-  [ -n "$1" ] && [ -d "$1/.git" ] && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$1" ] && git_checkout "$1" && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
   git -C "$1" for-each-ref --count=1 --format='%(creatordate:short)' "refs/tags/$2" 2>/dev/null || true
-}
-
-# git_tag_changes <repo> <prev> <tag> [pathfilter] [limit] - what <tag> shipped: the merged
-# PRs between <prev> and it (everything before it when <prev> is empty), as subject lines.
-git_tag_changes() {
-  local repo="$1" prev="$2" tag="$3" pf="${4:-}" limit="${5:-100}"
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
-  _gr_subjects "$repo" "${prev:+$prev..}$tag" "$pf" "$limit"
-}
-
-# git_tag_prs <repo> <prev> <tag> [pathfilter] [limit] -> the PR numbers a tag shipped, one a line:
-# each git_tag_changes subject's last `(#N)`, plus the merge train's merges, which that human filter
-# drops as `Merge ` subjects: a member `Merge #N (<branch>) into train/<id>` and the train's own
-# `Merge pull request #N from <owner>/train/<id>`. --full-history keeps the train-into-main merge a
-# path filter would otherwise prune as TREESAME to the train's tip. The changelog's release/ and
-# deploy/ exclusion holds for the merges too, and <limit> caps the whole list.
-git_tag_prs() {
-  local repo="$1" prev="$2" tag="$3" pf="${4:-}" limit="${5:-100}"
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
-  {
-    git_tag_changes "$repo" "$prev" "$tag" "$pf" "$limit" | sed -nE 's/.*\(#([0-9]+)\).*/\1/p'
-    # shellcheck disable=SC2086  # $pf is a deliberate multi-path filter, not one word
-    git -C "$repo" log --merges --full-history "${prev:+$prev..}$tag" --pretty='%s' -- ${pf:-.} 2>/dev/null \
-      | grep -vE 'release/|deploy/' \
-      | sed -nE 's,^Merge #([0-9]+) \([^)]*\) into train/.*,\1,p; s,^Merge pull request #([0-9]+) from [^ ]+/train/.*,\1,p'
-  } | awk -v n="$limit" '!seen[$0]++ { if (c++ < n) print }' || true
 }
 
 # git_open_prs <repo> [title-regex] [limit] - open, non-draft PRs as "#N title", newest first.
@@ -434,10 +356,11 @@ git_tag_prs() {
 # app's surface from listing another app's PRs.
 git_open_prs() {
   local repo="$1" filt="${2:-}" limit="${3:-4}" name
-  [ -n "$repo" ] && [ -d "$repo/.git" ] || return 0
+  [ -n "$repo" ] && git_checkout "$repo" || return 0
   command -v jq >/dev/null 2>&1 || return 0
   name=$(origin_store_name "$repo") || return 0
   # bounded: a number, flag or timestamp
   { pr_store "$name" --state open 2>/dev/null || true; } \
     | jq -r --arg f "$filt" --argjson n "$limit" '[.[] | select(.draft | not) | select($f=="" or (.title|test($f))) | "#\(.number) \(.title)"] | .[:$n][]' 2>/dev/null || true
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -3,7 +3,6 @@
 # One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
-# shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
 
 load 'fleet_dispatch_run_trainee'
 
@@ -11,9 +10,8 @@ load 'fleet_dispatch_run_trainee'
 @test "fleet_first: a trainee floor start goes to a worker that lists trainee and runs its harness, while this machine has room" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  run_room 1
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   # Negative control: the worker lists trainee but does not run gotrain, so the run starts here.
   worker '2.0 16 1 50' true '[trainee]' '[gotrain]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -21,7 +19,7 @@ load 'fleet_dispatch_run_trainee'
   assert_output --regexp 'started queue item t-one on gotrain \((glm|kimi)\), a trainee run'
   refute_output --partial 'started queue item t-one on razer-laptop'
   agent-queue move t-one done --status cancelled >/dev/null
-  agent-queue add --project game --slug t-two --priority low --tags tier1 "Fix the menu label #pts/1" >/dev/null
+  agent-queue add --project game --slug t-two --priority low --tags tier1 "Fix the menu label #size/s" >/dev/null
   printf 'harnesses\ngotrain\n' >> "$NOTES_FIXTURE/ssh.probe"
   stub fleet-dispatch "exec $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") \"\$@\""   # the worker's own copy, over ssh
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -34,15 +32,14 @@ load 'fleet_dispatch_run_trainee'
 # razer-laptop at load 4 (ar-3507); an unreadable Claude usage shut it too, though a trainee spends none.
 @test "trainee floor: with no Claude usage readable and this machine over its pace it starts on a free worker; an agent-hold still shuts it" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   acct main:unread
   over_pace_here
   worker '2.0 16 1 50' true '[trainee]' '[gotrain]'
   printf 'harnesses\ngotrain\n' >> "$NOTES_FIXTURE/ssh.probe"
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   # Negative control first: the dispatch hold still shuts the floor, and nothing starts.
-  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-11-20T00:00:00Z by human: a test"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; [ "$1" = check ] || exit 0; echo "held: dispatch since 2026-11-20T00:00:00Z by human: a test"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_equal "$(jq -c '.floor' <<<"$output")" '{"state":"shut","why":"held (agent-hold dispatch) by human: a test"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -64,8 +61,8 @@ load 'fleet_dispatch_run_trainee'
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
-  rows='{"project":"game","key":"tr-big","text":"- [ ] fix(menu): fix scripts/setup #pts/5 <!-- id:tr-big -->"}
-{"project":"game","key":"tr-ok","text":"- [ ] fix(menu): fix scripts/setup #pts/1 <!-- id:tr-ok -->"}'
+  rows='{"project":"game","key":"tr-big","text":"- [ ] fix(menu): fix scripts/setup #size/m <!-- id:tr-big -->"}
+{"project":"game","key":"tr-ok","text":"- [ ] fix(menu): fix scripts/setup #size/s <!-- id:tr-ok -->"}'
   run trainee_board_pick gotrain "$rows" "$SANDBOX/refused"
   assert_success
   assert_output --partial '"key":"tr-ok"'
@@ -82,29 +79,28 @@ load 'fleet_dispatch_run_trainee'
 # 2026-11-19: the floor read only judged day-pick rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
 @test "trainee floor: it draws from every open agent row, unjudged ones too; a row a failed or skip verdict holds, or a human row, stays out; a tier-3 row keeps the tier-3 gate" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
   # Ahead of the one it takes: a human-lane row and a row whose session died, both naming a file it takes.
-  row game human tr-human "- [ ] fix(menu): fix scripts/setup #pts/1 #high $T <!-- id:tr-human -->"
-  row game agent tr-dead "- [ ] fix(menu): fix scripts/setup #pts/1 #high $T <!-- id:tr-dead -->"
+  row game human tr-human "- [ ] fix(menu): fix scripts/setup #size/s #high $T <!-- id:tr-human -->"
+  row game agent tr-dead "- [ ] fix(menu): fix scripts/setup #size/s #high $T <!-- id:tr-dead -->"
   verdict game agent tr-dead failed; verdict game agent tr-dead failed   # DISPATCH_FIX_TRIES failures hold it
   # The judge's skip holds a row too, and a tier-3 row it dispatched stays the tier-3 gate's.
-  row game agent tr-skip "- [ ] fix(menu): fix scripts/setup #pts/1 #high $T <!-- id:tr-skip -->"
+  row game agent tr-skip "- [ ] fix(menu): fix scripts/setup #size/s #high $T <!-- id:tr-skip -->"
   verdict game agent tr-skip skip
   pr_lane_ready
   row agent-runtime agent t3-a '- [ ] wt done never reaps (worktree.sh:213) #tier/3 #high'
   pr_lane_verdict t3-a wt
   # No verdict: no claude session pulls it, a trainee does.
-  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #size/s #low $T <!-- id:tr-ok -->"
   # A watch red on the board triage files on is triage_promote's alone (ar-6096).
-  row game agent tr-red "- [ ] check(watch): game-budget tripped since 2026-11-16, expected: x #pts/1 #low $T <!-- id:tr-red -->"
+  row game agent tr-red "- [ ] check(watch): game-budget tripped since 2026-11-16, expected: x #size/s #low $T <!-- id:tr-red -->"
   # So is a keyed red its route queues: the trainee floor promoted the release-window unit row while the
   # nightly red held its cause (2026-12-03, ar-7445).
-  row game agent tr-unit "- [ ] fix(unit): agentctl@release-window.service failed: exit-code #pts/1 #low $T <!-- id:tr-unit -->"
+  row game agent tr-unit "- [ ] fix(unit): agentctl@release-window.service failed: exit-code #size/s #low $T <!-- id:tr-unit -->"
   export KPI_BOARD=game TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\tfleet-runners\tfix it\t-\n' '^fix\(unit\): ([^ ]+) failed' > "$TRIAGE_ROUTES"
   run trainee_rows
