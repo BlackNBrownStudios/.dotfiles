@@ -175,7 +175,7 @@ make_unfillable_submodule() {
   # as idle while a Claude worked in it, and `new` would have switched its branch.
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
-  tmux_live_servers() { printf 'lab\n'; }
+  live_server lab
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   run wt_next_slot platform "$MAIN"
   assert_success
@@ -188,9 +188,9 @@ make_unfillable_submodule() {
   # showed nothing for ~9s. The session lookup is 45ms and answers the same question.
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
-  tmux_live_servers() { printf 'lab\n'; }
+  live_server lab
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  wt_work_reason() { echo "$1" >>"$SANDBOX/work.log"; }
+  wt_answer reap-reason 0 "$SANDBOX/work.log"
   run wt_next_slot platform "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
@@ -203,7 +203,7 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
-  wt_work_reason() { echo "$1" >>"$SANDBOX/work.log"; }
+  wt_answer reap-reason 0 "$SANDBOX/work.log"
   # agent-1's session opened after the list was taken: the pick moves to agent-2.
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
@@ -221,7 +221,7 @@ make_unfillable_submodule() {
 @test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
-  tmux_live_servers() { printf 'lab\n'; }
+  live_server lab
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   printf '%s\n' "$WT_ROOT/platform-agent-1" > "$NOTES_FIXTURE/tmux.panes.lab"
   run wt_next_slot platform "$MAIN"
@@ -230,12 +230,15 @@ make_unfillable_submodule() {
 }
 
 @test "the current server is not asked twice when it is also in the socket list" {
-  # $TMUX names the socket we are on; wt_other_servers drops it so every other server is
-  # asked exactly once.
-  tmux_live_servers() { printf 'hub\nlab\n'; }
-  TMUX=/tmp/tmux-1000/hub,1,0 run wt_other_servers
+  # $TMUX names the socket we are on; live-sessions asks it, then every other live server exactly once.
+  live_server hub
+  live_server lab
+  printf 'a\n' > "$NOTES_FIXTURE/tmux.sessions"
+  printf 'a\n' > "$NOTES_FIXTURE/tmux.sessions.hub"
+  printf 'b\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  TMUX="$TMUX_TMPDIR/tmux-$(id -u)/hub,1,0" run agent-core wt live-sessions
   assert_success
-  assert_output 'lab'
+  assert_output $'a\nb'
 }
 
 @test "an idle worktree still holding WORK is stepped over, never recycled" {
@@ -279,7 +282,7 @@ make_unfillable_submodule() {
   # The worst thing this tool could do. --git-dir == --git-common-dir only in a main
   # checkout, which is the one structural fact that distinguishes it.
   make_repo
-  run wt_reap_reason "$MAIN"
+  run agent-core wt reap-reason "$MAIN"
   assert_failure
   assert_output --partial 'a main checkout'
 }
@@ -288,7 +291,7 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  run agent-core wt reap-reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'dirty (1 uncommitted)'
 }
@@ -299,7 +302,7 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   printf 'notes\n' > "$WT_ROOT/repo-agent-1/scratch.md"
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  run agent-core wt reap-reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'dirty'
 }
@@ -310,7 +313,7 @@ make_unfillable_submodule() {
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   printf 'work\n' > "$WT_ROOT/repo-agent-1/file.txt"
   git -C "$WT_ROOT/repo-agent-1" commit --quiet -am work
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  run agent-core wt reap-reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'unpushed commits'
 }
@@ -322,7 +325,7 @@ make_unfillable_submodule() {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
   rm -f "$NOTES_FIXTURE/tmux.no-session" # stub: has-session now reports EXISTS
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  run agent-core wt reap-reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'session is live'
 }
@@ -331,7 +334,7 @@ make_unfillable_submodule() {
 @test "a clean worktree sitting on the trunk is reapable" {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  run agent-core wt reap-reason "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output ''
 }
@@ -345,7 +348,7 @@ make_unfillable_submodule() {
   printf 'work\n' > "$WT_ROOT/repo-agent-1/file.txt"
   git -C "$WT_ROOT/repo-agent-1" commit --quiet -am work
   git -C "$WT_ROOT/repo-agent-1" push --quiet -u origin agent-1
-  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  run agent-core wt reap-reason "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output ''
 }
@@ -354,7 +357,7 @@ make_unfillable_submodule() {
   make_drifted_submodule
   run git -C "$WT" status --porcelain
   assert_output ' M sub' # the fixture really is in the drifted state
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_success
   run wt_next_slot platform "$MAIN"
   assert_output "1${PANEL_TAB}recycle"
@@ -364,7 +367,7 @@ make_unfillable_submodule() {
   # The commit exists only in this checkout; recycling would strand it.
   make_drifted_submodule
   git -C "$WT/sub" commit --quiet --allow-empty -m local-only
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output 'dirty (1 uncommitted)'
   run wt_next_slot platform "$MAIN"
@@ -374,7 +377,7 @@ make_unfillable_submodule() {
 @test "uncommitted edits INSIDE a drifted submodule still pin the worktree" {
   make_drifted_submodule
   printf 'wip\n' > "$WT/sub/wip.txt"
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output 'dirty (1 uncommitted)'
 }
@@ -397,13 +400,13 @@ make_unfilled_submodule() {
   assert_output --regexp '^1 \.M SCM\. .* sub$' # the fixture really is in the unfilled state
   run agent-core wt dirty-count "$WT"
   assert_output '0'
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_success
 }
 
 @test "an unfilled submodule on an UNPUSHED commit still pins the worktree" {
   make_unfilled_submodule unpushed
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output 'dirty (1 uncommitted)'
 }
@@ -411,7 +414,7 @@ make_unfilled_submodule() {
 @test "an untracked file in an unfilled submodule still pins the worktree" {
   make_unfilled_submodule
   printf 'wip\n' >"$WT/sub/wip.txt"
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output 'dirty (1 uncommitted)'
 }
@@ -428,7 +431,7 @@ make_unfilled_submodule() {
   run agent-core wt dirty-count "$WT"
   assert_failure
   assert_output --regexp '.+' # git's own error, whatever its wording
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_failure
   assert_output --regexp '^git status fails: .+'
   run wt_next_slot platform "$MAIN"
@@ -440,7 +443,7 @@ make_unfilled_submodule() {
 @test "a STAGED submodule pointer is somebody's intent, not drift" {
   make_drifted_submodule
   git -C "$WT" add sub
-  run wt_reap_reason "$WT"
+  run agent-core wt reap-reason "$WT"
   assert_failure
 }
 

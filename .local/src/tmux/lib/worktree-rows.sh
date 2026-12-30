@@ -76,7 +76,7 @@ wt_row() {
 
 cmd_list() {
   local sessions main repo def base line path branch
-  sessions="$(wt_live_sessions)"
+  sessions="$(agent-core wt live-sessions)"
 
   while IFS= read -r main; do
     [ -n "$main" ] || continue
@@ -102,7 +102,7 @@ cmd_preview() {
   fi
 
   printf '%sbranch%s  %s\n' "$C_DIM" "$C_OFF" "$(git -C "$path" branch --show-current 2>/dev/null)"
-  if reason=$(wt_reap_reason "$path"); then
+  if reason=$(agent-core wt reap-reason "$path"); then
     printf '%sreap%s    %s%s%s\n' "$C_DIM" "$C_OFF" "$C_SEL" 'eligible' "$C_OFF"
   else
     printf '%sreap%s    %sheld: %s%s\n' "$C_DIM" "$C_OFF" "$C_INP" "$reason" "$C_OFF"
@@ -119,7 +119,7 @@ cmd_preview() {
 # ── Verbs ────────────────────────────────────────────────────────────────────
 
 # wt_slot_candidates <repo-name> <main-repo> -- the cut agent-N slots of <main-repo> that pass
-# wt_reap_reason now, lowest first, one number a line. Run before the repo lock: it is most of the
+# agent-core wt reap-reason now, lowest first, one number a line. Run before the repo lock: it is most of the
 # pick (dotfiles at load 20, 56 slots: 34s, of which 14s was a tmux has-session per slot per server,
 # and starts queued on the lock failed past WT_LOCK_WAIT, ar-11782).
 wt_slot_candidates() {
@@ -131,17 +131,17 @@ wt_slot_candidates() {
   cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
     [ ! -e "$path" ] || printf '%s\n' "${path##*-agent-}"
   done | grep -xE '[0-9]+' | sort -n)
-  # wt_reap_reason includes the live-session and open-pane checks, on every server, but only
+  # agent-core wt reap-reason includes the live-session and open-pane checks, on every server, but only
   # AFTER its git work check: ~1s a slot on unity-core-playground (status across a 150k-file
   # submodule). A live session pins the slot either way, and one read of the live names
   # answers that for every slot.
-  live=$(wt_live_sessions)
+  live=$(agent-core wt live-sessions)
   for n in $cut; do
     path="$WT_ROOT/$repo-agent-$n"
     if ! grep -qxF -- "$repo-agent-$n" <<<"$live" && ! wt_slot_claimed "$repo-agent-$n" &&
       owner=$(main_checkout "$path") && [ "$owner" = "$main" ] &&
       { [ -s "$WT_SCAN_FILE" ] || agent-core wt scan-warm "$WT_SCAN_FILE" "$main"; } &&
-      wt_reap_reason "$path" >/dev/null; then
+      agent-core wt reap-reason "$path" >/dev/null; then
       printf '%s\n' "$n"
     fi
   done
@@ -150,7 +150,7 @@ wt_slot_candidates() {
 # wt_next_slot <repo-name> <main-repo> [<candidates>] -- `N<TAB>fresh` or `N<TAB>recycle` for the
 # agent-N that `new` takes: the lowest idle one, else the lowest free number. Numbers have no ceiling.
 #
-# recycle: the directory is a worktree of THIS repo and wt_reap_reason passes -- clean,
+# recycle: the directory is a worktree of THIS repo and agent-core wt reap-reason passes -- clean,
 # landed, no session, no pane. The same predicate that would let `gc` delete it, so reusing
 # it can lose nothing that deleting it would not. Without this, a session killed any way but
 # `wt done` pins its slot forever and N ratchets (unity-core-playground reached agent-15 with
@@ -176,7 +176,7 @@ wt_next_slot() {
     # Between the list and the lock another `wt new` can claim the slot, or a session or a pane
     # can open in it; that is the occupied half. The work half changes only by someone working in
     # the tree, who is in that half too.
-    if [ -d "$path" ] && wt_occupied_reason "$path" >/dev/null; then
+    if [ -d "$path" ] && agent-core wt occupied-reason "$path" >/dev/null; then
       printf '%s\trecycle\n' "$n"
       return 0
     fi
@@ -186,7 +186,7 @@ wt_next_slot() {
   # wt_hold), and handing the slot out again landed the new worktree in the OLD session:
   # wt_ensure_session found the name taken and reused it, so you arrived among panes
   # still sitting in the deleted directory. One read of the live names, so the search always ends.
-  live=$(wt_live_sessions)
+  live=$(agent-core wt live-sessions)
   n=1
   while path="$WT_ROOT/$repo-agent-$n"; [ -e "$path" ] || wt_slot_claimed "$repo-agent-$n" || grep -qxF -- "$repo-agent-$n" <<<"$live"; do
     n=$((n + 1))
@@ -224,7 +224,7 @@ wt_fill_unfilled() {
 # per agent. The branch it was on goes the way `reap` sends it -- `-d`, never `-D`.
 wt_recycle() {
   local path="$1" branch base="$3" old main
-  wt_end_leftovers "$path" || return 1
+  agent-core wt end-leftovers "$path" || return 1
   old="$(git -C "$path" branch --show-current 2>/dev/null)"
   main=$(main_checkout "$path") || panel_fail "$path is no worktree of a repo now" || return 1
   branch=$(agent-core wt branch-name "$main" "$2") || return 1
@@ -244,7 +244,7 @@ wt_recycle() {
   # own setup to fetch, which is exactly the state a fresh `worktree add` is in.
   #
   # And only on the files this update CHANGED. A bare `lfs checkout` scans the whole tree
-  # (asset-library: 28k LFS files, 20s+); given paths it is 0.07s. wt_reap_reason already
+  # (asset-library: 28k LFS files, 20s+); given paths it is 0.07s. agent-core wt reap-reason already
   # proved the tree clean, so an unmoved file holds nothing its last checkout did not fill in.
   # A module with no recorded HEAD (initialised by this update) gets the full checkout.
   local heads empty='' updated=1
@@ -329,7 +329,7 @@ wt_repo_lock() {
 # is a symlink to this pid, as wt_lock's. wt_slot_claimed <name> -- another live process holds that claim.
 # `wt new` claims the slot it chose and lets the repo lock go, so the next `wt new` of the repo picks while this
 # one fetches and checks out (a dispatch round starts several at once); the claim keeps that slot out of the
-# next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason), until its session holds it.
+# next pick (wt_next_slot), and out of reap, gc and revive (agent-core wt occupied-reason), until its session holds it.
 # A claim whose process is gone holds nothing. `reap` takes the same claim for its check and removal
 # (wt_slot_take), so the two never work one slot at once: reap took no claim, and a `new` that picked a
 # tree reap was removing failed "could not reset idle worktree" (ar-11282, 2026-12-28).
@@ -389,9 +389,9 @@ WT_HOP=0
 wt_to_agent_world() {
   local session="${1:-}" world=''
   [ -z "$WT_SERVER" ] || return 0
-  [ -z "$session" ] || world="$(wt_session_server "$session")"
+  [ -z "$session" ] || world="$(agent-core wt session-server "$session")"
   [ -n "$world" ] || world="$(tmux-world agents)"
-  [ -n "$world" ] && [ "$world" != "$(wt_current_server)" ] || return 0
+  [ -n "$world" ] && [ "$world" != "$(agent-core wt current-server)" ] || return 0
   WT_SERVER="$world"
   panel_in_tmux && WT_HOP=1
   return 0

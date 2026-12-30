@@ -76,6 +76,10 @@ impl Fold {
     }
 }
 
+/// The chart hues, by slot; a row past them, or an Other row, takes `OTHER`.
+pub const SLOTS: [&str; 4] = ["c1", "c2", "c3", "c4"];
+pub const OTHER: &str = "c-other";
+
 /// A colour by what it means: plain, muted, a label, or a verdict.
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -588,6 +592,8 @@ pub enum Unit {
     #[default]
     Usd,
     Ms,
+    Count,
+    Hours,
     None,
 }
 

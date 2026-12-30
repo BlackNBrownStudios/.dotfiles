@@ -39,6 +39,7 @@ pub mod class_history;
 pub mod conversation;
 pub mod costs;
 pub mod count_line;
+pub mod day;
 pub mod deliverables;
 pub mod departments;
 pub mod dispatch_now;
