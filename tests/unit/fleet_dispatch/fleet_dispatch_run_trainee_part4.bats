@@ -10,14 +10,14 @@ load 'fleet_dispatch_run_trainee'
   trainee_ready
   acct main:ok
   run_room 6
-  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #pts/1" >/dev/null
+  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #size/s" >/dev/null
   agent-queue set w-1 agent=gotrain trainee=gotrain:glm >/dev/null
   agent-queue move w-1 running >/dev/null; agent-queue move w-1 review >/dev/null
   printf 'diff --git a/x b/x\n' > "$d/w-1.patch"; echo base0 > "$d/w-1.base"
-  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #size/s" >/dev/null
   # Over the pace: the floor is open, yet neither the batch review nor the trainee row starts here.
   over_pace_here
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -55,15 +55,15 @@ load 'fleet_dispatch_run_trainee'
   acct "main:ok"
   run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"'
+  local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"'
   for s in w-1 w-2; do
-    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #size/s" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
     printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo base0 > "$d/$s.base"
   done
   # An approved row whose PR has not merged yet is no waiting diff: it would make 3 below.
-  agent-queue add --project game --slug w-pr --tags tier1 "Fix the w-pr label #pts/1" >/dev/null
+  agent-queue add --project game --slug w-pr --tags tier1 "Fix the w-pr label #size/s" >/dev/null
   agent-queue set w-pr agent=gotrain trainee=gotrain:glm >/dev/null
   agent-queue move w-pr running >/dev/null; agent-queue move w-pr review >/dev/null
   agent-queue set w-pr pr=o/r#7 >/dev/null
@@ -122,8 +122,8 @@ load 'fleet_dispatch_run_trainee'
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
   git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
-  # No eligible trainee row: the only one is over the trainee's points.
-  row game agent tr-big "- [ ] fix(menu): fix scripts/setup #pts/8 #high $T <!-- id:tr-big -->"
+  # No eligible trainee row: the only one is of a size the trainee does not take.
+  row game agent tr-big "- [ ] fix(menu): fix scripts/setup #size/l #high $T <!-- id:tr-big -->"
   verdict game agent tr-big dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: gotrain has a slot, and no queued or board row is one it takes'
@@ -147,7 +147,7 @@ load 'fleet_dispatch_run_trainee'
   assert_output '2 true true'
   # A row it takes starts: no trainee floor line.
   : > "$FLEET_DISPATCH_JOURNAL"
-  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #size/s #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item tr-ok on gotrain'

@@ -1,7 +1,7 @@
 //! The Alerts tab: what is firing, who owns its fix, what fired lately and every watch, from
-//! `hub_core::alerts`, the reader the hub TUI's Alerts tab uses. Firing, Fixes, Watches, History
-//! and the pages ntfy has not taken are each filtered, sorted and paged here by `hub_core::table`,
-//! so the page only draws.
+//! `hub_core::alerts`, the reader the hub TUI's Alerts tab uses, sent as the page
+//! `hub_core::alerts::page` describes (each table filtered, sorted and paged by its view keys), so
+//! `static/page.js` only draws it.
 //!
 //! Prometheus and Alertmanager come from the Infra tab's cache (`infra::CACHE_SECS`).
 //! `fleet-bench reds` takes about 6s (more under load) and a fix moves in minutes, so its answer is
@@ -17,26 +17,18 @@
 //! (`alerts::pulse`), is read for every body and kept until agent-notify writes its
 //! ledger (the `actions` event) or the Resend runs (`pending_written`).
 //!
-//! The list sends what the tables draw: a firing row's words (what it checks, what to do, its probe
-//! output) and a rule's alerts, one Alertmanager rule had 257, are its own read, `/api/alerts/row`,
-//! which an opened row makes (733 KB a read on 2026-12-07, now held under 100 KB by a test).
+//! An opened firing row (the `sel` key) is drawn in the body: its words, its probe output and a
+//! rule's alerts (one Alertmanager rule had 257). A test holds the body under 100 KB.
 
 use axum::extract::{Query, State};
 use axum::Json;
-use hub_core::actions::Action;
-use hub_core::alerts::Pending;
-use hub_core::alerts::{self, Alert, Alerts};
+use hub_core::alerts::{self, page, Alert, Alerts, Pending};
 use hub_core::display::Shown;
-use hub_core::fleet::runner::{self, Watch};
 use hub_core::infra::Infra;
-use hub_core::layout;
-use hub_core::reds::Red;
 use hub_core::reds::{self, Reds};
 use hub_core::session_actions::System;
 use hub_core::settings_live::{self, QuarantineReq, UnquarantineReq, WatchReq};
-use hub_core::table::{self, Keys, Summary};
-use hub_core::vocab::Level as Tone;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -64,144 +56,20 @@ const PENDING_KINDS: [&str; 1] = ["actions"];
 const READ_KINDS: [&str; 2] = ["alerts", "actions"];
 const READ_SECS: u64 = 30; // mechanism: a backstop for the files no event names
 
-/// Each table's view-key prefix, the same keys the page keeps in its URL (`Keys::of`). Five tables
-/// share the tab: Firing came first and keeps the plain keys, so links to it stay valid; Watches'
-/// are `w`-prefixed (`wq`, `ws`, `wsort`, `wdir`), History's `h`, Fixes' `f` and the pages ntfy
-/// has not taken `p`.
-const WATCHES: &str = "w";
-const HISTORY: &str = "h";
-const FIXES: &str = "f";
-const PENDING: &str = "p";
-
-/// The read with each view applied: `watches`, `history` and `pending` are the rows their views
-/// keep, `fix_rows` the page of fixes, open then settled, Fixes' view keeps (`fixes` keeps only
-/// its summary line), and `rows` the firing alerts Firing's view keeps, each once.
+/// The tab: its level and strip for the header the web tab draws itself, the errors, the lengths a
+/// watch's quarantine may take, and the page as `hub_core::alerts::page` describes it, each table
+/// the view its keys ask for.
 #[derive(Serialize)]
 struct Body<'a> {
     at: i64,
     #[serde(flatten, serialize_with = "hub_core::home::toned")]
     level: hub_core::home::Level,
-    health: &'a [hub_core::home::Chip],
-    /// Health's ntfy, agents and ci lines (`alerts::pulse`), drawn above the chips.
-    pulse: Vec<alerts::PulseLine>,
-    fixes: Reds,
-    history: Vec<&'a Action>,
-    watches: Vec<WatchRow<'a>>,
-    /// The lengths a watch's quarantine may take, in hours.
-    quarantine_hours: &'static [u32],
     counts: &'a alerts::Counts,
     strip: &'a std::collections::BTreeMap<&'static str, usize>,
     errors: Vec<Shown>,
-    pending: Vec<&'a Pending>,
-    rows: Vec<FiringRow<'a>>,
-    table: Summary,
-    watches_table: Summary,
-    history_table: Summary,
-    fix_rows: Vec<&'a &'a Red>,
-    fixes_table: Summary,
-    pending_table: Summary,
-}
-
-/// A firing row as Firing's table draws it. What it checks, what to do, its probe output and a
-/// rule's alerts are the opened row's read (`row`).
-#[derive(Serialize)]
-struct FiringRow<'a> {
-    sev: &'a str,
-    what: &'a Shown,
-    project: &'a str,
-    system: &'a str,
-    source: &'a str,
-    since: Option<i64>,
-    owner: &'a str,
-    state: &'a str,
-    sev_level: &'a Tone,
-    state_level: &'a Tone,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    slug: &'a str,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    owner_href: &'a str,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    fixing_by: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pr_url: Option<&'a str>,
-    /// Part of the row's key (`RowQuery`).
-    place: &'a str,
-    /// A rule's alert count, one per place it fires; none on a row of its own.
-    #[serde(skip_serializing_if = "is_zero")]
-    alerts: usize,
-    /// A rule with one alert: that alert's words, drawn beside the rule's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    page: Option<&'a Shown>,
-}
-
-fn is_zero(n: &usize) -> bool {
-    *n == 0
-}
-
-impl<'a> FiringRow<'a> {
-    fn of(a: &'a Alert) -> Self {
-        FiringRow {
-            sev: &a.sev,
-            what: &a.what,
-            project: &a.project,
-            system: &a.system,
-            source: &a.source,
-            since: a.since,
-            owner: &a.owner,
-            state: &a.state,
-            sev_level: &a.sev_level,
-            state_level: &a.state_level,
-            slug: &a.slug,
-            owner_href: &a.owner_href,
-            fixing_by: &a.fixer,
-            pr_url: a.pr_url.as_deref(),
-            place: &a.location,
-            alerts: a.pages.len(),
-            page: match a.pages.as_slice() {
-                [one] => Some(&one.what),
-                _ => None,
-            },
-        }
-    }
-}
-
-/// A watch as Watches' table draws it: what it checks, what to do and its last output are the
-/// Firing row's, once it trips.
-#[derive(Serialize)]
-struct WatchRow<'a> {
-    name: &'a str,
-    state: &'a str,
-    level: &'a Tone,
-    severity: &'a str,
-    project: &'a str,
-    system: &'a str,
-    since: Option<i64>,
-    lastrun: Option<i64>,
-    place: &'a str,
-    /// Skipped by Sentinel until resumed; `state` is the one it froze at.
-    paused: bool,
-    quarantine: Option<&'a runner::Quarantine>,
-    /// A live red: the row offers a quarantine (`settings_live::quarantine_argv`).
-    can_quarantine: bool,
-}
-
-impl<'a> WatchRow<'a> {
-    fn of(w: &'a Watch) -> Self {
-        WatchRow {
-            name: &w.watch,
-            state: &w.state,
-            level: &w.level,
-            severity: &w.severity,
-            project: &w.project,
-            system: &w.system,
-            since: w.since,
-            lastrun: w.lastrun,
-            place: w.place.full(),
-            paused: w.paused,
-            quarantine: w.quarantine.as_ref(),
-            can_quarantine: w.can_quarantine(),
-        }
-    }
+    /// The lengths a watch's quarantine may take, in hours.
+    quarantine_hours: &'static [u32],
+    page: Vec<hub_core::view::Section>,
 }
 
 type RedsRead = Result<Vec<reds::Red>, String>;
@@ -371,47 +239,13 @@ impl Cache {
     pub async fn firing(&self, infra: &infra::Cache) -> Result<Vec<Alert>, String> {
         self.read(infra).await.map(|a| a.pages().cloned().collect())
     }
-
-    /// The firing row `q` names, whole: its words and a rule's alerts (`/api/alerts/row`).
-    async fn row(&self, infra: &infra::Cache, q: &RowQuery) -> Result<RowBody, String> {
-        self.read(infra).await.map(|a| row_of(&a, q))
-    }
 }
 
-/// The firing row of `a` that `q` names, whole.
-fn row_of(a: &Alerts, q: &RowQuery) -> RowBody {
-    let row = a.firing.iter().find(|r| q.names(r)).cloned();
-    RowBody { at: a.at, row }
-}
-
-/// One firing row and when the read it came from was made; no row once it stopped firing.
-#[derive(Serialize)]
-pub struct RowBody {
-    at: i64,
-    row: Option<Alert>,
-}
-
-/// A firing row's key, its source, what and place, as the page keys an opened row (alerts.js
-/// `alertKey`); each its own field, so a `|` in one never names another row.
-#[derive(Deserialize)]
-pub struct RowQuery {
-    source: String,
-    what: String,
-    place: String,
-}
-
-impl RowQuery {
-    fn names(&self, a: &Alert) -> bool {
-        a.source == self.source && a.what.full() == self.what && a.location == self.place
-    }
-}
-
-/// The tab's list, an opened row's read, and Watches' pause and quarantine (Settings' until
+/// The tab's list and Watches' pause and quarantine (Settings' until
 /// 2026-12-18), each checked by `settings_live` against every watch now.
 pub fn routes() -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/alerts", axum::routing::get(list))
-        .route("/api/alerts/row", axum::routing::get(row))
         .route("/api/alerts/watch", axum::routing::post(watch))
         .route("/api/alerts/quarantine", axum::routing::post(quarantine))
         .route(
@@ -464,19 +298,6 @@ async fn list(
     (json, s.alerts.get(&s.infra, q).await)
 }
 
-/// `/api/alerts/row?source=&what=&place=`: an opened firing row's words and a rule's alerts, from
-/// the newest kept read, which is the list's unless a newer one landed since.
-async fn row(
-    State(s): State<Shared>,
-    Query(q): Query<RowQuery>,
-) -> crate::ApiResult<Json<RowBody>> {
-    s.alerts
-        .row(&s.infra, &q)
-        .await
-        .map(Json)
-        .map_err(|e| crate::bad(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
 /// The body of `a` with `pending` beside it (a failed `agent-notify pending` is an error line and
 /// the ntfy line's no data), each table's rows the view `q` keeps.
 fn render(
@@ -484,59 +305,22 @@ fn render(
     pending: Result<&Vec<Pending>, &String>,
     q: &HashMap<String, String>,
 ) -> String {
-    let (watches, watches_table) = Keys::of(q, WATCHES).view::<Watch>().summary(&a.watches);
-    let (history, history_table) = Keys::of(q, HISTORY).view::<Action>().summary(&a.history);
-    let (spooled, err) = match pending {
-        Ok(p) => (p.as_slice(), None),
-        Err(e) => (&[][..], Some(e.as_str())),
-    };
-    let k = Keys::of(q, PENDING);
-    let (mut pending, mut pending_table) = k.view::<Pending>().summary(spooled);
-    table::page(
-        &mut pending,
-        &mut pending_table,
-        k.page(),
-        layout::page_rows("pending"),
-    );
-    let all: Vec<&Red> = a.fixes.rows().collect();
-    let k = Keys::of(q, FIXES);
-    let (mut fix_rows, mut fixes_table) = k.view::<&Red>().summary(&all);
-    table::page(
-        &mut fix_rows,
-        &mut fixes_table,
-        k.page(),
-        layout::page_rows("fixes"),
-    );
-    let (rows, table) = Keys::of(q, "").view::<Alert>().summary(&a.firing);
+    let err = pending.err().map(String::as_str);
+    let o = page::Opts::of(q, pending.map(Vec::as_slice).map_err(String::as_str), now());
     serde_json::to_string(&Body {
         at: a.at,
         level: a.level,
-        health: &a.health,
-        pulse: alerts::pulse(
-            a,
-            err.map_or(Ok(spooled), Err),
-            chrono::Utc::now().timestamp(),
-        ),
-        fixes: Reds {
-            summary: a.fixes.summary.clone(),
-            ..Default::default()
-        },
-        history,
-        watches: watches.into_iter().map(WatchRow::of).collect(),
-        quarantine_hours: &hub_core::settings_live::QUARANTINE_HOURS,
         counts: &a.counts,
         strip: &a.strip,
         errors: [&a.errors[..], &Shown::notes(err)].concat(),
-        pending,
-        rows: rows.into_iter().map(FiringRow::of).collect(),
-        table,
-        watches_table,
-        history_table,
-        fix_rows,
-        fixes_table,
-        pending_table,
+        quarantine_hours: &hub_core::settings_live::QUARANTINE_HOURS,
+        page: page::page_of(a, &o, hub_core::layout::sections("alerts")),
     })
     .unwrap_or_else(|e| failed(&["rows"], e.to_string()))
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
 }
 
 #[cfg(test)]
@@ -544,6 +328,8 @@ mod tests {
     /// The most a list read may send (`a_realistic_tab_is_under_its_cap_and_still_draws_every_table`).
     const BODY_MAX: usize = 100_000;
     use super::*;
+    use hub_core::actions::Action;
+    use hub_core::fleet::runner::Watch;
 
     /// A request's query, as `name=value` pairs.
     fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -598,171 +384,40 @@ mod tests {
         assert!(behind.await.is_ok(), "a resend reads the spool again");
     }
 
-    #[test]
-    fn the_body_is_the_tab_with_the_firing_rows_its_view_keeps() {
-        let row = |what: &str, state: &str| Alert {
-            what: hub_core::display::Shown::note(what),
-            source: "sentinel".into(),
-            state: state.into(),
-            ..Default::default()
-        };
-        let a = Alerts {
-            firing: vec![row("delta", "no owner"), row("echo", "error")],
-            ..Default::default()
-        };
-        let v: serde_json::Value =
-            serde_json::from_str(&render(&a, Ok(&vec![]), &query(&[("s", "error")]))).unwrap();
-        assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["rows"][0]["what"]["text"], "echo");
-        assert!(
-            v.get("firing").is_none(),
-            "the list goes once, as rows: {v}"
-        );
-        assert_eq!(v["table"]["total"], 2);
-        assert!(v["counts"].is_object() && v["watches"].is_array());
+    /// The body of `a` as `q` views it, parsed.
+    fn body(a: &Alerts, pending: Result<&Vec<Pending>, &String>, q: &[(&str, &str)]) -> Value {
+        serde_json::from_str(&render(a, pending, &query(q))).unwrap()
+    }
+
+    /// The table `id` anywhere in the body's page.
+    fn table<'v>(v: &'v Value, id: &str) -> Option<&'v Value> {
+        v["page"].as_array()?.iter().find_map(|s| {
+            s["parts"]
+                .as_array()?
+                .iter()
+                .find(|p| p["kind"] == "table" && p["id"] == id)
+        })
+    }
+
+    fn rows(v: &Value, id: &str) -> usize {
+        table(v, id).map_or(0, |t| t["rows"].as_array().unwrap().len())
     }
 
     #[test]
-    fn watches_and_history_each_take_their_own_view_keys_and_firing_keeps_its_own() {
-        use hub_core::actions::Action;
-        use hub_core::fleet::runner::Watch;
-        let watch = |name: &str, state: &str, project: &str| Watch {
-            watch: name.into(),
-            state: state.into(),
-            project: project.into(),
-            ..Default::default()
-        };
-        let page = |text: &str| Action::new(1, "sentinel", "tripped", text, "agent-notify");
-        let a = Alerts {
-            watches: vec![
-                watch("board-open", "TRIP", "dotfiles"),
-                watch("dream", "ERROR", ""),
-                watch("disk", "OK", "home-config"),
-            ],
-            history: vec![page("Sentinel: board-open"), page("Sentinel: disk")],
-            ..Default::default()
-        };
-        let q = query(&[("ws", "ok"), ("hq", "board")]);
-        let v: serde_json::Value = serde_json::from_str(&render(&a, Ok(&vec![]), &q)).unwrap();
-        assert_eq!(v["watches"].as_array().unwrap().len(), 1);
-        assert_eq!(v["watches"][0]["name"], "disk");
-        assert_eq!(v["watches_table"]["total"], 3);
-        assert_eq!(v["watches_table"]["state"], "ok");
-        assert_eq!(v["history"].as_array().unwrap().len(), 1);
-        assert_eq!(v["history"][0]["text"]["text"], "Sentinel: board-open");
-        assert_eq!(v["history_table"]["total"], 2);
-        // Negative control: the plain keys are Firing's, and leave both tables whole.
-        let plain = query(&[("q", "board"), ("s", "ok")]);
-        let v: serde_json::Value = serde_json::from_str(&render(&a, Ok(&vec![]), &plain)).unwrap();
-        assert_eq!(v["watches"].as_array().unwrap().len(), 3);
-        assert_eq!(v["history"].as_array().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn the_open_fixes_page_in_their_order_and_fpg_picks_the_page() {
-        let per = layout::page_rows("fixes");
-        let fixes = |n: usize| Alerts {
-            fixes: Reds {
-                open: (0..n)
-                    .map(|i| Red {
-                        slug: format!("ar-{i}"),
-                        result: "fixing".into(),
-                        ..Default::default()
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let body = |a: Alerts, fpg: &str| -> serde_json::Value {
-            serde_json::from_str(&render(&a, Ok(&vec![]), &query(&[("fpg", fpg)]))).unwrap()
-        };
-        let v = body(fixes(per + 3), "");
-        assert_eq!(v["fix_rows"].as_array().unwrap().len(), per);
-        assert_eq!(v["fix_rows"][0]["slug"], "ar-0");
-        assert_eq!(v["fixes_table"]["pager"]["pages"], 2);
-        assert_eq!(v["fixes_table"]["shown"], per + 3);
-        assert_eq!(
-            v["fixes"]["open"],
-            serde_json::json!([]),
-            "the rows go once, as fix_rows"
-        );
-        let v = body(fixes(per + 3), "2");
-        assert_eq!(v["fix_rows"].as_array().unwrap().len(), 3);
-        assert_eq!(v["fix_rows"][0]["slug"], format!("ar-{per}"));
-        assert_eq!(v["fixes_table"]["pager"]["page"], 2);
-        // negative control: a list that fits on one page sends no pager.
-        let v = body(fixes(3), "");
-        assert_eq!(v["fix_rows"].as_array().unwrap().len(), 3);
-        assert!(v["fixes_table"].get("pager").is_none());
-    }
-
-    #[test]
-    fn fixes_and_the_spooled_pages_take_their_own_view_keys() {
-        let red = |slug: &str, project: &str, outcome: &str| Red {
-            slug: slug.into(),
-            project: project.into(),
-            result: outcome.into(),
-            ..Default::default()
-        };
-        let page = |priority: &str, title: &str| Pending {
-            at: "2026-12-07T10:00:00Z".into(),
-            priority: priority.into(),
-            title: hub_core::display::Shown::name(title),
-        };
-        let a = Alerts {
-            fixes: Reds {
-                open: vec![
-                    red("ar-1", "dotfiles", "fixing"),
-                    red("ar-2", "game", "queued"),
-                ],
-                settled: vec![red("ar-3", "dotfiles", "fixed")],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let spooled = vec![
-            page("high", "Sentinel: spend"),
-            page("-", "clear Needs you"),
-        ];
-        let view = |q: &[(&str, &str)]| -> serde_json::Value {
-            serde_json::from_str(&render(&a, Ok(&spooled), &query(q))).unwrap()
-        };
-        let v = view(&[("fq", "project:dotfiles"), ("pq", "priority:high")]);
-        let slugs: Vec<&str> = v["fix_rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["slug"].as_str().unwrap())
-            .collect();
-        assert_eq!(slugs, ["ar-1"], "a facet keeps only its open fixes");
-        assert_eq!(v["fixes_table"]["total"], 3, "the summary counts every fix");
-        assert_eq!(v["pending"].as_array().unwrap().len(), 1);
-        assert_eq!(v["pending"][0]["title"]["text"], "Sentinel: spend");
-        assert_eq!(v["pending_table"]["total"], 2);
-        let v = view(&[("fs", "settled"), ("ps", "clear")]);
-        assert_eq!(v["fix_rows"][0]["slug"], "ar-3", "the settled chip");
-        assert_eq!(
-            v["pending"][0]["title"]["text"], "clear Needs you",
-            "the clear chip"
-        );
-        // Negative control: Firing's plain keys leave both whole.
-        let v = view(&[("q", "dotfiles")]);
-        assert_eq!(v["fix_rows"].as_array().unwrap().len(), 2);
-        assert_eq!(v["pending"].as_array().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn a_spool_that_could_not_be_listed_is_an_error_line_and_no_rows() {
-        let down = "agent-notify pending: timed out".to_string();
-        let a = Alerts::default();
-        let v: serde_json::Value =
-            serde_json::from_str(&render(&a, Err(&down), &query(&[]))).unwrap();
-        assert_eq!(v["pending"], serde_json::json!([]));
+    fn a_spool_that_could_not_be_listed_is_an_error_line_and_no_table() {
+        let down = "agent-notify: not found".to_string();
+        let v = body(&Alerts::default(), Err(&down), &[]);
         assert_eq!(v["errors"][0]["text"], serde_json::json!(down));
-        assert_eq!(v["pulse"][0]["name"], "ntfy");
-        assert_eq!(v["pulse"][0]["tone"], "neutral", "no data, never ok");
-        assert_eq!(v["pulse"][0]["why"]["text"], down.as_str());
+        assert!(table(&v, "al-p").is_none(), "no pending table: {v}");
+        let health = &v["page"][0];
+        assert_eq!(health["id"], "health");
+        assert_eq!(
+            health["parts"][0]["runs"][0]["text"]["text"],
+            "ntfy no data"
+        );
+        // negative control: a spool that was listed is no error.
+        let v = body(&Alerts::default(), Ok(&vec![]), &[]);
+        assert_eq!(v["errors"], serde_json::json!([]));
     }
 
     /// Words as long as razer's: a watch's what-it-checks, what-to-do and probe output run to
@@ -827,40 +482,13 @@ mod tests {
     #[test]
     fn a_realistic_tab_is_under_its_cap_and_still_draws_every_table() {
         let a = razer();
-        let body = render(&a, Ok(&vec![]), &query(&[]));
-        assert!(body.len() < BODY_MAX, "the list sends {} bytes", body.len());
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["rows"].as_array().unwrap().len(), 47, "every firing row");
-        assert_eq!(v["watches"].as_array().unwrap().len(), 132, "every watch");
-        // The history tab still shows its history.
-        assert_eq!(v["history"].as_array().unwrap().len(), 50);
-        assert_eq!(
-            v["history"][49]["text"]["text"],
-            "Sentinel: watch-49 tripped, see the Alerts tab"
-        );
-        // A rule says how many alerts it has; a row draws what Firing and Watches draw.
-        assert_eq!(v["rows"][0]["alerts"], 257);
-        assert!(v["rows"][0].get("pages").is_none());
-        assert!(
-            v["rows"][1].get("alerts").is_none(),
-            "a row of its own has none"
-        );
-        assert_eq!(
-            v["rows"][1]["place"], "razer-laptop:/srv/1",
-            "its key needs the place"
-        );
-        for k in ["about", "action", "evidence"] {
-            assert!(
-                v["rows"][1].get(k).is_none(),
-                "{k} is the opened row's read"
-            );
-            assert!(
-                v["watches"][0].get(k).is_none(),
-                "{k} is not drawn in Watches"
-            );
-        }
-        assert_eq!(v["watches"][0]["lastrun"], serde_json::Value::Null);
-        assert_eq!(v["watches"][0]["place"], "razer-laptop:/srv/0");
+        let text = render(&a, Ok(&vec![]), &query(&[]));
+        assert!(text.len() < BODY_MAX, "the list sends {} bytes", text.len());
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(rows(&v, "al"), 47, "every firing row");
+        assert_eq!(rows(&v, "al-w"), 132, "every watch");
+        assert_eq!(rows(&v, "al-h"), 50, "the history");
+        assert_eq!(rows(&v, "al-pages"), 0, "no row is open");
         // negative control: the rows whole are past the cap on their own.
         let whole = serde_json::to_string(&a.firing).unwrap();
         assert!(
@@ -871,39 +499,22 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_with_one_alert_carries_its_words_and_the_opened_row_reads_it_whole() {
-        let mut a = razer();
-        let one = a.firing[0].pages[3].clone();
-        a.firing[1].pages = vec![one.clone()];
-        let v: serde_json::Value =
-            serde_json::from_str(&render(&a, Ok(&vec![]), &query(&[]))).unwrap();
-        assert_eq!(v["rows"][1]["alerts"], 1);
-        assert_eq!(v["rows"][1]["page"]["text"], "watch-3 tripped");
-        // The opened row: the key the page sends names it, words and alerts included.
-        let key = |r: &Alert| RowQuery {
-            source: r.source.clone(),
-            what: r.what.full().to_string(),
-            place: r.location.clone(),
-        };
-        let got = serde_json::to_value(row_of(&a, &key(&a.firing[0]))).unwrap();
-        assert_eq!(got["row"]["pages"].as_array().unwrap().len(), 257);
-        assert_eq!(
-            got["row"]["about"],
-            serde_json::to_value(&a.firing[0].about).unwrap()
+    fn the_sel_key_opens_its_row_and_one_that_stopped_firing_opens_none() {
+        let a = razer();
+        let rule = page::key(&a.firing[0]);
+        let text = render(&a, Ok(&vec![]), &query(&[("sel", &rule)]));
+        assert!(
+            text.len() < BODY_MAX,
+            "an opened rule sends {} bytes",
+            text.len()
         );
-        let got = serde_json::to_value(row_of(&a, &key(&a.firing[2]))).unwrap();
-        assert_eq!(got["row"]["evidence"], a.firing[2].probe_output);
-        // negative controls: a row that stopped firing is none, and a `|` moved between fields
-        // names no row.
-        let mut gone = key(&a.firing[2]);
-        gone.what = "gone".into();
-        let got = serde_json::to_value(row_of(&a, &gone)).unwrap();
-        assert_eq!(got["row"], serde_json::Value::Null);
-        a.firing[0].what = Shown::note("a|b");
-        a.firing[0].location = "c".into();
-        let mut moved = key(&a.firing[0]);
-        (moved.what, moved.place) = ("a".into(), "b|c".into());
-        let got = serde_json::to_value(row_of(&a, &moved)).unwrap();
-        assert_eq!(got["row"], serde_json::Value::Null);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(rows(&v, "al-pages"), 257, "the rule's alerts");
+        let one = page::key(&a.firing[2]);
+        let text = render(&a, Ok(&vec![]), &query(&[("sel", &one)]));
+        assert!(text.contains("probe said no"), "its probe output");
+        // negative control: a key that names no row opens nothing.
+        let text = render(&a, Ok(&vec![]), &query(&[("sel", "sentinel|gone|")]));
+        assert!(!text.contains("probe said no") && !text.contains("al-pages"));
     }
 }

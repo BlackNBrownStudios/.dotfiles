@@ -1,5 +1,5 @@
 //! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and the route
-//! (routing.rs) ask (row_why and, for a trainee, its points, kind, project and the files its words
+//! (routing.rs) ask (row_why and, for a trainee, its size, kind, project and the files its words
 //! name). Whether a harness is open is the ladder gate's, source_gate.rs, which the canary return
 //! reads too.
 //!
@@ -530,16 +530,9 @@ impl Gate {
         })
     }
 
-    /// Why an item with no points is not sized for a trainee: its size, else its task's #size/
-    /// tag, is no band the lane takes.
-    fn size_why(&self, it: &Value) -> Option<String> {
-        let sizes: Vec<String> = self
-            .conf
-            .at("sizes")
-            .items()
-            .iter()
-            .map(Value::text)
-            .collect();
+    /// Why an item is not sized for a trainee: its size, else its task's #size/ tag, is no band
+    /// in the lane's `sizes`.
+    fn size_why(&self, it: &Value, sizes: &[String]) -> Option<String> {
         let mut band = first_text(it, &["size"]).to_ascii_lowercase();
         if band.is_empty() {
             let size = crate::row_tags::size(&first_text(it, &["task"]));
@@ -550,31 +543,31 @@ impl Gate {
         if !band.is_empty() && sizes.contains(&band) {
             return None;
         }
-        let or_size = if sizes.is_empty() {
-            String::new()
-        } else {
-            format!(", and no #size/ a trainee takes ({})", sizes.join(" "))
-        };
-        Some(format!("it carries no #pts/N{or_size}"))
+        Some(format!(
+            "it carries no #size/ a trainee takes ({})",
+            sizes.join(" ")
+        ))
     }
 
     /// Why no trainee takes the item, with a harness why none on it does. A trainee (the training
     /// ladder's second rung, lanes.yaml `trainee:`) takes a row row_why lets through at the block's
-    /// `tiers` and `tier3_share`, of at most `points`, or with no points, of a size band in its
-    /// `sizes` (model-lane: the lanes.yaml size_pts bands whose every count is within points). Its
+    /// `tiers` and `tier3_share`, of a size band in its `sizes` (lanes.yaml, through model-lane). Its
     /// kind is one kinds.json lets a trainee take: perf and ci rows need evidence the worktree
     /// sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow
     /// yaml), and perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
     pub(crate) fn why(&self, it: &Value, harness: Option<&str>) -> Option<String> {
-        let points = super::trainee::points(it);
-        if points.is_none() {
-            if let Some(why) = self.size_why(it) {
-                return Some(why);
-            }
-        }
-        let max = self.conf.at("points");
-        if !max.truthy() {
+        let sizes: Vec<String> = self
+            .conf
+            .at("sizes")
+            .items()
+            .iter()
+            .map(Value::text)
+            .collect();
+        if sizes.is_empty() {
             return Some("lanes.yaml has no trainee: lane (model-lane trainee)".into());
+        }
+        if let Some(why) = self.size_why(it, &sizes) {
+            return Some(why);
         }
         let mut tiers: Vec<String> = self
             .conf
@@ -595,14 +588,6 @@ impl Gate {
             return Some(format!(
                 "its kind {kind} is one no trainee takes (kinds.json trainee, or human_only)"
             ));
-        }
-        if let Some(pts) = points {
-            let max = max.text();
-            if pts.parse::<u64>().unwrap_or(u64::MAX) > max.parse().unwrap_or(0) {
-                return Some(format!(
-                    "it is {pts} points, and a trainee takes {max} at most"
-                ));
-            }
         }
         if let Some(why) = self.public_why(it) {
             return Some(why);

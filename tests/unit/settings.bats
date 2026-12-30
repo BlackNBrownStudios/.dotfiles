@@ -78,6 +78,12 @@ K=pace.RESERVE_PCT
   run "$ST" set NO_SUCH_KEY 5
   assert_failure 1
   assert_output --partial "'NO_SUCH_KEY' is not a setting in $SETTINGS_REGISTRY"
+  local key
+  for key in kpi.chain_drift_max kpi.dup_pairs_max; do
+    run "$ST" set "$key" 99
+    assert_failure 1
+    assert_output --partial "'$key' is not a setting in $SETTINGS_REGISTRY"
+  done
   run "$ST" set "$K=1" 5
   assert_failure 1
   run "$ST" set $K 3e2

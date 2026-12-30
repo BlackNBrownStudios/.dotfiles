@@ -96,7 +96,7 @@ EOF
   export DAYLOG_NOTES_DIR="$SANDBOX/notes"
   # notes board --weigh: the built notes when the notes CI job names one (NOTES_BIN), so the board
   # cases prove the real contract there; else notes-stub, the same JSON for the shapes these cases
-  # write (`#pts/N`, else 1; a `dropped:` or `dup:` marker; a version note's rows are closed; a row
+  # write (`#size/` weighed as epics::WEIGHTS, else 1; a `dropped:` or `dup:` marker; a version note's rows are closed; a row
   # is the agent's by its `#owner/` tag, else by sitting on agent/README.md, a sheet from before the
   # one-sheet move, else the human's).
   if [ -n "${NOTES_BIN:-}" ]; then
@@ -114,10 +114,10 @@ for m in lines:
     owner = re.search(r"#owner/(human|agent)", m[4])
     if (owner[1] if owner else "agent" if m[2] else "human") != "agent":
         continue
-    pts = re.search(r"#pts/(\d+)", m[4])
+    size = re.search(r"#size/(xs|s|m|l|xl)\b", m[4])
     closed = m[3] != "README.md" or row[2] in "xX"
     state = "open" if not closed else "dropped" if re.search(r"dropped:|dup:", m[4]) else "done"
-    print(json.dumps({"project": m[1], "id": row[3], "state": state, "weight": int(pts[1]) if pts else 1}))
+    print(json.dumps({"project": m[1], "id": row[3], "state": state, "weight": {"xs": 1, "s": 1, "m": 3, "l": 8, "xl": 21}[size[1]] if size else 1}))
 EOF
   fi
   sheet_commit 2026-10-20T12:00:00Z '- [ ] seed <!-- id:sd-1 -->'
@@ -745,56 +745,56 @@ EOF
 }
 
 @test "board: a row is opened, done or dropped by what its id did across the day, in rows and points" {
-  sheet_commit 2026-10-28T02:00:00Z '- [ ] stays #pts/2 <!-- id:dm-1 -->\n- [ ] gets done #pts/3 <!-- id:dm-2 -->\n- [/] gets deleted #pts/5 <!-- id:dm-3 -->\n- [x] was done <!-- id:dm-4 -->\n- [x] done and gone <!-- id:dm-5 -->\n- [ ] gets dropped #pts/8 <!-- id:dm-8 -->'
-  sheet_commit 2026-10-28T20:00:00Z '- [ ] stays #pts/2 <!-- id:dm-1 -->\n- [x] gets done #pts/3 <!-- id:dm-2 -->\n- [x] was done <!-- id:dm-4 -->\n- [ ] new #pts/1 <!-- id:dm-6 -->\n- [/] new with an ask #pts/2 <!-- id:dm-7 ask:Ab12 -->\n- [ ] no id yet\n- [x] gets dropped #pts/8 <!-- id:dm-8 dropped: 2026-10-28 -->'
+  sheet_commit 2026-10-28T02:00:00Z '- [ ] stays #size/s <!-- id:dm-1 -->\n- [ ] gets done #size/m <!-- id:dm-2 -->\n- [/] gets deleted #size/m <!-- id:dm-3 -->\n- [x] was done <!-- id:dm-4 -->\n- [x] done and gone <!-- id:dm-5 -->\n- [ ] gets dropped #size/l <!-- id:dm-8 -->'
+  sheet_commit 2026-10-28T20:00:00Z '- [ ] stays #size/s <!-- id:dm-1 -->\n- [x] gets done #size/m <!-- id:dm-2 -->\n- [x] was done <!-- id:dm-4 -->\n- [ ] new #size/s <!-- id:dm-6 -->\n- [/] new with an ask #size/m <!-- id:dm-7 ask:Ab12 -->\n- [ ] no id yet\n- [x] gets dropped #size/l <!-- id:dm-8 dropped: 2026-10-28 -->'
   DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   run rec -c '.work.board | del(.by_project)' 2026-10-28
-  assert_output '{"opened":2,"closed":3,"done":1,"dropped":2,"open_end":3,"opened_pts":3,"done_pts":3,"dropped_pts":13,"open_pts":5}'
+  assert_output '{"opened":2,"closed":3,"done":1,"dropped":2,"open_end":3,"opened_pts":4,"done_pts":3,"dropped_pts":11,"open_pts":5}'
   run rec -c '.work.board.by_project | map(.project)' 2026-10-28
   assert_output '["demo"]'
   run "$SUBJECT" show --date 2026-10-28
-  assert_output --partial '- Board: 2 rows opened (3 pts), 1 done (3 pts), 2 dropped (13 pts), 3 open (5 pts)'
+  assert_output --partial '- Board: 2 rows opened (4 pts), 1 done (3 pts), 2 dropped (11 pts), 3 open (5 pts)'
 }
 
 @test "board: a row done and rolled into a version note the same day reads done, never dropped (negative control)" {
-  sheet_commit 2026-10-28T02:00:00Z '- [ ] ships today #pts/5 <!-- id:dm-1 -->\n- [ ] stays <!-- id:dm-2 -->'
+  sheet_commit 2026-10-28T02:00:00Z '- [ ] ships today #size/l <!-- id:dm-1 -->\n- [ ] stays <!-- id:dm-2 -->'
   mkdir -p "$DAYLOG_NOTES_DIR/lab/projects/current/demo/agent/versions"
-  printf '%s\n' '# v0.1.0' '- ships today #pts/5 <!-- id:dm-1 pr:12 -->' > "$DAYLOG_NOTES_DIR/lab/projects/current/demo/agent/versions/v0.1.0.md"
+  printf '%s\n' '# v0.1.0' '- ships today #size/l <!-- id:dm-1 pr:12 -->' > "$DAYLOG_NOTES_DIR/lab/projects/current/demo/agent/versions/v0.1.0.md"
   sheet_commit 2026-10-28T20:00:00Z '- [ ] stays <!-- id:dm-2 -->'
   DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   run rec -c '.work.board | [.done, .done_pts, .dropped, .open_end]' 2026-10-28
-  assert_output '[1,5,0,1]'
+  assert_output '[1,8,0,1]'
 }
 
 @test "board: a row the one-sheet move carries into README.md stays on the board, and the human's rows there never join it (ar-8201)" {
   local dir="$DAYLOG_NOTES_DIR/lab/projects/current/demo"
-  sheet_commit 2026-10-28T02:00:00Z '- [ ] moves #pts/3 <!-- id:dm-1 -->\n- [ ] moves and ships #pts/2 <!-- id:dm-2 -->'
-  printf '%s\n' '# demo' '' '## Tasks' '- [ ] moves #pts/3 #owner/agent <!-- id:dm-1 -->' \
-    '- [x] moves and ships #pts/2 #owner/agent <!-- id:dm-2 pr:4 -->' '- [ ] the human row #pts/8 <!-- id:dm-3 -->' \
-    '- [ ] the human, tagged #pts/5 #owner/human <!-- id:dm-4 -->' > "$dir/README.md"
+  sheet_commit 2026-10-28T02:00:00Z '- [ ] moves #size/m <!-- id:dm-1 -->\n- [ ] moves and ships #size/s <!-- id:dm-2 -->'
+  printf '%s\n' '# demo' '' '## Tasks' '- [ ] moves #size/m #owner/agent <!-- id:dm-1 -->' \
+    '- [x] moves and ships #size/s #owner/agent <!-- id:dm-2 pr:4 -->' '- [ ] the human row #size/l <!-- id:dm-3 -->' \
+    '- [ ] the human, tagged #size/m #owner/human <!-- id:dm-4 -->' > "$dir/README.md"
   git -C "$DAYLOG_NOTES_DIR" rm -q "$dir/agent/README.md"
   git -C "$DAYLOG_NOTES_DIR" add -A
   GIT_COMMITTER_DATE=2026-10-28T20:00:00Z GIT_AUTHOR_DATE=2026-10-28T20:00:00Z git -C "$DAYLOG_NOTES_DIR" -c user.name=t -c user.email=t@t commit -qm move
   DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   # NEGATIVE CONTROL: dm-3 and dm-4 are the human's, so nothing opened; the move itself closes nothing.
   run rec -c '.work.board | del(.by_project)' 2026-10-28
-  assert_output '{"opened":0,"closed":1,"done":1,"dropped":0,"open_end":1,"opened_pts":0,"done_pts":2,"dropped_pts":0,"open_pts":3}'
+  assert_output '{"opened":0,"closed":1,"done":1,"dropped":0,"open_end":1,"opened_pts":0,"done_pts":1,"dropped_pts":0,"open_pts":3}'
 }
 
 @test "board: by_project splits the day per sheet project, the most open points first" {
-  sheet_commit 2026-10-28T02:00:00Z '- [ ] a #pts/1 <!-- id:dm-1 -->'
+  sheet_commit 2026-10-28T02:00:00Z '- [ ] a #size/s <!-- id:dm-1 -->'
   mkdir -p "$DAYLOG_NOTES_DIR/lab/projects/current/big/agent"
-  printf '%s\n' '- [ ] b #pts/8 <!-- id:bg-1 -->' '- [ ] c #pts/5 <!-- id:bg-2 -->' > "$DAYLOG_NOTES_DIR/lab/projects/current/big/agent/README.md"
-  sheet_commit 2026-10-28T20:00:00Z '- [x] a #pts/1 <!-- id:dm-1 -->'
+  printf '%s\n' '- [ ] b #size/l <!-- id:bg-1 -->' '- [ ] c #size/m <!-- id:bg-2 -->' > "$DAYLOG_NOTES_DIR/lab/projects/current/big/agent/README.md"
+  sheet_commit 2026-10-28T20:00:00Z '- [x] a #size/s <!-- id:dm-1 -->'
   DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   run rec -c '.work.board.by_project | map([.project, .opened_pts, .done_pts, .open_pts])' 2026-10-28
-  assert_output '[["big",13,0,13],["demo",0,1,0]]'
+  assert_output '[["big",11,0,11],["demo",0,1,0]]'
 }
 
 @test "board: a day that starts with no ids to join on reads unknown, not all opened (negative control)" {
   rm -rf "$DAYLOG_NOTES_DIR"
   sheet_commit 2026-10-28T02:00:00Z '- [ ] from before ids'
-  sheet_commit 2026-10-28T20:00:00Z '- [ ] from before ids #pts/3 <!-- id:dm-1 -->\n- [ ] another <!-- id:dm-2 -->'
+  sheet_commit 2026-10-28T20:00:00Z '- [ ] from before ids #size/m <!-- id:dm-1 -->\n- [ ] another <!-- id:dm-2 -->'
   DAYLOG_NOW=1793300000 "$SUBJECT" snapshot --date 2026-10-28 >/dev/null
   run rec -c '.work.board | [.opened, .done, .dropped, .open_end, .open_pts]' 2026-10-28
   assert_output '[null,null,null,2,4]'

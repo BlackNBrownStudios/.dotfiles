@@ -15,7 +15,7 @@ fn series(labels: &[(&str, &str)], v: f64) -> Series {
 }
 
 /// Prometheus answering, the exporter and GitHub fine, one runner up, `red` items red.
-fn infra(red: &[&str]) -> Infra {
+pub(super) fn infra(red: &[&str]) -> Infra {
     let mut i = Infra {
         ok: true,
         ..Default::default()
@@ -48,7 +48,7 @@ fn infra(red: &[&str]) -> Infra {
     i
 }
 
-fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
+pub(super) fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
     Watch {
         watch: name.into(),
         state: state.into(),
@@ -58,7 +58,7 @@ fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
     }
 }
 
-fn red(slug: &str, key: &str, outcome: &str) -> Red {
+pub(super) fn red(slug: &str, key: &str, outcome: &str) -> Red {
     Red {
         slug: slug.into(),
         red_key: key.into(),
@@ -67,7 +67,7 @@ fn red(slug: &str, key: &str, outcome: &str) -> Red {
     }
 }
 
-fn ok_watches() -> Vec<Watch> {
+pub(super) fn ok_watches() -> Vec<Watch> {
     vec![
         watch("alpha", "OK", "normal", None),
         watch("bravo", "OK", "high", None),
@@ -206,10 +206,7 @@ fn nothing_tripped_and_nothing_red_is_zero_firing_ok_and_only_the_new_watch_coun
         a.strip["watches"], 1,
         "nothing tripped or failing: the new watch to look at"
     );
-    assert_eq!(
-        (a.counts.watches, a.counts.watches_ok, a.counts.watches_new),
-        (3, 2, 1)
-    );
+    assert_eq!((a.counts.watches, a.counts.watches_new), (3, 1));
     assert!(a.errors.is_empty(), "{:?}", a.errors);
     assert_eq!(a.health.len(), infra(&[]).health().len());
 }
@@ -1093,7 +1090,7 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
 }
 
 /// A page spooled `mins` minutes before `NOW`, as agent-notify writes its time.
-fn spooled(mins: i64) -> Pending {
+pub(super) fn spooled(mins: i64) -> Pending {
     let at = chrono::DateTime::from_timestamp(NOW - mins * 60, 0).unwrap();
     Pending {
         at: at.to_rfc3339(),
