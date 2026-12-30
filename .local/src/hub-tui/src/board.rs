@@ -1021,6 +1021,9 @@ pub(crate) mod tests {
         ]));
     }
 
+    /// The Space table header with the agents class the split fixture names.
+    const SPACE_HEAD: &str = "machine state cores free runaway agents mem free disk free";
+
     #[test]
     fn the_space_section_leads_machines_with_a_row_per_machine_by_class() {
         let mut i = fixture();
@@ -1036,13 +1039,7 @@ pub(crate) mod tests {
         );
         assert!(has(&out, "other 0% of busy"), "{out}");
         // The class columns are the classes the series name, nothing fixed: agents only here.
-        assert!(
-            has(
-                &out,
-                "machine state cores free runaway agents mem free disk free"
-            ),
-            "{out}"
-        );
+        assert!(has(&out, SPACE_HEAD), "{out}");
         assert!(
             has(&out, "razer-laptop ok 16 1.4 - 0.5 no data no data"),
             "{out}"
