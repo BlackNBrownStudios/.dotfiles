@@ -143,7 +143,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         }
     }
     if !wait.is_empty() {
-        return no(&format!(" waits on the human: its plan {} has no approval in the last {} days (plan-approved.sh), or the session that approved it is still live", wait.join(" "), planlinks::LEDGER_DAYS));
+        return no(&format!(" waits on the human: its plan {} has no approval in the last {} days (agent-queue plan-approved), or the session that approved it is still live", wait.join(" "), planlinks::LEDGER_DAYS));
     }
     let queued = queue.into_iter().filter(|f| queue_chain(project, id, f));
     flight.extend(queued.map(|f| base(f).to_string()));
@@ -184,7 +184,9 @@ fn may_dispatch(r: &Row, rules: &Rules) -> Option<()> {
 fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
     let (project, id) = (r.project.as_str(), r.key.as_str());
     let no = |why: &str| skip(project, &format!("epic {id}{why}"));
-    let story = |l: &&&Value| field(l, "owner") == "agent" && field(l, "type") != "epic";
+    let story = |l: &&&Value| {
+        field(l, "owner") == "agent" && !agent_core::rows::is_epic(Some(field(l, "type")))
+    };
     if !leaves.iter().any(|l| story(&l)) {
         return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
     }

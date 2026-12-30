@@ -52,13 +52,13 @@ pub fn section(errors: &[Shown], rows: &[&Row], table: Summary, today: &str) -> 
 }
 
 fn row(r: &Row, today: &str) -> ViewRow {
-    let at = r.done_at().unwrap_or("");
+    let at = super::at(r).unwrap_or("");
     ViewRow::of(vec![
         Cell::tone(r.r#type.as_deref().unwrap_or(""), Tone::Dim),
         Cell::new(&r.title.full().replace(['\t', '\n'], " ")),
         Cell::new(r.project.as_deref().unwrap_or("")),
         pr(r),
-        state(r.status.as_deref()),
+        state(r),
         Cell::tone(r.plan.as_deref().unwrap_or(""), Tone::Dim),
         Cell::new(&r.cost.map_or(String::new(), agent_core::fmt::usd)),
         Cell {
@@ -82,11 +82,17 @@ fn pr(r: &Row) -> Cell {
     }
 }
 
-/// A finished task's status is ok, failed or cancelled; ok reads as done.
-fn state(status: Option<&str>) -> Cell {
-    match status.unwrap_or("ok") {
+/// A finished task's status is ok, failed or cancelled; ok reads as done. An open PR says its CI.
+fn state(r: &Row) -> Cell {
+    match r.status.as_deref().unwrap_or("ok") {
         "ok" => Cell::tone("done", Tone::Ok),
         "failed" => Cell::tone("failed", Tone::Bad),
+        "open" => Cell::tone(
+            &r.ci
+                .as_ref()
+                .map_or("open".into(), |ci| format!("open, {ci}")),
+            Tone::Warn,
+        ),
         s => Cell::tone(s, Tone::Dim),
     }
 }

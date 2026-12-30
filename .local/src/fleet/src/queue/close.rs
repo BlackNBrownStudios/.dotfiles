@@ -444,8 +444,8 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
     (set, vec!["close_why"])
 }
 
-/// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
-/// none): proves_run: takes it, and so does proves_at: unless its fixer set a later one. triage holds the cause to proves_at:,
+/// A close ok's times when its red is an alert, `run` the time it can first read clear: a CronJob's next run, or the end
+/// of its rule's range window (redclose.rs alert_run; empty for none): proves_run: takes it, and so does proves_at: unless its fixer set a later one. triage holds the cause to proves_at:,
 /// with a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that
 /// repeats proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954). A fixer's time at or before
 /// the run, often one a slow merge queue let pass before the close, would let triage queue the red again before the run reads

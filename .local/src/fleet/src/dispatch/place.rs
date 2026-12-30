@@ -15,6 +15,7 @@
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
 use super::ladder::{harness_map, launcher_of};
+use super::load::judged_load;
 use super::mem::{cpu_slots, mem_room, session_noun, this_machine, Knobs, Room};
 use super::op::{line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
@@ -122,6 +123,20 @@ impl Table {
         self.probed().filter(|n| *n != self.me)
     }
 
+    /// The load the pace judges of a probed machine and what it is called: the cores busy when they are
+    /// the load judged (load::busy_is_judged), else the 1-min load average. Fields 9 and 10 of its probe
+    /// are its busy cores and 15-min load; an older worker's has none, so its load average stands.
+    pub fn judged_load(&self, name: &str) -> (String, &'static str) {
+        let probe = self.get("probe", name).unwrap_or("");
+        let f: Vec<&str> = probe.split_whitespace().collect();
+        let at = |i: usize| f.get(i).copied().unwrap_or("-");
+        let load1 = f.first().copied().unwrap_or("0");
+        let limit15 = num(&self.knobs.max_load) * num(at(1));
+        let load = judged_load(load1, at(9), at(10), limit15);
+        let label = if load == load1 { "load" } else { "cores busy" };
+        (load, label)
+    }
+
     /// The CPUs the inventory pins a machine's sessions to (agent_cpus); none with none.
     pub fn agent_cores(&self, name: &str) -> Option<i64> {
         super::hosts::cpuset_count(&super::shell_text(self.row(name)?.at("agent_cpus")))
@@ -154,19 +169,19 @@ impl Table {
         if probe == UNREACHABLE {
             return "0 0 0 -".into();
         }
-        let mut f = probe.split_whitespace();
-        let (load, cores) = (f.next().unwrap_or("0"), f.next().unwrap_or("1"));
+        let cores = probe.split_whitespace().nth(1).unwrap_or("1");
+        let (load, what) = self.judged_load(name);
         let (cpu, booked) = self.booking(name);
         let mut r = mem_room(mem, booked, fleet, &self.knobs);
         let cores = self
             .agent_cores(name)
             .map_or(cores.to_string(), |n| n.to_string());
         let k = &self.knobs;
-        let slots = cpu_slots(num(load), num(&cores), cpu.f(), r.unseen, k);
+        let slots = cpu_slots(num(&load), num(&cores), cpu.f(), r.unseen, k);
         if slots < r.slots {
             r.slots = slots;
             r.why = format!(
-                "load {load}, {} cores its k3s pods book and {:.1} for new sessions it does not show yet, under the {} pace on {cores} cores: {slots} {}",
+                "{what} {load}, {} cores its k3s pods book and {:.1} for new sessions it does not show yet, under the {} pace on {cores} cores: {slots} {}",
                 cpu.text(), r.unseen, k.max_load, session_noun(slots)
             );
         }
@@ -361,10 +376,11 @@ impl Table {
                 ));
             }
         }
-        self.over_pace(name, field(0).unwrap_or("0"), field(1).unwrap_or("1"))
+        let (load, what) = self.judged_load(name);
+        self.over_pace(name, &load, what, field(1).unwrap_or("1"))
     }
 
-    fn over_pace(&self, name: &str, load: &str, cores: &str) -> Option<String> {
+    fn over_pace(&self, name: &str, load: &str, what: &str, cores: &str) -> Option<String> {
         let max = &self.knobs.max_load;
         let unseen = num(self.room_word(name, 1));
         let (cpu, _) = self.booking(name);
@@ -376,11 +392,11 @@ impl Table {
         let pending = (cpu.f() + unseen).to_string();
         over_pace(load, &count, &pending, max).then(|| {
             if cpu.f() > 0.0 {
-                format!("{name}: load {load} plus the {} cores its k3s pods book (hub booked), on {on}, is over the {max} pace", cpu.text())
+                format!("{name}: {what} {load} plus the {} cores its k3s pods book (hub booked), on {on}, is over the {max} pace", cpu.text())
             } else if unseen > 0.0 {
-                format!("{name}: load {load} plus {unseen} for new sessions it does not show yet, on {on}, is over the {max} pace")
+                format!("{name}: {what} {load} plus {unseen} for new sessions it does not show yet, on {on}, is over the {max} pace")
             } else {
-                format!("{name}: load {load} on {on} is over the {max} pace")
+                format!("{name}: {what} {load} on {on} is over the {max} pace")
             }
         })
     }

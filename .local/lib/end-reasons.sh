@@ -11,7 +11,7 @@ unset _end_reasons_lib
 
 # The ends of a canary or trainee run that say nothing about the model (UNRATED_ENDS and a timeout: a timeout rates as
 # before for a Claude run, but a ladder run's pass rate grades the diff a finished session left and its minutes already
-# show a slow model) are the `outside_ends` of those run types in run-types.json, read through lib/run-types.sh: such
+# show a slow model) are the `outside_ends` of those run types in run-types.json, read through fleet's src/runtypes: such
 # a run is queued again, never closed ok or filed as a model redo (trainee-reject --end).
 
 # Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

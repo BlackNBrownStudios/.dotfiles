@@ -30,8 +30,6 @@ setup() {
   mkdir -p "$HOME/.config/shared-hooks"
   cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
-  mkdir -p "$HOME/.local/lib"
-  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # the hook reads the spin-down store through it
   export SETTINGS_OVERRIDES="$SANDBOX/overrides"
 
   # resolve_project_name falls back to the basename, so the project is "alpha".

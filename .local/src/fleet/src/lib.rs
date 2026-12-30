@@ -8,6 +8,7 @@ pub mod acct;
 pub mod agent_agy;
 pub mod agent_codex;
 pub mod agent_web;
+pub mod agentctl;
 pub mod ancestry;
 pub mod ask;
 pub mod ask_local;
@@ -64,6 +65,7 @@ pub mod outcomes;
 pub mod pane_guard;
 pub mod panel;
 pub mod planlinks;
+pub mod planrules;
 pub mod plans;
 pub mod pmap;
 pub mod pr_ci;
@@ -96,6 +98,7 @@ pub mod shepherd;
 pub mod signals;
 pub mod sms;
 pub mod stage_check;
+pub mod stage_hold;
 pub mod steps;
 pub mod stopped_line;
 pub mod store;
@@ -708,6 +711,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods, reason = "the test renames a source file")]
     fn the_hash_moves_on_an_edit_a_rename_and_a_new_lib_and_not_on_another_file() {
         let s = Scratch::new("hash");
         let (dir, _) = checkout(&s.0);

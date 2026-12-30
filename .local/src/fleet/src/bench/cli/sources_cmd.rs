@@ -1,7 +1,7 @@
 //! The sources and sizes ops (sources.rs, sources_read.rs, sizes.rs):
 //!
 //! - `sources-brief`: source_attr's object (sources_read.rs), read on stdin, without its per-session map; exit 1 when the
-//!   sources were unreadable. `sources-table`: the same, as the table.
+//!   sources were unreadable.
 //! - `sizes --now EPOCH --days N --min N --items FILE --roadmap-cmd CMD [--json]`: the size
 //!   table, or its JSON. The roadmaps are asked of CMD, once for each project the items' `row:`
 //!   names.
@@ -15,10 +15,6 @@ use std::path::Path;
 pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "sources-brief" => sources_brief(c),
-        "sources-table" => {
-            flags_only(c, &[])?;
-            print(&sources::table(&stdin_value()?).map_err(Fail::Read)?).map(|()| 0)
-        }
         _ => sizes_op(c),
     }
 }

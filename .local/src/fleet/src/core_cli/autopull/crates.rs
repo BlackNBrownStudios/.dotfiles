@@ -98,22 +98,16 @@ pub(super) fn bin_crate(checkout: &Path, bin: &str) -> Option<String> {
     })
 }
 
-/// The path a home link's target builds at now (moved_target): a binary in a workspace member's own
-/// old target builds in the workspace's one target; one in a crate outside the workspace stays; one
-/// whose bin no member declares any more is nothing to build.
+/// The path a home link's target builds at now (moved_target): a binary in a crate's own old target
+/// (a member's from before the one workspace, timebox's from before it joined, ar-12375) builds in the
+/// workspace's one target; one whose bin no member declares any more is nothing to build.
 pub(super) fn moved_target(public: &Path, t: &str) -> Option<String> {
     let bin = t.rsplit('/').next()?;
-    let dir = t.rsplit_once("/target/release/").map_or(t, |(d, _)| d);
-    if bin_crate(public, bin).is_some() {
-        Some(format!(
-            "{}/.local/src/target/release/{bin}",
-            public.display()
-        ))
-    } else if !ws_member(public, dir.rsplit('/').next().unwrap_or(dir)) {
-        Some(t.to_string())
-    } else {
-        None
-    }
+    bin_crate(public, bin)?;
+    Some(format!(
+        "{}/.local/src/target/release/{bin}",
+        public.display()
+    ))
 }
 
 /// Whether `t` is a binary in a member's own target under `public`: `<public>/.local/src/*/target/release/*`.
@@ -171,8 +165,14 @@ mod tests {
             moved_target(&d, &format!("{p}/.local/src/hub-tui/target/release/hub")),
             Some(format!("{p}/.local/src/target/release/hub"))
         );
-        let tb = format!("{p}/.local/src/timebox/target/release/timebox");
-        assert_eq!(moved_target(&d, &tb), Some(tb.clone()));
+        // A crate's own target from before it joined: no member declares the bin, so nothing builds it.
+        assert_eq!(
+            moved_target(
+                &d,
+                &format!("{p}/.local/src/timebox/target/release/timebox")
+            ),
+            None
+        );
         assert_eq!(
             moved_target(
                 &d,
