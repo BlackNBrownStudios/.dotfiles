@@ -1289,6 +1289,8 @@ notes_install() {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool agent-web agent-web 500
   touch "$SANDBOX/cargo.builds"
+  # agent-web runs now, so the nested pass leaves its build alone (after_preempt stops only a tool nothing runs, ar-12390).
+  echo agent-web >"$SANDBOX/running"
   # The first agent-web build lands v3 and runs a whole pass while its own round holds the after lock.
   cat >"$SANDBOX/nested" <<NESTED
 #!/usr/bin/env bash
