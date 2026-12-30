@@ -178,7 +178,10 @@ mod tests {
             ..Q::default()
         };
         let v = shown(&g, &q, 1000);
-        assert_eq!(v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(),
+            1
+        );
         assert_eq!(v["table"]["shown"], 1);
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(v["counts"]["dispatch"]["nudge"], 1);
@@ -196,7 +199,10 @@ mod tests {
             ..Gathered::default()
         };
         let v = shown(&g, &Q::default(), 1000);
-        assert_eq!(v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(), per);
+        assert_eq!(
+            v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(),
+            per
+        );
         assert_eq!(v["table"]["pager"]["pages"], 2);
         assert_eq!(v["table"]["shown"], per + 3);
         let q = Q {
@@ -204,7 +210,10 @@ mod tests {
             ..Q::default()
         };
         let v = shown(&g, &q, 1000);
-        assert_eq!(v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            v["page"][0]["parts"][0]["rows"].as_array().unwrap().len(),
+            3
+        );
         assert_eq!(v["table"]["pager"]["page"], 2);
     }
 }

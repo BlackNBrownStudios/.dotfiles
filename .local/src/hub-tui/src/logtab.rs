@@ -129,7 +129,13 @@ pub const ACTIONS_HOURS: i64 = 24;
 /// at `FOLD_ROWS`.
 pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let (rows, summary) = t.view.summary(&g.actions);
-    let sec = page::page(g, &rows[..rows.len().min(FOLD_ROWS)], summary, ACTIONS_HOURS, now);
+    let sec = page::page(
+        g,
+        &rows[..rows.len().min(FOLD_ROWS)],
+        summary,
+        ACTIONS_HOURS,
+        now,
+    );
     let d = Draw {
         p,
         w,
@@ -283,7 +289,10 @@ mod tests {
         };
         let t = text(&actions(&g, &DataTable::default(), p, 1000, 120));
         assert!(t.contains("unread: dispatch.log: denied"), "{t}");
-        assert!(t.contains(" when  actor") && t.contains("agent-3 stalled"), "{t}");
+        assert!(
+            t.contains(" when  actor") && t.contains("agent-3 stalled"),
+            "{t}"
+        );
         assert_eq!(t.matches("nudge").count(), FOLD_ROWS);
         assert!(t.ends_with("+3 older"), "{t}");
         let none = text(&actions(

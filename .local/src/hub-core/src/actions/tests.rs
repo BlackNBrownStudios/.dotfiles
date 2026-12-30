@@ -744,7 +744,11 @@ mod the_page {
             ..Gathered::default()
         };
         let text = |g: &Gathered| table(g).rows.remove(0).cells.remove(5);
-        assert_eq!(text(&g).value, "agent-3 stalled", "an unjoined trip shows none");
+        assert_eq!(
+            text(&g).value,
+            "agent-3 stalled",
+            "an unjoined trip shows none"
+        );
         a.triage.as_mut().unwrap().word = Shown::note("route agent, item ar-1 fixing");
         a.triage.as_mut().unwrap().pr_url = Some("https://x/pr/9".into());
         let g = Gathered {
@@ -752,7 +756,10 @@ mod the_page {
             ..Gathered::default()
         };
         let c = text(&g);
-        assert_eq!(c.value, "agent-3 stalled -> triage: route agent, item ar-1 fixing");
+        assert_eq!(
+            c.value,
+            "agent-3 stalled -> triage: route agent, item ar-1 fixing"
+        );
         assert_eq!(c.href.as_deref(), Some("https://x/pr/9"));
     }
 
@@ -764,7 +771,9 @@ mod the_page {
         };
         let (rows, sum) = View::default().summary(&g.actions);
         let s = page(&g, &rows, sum, 24, 1000);
-        assert!(matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "unread: dispatch.log: denied"));
+        assert!(
+            matches!(&s.parts[0], Part::Line { runs } if runs[0].text.full() == "unread: dispatch.log: denied")
+        );
         let t = table(&g);
         assert_eq!(t.empty.unwrap().full(), "Nothing recorded in the last 24h.");
         let g = Gathered {
@@ -773,7 +782,9 @@ mod the_page {
         };
         let (rows, sum) = View::new::<Action>("actor:nobody", "", "", "").summary(&g.actions);
         let s = page(&g, &rows, sum, 24, 1000);
-        let Part::Table(t) = &s.parts[0] else { panic!() };
+        let Part::Table(t) = &s.parts[0] else {
+            panic!()
+        };
         assert_eq!(t.empty.as_ref().unwrap().full(), "No action matches.");
     }
 }

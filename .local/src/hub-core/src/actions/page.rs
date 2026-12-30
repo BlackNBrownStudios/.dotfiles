@@ -69,7 +69,10 @@ fn text(a: &Action) -> Cell {
         return Cell::new(&text);
     };
     Cell {
-        href: t.pr_url.clone().or_else(|| t.item.as_ref().map(|l| l.href())),
+        href: t
+            .pr_url
+            .clone()
+            .or_else(|| t.item.as_ref().map(|l| l.href())),
         ..Cell::new(&format!("{text} -> triage: {}", t.word.full()))
     }
 }
