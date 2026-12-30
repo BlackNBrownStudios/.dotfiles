@@ -72,8 +72,7 @@ const DENIED_ERR: &str = "HTTP 40[13]|Bad credentials|not accessible by integrat
 /// The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 /// anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
 /// of who waits let each new script spend the reserve: ci-cost.py took it to 14 on 2026-11-17.
-const RESERVE_CALLERS: &str =
-    "agent-land gh-run-wait gate-and-land.sh ci-gate.sh gate-line.py night.sh agentctl-playground-night";
+const RESERVE_CALLERS: &str = "agent-land gh-run-wait night.sh agentctl-playground-night";
 /// Line 2 of every bash copy of this wrapper opened so: an old copy on PATH is told by it.
 const BASH_MARK: &[u8] = b"# gh - the fleet's gh:";
 /// An interpreter, whose script is the program [`prog_of`] names.
