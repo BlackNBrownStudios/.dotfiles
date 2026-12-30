@@ -7,6 +7,7 @@ mod audit;
 mod budget;
 mod calls;
 mod capabilities;
+mod checkout;
 mod compact;
 mod conf;
 mod context_guard;
@@ -33,7 +34,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, checkout, compact, conf, context-guard, factory, hosts, judge, machine-mode, plans, pr-ci, project, prom, prompt, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -60,6 +61,7 @@ pub fn run(args: &[String]) -> i32 {
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
+        "checkout" => checkout::run(rest),
         "compact" => compact::run(rest),
         "conf" => conf::run(rest),
         "context-guard" => context_guard::run(rest),

@@ -76,10 +76,6 @@ proof_why() {
   _AGENT_PROOF_WHY+=("$r")
 }
 
-# proof_reasons - the reasons given since the last report as one line, the first few distinct
-# ones and the rest counted. proof_report clears them, so call it before that.
-proof_reasons() { _proof_core reasons "${_AGENT_PROOF_WHY[@]}"; }
-
 # proof_watch FILE... - record a fingerprint (mtime and size) of each artifact before the run:
 # agent-core prints T0, a newline, then one FILE=mtime:size line each.
 proof_watch() {

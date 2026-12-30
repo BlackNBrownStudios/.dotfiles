@@ -58,10 +58,10 @@ load 'common'
 }
 
 
-@test "a real pass hands its headroom to each peer by fleet-hosts.sh put; a dry pass hands none (ar-8965)" {
+@test "a real pass hands its headroom to each peer by the one put path; a dry pass hands none (ar-8965)" {
   game_ready
   worker '0.5 16 1 50'
-  # The worker's ssh, keeping the document a put sends: headroom-write runs the real fleet-hosts.sh put (headroom.rs write_op).
+  # The worker's ssh, keeping the document a put sends: headroom-write runs the real put (host_ssh.rs put, from headroom.rs write_op).
   mv "$SANDBOX/bin/ssh" "$SANDBOX/bin/ssh.worker"
   stub ssh "case \" \$* \" in *fleet-put*) cat > '$NOTES_FIXTURE/put.body'; exec '$SANDBOX/bin/ssh.worker' \"\$@\" </dev/null ;; esac; exec '$SANDBOX/bin/ssh.worker' \"\$@\""
   local push="'fleet-put' 'agentctl/dispatch/headroom.json'"
@@ -173,24 +173,4 @@ load 'common'
   assert_output --partial 'over the'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "fix-menu left the queue"
-}
-
-
-# Plan vast-soaring-prism P3: the canary floor that started canaries past a full fleet is gone;
-# a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
-@test "canary: with every run unit held no canary starts; with room it starts in queue order, on no floor" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a $(date +%Gw%V)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'run units held, none free'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued ca1)" ] || fail "ca1 left the queue with no unit free"
-  # Positive control: with room, the same canary starts as a plain queue item.
-  run_room 1
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item ca1'
-  refute_output --partial 'canary floor'
 }

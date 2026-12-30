@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the sampler pass (lib/sample.sh): progress lines, the .prom files, the estimate file, ETAs from measured phases, their scores and calibration.
+# fleet-bench, the sampler pass (src/bench/native/sample_run.rs): progress lines, the .prom files, the estimate file, ETAs from measured phases, their scores and calibration.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'
@@ -32,7 +32,7 @@ load 'common'
   [ ! -e "$FLEET_BENCH_DIR/progress.jsonl" ]
   assert_output --partial "the session rows are unreadable (the state document is 6m old: check fleet-state.timer); no progress line written"
   refute_output --partial "no live session"
-  # publish_window ran: it wrote the snapshot or said why it kept the last one
+  # the pipeline step ran: it wrote the snapshot or said why it kept the last one
   [ -s "$PIPELINE_SNAPSHOT" ] || assert_output --partial "pipeline: the rollup failed"
   run outcome
   assert_output BLOCKED
@@ -183,7 +183,7 @@ agent_bench_vital{question="cost",kpi="cost_per_merged_item"} 6
 agent_chain_wip{step="queued"} 0
 agent_chain_wip{step="running"} 0
 agent_chain_wip{step="review"} 0
-# HELP agent_chain_age_ratio Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.
+# HELP agent_chain_age_ratio Each step's age p90 over its bound (step_age_bound: inbox, running and review); past 1 is a bottleneck.
 # TYPE agent_chain_age_ratio gauge
 # HELP agent_chain_score Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.
 # TYPE agent_chain_score gauge
@@ -479,7 +479,7 @@ past_scores() {
   rowj 'bucket: "NEEDS"' > "$SNAP"; sample_at 600        # 10 min working
   rowj 'bucket: "STALLED"' > "$SNAP"; sample_at 1200     # 10 min waiting on you
   rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 12000    # 3h gap: a sampler outage, counts 20 min
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .waiting_min, .stalled_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 12000))
+  run jq -r '[.working_min, .waiting_min, .stalled_min] | @tsv' <<<"$(window_stats $((T0 + 12000)))"
   assert_output "$(printf '10\t10\t20')"
 }
 
@@ -491,7 +491,7 @@ past_scores() {
   rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 2400
   run jq -c '.held' "$FLEET_BENCH_DIR/progress.jsonl"
   assert_output "$(printf 'true\ntrue\ntrue\nfalse\nfalse')"
-  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .stalled_min, .minutes.HELD] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 2400))
+  run jq -r '[.working_min, .stalled_min, .minutes.HELD] | @tsv' <<<"$(window_stats $((T0 + 2400)))"
   assert_output "$(printf '10\t10\t20')"
 }
 

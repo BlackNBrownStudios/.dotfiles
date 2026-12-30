@@ -13,25 +13,68 @@ setup() {
   git init -q -b main "$REPO"
   git -C "$REPO" config user.email t@t
   git -C "$REPO" config user.name t
-  mkdir -p "$REPO/tests" "$REPO/.local/src/fleet/src" "$REPO/docs"
+  mkdir -p "$REPO/tests" "$REPO/.local/src/fleet/src" "$REPO/.local/src/agent-core" "$REPO/.local/src/other" "$REPO/docs"
   echo 1.90 >"$REPO/tests/rust-toolchain"
   echo 'fn main() {}' >"$REPO/.local/src/fleet/src/main.rs"
+  # fleet takes agent-core by path, and agent-core takes nothing; other is a crate the fronts do not build.
+  printf '[package]\nname = "fleet"\n\n[dependencies]\nagent-core = { path = "../agent-core" }\nyaml = { version = "1" }\n\n[[bin]]\nname = "f"\npath = "src/main.rs"\n' >"$REPO/.local/src/fleet/Cargo.toml"
+  printf '[package]\nname = "agent-core"\n' >"$REPO/.local/src/agent-core/Cargo.toml"
+  printf '[package]\nname = "other"\n' >"$REPO/.local/src/other/Cargo.toml"
+  printf '# a comment\n.local/src/fleet  .config/agent-panel/\n.local/src/agent-core  .config/core.conf\n.local/src/other  .config/other.conf\n' >"$REPO/tests/rust-inputs.txt"
   echo readme >"$REPO/docs/README.md"
   commit base
 }
 
 commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
+inputs() { (cd "$REPO" && "$SUBJECT" inputs "$@"); }
 base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
 
-@test "inputs list paths under the repo, sorted, one a line" {
-  run "$SUBJECT" inputs
+@test "inputs are the build settings, the fleet crate, the crates it takes by path, and their rust-inputs.txt rows" {
+  run inputs
   assert_success
-  assert_line tests/rust-toolchain
-  # The opt level is in it: without it a changed setting restores the old profile's fronts (ar-10772).
+  assert_output "$(LC_ALL=C sort <<'EOF'
+.config/agent-panel
+.config/core.conf
+.local/src/Cargo.lock
+.local/src/Cargo.toml
+.local/src/agent-core
+.local/src/fleet
+tests/Dockerfile
+tests/cargo-ci.env
+tests/rust-inputs.txt
+tests/rust-toolchain
+EOF
+)"
+  # The repo's own list holds the opt level: without it a changed setting restores the old profile's fronts (ar-10772).
+  run bash -c 'cd "$1" && "$2" inputs' _ "$BATS_TEST_DIRNAME/../.." "$SUBJECT"
   assert_line tests/cargo-ci.env
-  assert_line .local/src/fleet
   assert_equal "$output" "$(LC_ALL=C sort -u <<<"$output")"
+  # Negative controls: a row added for fleet and a crate it newly takes are listed with no edit here; at the old rev they
+  # are not, and a crate it stops taking leaves with its rows.
+  echo '.local/src/fleet  .local/lib/new.sh' >>"$REPO/tests/rust-inputs.txt"
+  sed -i 's#^yaml = .*#project-map = { path = "../other", default-features = false }#' "$REPO/.local/src/fleet/Cargo.toml"
+  commit grow
+  run inputs
+  assert_line .local/lib/new.sh
+  assert_line .local/src/other
+  assert_line .config/other.conf
+  run inputs HEAD~1
+  refute_line .local/lib/new.sh
+  refute_line .local/src/other
+  sed -i '/agent-core = /d' "$REPO/.local/src/fleet/Cargo.toml"
+  commit shrink
+  run inputs
+  refute_line .local/src/agent-core
+  refute_line .config/core.conf
+  # No list is an error, never a short key.
+  git -C "$REPO" rm -q tests/rust-inputs.txt
+  commit nolist
+  run inputs
+  assert_failure 1
+  assert_output --partial 'tests/rust-inputs.txt is not in HEAD'
+  run key
+  assert_failure
 }
 
 @test "fronts are the fleet crate's [[bin]] names, and a Cargo.toml with none is an error, not an empty list" {

@@ -111,4 +111,4 @@ named_failed() {
     $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }' "$DOTFILES_AUTOPULL_FAILED_OUT" 2>/dev/null)
   [ -z "$out" ] || printf "%s at %s" "${out% }" "${rev:0:8}"
 }
-# Rust or bash: Bash: glue, the installer's `--build` over autopull's own build rounds and locks, with no store | carried by: stays | system: dispatch
+# Rust or bash: Bash: bootstrap, the installer's first build of the Rust tools runs through it, and autopull's pull and build that repairs a broken binary | carried by: stays | system: dispatch

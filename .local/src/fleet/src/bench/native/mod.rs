@@ -31,6 +31,8 @@ mod room;
 mod rules_changed;
 mod rules_gates;
 mod rules_run;
+mod sample_run;
+mod scorecard_run;
 mod throughput_run;
 mod verbs;
 
@@ -39,4 +41,5 @@ pub(super) use io::time_arg;
 pub use ops::answer;
 pub use plan_links::plan_notes;
 pub use release::release_notes;
+pub use scorecard_run::spend_by_session;
 pub use verbs::VERBS;

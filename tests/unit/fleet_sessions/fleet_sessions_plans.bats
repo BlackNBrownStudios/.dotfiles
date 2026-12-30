@@ -148,15 +148,6 @@ MD
   [ "$(jq -r .reason <<<"$output")" = 'waiting on a prompt or permission' ]
 }
 
-@test "names_plan reads an item's plan field or a task that cites the plan, and a canary's replay names none (ar-8853)" {
-  . "$REPO_ROOT/.local/lib/plan-phases.sh"
-  local items='[{plan:"/a/p.md"},{task:"Phase 2 of /a/p.md"},{task:"Phases 2 and 3 of the plan ~/x/p.md: go"},{from:"canary",task:"Phase 1 of /a/p.md"},
-    {task:"Execute /a/p.md"},{task:"phase 2: see /a/p.md"},{plan:""},{task:"Phase 2 of /a/q.md"}]'
-  # which of these hold a plan's phases (holds_plan, holds_any_plan) is owners.rs's, tested there
-  # names_plan; the epics join reads it in Rust (Item::names_base, ar-8853)
-  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
-}
-
 @test "end to end: a session plan symlinked to the plan its phases were queued under reads them as queued" {
   # 2026-11-13 binks-front-doors: plan mode wrote id-liek-...md, a symlink to binks-front-doors.md,
   # whose phases 2 to 5 were queue items; the row read keep, next phase, because names differed.
@@ -244,7 +235,7 @@ MD
   [ "$(jq -r .phase_queued <<<"$output")" = false ]   # no item holds it: the session's own phase
 }
 
-@test "plan_open and plan_headings read through the store ops with the old exit codes and lines" {
+@test "plan_open reads through the store op with the old exit codes" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local d="$SANDBOX/rd"; mkdir -p "$d"
   printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
@@ -260,9 +251,6 @@ MD
   run plan_open "$d/open.md"; assert_success
   run plan_open "$d/missing.md"; assert_failure 1
   run plan_open "$d/sup.md"; assert_failure 1
-  printf '%s\0%s\0%s\0' "$d/open.md" "$d/missing.md" "$d/stub.md" > "$d/paths"
-  run bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh'; plan_headings < '$d/paths'"
-  assert_output "$d/open.md	open"
 }
 
 @test "end to end: a running item the session owns by sessions: alone does not hold the plan's phase; another session's does (ar-475)" {

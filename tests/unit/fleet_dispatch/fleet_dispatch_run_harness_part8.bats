@@ -31,7 +31,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t-pin --agent gotrain --priority urgent --tags tier1 "Fix the menu title #size/s" >/dev/null
   agent-queue set t-pin model=glm >/dev/null
   TRAINEE_LANE='' run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial "queue item t-pin has no source with room it may run on: gotrain: runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee)"
+  assert_output --partial "queue item t-pin has no source with room it may run on: gotrain: runs in a sandbox that sees its worktree alone, so it takes only a class promoted for it or a trainee row, and lanes.yaml has no trainee: lane (model-lane trainee)"
   [ -n "$(qitem queued t-pin)" ] || fail "the pinned row left the queue with no trainee lane"
   assert_not_called 'opencode run'
   # A harness the lane does not name is no trainee either.

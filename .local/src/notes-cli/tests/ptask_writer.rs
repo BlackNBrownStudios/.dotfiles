@@ -1382,7 +1382,7 @@ fn board_json_counts_what_waits_once_the_outbox_plus_every_sheet_inbox() {
         "the per-project count is the sheets' share of the total"
     );
     assert_eq!(
-        v["totals"]["board"]["not_started"], 0,
+        v["totals"]["board"]["open"], 0,
         "no agent row, so nothing on the agent board"
     );
 }
