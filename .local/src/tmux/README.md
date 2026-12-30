@@ -433,9 +433,9 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 
 | # | step | where | cost |
 |---|---|---|---|
-| 1 | resolve the repo; `wt_slot_candidates` lists the idle cut agent-N trees (the slow scan, before any lock), then take `~/.local/state/wt/new-<repo>.lock` | background | dotfiles, 56 slots at load 15: 14s |
+| 1 | resolve the repo; `agent-core wt slot-candidates` lists the idle cut agent-N trees (the slow scan, before any lock), then take `~/.local/state/wt/new-<repo>.lock` | background | dotfiles, 56 slots at load 15: 14s |
 | 2 | `wt: finding a free <repo> slot...` | status line | instant |
-| 3 | `wt_next_slot`: take the first listed tree nobody occupies now (session, claim, pane), else the lowest free number; claim it (`slot-<name>.claim`, held to exit) and let the repo lock go, so the next `wt new` of the repo picks while this one fetches | background | 1.6s under the lock (was 34s with the scan under it, ar-11782) |
+| 3 | `agent-core wt next-slot`: take the first listed tree nobody occupies now (session, claim, pane), else the lowest free number; claim it (`slot-<name>.claim`, held to exit) and let the repo lock go, so the next `wt new` of the repo picks while this one fetches | background | 1.6s under the lock (was 34s with the scan under it, ar-11782) |
 | 4 | `wt: recycle\|fresh <name>, opening it`, create the session, switch to it | status line, then the new session | instant |
 | 5 | `git fetch origin` on the main checkout | the new session's first pane | 2.8s, network |
 | 6 | `git switch -c agent-N-<stamp> origin/<trunk>` in the worktree | pane | 0.2s |
@@ -444,7 +444,7 @@ Measured on unity-core-playground (5k files in the main tree; `External/asset-li
 | 9 | `git lfs checkout -- <changed files>` in submodules that moved | pane | 0.07s for a real LFS file (a bare `lfs checkout` scanned the whole tree: 20s+, #456 #460) |
 | 10 | delete the old merged branch, `wt: ready.` | pane | instant |
 
-Steps 5 to 10 are `wt_prepare`/`wt_recycle`; a fresh slot replaces 6 to 9 with `git worktree add`. Before these fixes a recycle took 30s or more, nearly all of it step 9; the last full trace measured 7.6s with step 8 at 3.1s, which #474 then removed.
+Steps 5 to 10 are `wt_prepare`/`agent-core wt recycle`; a fresh slot replaces 6 to 9 with `git worktree add`. Before these fixes a recycle took 30s or more, nearly all of it step 9; the last full trace measured 7.6s with step 8 at 3.1s, which #474 then removed.
 
 The git and git-lfs behaviour these steps are built around, none of it obvious:
 
@@ -458,15 +458,15 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 
 | symptom | cause | fix |
 |---|---|---|
-| Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `wt_next_slot` (below) |
-| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`agent-core wt scan-warm`, into the scan file `WT_SCAN_FILE` names), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `wt_next_slot` on the worker (below) |
+| Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `agent-core wt next-slot` (below) |
+| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus when quiet: those reads were 13.6s of a 28s `wt new`); then each held tree still read its branch's PRs and walked all 16,796 merged heads, 0.65s a tree and starts of 85 to 148s (2026-12-15) | fixed in ar-9172: one store read per scan (`agent-core wt scan-warm`, into the scan file `WT_SCAN_FILE` names), and in ar-9795: one walk of those heads per scan, so a tree with unmerged work is ruled out in 10ms with no branch read (`wt_head_pass_fails`); if it comes back, time `agent-core wt next-slot` on the worker (below) |
 | A local `wt new` runs for hours in `git rev-list --ignore-missing --stdin --not --remotes`, its `git fetch --filter=blob:none --stdin` children changing every second; fleet-dispatch's timed passes all read NOOP "another pass is running" | a walk over the store's merged PR heads ran without `GIT_NO_LAZY_FETCH=1`, so a blob:none clone (unity-core-playground, platform) fetched each missing head from GitHub one at a time, and the kick waiting on that `wt new` held the pass lock (ar-9889) | fixed by `walk_heads` (`.local/src/fleet/src/wt/merged.rs`), the one walk over merged heads; a stuck one is safe to stop (`systemctl --user stop <its run-*.scope>`), its lock is a pid link |
 | Pane sits on `fetching and checking out...` for 20s or more | bare `git lfs checkout` over asset-library | fixed in #456 and #460 |
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |
 | `Pseudo-terminal will not be allocated because stdin is not a terminal.` | `RequestTTY yes` under `Host *` in `~/.ssh/config`; printed once per git-over-ssh connection | harmless and adds no time; still open |
 | A wt LFS test passes locally but fails in CI | GitHub runners ship `/etc/gitconfig` with `filter.lfs.process`, which outranks a test's stubbed `filter.lfs.smudge` | the test sandbox sets `GIT_CONFIG_NOSYSTEM=1` (`tests/helpers/sandbox.bash`) |
-| `wt new` fails: `already preparing a worktree for <repo>` (fleet-dispatch kick log) | starts queued on the repo lock past `WT_LOCK_WAIT` (300s): the whole slot scan ran under it, a `tmux has-session` per slot per server plus the work check, 34s on dotfiles at load 20 | fixed in ar-11782: the scan (`wt_slot_candidates`) runs before the lock and only the occupied check runs under it; if it comes back, time both halves (below) |
-| `wt new` fails: `'<path>' is a missing but already registered worktree` | a reap killed inside `git worktree remove` (after its unlock) left the registration with no directory; orphan-gc did it by counting a live tmux server's `run-shell` jobs as a closed pane's leftovers | fixed in ar-5133: orphans spares a server's jobs, and `wt_next_slot` drops an unlocked entry too; by hand, `git -C <main checkout> worktree prune` |
+| `wt new` fails: `already preparing a worktree for <repo>` (fleet-dispatch kick log) | starts queued on the repo lock past `WT_LOCK_WAIT` (300s): the whole slot scan ran under it, a `tmux has-session` per slot per server plus the work check, 34s on dotfiles at load 20 | fixed in ar-11782: the scan (`agent-core wt slot-candidates`) runs before the lock and only the occupied check runs under it; if it comes back, time both halves (below) |
+| `wt new` fails: `'<path>' is a missing but already registered worktree` | a reap killed inside `git worktree remove` (after its unlock) left the registration with no directory; orphan-gc did it by counting a live tmux server's `run-shell` jobs as a closed pane's leftovers | fixed in ar-5133: orphans spares a server's jobs, and `agent-core wt next-slot` drops an unlocked entry too; by hand, `git -C <main checkout> worktree prune` |
 | `wt new` on a worker or the workstation: `Permission denied (publickey)`, `fetch failed; cutting off the local trunk` or `could not fetch <sha> from promisor remote` | wt ran over ssh with no agent holding the GitHub key; a fetch, a submodule clone, or a checkout in a blob:none partial clone (which fetches the blobs it lacks) went to `git@github.com` | every network git call and every checkout in wt's lib (`worktree-*.sh`) runs under `host_creds` (gh's token over HTTPS, the bot token for Forgejo); a new call that can reach a remote goes through it too (ar-3218: #4522, and the checkout fix) |
 
 #### Measuring it again
@@ -476,11 +476,11 @@ Run these from the repo's main checkout. The slot search is read-only:
 ```bash
 bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh
 main=$(main_checkout .); repo=$(panel_session_name "$main")
-s=$(date +%s%3N); c=$(wt_slot_candidates "$repo" "$main"); echo "scan $(( $(date +%s%3N)-s ))ms"
-s=$(date +%s%3N); wt_next_slot "$repo" "$main" "$c"; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
+s=$(date +%s%3N); c=$(agent-core wt slot-candidates "$repo" "$main"); echo "scan $(( $(date +%s%3N)-s ))ms"
+s=$(date +%s%3N); agent-core wt next-slot "$repo" "$main" -- $c; echo "under the lock $(( $(date +%s%3N)-s ))ms"'
 ```
 
-The slow half, with a timestamp on every command. This really recycles the slot you name, so pick an idle one (`wt_next_slot` says which):
+The slow half, with a timestamp on every command. This really recycles the slot you name, so pick an idle one (`agent-core wt next-slot` says which):
 
 ```bash
 bash -c 'source ~/.dotfiles/.local/src/tmux/worktree.sh

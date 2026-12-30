@@ -69,7 +69,7 @@ cmd_new() {
   main=$(main_checkout "$dir") || panel_die "not inside a git repository: $dir"
   repo=$(panel_session_name "$main")
 
-  wt_to_agent_world
+  WT_SERVER=$(agent-core wt agent-world || printf %s "$WT_SERVER")
 
   # Prefix+F runs this with its output thrown away, so until the session exists the status
   # line is the only place to say anything.
@@ -82,7 +82,7 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(agent-core wt default-branch "$main") || panel_die "cannot resolve the default branch of $main"
   agent-core wt base-ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  cands=$(wt_slot_candidates "$repo" "$main")
+  cands=$(agent-core wt slot-candidates "$repo" "$main")
   wt_repo_lock "$repo"
   # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
   wt_claim_slot "$repo" "$main" "$cands" || return
@@ -109,7 +109,7 @@ cmd_new() {
     if [ "$detach" = 1 ]; then
       :
     else
-      wt_focus "$name"
+      agent-core wt focus "$name"
     fi
     return 0
   fi
@@ -127,10 +127,10 @@ cmd_new() {
 wt_claim_slot() {
   local slot _try
   for _try in 1 2 3; do
-    slot=$(wt_next_slot "$1" "$2" "$3") || return
+    slot=$(agent-core wt next-slot "$1" "$2" -- $3) || return
     n="${slot%%$PANEL_TAB*}"
     kind="${slot#*$PANEL_TAB}"
-    wt_slot_claim "$1-agent-$n" "$1" && return 0
+    agent-core wt slot-claim "$1-agent-$n" "$1" && { trap "agent-core wt slot-drop $1-agent-$n" EXIT; return 0; }
   done
   panel_die "could not claim a $1 slot: a reap held each one picked"
 }
@@ -184,7 +184,7 @@ wt_prepare() {
   fi
 
   if [ "$kind" = recycle ]; then
-    wt_recycle "$path" "$n" "$base" || panel_fail "could not reset idle worktree $path onto $base" || return 1
+    host_creds agent-core wt recycle "$path" "$n" "$base" || panel_fail "could not reset idle worktree $path onto $base" || return 1
     panel_warn "reusing idle $(basename "$path"), reset onto $base"
   else
     mkdir -p "$WT_ROOT" || panel_fail "cannot create $WT_ROOT" || return 1
