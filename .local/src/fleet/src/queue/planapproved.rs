@@ -166,7 +166,7 @@ impl Approval<'_> {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = agent_core::files::append(&path, &format!("{}\n", Value::obj(o).to_json()));
+        let _ = agent_core::files::append(&path, format!("{}\n", Value::obj(o).to_json()));
     }
 
     /// The chain log's line: outcome, open phases at approval, and the add's exit and seconds when it ran.
