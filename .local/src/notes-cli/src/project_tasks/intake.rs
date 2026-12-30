@@ -196,6 +196,9 @@ fn propose(
         bail!("{why}, so nothing was added");
     }
     note_refused(writer, inbox);
+    if let Some(rc) = board_or_nothing(p, d, &block[0], writer, inbox)? {
+        return Ok(rc);
+    }
     if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);
     }
@@ -228,6 +231,35 @@ fn propose(
         }
     }
     write_row(p, log, d, writer, block)
+}
+
+/// A `--board-only` row bound for the outbox that the intake gate refuses, judged as inbox-triage
+/// judges the line ([`crate::gate::refusal`], lifted by [`crate::gate::pass_admits`]): refused with
+/// [`crate::gate::EXIT_GATED`] and nothing written, so a red below the gate sends no outbox line
+/// (ar-12242: about 996 a day, none filed). A self-filing writer meets the gate in
+/// [`intake_refusal`] instead.
+fn board_or_nothing(
+    p: &Profile,
+    d: &Draft,
+    row: &str,
+    writer: &Writer,
+    inbox: bool,
+) -> Result<Option<i32>> {
+    if !(writer.board_only && inbox && d.lane == Lane::Agent) {
+        return Ok(None);
+    }
+    let canon = d
+        .proj_dir
+        .file_name()
+        .map_or(d.name.into(), |n| n.to_string_lossy());
+    let Some(why) = crate::gate::refusal(&canon, row, d.want)? else {
+        return Ok(None);
+    };
+    if crate::gate::pass_admits(p, writer.from.as_deref(), row) {
+        return Ok(None);
+    }
+    eprintln!("{why}; it is --board-only, so it was not sent to the outbox either");
+    Ok(Some(crate::gate::EXIT_GATED))
 }
 
 /// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and

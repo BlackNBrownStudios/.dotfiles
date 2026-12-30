@@ -174,6 +174,9 @@ case "$4" in
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
   # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
   add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
+       # a --board-only add whose words match the ERE in $GATE_REFUSES is one the intake gate keeps off the
+       # board: exit 6, nothing written (the gate's own judgment is notes-cli's, tested there)
+       [ -z "$GATE_REFUSES" ] || [[ " $* " != *" --board-only "* ]] || [[ ! "$*" =~ $GATE_REFUSES ]] || exit 6
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
        n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
        # a --cause rides in the marker with its --origin, as notes writes it
