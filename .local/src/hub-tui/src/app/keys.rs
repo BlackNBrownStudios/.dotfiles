@@ -476,8 +476,12 @@ impl App {
     }
 
     /// The Work table's keys, and `d` to step its window. A past day in the stepper is the
-    /// window while it is picked, so the first `d` goes back to the window it replaced.
+    /// window while it is picked, so the first `d` goes back to the window it replaced. Work has
+    /// no state chips, as on the web (`status:failed` is a query), so `f` picks none.
     pub(super) fn work_key(&mut self, k: KeyEvent) -> bool {
+        if self.work_table.typing.is_none() && k.code == KeyCode::Char('f') {
+            return true;
+        }
         if self.work_table.typing.is_none() && k.code == KeyCode::Char('d') {
             if self.day.is_some() {
                 self.open_day(None);
@@ -486,7 +490,7 @@ impl App {
             }
             return true;
         }
-        log_table_key::<hub_core::worklog::Work>(&mut self.work_table, &mut self.log_work, k)
+        log_table_key::<hub_core::tasks::Row>(&mut self.work_table, &mut self.log_work, k)
     }
 
     /// The day's keys on Log: `[` and `]` step a day, n and N jump between sections.

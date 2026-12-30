@@ -45,7 +45,7 @@ setup() {
   # someone should edit the list - that is a five-second fix and a real signal.
   assert_line '.local/bin/agentctl'
   assert_line '.local/bin/dotfiles-autopull'
-  assert_line '.local/bin/sessions'
+  assert_line '.local/bin/session-snapshot'
   assert_line '.local/bin/tmx'
   assert_line '.local/bin/work-deploy'
   assert_line '.local/bin/ask-resume'
