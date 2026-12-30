@@ -135,6 +135,10 @@ impl Log {
     /// (`_<n>` after a name taken; `now` when its first row has no epoch) under the lock held
     /// exclusive. Each segment's name is its first sample's epoch (ten digits until 2286, so C order
     /// is time order). Err says why it could not, and the live file keeps growing.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "seals the live progress file into a segment"
+    )]
     pub fn seal(&self, bytes: u64, now: i64) -> Result<(), String> {
         if fs::metadata(&self.live).map_or(0, |m| m.len()) < bytes {
             return Ok(());
@@ -152,12 +156,8 @@ impl Log {
             seg = self.sealed.join(format!("{first}_{n}.jsonl"));
         }
         let moved = fs::create_dir_all(&self.sealed).and_then(|()| {
-            let lock = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(&self.lock);
             // a lock that cannot be taken is a move with none, as `flock -x 7 || true`
-            let _guard = lock.ok().filter(|f| f.lock().is_ok());
+            let _guard = agent_core::files::flock(&self.lock).ok();
             fs::rename(&self.live, &seg)
         });
         moved.map_err(|e| {

@@ -111,14 +111,12 @@ pub(super) fn publish_stock(n: &Night) -> Result<(), String> {
         return Ok(());
     };
     let d = store()?;
-    let (tmp, last) = (d.join("stock.last.tmp"), d.join("stock.last"));
+    let last = d.join("stock.last");
     let head = format!(
         "# scanned {} night {} on {}\n",
         agent_core::now(),
         n.stamp,
         crate::hosts::host_name()
     );
-    std::fs::write(&tmp, head + &scan)
-        .and_then(|()| std::fs::rename(&tmp, &last))
-        .map_err(|e| format!("{}: {e}", last.display()))
+    agent_core::files::replace(&last, head + &scan).map_err(|e| format!("{}: {e}", last.display()))
 }

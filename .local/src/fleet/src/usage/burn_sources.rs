@@ -358,6 +358,10 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test renames a fixture directory"
+    )]
     fn queue_headers_use_last_values_and_ignore_hidden_copies() {
         let d = Scratch::new("burn-queue-headers");
         write(&d.0.join("done/day/task.md"), "slug: task\norigin: old\norigin: run\nsessions: stale\nsessions: live\n---\norigin: body\n");

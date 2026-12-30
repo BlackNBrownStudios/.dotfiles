@@ -779,7 +779,6 @@ fn stamp() -> String {
 }
 
 fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
-    let tmp = format!("{memo}.{}", std::process::id());
     let mut body = Vec::new();
     body.extend_from_slice(head.as_bytes());
     body.push(0);
@@ -787,12 +786,8 @@ fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
         body.extend_from_slice(d.as_bytes());
         body.push(0);
     }
-    let ok = std::fs::create_dir_all(root).is_ok()
-        && std::fs::write(&tmp, &body).is_ok()
-        && std::fs::rename(&tmp, memo).is_ok();
-    if !ok {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = std::fs::create_dir_all(root)
+        .and_then(|()| agent_core::files::replace(std::path::Path::new(memo), &body));
 }
 
 /// The untracked entries under `d` in `repo`, a directory git does not track whole as one.
