@@ -38,10 +38,18 @@ fn args(ask: &Ask) -> (Vec<&str>, &'static str) {
     }
 }
 
+/// The agentctl unit that runs this verb off the queue's events dir; the timed pass calls it too, and
+/// its outcome is the pass's own.
+const UNIT: &str = "fleet-dispatch-events";
+
 pub fn verb(_: &[String]) -> i32 {
+    let mut served = 0;
     loop {
         let asks = match taken() {
-            Ok(asks) if asks.is_empty() => return 0,
+            Ok(asks) if asks.is_empty() => {
+                publish(&crate::proof::Env::from_env(), served);
+                return 0;
+            }
             Ok(asks) => asks,
             Err(rc) => {
                 crate::call::say(
@@ -51,7 +59,68 @@ pub fn verb(_: &[String]) -> i32 {
                 return rc;
             }
         };
+        served += asks.len();
         serve(&asks);
+    }
+}
+
+/// The unit's outcome, WORKED with the count of asks served or NOOP on an empty read, so a run that
+/// ends without one is not read as STALLED; any other caller (a timed pass, a hand run) publishes nothing.
+fn publish(env: &crate::proof::Env, served: usize) {
+    if env.name != UNIT {
+        return;
+    }
+    let (verdict, words) = match served {
+        0 => ("NOOP", "no ask waiting".to_string()),
+        n => ("WORKED", format!("served {n} ask(s)")),
+    };
+    crate::proof::outcome(env, UNIT, verdict, &words, &[]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proof::Env;
+    use crate::test_util::Scratch;
+
+    fn env(s: &Scratch, name: &str) -> Env {
+        Env {
+            state_dir: s.0.join("state"),
+            ask_root: s.0.join("asks"),
+            name: name.into(),
+            ..Env::default()
+        }
+    }
+
+    fn last(e: &Env) -> String {
+        std::fs::read_to_string(e.dir(UNIT).join("last-outcome")).unwrap_or_default()
+    }
+
+    #[test]
+    fn an_empty_read_is_noop() {
+        let s = Scratch::new("events-noop");
+        let e = env(&s, UNIT);
+        publish(&e, 0);
+        assert_eq!(last(&e).trim(), "NOOP");
+    }
+
+    #[test]
+    fn a_served_ask_is_worked() {
+        let s = Scratch::new("events-worked");
+        let e = env(&s, UNIT);
+        publish(&e, 2);
+        assert_eq!(last(&e).trim(), "WORKED");
+    }
+
+    #[test]
+    fn a_timed_pass_or_hand_run_publishes_nothing() {
+        let s = Scratch::new("events-other");
+        for name in ["fleet-dispatch", ""] {
+            let e = env(&s, name);
+            publish(&e, 3);
+            assert_eq!(last(&e), "", "name {name:?}");
+            assert!(!s.0.join("state").exists(), "name {name:?}");
+        }
     }
 }
 
