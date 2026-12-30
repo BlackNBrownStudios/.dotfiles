@@ -343,14 +343,10 @@ impl Draw<'_> {
                 cells
             })
             .collect();
-        let mark = t
-            .view
-            .as_ref()
-            .and_then(hub_core::costs::sort_mark)
-            .and_then(|(k, asc)| {
-                let at = t.cols.iter().position(|c| c.key == k)?;
-                Some((at, if asc { " ^" } else { " v" }))
-            });
+        let mark = t.view.as_ref().and_then(|v| {
+            let at = t.cols.iter().position(|c| c.key == v.sort)?;
+            Some((at, crate::datatable::dir_mark(v.dir)))
+        });
         let lines = fit::Table {
             header: t.cols.iter().map(|c| c.name).collect(),
             rows,

@@ -337,9 +337,8 @@ pub struct Counts {
     pub watches: usize,
     pub watches_tripped: usize,
     pub watches_error: usize,
-    pub watches_ok: usize,
     pub watches_new: usize,
-    /// Paused watches (their state counts in none of the four above) and quarantined ones.
+    /// Paused watches (their state counts in none of the three above) and quarantined ones.
     pub watches_paused: usize,
     pub watches_quarantined: usize,
     /// Alertmanager's rows, one a rule, and the alerts under them, one a place a rule fires in.
@@ -980,7 +979,6 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
         watches: watches.len(),
         watches_tripped: n("TRIP"),
         watches_error: n("ERROR"),
-        watches_ok: n("OK"),
         watches_new: n("new"),
         watches_paused: watches.iter().filter(|w| w.paused).count(),
         watches_quarantined: watches.iter().filter(|w| w.quarantine.is_some()).count(),

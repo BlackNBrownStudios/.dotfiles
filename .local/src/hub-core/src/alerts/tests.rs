@@ -206,10 +206,7 @@ fn nothing_tripped_and_nothing_red_is_zero_firing_ok_and_only_the_new_watch_coun
         a.strip["watches"], 1,
         "nothing tripped or failing: the new watch to look at"
     );
-    assert_eq!(
-        (a.counts.watches, a.counts.watches_ok, a.counts.watches_new),
-        (3, 2, 1)
-    );
+    assert_eq!((a.counts.watches, a.counts.watches_new), (3, 1));
     assert!(a.errors.is_empty(), "{:?}", a.errors);
     assert_eq!(a.health.len(), infra(&[]).health().len());
 }
