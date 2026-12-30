@@ -76,30 +76,38 @@ pub fn verb(args: &[String]) -> i32 {
 }
 
 fn finish(args: &[String]) -> Result<String, String> {
-    let [root, source, verdict, rest @ ..] = args else {
+    let [root, _, _, ..] = args else {
         return Err("needs ROOT STAGE OUTPUT [--pr REF --head SHA --why TEXT --facts JSON]".into());
     };
     let it = sys::show(root).ok_or_else(|| format!("no queue item {root}"))?;
     let def = stage::definition(&it)?;
-    let (a, mut facts) = arguments(root, rest, &it)?;
+    complete(args, &it, &def)
+}
+
+/// Complete a stage against the loaded definition and the root snapshot it was judged on.
+pub(super) fn complete(args: &[String], it: &Value, def: &Factory) -> Result<String, String> {
+    let [root, source, verdict, rest @ ..] = args else {
+        return Err("needs ROOT STAGE OUTPUT [--pr REF --head SHA --why TEXT --facts JSON]".into());
+    };
+    let (a, mut facts) = arguments(root, rest, it)?;
     facts.verdict = Some(verdict.clone());
     if source == agent_core::factory::REVIEW {
         return Err("review outputs are posted by agent-land --verdict".into());
     }
-    let worker = completed_worker(root, source, &a.head, &it, &def)?;
-    super::stage_route::completed(&def, source, &facts)?;
+    let worker = completed_worker(root, source, &a.head, it, def)?;
+    super::stage_route::completed(def, source, &facts)?;
     if worker.is_empty() {
         stage::record(root, &[&format!("factory_stage={source}")])?;
     }
-    if !a.pr.is_empty() && !key_text(&it, "pr").split_whitespace().any(|p| p == a.pr) {
-        let refs = format!("{} {}", key_text(&it, "pr"), a.pr)
+    if !a.pr.is_empty() && !key_text(it, "pr").split_whitespace().any(|p| p == a.pr) {
+        let refs = format!("{} {}", key_text(it, "pr"), a.pr)
             .trim()
             .to_string();
         stage::record(root, &[&format!("pr={refs}")])?;
     }
-    let next = advance(&a, source, &facts, &def)?;
+    let next = advance(&a, source, &facts, def)?;
     finish_worker(&worker, verdict)?;
-    apply_next(&a, source, verdict, &it, &def, next)
+    apply_next(&a, source, verdict, it, def, next)
 }
 
 fn apply_next(

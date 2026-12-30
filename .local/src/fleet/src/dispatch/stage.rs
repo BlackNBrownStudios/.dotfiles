@@ -414,3 +414,7 @@ mod tests {
         assert_eq!((a.pr.as_str(), a.fj.as_str()), ("o/r#1", "h/o/r"));
     }
 }
+
+#[cfg(test)]
+#[path = "stage_tests.rs"]
+mod handoff_tests;
