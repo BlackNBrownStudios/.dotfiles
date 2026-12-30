@@ -176,6 +176,8 @@ if [ "\$1" = add ]; then
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
   # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
   [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
+  # aq.ran: a step that already ran and failed, which the real add refuses with exit 4 (addcheck.rs finished, ar-12442)
+  ! grep -qxF "\$slug" "$SANDBOX/aq.ran" 2>/dev/null || { echo "agent-queue: \$slug already ran (failed 2026-12-30T15:57:45Z): an After deploy: step runs once a merge" >&2; exit 4; }
   # aq.afterfail: an item the add waits on is gone, so the queue refuses its --after (hc-2345)
   [ ! -e "$SANDBOX/aq.afterfail" ] || ! printf '%s\n' "\$@" | grep -qx -- --after || { echo "agent-queue: --after gone: no item has that slug" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
@@ -271,6 +273,22 @@ step_cmds() {
   assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
   run grep -c '^notes outbox add' "$LOG"
   assert_output 0
+}
+
+# ar-12442: #7619's landing re-ran after its step failed and filed it again beside its -fix session.
+@test "deploy: a re-run files no step that already ran and failed, and the steps below it wait on its -fix session (ar-12442)" {
+  local s1 s2
+  s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
+  s2=after-deploy-42-$(printf '%s' 'notes sync' | sha1sum | cut -c1-7)-dotfiles
+  aq_add_stub; step_cmds notes; echo "$s1" >"$SANDBOX/aq.ran"
+  printf 'The change.\n\nAfter deploy: notes projects --migrate game\nAfter deploy: notes sync\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: $s1 already ran: notes projects --migrate game"
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 --partial "--slug $s2 "
+  assert_line --index 0 --partial "--after ${s1:0:36}-fix"
+  refute_output --partial "--slug $s1 "
 }
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
