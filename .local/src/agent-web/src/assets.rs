@@ -999,7 +999,7 @@ mod tests {
             (
                 "infra.js",
                 "POOL_TABLES",
-                prefixes(&crate::infra::POOL_TABLES),
+                prefixes(&hub_core::infra::page::POOL_TABLES),
             ),
             (
                 "fleet.js",

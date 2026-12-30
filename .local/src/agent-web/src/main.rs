@@ -1162,7 +1162,7 @@ async fn releases_app(
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
-    /// Its tables' view keys (`infra::POOL_TABLES`).
+    /// Its tables' view keys (`hub_core::infra::page::POOL_TABLES`).
     #[serde(flatten)]
     view: infra::ViewQuery,
 }
