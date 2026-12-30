@@ -664,7 +664,7 @@ mod tests {
         let sessions: Vec<crate::session_table::SessionRow> = vec![];
         let board = crate::tasks::Feed {
             totals: Some(Default::default()),
-            ..Default::default()..Reads::default()
+            ..Default::default()
         };
         let infra = crate::infra::Infra {
             ok: true,
@@ -688,11 +688,8 @@ mod tests {
             queue: Some(Ok(&queue)),
             merged: Some(&[]),
             now: 0,
-            pipeline: None,
             alerts: Some(Ok(&alerts)),
             infra: Some(Ok(&infra)),
-            providers: None,
-            fleet: None,
             costs: Some(Ok(&costs)),
             releases: Some(Ok(&releases)),
             schedules: Some(Ok(&schedules)),
@@ -700,6 +697,7 @@ mod tests {
             rail: Some(&rail),
             needs: Some(0),
             trader: Some(Ok(&trader)),
+            ..Reads::default()
         };
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
