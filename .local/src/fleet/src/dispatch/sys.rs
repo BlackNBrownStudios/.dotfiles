@@ -292,6 +292,11 @@ pub(crate) fn project_map() -> crate::json::Value {
     crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
 }
 
+/// The project's checkout (project_repo_path), None when the map names none.
+pub(super) fn checkout(project: &str) -> Option<String> {
+    Some(super::trainee_gate::repo_path(&project_map(), project)).filter(|d| !d.is_empty())
+}
+
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
 /// entry's `PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP` made every registry lookup read it.
 /// `loud` keeps its stderr, which only the files read passed through in the bash.

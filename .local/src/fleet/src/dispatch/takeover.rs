@@ -14,7 +14,6 @@ use super::op::{item, text_out, verdict, Ops};
 use super::parked::fix_tries;
 use super::reapclose::{note_add, reap_move};
 use super::sys::{self, forge_pr, logline};
-use super::trainee_gate::repo_path;
 use crate::ask::sys::{run, Opt};
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
@@ -57,11 +56,6 @@ fn pushed(it: &Value) -> Option<(String, String)> {
     (!name.is_empty() && !sha.is_empty()).then(|| (name.to_string(), sha.to_string()))
 }
 
-/// The project's primary checkout (project_repo_path), None when the map names none.
-fn checkout(it: &Value) -> Option<String> {
-    Some(repo_path(&sys::project_map(), &key_text(it, "project"))).filter(|d| !d.is_empty())
-}
-
 /// One git call in `dir`, its stderr dropped: the exit, and stdout without its trailing newline.
 fn git(dir: &str, args: &[&str]) -> (bool, String) {
     let mut w = vec!["git", "-C", dir];
@@ -79,7 +73,7 @@ fn git(dir: &str, args: &[&str]) -> (bool, String) {
 /// (ar-9665).
 pub(super) fn branch_pr(it: &Value) -> Option<String> {
     let (name, sha) = pushed(it)?;
-    let dir = checkout(it)?;
+    let dir = sys::checkout(&key_text(it, "project"))?;
     let (ok, since) = git(&dir, &["show", "-s", "--format=%ct", &format!("{sha}^{{commit}}")]);
     let since = if ok { since } else { String::new() };
     let r = forge_pr(&["branch-prs", &dir, &name, &sha, &since], false);
@@ -162,7 +156,7 @@ pub(super) fn takeover_branch(
     if tries >= max {
         return None;
     }
-    let dir = checkout(it)?;
+    let dir = sys::checkout(&key_text(it, "project"))?;
     // The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item
     // pushes it. A checkout on GitHub, or Forgejo-canonical with no listed host, proves on origin.
     let remote = forge_remote(&dir, &Hosts::from_env(), &state_dir()).map_or(String::new(), |(r, _)| r);
