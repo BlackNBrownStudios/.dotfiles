@@ -187,6 +187,45 @@ fn causes_of(
     }
 }
 
+/// Each repo's cause table, and whether any failed to read (said on stderr).
+fn tables_of(
+    registry: Option<&project_map::Registry>,
+    repos: &[String],
+) -> (Vec<(String, Option<flake::Causes>)>, bool) {
+    let (mut tables, mut failed) = (vec![], false);
+    for repo in repos {
+        match causes_of(&System, registry, repo) {
+            Ok(c) => tables.push((repo.clone(), c)),
+            Err(e) => {
+                eprintln!("hub-cases: {repo}: {e}");
+                failed = true;
+            }
+        }
+    }
+    (tables, failed)
+}
+
+/// The inputs key of a whole score over `tables` (`flake::inputs_key`).
+fn score_key(root: &Path, tables: &[(String, Option<flake::Causes>)]) -> String {
+    let scored: Vec<(String, Option<&flake::Causes>)> = tables
+        .iter()
+        .map(|(r, c)| (r.clone(), c.as_ref()))
+        .collect();
+    flake::inputs_key(root, &scored)
+}
+
+/// Whether the `flake.json` on disk still stands for inputs `key` (`flake::score_current`).
+fn score_stands(key: &str) -> bool {
+    let path = flake::flake_json();
+    let age = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|d| d.as_secs() as i64);
+    let same = std::fs::read_to_string(flake::key_path(&path)).is_ok_and(|k| k.trim() == key);
+    age.is_some_and(|age| flake::score_current(age, same))
+}
+
 /// `hub-cases score` and `hub-cases causes`: the flake score of the ledger.
 fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let a = match parse_score(args) {
@@ -215,46 +254,15 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let registry = project_map::Registry::load();
     let now = hub_core::jobs::now();
     let whole = !a.filtered() && a.out.is_none() && !causes_only;
+    let (tables, mut failed) = tables_of(registry.as_ref(), &repos);
+    let key = (a.if_stale && whole && !failed).then(|| score_key(&root, &tables));
+    if key.as_deref().is_some_and(score_stands) {
+        println!("hub-cases: flake.json still stands, not rescored");
+        return ExitCode::SUCCESS;
+    }
     let mut scores = vec![];
-    let mut failed = false;
-    let mut tables = vec![];
-    for repo in &repos {
-        match causes_of(&System, registry.as_ref(), repo) {
-            Ok(c) => tables.push((repo.clone(), c)),
-            Err(e) => {
-                eprintln!("hub-cases: {repo}: {e}");
-                failed = true;
-            }
-        }
-    }
-    let key = (a.if_stale && whole && !failed).then(|| {
-        let scored: Vec<(String, Option<&flake::Causes>)> = tables
-            .iter()
-            .map(|(r, c)| (r.clone(), c.as_ref()))
-            .collect();
-        flake::inputs_key(&root, &scored)
-    });
-    if let Some(key) = &key {
-        let path = flake::flake_json();
-        let age = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .map(|d| d.as_secs() as i64);
-        let same = std::fs::read_to_string(flake::key_path(&path)).is_ok_and(|k| k.trim() == key);
-        if age.is_some_and(|age| flake::score_current(age, same)) {
-            println!("hub-cases: flake.json still stands, not rescored");
-            return ExitCode::SUCCESS;
-        }
-    }
     for (repo, c) in &tables {
-        let opts = flake::Opts {
-            since: a.opts.since,
-            until: a.opts.until,
-            case: a.opts.case.clone(),
-            class: a.opts.class.clone(),
-        };
-        match flake::score_repo(&root, repo, opts, c.as_ref(), now) {
+        match flake::score_repo(&root, repo, a.opts.clone(), c.as_ref(), now) {
             Ok(s) => scores.push(s),
             Err(e) => {
                 eprintln!("hub-cases: {repo}: {e}");
@@ -304,7 +312,7 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
             // the key lands after the score it describes: a crash between them rescores
             if let Err(e) = agent_core::files::replace(&flake::key_path(&path), format!("{key}\n"))
             {
-                eprintln!("hub-cases: {}: {e}", flake::key_path(&path).display());
+                eprintln!("hub-cases: {e}");
             }
         }
     }

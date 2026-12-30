@@ -189,7 +189,7 @@ impl Causes {
 }
 
 /// What a score reads: a window, a case filter, and the cause table.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Opts {
     /// Executions started at or after this, unix seconds.
     pub since: Option<i64>,
