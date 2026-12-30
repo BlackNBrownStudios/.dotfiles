@@ -665,6 +665,16 @@ for s in jobs["fast"]["steps"]:
             print("fast: the shard step passes no NOTES_BIN")
         if not got:
             print("fast: no test-bin download before the shard step")
+got = False
+for s in jobs["fail-before"]["steps"]:
+    w = s.get("with") or {}
+    if s.get("uses") == "./.github/actions/queue-bin" and w.get("name") == "test-bin" and w.get("path") == ".local/src/target/debug" \
+            and s.get("if") == "needs.image.outputs.fail-before-notes == 'true'":
+        got = True
+    if "NOTES_BIN=.local/src/target/debug/notes" in s.get("run", "") and not got:
+        print("fail-before: no flagged test-bin download before the step that passes NOTES_BIN")
+if "needs.image.outputs.fail-before-notes != 'true'" not in jobs["fail-before"]["if"]:
+    print("fail-before: a notes-flagged fix may run without queue-bin's success")
 PY
   (cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) | grep -vE '^(unit|integ)/' | sed 's/$/: outside the tiers the shards run/' || true
 }
@@ -684,12 +694,34 @@ PY
   sed '\#^            .local/src/target/debug/notes$#d' "$WF" >"$BATS_TEST_TMPDIR/noup.yml"
   run notes_bin_faults "$BATS_TEST_TMPDIR/noup.yml" "$BATS_TEST_DIRNAME/.."
   assert_output 'queue-bin: uploads no notes as test-bin'
+  # fail-before: a notes-flagged fix downloads test-bin before it passes NOTES_BIN, and waits on queue-bin.
+  sed "s#if: needs.image.outputs.fail-before-notes == 'true'#if: false#" "$WF" >"$BATS_TEST_TMPDIR/nofb.yml"
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nofb.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'fail-before: no flagged test-bin download before the step that passes NOTES_BIN'
+  sed "s#needs.image.outputs.fail-before-notes != 'true'#true#" "$WF" >"$BATS_TEST_TMPDIR/nofbq.yml"
+  run notes_bin_faults "$BATS_TEST_TMPDIR/nofbq.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output "fail-before: a notes-flagged fix may run without queue-bin's success"
   # A file in a tier no shard runs is named (the ui tier runs on its own, with no NOTES_BIN).
   mkdir -p "$BATS_TEST_TMPDIR/t/ui"
   cp "$BATS_TEST_DIRNAME/../needs.sh" "$BATS_TEST_TMPDIR/t/"
   printf '@test "a" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$BATS_TEST_TMPDIR/t/ui/x.bats"
   run notes_bin_faults "$WF" "$BATS_TEST_TMPDIR/t"
   assert_output 'ui/x.bats: outside the tiers the shards run'
+}
+
+# The shards run only the files a PR picks, so each crate the notes binary links pins every file with a
+# real-notes case: a notes change runs them on its PR, as the notes job did (ar-11786).
+@test "every crate notes links pins every bats file that needs the real notes" {
+  local crate files f missing=''
+  cd "$BATS_TEST_DIRNAME/.."
+  files=$(shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats)
+  [ -n "$files" ] || fail "needs.sh found no real-notes file"
+  for crate in notes-cli $(sed -n 's/^\([a-z-]*\) *= *{ *path *= *"\.\.\/\([a-z-]*\)".*/\2/p' ../.local/src/notes-cli/Cargo.toml | sort -u); do
+    for f in $files; do
+      grep -qE "^\.local/src/$crate/ .*( |^)$f( |$)" pins.txt || missing+=" $crate:$f"
+    done
+  done
+  [ -z "$missing" ] || fail "notes crates that do not pin a real-notes file in tests/pins.txt:$missing"
 }
 
 @test "needs.sh reads a helper's guard at any depth, with one .bash suffix (ar-11390)" {
