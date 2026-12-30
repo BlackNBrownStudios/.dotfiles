@@ -214,10 +214,10 @@ fn a_green_pr_that_conflicts_with_the_default_branch_is_stalled_whatever_the_sta
         b(&r, "busy 0 0 1 0 1 2 0 1099 OPEN PASS 1 - - - yes"),
         "STALLED PR #1099 conflicts with the default branch"
     );
-    // an ask still outranks it: the human is needed first
+    // an ask still outranks the bucket, but names the conflict so the PR is nudged too (ar-12104)
     assert_eq!(
         b(&r, "busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes"),
-        "NEEDS 1 pending ask(s)"
+        "NEEDS 1 pending ask(s), PR #1099 conflicts with the default branch"
     );
     // unknown or clean sync, or a conflict with no open PR, changes nothing
     assert_eq!(
