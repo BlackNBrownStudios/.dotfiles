@@ -32,7 +32,6 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/asks.sh` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `end_store` | branch | passes the Codex, opencode, agy and Claude record paths to the item-end and provider-hold-scan store ops, which decide (runend.rs) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/core.sh` | `harness_profiled` | branch | a harness no profile lists takes the profile of its launcher | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_pinned` | branch | an item is pinned when its agent is neither claude nor claude-cloud nor its routed one | default | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verb trainee-pool | item_match | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick from its cached verdict, else the item's own agent, claude when it names none | harnesses | keep |
@@ -117,8 +116,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
 | `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
-| `.local/bin/agentctl` | `cmd_help` | name | the help text names claude, codex, opencode and binks | - | keep |
-| `.local/bin/agentctl` | `cmd_list_json` | branch | a codex harness with no source takes the codex source | harnesses | keep |
+| `.local/src/fleet/src/agentctl/list.rs` | `json_row` | branch | a codex harness with no source takes the codex source | harnesses | keep |
 | `.local/src/fleet/src/session_outcomes/inputs/metrics.rs` | `row_metrics` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/push/gateway.rs` | `on_gateway` | branch | prices a non-claude item at the gateway | harnesses | keep |
 | `.local/src/fleet/src/session_outcomes/headless/mod.rs` | `rows` | branch | reads an opencode db, then Codex and agy records | end_classifier | ar-3981 |

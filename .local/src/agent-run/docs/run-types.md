@@ -27,11 +27,11 @@ What a profile does not hold: anything `harnesses.json` already says. `launcher`
 
 ## Loading
 
-`.local/lib/run-types.sh`, sourced by fleet-dispatch and fleet-bench (the schema validator and shell readers), reads the file named by `DISPATCH_RUN_TYPES` (default: `.config/fleet-dispatch/run-types.json` in the checkout the library sits in, which stow links to `~/.config/fleet-dispatch/`).
+fleet `src/runtypes/` reads the file named by `DISPATCH_RUN_TYPES` (default: `.config/fleet-dispatch/run-types.json` in the checkout, which stow links to `~/.config/fleet-dispatch/`).
 
-- `run_types_check` returns 0 for a valid file, else one line per fault on stderr and 1: a missing file, bad JSON, a missing or extra field, a value outside its enum, a harness in two profiles, an `item_match` that is not a jq filter, a count of default profiles other than one, or a kind its other fields contradict (a harness type with no harness or an `item_match`, a mode with a harness or no `item_match`, an agent-run type with either, a default that is not a harness type). It does not check that a harness exists in `harnesses.json`: the harness-map test does, where the private overlay is present.
-- `run_type_get <type> [field]` and `run_type_of_harness <harness>` check first (once per process while the file is unchanged), so an unknown run type, field or harness is an error with the valid names, never an empty answer.
-- fleet `src/runtypes.rs` reads the modes (canary, trainee): the mode an item is by its `item_match`, the type a judge owns (`judged_by`) and the ends a type lists in `outside_ends`, and a harness's `end_classifier` for fleet-dispatch's item-end. `ready_probe` is read natively by `fleet-dispatch harness-ready` (fleet `src/dispatch/ready.rs`); `liveness` and `process_match` are read by the crate (`RunTypes::liveness`, `process_match`). Bench uses `store mode-annotate` for the models stream: Rust looks up each mode independently, jq evaluates its configured `item_match`, and a missing mode or failed expression fails the bench read.
+- `fleet-dispatch store run-types-check --run-types <file>` (fleet `src/runtypes/check.rs`) exits 0 for a valid file, else prints one line per fault on stderr and exits 1: a missing file, bad JSON, a missing or extra field, a value outside its enum, a harness in two profiles, an `item_match` that is not a jq filter, a `process_match` that is not an extended regex, a count of default profiles other than one, or a kind its other fields contradict (a harness type with no harness or an `item_match`, a mode with a harness or no `item_match`, an agent-run type with either, a default that is not a harness type). It does not check that a harness exists in `harnesses.json`: the harness-map test does, where the private overlay is present.
+- `fleet-dispatch store run-type-of --run-types <file> --harnesses <map> <agent>` prints the type that watches an agent: its own, else its launcher's in the harness map (the default type for none). An agent no type takes, or a file that fails its check, is an error, never an empty answer. fleet-dispatch's `run_types_ok` (lib/core.sh) runs the check once per change of the file; `run_label` (lib/settle.sh) names a run by `run-type-of`.
+- fleet `src/runtypes/mod.rs` reads the modes (canary, trainee): the mode an item is by its `item_match`, the type a judge owns (`judged_by`) and the ends a type lists in `outside_ends`, and a harness's `end_classifier` for fleet-dispatch's item-end. `ready_probe` is read natively by `fleet-dispatch harness-ready` (fleet `src/dispatch/ready.rs`); `liveness` and `process_match` are read by the crate (`RunTypes::liveness`, `process_match`). Bench uses `store mode-annotate` for the models stream: Rust looks up each mode independently, jq evaluates its configured `item_match`, and a missing mode or failed expression fails the bench read.
 
 ## Keying a run
 
@@ -41,7 +41,7 @@ The file holds names and enums only. A route that needs a key stays in `harnesse
 
 ## Adding a run type
 
-One entry in `.config/fleet-dispatch/run-types.json`, which `run_types_check` validates:
+One entry in `.config/fleet-dispatch/run-types.json`, which `store run-types-check` validates:
 
 1. Name it, give it every schema field (the loader refuses a missing or extra one), and list the `harnesses.json` keys it takes under `harnesses` (a mode lists none and an `item_match` instead). A harness new to the map goes in the `harnesses` list of the type it behaves like, or in a new type.
 2. How it ends and is scored: `end_classifier`, `outside_ends` and `judged_by` (ar-3981). No code edit.
