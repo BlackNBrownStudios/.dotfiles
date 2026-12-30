@@ -25,7 +25,9 @@ mod settle;
 pub use settle::*;
 
 mod filing;
+mod inbox_line;
 pub use filing::*;
+pub(crate) use inbox_line::*;
 
 mod inbox_verbs;
 pub use inbox_verbs::*;
