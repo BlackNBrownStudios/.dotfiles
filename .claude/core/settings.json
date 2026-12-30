@@ -1,6 +1,6 @@
 {
   "cleanupPeriodDays": 365,
-  "bashOutputMaxChars": 12000,
+  "bashOutputMaxChars": 6000,
   "env": {
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
