@@ -566,7 +566,10 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{tl}");
     assert_timeline_gaps(tl);
     assert!(line(&s, "merged ").contains("abcdef1234"), "{s}");
-    assert!(!s.contains("in state "), "the detail replaces the table\n{s}");
+    assert!(
+        !s.contains("in state "),
+        "the detail replaces the table\n{s}"
+    );
     assert!(
         !s.contains("HISTORY"),
         "a history not asked for draws nothing\n{s}"
