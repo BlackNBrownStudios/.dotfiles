@@ -37,11 +37,16 @@ pub(crate) const OPS: &Ops = &[
             w(1, "the session")?,
             w(2, "the item's state")?,
         );
-        let end = c.flag("--end").unwrap_or("");
-        let Some(max) = fix_tries("takeover-branch") else {
+        let (end, it) = (c.flag("--end").unwrap_or(""), item(c)?);
+        if pushed(&it).is_none() {
             return Ok(verdict(false));
+        }
+        // A conf that does not read leaves the item as it was, as a move made meanwhile does: the next pass
+        // tries again, where a fail would end work it may still take over.
+        let Some(max) = fix_tries("takeover-branch") else {
+            return Ok(text_out(""));
         };
-        Ok(match takeover_branch(slug, sess, &item(c)?, st, end, max) {
+        Ok(match takeover_branch(slug, sess, &it, st, end, max) {
             Some(said) => text_out(&said.unwrap_or_default()),
             None => verdict(false),
         })

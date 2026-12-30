@@ -622,8 +622,8 @@ item_with_branch_pr() {
 }
 
 # takeover_branch <slug> <session> <item json> <state> [--end <why>] -> 0 once the item went back to queued/ to
-# resume the work its session pushed to a branch its trunk lacks (fleet src/dispatch/takeover.rs); 1 and the item
-# fails as before when there is nothing to take over.
+# resume the work its session pushed to a branch its trunk lacks (fleet src/dispatch/takeover.rs), or was left as
+# it was (moved meanwhile, or dispatch.conf did not read); 1 and the item fails as before when there is nothing to take over.
 takeover_branch() { dispatch_store takeover-branch "${@:5}" -- "$1" "$2" "$4" <<<"$3"; }
 
 # settle_sessionless <slug> <started> -- a started item recording no session, tmux or Claude: nothing
