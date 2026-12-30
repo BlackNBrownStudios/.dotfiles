@@ -6,8 +6,8 @@
 //! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
-//! The first two print what the closer did with the row as `closers::tell` does, so the bash calls them through
-//! settle.sh `settled`.
+//! The first two print what the closer did with the row as `closers::tell` does, and a stuck row goes to
+//! stuck.rs reap_stuck.
 
 use super::closers::{self, close_row, tell, Did};
 use super::op::{item, text_out, Ops};

@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: the pre-merge gates: a red watch item, the validate review (verdict, status, tier 3 share), workflow PRs and hold scopes.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 39 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 

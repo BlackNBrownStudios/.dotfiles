@@ -77,6 +77,8 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
         why: &why,
         context: &context,
         resume: &resume,
+        task: "",
+        blocker: "",
         question: &question,
     });
     match posted {

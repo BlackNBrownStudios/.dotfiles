@@ -94,14 +94,20 @@ fn active_items(c: &Call) -> Result<i32, String> {
 
 /// Why kept: every gate of a pass, once a candidate, read the whole record again (ar-10092).
 fn chain_record(c: &Call) -> Result<i32, String> {
-    let ingest = Path::new(need(c, "--ingest")?);
+    Ok(answer(record(need(c, "--scratch")?, need(c, "--ingest")?)))
+}
+
+/// The chain record (`notes log --days 2 --json`), kept in `scratch` while the notes ingest at
+/// `ingest` is unchanged: its rc and text.
+pub(super) fn record(scratch: &str, ingest: &str) -> (i32, String) {
+    let ingest = Path::new(ingest);
     let key = std::fs::metadata(ingest)
         .ok()
         .and_then(|m| Some(format!("{}.{}.{}", m.ino(), m.size(), stamp(ingest)?)));
-    Ok(answer(cached(need(c, "--scratch")?, "log", key, || {
+    cached(scratch, "log", key, || {
         let r = sys::read(&["notes", "log", "--days", "2", "--json"], None);
         (r.code, r.out)
-    })))
+    })
 }
 
 fn word(s: &str) -> bool {

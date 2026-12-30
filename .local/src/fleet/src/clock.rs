@@ -421,7 +421,7 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let b = s.as_bytes();
     let mut at = 0;
     let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
-        while b.get(at).copied().is_some_and(agent_core::pick::blank) {
+        while b.get(at).copied().is_some_and(crate::text::blank) {
             at += 1;
         }
         let start = at;

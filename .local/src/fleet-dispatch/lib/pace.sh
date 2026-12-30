@@ -8,12 +8,21 @@ state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"
 # live_held <dispatch|other> -> "<project>/<area> <weight>[ <host>]" for each running queue item whose session is
 # alive and that holds units or load (fleet src/dispatch/live.rs, which says which). The sessions a pass asked already
 # (SESSION_SNAP) go along, so a worker's is asked once; outside a pass there are none and each worker row costs one ssh.
-live_held() {
+live_held() { local LIVE_FLAGS; live_store_flags; item_sessions | with_roster dispatch_store live-held --runner "$1" "${LIVE_FLAGS[@]}"; return 0; }
+# live_store_flags -- LIVE_FLAGS, the flags live-held reads besides --runner, with the sessions a pass asked already (SESSION_SNAP).
+live_store_flags() {
   local key snap=''
   for key in "${!SESSION_SNAP[@]}"; do snap+="$key ${SESSION_SNAP[$key]}"$'\n'; done
-  item_sessions | with_roster dispatch_store live-held --runner "$1" --parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" \
-    --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap"
-  return 0
+  LIVE_FLAGS=(--parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES"
+    --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap"); }
+
+# headroom_store <op> [args] -- a headroom op (fleet src/dispatch/headroom.rs, which says what each answers) over the pass's
+# machine table (place_store) and this shell's settings: the load ops', live-held's, the level and the snapshot.
+headroom_store() { local LIVE_FLAGS; live_store_flags
+  place_store "$1" --cores "$(pace_cores)" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --max "$MAX_LOAD" \
+    --settle-min "$WAKE_SETTLE_MIN" --fresh 0 --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" --cpus "$DISPATCH_CPUS_ALLOWED" \
+    --samples "$DISPATCH_CPU_SAMPLES" "${LIVE_FLAGS[@]}" --level "$LEVEL" --scratch "${SCRATCH:-}" --ingest "$NOTES_INGEST" \
+    --headroom "$HEADROOM" --starved-min "$DISPATCH_STARVED_MIN" --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" "${@:2}"
 }
 
 # live_runs -> the runs this runner started itself: what its run units are held by.
@@ -199,10 +208,6 @@ acct_room() {
   return 1
 }
 
-# live_hand -> as live_runs, the live items a run slot does not hold: any `by` but dispatch (a hand start, a resume, a
-# --running record with no origin). They add load, which the gate reads, but no run slot.
-live_hand() { live_held other; }
-
 # short_floor_start <item json lines> <room> <why> -- start the short items among them (`store short-item`) past
 # <why>, the gates that held the pass, once nothing but the weekly pace holds them (short_floor_open);
 # the hold stands (start_item). Rc FLOOR_SHUT when there is no room, none is short or another gate holds.
@@ -226,7 +231,7 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 # recent starts (record_read; one it cannot read is `unread`, which the op fails closed on).
 load_read() {
   local log='' record=ok
-  [ "$1" = pace-load ] || log=$(record_read) || record=unread
+  log=$(record_read) || record=unread
   # --fresh: the starts no event records yet, a dry run's would-starts and `pend`; --lands: this reap's land units (load.rs land_epochs).
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
@@ -235,8 +240,6 @@ load_read() {
     --cpus "$DISPATCH_CPUS_ALLOWED" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --samples "$DISPATCH_CPU_SAMPLES" \
     --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" --lands "$(for u in ${LAND_STARTED[@]+"${!LAND_STARTED[@]}"}; do printf '%s=%s ' "$u" "${LAND_STARTED[$u]}"; done)" <<<"$log"
 }
-pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <cores>" the reading does not show yet
-pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy> <load15>", the load this machine's pace judges
 # held_on <cmd> <op> [args] -- run a store read a start is held on, and say a hold when it fails: new bash over an old
 # binary exits 64 with no output (the store path skips the build check), which every caller would read as open.
 held_on() { "$@" || echo "held: store $2 failed, so this gate cannot be read"; }
@@ -249,7 +252,7 @@ pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || e
 
 # machine_here_why -> machine_why while no fleet worker takes a session (remote_open), else nothing:
 # this machine's own pace holds only a start here, so while a worker takes one the pass goes on and
-# pick_item places each item on whichever is open (place_host). gate reads it, and so does the
+# pick_item places each item on whichever is open (pick.rs). gate reads it, and so does the
 # trainee floor for its claude starts (trainee_floor_start), whose own gate skips it.
 machine_here_why() {
   local mach
@@ -273,9 +276,6 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # The lease each item's start needs (fleet src/dispatch/lease.rs): the fleet lease holder for a needs:lease item, the
 # tools lease holder for one that needs the cluster login, ssh-es to a fleet-client-only host (no fleet worker is one:
 # hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
-# lease_causes <item json> -> the causes that tie it, a line each; rc 1 with none.
-lease_causes() { route_store lease-causes <<<"$1"; }
-lease_item() { lease_causes "$1" >/dev/null; }   # <item json>
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
 lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 
@@ -283,14 +283,15 @@ lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 # nothing (route.rs workflow_scope_why). Most items name no such tag, so one is not asked about.
 workflow_scope_why() { [[ $1 != *needs:workflow-scope* ]] || PLACE_ITEM=$1 held_on place_store workflow-scope-why --host "${2:-}"; }
 
-# load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): why the gateway cannot serve a
+# load_gateway_down -- GATEWAY_DOWN and CLUSTER_WORDS (cluster_words, which pick_item holds cluster work on), read once
+# a pass (cmd_run clears GATEWAY_READ). GATEWAY_DOWN: why the gateway cannot serve a
 # run while the cluster is red or unreadable, else nothing (fleet src/dispatch/marks.rs). A start that spends the
 # gateway waits on it (floor_gate, route).
 load_gateway_down() {
   local infra
   [ "${GATEWAY_READ:-0}" = 1 ] && return 0
   GATEWAY_READ=1 GATEWAY_DOWN=''
-  infra=$(cluster_words); [ -n "$infra" ] || return 0
+  infra=$(cluster_words); CLUSTER_WORDS=$infra; [ -n "$infra" ] || return 0
   GATEWAY_DOWN=$(held_on dispatch_store gateway-why --harnesses "$HARNESSES"); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
 }
 

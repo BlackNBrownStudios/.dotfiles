@@ -92,7 +92,14 @@ class() { jq -r .class <<< "$output"; }
   assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
   assert_equal "$(class)" ok
   local want
-  want="<b>Projects</b>  2 in flight, 7 total
+  want="<b>Board</b>  0 open agent rows, 0 not started; 0 human
+<tt>  ready$(sp 14)0
+  blocked$(sp 12)0
+  scheduled$(sp 10)0
+  started$(sp 12)0
+  epics$(sp 14)0</tt>
+
+<b>Projects</b>  2 in flight, 7 total
 
 <tt>web   <span color=\"$G\">2 running</span>  <span color=\"$Y\">1 waiting</span>  <span color=\"$G\">on track</span> 21/60 due 11-22
   dispatch 1, <span color=\"$D\">no epic 1</span>
@@ -100,14 +107,7 @@ game$(sp 13)<span color=\"$Y\">1 waiting</span>
 shop$(sp 24)<span color=\"$R\">late</span> 130/250 due 11-22
 zeta$(sp 24)<span color=\"$D\">parked</span> 1/10 due 11-22
 ship$(sp 24)<span color=\"$R\">late</span> no window
-Not running: done, base</tt>
-
-<b>Board</b>  0 open agent rows, 0 not started; 0 human
-<tt>  ready$(sp 14)0
-  blocked$(sp 12)0
-  scheduled$(sp 10)0
-  started$(sp 12)0
-  epics$(sp 14)0</tt>"
+Not running: done, base</tt>"
   assert_equal "$(jq -r .tooltip <<< "$output")" "$want"
   # NEGATIVE CONTROL: a project in flow says no state and no window; only the late one with no
   # window says it, as the cause.
@@ -136,7 +136,7 @@ Not running: done, base</tt>
   jq '.figures = {projects_in_flight: 7, projects_headline: 30, projects_sprints: 0}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line --index 0 "<b>Projects</b>  7 in flight, 30 total"
+  assert_line "<b>Projects</b>  7 in flight, 30 total"
 }
 
 @test "hub's errors show amber on the hover and the chip turns warn; the counts it then has no figure for read ? and -" {
@@ -149,7 +149,7 @@ Not running: done, base</tt>
   L="#123456"
   assert_equal "$(text)" "$ICON $(counts 0 0 0 0)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line --index 0 "<b>Projects</b>  - in flight, - total"
+  assert_line "<b>Projects</b>  - in flight, - total"
   assert_line "  shop  v1 4/15  <span color=\"$D\">-</span>"
   assert_output --partial "<span color=\"$Y\">error: agent-queue list: gone</span>"
   assert_output --partial "shop  <span color=\"$G\">1 running</span>  <span color=\"$D\">-</span> 13/25 due 11-22"
@@ -240,7 +240,9 @@ Not running: done, base</tt>
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts 0 79 18 90)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  182 open agent rows, 99 not started; 90 human"
+  # The dropdown opens on the counts the bar shows, above the fold; the open rows close it.
+  assert_line --index 0 "<b>Board</b>  182 open agent rows, 99 not started; 90 human"
+  assert_equal "$(grep -o '^<b>[A-Za-z ]*' <<< "$output" | tr '\n' ' ')" "<b>Board <b>Projects <b>Open rows "
   assert_line "<tt>  ready$(sp 14)0"
   assert_line "  blocked$(sp 11)79"
   assert_line "      53  waiting on your answer"
@@ -291,5 +293,6 @@ Not running: done, base</tt>
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
   assert_line "<b>Board</b>  ? open agent rows, ? not started; ? human"
   refute_output --partial "ORG"
+  refute_output --partial "Open rows"
   refute_output --partial "7d:"
 }

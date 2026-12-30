@@ -248,11 +248,13 @@ LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >>
 '
 # fleet-dispatch runs agent-queue's and claude-acct's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to
 # the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
+# Its asks post through $AGENT_ASK (ask/forqueue.rs), so a stubbed agent-ask is that program too.
 stub() {
   stub_bin "$1" "$2"
   case "$1" in agent-queue | claude-acct)
     export FLEET_TOOL_STUBS="$SANDBOX/tool-stubs"; mkdir -p "$FLEET_TOOL_STUBS"
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; stub_mode "$FLEET_TOOL_STUBS/$1" ;;
+  agent-ask) export AGENT_ASK="$SANDBOX/bin/agent-ask" ;;
   esac
 }
 # stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is

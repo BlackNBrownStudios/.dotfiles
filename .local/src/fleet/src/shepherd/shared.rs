@@ -18,7 +18,7 @@ use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::json::{values, Value};
 use crate::queue;
-use agent_core::pick::code::ident;
+use crate::text::ident;
 use std::path::PathBuf;
 
 /// Whether `name` stands in `text` as a word: no word character or dot before it, no word

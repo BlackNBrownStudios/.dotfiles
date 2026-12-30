@@ -70,7 +70,7 @@ pub const REAP_WATCH_WAIT_S: i64 = 30;
 /// default here ([`setting`]), so a native start reads the same value the bash entry does.
 pub const SETTINGS: &[(&str, &str)] = &[
     // Projects whose work runs on the home cluster: only their items wait while the cluster is red or
-    // unreadable (`fleet-shepherd infra`; `store cluster-item`, pick_item, lease.rs). On 2026-11-23 a
+    // unreadable (`fleet-shepherd infra`; `cluster_item` in pace.rs, pick.rs, lease.rs). On 2026-11-23 a
     // failing cluster-janitor watch turned the k3s domain red twice for 15 minutes and the machine-wide
     // gate held every start, Unity included.
     ("DISPATCH_CLUSTER_PROJECTS", "home-config"),

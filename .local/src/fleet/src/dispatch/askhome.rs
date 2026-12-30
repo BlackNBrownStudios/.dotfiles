@@ -5,7 +5,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! ask-home --tag T --state S --why W SLUG   where the item on stdin went; exit 1 when neither took it (settle.sh ask_home)
 //! queue-on-ask --tags TAGS --tag T --state S SLUG   exit 0 once the item waits queued on the ask (asks.sh queue_on_ask)
-//! reap-ask-held --hours H        send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, for settle.sh `settled` (settle.sh reap_ask_held)
+//! reap-ask-held --hours H        send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, (stuck.rs reap_stuck) (settle.sh reap_ask_held)
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
@@ -50,9 +50,9 @@ pub(crate) const OPS: &Ops = &[
 const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued,held"];
 
 /// The ask an item waits on, and the state the item was read in: a move is made only from that state.
-struct Wait<'a> {
-    tag: &'a str,
-    state: &'a str,
+pub(super) struct Wait<'a> {
+    pub(super) tag: &'a str,
+    pub(super) state: &'a str,
 }
 
 impl Wait<'_> {
@@ -66,7 +66,7 @@ impl Wait<'_> {
 /// `#ask/<id>[/<option>...]`, its PR, pushed branch or salvage kept on the returned item, which the
 /// row's promote reopens (ar-11992); else it is queued on the ask. None when neither took it, or when
 /// the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
-fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
+pub(super) fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
     let ask = wait.ask();
     if row_carries(it) {
         let gate = format!("ask:{}", wait.tag);
@@ -116,7 +116,7 @@ fn row_carries(it: &Value) -> bool {
 /// nothing held on a pending ask, and the answer releases it. False, the tag taken off again, when the
 /// move was refused (the item left its state meanwhile). Its cause is blocked, so the run files unrated:
 /// a wait on the human is no model's redo. The pipeline's ask loop matches the why on the ledger line.
-fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
+pub(super) fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
     let set = |tags: &str| {
         let tags = format!("tags={tags}");
         sys::call_ran(sys::queue(&["set", slug, &tags])).ok()

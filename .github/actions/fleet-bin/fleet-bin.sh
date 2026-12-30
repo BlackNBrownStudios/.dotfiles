@@ -59,7 +59,6 @@ inputs() {
 .local/lib/plan-phases.sh
 .local/lib/pr-ci.sh
 .local/lib/scratch.sh
-.local/lib/test-pick.sh
 .local/lib/triage-routes.sh
 .local/src/Cargo.lock
 .local/src/Cargo.toml

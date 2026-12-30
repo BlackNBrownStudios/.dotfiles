@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue sessions: --running records, mine, claim, start at add, a tmux session and an account on an item.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 21 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 

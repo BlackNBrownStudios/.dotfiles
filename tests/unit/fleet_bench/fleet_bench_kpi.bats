@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, the KPIs (lib/kpi.sh): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
+# fleet-bench, the KPIs (src/bench/native/kpi_run.rs): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 38 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -485,7 +484,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_failure 2
 }
 
-@test "kpi --vitals: the default list names only keys kpi_json carries, four questions" {
+@test "kpi --vitals: the default list names only keys the kpi object carries, four questions" {
   kpi_setup; kpi_fixture
   run "$SUBJECT" kpi --json
   local all=$output
@@ -615,11 +614,10 @@ STUB
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
   # the scorecard section names an unreadable queue only for that; another failure shows its own error
-  source "$SUBJECT_SRC"
-  BENCH_DONE_ITEMS_CMD=false run sizes_section "$T0"
+  run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" store scorecard-part --now "$T0" sizes
   assert_line '- sizes: ? (the done queue items are unreadable)'
   echo '"not an object"' >> "$ITEMS"
-  run sizes_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" sizes
   assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
   assert_line --partial 'a done item that is not an object'
 }
@@ -963,12 +961,12 @@ close_fixture() {
   printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
   close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
   printf '#!/usr/bin/env bash\ncase $1 in held|tenure) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
-  # ar-10106 hops a plain kpi --json to the holder (fleet_bench_kept.bats); this test is this machine's own read, the one
+  # ar-10106 hops a plain kpi --json to the holder (src/bench/native/kept_run.rs tests); this test is this machine's own read, the one
   # --check and a kept refresh take, so no verb hops here (an empty value would take the := default)
   export FLEET_LEASE=lease-off BENCH_HOP_VERBS=none
   # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
   # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON. A plain or --json read off
-  # the holder is the holder's kept answer over ssh (kept_hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
+  # the holder is the holder's kept answer over ssh (kept_run.rs hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
   BENCH_HOLDER_HOP=1 run --separate-stderr "$SUBJECT" kpi --json
   assert_success
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
