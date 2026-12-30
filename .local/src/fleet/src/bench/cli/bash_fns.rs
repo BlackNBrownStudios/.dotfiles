@@ -146,7 +146,7 @@ fn local_figures(c: &Call) -> Result<(), Fail> {
     flags_only(c, &f)?;
     let doctor = lossy(need(c, "--doctor")?);
     let stock = lossy(need(c, "--stock")?);
-    let dups = chain::dups(need(c, "--dups-cmd")?);
+    let dups = chain::command_text(need(c, "--dups-cmd")?);
     print(&chain::local_figures(&Local {
         t: whole(c, "--now")?,
         doctor: doctor.as_deref(),

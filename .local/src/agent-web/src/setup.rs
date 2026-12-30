@@ -29,9 +29,14 @@ const WIDGETS: &[(&str, &str)] = &[
     ("Trader", "trader"),
 ];
 
+/// A viewer (`AGENT_WEB_VIEWERS`) gets a 403: the page shows the widget key, which opens the push
+/// routes' writes.
 pub async fn page(State(s): State<Shared>, headers: HeaderMap) -> Response {
-    let signed_in = crate::signed_in(&s, &headers).is_some();
-    show(signed_in, s.oauth.base(), &auth::widget_token_path())
+    let role = crate::session(&s, &headers).map(|(_, role)| role);
+    if role == Some(auth::Role::Viewer) {
+        return (StatusCode::FORBIDDEN, "this sign-in is read-only").into_response();
+    }
+    show(role.is_some(), s.oauth.base(), &auth::widget_token_path())
 }
 
 /// A signed-out visit goes to `/`, the sign-in page with the Forgejo button and the key form,

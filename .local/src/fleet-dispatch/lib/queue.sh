@@ -2,16 +2,10 @@
 # fleet-dispatch lib/queue.sh: Picks which queue items a pass starts, in order, and the per-item start.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# runs_now <item json> -- the item is urgent or a fresh ask (ASK_JQ).
-runs_now() {
-  # bounded: an epoch second or a count; a numeric setting
-  jq -e --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ runs_now(\$now; \$h)" <<<"$1" >/dev/null 2>&1
-}
-
 # pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
 # items the human placed (`agent-queue place`, a `pos:` number, in pos order, as agent-queue's own order puts them,
 # so a drag or a move up or down is what a pass's starts follow, ar-8544), then the human's urgent items and fresh asks that
-# are not red (runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
+# are not red (runnow.rs runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
 # `cause:` tag a red session handed it, fix-red section 6), then the ready urgent or high chain successors
 # (chain_high: a plan's next phase, a validate item), then the short items
 # (`store short-item`), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
@@ -29,20 +23,7 @@ pass_order() {
     || { say "pass_order: the queue items could not be read, so they start in queue order"; printf '%s\n' "$1"; }
 }
 
-# runs_now_label <item json> -> "urgent" or "ask", the word the run log names it by.
-runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgent; else echo ask; fi; }
-
 lane_cached() { route_store lane-cached "$1"; }   # <slug> (held.rs lane_cached)
-
-# lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
-# the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
-# unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
-lane_cache() {
-  local d; d=$(date +%F); mkdir -p "$DIR"; route_store lane-cache-sync   # re-keys the cache to lanes.yaml and harnesses.json now, dropping verdicts made under others
-  # bounded: a 0 or 1 flag
-  { awk -F'\t' -v d="$d" -v s="$1" '$1 == "#key" || ($1 == d && $2 != s)' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
-    mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
-}
 
 # run_queue <item json lines> <room> -- start up to <room> queued items nothing holds. The machine-wide
 # gates are asked once: presence is none of them, and a board-filled item starts under them as the
@@ -154,18 +135,18 @@ claude_only_of() { route_store claude-only-items --cache "$LANE_CACHE" --ttl "$L
 # routes each item once more, as it asks model-lane again.
 claude_only_skip() {
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
-  local drop k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
+  local drop k it pl e left rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
   local -a keep=()
   drop=$(claude_only_of "$items")
   [ -n "$drop" ] || return 0
   acct_room || rc=$?
   [ "$rc" = 1 ] || return 0
-  items=$(jq -c --slurpfile d <(printf '%s\n' "$drop") 'select(.slug as $s | any($d[]; .slug == $s) | not)' <<<"$items")
+  left=$(dispatch_store item-without --items-file <(printf '%s\n' "$drop") <<<"$items") || { say "claude_only_skip: item-without failed, every item stays queued"; return 0; }
+  items=$left
   k=$(grep -c . <<<"$drop")
   # Only the items not stamped "room" yet: item_skip's own read is a process an item.
   while IFS= read -r it; do item_skip "$it" room; done < <(
-    jq -c --slurpfile st <(awk -F'\t' '$2 == "room" { print $1 }' "$ITEM_SKIPS" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))') \
-      'select(.slug as $s | any($st[0][]; . == $s) | not)' <<<"$drop")
+    dispatch_store item-without --slugs-file <(awk -F'\t' '$2 == "room" { print $1 }' "$ITEM_SKIPS" 2>/dev/null) <<<"$drop")
   pl=$([ "$k" = 1 ] || echo s)
   say "not routed: $k queue item$pl claude alone may run, as no account has room ($ACCT_WHY)"
   # One entry a pass: a pass's later start_items (the fill's) replaces an earlier one's.
@@ -204,7 +185,7 @@ start_round_pick() {
 
 # round_picks -- start_round_pick's picks, in the round it opened. A later pick reads only its pool, the items behind the last pick and the one it reserved units for (PICK_RESERVED): pick_item takes the first item nothing holds, and a round only takes units, slots and account room until it launches, so each item ahead of a pick stays held until the next round reads them all again; with nothing pending, the pick that ends the round reads every item, so pick_stop names them all. Why: each pick re-read every held item, so an 11-pick round spent 463 s picking (round-steps pick p90 166 s, 2026-12-23, ar-11624).
 round_picks() {
-  local START_PENDING=0 rc i PICK_ACCT_ROWS='' pool=$items
+  local START_PENDING=0 rc i picked_slug left PICK_ACCT_ROWS='' pool=$items
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-} CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}   # base: the round's inputs
@@ -225,8 +206,11 @@ round_picks() {
       fi
       { [ "${pool:-$items}" != "$items" ] && pick_item "$items"; } || { pick_stop; return 1; }   # a pool's failed pick reads every item first
     fi
-    items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
-    pool=$(jq -sc --arg s "$(jq -r .slug <<<"$PICKED")" --arg r "$(jq -r '.slug // ""' <<<"${PICK_RESERVED:-null}")" '(map(.slug) | index($s)) as $k | to_entries[] | select(.value.slug != $s and ($k == null or .key > $k or .value.slug == $r)) | .value' <<<"$pool")
+    picked_slug=$(jq -r .slug <<<"$PICKED")
+    # a store op that fails (an older binary, a refused call) says so and ends the round: no silent empty queue
+    left=$(dispatch_store item-without --slug "$picked_slug" <<<"$items") || { say "round_picks: item-without failed, the round ends"; return 0; }
+    pool=$(dispatch_store round-pool --pick "$picked_slug" --reserved "$(jq -r '.slug // ""' <<<"${PICK_RESERVED:-null}")" <<<"$pool") || { say "round_picks: round-pool failed, the round ends"; return 0; }
+    items=$left
     i=${#r_it[@]}
     start_item_prep "$PICKED" "$i"; rc=$?
     [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
@@ -618,17 +602,17 @@ start_item_prep() {
   # Today's verdict for an item no source could take, or no machine could place, skips it without asking model-lane
   # again; route_place moves it first when a worker now runs its harness, so a login this machine lacks never drops it
   # (ar-11070). A start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
-  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
+  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip); a verdict no source could take is cached for the day (held.rs lane_cached_put).
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
     # The trainee floor's route reads only the floor's harness, so it leaves the flag as it is.
-    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
+    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$cached"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
     # A broken router is not a fact about the item: the next pass asks again.
     PLACE_HOST=${r_host[i]} route_place "$it" "$verdict" || rrc=$?
-    [ "$rrc" = 0 ] || [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$(( rrc == 2 ))"
+    [ "$rrc" = 0 ] || [ -z "$verdict" ] || route_store lane-cache "$slug" "$(( rrc == 2 ))" <<<"$verdict"   # held.rs lane_cached_put
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
     say "queue item $slug has no source with room it may run on: $ROUTE_WHY"
@@ -651,7 +635,7 @@ prep_floor() {
       floor=" on the trainee floor: a batch review of the waiting trainee diffs"
       [ -z "$(jq -r '.pr_owner // ""' <<<"$it")" ] || floor=" on the trainee floor: the $(jq -r .pr_owner <<<"$it") session of a trainee's PR"
     elif human_floor_open; then
-      floor=" on the human floor, past the weekly pace: $([ "$(runs_now_label "$it")" = urgent ] && echo "urgent from the human" || echo "the human's ask")"
+      floor=" on the human floor, past the weekly pace: $([ "$(dispatch_store run-now-label <<<"$it")" = urgent ] && echo "urgent from the human" || echo "the human's ask")"
       [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || floor=" on the human floor, past the weekly pace: a ready phase of a plan the human approved"
     elif short_floor_open && [ "$ACCT_PAST_PACE" = 1 ]; then
       floor=" on the class floor, past the weekly pace: its class is under its classes.json min_live"

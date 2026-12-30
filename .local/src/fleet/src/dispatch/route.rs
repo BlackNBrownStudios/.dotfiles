@@ -9,7 +9,7 @@
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
-//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
+//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try, 3 when no pass could place it: the op then files its ask (stuck.rs refused_ask)
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 //! room-fits --room N --before N
 //!     `<fits> <runnable>`: the queued items nothing holds (`var queue`) and the starts up to room N they make now; fits is null when
@@ -142,7 +142,7 @@ impl Placer {
     pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
-        if tied && self.lease.host(it).unwrap_or_default().is_empty() {
+        if tied && self.lease.host().unwrap_or_default().is_empty() {
             return None;
         }
         // A red stays here, unless another machine holds the lease it needs: its session found it
@@ -229,7 +229,7 @@ impl Placer {
         let ties = self.lease.ties(&self.it);
         let holder = match ties.causes.is_empty() {
             true => String::new(),
-            false => self.lease.host(&self.it).unwrap_or_default(),
+            false => self.lease.host().unwrap_or_default(),
         };
         let wants = |row: &Value| {
             let named = row.at("first").items();
@@ -335,7 +335,7 @@ impl Placer {
         let routed = self.router.route(&self.it, verdict, &self.pass);
         if routed.ok.is_empty() {
             return Placed {
-                rc: if routed.claude_only { 2 } else { 1 },
+                rc: routed.rc(),
                 why: routed.why,
                 ..Placed::default()
             };
@@ -531,6 +531,10 @@ pub(crate) const OPS: &Ops = &[
         let verdict = c.flag("--verdict").and_then(json::parse);
         let verdict = verdict.unwrap_or(Value::Null);
         let got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
+        if got.rc == 3 {
+            // An item no pass starts goes back to its row behind one ask; a start that cannot park it skips it as before.
+            super::stuck::refused_ask(&p.slug, &got.why);
+        }
         let Placed {
             rc,
             harness,

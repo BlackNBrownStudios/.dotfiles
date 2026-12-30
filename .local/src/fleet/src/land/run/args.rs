@@ -283,22 +283,6 @@ impl Land {
     }
 }
 
-/// One tier-3 item in how many waits on a fresh review: REVIEW_SHARE, or the env's for a test.
-// mechanism: a sampling rate for the second-agent review, never changed while it was a setting; a change is a PR (P4, ar-11760)
-const REVIEW_SHARE: &str = "10";
-
-/// `REVIEW_SHARE`, or `AGENT_LAND_REVIEW_SHARE` when set.
-pub(super) fn review_share() -> Result<String, String> {
-    let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
-        s if s.is_empty() => REVIEW_SHARE.to_string(),
-        s => s,
-    };
-    if !digits(&share) || share.starts_with('0') {
-        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE)"));
-    }
-    Ok(share)
-}
-
 /// The landing's fixed facts: where its tools, its plans and the two dotfiles repos are.
 pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
     let bin = crate::front::local()?.join("bin").display().to_string();

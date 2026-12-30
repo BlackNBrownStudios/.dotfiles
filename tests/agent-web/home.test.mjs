@@ -132,7 +132,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   assert.match(html, /id="home-need-q" data-tsearch placeholder="search, or kind:ask project:dotfiles -kind:red"/);
   // The kinds are one chip row, not tiles: the kind column already says each row's, so a tile row would say the number twice.
   // The heading states the count, so the `all` chip draws none: the total shows once (ar-11804).
-  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">all<\/button><button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
+  assert.match(html, /<div class="seg fseg kb-scroll"><button class="on" data-ts="">all<\/button><button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
   assert.equal(html.slice(0, html.indexOf('id="home-need-body"')).match(/<span class="n">2<\/span>/g).length, 1, "the Needs-you count shows once above the table");
   assert.doesNotMatch(html, /id="home-need-tiles"><div class="kb-tiles/);
   assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);

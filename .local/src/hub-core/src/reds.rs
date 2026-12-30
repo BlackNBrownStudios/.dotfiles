@@ -208,6 +208,7 @@ impl Row for Red {
     const FACETS: &'static [&'static str] = &["outcome", "project"];
     const LEAD: &'static str = "red";
     const GLANCE: &'static [&'static str] = &["outcome", "queued"];
+    const STATUS: &'static str = "outcome";
 
     fn val(&self, col: &str) -> Val {
         match col {

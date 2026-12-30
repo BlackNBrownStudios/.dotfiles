@@ -48,19 +48,24 @@ pub(super) enum Land {
     Not,
 }
 
+/// One GitHub-shaped ref and no split item. A two-PR item's pr is `o/r#N o2/r2#M`, which is_repo_ref reads as one ref.
+fn one_repo_ref(pr: &str, it: &Value) -> bool {
+    let split = key_text(it, "partial") + &key_text(it, "later_prs");
+    is_repo_ref(pr) && !pr.contains(char::is_whitespace) && split.is_empty()
+}
+
 /// headless_land: while the unit is active on this host, a later reap takes it here, so no lander starts
 /// on the PR it lands, even once its head moves (agent-land merging its base up). The unit gone with the
 /// stamp on this head (it ended without landing), or stamped on another host, which this host cannot read:
 /// Not, said in the log, and the lander requeue runs, so one headless try per head and no time limit. Also
-/// Not, with no start, for a Forgejo PR, a bare number or a split item (agent-land clones only GitHub; a
+/// Not, with no start, for a Forgejo PR, a bare number, a multi-ref pr or a split item (agent-land clones only GitHub; a
 /// split item's final landing is settle_partial's), a forge it cannot read, and when the stamp or the
 /// unit's start fails. The stamp goes first, so a started unit always has one. Held, it is Taken and says
 /// why in the log: the PR stays parked with no lander, and the next pass or green wake asks again. Under
 /// this machine's load with a worker open, Not with no stamp. settle_item also calls it for a handed-off
 /// item whose PR merged, `head` its merge commit: agent-land then only records, and it waits out the load.
 pub(super) fn headless_land(slug: &str, it: &Value, pr: &str, head: &str, held: &Held) -> Land {
-    let split = key_text(it, "partial") + &key_text(it, "later_prs");
-    if !is_repo_ref(pr) || !split.is_empty() {
+    if !one_repo_ref(pr, it) {
         return Land::Not;
     }
     // As pr_fj: 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read (never read as GitHub).
@@ -215,7 +220,16 @@ fn plan_words(args: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::plan_words;
+    use super::{one_repo_ref, plan_words};
+    use crate::json::Value;
+
+    #[test]
+    fn a_multi_ref_pr_is_not_one_repo_ref() {
+        let it = Value::obj(vec![]);
+        assert!(one_repo_ref("o/r#1", &it));
+        assert!(!one_repo_ref("o/r#1 o2/r2#2", &it));
+        assert!(!one_repo_ref("12", &it));
+    }
 
     #[test]
     fn plan_words_reads_the_quoted_phase_as_one_word() {

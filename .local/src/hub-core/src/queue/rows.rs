@@ -247,7 +247,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// The title leads; `#` is the start order, so a sort on it reads what starts next.
     const COLUMNS: &'static [&'static str] = &[
         "#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr",
-        "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci", "lands",
+        "row", "kind", "size", "acct", "mode", "plan", "session", "ci", "lands",
     ];
     /// `active` first, the view the table opens on: every item not done. Then the states in the
     /// table's own order, `stuck` (the running and on a PR rows the state cell names stuck: a
@@ -269,6 +269,7 @@ impl crate::table::Row for QueueRow<'_> {
     const FACETS: &'static [&'static str] = &["project", "priority"];
     const LEAD: &'static str = "title";
     const GLANCE: &'static [&'static str] = &["project", "state", "hold"];
+    const STATUS: &'static str = "state";
     const LEGEND: &'static [(&'static str, &'static str)] = crate::vocab::QUEUE;
 
     fn val(&self, col: &str) -> crate::table::Val {
@@ -289,7 +290,6 @@ impl crate::table::Row for QueueRow<'_> {
             "row" => text(i.board_row().map(|(_, id)| id)),
             "kind" => text(said(&i.kind)),
             "size" => text(said(&i.size)),
-            "pts" => i.points.map_or(Val::None, |n| Val::Num(f64::from(n))),
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),

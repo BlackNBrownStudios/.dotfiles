@@ -3,8 +3,8 @@
 #
 #   pr-files.sh <tier> <base>       prints, sorted, for the change from <base> (its merge-base with HEAD) to HEAD:
 #     unit, integ, ui   tests/broad.txt's <tier> files, the <tier> bats files the change edits (a deleted one is
-#                       left out), and tests/pins.txt's <tier> files for the paths it changes (a <dir>/ entry is
-#                       every bats file under it)
+#                       left out), and tests/pins.txt's <tier> files for the paths it changes (a <dir>/ key is every
+#                       path under it; a <dir>/ target is every bats file under it)
 #     rust              the crates the change reaches (tests/rust-changed.sh)
 #     notes             the unit and integ files above with a case that needs the notes binary (tests/needs.sh)
 #                       A tier with none prints nothing.
@@ -26,7 +26,7 @@ bats_set() {
   edited=$(git diff --name-only --no-renames --diff-filter=d "$base...HEAD" -- "tests/$1/*.bats")
   pinned=$(awk -v t="$1/" '
     NR == FNR { sub(/[[:space:]]+#.*/, ""); if ($0 !~ /^#/) for (i = 2; i <= NF; i++) if (index($i, t) == 1) p[$1] = p[$1] " tests/" $i; next }
-    $0 in p { print p[$0] }' tests/pins.txt - <<<"$changed" | tr ' ' '\n' | sed '/^$/d; s#/$#/*.bats#' | sort -u | xargs -r git ls-files --)
+    { for (k in p) if ($0 == k || (k ~ /\/$/ && index($0, k) == 1)) print p[k] }' tests/pins.txt - <<<"$changed" | tr ' ' '\n' | sed '/^$/d; s#/$#/*.bats#' | sort -u | xargs -r git ls-files --)
   { sed -n "s#^$1/[^ ]*#tests/&#; s/ .*//; /^tests/p" tests/broad.txt; echo "$edited"; echo "$pinned"; } |
     sed '/^$/d; s#^tests/##' | sort -u
 }

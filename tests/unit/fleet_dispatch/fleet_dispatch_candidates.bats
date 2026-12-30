@@ -214,7 +214,7 @@ load 'main'
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-3,sk-4,sk-6,sk-7,sk-8'
   # The fixture's title is the one project-stage-check files, so a reword there fails here.
-  grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
+  grep -qF 'chore(stage): meet the {t} stage standard' "$BATS_TEST_DIRNAME/../../../.local/src/fleet/src/stage_check/file/rollup.rs"
 }
 
 @test "candidates: a worker with no projects or only_tag is unlimited by them" {
@@ -876,7 +876,7 @@ load 'main'
 @test "row-state: every skip rule in the shipped policy maps to exactly one move (shape, sheet or gate)" {
   one_exit() {
     local r n bad=''
-    for r in $(judge_rules "$1"); do
+    for r in $(agent-core judge rules "$1"); do
       [ "$r" != fits ] && [ "$r" != legal-pr ] && [ "$r" != auth-pr ] || continue   # the dispatch rules: no skip, so no exit
       n=0
       [[ " $DISPATCH_PLAN_RULES " != *" $r "* ]] || n=$((n + 1))

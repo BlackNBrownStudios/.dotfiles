@@ -332,7 +332,7 @@ key score
 key script
 key section_id # the section id a site host files under (sites.rs)
 key seed
-key sel # the chart bar picked, a day key (view.rs)
+key sel # the chart bar picked, a day key (view.rs); the firing row opened, its key (alerts/page.rs)
 key server
 key services
 key set

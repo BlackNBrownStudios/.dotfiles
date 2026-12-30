@@ -1021,10 +1021,9 @@ impl App {
 
     /// The Schedules table's keys. Enter opens the row's pane, or an agentctl row's runner page,
     /// which already says all the pane would.
-    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` shows or folds the ok watches
-    /// (on Watches). On
-    /// Firing, the table's (/ f s S x; a new view shuts the opened row), j/k and the page keys
-    /// move its selection, Enter opens the row under it, `o` its fix PR, `i` its queue item; Esc
+    /// The Alerts tab's keys: Left/Right switch the inner tab, `w` opens Watches. On Firing, the
+    /// table's (/ f s S x; a new view shuts the opened row), j/k and the page keys move its
+    /// selection, Enter opens the row under the table, `o` its fix PR, `i` its queue item; Esc
     /// shuts the row, then clears the view, then is the global Esc. The other inner tabs scroll.
     pub(super) fn alerts_key(&mut self, k: KeyEvent) -> bool {
         if k.modifiers
@@ -1041,9 +1040,8 @@ impl App {
                 self.av.follow = true;
                 return true;
             }
-            // `w` shows or folds the ok watches, on Watches, which opens at its top.
+            // `w` opens Watches at its top.
             KeyCode::Char('w') if !typing => {
-                self.av.ok_watches = !self.av.ok_watches || self.av.on() != "watches";
                 self.av.inner = "watches";
                 self.scroll = 0;
                 self.av.follow = true;
