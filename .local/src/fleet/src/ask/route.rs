@@ -161,7 +161,8 @@ fn keys_of(env: &Env) -> Vec<String> {
 }
 
 /// A judged question held for the human under `knowledge` only because the option it recommends
-/// needs a person to act (`person_hold`, or the model's own call on an option the human runs): an
+/// is a person's act (`person_led`; `person_hold`, or the model's own call on an option the human
+/// runs): an
 /// action, whatever type the model named, so it is routed or refused as one, never asked
 /// (ar-12408: 8SimKG and YpKBkG, "you run the merge command now"; hW9gIb, "I ran both commands").
 /// An ask that carries `set:` is no action: the human's answer applies its setting.
@@ -169,7 +170,7 @@ fn person_action(ask: &Ask) -> bool {
     ask.get("judge") == "human"
         && ask.get("judge_rule") == "knowledge"
         && ask.get("set").replace('|', "").is_empty()
-        && super::judge::person_option_note(ask, ask.get("recommend")).is_some()
+        && super::judge::person_led(ask, ask.get("recommend"))
 }
 
 /// The ask is an action the human must do that no check refuses: a physical one, a credential
@@ -853,6 +854,10 @@ mod tests {
         assert!(!person_action(&ask(&format!(
             "{unjam}recommend: run\nset: pace.PACE_SLACK_PCT=0|\n"
         ))));
+        // a decision whose pick only names the human stays one
+        assert!(!person_action(&ask(
+            "options: a|b\noption_notes: 60s, so you can see fresh data|300s\nrecommend: a\n"
+        )));
         // another rule, or a call that is not the human's, is no knowledge hold
         let other = "judge: human\njudge_rule: external\n";
         assert!(!person_action(&Ask::parse(&format!(

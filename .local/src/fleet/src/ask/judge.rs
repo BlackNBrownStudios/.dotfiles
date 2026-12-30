@@ -703,46 +703,55 @@ const PERSON_ACT: [&str; 6] = [
     "i ran",
 ];
 
-/// Words that open a clause saying when, not what: a person word after one is a later act the
-/// option waits for, not one it asks ("the 51 stay marked running until you resume the fleet",
-/// ar-12408: rwtAzu was held for the human on that "you").
+/// Words that open a clause saying when, not what: a person word right after one is a later act
+/// the option waits for, not one it asks ("the 51 stay marked running until you resume the fleet",
+/// ar-12408: rwtAzu was held for the human on that "you"). Only that word is passed over, so "once
+/// CI is green, you merge it" still asks an act.
 const WHEN_WORDS: [&str; 8] = [
     "until", "once", "when", "whenever", "after", "before", "unless", "while",
 ];
 
 /// `word` stands in `hay` as a whole word, case folded (`grep -iw`).
 fn has_word(hay: &str, word: &str) -> bool {
-    !word.is_empty() && first_word_at(&hay.to_lowercase(), &word.to_lowercase()).is_some()
+    let (hay, word) = (hay.to_lowercase(), word.to_lowercase());
+    !word.is_empty() && word_at(&hay, &word).next().is_some()
 }
 
-/// `text` up to its first `WHEN_WORDS` word: the part that says what the option does.
-fn main_clause(text: &str) -> &str {
-    // ASCII lowercasing keeps byte offsets; any other text is read whole, erring toward the human
-    if !text.is_ascii() {
-        return text;
-    }
-    let lc = text.to_ascii_lowercase();
-    let cut = WHEN_WORDS
-        .iter()
-        .filter_map(|w| first_word_at(&lc, w))
-        .min()
-        .unwrap_or(text.len());
-    &text[..cut]
-}
-
-/// The byte offset of the first whole-word `word` in `hay`, both already case folded.
-fn first_word_at(hay: &str, word: &str) -> Option<usize> {
+/// The byte offsets of each whole-word `word` in `hay`, both already case folded.
+fn word_at<'a>(hay: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
     let edge = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
     hay.match_indices(word)
-        .find(|(i, m)| {
+        .filter(move |(i, m)| {
             edge(hay[..*i].chars().next_back()) && edge(hay[i + m.len()..].chars().next())
         })
         .map(|(i, _)| i)
 }
 
+/// A `PERSON_ACT` word stands in `text` with no `WHEN_WORDS` word right before it.
 fn person_act(text: &str) -> bool {
-    let main = main_clause(text);
-    PERSON_ACT.iter().any(|w| has_word(main, w))
+    let lc = text.to_lowercase();
+    PERSON_ACT.iter().any(|w| {
+        word_at(&lc, w).any(|i| {
+            let before = lc[..i].split_whitespace().next_back().unwrap_or("");
+            !WHEN_WORDS.contains(&before)
+        })
+    })
+}
+
+/// The meaning `choice` picks opens with a person's act ("you run ...", "I ran ...", "the human
+/// ...") or says it is done by hand: stricter than `person_option_note`, which also holds for a
+/// person word inside a clause ("60s, so you can see fresh data"). Post refuses or routes an ask
+/// on this one, so a decision that merely names the human is never cancelled (ar-12408).
+pub(crate) fn person_led(ask: &Ask, choice: &str) -> bool {
+    person_option_note(ask, choice).is_some_and(|note| {
+        let lc = note.trim().to_lowercase();
+        ["you ", "i ran", "the human "]
+            .iter()
+            .any(|p| lc.starts_with(p))
+            || ["by hand", "manually", "yourself"]
+                .iter()
+                .any(|w| has_word(&lc, w))
+    })
 }
 
 /// The meaning of what `choice` picks, when it says a person must act. `choice` is an option
@@ -903,7 +912,21 @@ mod tests {
         assert!(!person_act("merge it once you approve"));
         assert!(person_act("you merge it once checks pass"));
         assert!(person_act("wait a day, then you decide"));
-        assert!(!person_act("Untilled field, ok"));
+        // a leading or waiting when-clause still leaves the act the option asks
+        assert!(person_act("Once CI is green, you merge PR 21"));
+        assert!(person_act("After the checks pass you merge it"));
+        assert!(person_act("wait until CI is green, then you merge"));
+        assert!(person_act("Untilled field, you ok"));
+    }
+
+    #[test]
+    fn a_person_led_meaning_opens_with_the_act() {
+        let a = Ask::parse("options: a|b|c|d\noption_notes: you run the merge command now|I ran both commands|60s, so you can see fresh data|merge it by hand\n");
+        assert!(person_led(&a, "a"));
+        assert!(person_led(&a, "b"));
+        assert!(!person_led(&a, "c"));
+        assert!(person_led(&a, "d"));
+        assert!(person_option_note(&a, "c").is_some());
     }
 
     #[test]
