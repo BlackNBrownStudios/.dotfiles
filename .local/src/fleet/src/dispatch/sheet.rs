@@ -256,12 +256,18 @@ fn agent_row(prof: &str, p: &str) -> BoardRow {
     }
 }
 
-/// Gate the row on `g`, `old` off in the same write; false when the board will not.
-fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
+/// `tag --add g` with each of the space-separated `old` gates removed in the same write.
+fn tag_words<'a>(g: &'a str, old: &'a str) -> Vec<&'a str> {
     let mut w = vec!["tag", "--add", g];
     for o in old.split_whitespace().filter(|o| *o != g) {
         w.extend(["--remove", o]);
     }
+    w
+}
+
+/// Gate the row on `g`, `old` off in the same write; false when the board will not.
+fn gate_row(prof: &str, p: &str, g: &str, old: &str, id: &str) -> bool {
+    let mut w = tag_words(g, old);
     w.push(id);
     closers::notes(&agent_row(prof, p), &w, &Opt::silent()).ok()
 }
@@ -286,6 +292,23 @@ pub(super) fn to_human(prof: &str, p: &str, id: &str, details: &[String]) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_dead_gate_comes_off_with_the_sheet_gate_and_the_sheet_gate_is_kept() {
+        assert_eq!(
+            tag_words("ask/s/line", "ask/k1 after/x ask/s/line"),
+            [
+                "tag",
+                "--add",
+                "ask/s/line",
+                "--remove",
+                "ask/k1",
+                "--remove",
+                "after/x"
+            ]
+        );
+        assert_eq!(tag_words("g", ""), ["tag", "--add", "g"]);
+    }
 
     #[test]
     fn a_line_is_plain_ascii_with_no_tag_and_one_space() {

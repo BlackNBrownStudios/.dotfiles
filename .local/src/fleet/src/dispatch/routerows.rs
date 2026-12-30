@@ -79,6 +79,8 @@ struct Move {
     project: String,
     id: String,
     gate: String,
+    /// The dead gates of a stuck Waiting row, to come off as it joins the sheet.
+    dead: String,
     rec: String,
     item: String,
     gated: bool,
@@ -186,6 +188,7 @@ fn moves(board: &Value, report: &Value) -> Vec<Move> {
         out.push(Move {
             prof: key_text(row, "profile"),
             gate: dash(rec.at("gate")),
+            dead: String::new(),
             rec: dash(rec.at("rec")),
             gated: gated.contains(&key),
             why: why.replace(['\t', '\n', '\x1f'], " "),
@@ -211,7 +214,8 @@ fn stuck(rec: &Value) -> Option<Move> {
         prof: key_text(rec, "profile"),
         project: key_text(rec, "project"),
         id: key_text(rec, "key"),
-        gate: key_text(rec, "gate"),
+        gate: "-".into(),
+        dead: key_text(rec, "gate"),
         rec: key_text(rec, "rec"),
         item: "-".into(),
         gated: false,
@@ -301,9 +305,8 @@ impl Run {
                     profile: &m.prof,
                     project: p,
                 };
-                let old = if m.gate == "-" { "" } else { m.gate.as_str() };
                 self.sheets
-                    .join(at, id, &m.rec, &text, &self.board, old)
+                    .join(at, id, &m.rec, &text, &self.board, &m.dead)
                     .then_some(())
                     .ok_or(format!("{p} {id} did not join its board's decision sheet"))
             }
@@ -554,6 +557,7 @@ mod tests {
             project: "p".into(),
             id: "a-1".into(),
             gate: "-".into(),
+            dead: String::new(),
             rec: rec.into(),
             item: "-".into(),
             gated,

@@ -943,7 +943,7 @@ fn stuck_move(row: &Value, open: &[Open<'_>]) -> [(&'static str, Value); 6] {
     let str = |t: &str| Value::Str(t.to_string());
     let dead: Vec<&str> = open.iter().filter(|g| g.dead).map(|g| g.tag).collect();
     let why = format!(
-        "{} can never clear, and its row is held in Waiting by it",
+        "its gate {} can never clear, and holds the row in Waiting",
         hashed(dead.iter().copied())
     );
     [
