@@ -149,8 +149,8 @@ rust_or_bash_gaps() {
 @test "Rust or bash: every agent-system bash file carries one well-formed verdict line" {
   run rust_or_bash_gaps "$REPO_ROOT"
   assert_success
-  # An empty scan is a broken read, not a clean tree.
-  [ "$(grep -c '^file:' <<<"$output")" -gt 300 ] || fail "git ls-files found $(grep -c '^file:' <<<"$output") bash files in the scanned dirs"
+  # An empty scan is a broken read, not a clean tree. No count floor: each bash-to-Rust port lowers it.
+  [ "$(grep -c '^file:' <<<"$output")" -gt 0 ] || fail "git ls-files found $(grep -c '^file:' <<<"$output") bash files in the scanned dirs"
   local gaps
   gaps=$(grep -v '^file:' <<<"$output" || true)
   [ -z "$gaps" ] || fail "give each file one last line '# Rust or bash: <verdict> | carried by: <owner> | system: <system>', and write code over $GLUE_MAX lines in Rust unless it is bootstrap (docs/architecture.md \"Rust or bash\"):"$'\n'"$gaps"
