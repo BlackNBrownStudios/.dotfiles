@@ -23,9 +23,11 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [planning.md](planning.md) | What every plan answers, per project type; `agent-queue plan-standard` checks only its Epic, Phases, Chain and Owners rules |
 | [priority.md](priority.md) | The four priority words, every scale that keeps its own field, and what is critical per system |
 | [release.md](release.md) | What every release is held to across repos: gates, tags and versions, proof of live, rollback, who takes each public step, per store |
+| [release-windows.md](release-windows.md) | How versions are numbered and cut, and the release window (sprint) each open version runs as |
 | [roles.md](roles.md) | What a role must have before another model may take it: a rung, a checker, a rating, a score, cross-family review, safe routes |
 | [settings.md](settings.md) | The settings registry, the overrides and windows `settings` lays over each default without a PR, and where the hub shows them |
 | [skills.md](skills.md) | What every skill, command and agent file holds to; `skill-drift` checks it |
+| [stage-checks.md](stage-checks.md) | How a stages.md Check cell is written and run, its helpers and evidence, and how `--file` files gaps |
 | [stages.md](stages.md) | How mature a project is, what each stage must have, and the check that proves it |
 | [standards.md](standards.md) | The agent runtime's rules, each invariant or provisional, with the test that fails when it breaks |
 | [stores.md](stores.md) | The verbs every list store answers, where a dropped entry lives, and `store-verbs-check` |
