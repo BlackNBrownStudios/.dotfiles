@@ -20,9 +20,7 @@ const TIMEOUT_MIN: &str = "180"; // mechanism: a hand run's bound, the bash tool
 /// No event says a cloud session opened a PR, so this is the one poll, bounded by the timeout above.
 const POLL_SEC: &str = "120"; // mechanism: a poll, since no event says a cloud session opened a PR
 /// The first characters of a failing store's answer said once a poll.
-const SAY_MAX: usize = 200; // mechanism: one readable stderr line
-/// `schedules-sync`'s exit for a repo it does not sync.
-const UNLISTED: i32 = crate::schedules::EX_UNLISTED;
+const SAY_MAX: usize = 200; // limit(size): one readable stderr line
 const URL_HEAD: &str = "https://claude.ai/code/";
 
 /// `schedules-sync prs <args>`: its exit and its stdout and stderr together.
@@ -137,6 +135,40 @@ fn create(claude: &str, brief: &str) -> (i32, String) {
     (rc, text)
 }
 
+/// Polls the PR store until a PR carrying `Item: <slug>` appears, or the timeout passes (noted on the item).
+fn await_pr(
+    slug: &str,
+    repo: &str,
+    started: &str,
+    url: &str,
+    timeout_min: u64,
+    poll: u64,
+) -> Option<String> {
+    let deadline = crate::clock::now() + (timeout_min * 60) as i64;
+    loop {
+        // The store lags a new PR by up to its sync pass; a stale or failing store reads as no PR yet, said once a poll.
+        let (rc, out) = pr_store(&[repo, "--state", "all", "--since", &started]);
+        if rc == 0 {
+            if let Some(n) = crate::json::parse(&out).and_then(|v| pick(&v, slug, &started)) {
+                return Some(n);
+            }
+        } else {
+            let said: String = out.trim_end_matches('\n').chars().take(SAY_MAX).collect();
+            eprintln!("{TOOL}: the PR store cannot answer for {repo}: {said}");
+        }
+        if crate::clock::now() >= deadline {
+            let shown = if url.is_empty() { "unknown" } else { &url };
+            note(
+                slug,
+                &format!("cloud session {shown} opened no PR in {timeout_min} min"),
+            );
+            eprintln!("{TOOL}: no PR after {timeout_min} min");
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(poll));
+    }
+}
+
 pub fn main(args: &[String]) -> i32 {
     let [slug, repo, brief] = args else {
         return crate::die(TOOL, USAGE);
@@ -152,7 +184,7 @@ pub fn main(args: &[String]) -> i32 {
         (Err(rc), _) | (_, Err(rc)) => return rc,
     };
     // The store lists only the repos `schedules-sync repos` syncs; for any other the poll below could never see the PR.
-    if pr_store(&[repo, "--state", "open"]).0 == UNLISTED {
+    if pr_store(&[repo, "--state", "open"]).0 == crate::schedules::EX_UNLISTED {
         eprintln!("{TOOL}: {repo} is not a repo the PR store syncs (schedules-sync repos); no session was created");
         return 2;
     }
@@ -175,28 +207,8 @@ pub fn main(args: &[String]) -> i32 {
     };
     println!("{TOOL}: {shown}; waiting for the PR with the line \"Item: {slug}\" in {repo}");
 
-    let deadline = crate::clock::now() + (timeout_min * 60) as i64;
-    let pr = loop {
-        // The store lags a new PR by up to its sync pass; a stale or failing store reads as no PR yet, said once a poll.
-        let (rc, out) = pr_store(&[repo, "--state", "all", "--since", &started]);
-        if rc == 0 {
-            if let Some(n) = crate::json::parse(&out).and_then(|v| pick(&v, slug, &started)) {
-                break n;
-            }
-        } else {
-            let said: String = out.trim_end_matches('\n').chars().take(SAY_MAX).collect();
-            eprintln!("{TOOL}: the PR store cannot answer for {repo}: {said}");
-        }
-        if crate::clock::now() >= deadline {
-            let shown = if url.is_empty() { "unknown" } else { &url };
-            note(
-                slug,
-                &format!("cloud session {shown} opened no PR in {timeout_min} min"),
-            );
-            eprintln!("{TOOL}: no PR after {timeout_min} min");
-            return 1;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(poll));
+    let Some(pr) = await_pr(slug, repo, &started, &url, timeout_min, poll) else {
+        return 1;
     };
     // AQ_PR_PROVEN: the PR store is the forge's own list, and the PR was picked by its Item: line (agent-queue set's
     // PR check, src/queue/setlink.rs Forge::known).

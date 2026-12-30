@@ -446,6 +446,24 @@ fn task_of(slug: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The tools lease holder, this host when it holds the lease: the one host with rbw and the cluster login.
+fn tools_host() -> Result<String, String> {
+    match hosts::lease_holder("tools") {
+        None => Err("no tools lease holder is known, so there is no host with rbw and the cluster login to run on".into()),
+        Some(h) if h.is_empty() => Ok(hosts::this_host()),
+        Some(h) => Ok(h),
+    }
+}
+
+/// The repo's checkout from project-map.json.
+fn checkout(repo: &str) -> Result<String, String> {
+    let name = agent_core::names::basename(repo);
+    crate::registry()
+        .and_then(|r| r.repo_path(&r.canonical(name)).map(String::from))
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| format!("{name} has no checkout in project-map.json"))
+}
+
 pub fn main(args: &[String]) -> i32 {
     if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
         println!("{USAGE}");
@@ -475,24 +493,10 @@ pub fn main(args: &[String]) -> i32 {
         Ok(j) => j,
         Err(w) => return fail(&env, &w),
     };
-    let Some(host) = hosts::lease_holder("tools") else {
-        return fail(
-            &env,
-            "no tools lease holder is known, so there is no host with rbw and the cluster login to run on",
-        );
+    let (host, dir) = match tools_host().and_then(|h| checkout(&job.repo).map(|d| (h, d))) {
+        Ok(hd) => hd,
+        Err(w) => return fail(&env, &w),
     };
-    let host = if host.is_empty() {
-        hosts::this_host()
-    } else {
-        host
-    };
-    let name = agent_core::names::basename(&job.repo);
-    let dir = crate::registry()
-        .and_then(|r| r.repo_path(&r.canonical(name)).map(String::from))
-        .unwrap_or_default();
-    if dir.is_empty() {
-        return fail(&env, &format!("{name} has no checkout in project-map.json"));
-    }
     let inbox = crate::env_set("AGENTCTL_INBOX").map_or_else(
         || {
             agent_core::session::home()
@@ -516,21 +520,18 @@ pub fn main(args: &[String]) -> i32 {
     deploy(&run, &slug, &dir, &job)
 }
 
-/// The job from its live check on.
-fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
+/// What the check run leaves to do: the recap hosts it left unapplied, what runs after it, the WORKED text and its exit.
+struct Plan {
+    skipped: Vec<Recap>,
+    apply: String,
+    worked: String,
+    rc: i32,
+}
+
+/// Runs the check when the job has one and plans the apply from its recap; Err is the exit of a failed run.
+fn plan(run: &Run, dir: &str, job: &Job) -> Result<Plan, i32> {
     let host = &run.host;
     let log = run.log.display();
-    let (rc, out) = run.capture(LIVE, &[dir, &job.sha, &job.pull]);
-    if rc != 0 {
-        let mut f = run.append();
-        for l in out.split('\n') {
-            tee(&mut f, l);
-        }
-        return run.fail(&format!(
-            "the change is not live on {host}: {}",
-            out.replace('\n', " ")
-        ));
-    }
     let step = &job.step;
     // skipped: the recap hosts the check run left unapplied; apply: what runs after the check, none for "Roles: all".
     let mut skipped: Vec<Recap> = Vec::new();
@@ -544,7 +545,7 @@ fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
         // ansible exits non-zero on a failed or unreachable host, so the recap, not the exit code, says which hosts.
         if job.check_only {
             let Some(hosts) = read() else {
-                return run.fail(&format!("the check run exited {rc} on {host} and printed no PLAY RECAP, so no host was read: {check} (output: {log})"));
+                return Err(run.fail(&format!("the check run exited {rc} on {host} and printed no PLAY RECAP, so no host was read: {check} (output: {log})")));
             };
             skipped = hosts
                 .into_iter()
@@ -553,7 +554,7 @@ fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
             apply.clear();
             worked = format!("check only, every host clean: {check}");
             if skipped.is_empty() && rc != 0 {
-                return run.fail(&format!("the check run exited {rc} on {host} though every recap host is clean: {check} (output: {log})"));
+                return Err(run.fail(&format!("the check run exited {rc} on {host} though every recap host is clean: {check} (output: {log})")));
             }
         } else if rc != 0 {
             // One host down must not hold back the rest (ar-12110). Only on ansible's 2 (a host failed) or 4 (one
@@ -570,11 +571,44 @@ fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
             skipped = bad;
             let passed: Vec<&str> = good.iter().map(|h| h.host.as_str()).collect();
             if skipped.is_empty() || passed.is_empty() {
-                return run.fail(&format!("the check run exited {rc} on {host}, so nothing was applied: {check} (output: {log})"));
+                return Err(run.fail(&format!("the check run exited {rc} on {host}, so nothing was applied: {check} (output: {log})")));
             }
             apply = format!("{step} --limit {}", passed.join(","));
         }
     }
+    Ok(Plan {
+        skipped,
+        apply,
+        worked,
+        rc,
+    })
+}
+
+/// The job from its live check on.
+fn deploy(run: &Run, slug: &str, dir: &str, job: &Job) -> i32 {
+    let host = &run.host;
+    let log = run.log.display();
+    let (rc, out) = run.capture(LIVE, &[dir, &job.sha, &job.pull]);
+    if rc != 0 {
+        let mut f = run.append();
+        for l in out.split('\n') {
+            tee(&mut f, l);
+        }
+        return run.fail(&format!(
+            "the change is not live on {host}: {}",
+            out.replace('\n', " ")
+        ));
+    }
+    let step = &job.step;
+    let Plan {
+        skipped,
+        apply,
+        worked,
+        rc,
+    } = match plan(run, dir, job) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
     if !apply.is_empty() {
         let code = run.stream(dir, &apply);
         if code != 0 {

@@ -192,6 +192,32 @@ impl Run<'_> {
     /// A bad runner pass's streak is its longest bad step's, not one more than the runner's last: each
     /// step counts its own, and two steps failing once on two nights are no fault held for two passes
     /// (nightly-measure paged on exactly that, 2026-12-13, ar-2940). A step with no count reads as one.
+    /// The runner's one outcome over every step: the worst word, each step's words, and the reasons that set it.
+    fn report(&self, done: &[(&Step, String, String)], worst: &str) {
+        let joined = done
+            .iter()
+            .map(|(s, w, ws)| match ws.is_empty() {
+                true => format!("{} {w}", s.name),
+                false => format!("{} {w}: {ws}", s.name),
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        // A bad runner word carries the reasons of the steps that set it, word for word, so a hold's
+        // held_why is the step's own reason.
+        let whys: Vec<String> = match worst {
+            "WORKED" | "NOOP" => vec![],
+            _ => done
+                .iter()
+                .filter(|(_, w, _)| w == worst)
+                .map(|(_, _, ws)| why_of(ws).to_string())
+                .filter(|w| !w.is_empty())
+                .collect(),
+        };
+        let mut env = self.env.clone();
+        env.bad_streak = self.streak(done).to_string();
+        proof::report(&env, self.runner, worst, &joined, &whys);
+    }
+
     fn streak(&self, done: &[(&Step, String, String)]) -> u64 {
         done.iter()
             .filter(|(_, w, _)| w == "FAILED" || w == "STALLED")
@@ -206,6 +232,20 @@ impl Run<'_> {
     }
 }
 
+/// STEP_TIMEOUT from the environment, else the runner's conf line, else the default.
+fn step_timeout(runner: &str) -> String {
+    // A hand run has no unit environment, so it reads the runner's conf line, as the timer run's
+    // EnvironmentFile does.
+    let mut limit = crate::var("STEP_TIMEOUT");
+    if limit.is_empty() && !runner.is_empty() {
+        limit = agent_core::conf::runner_value(runner, "STEP_TIMEOUT").unwrap_or_default();
+    }
+    if limit.is_empty() {
+        limit = STEP_TIMEOUT.into();
+    }
+    limit
+}
+
 pub fn main(args: &[String]) -> i32 {
     let mut env = Env::from_env();
     env.bad_streak.clear();
@@ -217,15 +257,7 @@ pub fn main(args: &[String]) -> i32 {
         }
         2
     };
-    // A hand run has no unit environment, so it reads the runner's conf line, as the timer run's
-    // EnvironmentFile does.
-    let mut limit = crate::var("STEP_TIMEOUT");
-    if limit.is_empty() && !runner.is_empty() {
-        limit = agent_core::conf::runner_value(&runner, "STEP_TIMEOUT").unwrap_or_default();
-    }
-    if limit.is_empty() {
-        limit = STEP_TIMEOUT.into();
-    }
+    let limit = step_timeout(&runner);
     if limit.starts_with('0') || !crate::ere::digits(&limit) {
         return die(
             &env,
@@ -259,28 +291,7 @@ pub fn main(args: &[String]) -> i32 {
         .unwrap_or("NOOP")
         .to_string();
     if !run.runner.is_empty() {
-        let joined = done
-            .iter()
-            .map(|(s, w, ws)| match ws.is_empty() {
-                true => format!("{} {w}", s.name),
-                false => format!("{} {w}: {ws}", s.name),
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        // A bad runner word carries the reasons of the steps that set it, word for word, so a hold's
-        // held_why is the step's own reason.
-        let whys: Vec<String> = match worst.as_str() {
-            "WORKED" | "NOOP" => vec![],
-            _ => done
-                .iter()
-                .filter(|(_, w, _)| *w == worst)
-                .map(|(_, _, ws)| why_of(ws).to_string())
-                .filter(|w| !w.is_empty())
-                .collect(),
-        };
-        let mut env = run.env.clone();
-        env.bad_streak = run.streak(&done).to_string();
-        proof::report(&env, run.runner, &worst, &joined, &whys);
+        run.report(&done, &worst);
     }
     match worst.as_str() {
         "WORKED" | "NOOP" => 0,

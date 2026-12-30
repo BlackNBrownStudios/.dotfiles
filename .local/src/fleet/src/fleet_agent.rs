@@ -106,7 +106,8 @@ fn read(args: &[&str]) -> Option<String> {
     })
 }
 
-fn up(c: &Cfg) -> i32 {
+/// The core count to pin, once FLEET_AGENT_CPUS fits this box and the keys file holds a key; Err is the exit.
+fn settings(c: &Cfg) -> Result<i64, i32> {
     let cpus = c
         .cpus
         .parse::<i64>()
@@ -117,15 +118,20 @@ fn up(c: &Cfg) -> i32 {
             "{TOOL}: FLEET_AGENT_CPUS={}, this box has {}",
             c.cpus, c.cores
         );
-        return 2;
+        return Err(2);
     };
     if std::fs::metadata(&c.keys).map_or(true, |m| m.len() == 0) {
         eprintln!(
             "{TOOL}: {} is missing or empty, so no one could ssh in",
             c.keys
         );
-        return 2;
+        return Err(2);
     }
+    Ok(cpus)
+}
+
+/// Pulls the image, or falls back to a local copy; Err is the exit when there is neither.
+fn pull(c: &Cfg) -> Result<(), i32> {
     // A box offline, or an image only built here (the smoke's), runs the local copy, and says so.
     let pull = crate::output(docker(&["pull", "-q", &c.image]).stdout(Stdio::null()));
     if !pull.as_ref().is_ok_and(|o| o.status.success()) {
@@ -142,13 +148,21 @@ fn up(c: &Cfg) -> i32 {
                 "{TOOL}: could not pull {} and there is no local copy: {err}",
                 c.image
             );
-            return 1;
+            return Err(1);
         }
         eprintln!(
             "{TOOL}: could not pull {}; starting the local copy",
             c.image
         );
     }
+    Ok(())
+}
+
+fn up(c: &Cfg) -> i32 {
+    let cpus = match settings(c).and_then(|n| pull(c).map(|()| n)) {
+        Ok(n) => n,
+        Err(rc) => return rc,
+    };
     // The container is reused only when it was started from this image with these settings.
     let id = read(&["image", "inspect", "-f", "{{.Id}}", &c.image]).unwrap_or_default();
     let spec = format!("{id} {} {cpus} {} {}", c.port, c.mem, c.keys);
@@ -168,6 +182,11 @@ fn up(c: &Cfg) -> i32 {
             c.name
         ),
     }
+    create(c, cpus, &spec)
+}
+
+/// A fresh container from the image, labelled with the spec it was started from.
+fn create(c: &Cfg, cpus: i64, spec: &str) -> i32 {
     quiet(&["rm", "-f", &c.name]);
     // systemd is the image's PID 1: it needs its own /run and a writable cgroup tree to put each unit in. The tree
     // is the host's (cgroupns host), so a root process in the container could move host cgroups; the container is
