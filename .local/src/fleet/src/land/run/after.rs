@@ -59,8 +59,8 @@ impl Mode {
     }
 
     /// A refusal the add goes around, read from its last line L: a wait the queue refuses (an apply reaped since it
-    /// was read) costs the wait. A runner it refuses stands, said with the add to run by hand: as a session the step
-    /// took a slot for one command (ar-10744, ar-12015). The warning, or None when the result stands.
+    /// was read) costs the wait. A runner it refuses stands (add_step keeps a deploy step as a row): as a session
+    /// the step took a slot for one command (ar-10744, ar-12015). The warning, or None when the result stands.
     fn step_back(&mut self, l: &str) -> Option<&'static str> {
         if !self.job {
             return None;
@@ -96,10 +96,14 @@ impl Mode {
     }
 }
 
-/// The board gate `#at/<date>/<HHMM>` of an item hold `at:<date>T<HH:MM>` (body::at_hold), None for no hold.
+/// The board gate of an item hold (body::at_hold): `#at/<date>/<HHMM>` for `at:<date>T<HH:MM>`, `#at/<HHMM>` for a
+/// time of day `at:<HH:MM>`, None for no hold.
 fn at_gate(at: &str) -> Option<String> {
-    let (date, time) = at.strip_prefix("at:")?.split_once('T')?;
-    Some(format!("#at/{date}/{}", time.replace(':', "")))
+    let hold = at.strip_prefix("at:").filter(|h| !h.is_empty())?;
+    Some(match hold.split_once('T') {
+        Some((date, time)) => format!("#at/{date}/{}", time.replace(':', "")),
+        None => format!("#at/{}", hold.replace(':', "")),
+    })
 }
 
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
@@ -395,7 +399,7 @@ impl Land {
             if !body::is_cmd(&step) {
                 // the same line twice is one row, as the same job slug is one item
                 if rows.insert(key) {
-                    self.deploy_row(&project, &at, &step);
+                    self.deploy_row(&project, &at, &step, "a step in words");
                 }
                 continue;
             }
@@ -428,9 +432,10 @@ impl Land {
         }
     }
 
-    /// A prose STEP of PROJECT, held until AT when set, as an outbox row: inbox-triage files it on the project's board,
-    /// where a session takes it in its turn, never ahead of the board as a session item would (deploy_steps).
-    fn deploy_row(&self, project: &str, at: &str, step: &str) {
+    /// A STEP of PROJECT the queue takes as no job (WHY: a step in words, or a runner it refused), held until AT when
+    /// set, as an outbox row: inbox-triage files it on the project's board (a line whose row is open joins it), where a
+    /// session takes it in its turn, never ahead of the board as a session item would (deploy_steps).
+    fn deploy_row(&self, project: &str, at: &str, step: &str, why: &str) {
         let gate = at_gate(at).map(|g| format!(" {g}")).unwrap_or_default();
         let row = format!(
             "#agent #p:{project} check(deploy): {step} (left by {} merge {}) #high #size/s #needs/cluster{gate}",
@@ -438,8 +443,8 @@ impl Land {
             json::head(&self.oid, 12)
         );
         match super::record::notes(&["outbox", "add", "--", &row]) {
-            (0, _) => println!("deploy: a step in words, so a row, not a session: {row}"),
-            (rc, why) => eprintln!("deploy: a step in words was not filed (notes exit {rc}: {}); file it by hand: notes outbox add -- '{row}'", why.lines().last().unwrap_or("")),
+            (0, _) => println!("deploy: {why}, so a row, not a session: {row}"),
+            (rc, out) => eprintln!("deploy: {why}, not filed (notes exit {rc}: {}); file it by hand: notes outbox add -- '{row}'", out.lines().last().unwrap_or("")),
         }
     }
 
@@ -617,8 +622,9 @@ impl Land {
     /// Add S at high priority from the landed item, and say what became of it. Its title's kind is check, whose exit is
     /// report, so a clean run reads unrated, not no-pr (queue/outcome.rs), and its area is deploy: `notes ptask` links a
     /// row to its area system's standing epic, and after-merge is no system (hc-1842). A job the queue refuses for its
-    /// runner (this host's stowed confs lag a runner conf that just merged, ar-10744) is not added, said with the add to
-    /// run by hand: going in again as a session took a slot for one command (ar-12015). True when the item is in the
+    /// runner (this host's stowed confs lag a runner conf that just merged, ar-10744) never goes in again as a session,
+    /// which took a slot for one command (ar-12015): a deploy step is kept as an outbox row (deploy_row), an after-merge
+    /// one said with the add to run by hand. True when the item is in the
     /// queue, added now or before.
     fn add_step(&self, project: &str, s: Step) -> bool {
         let Step {
@@ -672,6 +678,12 @@ impl Land {
             _ if format!("{}{}", r.out, r.err).contains("already in the queue") => {
                 println!("{label}: {slug} already queued: {step}");
                 return true;
+            }
+            // ar-10744: a host whose stowed confs lag a runner conf that just merged; the step is kept as a row
+            _ if label == "deploy" && last(&r).starts_with("agent-queue: --run ") => {
+                eprintln!("{label}: warning: {slug} refused for its runner: {}", last(&r));
+                let at = tags.split_whitespace().find(|w| w.starts_with("at:"));
+                self.deploy_row(project, at.unwrap_or(""), &step, "a job the queue refused for its runner");
             }
             _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
@@ -736,6 +748,7 @@ mod tests {
             Some("#at/2027-01-21/0000")
         );
         // NEGATIVE CONTROL: no hold, no gate
+        assert_eq!(at_gate("at:18:30").as_deref(), Some("#at/1830"));
         assert_eq!(at_gate(""), None);
     }
 

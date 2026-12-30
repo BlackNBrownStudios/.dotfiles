@@ -250,8 +250,8 @@ step_cmds() {
 }
 
 # ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link and the job add was refused. ar-12015: going in
-# again as a session took a slot for one command, so the refusal stands, said with the job's add to run by hand.
-@test "deploy: a job add refused for its runner is not added as a session, said with the job add to run by hand (ar-10744, ar-12015)" {
+# again as a session took a slot for one command, so the step is kept as an outbox row instead.
+@test "deploy: a job add refused for its runner is kept as an outbox row, never a session item (ar-10744, ar-12015)" {
   local s1
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
@@ -259,9 +259,17 @@ step_cmds() {
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'as a session'
-  assert_line --partial "deploy: not added (agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
+  assert_line "deploy: warning: $s1 refused for its runner: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
+  assert_line --regexp '^deploy: a job the queue refused for its runner, so a row, not a session: #agent #p:dotfiles check\(deploy\): notes projects --migrate game \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster$'
   assert_line 'landed #42'
   [ ! -e "$SANDBOX/aq.add" ]
+  # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) files no row, and is said with the job add
+  rm "$SANDBOX/aq.norunner"; : >"$LOG"; echo 1 >"$SANDBOX/aq.add.rc"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
+  run grep -c '^notes outbox add' "$LOG"
+  assert_output 0
 }
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
@@ -294,7 +302,7 @@ step_cmds() {
   # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   aq_add_stub; step_cmds notes
-  printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:18:30 Check the hub panel.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line --regexp '^deploy: a step in words, so a row, not a session: #agent #p:dotfiles check\(deploy\): Check the trading attempt\. \(left by o/\.dotfiles#42 merge [0-9a-f]+\) #high #size/s #needs/cluster #at/2027-01-21/0000$'
@@ -303,7 +311,10 @@ step_cmds() {
   run grep '^notes outbox add -- ' "$LOG"
   assert_line --index 0 --partial '#needs/cluster #at/2027-01-21/0000'
   assert_line --index 1 --partial '#needs/cluster #at/2027-01-28/0000'
-  assert_equal "${#lines[@]}" 2
+  # a time of day holds a row as well
+  assert_line --index 2 --partial 'check(deploy): Check the hub panel. (left by o/.dotfiles#42 merge '
+  assert_line --index 2 --partial '#needs/cluster #at/1830'
+  assert_equal "${#lines[@]}" 3
 }
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
