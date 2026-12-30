@@ -772,10 +772,10 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
 
 /// Whether a returned item holds what a new item filed from its row would lose, so the row's promote
 /// reopens it (addrun returned_work): a PR, a pushed branch, a salvage, a reviewed PR (a validate item's
-/// work, with its verdict), or the origin of an item another item filed (`from: item:`, with its `takes`
-/// and `run`, which a row cannot carry).
+/// work, with its verdict), a command (`run`: a job's, admitted once, which a row cannot carry), or the
+/// origin of an item another item filed (`from: item:`, with its `takes`).
 pub fn carries_work(field: &dyn Fn(&str) -> String) -> bool {
-    ["pr", "branch", "salvage", "review_pr"]
+    ["pr", "branch", "salvage", "review_pr", "run"]
         .iter()
         .any(|k| !field(k).is_empty())
         || field("from").starts_with("item:")
@@ -1339,6 +1339,7 @@ mod tests {
         done("2/a", &format!("{back}\nrow: ar:AR-1\nbranch: b"));
         done("2/b", &format!("{back}\nfrom: board:ar:ar-2\npr: o/r#1"));
         done("2/f", &format!("{back}\nrow: ar:ar-5\nfrom: item:other"));
+        done("2/g", &format!("{back}\nrow: ar:ar-6\nrun: deploy-step x"));
         // none of these: no work on it, and a later run that ended
         done("2/c", &format!("{back}\nrow: ar:ar-3"));
         done("2/d", &format!("{back}\nrow: ar:ar-4\nbranch: b"));
@@ -1346,7 +1347,7 @@ mod tests {
             "3/e",
             "finished: 2026-12-03T10:00:00Z\nrow: ar:ar-4\npr: o/r#2",
         );
-        let want = ["ar:ar-1", "ar:ar-2", "ar:ar-5"].map(String::from);
+        let want = ["ar:ar-1", "ar:ar-2", "ar:ar-5", "ar:ar-6"].map(String::from);
         assert_eq!(rows_with_returned_work(&s.0), HashSet::from(want));
     }
 
