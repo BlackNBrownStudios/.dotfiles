@@ -40,15 +40,16 @@ fn effect() -> Result<Effect, String> {
 fn done_items(from: i64) -> Vec<Value> {
     let mut argv = native::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
     argv.extend(["--since".into(), crate::clock::local_day(from)]);
-    match json::slurp(&sources_read::read_cached(None, &argv).1, "the done items") {
-        Ok(vs) => vs
+    let (rc, text) = sources_read::read_cached(None, &argv);
+    match (rc == 0).then(|| json::slurp(&text, "the done items")) {
+        Some(Ok(vs)) => vs
             .into_iter()
             .flat_map(|v| match v {
                 Value::Arr(a) => a,
                 v => vec![v],
             })
             .collect(),
-        Err(_) => {
+        _ => {
             say("retro: the queue's done items are unreadable, so a row close's PR keeps its bare number");
             Vec::new()
         }
@@ -70,7 +71,10 @@ fn check(e: &Effect) -> Result<Result<String, String>, String> {
     let k = native::kpi_now(e.now).ok_or("kpi unreadable")?;
     let items = done_items(retro::items_from(&claims, e.now));
     let days = conf::get("BENCH_EFFECT_DAYS");
-    let verdicts = retro::verdicts(&claims, &log, &items, &k, e);
+    let verdicts = retro::verdicts(&claims, &log, &items, &k, e).map_err(|why| {
+        say(&format!("retro: {why}"));
+        "notes log unreadable"
+    })?;
     for v in &verdicts {
         let mut id = None;
         if v.str_at("verdict") == "regressed" {
@@ -109,20 +113,23 @@ fn check(e: &Effect) -> Result<Result<String, String>, String> {
     Ok(Ok(retro::tally(&verdicts)))
 }
 
-/// The guard rows and whether a lesson file did not read; Err when the lessons do not read.
-fn guards() -> Result<(Vec<Guard>, bool), ()> {
+/// The guard rows and whether a lesson file did not read; Err(why) when the floors or lessons do not
+/// read.
+fn guards() -> Result<(Vec<Guard>, bool), String> {
+    let (seen, recur) = (
+        conf::whole("BENCH_GUARD_SEEN")?,
+        conf::whole("BENCH_GUARD_RECUR")?,
+    );
+    let unreadable = || "lesson sigs or seen markers unreadable".to_string();
     let mut argv = native::words(&conf::get("BENCH_LESSONS_CMD"));
     argv.push("--seen".into());
     let (rc, text) = sources_read::read_cached(None, &argv);
-    let doc = (rc == 0).then(|| json::parse(&text)).flatten().ok_or(())?;
+    let doc = (rc == 0)
+        .then(|| json::parse(&text))
+        .flatten()
+        .ok_or_else(unreadable)?;
     let outcomes = json::values(&native::outcomes_newest());
-    let min = |k: &str| conf::whole(k).map_err(|e| say(&e));
-    retro::guard_rows(
-        &doc,
-        &outcomes,
-        min("BENCH_GUARD_SEEN")?,
-        min("BENCH_GUARD_RECUR")?,
-    )
+    retro::guard_rows(&doc, &outcomes, seen, recur).map_err(|()| unreadable())
 }
 
 /// `notes ptask <KPI_BOARD> retire` of fleet-bench's rows of causes in `within`, all but `keep`.
@@ -213,9 +220,12 @@ pub fn verb(_args: &[String]) -> i32 {
             return 1;
         }
     };
-    let Ok((guards, unread)) = guards() else {
-        outcome("FAILED", "lesson sigs or seen markers unreadable");
-        return 1;
+    let (guards, unread) = match guards() {
+        Ok(g) => g,
+        Err(why) => {
+            outcome("FAILED", &why);
+            return 1;
+        }
     };
     let part = if unread {
         "a lesson file did not read, so no lesson row retires"
