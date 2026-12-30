@@ -1,5 +1,5 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
-# tests/pick.sh rust (the pre-push hook) picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
+# The pre-push hook (tests/rust-changed.sh) checks the crate when a push changes one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
@@ -19,6 +19,8 @@
 .local/src/fleet       .config/agent-panel/time-use.conf
 .local/src/fleet       .config/agent-panel/edit-tools.conf
 .local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
+.local/src/fleet       .local/lib/cpu-temp.sh
+.local/src/fleet       .config/agent-ask/
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
@@ -57,15 +59,13 @@
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
-.local/src/fleet       .local/src/agent-usage/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/judge-eval/
-.local/src/fleet       .local/src/release-state/
+.local/src/fleet       .config/shared-hooks/project-name.sh
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
-.local/src/fleet       .local/lib/test-pick.sh
 .local/src/fleet       .local/lib/triage-routes.sh
 .local/src/fleet       .local/lib/fleet-hosts.sh
 .local/src/fleet       .local/lib/main-state.sh
@@ -75,10 +75,10 @@
 .local/src/fleet       .local/lib/pr-ci.sh
 .local/src/fleet       .local/lib/scratch.sh
 .local/src/fleet       .local/lib/human-ask.sh
+.local/src/fleet       tests/fixtures/requested-tags.tsv
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
-.local/src/fleet       .config/fleet-bench/canary-harvest.json
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
 .local/src/project-map tests/fixtures/project-relations.json

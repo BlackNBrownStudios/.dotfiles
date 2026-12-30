@@ -177,6 +177,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub tests/integ
+  cp "$BATS_TEST_DIRNAME/../pr-files.sh" tests/
   # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
   mkdir -p tests/unit/pinned lib
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
@@ -468,19 +469,19 @@ shard_step() { awk '/^      - name: Fast tier shard$/ { s = 1 } s && /^        r
   assert_failure
   run grep -n '^    defaults:' "$WF"
   assert_failure
-  shard_step "$WF" >"$BATS_TEST_TMPDIR/shard.sh"
-  grep -q 'files=\$(<"\$RUNNER_TEMP/files")' "$BATS_TEST_TMPDIR/shard.sh" || fail "no shard script: $(cat "$BATS_TEST_TMPDIR/shard.sh")"
+  shard_step "$WF" >"$BATS_TEST_TMPDIR/fast-step.sh"
+  grep -q 'files=\$(<"\$RUNNER_TEMP/files")' "$BATS_TEST_TMPDIR/fast-step.sh" || fail "no shard script: $(cat "$BATS_TEST_TMPDIR/fast-step.sh")"
   # The whole step parses: an apostrophe in a quoted ${x:-word} once unbalanced it, and every shard with files exited 2.
-  run bash -n "$BATS_TEST_TMPDIR/shard.sh"
+  run bash -n "$BATS_TEST_TMPDIR/fast-step.sh"
   assert_success
   : >"$BATS_TEST_TMPDIR/files"
-  RUNNER_TEMP=$BATS_TEST_TMPDIR run bash -e "$BATS_TEST_TMPDIR/shard.sh"
+  RUNNER_TEMP=$BATS_TEST_TMPDIR run bash -e "$BATS_TEST_TMPDIR/fast-step.sh"
   assert_failure 1
   assert_output --partial '::error::this step read no files'
   # Negative control: under dash the same script reads a non-empty list as empty, so the guard trips.
   command -v dash >/dev/null || skip 'no dash to show the sh fallback'
   echo unit/a.bats >"$BATS_TEST_TMPDIR/files"
-  RUNNER_TEMP=$BATS_TEST_TMPDIR run dash -e "$BATS_TEST_TMPDIR/shard.sh"
+  RUNNER_TEMP=$BATS_TEST_TMPDIR run dash -e "$BATS_TEST_TMPDIR/fast-step.sh"
   assert_failure 1
   assert_output --partial "(shell: not bash)"
 }

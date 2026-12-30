@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agentctl-session-outcomes, other harnesses: opencode and codex sessions, their cost and backfill-harness.
 # One of the tests/unit/session_outcomes/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 43 (estimated by test share of the old session_outcomes.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

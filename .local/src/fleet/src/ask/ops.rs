@@ -37,7 +37,7 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             let env = env()?;
             let Some(cap) = judge::precedents_cap() else {
                 eprintln!(
-                    "agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)"
+                    "agent-ask: the precedents could not be read (PRECEDENTS in ask-judge.conf)"
                 );
                 return Ok((String::new(), 1));
             };

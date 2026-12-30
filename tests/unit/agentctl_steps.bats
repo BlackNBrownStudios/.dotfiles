@@ -140,16 +140,20 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   assert_output --partial "STEP_TIMEOUT='soon' is not a whole number of seconds"
 }
 
-@test "a runner whose STEP_TIMEOUT is a setting runs its steps under the live override, not the conf line it was started with" {
-  export AGENTCTL_NAME=nightly-measure STEP_TIMEOUT=7200
+@test "a runner's STEP_TIMEOUT is its conf line from the unit's environment, the one home: an override row is not read" {
+  export AGENTCTL_NAME=nightly-measure STEP_TIMEOUT=7200 SETTINGS_OVERRIDES="$SANDBOX/overrides"
   printf 'STEP_TIMEOUT=7200\n' > "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  echo "runner.nightly-measure.STEP_TIMEOUT|5400|1|0|hand" > "$SETTINGS_OVERRIDES"
   printf '#!/usr/bin/env bash\necho "limit $STEP_TIMEOUT"\n' > "$SANDBOX/bin/limit"
   chmod +x "$SANDBOX/bin/limit"
   run "$STEPS_BIN" 'a=limit'
   assert_output --partial 'limit 7200'
-  "$REPO_ROOT/.local/bin/settings" set runner.nightly-measure.STEP_TIMEOUT 5400
+  refute_output --partial 'limit 5400'
+  # a hand run has no unit environment: it reads the same conf line
+  printf 'STEP_TIMEOUT=7100\n' > "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  unset STEP_TIMEOUT
   run "$STEPS_BIN" 'a=limit'
-  assert_output --partial 'limit 5400'
+  assert_output --partial 'limit 7100'
 }
 
 @test "a step's bad streak spans the runner's passes, and a FAILED with no count on file carries as one" {

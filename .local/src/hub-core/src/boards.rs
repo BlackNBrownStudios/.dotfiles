@@ -22,11 +22,6 @@ fn home() -> PathBuf {
 
 use agent_core::paths::env_path as env;
 
-/// Claude Code's live session files, one per process: its status changes here first.
-pub fn claude_sessions_dir() -> PathBuf {
-    home().join(".claude").join("sessions")
-}
-
 /// `fleet-sessions`' state document, by the same variables it resolves.
 pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
@@ -579,11 +574,6 @@ pub fn shepherd_dir() -> PathBuf {
     agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
 }
 
-/// `fleet-dispatch`'s dir: `verdicts.jsonl` and its state files (its `FLEET_DISPATCH_DIR`).
-pub fn dispatch_dir() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
-}
-
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
 /// snapshot each real pass writes (its `FLEET_DISPATCH_STATE`).
 pub fn dispatch_state_dir() -> PathBuf {
@@ -1131,11 +1121,6 @@ pub struct Lanes {
     pub lanes: Vec<Lane>,
 }
 
-/// A watch.log target carries no tmux server (`dotfiles:2`); state.json's does (`hub/dotfiles:2`).
-fn short_target(t: &str) -> &str {
-    t.rsplit('/').next().unwrap_or(t)
-}
-
 struct Building {
     lane: Lane,
     cur: Option<String>,
@@ -1229,7 +1214,7 @@ pub fn lanes<Tz: chrono::TimeZone>(
         let (Some(t), Some(b)) = (s["target"].as_str(), s["bucket"].as_str()) else {
             continue;
         };
-        let t = short_target(t);
+        let t = agent_core::caller::base(t);
         live.insert(t, b);
         let i = lane(&mut all, t);
         let l = &mut all[i];

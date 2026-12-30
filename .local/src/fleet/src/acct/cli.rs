@@ -316,12 +316,6 @@ fn status(env: &Env, json: bool) -> i32 {
     0
 }
 
-/// An exit code as bash reports one: the code, else 128 plus the signal.
-fn exit_of(s: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
-}
-
 /// `textfile [dir]`: `<dir>/claude_acct.prom` for node_exporter, written whole. With no dir it is
 /// the machine's collector dir (`textfile_dir`), a machine with none is skipped, and it is a
 /// fleet singleton: the file holds every source and the fleet sum, and the hub merges the series
@@ -346,7 +340,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        match crate::status(&mut lease).map(exit_of).unwrap_or(127) {
+        match crate::status(&mut lease).map(crate::rc_of).unwrap_or(127) {
             0 => {}
             1 => return 0,
             rc => {

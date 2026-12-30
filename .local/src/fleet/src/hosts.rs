@@ -123,7 +123,7 @@ const ROSTER_RETRY_SECS: u64 = 60; // mechanism: one retry a minute
 
 /// The default of the setting named `name`.
 pub fn default_of(name: &str) -> Option<&'static str> {
-    DEFAULTS.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+    crate::table_default(&DEFAULTS, name)
 }
 
 /// What the roster verbs read from the environment.
@@ -665,6 +665,20 @@ pub fn rows(cfg: &Cfg) -> Result<Vec<Value>, String> {
 pub fn but(rows: &[Value], me: &str) -> Vec<String> {
     let names = rows.iter().map(|h| h.at("name").text());
     names.filter(|n| n != me).collect()
+}
+
+/// `text` written to `path` under `host`'s state root over the one ssh path (fleet-hosts.sh
+/// fleet_put), `stale` the files it removes there, `roster` its FLEET_HOSTS_JSON; whether it wrote.
+pub fn put(host: &str, path: &str, stale: &[&str], text: &str, roster: &str) -> bool {
+    use crate::ask::sys::{shared, Opt};
+    let mut args = vec!["put", host, path];
+    args.extend_from_slice(stale);
+    let o = Opt {
+        stdin: Some(text),
+        env: &[("FLEET_HOSTS_JSON", roster)],
+        ..Opt::silent()
+    };
+    shared("lib/fleet-hosts.sh", &args, &o).code == 0
 }
 
 /// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no

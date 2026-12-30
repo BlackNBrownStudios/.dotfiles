@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_launch_route.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 134 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_launch_route.bats (see its header), split so each part fits one shard (ar-8486).
 
 load 'main'
 
@@ -46,7 +45,7 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
     --raw '- [ ] docs(ci): name the merge queue rule #high <!-- id:gm-1 -->'
   assert_success
-  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" needs:workflow-scope
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" 'needs:workflow-scope past-files'   # past-files: a hand promote of a row that names files (ar-12064)
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   assert_output --partial 'queue item gm-1 waits: its work may change .github/workflows (needs:workflow-scope)'
@@ -61,7 +60,7 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
     --raw '- [ ] docs(ci): name the hosted cap #high <!-- id:gm-2 -->'
   assert_success
-  assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" ''
+  assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" past-files
 }
 
 @test "promote: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {

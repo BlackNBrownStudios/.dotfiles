@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, the KPIs (lib/kpi.sh): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
+# fleet-bench, the KPIs (src/bench/native/kpi_run.rs): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 38 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -13,7 +12,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"hub_open_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"unrecorded_model_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"hub_open_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"unrecorded_model_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -238,7 +237,7 @@ WHY_GAPS='[to_entries[] | select((.value["7d"] == null or .value["28d"] == null)
   run jq -sc '[map(.sessions), (map(.date) | unique | length)]' <<<"$output"
   assert_output '[[0,1,1],3]'
   run "$SUBJECT" kpi --trend 3
-  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | hub_open_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr |'
+  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | hub_open_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr |'
   run "$SUBJECT" kpi --trend 0
   assert_failure 2
   run "$SUBJECT" kpi --at 'not a time'
@@ -253,7 +252,7 @@ WHY_GAPS='[to_entries[] | select((.value["7d"] == null or .value["28d"] == null)
   run "$SUBJECT" effect $((T0 - 1728000)) --days 10 --json
   assert_success
   run jq -c '.kpis | map([.kpi, .before, .after, .verdict])' <<<"$output"
-  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["canary_runs",0,0,"-"],["canary_pass_rate",null,null,"-"],["canary_cost_per_task",null,null,"-"],["canary_min_per_task",null,null,"-"],["canary_turns_per_task",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["hub_open_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["hand_prompts_to_compact",null,null,"-"],["hand_responses_to_compact",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
+  assert_output '[["sessions",1,1,"-"],["merged_prs",0,0,"-"],["revert_rate",0,0.5,"regressed"],["interrupts_per_day",0.2,0.2,"flat"],["cost_per_pr",5,1,"improved"],["ci_red_per_pr",null,null,"-"],["first_pass_share",null,null,"-"],["plan_gate_deny_rate",null,null,"-"],["responses_per_merged_pr",null,null,"-"],["context_per_merged_pr",null,null,"-"],["tool_chars_per_call",null,null,"-"],["locate_read_share",null,null,"-"],["reread_share",null,null,"-"],["hub_open_share",null,null,"-"],["cache_write_share",null,null,"-"],["start_share",null,null,"-"],["start_context_median",null,null,"-"],["compactions_per_session",null,null,"-"],["hand_prompts_to_compact",null,null,"-"],["hand_responses_to_compact",null,null,"-"],["rework_candidate_7d",null,null,"-"],["rework_verified_30d",null,null,"pending"]]'
   run "$SUBJECT" effect $((T0 - 432000)) --days 10 --json
   assert_success
   run jq -c '([.kpis[] | .verdict] | unique), ([.kpis[] | .after] | unique)' <<<"$output"
@@ -485,7 +484,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_failure 2
 }
 
-@test "kpi --vitals: the default list names only keys kpi_json carries, four questions" {
+@test "kpi --vitals: the default list names only keys the kpi object carries, four questions" {
   kpi_setup; kpi_fixture
   run "$SUBJECT" kpi --json
   local all=$output
@@ -540,21 +539,6 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   run "$SUBJECT" kpi
   assert_success
   assert_line '| revert_rate | 0.25 | 0.2 | - | - |'
-}
-
-@test "kpi: canary runs score pass rate, cost, minutes and turns from their outcome rows, and canary sessions leave the human KPIs" {
-  kpi_setup; kpi_fixture
-  out_row game '{session_id: "c1", project: "game", updated_epoch: ($t - 86400), prs_merged: 0, cost_usd: 3, duration_s: 600, activity: {api_messages: 40}}'
-  out_row game '{session_id: "c2", project: "game", updated_epoch: ($t - 864000), prs_merged: 0, cost_usd: 5, duration_s: 1200, activity: {api_messages: 60}}'
-  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "a", id: "greet", session_id: "c1", pass: true}, {epoch: ($t - 863000), run: "b", id: "greet", session_id: "c2", pass: false}' \
-    > "$FLEET_BENCH_DIR/canary.jsonl"
-  run "$SUBJECT" kpi --json
-  assert_success
-  run jq -c '[.sessions, .merged_prs, .canary_runs, .canary_pass_rate, .canary_cost_per_task, .canary_min_per_task, .canary_turns_per_task] | map([.["7d"], .["28d"]])' <<<"$output"
-  assert_output '[[1,2],[2,3],[1,2],[1,0.5],[3,4],[10,15],[40,50]]'
-  run "$SUBJECT" kpi --trend 2 --json
-  run jq -sc 'map(.canary_runs)' <<<"$output"
-  assert_output '[0,1]'
 }
 
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
@@ -615,11 +599,10 @@ STUB
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
   # the scorecard section names an unreadable queue only for that; another failure shows its own error
-  source "$SUBJECT_SRC"
-  BENCH_DONE_ITEMS_CMD=false run sizes_section "$T0"
+  run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" store scorecard-part --now "$T0" sizes
   assert_line '- sizes: ? (the done queue items are unreadable)'
   echo '"not an object"' >> "$ITEMS"
-  run sizes_section "$T0"
+  run "$SUBJECT" store scorecard-part --now "$T0" sizes
   assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
   assert_line --partial 'a done item that is not an object'
 }
@@ -963,12 +946,12 @@ close_fixture() {
   printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
   close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
   printf '#!/usr/bin/env bash\ncase $1 in held|tenure) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
-  # ar-10106 hops a plain kpi --json to the holder (fleet_bench_kept.bats); this test is this machine's own read, the one
+  # ar-10106 hops a plain kpi --json to the holder (src/bench/native/kept_run.rs tests); this test is this machine's own read, the one
   # --check and a kept refresh take, so no verb hops here (an empty value would take the := default)
   export FLEET_LEASE=lease-off BENCH_HOP_VERBS=none
   # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
   # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON. A plain or --json read off
-  # the holder is the holder's kept answer over ssh (kept_hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
+  # the holder is the holder's kept answer over ssh (kept_run.rs hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
   BENCH_HOLDER_HOP=1 run --separate-stderr "$SUBJECT" kpi --json
   assert_success
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"

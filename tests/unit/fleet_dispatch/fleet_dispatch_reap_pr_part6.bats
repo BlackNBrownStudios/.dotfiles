@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_pr.bats (see its header), split off fleet_dispatch_reap_pr_part4.bats to keep each file under 220 s (ar-10489).
-# shard-seconds: 89 (main run 50370465881's per-test JUnit times for these tests, before the ar-9850 test joined them; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_reap_pr'
 
@@ -267,7 +266,8 @@ load 'fleet_dispatch_reap_pr'
   # (answered long before its delivery: the test runs both within one second)
   sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
   agent-queue set fix-crash "ask=$old" >/dev/null
-  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" queued
+  agent-ask drop "$id" "the test reads the answered ask alone" >/dev/null
+  run park_on_ask fix-crash "probe" queued
   assert_failure
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }

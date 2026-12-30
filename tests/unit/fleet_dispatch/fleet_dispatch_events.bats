@@ -2,7 +2,6 @@
 # fleet-dispatch serve-events: what the queue asked dispatch for (fleet src/queue/events.rs), run on the write by
 # fleet-dispatch-events.path and by a timed pass as the resync (serve_events, lib/pass.sh; ar-11080, ar-11126).
 # Before it, agent-queue ran fleet-dispatch itself, a call up a layer.
-# shard-seconds: 30 (three kicks, the serves and a pass, against fleet_dispatch_kick.bats's times; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -27,6 +26,8 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   run flock "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" serve-events
   assert_success
   [ -n "$(qitem running mine)" ] || fail "the asked item did not start: $output"
+  # No human opened it, so its session gets no human's trust (caller.rs reads origin hand as theirs).
+  assert_equal "$(qfield "$(qitem running mine)" origin)" run
   [ -n "$(qitem queued other)" ] || fail "an item nobody asked for started with no run unit free"
   no_events
   : > "$NOTES_FIXTURE/calls.log"

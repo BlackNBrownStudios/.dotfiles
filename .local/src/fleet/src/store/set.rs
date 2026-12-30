@@ -10,7 +10,8 @@
 //! process leaves no cut-short file.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// The exclusive lock on `<dir>/.lock` that `fm_set` (frontmatter.sh) takes too, held until the
@@ -39,19 +40,8 @@ pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> 
 /// The caller holds the lock. A missing file is an error and leaves nothing behind.
 pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
     let text = fs::read(file)?;
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = Path::new(&tmp);
-    let written = (|| {
-        let mut f = File::create(tmp)?;
-        f.write_all(&edit(&text))?;
-        f.set_permissions(fs::metadata(file)?.permissions())?;
-        fs::rename(tmp, file)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    written
+    let mode = fs::metadata(file)?.permissions().mode() & 0o7777;
+    agent_core::files::replace_mode(file, &edit(&text), mode)
 }
 
 /// Touch the store's marker `name` (`.changed`, `.deliver`) under `root`, which a path unit

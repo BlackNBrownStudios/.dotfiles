@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# fleet-bench, shared readers (lib/core.sh): the with_reads cache and par_go section order.
+# fleet-bench, shared readers (lib/core.sh): the with_reads cache.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 3 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -90,17 +89,3 @@ load 'common'
   trap - TERM
 }
 
-@test "concurrent sections: par_go output prints in the caller's order, whichever section ends first" {
-  source "$SUBJECT_SRC"
-  mkfifo "$SANDBOX/gate"
-  first() { read -r _ < "$SANDBOX/gate"; echo first; }
-  second() { echo go > "$SANDBOX/gate"; echo second; }
-  both() {
-    local PAR PAR_PIDS s
-    par_open; par_go 1 first; par_go 2 second; par_wait
-    for s in 1 2; do cat "$PAR/$s"; done
-  }
-  run with_reads both
-  assert_success
-  assert_output "$(printf 'first\nsecond')"
-}

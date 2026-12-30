@@ -29,6 +29,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use agent_core::files;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -97,19 +98,6 @@ fn lines(text: &str) -> Vec<&str> {
         .unwrap_or(text)
         .split('\n')
         .collect()
-}
-
-/// Write `body` to `<dir>/.<name>.<pid>.<n>`, then rename it over `<dir>/<name>`, so a reader sees
-/// the old file or the new one, never half of one.
-fn replace(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = under(dir, &format!(".{name}.{}.{n}", std::process::id()));
-    fs::write(&tmp, body)
-        .and_then(|()| fs::rename(&tmp, under(dir, name)))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
-        })
 }
 
 /// What "the same fact" means. A DONE or LANDED fact is one fact while the session stays so, its
@@ -232,7 +220,7 @@ impl Ledger<'_> {
             .collect();
         body.push_str(&format!("{key}: {fact}\nat: {}\n", clock::local_is(now)));
         fs::create_dir_all(self.dir)
-            .and_then(|()| replace(self.dir, sid, &body))
+            .and_then(|()| files::replace(&under(self.dir, sid), &body))
             .map_err(|e| {
                 refused(
                     1,
@@ -439,7 +427,7 @@ impl Ledger<'_> {
                 .split_inclusive('\n')
                 .filter(|l| !l.starts_with("escalated: NEEDS "))
                 .collect();
-            if let Err(e) = replace(self.dir, sid, &body) {
+            if let Err(e) = files::replace(&under(self.dir, sid), &body) {
                 eprintln!("fleet-sessions: could not release {}: {e}", p.display());
             }
         }
@@ -512,7 +500,7 @@ impl Ledger<'_> {
                     _ => {}
                 }
             } else {
-                replace(self.labels, &sid, &body).map_err(io)?;
+                files::replace(&under(self.labels, &sid), &body).map_err(io)?;
             }
         }
         if !ops.is_empty() {
@@ -762,11 +750,6 @@ impl Live {
     }
 }
 
-/// A target without its server prefix (`sub("^[^/]*/"; "")`).
-pub(crate) fn past_server(t: &str) -> &str {
-    t.split_once('/').map_or(t, |(_, rest)| rest)
-}
-
 /// Whether row `r` is named by `w`: its id, its target, the target past its server, or that past
 /// its window.
 pub(crate) fn names(r: &Value, w: &str) -> bool {
@@ -776,7 +759,7 @@ pub(crate) fn names(r: &Value, w: &str) -> bool {
     let Some(t) = r.at("target").as_str() else {
         return false;
     };
-    let tm = past_server(t);
+    let tm = crate::text::after_slash(t);
     let sess = tm.rsplit_once(':').map_or(tm, |(s, _)| s);
     t == w || tm == w || sess == w
 }

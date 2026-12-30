@@ -927,7 +927,7 @@ seed_bar() {
 # ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read by
 # its --full run alone; each waybar host ran it every minute before.
 seed_projects() {
-  printf '%s\n' '{"cards":[{"name":"web"}],"board_open":12,"errors":[]}' > "$NOTES_FIXTURE/projects.json"
+  printf '%s\n' '{"cards":[{"name":"web"}],"board_epics":12,"errors":[]}' > "$NOTES_FIXTURE/projects.json"
 }
 
 @test "projects: the lease holder sends hub projects' document stamped with as_of on summary/projects, with no HA entity; a peer sends none" {
@@ -935,7 +935,7 @@ seed_projects() {
   run "$PUB" --full --quiet
   assert_success
   p="$(payload agents/testhost/summary/projects)"
-  assert_equal "$(jq -r '.cards[0].name, .board_open' <<< "$p" | paste -sd' ')" 'web 12'
+  assert_equal "$(jq -r '.cards[0].name, .board_epics' <<< "$p" | paste -sd' ')" 'web 12'
   now="$(date +%s)"
   (( $(jq -r .as_of <<< "$p") >= now - 60 && $(jq -r .as_of <<< "$p") <= now ))
   [ -z "$(payload homeassistant/sensor/agent_testhost_summary_projects/config)" ]
@@ -952,7 +952,7 @@ seed_projects() {
   run "$PUB" --full --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/projects)" ]
-  echo '{"board_open":1}' > "$NOTES_FIXTURE/projects.json"
+  echo '{"board_epics":1}' > "$NOTES_FIXTURE/projects.json"
   run "$PUB" --full --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/projects)" ]

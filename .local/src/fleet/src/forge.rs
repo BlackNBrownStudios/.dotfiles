@@ -5,7 +5,7 @@
 //! - `hosts`: so_forgejo_hosts, the listed hosts as one line with no newline.
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
-//! - `marked`, `canonical`, `failover-on CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
+//! - `marked`, `canonical CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
 //! - `checkout-key MAP CHECKOUT`: so_checkout_store_key, the key the PR store lists the checkout's repo
 //!   under, rc 1 when it has none. MAP is the project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
@@ -28,15 +28,8 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks, comments)");
     EX_USAGE
-}
-
-fn env(k: &str, default: &str) -> String {
-    std::env::var(k)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 /// forgejo-token in this binary's checkout: `<checkout>/.local/bin`, from
@@ -83,8 +76,8 @@ pub(crate) fn client_for(repo: &str, have: &str) -> Result<Client<Curl>, Fail> {
         &Hosts::from_env(),
         have,
         &token_bin(),
-        &env("SO_RBW", "rbw"),
-        &env("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
+        &crate::var_or("SO_RBW", "rbw"),
+        &crate::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
     )?;
     Ok(Client {
         net: Curl::from_env(),
@@ -149,7 +142,6 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
         }
         "marked" => one().map(|()| ok(remote::marked(&rest[0]))),
         "canonical" => one().map(|()| ok(remote::canonical(&rest[0], &state()))),
-        "failover-on" => one().map(|()| ok(remote::failover_on(&rest[0], &state()))),
         "repo-name" => {
             one()?;
             Ok(match remote::repo_name(&rest[0]) {

@@ -3,7 +3,6 @@
 //! session's live row is session.rs's. It runs fleet-host-run for a session on a fleet worker,
 //! dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
-use super::answer::first;
 use super::named;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
@@ -62,7 +61,10 @@ pub(crate) fn answer_row(ask: &Ask, answer: &str, by: &str, note: &str) -> Resul
     let (how, want) = match by {
         "judge" => (format!(" (the judge; {over}"), ""),
         "hold" => (
-            format!(" ({}; {over}", first(ask.get("answer_note"), 80)),
+            format!(
+                " ({}; {over}",
+                crate::store::text::cut(ask.get("answer_note"), 80)
+            ),
             "",
         ),
         "agent" => (
