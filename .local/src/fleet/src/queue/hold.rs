@@ -303,6 +303,40 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
+/// hold_pending asked of the agent-hold at `bin`, with no evaluator: who holds `res` and why, or
+/// nothing once it is free or grants one of `names`. A check that fails holds.
+fn resource_pending(bin: &str, res: &str, names: &str) -> String {
+    let mut args = vec!["check", res, "--no-caller"];
+    if !names.is_empty() {
+        args.push("--for");
+        args.extend(names.split_whitespace());
+    }
+    let (rc, out) = run(bin, &args, &[]);
+    match rc {
+        0 => String::new(),
+        1 if !out.is_empty() => out
+            .strip_prefix(&format!("held: {res} "))
+            .unwrap_or(&out)
+            .to_string(),
+        _ => format!("agent-hold check failed, exit {rc}"),
+    }
+}
+
+/// resource_held: the first hold:<resource> tag of `tags` that holds the item at `file` now, as
+/// `<tag> (<who holds it and why>)`, the words tag_hold gives a queued item; None while each is free or
+/// grants the item (its grant names, one check a tag). For a reader with no evaluator and an item
+/// outside queued/, which the listing judges no hold for: dispatch's parked-PR owner (ar-12197).
+pub fn resource_held(bin: &str, tags: &str, file: &str) -> Option<String> {
+    let mut names: Option<String> = None;
+    tags.split_whitespace()
+        .filter(|t| t.len() > 5 && t.starts_with("hold:"))
+        .find_map(|t| {
+            let names = names.get_or_insert_with(|| item_grant_names(file));
+            let why = resource_pending(bin, &t[5..], names);
+            (!why.is_empty()).then(|| format!("{t} ({why})"))
+        })
+}
+
 /// The machine filers whose item a return may file a row for while an ask holds it: each files one
 /// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
 /// the item's only home while the human decides (ar-12008).
@@ -595,20 +629,7 @@ impl<'a> Eval<'a> {
     /// hold_pending: who holds that agent-hold resource and why, or nothing once it is free or
     /// grants one of `names`. Asked as no session: the session the item will start does not exist yet.
     pub fn hold_pending(&self, res: &str, names: &str) -> String {
-        let mut args = vec!["check", res, "--no-caller"];
-        if !names.is_empty() {
-            args.push("--for");
-            args.extend(names.split_whitespace());
-        }
-        let (rc, out) = run(&self.w.hold_bin, &args, &[]);
-        match rc {
-            0 => String::new(),
-            1 if !out.is_empty() => out
-                .strip_prefix(&format!("held: {res} "))
-                .unwrap_or(&out)
-                .to_string(),
-            _ => format!("agent-hold check failed, exit {rc}"),
-        }
+        resource_pending(&self.w.hold_bin, res, names)
     }
 
     /// hold_tag: a hold:<resource> tag's answer. A hold that grants no name passes none, so its
@@ -1483,5 +1504,33 @@ pub(super) mod tests {
         let two = format!("a\n## Comments\n{c}\nb\n## Comments\n{a}");
         assert_eq!(task_body(&two), format!("a\n## Comments\n{c}\nb"));
         assert_eq!(task_body(&format!("## Comments\n{c}")), "");
+    }
+
+    #[test]
+    fn resource_held_names_the_first_hold_tag_in_force_and_passes_one_free_or_granted() {
+        let s = Scratch::new("resource-held");
+        let item = s.0.join("q/review/x.md");
+        write(&item, "slug: x\nrow: ar:ar-7\ntitle: t\n---\nbody\n");
+        let f = item.display().to_string();
+        // rewrites is held but grants ar-7; paused is held for everyone; any other is free.
+        let bin = script(
+            &s.0.join("bin/hold"),
+            "case \"$2 $*\" in\n\
+             rewrites*--for*ar-7*) exit 0;;\n\
+             rewrites*|paused*) echo \"held: $2 since 2026-12-28 by human: wait\"; exit 1;;\n\
+             esac\nexit 0",
+        );
+        assert_eq!(
+            resource_held(&bin, "at:09:00 hold:free hold:paused", &f).as_deref(),
+            Some("hold:paused (since 2026-12-28 by human: wait)")
+        );
+        assert_eq!(resource_held(&bin, "hold:free hold:rewrites", &f), None);
+        assert_eq!(resource_held(&bin, "ask:A1 hold: needs:x", &f), None);
+        // A check that cannot run holds, as hold_pending says.
+        let gone = s.0.join("bin/none").display().to_string();
+        assert_eq!(
+            resource_held(&gone, "hold:free", &f).as_deref(),
+            Some("hold:free (agent-hold check failed, exit 127)")
+        );
     }
 }
