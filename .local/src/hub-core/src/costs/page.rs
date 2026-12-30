@@ -10,7 +10,7 @@ use crate::links::{Kind as LinkKind, Link};
 use crate::table::{Row as _, Summary, Val};
 use crate::view::{
     clock, Bar, Cell, Chart, Col, Fold, Go, Head, How, Kind, Meter, Opt, Part, Row, Run, Section,
-    Seg, Swatch, Switch, Table, Tile, Tone, Unit,
+    Seg, Swatch, Switch, Table, Tile, Tone, Unit, OTHER, SLOTS,
 };
 
 mod burn;
@@ -23,10 +23,6 @@ pub struct Opts {
     pub tok_day: bool,
     pub tok_open: Vec<String>,
 }
-
-/// The chart hues, by slot; a row past them, or an Other row, takes `OTHER`.
-const SLOTS: [&str; 4] = ["c1", "c2", "c3", "c4"];
-const OTHER: &str = "c-other";
 
 /// Why What Langfuse sees is empty when the snapshot names no reason.
 const NO_LANGFUSE: &str =

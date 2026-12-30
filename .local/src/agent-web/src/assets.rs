@@ -430,11 +430,6 @@ mod tests {
     fn the_web_tables_headers_are_hub_cores_columns() {
         // Rule 8: the web draws the columns hub_core::table sorts and filters, every one of them.
         use hub_core::table::Row;
-        let jobs = include_str!("../static/jobs.js");
-        assert_eq!(
-            col_keys(jobs, "const JOB_COLS = {"),
-            hub_core::jobs::Job::COLUMNS
-        );
         assert_eq!(
             col_keys(include_str!("../static/intake.js"), "const INTAKE_COLS = {"),
             hub_core::intake_trace::Line::COLUMNS
@@ -1127,7 +1122,7 @@ mod tests {
             assert_page_wraps_its_sections(t);
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
-        // group by id; one log.js draws (the day's history) it wraps where it draws it.
+        // group by id; the day's history is a view section log.js wraps where it draws it.
         let log_js = include_str!("../static/log.js");
         assert!(
             log_js.contains(r#"innerHide("log", el.id.slice(4), el)"#),
@@ -1136,7 +1131,7 @@ mod tests {
         let index = include_str!("index.html");
         for s in hub_core::layout::resolve("log").expect("log").sections {
             let id = format!("id=\"sec-{s}\"");
-            let drawn = log_js.contains(&format!("innerWrap(\"log\", \"{s}\", `<div {id}"));
+            let drawn = log_js.contains(&format!("innerWrap(\"log\", \"{s}\", viewSection(s"));
             assert!(
                 index.contains(&id) || drawn,
                 "Log's {s} has no {id} in its inner tab's group"

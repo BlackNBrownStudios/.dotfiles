@@ -124,7 +124,6 @@
 .local/src/tmux/lib/worktree-orphans.sh 118
 .local/src/tmux/lib/worktree-reap.sh 139
 .local/src/tmux/lib/worktree-rows.sh 266
-.local/src/tmux/lib/worktree-state.sh 291
 .local/src/tmux/panel-lib.sh 139
 .local/src/tmux/projects.sh 197
 .local/src/tmux/pr-viewer.sh 130

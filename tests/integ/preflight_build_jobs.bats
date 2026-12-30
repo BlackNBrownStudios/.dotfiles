@@ -57,7 +57,7 @@ preflight() { bash "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" </dev/
     assert_output ''
     run cat "$CLAUDE_ENV_FILE"
     assert_output 'export CARGO_BUILD_JOBS=4'
-    run jq -e --arg s "$src" '[.hooks.SessionStart[].matcher | split("|")[]] | index($s) != null' "$REPO_ROOT/.claude/settings.json"
+    run jq -e --arg s "$src" '[.hooks.SessionStart[].matcher | split("|")[]] | index($s) != null' "$REPO_ROOT/.claude/fleet/settings.json"
     assert_success
   done
 }

@@ -1,64 +1,38 @@
 "use strict";
-// Infra's Jobs section (agent-web's Jobs tab until phase 4): every job that runs on its own (agentctl runners, user timers, Unity gates,
+// Infra's Jobs section: every job that runs on its own (agentctl runners, user timers, Unity gates,
 // k8s CronJobs; CI runs are one count line linking to Infra's CI runs), from /api/jobs, and one run's log from /api/jobs/log. The table is the
-// shared one (table.js): the server filters and sorts by the view in Infra's URL query.
+// shared one (table.js): the server filters and sorts by the view in Infra's URL query, and
+// describes the section; this file draws it through page.js and opens a row's log.
 
 // Most sources are files and journald, which push nothing to a browser, so Infra's read
 // (infra.js) re-reads it on the board's cadence while Jobs is open; the server folds reads inside 15s into one.
 // `#infra/jobs/<name>` (hub_core::links Kind::Job) lists every run of that one job instead of the
 // folded list; `hist` is the name the rows on hand were read for.
 const jobName = () => pageId("infra", "jobs");
+// The Jobs section hub-core describes (hub_core::jobs::page::jobs_page, in `page`): its head and
+// the lines before the table (a job's history, CI, what it could not read, when it was read), then
+// the table. A body that could not be read at all carries only `errors`.
+const jobsSplit = (d) => viewSplit(d, "jobs");
 const jst = tblTab({
-  tab: "infra", id: "jobs", api: "/api/jobs", hint: "search, or source:unity result:fail host:workstation",
+  tab: "infra", id: "jobs", api: "/api/jobs", get hint() { return jobsSplit(jst.data).table?.hint || ""; },
   state: { hist: "", log: null },
   params: (p) => { if (jobName()) p.set("name", jobName()); },
+  table: (t) => { const m = jobsSplit(t.data).table; return m && viewSummary(m); },
   head: (t) => jobsHead(t.data), body: (t) => jobsBody(t.data), tail: () => jobsTail(),
 });
-// When the list was read and the window it covers, after the state tiles.
-
-const jobKey = (j) => `${j.source}|${j.name}|${j.started ?? ""}|${j.finished ?? ""}|${j.state}`;
-
-
-// A job's RESULT as its pill: a run still going or not started says so, a finished one its
-// result in the hue its `ok` gives.
-function resultCell(j) {
-  if (j.state === "running") return `<td>${statePill("running")}</td>`;
-  if (j.state === "queued") return `<td>${statePill(j.result || "waiting", "warn")}</td>`;
-  return `<td>${statePill(j.result, j.ok === false ? "bad" : j.ok === true ? "ok" : "neutral")}</td>`;
-}
-
-function jobRow(j, n) {
-  const k = jobKey(j), L = tblLinks(jst.data.table, n);
-  const dur = j.state === "queued" ? `wait ${secs(j.secs)}` : secs(j.secs);
-  const runs = j.runs > 1 && L.history ? `<a href="${esc(L.history)}" title="every run of this job">${j.runs}</a>` : esc(j.runs ?? 1);
-  const link = j.url ? ` <a href="${esc(j.url)}" target="_blank" rel="noopener">Open run</a>` : "";
-  return `<tr class="jr${k === jst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-key="${esc(k)}">` +
-    `<td>${statePill(j.state === "queued" ? "waiting" : j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${link}</td>` +
-    `<td class="n">${runs}</td><td class="n">${when(j.started)}</td><td class="n">${dur}</td>${resultCell(j)}` +
-    `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(shownFull(j.detail))}</td></tr>`;
-}
-
-const JOB_COLS = { state: ["state"], source: ["source"], name: ["name"], runs: ["runs", "n"], started: ["started", "n"], took: ["took", "n"], result: ["result"], host: ["host"], detail: ["detail"] };
-
-// A job's page names the job it lists, with the way back to every job. Unity gates alone finish
-// about a thousand runs a day, so the server sends one page (Jobs' size in hub_core::layout) and
-// tblTab draws the pager under it.
-function jobsBody(d) {
-  const t = d.table, rows = d.jobs || [];
-  const page = jobName() ? `<div class="cline">Every run of <b>${esc(jobName())}</b> <a class="btn sm" href="${hrefTo("section", "infra/jobs")}">All jobs</a></div>` : "";
-  return page + (rows.length
-    ? tblPanel(tblHead(t, JOB_COLS), rows.map(jobRow))
-    : `<div class="panel">${t.total ? "No jobs match." : "No jobs in the window."}</div>`);
-}
 
 function jobsHead(d) {
-  const t = d.table;
-  let html = secHead("jobs", "Jobs", tblCount(t));
-  if (d.ci) html += `<div class="cline">CI: <a class="${levelClass(d.ci.level)}" href="${hrefTo("section", "infra/runs")}">${esc(d.ci.says)}</a></div>`;
-  return html + errPanels(d.errors);
+  const sec = (d?.page || []).find((x) => x.id === "jobs");
+  return sec ? viewSection({ ...sec, parts: jobsSplit(d).lead }) : errPanels(d?.errors);
 }
 
-const jobsTail = () => (jst.data ? readLine(jst.data.at, `over the last ${Math.round((jst.data.window_secs || 86400) / 3600)}h`) : "") +
+// The open row keeps the selected highlight the shared row draws as kind "sel".
+function jobsBody(d) {
+  const m = jobsSplit(d).table;
+  return m ? viewRows({ ...m, rows: m.rows.map((r) => (r.key === jst.sel ? { ...r, kind: "sel" } : r)) }) : "";
+}
+
+const jobsTail = () => viewParts(jobsSplit(jst.data).rest) +
   (jst.log ? `${secHead("", "Log")}<div class="panel">${pageRow("Job", esc(jst.log.title))}<pre class="joblog">${esc(jst.log.text)}</pre></div>` : "");
 
 // A job's log through /api/jobs/log (its byte range for an agentctl run), or why it has none.
@@ -72,9 +46,11 @@ async function jobLogText(j) {
   }
 }
 
-async function openLog(j) {
-  jst.sel = jobKey(j);
-  const log = jst.log = { title: `${j.source} ${j.name} ${when(j.started)}`, text: "Loading..." };
+// Row `n` of the read: its key, its job and its log pane's title, all from the server.
+async function openLog(d, n) {
+  const j = d.jobs[n];
+  jst.sel = jobsSplit(d).table.rows[n].key;
+  const log = jst.log = { title: d.titles[n], text: "Loading..." };
   jst.render();
   log.text = await jobLogText(j);
   if (st.tab === "infra") jst.render();
@@ -83,10 +59,10 @@ async function openLog(j) {
 $("jobs").addEventListener("click", (e) => {
   const t = e.target;
   if (t.closest("a")) return;
-  const row = t.closest("tr.jr");
-  if (!row) return;
-  const j = (jst.data.jobs || []).find((x) => jobKey(x) === row.dataset.key);
-  if (j) openLog(j);
+  const row = t.closest("tr[data-key]");
+  const m = row && jobsSplit(jst.data).table;
+  const n = m ? m.rows.findIndex((r) => r.key === row.dataset.key) : -1;
+  if (n >= 0) openLog(jst.data, n);
 });
 
 // Read and drawn by TABS.infra (infra.js): another job's page drops the rows read for the last.
