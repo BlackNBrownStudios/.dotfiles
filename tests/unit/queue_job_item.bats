@@ -103,6 +103,28 @@ job_running() {
   assert_not_called "agentctl start"
 }
 
+@test "a kick with no run unit free starts a queued job whose runner is idle, and leaves it queued while the runner is live (ar-12166)" {
+  job_fixture
+  job_add deploy "at:01:00"
+  run_room 0
+  fleet_state 0
+  echo active > "$NOTES_FIXTURE/unit.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "game-build is running, so it stays queued"
+  assert_output --partial "kick: run units full"
+  assert_not_called "agentctl start"
+  [ -n "$(qitem queued deploy)" ] || fail "a kick claimed a job whose runner is live"
+  # The runner's stop wakes the next kick, which starts the job with every unit still full.
+  echo inactive > "$NOTES_FIXTURE/unit.state"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial "kick: run units full"
+  assert_output --partial "started job deploy: game-build"
+  assert_called "agentctl start game-build --no-block -- all beta"
+  [ -n "$(qitem running deploy)" ] || fail "the kick did not start the job"
+}
+
 @test "a refused start keeps the item's hold: tag, which the claim strips" {
   job_fixture
   job_add held "at:01:00 hold:unity"

@@ -59,6 +59,20 @@ setup() {
   [ ! -e "$ARGS" ]
 }
 
+@test "the stop of a run started with arguments wakes a dispatch kick for the next job; a plain run and a skip wake none (ar-12166)" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
+  assert_success
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a run with no arguments woke dispatch"
+  mkdir -p "$(dirname "$ARGS")"; echo all > "$ARGS"
+  SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a skipped start woke dispatch"
+  echo all > "$ARGS"
+  run "$AGENTCTL_BIN" report --name jobby --lifecycle stop
+  assert_success
+  grep -q 'jobby stopped: its runner is free for the next queued job' "$FLEET_DISPATCH_DIR/.wake" || fail "the job's stop woke no kick: $(cat "$FLEET_DISPATCH_DIR/.wake" 2>&1)"
+}
+
 @test "a start that systemctl refuses removes the arguments it wrote, so the next start does not wait behind them" {
   printf '#!/usr/bin/env bash\necho "systemctl $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$2" != start ] || exit 1\nexit 0\n' > "$SANDBOX/bin/systemctl"
   run "$AGENTCTL_BIN" start jobby --no-block -- all beta

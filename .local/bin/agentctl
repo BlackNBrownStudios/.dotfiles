@@ -530,12 +530,15 @@ _report_stop() {
     _outcome_promote "$name"
     # A skipped start is not a run, so it gets no ledger line.
     [ "${SERVICE_RESULT:-}" = exec-condition ] || _ledger_stop "$name"
+    # A run started with arguments is a queued job item's (cmd_start --): its end frees the runner for the next
+    # job, so cmd_report wakes a kick once the stop is written (job_freed; ar-12166). A skip ran nothing.
+    [ "${SERVICE_RESULT:-}" = exec-condition ] || [ ! -e "$STATE_DIR/$name/args" ] || job_freed=1
     # This run's arguments (cmd_start --): the next start writes its own, and a skipped one's must not linger.
     rm -f "$STATE_DIR/$name/args"
 }
 
 cmd_report() {
-    local name="${AGENTCTL_NAME:-}" lifecycle=""
+    local name="${AGENTCTL_NAME:-}" lifecycle="" job_freed=""
     # Set by the lifecycles only, never read from the environment (see status_write).
     STATUS_PUBLISH_ASYNC=0
     local -a kvs=()
@@ -581,6 +584,8 @@ cmd_report() {
 
     [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] && return 0; die "report: nothing to report (pass key=value or --lifecycle)"; }
     status_write "$name" "${kvs[@]}"
+    # Last, after the arguments are gone and the status is written: the kick it wakes (fleet-dispatch kick_start) starts the next job.
+    [ -z "$job_freed" ] || bash "$(dirname "$SETTINGS_BIN")/../lib/dispatch-wake.sh" wake "$name stopped: its runner is free for the next queued job"
 }
 
 # ----------------------------------------------------------------------
