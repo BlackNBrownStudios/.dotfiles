@@ -15,14 +15,16 @@ import os
 import hooklib
 
 MSG = (
-    "bash-prompt-guard: Claude Code would have stopped this command on a permission prompt, usually because its rm "
-    "check could not read it, even with no rm in it. Nobody is asked: rewrite it and carry on. "
-    "An rm on a variable or $(...): print the path first, then rm the literal path as its own command. "
-    "A script inside bash -c or eval: run its commands directly. "
-    "A zsh ${(f)x} loop: pipe into while IFS= read -r x. "
-    "A sed or awk read of a file under .claude: use the Read tool. "
-    "Anything else: split it into separate calls. "
-    "Do not send the same command again. If no rewrite works, say in the chat what you need to run and why."
+    "bash-prompt-guard: Claude Code stopped this command to ask for permission, and this prompt is not shown to the "
+    "human. Usually its rm check could not read the command, even with no rm in it. Then write the same work in a form it can read: "
+    "an rm on a variable or $(...): print the path first, then rm the literal path as its own command; "
+    "a script inside bash -c or eval: run its commands directly; "
+    "a zsh ${(f)x} loop: pipe into while IFS= read -r x; "
+    "a sed or awk read of a file under .claude: use the Read tool; "
+    "a long command: split it into separate calls. "
+    "If it was stopped for what it does (an ask rule, a protected path, a delete that is really dangerous), do not reach the same "
+    "effect another way: it needs the human's yes. Then, or when no rewrite works, say in the chat what is needed and why, file it "
+    "with `kblab ask add`, and give the human the bare command to run. Do not send the same command again."
 )
 
 

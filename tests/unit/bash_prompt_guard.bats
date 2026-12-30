@@ -32,6 +32,9 @@ ask() {
   assert_output --partial 'then rm the literal path as its own command'
   assert_output --partial 'while IFS= read -r x'
   assert_output --partial 'Do not send the same command again'
+  # a prompt raised for what the command does is the human's to answer, never one to rewrite around
+  assert_output --partial "do not reach the same effect another way: it needs the human's yes"
+  assert_output --partial 'kblab ask add'
 }
 
 @test "negative control: a plan approval, a question, a Codex session and a bad payload get nothing" {
