@@ -47,15 +47,18 @@ function dayPage(sessions = true) {
 function answer(sessions = true) {
   return { date: "2026-11-05", prev: "2026-11-04", next: null, latest: "2026-11-05", page: dayPage(sessions) };
 }
-// The sessions table the server serves apart from the record (hub_core::log_bench): the rows and the summary a read leaves in logBench.
-const BENCH_KEYS = ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"];
-const benchData = (rows) => ({
-  rows,
-  table: {
+// The sessions section the server serves apart from the record (hub_core::log_bench), as a read
+// leaves it in logBench: each row its cells by column.
+const BENCH_COLS = { name: "what", phase: "phase", prs: "PRs", working: "working", session: "session" };
+const benchData = (rows, o = {}) => {
+  const view = {
     q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }, { name: "stalled", n: 0 }], facets: [],
-    columns: BENCH_KEYS.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "name" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })),
-  },
-});
+    columns: [...Object.keys(BENCH_COLS), "cost"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "name" ? "lead" : ["phase", "prs", "working"].includes(key) ? "glance" : "" })), ...o,
+  };
+  const cols = Object.entries(BENCH_COLS).map(([key, name]) => ({ key, name, ...(key === "name" ? { flex: 16 } : key === "session" ? {} : { num: true }) }));
+  const cells = (r) => cols.map((c) => r[c.key] || { v: "-" });
+  return { table: view, page: [sec("sessions", "Sessions with a time record", [{ kind: "table", pre: "b", id: "lb", hint: "search, or state:stalled", view, cols, rows: rows.map((r) => ({ cells: cells(r) })), empty: shown("No sessions.") }])] };
+};
 function draw(sessions = [], a = answer(sessions.length > 0)) {
   ctx.input = { a, b: benchData(sessions) };
   return vm.runInContext(`lst.data = input.a; lst.open = {}; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
@@ -70,18 +73,18 @@ test("the day shown is Work's wday when that is a date, and the live day for a w
 
 test("a session row leads with what its plan is called, and a phone sees phase, PRs and hours working, never its cost", () => {
   const ss = [
-    { target: "lab/unity-core-playground-agent-21:1", plan: "ucp-145", name: { role: "name", text: "ucp-145: first premium sets" }, phase: "5/6", prs_merged: 2, cost_usd: 3 },
-    { target: "hub/dotfiles:4", phase: "1/1" },
+    { name: { v: "ucp-145: first premium sets", tip: shown("ucp-145") }, phase: { v: "5/6" }, prs: { v: "2" }, session: { v: "unity-core-playground-agent-21", tone: "dim", tip: shown("lab/unity-core-playground-agent-21:1") } },
+    { name: { v: "dotfiles:4" }, phase: { v: "1/1" } },
   ];
   const html = between(draw(ss), "Sessions");
   assert.match(draw(ss), /<h2 class="sec" id="sec-sessions">Sessions with a time record <span class="n">1<\/span><\/h2>/, "the section's head, once");
   assert.equal(html.split("Sessions with a time record").length, 2, "the shared table draws no second head");
   const heads = [...html.matchAll(/<th([^>]*)>/g)].map((m) => [(m[1].match(/data-label="([^"]*)"/) || [])[1], (m[1].match(/data-role="(\w+)"/) || [])[1] || "rest"]);
   assert.deepEqual(heads.filter(([, r]) => r !== "rest").map(([l, r]) => `${l}:${r}`), ["what:lead", "phase:glance", "PRs:glance", "working:glance"]);
-  assert.doesNotMatch(html, /data-label="cost"|\$3/, "a session's cost is its row on Costs Spend, only a sort here");
+  assert.doesNotMatch(html, /data-label="cost"/, "a session's cost is its row on Costs Spend, only a sort here");
   const rows = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
-  assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"], "a session with no plan says its target");
-  assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-\.\.\.-playground-agent-21:1<\/td>/);
+  assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"]);
+  assert.match(html, /title="lab\/unity-core-playground-agent-21:1">unity-core-playground-agent-21<\/td>/);
 });
 
 test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", async () => {
@@ -184,7 +187,7 @@ test("a bare #today or #history opens Log's Day, and #actions opens Actions", ()
 });
 
 test("the sessions table is the shared table under the view keys b: a search bar, its own block, and no table at all on a day with none", () => {
-  const one = [{ target: "hub/dotfiles:4", phase: "1/1", prs_merged: 1, working_h: 0.5 }];
+  const one = [{ name: { v: "dotfiles:4" }, working: { v: "0.5h" } }];
   const html = draw(one);
   assert.match(html, /<div data-tbl="b">.*id="lb-q"/s, "the bar and its rows sit in the b block");
   assert.match(html, /<td class="n">0\.5h<\/td>/);
@@ -192,9 +195,15 @@ test("the sessions table is the shared table under the view keys b: a search bar
 });
 
 test("a view over no matching session says so and offers the whole day back", () => {
-  ctx.input = { a: answer(), b: { rows: [], table: { ...benchData([{}]).table, total: 3, shown: 0, q: "zzz" } } };
+  ctx.input = { a: answer(), b: benchData([], { total: 3, shown: 0, q: "zzz" }) };
   const html = vm.runInContext(`lst.data = input.a; logBench.data = input.b; logBench.q = logBench.path().split("?")[1] || ""; renderLog(); $("log-day").innerHTML`, ctx);
-  assert.match(html, /<div class="empty">No row on all matches &quot;zzz&quot;\. <button[^>]*data-tall="all">Show all<\/button>/);
+  assert.match(html, /<div class="panel muted">No row on all matches &quot;zzz&quot;\. <button[^>]*data-tall="all">Show all<\/button>/);
+});
+
+test("an answer kept from before the section draws no table until the next read lands", () => {
+  const { table } = benchData([{}]);
+  ctx.input = { a: answer(), b: { rows: [{}], table } };
+  assert.doesNotMatch(vm.runInContext(`lst.data = input.a; logBench.data = input.b; renderLog(); $("log-day").innerHTML`, ctx), /data-tbl="b"/);
 });
 
 test("the day's sessions are read for the day shown, beside its record", () => {

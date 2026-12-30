@@ -71,7 +71,7 @@ fn a_day_is_its_head_figures_sessions_hours_and_timeline_in_that_order() {
         panic!("sessions is a table")
     };
     assert_eq!((lb.cols[0].drop, lb.cols[0].flex), (0, 16));
-    assert_eq!(t["rows"][0]["cells"][6]["v"], "dotfiles", "{t}");
+    assert_eq!(t["rows"][0]["cells"][8]["v"], "dotfiles", "{t}");
     // Newest timeline line first, the date dropped.
     let tl = p[3]["parts"].to_string();
     assert!(
@@ -115,7 +115,7 @@ fn history_is_a_bar_per_day_by_area_and_ci_hours_with_a_gap_for_an_unmeasured_da
         day_row("2026-11-02", &old),
         day_row("2026-11-03", &record()),
     ];
-    let s = history(&rows, "2026-11-03");
+    let s = history(&rows, "2026-11-03").unwrap();
     let [Part::Chart(merged), Part::Chart(ci)] = &s.parts[..] else {
         panic!("{s:?}")
     };
@@ -126,7 +126,5 @@ fn history_is_a_bar_per_day_by_area_and_ci_hours_with_a_gap_for_an_unmeasured_da
         .contains("Tue 2026-11-03: 2 merged in 2 repo(s)"));
     assert!(ci.bars[0].tip.full().contains("186.6 h on the pool"));
     assert!(ci.bars[1].none);
-    assert!(serde_json::to_string(&history(&[], ""))
-        .unwrap()
-        .contains("day-log.timer"));
+    assert!(history(&[], "").is_none(), "the day's section says it once");
 }

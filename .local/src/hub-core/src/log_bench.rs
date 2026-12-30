@@ -1,16 +1,17 @@
 //! Log's "Sessions with a time record": the sessions a day-log record's `bench` lists, each with
 //! the hours it worked, waited and stalled, its merges, CI reds and peak context. `fleet-bench
 //! sessions --json` writes them into the record; this reads them as a table on the shared table
-//! (docs/dashboards.md rule 7), so the day's sessions filter by phase, state and name.
+//! (docs/dashboards.md rule 7), so the day's sessions filter by phase, state and name, and
+//! describes it once (`section`): hub-tui `pagedraw.rs` and agent-web `page.js` draw it.
 
 use crate::display::Shown;
-use crate::table::{Row, Val};
+use crate::table::{Row, Summary, Val};
+use crate::view::{Cell, Col, Head, Part, Row as ViewRow, Section, Table, Tone};
 use crate::vocab::Level;
-use serde::Serialize;
 use serde_json::Value;
 
 /// One session of the record's `bench.sessions`. Every figure may be missing in an older record.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BenchSession {
     /// The tmux target, `lab/unity-core-playground-agent-4:1`.
     pub target: String,
@@ -140,6 +141,66 @@ impl Row for BenchSession {
     }
 }
 
+/// The columns, each with when it gives way on a narrow terminal; the name takes the room left.
+fn cols() -> Vec<Col> {
+    vec![
+        Col::new("name", "what", false, 0).flex(16),
+        Col::new("phase", "phase", true, 1),
+        Col::new("prs", "PRs", true, 1),
+        Col::new("working", "working", true, 2),
+        Col::new("waiting", "waiting", true, 3),
+        Col::new("stalled", "stalled", true, 4),
+        Col::new("reds", "CI reds", true, 3),
+        Col::new("ctx", "peak ctx", true, 5),
+        Col::new("session", "session", false, 4).capped(30),
+    ]
+}
+
+/// The day's sessions as a section: every row, or the page of them the shared table's `view` keeps.
+pub fn section(rows: &[&BenchSession], view: Option<Summary>) -> Section {
+    let count = view.as_ref().map_or(rows.len(), |v| v.total);
+    Section {
+        id: "sessions",
+        head: Some(Head {
+            count: Some(count.to_string()),
+            ..Head::new("Sessions with a time record", Tone::Plain, None)
+        }),
+        parts: vec![Part::table(Table {
+            pre: "b",
+            id: "lb",
+            hint: "search, or phase:2/4 state:stalled",
+            empty: Some(Shown::note_kept("No sessions.")),
+            cols: cols(),
+            rows: rows.iter().map(|s| row(s)).collect(),
+            view,
+            ..Table::default()
+        })],
+    }
+}
+
+fn row(s: &BenchSession) -> ViewRow {
+    let fig = |n: Option<f64>, unit: &str| n.map_or("-".into(), |n| format!("{n}{unit}"));
+    let tip = |t: &str| (!t.is_empty()).then(|| Shown::note_kept(t));
+    let short = s.target.rsplit('/').next().unwrap_or("");
+    ViewRow::of(vec![
+        Cell {
+            tip: tip(s.plan.as_deref().unwrap_or("")),
+            ..Cell::new(&s.what())
+        },
+        Cell::new(s.phase.as_deref().unwrap_or("-")),
+        Cell::new(&fig(s.prs_merged, "")),
+        Cell::new(&fig(s.working_h, "h")),
+        Cell::new(&fig(s.waiting_h, "h")),
+        Cell::new(&fig(s.stalled_h, "h")),
+        Cell::new(&fig(s.ci_reds, "")),
+        Cell::new(&fig(s.peak_k, "k")),
+        Cell {
+            tip: tip(&s.target),
+            ..Cell::tone(short.strip_suffix(":1").unwrap_or(short), Tone::Dim)
+        },
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +278,32 @@ mod tests {
             "a bare word finds the plan's name"
         );
         assert_eq!(ask("notes-agent", "").1, 1, "and the target");
+    }
+
+    #[test]
+    fn the_section_has_a_cell_for_every_column_and_a_dash_for_a_figure_the_record_lacks() {
+        let keys: Vec<&str> = cols().iter().map(|c| c.key).collect();
+        assert!(keys.iter().all(|k| BenchSession::COLUMNS.contains(k)));
+        let ss = sessions(&rec());
+        let (rows, view) = View::new::<BenchSession>("notes-agent", "", "", "").summary(&ss);
+        let s = section(&rows, Some(view));
+        assert_eq!(s.head.as_ref().unwrap().count.as_deref(), Some("3"));
+        let [Part::Table(t)] = &s.parts[..] else {
+            panic!("{s:?}")
+        };
+        let cells: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
+        let want = [
+            "notes-agent-3:1",
+            "-",
+            "-",
+            "0.2h",
+            "-",
+            "-",
+            "-",
+            "-",
+            "notes-agent-3",
+        ];
+        assert_eq!(cells, want);
+        assert_eq!(cells.len(), keys.len());
     }
 }

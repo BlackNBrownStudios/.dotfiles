@@ -986,7 +986,7 @@ impl App {
                         .as_ref()
                         .and_then(|r| r["date"].as_str())
                         .unwrap_or("");
-                    l.extend(d.page(&[hub_core::day::history(&b.hist, sel)]).0);
+                    l.extend(d.page(hub_core::day::history(&b.hist, sel).as_slice()).0);
                 }
                 _ => l.extend(self.log_fold(name, b, now, w)),
             }

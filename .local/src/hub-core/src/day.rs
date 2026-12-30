@@ -8,10 +8,9 @@ use serde_json::Value;
 
 use crate::boards::{self, DayRow, HourGrid};
 use crate::display::Shown;
-use crate::log_bench::{self, BenchSession};
+use crate::log_bench;
 use crate::view::{
-    clock, Bar, Cell, Chart, Col, Fold, Head, Part, Row, Run, Section, Seg, Swatch, Table, Tile,
-    Tone, Unit, OTHER, SLOTS,
+    clock, Bar, Chart, Fold, Head, Part, Run, Section, Seg, Swatch, Tile, Tone, Unit, OTHER, SLOTS,
 };
 
 /// The history charts show this many days.
@@ -37,7 +36,7 @@ pub fn day(rec: Option<&Value>, grid: &HourGrid, now: i64) -> Vec<Section> {
     }];
     let ss = log_bench::sessions(rec);
     if !ss.is_empty() {
-        out.push(bench(&ss));
+        out.push(log_bench::section(&ss.iter().collect::<Vec<_>>(), None));
     }
     out.extend(by_hour(grid).map(|c| Section {
         id: "hours",
@@ -201,50 +200,6 @@ fn fleet_counts(f: &serde_json::Map<String, Value>) -> Vec<String> {
     b.iter().map(|(k, v)| format!("{k} {v}")).collect()
 }
 
-/// The day's sessions with a time record, costliest first. The web draws its own table on the
-/// shared table here (`/api/log/bench`, view keys `b`); the terminal draws these rows.
-fn bench(ss: &[BenchSession]) -> Section {
-    let hours = |h: Option<f64>| h.map_or("-".into(), |h| format!("{h}h"));
-    let num = |n: Option<f64>| n.map_or("-".into(), |n| n.to_string());
-    let rows = ss
-        .iter()
-        .map(|s| {
-            let target = s.target.rsplit('/').next().unwrap_or("");
-            Row::of(vec![
-                Cell::new(&s.what()),
-                Cell::new(s.phase.as_deref().unwrap_or("-")),
-                Cell::new(&num(s.prs_merged)),
-                Cell::new(&hours(s.working_h)),
-                Cell::new(&hours(s.waiting_h)),
-                Cell::new(&num(s.ci_reds)),
-                Cell::tone(target.strip_suffix(":1").unwrap_or(target), Tone::Dim),
-            ])
-        })
-        .collect();
-    Section {
-        id: "sessions",
-        head: Some(Head {
-            count: Some(ss.len().to_string()),
-            ..Head::new("Sessions with a time record", Tone::Plain, None)
-        }),
-        parts: vec![Part::table(Table {
-            pre: "b",
-            id: "lb",
-            cols: vec![
-                Col::new("name", "what", false, 0).flex(16),
-                Col::new("phase", "phase", true, 1),
-                Col::new("prs", "PRs", true, 1),
-                Col::new("working", "working", true, 2),
-                Col::new("waiting", "waiting", true, 3),
-                Col::new("reds", "CI reds", true, 3),
-                Col::new("session", "session", false, 4).capped(30),
-            ],
-            rows,
-            ..Table::default()
-        })],
-    }
-}
-
 /// Merges per local hour, a column per hour of the day stacked by project (the busiest take the
 /// hues, the rest share Other). None when nothing merged.
 pub fn by_hour(g: &HourGrid) -> Option<Chart> {
@@ -362,20 +317,19 @@ fn timeline(rec: &Value) -> Option<Section> {
 
 /// The last `CHART_DAYS` recorded days as charts, `sel` (the day shown) picked: merges per day
 /// stacked by area, then CI hours per day when any day has them. A bar's click shows that day.
-pub fn history(hist: &[DayRow], sel: &str) -> Section {
+/// None with no recorded day: the day's own section says who writes one.
+pub fn history(hist: &[DayRow], sel: &str) -> Option<Section> {
     let rows = &hist[hist.len().saturating_sub(CHART_DAYS)..];
-    let mut parts = vec![];
     if rows.is_empty() {
-        parts.push(Part::line(NO_RECORD, Tone::Warn));
-    } else {
-        parts.push(Part::Chart(merged_chart(rows, sel)));
-        parts.extend(ci_chart(rows, sel).map(Part::Chart));
+        return None;
     }
-    Section {
+    let mut parts = vec![Part::Chart(merged_chart(rows, sel))];
+    parts.extend(ci_chart(rows, sel).map(Part::Chart));
+    Some(Section {
         id: "history",
         head: Some(Head::new("History", Tone::Plain, None)),
         parts,
-    }
+    })
 }
 
 /// Merged PRs per day, stacked by area: the window's busiest areas take the hues, the rest Other.
